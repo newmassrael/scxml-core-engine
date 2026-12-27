@@ -16,7 +16,7 @@ use sce_rust_crypto::bytes_of_hex;
 use sce_rust_crypto::keyring::Keyring;
 use sce_rust_crypto::random::ScriptedRandom;
 use sce_rust_crypto::sealed::{
-    keyed_digest, open_record, record_key_id, seal_record, Resealed, SealError, Sealed,
+    keyed_digest, open_record, record_key_id, seal_record, Resealed, SealError, Sealed, SealingKey,
     SealingKeys, INDEX_KEY_ID, RECORD_MAGIC, SEALING_PREFIX,
 };
 use sce_rust_crypto::wrap::KeyEncryptionKey;
@@ -31,11 +31,11 @@ use sce_rust_session_store::membership_conformance::{self, MembershipHarness};
 use sce_rust_session_store::outbound_credential_conformance::{self, OutboundCredentialHarness};
 use sce_rust_session_store::outbox_conformance;
 use sce_rust_session_store::queue_conformance::{self, QueueHarness};
+use sce_rust_session_store::table_conformance::{self, TableHarness};
 use sce_rust_session_store::{
-    Admission, Append, Conflict, CredentialStore, FailureKind, KeyRow, KeyState, KeyStore, KeyUse,
+    Admission, Append, Conflict, CredentialStore, KeyRow, KeyState, KeyStore, KeyUse,
     MembershipStore, MemoryCredentials, MemoryKeys, MemoryStore, PinStore, SessionStore,
-    SqliteStore, TableChange, TableWrite, Terms, TokenRow, TokenStore, Under, Write, WriteError,
-    LATEST_MOMENT,
+    SqliteStore, Terms, TokenRow, TokenStore, Under, Write, WriteError, LATEST_MOMENT,
 };
 use serde_json::Value;
 
@@ -78,12 +78,14 @@ const KEY_2: [u8; 32] = [
     0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f,
 ];
 
-/// The keys of a store sealed under `active`, holding `held`, its index key the vectors'.
+/// The keys of a store sealed under `active`, holding `held`, its index key the vectors'. The digest
+/// key of each is another key: here the sealing key with every bit the other way.
 fn keys_of(active: &str, held: &[(&str, [u8; 32])]) -> SealingKeys {
     SealingKeys::new(
         INDEX,
         active,
-        held.iter().map(|(id, key)| (id.to_string(), *key)),
+        held.iter()
+            .map(|(id, key)| (id.to_string(), SealingKey::new(*key, key.map(|byte| !byte)))),
     )
     .expect("the active key is one of the keys held")
 }
@@ -453,6 +455,23 @@ impl QueueHarness for SealedOnSqlite {
                 .of_machine(machine),
             first_keys(),
         )
+    }
+}
+
+/// The rows of a session's tables are kept beside its state: one store serves both kits.
+impl TableHarness for SealedInMemory {
+    type Store = Sealed<MemoryStore>;
+
+    fn handle(&self) -> Sealed<MemoryStore> {
+        Sealed::new(self.sessions.clone(), first_keys())
+    }
+}
+
+impl TableHarness for SealedOnSqlite {
+    type Store = Sealed<SqliteStore>;
+
+    fn handle(&self) -> Sealed<SqliteStore> {
+        self.sealed()
     }
 }
 
@@ -3124,29 +3143,735 @@ fn a_write_the_sealing_store_refuses_leaves_the_others_of_its_batch() {
     assert_eq!(version("refused"), None);
 }
 
-/// ADR 0249, D3: a write that gives the rows of a session's tables is refused, and nothing of it is
-/// written: no record of this store seals a row, and the medium is never handed one in the clear.
-#[test]
-fn a_write_that_gives_tables_is_refused() {
-    let sealed = Sealed::new(MemoryStore::new(), first_keys());
-    let lease = sealed
-        .acquire("k", "a", LATEST_MOMENT, 0)
-        .expect("a lease on the key");
-    let answer = sealed.write(
-        "k",
-        &Write {
-            tables: &[TableWrite {
+/// ADR 0249, D7: the kit of the tables a session keeps by their rows, over a store that seals them.
+mod tables_in_memory {
+    use super::*;
+
+    kit!(
+        table_conformance,
+        in_memory,
+        [
+            rows_are_kept_with_the_state_and_read_in_the_order_of_their_places,
+            any_history_of_writes_leaves_the_rows_its_machine_holds,
+            a_session_changes_its_form_by_one_write,
+            a_refused_write_moves_no_row,
+            a_write_whose_tables_say_two_things_is_refused,
+            one_write_keeps_the_state_and_its_rows_or_neither,
+            a_removal_takes_every_row_of_its_session_and_of_no_other,
+            a_load_is_of_one_version,
+            rows_are_read_by_their_keys_and_a_page_at_a_time,
+        ]
+    );
+
+    #[test]
+    fn a_session_of_another_machine_has_rows_of_its_own() {
+        let store = MemoryStore::new();
+        table_conformance::a_session_of_another_machine_has_rows_of_its_own(
+            &Sealed::new(store.of_machine("rooms"), first_keys()),
+            &Sealed::new(store.of_machine("view"), first_keys()),
+        );
+    }
+}
+
+mod tables_on_sqlite {
+    use super::*;
+
+    kit!(
+        table_conformance,
+        on_sqlite,
+        [
+            rows_are_kept_with_the_state_and_read_in_the_order_of_their_places,
+            any_history_of_writes_leaves_the_rows_its_machine_holds,
+            a_session_changes_its_form_by_one_write,
+            a_refused_write_moves_no_row,
+            a_write_whose_tables_say_two_things_is_refused,
+            one_write_keeps_the_state_and_its_rows_or_neither,
+            a_removal_takes_every_row_of_its_session_and_of_no_other,
+            a_load_is_of_one_version,
+            rows_are_read_by_their_keys_and_a_page_at_a_time,
+        ]
+    );
+
+    #[test]
+    fn a_session_of_another_machine_has_rows_of_its_own() {
+        let scratch = Scratch::new("tables-of-two-machines");
+        let store = SqliteStore::open(scratch.database()).expect("opening the store");
+        table_conformance::a_session_of_another_machine_has_rows_of_its_own(
+            &Sealed::new(store.of_machine("rooms"), first_keys()),
+            &Sealed::new(store.of_machine("view"), first_keys()),
+        );
+    }
+}
+
+/// ADR 0249, D7: the rows of a session's tables are bound to its record. Whoever writes the medium
+/// by hand has no key, and knows every record it ever held: each test here puts some of them where
+/// they are not, with as many rows as there were, and the session is refused whole.
+mod tables_sealed {
+    use std::error::Error;
+
+    use sce_rust_crypto::sealed::DIGEST_PREFIX;
+    use sce_rust_session_store::{
+        Failure, FailureKind, Loaded, TableChange, TableRow, TableWrite, TablesRefused, Written,
+    };
+
+    use super::*;
+
+    /// The row of `key` at `place`, holding `value`.
+    fn row(key: &str, place: u64, value: &str) -> TableRow {
+        TableRow {
+            key: key.as_bytes().to_vec(),
+            place,
+            value: value.as_bytes().to_vec(),
+        }
+    }
+
+    /// `table`, whose rows are `rows`.
+    fn whole<'a>(table: &'a str, rows: &'a [TableRow]) -> TableWrite<'a> {
+        TableWrite {
+            table,
+            rows: rows.len() as u64,
+            change: TableChange::Whole { rows },
+        }
+    }
+
+    /// `put` put in `table`, which leaves it `rows` rows.
+    fn putting<'a>(table: &'a str, rows: u64, put: &'a [TableRow]) -> TableWrite<'a> {
+        TableWrite {
+            table,
+            rows,
+            change: TableChange::Moved { removed: &[], put },
+        }
+    }
+
+    /// `theirs` in `table` in place of the rows whose entries are `gone`: as many as there were.
+    fn in_place_of<'a>(
+        table: &'a str,
+        rows: u64,
+        gone: &'a [Vec<u8>],
+        theirs: &'a [TableRow],
+    ) -> TableWrite<'a> {
+        TableWrite {
+            table,
+            rows,
+            change: TableChange::Moved {
+                removed: gone,
+                put: theirs,
+            },
+        }
+    }
+
+    /// A session as the process that runs it holds it: its lease, the version of its last write and
+    /// what binds its rows.
+    struct Running<'s> {
+        store: &'s Sealed<MemoryStore>,
+        key: &'s str,
+        fence: u64,
+        version: u64,
+        bound: Vec<u8>,
+    }
+
+    impl<'s> Running<'s> {
+        /// The session `key` names, leased, as the store holds it.
+        fn of(store: &'s Sealed<MemoryStore>, key: &'s str) -> Self {
+            let lease = store
+                .acquire(key, "a", LATEST_MOMENT, 0)
+                .expect("a lease on the key");
+            let held = store
+                .inner()
+                .get(&store.digest_of(key))
+                .expect("a read of the medium");
+            let bound = match store.load(key) {
+                Ok(Some(loaded)) => loaded.bound,
+                Ok(None) | Err(_) => Vec::new(),
+            };
+            Self {
+                store,
+                key,
+                fence: lease.fence,
+                version: held.map_or(0, |held| held.version),
+                bound,
+            }
+        }
+
+        /// The answer to a write of `state` with `tables`.
+        fn write(&self, state: &str, tables: &[TableWrite<'_>]) -> Result<Written, WriteError> {
+            self.store.write(
+                self.key,
+                &Write {
+                    tables,
+                    bound: &self.bound,
+                    ..Write::put(state.as_bytes(), None, self.version, self.fence)
+                },
+            )
+        }
+
+        /// Keep `state` with `tables`.
+        fn keep(&mut self, state: &str, tables: &[TableWrite<'_>]) {
+            let written = self.write(state, tables).expect("a write the store keeps");
+            self.version = written.version;
+            self.bound = written.bound;
+        }
+
+        /// The rows of `table` as the medium holds them, in the order of their places.
+        fn on_medium(&self, table: &str) -> Vec<TableRow> {
+            self.store
+                .inner()
+                .load(&self.store.digest_of(self.key))
+                .expect("a read of the medium")
+                .expect("a session")
+                .tables
+                .into_iter()
+                .find(|held| held.table == table)
+                .map_or_else(Vec::new, |held| held.rows)
+        }
+
+        /// Do `tables` to the medium by hand, and put `record` there as the session's record when it
+        /// is given. A hand leaves the version as it was; the store in memory gives this write
+        /// another, which the process takes for the one it knows.
+        fn by_hand(&mut self, record: Option<&[u8]>, tables: &[TableWrite<'_>]) {
+            let entry = self.store.digest_of(self.key);
+            let medium = self.store.inner();
+            let held = medium
+                .get(&entry)
+                .expect("a read of the medium")
+                .expect("a session");
+            let record = record.unwrap_or(&held.state);
+            self.version = medium
+                .write(
+                    &entry,
+                    &Write {
+                        tables,
+                        ..Write::put(record, None, held.version, self.fence)
+                    },
+                )
+                .expect("a write of the medium")
+                .version;
+        }
+
+        /// Give the lease back.
+        fn ended(self) {
+            self.store
+                .release(self.key, self.fence)
+                .expect("the lease given back");
+        }
+
+        /// What a load of the session answers: the values of `table`, in their order.
+        fn values(&self, table: &str) -> Vec<String> {
+            values(&self.store.load(self.key), table)
+        }
+
+        /// The table whose rows a load of the session refuses it for.
+        fn refused_for(&self) -> String {
+            unbound(&self.store.load(self.key))
+        }
+    }
+
+    /// The values of `table` as `answer`, a load, gives them, in their order.
+    fn values(answer: &Result<Option<Loaded>, Failure>, table: &str) -> Vec<String> {
+        let loaded = match answer {
+            Ok(Some(loaded)) => loaded,
+            other => panic!("a session that was to load answered {other:?}"),
+        };
+        loaded
+            .tables
+            .iter()
+            .filter(|held| held.table == table)
+            .flat_map(|held| &held.rows)
+            .map(|row| String::from_utf8_lossy(&row.value).into_owned())
+            .collect()
+    }
+
+    /// The table whose rows `answer`, a load, was refused for.
+    fn unbound(answer: &Result<Option<Loaded>, Failure>) -> String {
+        let Err(failure) = answer else {
+            panic!("a session whose rows are not its own loaded: {answer:?}");
+        };
+        assert_eq!(failure.kind(), FailureKind::Refused, "{failure}");
+        match failure.source().and_then(|cause| cause.downcast_ref()) {
+            Some(SealError::Unbound { table }) => table.clone(),
+            other => panic!("refused for another reason: {other:?}, {failure}"),
+        }
+    }
+
+    fn sealed() -> Sealed<MemoryStore> {
+        Sealed::new(MemoryStore::new(), first_keys())
+    }
+
+    /// The keys that hold both sealing keys and seal under the second.
+    fn both_keys() -> SealingKeys {
+        keys_of(ID_2, &[(ID_1, KEY_1), (ID_2, KEY_2)])
+    }
+
+    /// How many of `rows` are sealed under the key `id`.
+    fn sealed_under(rows: &[TableRow], id: &str) -> usize {
+        rows.iter()
+            .filter(|row| record_key_id(&row.value) == Ok(id))
+            .count()
+    }
+
+    /// Red when nothing binds the rows: the earlier row is one the store sealed for this very key,
+    /// and opens.
+    #[test]
+    fn a_row_of_an_earlier_version_put_back_is_refused() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        run.keep(
+            "one",
+            &[whole("accounts", &[row("x", 1, "one"), row("y", 2, "why")])],
+        );
+        let earlier = run.on_medium("accounts")[..1].to_vec();
+        run.keep("two", &[putting("accounts", 2, &[row("x", 1, "two")])]);
+        let later = run.on_medium("accounts")[..1].to_vec();
+        assert_eq!(run.values("accounts"), ["two", "why"]);
+
+        run.by_hand(None, &[putting("accounts", 2, &earlier)]);
+        assert_eq!(
+            store
+                .rows_of("k", "accounts", &[b"x".to_vec()])
+                .expect("the row alone"),
+            [Some(row("x", 1, "one"))],
+            "it is the session's own row, of another time"
+        );
+        assert_eq!(run.refused_for(), "accounts");
+
+        run.by_hand(None, &[putting("accounts", 2, &later)]);
+        assert_eq!(run.values("accounts"), ["two", "why"], "its own again");
+        let mut elsewhere = later;
+        elsewhere[0].place = 3;
+        run.by_hand(None, &[putting("accounts", 2, &elsewhere)]);
+        assert_eq!(run.refused_for(), "accounts", "a row in another's place");
+    }
+
+    /// Red when a table's digest is of its values alone, or a row's entry is not of its session.
+    #[test]
+    fn a_row_of_another_session_is_refused() {
+        let store = sealed();
+        let mut one = Running::of(&store, "one");
+        let mut other = Running::of(&store, "other");
+        one.keep("state", &[whole("accounts", &[row("x", 1, "mine")])]);
+        other.keep("state", &[whole("accounts", &[row("x", 1, "theirs")])]);
+        let mine = one.on_medium("accounts");
+        let theirs = other.on_medium("accounts");
+        assert_ne!(mine[0].key, theirs[0].key, "one key of two sessions");
+
+        let gone = [mine[0].key.clone()];
+        one.by_hand(None, &[in_place_of("accounts", 1, &gone, &theirs)]);
+        assert_eq!(one.refused_for(), "accounts");
+        assert_eq!(other.values("accounts"), ["theirs"]);
+
+        // Under the entry of the row it stands in for.
+        let gone = [theirs[0].key.clone()];
+        let disguised = [TableRow {
+            key: mine[0].key.clone(),
+            ..theirs[0].clone()
+        }];
+        one.by_hand(None, &[in_place_of("accounts", 1, &gone, &disguised)]);
+        assert_eq!(one.refused_for(), "accounts");
+        assert!(
+            store.rows_of("one", "accounts", &[b"x".to_vec()]).is_err(),
+            "its record opens under its own entry alone"
+        );
+    }
+
+    /// Red when one digest is of every table of a session: the rows are all its own, and as many.
+    #[test]
+    fn two_rows_of_two_tables_exchanged_are_refused() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        run.keep(
+            "state",
+            &[
+                whole("accounts", &[row("x", 1, "an account")]),
+                whole("names", &[row("x", 1, "a name")]),
+            ],
+        );
+        let (account, name) = (run.on_medium("accounts"), run.on_medium("names"));
+        assert_ne!(account[0].key, name[0].key, "one key of two tables");
+        let (the_account, the_name) = ([account[0].key.clone()], [name[0].key.clone()]);
+        run.by_hand(
+            None,
+            &[
+                in_place_of("accounts", 1, &the_account, &name),
+                in_place_of("names", 1, &the_name, &account),
+            ],
+        );
+        assert_eq!(run.refused_for(), "accounts");
+        run.by_hand(
+            None,
+            &[
+                in_place_of("accounts", 1, &the_name, &account),
+                in_place_of("names", 1, &the_account, &name),
+            ],
+        );
+        assert_eq!(run.values("accounts"), ["an account"]);
+        assert_eq!(run.values("names"), ["a name"]);
+    }
+
+    /// Red when the item of a row is of its value: a value written again would be counted as the
+    /// row that held it before, and the row put back before the write that replaced it would be
+    /// made good by the write that brings its value back.
+    #[test]
+    fn a_row_put_back_before_the_write_that_replaces_it_is_refused_whatever_is_written_after() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        run.keep(
+            "one",
+            &[whole(
+                "accounts",
+                &[row("x", 1, "first"), row("y", 2, "why")],
+            )],
+        );
+        let first = run.on_medium("accounts")[..1].to_vec();
+        run.keep("two", &[putting("accounts", 2, &[row("x", 1, "second")])]);
+        let second = run.on_medium("accounts")[..1].to_vec();
+
+        run.by_hand(None, &[putting("accounts", 2, &first)]);
+        run.keep("three", &[putting("accounts", 2, &[row("x", 1, "third")])]);
+        assert_eq!(run.refused_for(), "accounts", "the write took away another");
+        run.keep("four", &[putting("accounts", 2, &[row("x", 1, "first")])]);
+        assert_eq!(run.refused_for(), "accounts", "its value is there again");
+        run.by_hand(None, &[putting("accounts", 2, &second)]);
+        assert_eq!(run.refused_for(), "accounts", "the second value, once more");
+    }
+
+    /// A table that is left with no row has no sum left: the write that takes away its last one, and
+    /// comes upon another in its place, is refused itself. Red when a digest that counts nothing is
+    /// dropped unread, which would forget what it was off by.
+    #[test]
+    fn a_write_that_ends_the_last_row_of_a_table_is_refused_another_in_its_place() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        run.keep("one", &[whole("accounts", &[row("x", 1, "first")])]);
+        let first = run.on_medium("accounts");
+        run.keep("two", &[putting("accounts", 1, &[row("x", 1, "second")])]);
+        run.by_hand(None, &[putting("accounts", 1, &first)]);
+        let ended = [b"x".to_vec()];
+        let Err(WriteError::Failed(failure)) =
+            run.write("three", &[in_place_of("accounts", 0, &ended, &[])])
+        else {
+            panic!("a write that ended a row that was not there was kept");
+        };
+        assert_eq!(failure.kind(), FailureKind::Refused);
+        assert_eq!(
+            failure.source().and_then(|cause| cause.downcast_ref()),
+            Some(&SealError::Unbound {
+                table: "accounts".to_string(),
+            })
+        );
+        assert_eq!(run.on_medium("accounts"), first, "nothing was written");
+    }
+
+    /// Red when a write reads the digests from the medium: the earlier record and the earlier rows
+    /// are of one version, and a write made over them would bind them to what it writes.
+    #[test]
+    fn an_earlier_record_put_back_while_its_session_runs_is_refused() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        run.keep(
+            "one",
+            &[whole("accounts", &[row("x", 1, "one"), row("y", 2, "why")])],
+        );
+        let entry = store.digest_of("k");
+        let record = store
+            .inner()
+            .get(&entry)
+            .expect("a read of the medium")
+            .expect("a session")
+            .state;
+        let earlier = run.on_medium("accounts");
+        run.keep("two", &[putting("accounts", 2, &[row("x", 1, "two")])]);
+
+        run.by_hand(Some(&record), &[putting("accounts", 2, &earlier)]);
+        run.keep("three", &[putting("accounts", 2, &[row("y", 2, "three")])]);
+        assert_eq!(run.refused_for(), "accounts");
+    }
+
+    /// Red when the store takes its own count for the machine's: the row hidden from the write is
+    /// put back after it, beside the one that replaced it.
+    #[test]
+    fn a_row_hidden_from_the_write_that_replaces_it_is_a_write_refused() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        run.keep(
+            "one",
+            &[whole("accounts", &[row("x", 1, "one"), row("y", 2, "why")])],
+        );
+        let gone = [run.on_medium("accounts")[0].key.clone()];
+        run.by_hand(None, &[in_place_of("accounts", 1, &gone, &[])]);
+        let Err(WriteError::Failed(failure)) =
+            run.write("two", &[putting("accounts", 2, &[row("x", 1, "two")])])
+        else {
+            panic!("a write whose row was hidden from it was kept");
+        };
+        assert_eq!(failure.kind(), FailureKind::Refused);
+        assert_eq!(
+            failure.source().and_then(|cause| cause.downcast_ref()),
+            Some(&TablesRefused::Miscounted {
+                table: "accounts".to_string(),
+                said: 2,
+                held: 3,
+            })
+        );
+        assert_eq!(run.on_medium("accounts").len(), 1, "nothing was written");
+        assert_eq!(run.refused_for(), "accounts", "a row fewer");
+    }
+
+    /// A session keeps the record it always had until a table of it has a row, and has it again
+    /// once none has: what binds rows is in the record of a session that has some.
+    #[test]
+    fn a_record_holds_digests_while_a_table_has_a_row() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        let items = |store: &Sealed<MemoryStore>| {
+            let entry = store.digest_of("k");
+            let record = store
+                .inner()
+                .get(&entry)
+                .expect("a read of the medium")
+                .expect("a session")
+                .state;
+            let payload = open_record(&KEY_1, "sessions", entry.as_bytes(), &record)
+                .expect("the session's record");
+            // The head of a CBOR array of up to 23 items is 0x80 and how many it has.
+            payload[0] - 0x80
+        };
+        run.keep("whole", &[]);
+        assert_eq!((items(&store), run.bound.is_empty()), (2, true));
+        run.keep("rows", &[whole("accounts", &[row("x", 1, "one")])]);
+        assert_eq!((items(&store), run.bound.is_empty()), (3, false));
+        run.keep(
+            "whole again",
+            &[TableWrite {
                 table: "accounts",
                 rows: 0,
-                change: TableChange::Whole { rows: &[] },
+                change: TableChange::Dropped,
             }],
-            ..Write::put(b"state", None, 0, lease.fence)
-        },
-    );
-    assert!(
-        matches!(&answer, Err(WriteError::Failed(failure))
-            if failure.kind() == FailureKind::Refused),
-        "{answer:?}"
-    );
-    assert_eq!(SessionStore::get(&sealed, "k").expect("a read"), None);
+        );
+        assert_eq!((items(&store), run.bound.is_empty()), (2, true));
+    }
+
+    /// The names of a session's tables are a document's; their keys and values are a person's.
+    #[test]
+    fn a_file_read_without_the_key_holds_no_key_and_no_value_of_a_row() {
+        let harness = on_sqlite("tables-medium");
+        let store = harness.sealed();
+        let lease = store
+            .acquire("k", "a", LATEST_MOMENT, 0)
+            .expect("a lease on the key");
+        store
+            .write(
+                "k",
+                &Write {
+                    tables: &[whole(
+                        "accounts",
+                        &[row("alice@example", 1, "Alice Liddell")],
+                    )],
+                    ..Write::put(b"state", None, 0, lease.fence)
+                },
+            )
+            .expect("a write the store keeps");
+        drop(store);
+        let medium = harness.0.every_byte();
+        let shows = |clear: &[u8]| medium.windows(clear.len()).any(|window| window == clear);
+        assert!(shows(b"accounts"));
+        for clear in [&b"alice@example"[..], b"Alice Liddell"] {
+            assert!(!shows(clear), "{}", String::from_utf8_lossy(clear));
+        }
+        assert_eq!(
+            values(&harness.sealed().load("k"), "accounts"),
+            ["Alice Liddell"]
+        );
+    }
+
+    /// How many rows a session has that a pass moves in two pages, and how many the first moves.
+    const ROWS: u64 = 300;
+    const PAGE: usize = 256;
+
+    /// A pass writes a page of rows at a time, each with the record that counts them under their new
+    /// key: one that ends after a page leaves a session that opens, and the next goes on. Then the
+    /// key before opens nothing. Here a row of the second page is changed on the medium, which ends
+    /// the first pass there; it is put right, and the second pass moves the rest.
+    #[test]
+    fn a_reseal_pass_that_ends_between_two_pages_leaves_a_session_that_opens() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        let rows: Vec<TableRow> = (1..=ROWS)
+            .map(|at| row(&format!("key {at}"), at, &format!("value {at}")))
+            .collect();
+        let expected: Vec<String> = (1..=ROWS).map(|at| format!("value {at}")).collect();
+        run.keep("state", &[whole("accounts", &rows)]);
+        let last = run
+            .on_medium("accounts")
+            .into_iter()
+            .max_by(|a, b| a.key.cmp(&b.key))
+            .expect("a row");
+        let mut changed = last.clone();
+        if let Some(byte) = changed.value.last_mut() {
+            *byte ^= 1;
+        }
+        run.by_hand(None, &[putting("accounts", ROWS, &[changed])]);
+        run.ended();
+
+        store.set_keys(both_keys());
+        assert_eq!(
+            store
+                .reseal_sessions("resealer", 1_000, 10)
+                .expect("a pass that comes upon the changed row"),
+            Resealed {
+                resealed: 0,
+                left: 0,
+                refused: 1,
+            }
+        );
+        let mut run = Running::of(&store, "k");
+        let held = run.on_medium("accounts");
+        assert_eq!(sealed_under(&held, ID_2), PAGE, "a page of them");
+        run.by_hand(None, &[putting("accounts", ROWS, &[last])]);
+        assert_eq!(run.values("accounts"), expected, "under two keys");
+        run.ended();
+
+        // The session is written on between the two passes, as it is served.
+        let mut run = Running::of(&store, "k");
+        run.keep("state", &[putting("accounts", ROWS, &rows[..1])]);
+        assert_eq!(run.values("accounts"), expected);
+        run.ended();
+        assert_eq!(
+            store
+                .reseal_sessions("resealer", 1_000, 20)
+                .expect("the next pass"),
+            Resealed {
+                resealed: 1,
+                left: 0,
+                refused: 0,
+            }
+        );
+        assert_eq!(
+            store
+                .reseal_sessions("resealer", 1_000, 30)
+                .expect("a pass that finds nothing"),
+            Resealed::default()
+        );
+        let only = Sealed::new(store.inner().clone(), keys_of(ID_2, &[(ID_2, KEY_2)]));
+        assert_eq!(values(&only.load("k"), "accounts"), expected);
+        let held = Running::of(&only, "k").on_medium("accounts");
+        assert_eq!(sealed_under(&held, ID_2), held.len());
+    }
+
+    /// Red when a pass sums what it finds anew: a row put back before it would be the session's
+    /// after it, and one taken away would be missed by nobody.
+    #[test]
+    fn a_reseal_pass_binds_no_row_that_was_not_the_sessions() {
+        let store = sealed();
+        let mut run = Running::of(&store, "k");
+        run.keep(
+            "one",
+            &[whole("accounts", &[row("x", 1, "one"), row("y", 2, "why")])],
+        );
+        let earlier = run.on_medium("accounts")[..1].to_vec();
+        run.keep("two", &[putting("accounts", 2, &[row("x", 1, "two")])]);
+        let later = run.on_medium("accounts")[..1].to_vec();
+        let refused = Resealed {
+            resealed: 0,
+            left: 0,
+            refused: 1,
+        };
+
+        run.by_hand(None, &[putting("accounts", 2, &earlier)]);
+        run.ended();
+        store.set_keys(both_keys());
+        assert_eq!(
+            store
+                .reseal_sessions("resealer", 1_000, 10)
+                .expect("a pass over an earlier row"),
+            refused
+        );
+        let mut run = Running::of(&store, "k");
+        assert_eq!(run.refused_for(), "accounts");
+
+        let gone = [earlier[0].key.clone()];
+        run.by_hand(None, &[in_place_of("accounts", 1, &gone, &[])]);
+        run.ended();
+        assert_eq!(
+            store
+                .reseal_sessions("resealer", 1_000, 20)
+                .expect("a pass over a row fewer"),
+            refused
+        );
+        let mut run = Running::of(&store, "k");
+        assert_eq!(run.refused_for(), "accounts");
+
+        run.by_hand(None, &[putting("accounts", 2, &later)]);
+        assert_eq!(run.values("accounts"), ["two", "why"], "its own again");
+        run.ended();
+        assert_eq!(
+            store
+                .reseal_sessions("resealer", 1_000, 30)
+                .expect("a pass over its own rows"),
+            Resealed {
+                resealed: 1,
+                left: 0,
+                refused: 0,
+            }
+        );
+    }
+
+    /// The digest key of each sealing key is a key of the ring: drawn once, retired when its sealing
+    /// key is, and drawn for the sealing keys of a store an earlier build made.
+    #[test]
+    fn a_sealing_key_has_a_digest_key_drawn_once_and_retired_with_it() {
+        let ring_of = |keys: MemoryKeys| {
+            Keyring::new(Box::new(keys), Box::new(KeyEncryptionKey::new([7; 32])))
+        };
+        let digest_keys = |ring: &Keyring| -> Vec<(String, KeyUse, KeyState)> {
+            let ids = ring.store().ids().expect("the ids");
+            ids.iter()
+                .filter(|id| id.starts_with(DIGEST_PREFIX))
+                .map(|id| ring.store().key(id).expect("a read").expect("a key"))
+                .map(|row| (row.id, row.key_use, row.state))
+                .collect()
+        };
+        let named = |sealing: &str| {
+            let own = sealing.strip_prefix(SEALING_PREFIX).expect("a sealing key");
+            format!("{DIGEST_PREFIX}{own}")
+        };
+        let mut random = ScriptedRandom::new();
+        let ring = ring_of(MemoryKeys::new());
+        let first = SealingKeys::from_keyring(&ring, 1_000, &mut random).expect("the first keys");
+        let one = named(first.active());
+        assert_eq!(
+            digest_keys(&ring),
+            [(one.clone(), KeyUse::Mac, KeyState::Active)]
+        );
+
+        // What one read of the ring bound, another holds to.
+        let before = Sealed::new(MemoryStore::new(), first);
+        Running::of(&before, "k").keep("state", &[whole("accounts", &[row("x", 1, "one")])]);
+        let again = SealingKeys::from_keyring(&ring, 2_000, &mut random).expect("the keys again");
+        let after = Sealed::new(before.inner().clone(), again);
+        assert_eq!(values(&after.load("k"), "accounts"), ["one"]);
+
+        let rotated = SealingKeys::rotate(&ring, 3_000, &mut random).expect("a rotation");
+        let two = named(&rotated);
+        let mut expected = [
+            (one, KeyUse::Mac, KeyState::Retired),
+            (two, KeyUse::Mac, KeyState::Active),
+        ];
+        expected.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(digest_keys(&ring), expected);
+        let keys = SealingKeys::from_keyring(&ring, 4_000, &mut random).expect("both keys");
+        after.set_keys(keys);
+        assert_eq!(values(&after.load("k"), "accounts"), ["one"]);
+
+        let earlier = MemoryKeys::new();
+        for id in ring.store().ids().expect("the ids") {
+            if !id.starts_with(DIGEST_PREFIX) {
+                let row = ring.store().key(&id).expect("a read").expect("a key");
+                earlier.insert(&row, None).expect("a key kept");
+            }
+        }
+        let ring = ring_of(earlier);
+        assert!(digest_keys(&ring).is_empty());
+        SealingKeys::from_keyring(&ring, 5_000, &mut random).expect("an earlier build's keys");
+        assert_eq!(digest_keys(&ring), expected);
+    }
 }

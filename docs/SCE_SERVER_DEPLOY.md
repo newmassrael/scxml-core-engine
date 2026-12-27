@@ -866,12 +866,13 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   or sets: a session's machine, version, earliest due and lease (owner, fence, expiry), a token's revocation, a key's
   use, algorithm, creation and state, an outbox's incarnation and numbers, a value's version, the audit log's
   sequences, moments and chain, and the journal's positions and recorded moments (the table below). The index key
-  (`index:sealed`) and the sealing keys (`sealing:<hex>`) are rows of the `keys` table wrapped under the key-encryption key, the one thing the sealed store
-  keeps as it is given.
-- **Rotation.** `SealingKeys::rotate(&keyring, now_ms, &mut SystemRandom)` makes a new sealing key and retires the one
-  before, which still opens what it sealed. Give each process the keys read again (`Sealed::set_keys`, or a restart),
+  (`index:sealed`), the sealing keys (`sealing:<hex>`) and the digest key of each (`digest:<hex>`) are rows of the
+  `keys` table wrapped under the key-encryption key, the one thing the sealed store keeps as it is given.
+- **Rotation.** `SealingKeys::rotate(&keyring, now_ms, &mut SystemRandom)` makes a new sealing key with its digest key
+  and retires the ones before, which still open and count what was sealed under them. Give each process the keys read again (`Sealed::set_keys`, or a restart),
   then run the re-seal passes: `Sealed::reseal_sessions(owner, lease_ttl_ms, now_ms)`, which takes each session's lease
-  under the name `owner` and writes it again from the version it read, leaving one another process holds;
+  under the name `owner` and writes it again from the version it read, with the rows of its tables a page at a time,
+  leaving one another process holds;
   `Sealed::reseal_credentials()`; `Sealed::reseal_values()`, the key-value feature's; `Sealed::reseal_outboxes()`, every
   durable client's outbox and every expiry's note; `Sealed::reseal_audit()`, every audit row's entry and every
   checkpoint's signature, each row's sequence, moment and chain kept, so a reader verifies the stream as before;
@@ -882,15 +883,17 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   left, not overwritten. Each answers `Resealed`: rows written again (`resealed`), rows `left` (run the pass again
   later), rows `refused` (they do not open: changed on the medium, or sealed under a key the process was not given).
   Once every pass answers no row left and none refused, the retired key opens nothing the store holds and may be
-  destroyed; a backup carries the keys its own rows were sealed under (section 8). Each record names the key that sealed
+  destroyed with its digest key; a backup carries the keys its own rows were sealed under (section 8). Each record names the key that sealed
   it in the clear, after its magic (`docs/SCE_SEALED_RECORD.md` section 1), so a read confirms it:
   `SELECT count(*) FROM audit_rows WHERE CAST(substr(entry, 14, 40) AS TEXT) = '<the retired id>'`, and the same of
-  `sessions.state`, `outbox_entries.envelope`, `outbox_notes.envelope`, `audit_checkpoints.signature`,
+  `sessions.state`, `session_rows.value`, `outbox_entries.envelope`, `outbox_notes.envelope`, `audit_checkpoints.signature`,
   `journal_entries.data` and the other sealed columns of the table below. The index key is never rotated.
 - **What sealing does not give.** Freshness against someone who can write the medium: a row replaced by an earlier
   sealing of the same row opens, and a token's revocation, kept in the clear, can be set back by hand. The lease's
   fence and the version stop a process that is wrong, not a medium written by hand; keep the file where only the
-  server's account writes it.
+  server's account writes it. The rows of a session's tables are bound to its record (ADR 0249, D7): one put back, taken
+  out or moved from elsewhere makes the session refused, not wrong. What still opens is a session put back whole, its
+  record with every row, as it was at one earlier version.
 
 The tables, by the layout that added them (the `LAYOUT_` constants of `sqlite.rs`), and what each column holds under
 a sealed store (`docs/SCE_SEALED_RECORD.md` section 3). An entry is the keyed digest of a key, a record a sealed
@@ -899,7 +902,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | Layout | Tables | Under a sealed store |
 |---|---|---|
 | 1, the sessions (ADR 0107) | `sessions` (`session`, `state`, `version`, `earliest_due`); `leases` (`session`, `owner`, `fence`, `expires_ms`); `numbers`, the one counter versions and fences are drawn from | `session` an entry, `state` a record |
-| 2, the key ring (`KeyStore`, docs/SCE_HOST_FEATURES.md section 13) | `keys` (`id`, `key_use`, `algorithm`, `wrapped`, `label`, `created_ms`, `state`), each key's material wrapped under a key-encryption key the file never holds; `key_generations` (`generation`, `key`), which key each generation made; `key_naming`, the wrapped naming key of derived keys | `id`, `generation` and `key` entries, `wrapped` and the naming key records, `label` empty; the sealed store's own keys (`index:sealed`, `sealing:<hex>`) are kept as they are given, wrapped |
+| 2, the key ring (`KeyStore`, docs/SCE_HOST_FEATURES.md section 13) | `keys` (`id`, `key_use`, `algorithm`, `wrapped`, `label`, `created_ms`, `state`), each key's material wrapped under a key-encryption key the file never holds; `key_generations` (`generation`, `key`), which key each generation made; `key_naming`, the wrapped naming key of derived keys | `id`, `generation` and `key` entries, `wrapped` and the naming key records, `label` empty; the sealed store's own keys (`index:sealed`, `sealing:<hex>`, `digest:<hex>`) are kept as they are given, wrapped |
 | 3 and 4, the credentials of section 5 (`CredentialStore`) | `credential_pins` (`name`, `digest`); `credential_tokens` (`digest`, `name`, `issued_ms`, `expires_ms`, `revoked`, and from layout 4 `sealed`); each digest the SHA-256 of a secret the file never holds | `name` an entry, a pin's `digest` and a token's `sealed` records; a token's `digest` the keyed digest of its digest, its moments 0 |
 | 5, the outboxes of section 2.3 | `outbox_heads` (`client`, `incarnation`, `next`, `touched_ms`); `outbox_entries` (`client`, `number`, `at_ms`, `sender`, `envelope`); `outbox_notes` (`id`, `session`, `client`, `number`, `at_ms`, `envelope`), an expiry's note for the session that sent the entry | `client`, `sender` and a note's `session` entries, `envelope` a record |
 | 6, the key-value feature (`KvStore`, docs/SCE_HOST_FEATURES.md section 3) | `kv_values` (`key`, `value`, `version`); `kv_numbers`, the feature's own counter of versions; `kv_first_results` (`session`, `invoke`, `start`, `outcome`, `version`), the first result of each put-if by its invocation's identity, deleted with the session that started it | `key`, and a first result's `session` and `invoke`, entries; `value` a record |
@@ -917,7 +920,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | 21, the credentials outbound exchanges present (ADR 0150, D5) | `outbound_credentials` (`name`, `secrets`, `expires_ms`, `claimed_until_ms`, `generation`), a credential's secrets by its name, when the access token they hold expires, until when a refresh of it is claimed, and the generation a conditional write is made over; none for an earlier file | `name` an entry, `secrets` a record bound to it; `expires_ms`, `claimed_until_ms` and `generation` in the clear, as a conditional write compares them |
 | 22, the request a call made for the entry of a journal keeps (ADR 0243, D6) | `fact_requests` (`store`, `position`, `machine`, `seam`, `operation`, `request`, `kept_ms`), the request the first attempt of a follower's call for the entry at `position` was about to send and the moment of the host's clock it was kept at, by the store's identity, the entry, the follower's `machine` and the operation called; deleted by the write of the follower's session that takes a later entry of the journal, or removes the session; none for an earlier file | `request` a record bound to the identity; the identity and `kept_ms` in the clear, names the deployment gives and a position |
 | 23, the credential an instance's name is held by (ADR 0113, D4) | `members` and `member_offers` gain `credential`: the thumbprint of the key, or the digest of the installation secret, the instance's join brought, kept for as long as the row is; null where the name is proved by something else, and in a row of an earlier file | `credential` an entry |
-| 24, the tables a session keeps by their rows (ADR 0249, D6) | `session_tables` (`number`, `machine`, `session`, `name`), the number a table of a session is given while it has a row; `session_rows` (`number`, `key`, `place`, `value`), the rows of a table by its number, each an entry's key, its place in the table's order and its value; none for an earlier file | no row: a sealed store refuses a write that gives tables (`NoTables`), so none is kept, sealed or in the clear |
+| 24, the tables a session keeps by their rows (ADR 0249, D6) | `session_tables` (`number`, `machine`, `session`, `name`), the number a table of a session is given while it has a row; `session_rows` (`number`, `key`, `place`, `value`), the rows of a table by its number, each an entry's key, its place in the table's order and its value; none for an earlier file | `session` and `key` entries, `value` a record; `machine`, a table's `name` and `place` in the clear; the rows are bound to the session's record (`docs/SCE_SEALED_RECORD.md` section 5) |
 
 Every moment is milliseconds since the Unix epoch.
 
@@ -1029,7 +1032,7 @@ ADR 0109, D7 and D8; docs/SCE_HOST_FEATURES.md section 13. Every key a server ke
 `keys` table, its material wrapped under a **key-encryption key** the store never holds: the keys a machine generated
 (`generated:<hex>`) and derived (`derived:<hex>`), the key tokens are issued under (`issuing:credentials`, section 5),
 the audit log's signing and pseudonymisation keys (`audit:sign`, `audit:pseudonym`), and a sealed store's index key
-and sealing keys (`index:sealed`, `sealing:<hex>`, section 3). A `Keyring` (`sce_rust_crypto::keyring`) reads and
+and sealing keys (`index:sealed`, `sealing:<hex>`) with the digest key of each (`digest:<hex>`, section 3). A `Keyring` (`sce_rust_crypto::keyring`) reads and
 writes them through a `KeyStore` and the `KeyWrap` port.
 
 - **The key-encryption key.** 32 bytes the program supplies; a generated one reads them from the file or the variable

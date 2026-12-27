@@ -11,6 +11,8 @@ Amended by: ADR 0113 (D4, D5): the members of an open machine, their row in sect
 Amended by: ADR 0116 (D7): the person a member's incarnation acts for, its row in section 3 and its re-seal pass in
 section 4; who a fact of the journal was said for, inside its record (section 3); (D5): what a fact of the journal was
 decided having read, inside its record (section 3).
+Amended by: ADR 0249 (D7): the rows of a session's tables, their row in section 3; what binds them to their session's
+record, section 5; the digest key of each sealing key and what a re-seal pass does with the rows, section 4.
 
 A server keeps its sessions (ADR 0107) with its durable clients' outboxes (ADR 0109, D10), its credentials (D3), its
 keys (D7), its key-value feature's values (D13), its audit log (D14), its event journal (ADR 0114) and the members of its
@@ -67,7 +69,8 @@ the store named in the second column with the row's entry:
 
 | Contract | Store name | Entry | Plaintext | Kept in the clear by the wrapped store |
 |---|---|---|---|---|
-| Sessions (`SessionStore`, ADR 0107) | `sessions` | the entry of the session's key; for a handle of a named machine (ADR 0114, D2), the byte length of the machine's name as an unsigned 64-bit big-endian integer, the name in UTF-8 and then that entry, so a record moved to the equal key of another machine does not open | `[key: text, state: bytes]` | the machine, the version, the earliest due, the lease (owner, fence, expiry) |
+| Sessions (`SessionStore`, ADR 0107) | `sessions` | the entry of the session's key; for a handle of a named machine (ADR 0114, D2), the byte length of the machine's name as an unsigned 64-bit big-endian integer, the name in UTF-8 and then that entry, so a record moved to the equal key of another machine does not open | `[key: text, state: bytes]`, or `[key: text, state: bytes, digests]` while a table of the session has a row (section 5) | the machine, the version, the earliest due, the lease (owner, fence, expiry) |
+| Rows of a session's tables (`SessionStore`, ADR 0249) | `session_rows` | the 32 bytes of the keyed digest of three byte strings, each after its length as an unsigned 64-bit big-endian integer: what the session's record is sealed for (the row above), the table's name in UTF-8 and the row's key | `[key: bytes, value: bytes]` | the table's name, which the deployment's document gives, and the row's place in the table's order |
 | Pins (`PinStore`, D3) | `credential_pins` | the entry of the client's name | `[name: text, pin: bytes]` | nothing else |
 | Tokens (`TokenStore`, D3) | `credential_tokens` | the keyed digest of the token's digest | `[digest: bytes, name: text, issued_ms: uint, expires_ms: uint, sealed: bytes]` | the revocation; the row's name is the entry of the name, which a revocation matches; its moments are 0 |
 | Keys (`KeyStore`, D7) | `keys` | the entry of the key's id | `[id: text, label: text, wrapped: bytes]` | the use, the algorithm, the creation, the state; the label is empty |
@@ -95,15 +98,18 @@ The sealing store's keys are keys of the host's key ring (D7), kept in the store
 the **key-encryption key**, which the program holds apart from the store:
 
 - `index:sealed`, the index key, a MAC key of 32 bytes; it is never rotated, since every entry is made under it;
-- `sealing:` and 16 random bytes in hexadecimal, the sealing keys, each 32 bytes for XChaCha20-Poly1305.
+- `sealing:` and 16 random bytes in hexadecimal, the sealing keys, each 32 bytes for XChaCha20-Poly1305;
+- `digest:` and what follows `sealing:` in the id of a sealing key, the digest key of that sealing key: a MAC key of 32
+  bytes drawn apart from it, since a key has one use, under which the rows sealed under the sealing key are counted
+  (section 5).
 
 These rows are the ones a sealing key store keeps as they are given: a key cannot be sealed under itself, and the
 key-encryption key protects them. `SealingKeys::from_keyring` draws the index key and a first sealing key at the
-store's first use; of the active sealing keys, the latest made seals what is written (the greatest id among two made
+store's first use, and the digest key of every sealing key that has none, as one an earlier build made has; of the active sealing keys, the latest made seals what is written (the greatest id among two made
 at one moment).
 
-**Rotation.** `SealingKeys::rotate` makes a new sealing key and retires every other active one; a retired key still
-opens what it sealed. A store given the new keys writes under the new one, and a **re-seal pass** of each contract
+**Rotation.** `SealingKeys::rotate` makes a new sealing key with its digest key, and retires every other active one with
+the digest key of each; a retired key still opens what it sealed, and a retired digest key still counts it. A store given the new keys writes under the new one, and a **re-seal pass** of each contract
 writes every row sealed under any other key again through the store's ordinary write: a session's versioned and
 fenced put, under a lease the pass takes and gives back (a session another process holds is left for a later pass;
 `Sealed::reseal_sessions`); a pin's, a token's, a value's, an outbox envelope's, a note's, an audit entry's, a
@@ -111,15 +117,44 @@ checkpoint signature's, a journal entry's, a queued envelope's or a person's rep
 other column kept, so a row another process changed in between is left (`reseal_credentials`, `reseal_values`,
 `reseal_outboxes`, `reseal_audit`, `reseal_journal`, `reseal_members`, `reseal_queues`); a key's rewrap (`reseal_keys`). An audit row keeps its chain, which is over the entry the record holds and not over the record, so a
 re-sealed stream verifies as before. Once every pass leaves nothing and refuses nothing, no row names the retired
-key, and it may be destroyed.
+key, and it may be destroyed with its digest key.
 
-## 5. What it does not give
+The pass over the sessions writes the rows of a session's tables too, up to 256 at a time, each such write with the
+session's record, whose digests count those rows under the new key from then on. A pass that ends between two writes
+leaves a session that opens, some of its rows under the key before; the next pass goes on with them. A session whose
+rows are not the ones its record binds is refused, and left as it is.
 
-Freshness against someone who can write the medium: a row replaced by an earlier sealing of the same row opens. The
+## 5. The rows of a session are bound to its record
+
+A session kept by rows (ADR 0249) is its record and the rows of its tables. Each of them says which session, table and
+key it is of, and none says when that was true; a session made of rows of two versions never was. So the session's
+record holds a **digest** of each table that has a row, and a session whose rows are not the ones the digests were made
+of is refused whole, before any of it reaches a machine.
+
+- **The item of a row** is the HMAC-SHA-256 of its entry (32 bytes), its place as an unsigned 64-bit big-endian integer
+  and its record, under the digest key of the sealing key the record names. It is of the sealed record and not of the
+  value in it: a record is sealed under a nonce of its own, so no two writes add the same item.
+- **The digest of a table under one sealing key** is how many of its rows are sealed under that key, and the sum of
+  their items as unsigned 256-bit big-endian integers, modulo 2^256 (the additive multiset hash of Clarke, Devadas, van
+  Dijk, Gassend and Suh, 2003). A table has a digest for each sealing key that has rows of it, and a digest that counts
+  no row, whose sum is then zero, is left out.
+- **In the record** the digests are `[[table: text, [[key id: text, count: uint, sum: bytes], ...]], ...]`, the tables in
+  the order of their names' UTF-8 bytes and the ids in that of theirs. A record that gives them in another order, twice,
+  or with nothing counted is refused.
+- **A write** takes away the item of each record it replaces or removes, which it reads before the store's transaction,
+  and adds that of each it puts. The digests it moves are the ones its process holds from its last write or its load, and
+  never read again from the medium. A digest left with no row and a sum that is not zero refuses the write, and so does a
+  table that then has another number of rows than the machine counts.
+- **A load** adds up the items of the rows it read and compares every table's digests with the record's.
+
+## 6. What it does not give
+
+Freshness against someone who can write the medium: a row replaced by an earlier sealing of the same row opens, and so
+does a session replaced whole, its record with every row of its tables, by what they were at one earlier version. The
 lease's fence and the version stop a process that is wrong, not a medium written by hand. Nor does it hide how many
-rows a store holds, when each was written, or which session is due when.
+rows a store holds, a session's table included, when each was written, or which session is due when.
 
-## 6. Test vectors
+## 7. Test vectors
 
 `tests/host_features/sealed_cross_language.json` holds four records (each a key, its id, a nonce, a store's name, an
 entry and a plaintext, and the record they seal to), the entries of four keys under one index key, and a token's

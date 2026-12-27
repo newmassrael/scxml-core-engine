@@ -45,13 +45,16 @@
 //!   kept, an audit row's chain and a credential's generation included. Once every pass leaves nothing, a retired key opens nothing and may be destroyed.
 //! - **The keys** ([`SealingKeys`]) are keys of a key ring ([`Keyring`]) kept in the store's own key
 //!   store, wrapped under the key-encryption key the program holds apart from the store: the index
-//!   key [`INDEX_KEY_ID`] and the sealing keys `sealing:<hex>`. Those rows are the ones a sealing
-//!   key store keeps as they are given ([`is_sealing_key_id`]): a key cannot be sealed under
-//!   itself, and the key-encryption key protects them.
+//!   key [`INDEX_KEY_ID`], the sealing keys `sealing:<hex>` and the digest key of each,
+//!   `digest:<hex>`, which counts the rows of a session's tables sealed under it. Those rows are the
+//!   ones a sealing key store keeps as they are given ([`is_sealing_key_id`]): a key cannot be
+//!   sealed under itself, and the key-encryption key protects them.
 //!
 //! What it does not give: freshness against someone who can write the medium. A row replaced by an
 //! earlier sealing of the same row opens; the lease's fence and the version stop a process that is
-//! wrong, not a medium written by hand. And what a store compares or sets stays as the store needs
+//! wrong, not a medium written by hand. The rows of a session's tables are the one exception, since
+//! a session made of rows of two versions never was: they are bound to the session's record (ADR
+//! 0249, D7; module `tables`), and open with it or not at all. And what a store compares or sets stays as the store needs
 //! it: a session's version, earliest due and lease, a token's revocation, a key's use, algorithm,
 //! creation and state.
 
@@ -83,6 +86,7 @@ mod outbound_credentials;
 mod outbox;
 mod queue;
 mod sessions;
+mod tables;
 
 pub use audit::{STORE_AUDIT_CHECKPOINTS, STORE_AUDIT_ROWS};
 pub use exchanges::STORE_EXCHANGE_REQUESTS;
@@ -92,6 +96,7 @@ pub use membership::STORE_MEMBERS;
 pub use outbound_credentials::STORE_OUTBOUND_CREDENTIALS;
 pub use outbox::STORE_OUTBOX;
 pub use queue::STORE_QUEUE;
+pub use tables::STORE_SESSION_ROWS;
 
 /// What every sealed record begins with: the version of its form.
 pub const RECORD_MAGIC: &[u8; 12] = b"SCE-SEALED-1";
@@ -118,6 +123,9 @@ pub const STORE_KEY_NAMING: &str = "key_naming";
 pub const INDEX_KEY_ID: &str = "index:sealed";
 /// What the id of a sealing key begins with; 16 random bytes in hexadecimal follow.
 pub const SEALING_PREFIX: &str = "sealing:";
+/// What the id of a digest key begins with; what follows [`SEALING_PREFIX`] in the id of its
+/// sealing key follows.
+pub const DIGEST_PREFIX: &str = "digest:";
 /// The random bytes a sealing key's id is spelled from.
 const SEALING_ID_RANDOM_BYTES: usize = 16;
 /// The algorithm a sealing key is for, as its key store names it.
@@ -133,10 +141,18 @@ const INDEX_KEY: Reserved<'static> = Reserved {
 
 /// What a sealing key is labelled, for the operator who lists the store's keys.
 const SEALING_LABEL: &str = "a key a sealing store seals its rows under";
+/// What a digest key is labelled.
+const DIGEST_LABEL: &str = "the key a sealing store counts the rows of one sealing key under";
 
 /// Whether `id` names one of a sealing store's own keys, which its key store keeps as given.
 pub fn is_sealing_key_id(id: &str) -> bool {
-    id == INDEX_KEY_ID || id.starts_with(SEALING_PREFIX)
+    id == INDEX_KEY_ID || id.starts_with(SEALING_PREFIX) || id.starts_with(DIGEST_PREFIX)
+}
+
+/// The id of the digest key of the sealing key `sealing` names (ADR 0249, D7).
+fn digest_key_id(sealing: &str) -> String {
+    let own = sealing.strip_prefix(SEALING_PREFIX).unwrap_or(sealing);
+    format!("{DIGEST_PREFIX}{own}")
 }
 
 /// Why a record was not made or not opened.
@@ -152,6 +168,10 @@ pub enum SealError {
     Refused,
     /// What the record opened to is not the payload of a row of its store.
     Payload,
+    /// The rows the medium holds of the session's table `table` are not the ones the session's
+    /// record was sealed with (ADR 0249, D7): one was put back, taken out, or moved from another
+    /// session or table.
+    Unbound { table: String },
     /// A key id or a store name that is empty or longer than [`NAME_MAX`] bytes, which no record
     /// names.
     Unnameable,
@@ -176,6 +196,11 @@ impl fmt::Display for SealError {
                  or sealed under another key",
             ),
             Self::Payload => f.write_str("the record opened to bytes that are no row of its store"),
+            Self::Unbound { table } => write!(
+                f,
+                "the rows of the table '{table}' are not the ones the session's record was sealed \
+                 with: a row was put back, taken out or moved from elsewhere"
+            ),
             Self::Unnameable => {
                 f.write_str("a key id or a store name is empty or longer than 255 bytes")
             }
@@ -195,6 +220,7 @@ impl From<SealError> for Failure {
             | SealError::UnknownKey(_)
             | SealError::Refused
             | SealError::Payload
+            | SealError::Unbound { .. }
             | SealError::TooLong => FailureKind::Refused,
             // Every record's: no nonce, and names no record can carry.
             SealError::Unnameable | SealError::NoNonce => FailureKind::Away,
@@ -332,13 +358,32 @@ pub fn keyed_digest(index_key: &[u8; KEY_BYTES], bytes: &[u8]) -> [u8; DIGEST_BY
     hmac_sha256(&index_key[..], bytes)
 }
 
+/// A sealing key: what seals and opens a record, and the key of its own that counts the rows of a
+/// session's tables sealed under it (ADR 0249, D7), since a key has one use. Never printed.
+#[derive(Clone)]
+pub struct SealingKey {
+    seal: Zeroizing<[u8; KEY_BYTES]>,
+    digest: Zeroizing<[u8; KEY_BYTES]>,
+}
+
+impl SealingKey {
+    /// The key that seals under `seal` and counts under `digest`: two keys, drawn apart.
+    pub fn new(seal: [u8; KEY_BYTES], digest: [u8; KEY_BYTES]) -> Self {
+        Self {
+            seal: Zeroizing::new(seal),
+            digest: Zeroizing::new(digest),
+        }
+    }
+}
+
 /// The keys a sealing store holds: the index key it digests the keys of its rows under, the
-/// sealing keys it opens records with, and which of them seals what it writes. Never printed.
+/// sealing keys it opens records with, each with the key that counts its rows, and which of them
+/// seals what it writes. Never printed.
 #[derive(Clone)]
 pub struct SealingKeys {
     index: Zeroizing<[u8; KEY_BYTES]>,
     active: String,
-    keys: BTreeMap<String, Zeroizing<[u8; KEY_BYTES]>>,
+    keys: BTreeMap<String, SealingKey>,
 }
 
 /// The ids, never the keys.
@@ -357,12 +402,9 @@ impl SealingKeys {
     pub fn new(
         index: [u8; KEY_BYTES],
         active: &str,
-        keys: impl IntoIterator<Item = (String, [u8; KEY_BYTES])>,
+        keys: impl IntoIterator<Item = (String, SealingKey)>,
     ) -> Option<Self> {
-        let keys: BTreeMap<String, Zeroizing<[u8; KEY_BYTES]>> = keys
-            .into_iter()
-            .map(|(id, key)| (id, Zeroizing::new(key)))
-            .collect();
+        let keys: BTreeMap<String, SealingKey> = keys.into_iter().collect();
         let nameable = keys.keys().all(|id| !id.is_empty() && id.len() <= NAME_MAX);
         (nameable && keys.contains_key(active)).then(|| Self {
             index: Zeroizing::new(index),
@@ -372,9 +414,10 @@ impl SealingKeys {
     }
 
     /// The keys a sealing store keeps in the key store of `keyring`, wrapped under its
-    /// key-encryption key: the index key, and every sealing key, active or retired. At the
-    /// store's first call the index key and a first sealing key are drawn from `random`, made at
-    /// `now_ms`, and kept; every process that shares the store then holds the same ones. Of the
+    /// key-encryption key: the index key, and every sealing key, active or retired, with its digest
+    /// key. At the store's first call the index key and a first sealing key are drawn from `random`,
+    /// made at `now_ms`, and kept, and so is the digest key of a sealing key that has none, one an
+    /// earlier build made; every process that shares the store then holds the same ones. Of the
     /// active sealing keys the latest made seals what is written, the one of the greatest id among
     /// two made at one moment, so that every process picks the same.
     pub fn from_keyring(
@@ -402,7 +445,14 @@ impl SealingKeys {
             })?;
         let mut keys = BTreeMap::new();
         for row in &held {
-            keys.insert(row.id.clone(), keyring.key(&row.id, Purpose::Open)?);
+            let digest = keep_digest_key(keyring, row, now_ms, random)?;
+            keys.insert(
+                row.id.clone(),
+                SealingKey {
+                    seal: keyring.key(&row.id, Purpose::Open)?,
+                    digest: keyring.key(&digest, Purpose::Verify)?,
+                },
+            );
         }
         Ok(Self {
             index: keyring.key(INDEX_KEY_ID, Purpose::Verify)?,
@@ -411,11 +461,12 @@ impl SealingKeys {
         })
     }
 
-    /// Make a new sealing key in the key store of `keyring`, its id and its material drawn from
-    /// `random`, made at `now_ms`, and retire every other active sealing key: the rotation of the
-    /// sealing key. A retired key still opens what it sealed. Answers the new key's id; a store
-    /// seals under it once it is given keys read again ([`SealingKeys::from_keyring`],
-    /// [`Sealed::set_keys`]), and a re-seal pass then moves every row to it.
+    /// Make a new sealing key in the key store of `keyring`, with its digest key, its id and the
+    /// material of both drawn from `random`, made at `now_ms`, and retire every other active sealing
+    /// key with the digest key of each: the rotation of the sealing key. A retired key still opens
+    /// what it sealed. Answers the new key's id; a store seals under it once it is given keys read
+    /// again ([`SealingKeys::from_keyring`], [`Sealed::set_keys`]), and a re-seal pass then moves
+    /// every row to it.
     pub fn rotate(
         keyring: &Keyring,
         now_ms: u64,
@@ -438,10 +489,12 @@ impl SealingKeys {
             now_ms,
             random,
         )?;
-        for row in sealing_rows(keyring)? {
+        for mut row in sealing_rows(keyring)? {
             if row.id != id && row.state == KeyState::Active {
                 keyring.retire(&row.id)?;
+                row.state = KeyState::Retired;
             }
+            keep_digest_key(keyring, &row, now_ms, random)?;
         }
         Ok(id)
     }
@@ -457,8 +510,42 @@ impl SealingKeys {
     }
 
     fn key(&self, id: &str) -> Option<&[u8; KEY_BYTES]> {
-        self.keys.get(id).map(|key| &**key)
+        self.keys.get(id).map(|key| &*key.seal)
     }
+
+    /// The key that counts the rows sealed under the sealing key `id` names.
+    fn digest_key(&self, id: &str) -> Option<&[u8; KEY_BYTES]> {
+        self.keys.get(id).map(|key| &*key.digest)
+    }
+}
+
+/// Keep the digest key of the sealing key `sealing` in the key store of `keyring`, drawn from
+/// `random` and made at `now_ms` unless the store holds it, and retired when its sealing key is; its
+/// id.
+fn keep_digest_key(
+    keyring: &Keyring,
+    sealing: &KeyRow,
+    now_ms: u64,
+    random: &mut dyn RandomSource,
+) -> Result<String, KeyError> {
+    let id = digest_key_id(&sealing.id);
+    keyring.keep_drawn(
+        &Reserved {
+            id: &id,
+            key_use: KeyUse::Mac,
+            algorithm: algorithm_of(KeyUse::Mac),
+            label: DIGEST_LABEL,
+        },
+        now_ms,
+        random,
+    )?;
+    if sealing.state == KeyState::Retired {
+        let held = keyring.store().key(&id)?;
+        if held.is_some_and(|row| row.state == KeyState::Active) {
+            keyring.retire(&id)?;
+        }
+    }
+    Ok(id)
 }
 
 /// Every sealing key the key store of `keyring` holds.

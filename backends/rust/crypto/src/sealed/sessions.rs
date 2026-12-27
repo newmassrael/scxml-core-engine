@@ -3,7 +3,8 @@
 
 //! The sessions of ADR 0107 sealed (ADR 0109, D8): a session's row is kept under the entry of its
 //! key, and its value is the record of the payload `[key, state]`, a CBOR array of the key's text
-//! and the saved state's bytes. Its version, earliest due and lease are the wrapped store's, which
+//! and the saved state's bytes, or, when a table of the session has a row beside it (ADR 0249, D7),
+//! of `[key, state, digests]`, what binds the rows as module `tables` says. Its version, earliest due and lease are the wrapped store's, which
 //! compares and orders them. What its write appends to an outbox is sealed as module `outbox`
 //! says, the facts it appends to the journal as module `journal` says, and the envelopes it queues
 //! over store bindings (ADR 0182) as module `queue` says, in the same write. The
@@ -11,15 +12,17 @@
 //! `membership` keeps them, and so are the persons whose delegations it ends (ADR 0238, step 8). A
 //! write that gives the values of a session's changelogs (ADR 0152, D2) is refused, as a store that
 //! keeps none refuses it (`NoValues`): no record of this store seals a changelog's row, and the
-//! wrapped store is never handed one in the clear. One that gives the rows of a session's tables
-//! (ADR 0249, D3) is refused likewise (`NoTables`).
+//! wrapped store is never handed one in the clear.
 
-use sce_forge_runtime::cbor::{read_bytes, read_text, write_array_head, write_bytes, write_text};
+use sce_forge_runtime::cbor::{
+    read_array_len, read_bytes, read_text, write_array_head, write_bytes, write_text,
+};
+use sce_forge_runtime::codec::CodecError;
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Enqueue, Expiry,
-    Fact, Failure, FailureKind, HeldLease, Journal, KeptIdentity, Lease, LeaseError, NoTables,
-    NoValues, Note, Observed, Outbox, PersonKey, SessionStore, Stored, Under, Write, WriteError,
-    Written,
+    Fact, Failure, FailureKind, HeldLease, Journal, KeptIdentity, Lease, LeaseError, Loaded,
+    NoValues, Note, Observed, Outbox, PersonKey, SessionStore, Stored, TableRow, TableRows,
+    TableWrite, Under, Write, WriteError, Written,
 };
 use zeroize::Zeroizing;
 
@@ -27,28 +30,53 @@ use super::journal::{SealedJournal, SealedObserved};
 use super::membership::person_named;
 use super::outbox::SealedAppend;
 use super::queue::SealedEnqueue;
-use super::{decoded, encoded, expect_items, Reseal, Resealed, SealError, Sealed, STORE_SESSIONS};
+use super::tables::{Digests, OfSession, SealedTable};
+use super::{decoded, encoded, Resealed, SealError, Sealed, STORE_SESSIONS};
 use crate::cose::put;
 
-/// How many sessions one page of a re-seal pass lists.
+/// How many sessions, and how many rows of the tables of one, one page of a re-seal pass lists.
 const RESEAL_PAGE: usize = 256;
 
-/// The payload of the session `key` whose saved state is `state`.
-fn payload(key: &str, state: &[u8]) -> Zeroizing<Vec<u8>> {
+/// The payload of the session `key` whose saved state is `state` and the rows of whose tables have
+/// `digests`.
+fn payload(key: &str, state: &[u8], digests: &Digests) -> Zeroizing<Vec<u8>> {
     encoded(key.len() + state.len() + 18, |w| {
-        put(write_array_head(w, 2));
+        put(write_array_head(w, if digests.is_empty() { 2 } else { 3 }));
         put(write_text(w, key));
         put(write_bytes(w, state));
+        if !digests.is_empty() {
+            digests.write(w);
+        }
     })
 }
 
-/// The key and the saved state a session's payload holds.
-fn session_of(plaintext: &[u8]) -> Result<(String, Vec<u8>), SealError> {
+/// What a session's payload holds: its key, its saved state, and the digests of its tables.
+struct OpenSession {
+    key: String,
+    state: Vec<u8>,
+    digests: Digests,
+}
+
+/// What the payload `plaintext` holds. One whose tables have no row holds no digests, and one form
+/// alone: digests of nothing are none of a session's.
+fn session_of(plaintext: &[u8]) -> Result<OpenSession, SealError> {
     decoded(plaintext, |c| {
-        expect_items(c, 2)?;
+        let items = read_array_len(c)?;
         let key = read_text(c, None)?.to_string();
         let state = read_bytes(c, None)?.to_vec();
-        Ok((key, state))
+        let digests = match items {
+            2 => Digests::default(),
+            3 => Digests::read(c)?,
+            _ => return Err(CodecError::CborWrongLength),
+        };
+        if items == 3 && digests.is_empty() {
+            return Err(CodecError::CborWrongLength);
+        }
+        Ok(OpenSession {
+            key,
+            state,
+            digests,
+        })
     })
 }
 
@@ -59,8 +87,9 @@ fn session_of(plaintext: &[u8]) -> Result<(String, Vec<u8>), SealError> {
 /// theirs (module `queue`), the entries of the sessions a removal ends, as the wrapped store keeps
 /// their identities (module `kv`), the operations the session is done with, by the identities it
 /// keeps their requests under (module `exchanges`), the incarnations the write was made under,
-/// each with its member's entry, and the entries of the persons whose delegations it ends (module
-/// `membership`).
+/// each with its member's entry, the entries of the persons whose delegations it ends (module
+/// `membership`), and the rows of the tables it moves with what binds them once it is kept
+/// (module `tables`).
 struct SealedWrite<'s, S> {
     entry: String,
     record: Option<Vec<u8>>,
@@ -72,6 +101,8 @@ struct SealedWrite<'s, S> {
     over: Vec<KeptIdentity>,
     under: Vec<(String, u64)>,
     revoked: Vec<String>,
+    tables: Vec<SealedTable<'s>>,
+    bound: Vec<u8>,
 }
 
 impl<S: SessionStore> SealedWrite<'_, S> {
@@ -125,9 +156,15 @@ impl<S: SessionStore> SealedWrite<'_, S> {
             .collect()
     }
 
+    /// What the write does to the tables of its session, by their entries and their records.
+    fn tables(&self) -> Vec<TableWrite<'_>> {
+        self.tables.iter().map(SealedTable::given).collect()
+    }
+
     /// The write the wrapped store is given: `write`, with the session's record, `appends`, `facts`,
-    /// `observed`, `queue`, `ended`, `over`, `under` and `revoked` in place of what it names in the
-    /// clear.
+    /// `observed`, `queue`, `ended`, `over`, `under`, `revoked` and `tables` in place of what it
+    /// names in the clear. What binds the rows is in the session's record, and the wrapped store
+    /// binds nothing.
     fn given<'a>(&'a self, write: &Write<'a>, held: Held<'a>) -> Write<'a> {
         let change = match (write.change, &self.record) {
             (Change::Keep { earliest_due, .. }, Some(record)) => Change::Keep {
@@ -149,6 +186,8 @@ impl<S: SessionStore> SealedWrite<'_, S> {
             over: &self.over,
             under: held.under,
             revoked: held.revoked,
+            tables: held.tables,
+            bound: &[],
             ..*write
         }
     }
@@ -165,6 +204,7 @@ struct Held<'a> {
     ended: &'a [&'a str],
     under: &'a [Under<'a>],
     revoked: &'a [PersonKey<'a>],
+    tables: &'a [TableWrite<'a>],
 }
 
 /// An item of a batch as the wrapped store keeps it, with what it names in the clear.
@@ -222,16 +262,17 @@ impl<S: SessionStore> Sealed<S> {
         if !write.values.is_empty() {
             return Err(Failure::refused(NoValues));
         }
-        if !write.tables.is_empty() {
-            return Err(Failure::refused(NoTables));
-        }
         let entry = self.digest_of(key);
+        let binding = self.session_binding(&entry);
+        let session = OfSession {
+            entry: &entry,
+            binding: &binding,
+        };
+        let (tables, digests) = self.seal_tables(&session, write)?;
         let record = match write.change {
-            Change::Keep { state, .. } => Some(self.seal(
-                STORE_SESSIONS,
-                &self.session_binding(&entry),
-                &payload(key, state),
-            )?),
+            Change::Keep { state, .. } => {
+                Some(self.seal(STORE_SESSIONS, &binding, &payload(key, state, &digests))?)
+            }
             Change::Remove => None,
         };
         Ok(SealedWrite {
@@ -262,6 +303,8 @@ impl<S: SessionStore> Sealed<S> {
                 .iter()
                 .map(|&person| self.person_entry(person))
                 .collect(),
+            tables,
+            bound: digests.bytes(),
             entry,
             record,
         })
@@ -288,8 +331,8 @@ impl<S: SessionStore> Sealed<S> {
         })
     }
 
-    /// The key and the saved state the record `record` of the entry `entry` holds.
-    fn open_session(&self, entry: &str, record: &[u8]) -> Result<(String, Vec<u8>), Failure> {
+    /// What the record `record` of the entry `entry` holds.
+    fn open_session(&self, entry: &str, record: &[u8]) -> Result<OpenSession, Failure> {
         let plaintext = self.open(STORE_SESSIONS, &self.session_binding(entry), record)?;
         session_of(&plaintext).map_err(Failure::from)
     }
@@ -300,6 +343,11 @@ impl<S: SessionStore> Sealed<S> {
     /// session another process holds is left for a later pass, as is one written between the
     /// pass's read and its put; the lease the pass takes makes a process that served the key
     /// load it again. A session that does not open is counted and left.
+    ///
+    /// The rows of a session's tables (ADR 0249, D7) are written under the active key a page at a
+    /// time, each page in one write with the session's record, whose digests count its rows under
+    /// the active key from then on. A pass that ends between two pages therefore leaves a session
+    /// that opens, some of whose rows are under the key before; the next pass goes on with them.
     pub fn reseal_sessions(
         &self,
         owner: &str,
@@ -321,7 +369,11 @@ impl<S: SessionStore> Sealed<S> {
                 let Some(stored) = self.inner.get(&entry)? else {
                     continue;
                 };
-                if self.is_current(&stored.state) {
+                let Ok(open) = self.open_session(&entry, &stored.state) else {
+                    resealed.refused += 1;
+                    continue;
+                };
+                if self.is_settled(&stored.state, &open.digests) {
                     continue;
                 }
                 let lease = match self.inner.acquire(&entry, owner, lease_ttl_ms, now_ms) {
@@ -347,31 +399,90 @@ impl<S: SessionStore> Sealed<S> {
         Ok(resealed)
     }
 
-    /// Write the session of `entry` again under the active key, under the lease of fence `fence`:
-    /// whether it was written, `Some(false)` when it changed or went since it was listed, and
-    /// `None` when it does not open.
+    /// Whether nothing of the session whose record is `record` and whose digests are `digests` is
+    /// sealed under another key than the active one.
+    fn is_settled(&self, record: &[u8], digests: &Digests) -> bool {
+        self.is_current(record) && !digests.count_under_another(self.keys().active())
+    }
+
+    /// Write the session of `entry` and the rows of its tables again under the active key, under the
+    /// lease of fence `fence`: whether it was written, `Some(false)` when it changed or went since it
+    /// was listed, and `None` when it does not open, or its rows are not the ones its record was
+    /// sealed with.
     fn reseal_session(&self, entry: &str, fence: u64) -> Result<Option<bool>, Failure> {
-        let Some(stored) = self.inner.get(entry)? else {
+        let Some(mut stored) = self.inner.get(entry)? else {
             return Ok(Some(false));
         };
-        let record = match self.reseal_record(
+        let Ok(mut open) = self.open_session(entry, &stored.state) else {
+            return Ok(None);
+        };
+        let mut after: Option<(String, Vec<u8>)> = None;
+        while open.digests.count_under_another(self.keys().active()) {
+            let from = after
+                .as_ref()
+                .map(|(table, key)| (table.as_str(), key.as_slice()));
+            let page = self.inner.rows_after(entry, from, RESEAL_PAGE)?;
+            // The digests count a row under another key, and the medium shows no more rows.
+            let Some(last) = last_of(&page) else {
+                return Ok(None);
+            };
+            let tables = match self.reseal_rows(&mut open.digests, &page) {
+                Ok(tables) => tables,
+                Err(failure) if failure.kind() == FailureKind::Refused => return Ok(None),
+                Err(failure) => return Err(failure),
+            };
+            if !tables.is_empty()
+                && !self.keep_resealed(entry, &mut stored, &open, &tables, fence)?
+            {
+                return Ok(Some(false));
+            }
+            after = Some(last);
+        }
+        if self.is_current(&stored.state) {
+            return Ok(Some(after.is_some()));
+        }
+        self.keep_resealed(entry, &mut stored, &open, &[], fence)
+            .map(Some)
+    }
+
+    /// Write the session of `entry`, which `stored` is and `open` what it holds, again under the active
+    /// key with `tables`, rows of it: whether it was written, and `stored` then what the wrapped store
+    /// holds; false when it changed or went since it was read.
+    fn keep_resealed(
+        &self,
+        entry: &str,
+        stored: &mut Stored,
+        open: &OpenSession,
+        tables: &[SealedTable<'_>],
+        fence: u64,
+    ) -> Result<bool, Failure> {
+        let record = self.seal(
             STORE_SESSIONS,
             &self.session_binding(entry),
-            &stored.state,
-        )? {
-            Reseal::Current => return Ok(Some(false)),
-            Reseal::Refused => return Ok(None),
-            Reseal::Record(record) => record,
+            &payload(&open.key, &open.state, &open.digests),
+        )?;
+        let given: Vec<TableWrite<'_>> = tables.iter().map(SealedTable::given).collect();
+        let write = Write {
+            tables: &given,
+            ..Write::put(&record, stored.earliest_due, stored.version, fence)
         };
-        match self
-            .inner
-            .put(entry, &record, stored.earliest_due, stored.version, fence)
-        {
-            Ok(_) => Ok(Some(true)),
-            Err(WriteError::Conflict(_)) => Ok(Some(false)),
+        match self.inner.write(entry, &write) {
+            Ok(written) => {
+                stored.version = written.version;
+                stored.state = record;
+                Ok(true)
+            }
+            Err(WriteError::Conflict(_)) => Ok(false),
             Err(WriteError::Failed(failure)) => Err(failure),
         }
     }
+}
+
+/// The table and the entry of the last row of `page`, which the next page begins after.
+fn last_of(page: &[TableRows]) -> Option<(String, Vec<u8>)> {
+    let last = page.last()?;
+    let row = last.rows.last()?;
+    Some((last.table.clone(), row.key.clone()))
 }
 
 impl<S: SessionStore> SessionStore for Sealed<S> {
@@ -385,15 +496,67 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
         let Some(stored) = self.inner.get(&entry)? else {
             return Ok(None);
         };
-        let (held, state) = self.open_session(&entry, &stored.state)?;
-        if held != key {
+        let open = self.open_session(&entry, &stored.state)?;
+        if open.key != key {
             return Err(SealError::Refused.into());
         }
         Ok(Some(Stored {
-            state,
-            version: stored.version,
-            earliest_due: stored.earliest_due,
+            state: open.state,
+            ..stored
         }))
+    }
+
+    /// The session with its rows, each opened, once they are the rows its record was sealed with
+    /// (module `tables`): refused otherwise, whole.
+    fn load(&self, key: &str) -> Result<Option<Loaded>, Failure> {
+        let entry = self.digest_of(key);
+        let Some(loaded) = self.inner.load(&entry)? else {
+            return Ok(None);
+        };
+        let open = self.open_session(&entry, &loaded.stored.state)?;
+        if open.key != key {
+            return Err(SealError::Refused.into());
+        }
+        let session = OfSession {
+            entry: &entry,
+            binding: &self.session_binding(&entry),
+        };
+        Ok(Some(Loaded {
+            tables: self.open_tables(&session, &loaded.tables, &open.digests)?,
+            bound: open.digests.bytes(),
+            stored: Stored {
+                state: open.state,
+                ..loaded.stored
+            },
+        }))
+    }
+
+    fn rows_of(
+        &self,
+        key: &str,
+        table: &str,
+        keys: &[Vec<u8>],
+    ) -> Result<Vec<Option<TableRow>>, Failure> {
+        let entry = self.digest_of(key);
+        let session = OfSession {
+            entry: &entry,
+            binding: &self.session_binding(&entry),
+        };
+        self.sealed_rows_of(&session, table, keys)
+    }
+
+    fn rows_after(
+        &self,
+        key: &str,
+        after: Option<(&str, &[u8])>,
+        limit: usize,
+    ) -> Result<Vec<TableRows>, Failure> {
+        let entry = self.digest_of(key);
+        let session = OfSession {
+            entry: &entry,
+            binding: &self.session_binding(&entry),
+        };
+        self.sealed_rows_after(&session, after, limit)
     }
 
     /// The session sealed under the entry of its key, each append sealed for its client's entry
@@ -408,6 +571,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
         let ended = sealed.ended();
         let under = sealed.unders();
         let revoked = sealed.revoked();
+        let tables = sealed.tables();
         let held = Held {
             appends: &appends,
             facts: &facts,
@@ -416,6 +580,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             ended: &ended,
             under: &under,
             revoked: &revoked,
+            tables: &tables,
         };
         let written = self
             .inner
@@ -425,7 +590,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             appended: Self::named(written.appended, write.outbox),
             queued: Self::named_queued(written.queued, write.queue),
             observed: written.observed,
-            bound: written.bound,
+            bound: sealed.bound,
         })
     }
 
@@ -495,6 +660,13 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                 SealedItem::Acknowledge { .. } => Vec::new(),
             })
             .collect();
+        let tables: Vec<Vec<TableWrite<'_>>> = sealed
+            .iter()
+            .map(|item| match item {
+                SealedItem::Write { held, .. } => held.tables(),
+                SealedItem::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
         let given: Vec<Batched<'_>> = sealed
             .iter()
             .enumerate()
@@ -511,6 +683,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                             ended: &ended[at],
                             under: &under[at],
                             revoked: &revoked[at],
+                            tables: &tables[at],
                         },
                     ),
                 },
@@ -539,13 +712,13 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             .into_iter()
             .zip(&sealed)
             .map(|(decided, item)| match (decided, item) {
-                (Ok(Committed::Written(written)), SealedItem::Write { write, .. }) => {
+                (Ok(Committed::Written(written)), SealedItem::Write { held, write }) => {
                     Ok(Committed::Written(Written {
                         version: written.version,
                         appended: Self::named(written.appended, write.outbox),
                         queued: Self::named_queued(written.queued, write.queue),
                         observed: written.observed,
-                        bound: written.bound,
+                        bound: held.bound.clone(),
                     }))
                 }
                 (decided, _) => decided,
@@ -573,8 +746,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
         let Some(stored) = self.inner.get(&entry)? else {
             return Ok(None);
         };
-        let (key, _) = self.open_session(&entry, &stored.state)?;
-        Ok(Some(key))
+        Ok(Some(self.open_session(&entry, &stored.state)?.key))
     }
 
     fn indexed_after(&self, after: Option<&str>, limit: usize) -> Result<Vec<String>, Failure> {
