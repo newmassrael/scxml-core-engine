@@ -1167,6 +1167,25 @@ impl Resources {
             memory: Memory::of_total(share.max(MEMORY_FLOOR_MB)),
         }
     }
+
+    /// The same memory and one worker, whose search takes the states in the
+    /// one order the fingerprints and the seed fix.
+    pub fn by_one_worker(self) -> Self {
+        Self {
+            workers: NonZeroUsize::MIN,
+            ..self
+        }
+    }
+
+    /// One worker and the least memory a virtual machine is given: what the
+    /// arguments of a run are written with where they name it and no run is
+    /// made (`super::kept_runs`).
+    pub(crate) fn least() -> Self {
+        Self {
+            workers: NonZeroUsize::MIN,
+            memory: Memory::of_total(MEMORY_FLOOR_MB),
+        }
+    }
 }
 
 /// What every run of a judge is given: `java`, the program of the pinned Java
@@ -1220,6 +1239,17 @@ impl Admitted {
     /// The home of the pinned Java runtime, which Apalache is run under too.
     pub fn java_home(&self) -> &Path {
         &self.java_home
+    }
+
+    /// TLC as the program `java` stands for it, which a test wrote.
+    #[cfg(all(test, unix))]
+    pub(crate) fn as_the_program(java: PathBuf) -> Self {
+        Self {
+            java_home: PathBuf::from("/nonexistent"),
+            java,
+            jar: PathBuf::from("tla2tools.jar"),
+            library: None,
+        }
     }
 
     /// What every run of TLC is given.
@@ -1574,7 +1604,7 @@ fn unread(e: std::io::Error) -> String {
 /// where the run asks for that graph ([`Graph::Labelled`]), and the folds
 /// ([`FOLDS_SOURCE`]) where it reads Apalache's modules ([`Tools::library`]),
 /// whose folds they replace. A run that does neither compiles none.
-fn judges_classes(run: &Run<'_>) -> Vec<(&'static str, &'static str)> {
+pub(crate) fn judges_classes(run: &Run<'_>) -> Vec<(&'static str, &'static str)> {
     let mut classes = Vec::new();
     if let Graph::Labelled(_) = run.graph {
         classes.push((WRITER_SOURCE, LABELLED_GRAPH_SOURCE));

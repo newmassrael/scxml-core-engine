@@ -441,23 +441,59 @@ fn launcher(tools: Tools<'_>, memory: Memory, work: &Path, search: &OsStr) -> Co
     command
 }
 
-/// The command of `run`, checking `module` and starting from the predicate
-/// over its constants where `starts_from_constants`, in the directory
+/// What a run checks once it is staged ([`written_beside`]).
+pub(crate) struct Staged {
+    /// The module Apalache is given: the run's own, or the one that extends it
+    /// with the predicate over its constants.
+    module: String,
+    /// Whether it starts from that predicate ([`CONSTANTS_PREDICATE`]).
+    starts_from_constants: bool,
+}
+
+/// What `run` checks, and the files the judge writes beside the modules of
+/// its sources for it, `extra` first: what [`run`] stages, and what the runs a
+/// lane keeps are keyed by (`super::kept_runs`).
+pub(crate) fn written_beside(
+    run: &Run<'_>,
+) -> Result<(Staged, Vec<(String, String)>), FormalError> {
+    let (constants, moved) =
+        split_constants(run.constants).map_err(|problem| FormalError::Declaration {
+            manifest: format!("the configuration of {}", run.module),
+            problems: vec![problem],
+        })?;
+    let mut extra = run.extra.to_vec();
+    let starts_from_constants = !moved.is_empty();
+    let module = if starts_from_constants {
+        let (name, text) = constants_module(run.module, &moved);
+        extra.push((format!("{name}.tla"), text));
+        name
+    } else {
+        run.module.to_string()
+    };
+    extra.push((
+        CONFIG_FILE.to_string(),
+        config(run.init, run.next, &constants),
+    ));
+    extra.push((SETTINGS_FILE.to_string(), "{}\n".to_string()));
+    Ok((
+        Staged {
+            module,
+            starts_from_constants,
+        },
+        extra,
+    ))
+}
+
+/// The command of `run`, checking what `staged` says, in the directory
 /// `work` it was staged in, with the search path `search`, by the
 /// [`launcher`] of its tools.
-fn command(
-    run: &Run<'_>,
-    module: &str,
-    starts_from_constants: bool,
-    work: &Path,
-    search: &OsStr,
-) -> Command {
+pub(crate) fn command(run: &Run<'_>, staged: &Staged, work: &Path, search: &OsStr) -> Command {
     let mut command = launcher(run.tools, run.memory, work, search);
     command
         .arg("check")
         .arg(setting("config-file", &work.join(SETTINGS_FILE)))
         .arg(setting("config", &work.join(CONFIG_FILE)));
-    if starts_from_constants {
+    if staged.starts_from_constants {
         command.arg(format!("--cinit={CONSTANTS_PREDICATE}"));
     }
     command
@@ -469,7 +505,7 @@ fn command(
         ))
         .arg("--no-deadlock")
         .arg(setting("out-dir", &work.join("out")))
-        .arg(format!("{module}.tla"));
+        .arg(format!("{}.tla", staged.module));
     command
 }
 
@@ -504,34 +540,16 @@ fn ran_out_of_memory(output: &str) -> bool {
 /// with no step is no counterexample to an invariant, and a state the start
 /// predicate allows that no execution reaches may have none.
 pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
-    let (constants, moved) =
-        split_constants(run.constants).map_err(|problem| FormalError::Declaration {
-            manifest: format!("the configuration of {}", run.module),
-            problems: vec![problem],
-        })?;
+    let (staged, beside) = written_beside(run)?;
     let work = WorkDir::new("apalache")?;
-    let mut staged = run.extra.to_vec();
-    let starts_from_constants = !moved.is_empty();
-    let module = if starts_from_constants {
-        let (name, text) = constants_module(run.module, &moved);
-        staged.push((format!("{name}.tla"), text));
-        name
-    } else {
-        run.module.to_string()
-    };
-    staged.push((
-        CONFIG_FILE.to_string(),
-        config(run.init, run.next, &constants),
-    ));
-    staged.push((SETTINGS_FILE.to_string(), "{}\n".to_string()));
-    stage_modules(run.sources, work.path(), &staged, Reader::Checker)?;
+    stage_modules(run.sources, work.path(), &beside, Reader::Checker)?;
     let search = search_path(run.tools.java_home, std::env::var_os("PATH").as_deref())?;
-    let number = progress::apalache_started(&module, run.invariants, run.length);
+    let number = progress::apalache_started(&staged.module, run.invariants, run.length);
     let started = Instant::now();
     let answer = answered(
         run.tools,
         run.memory,
-        &mut command(run, &module, starts_from_constants, work.path(), &search),
+        &mut command(run, &staged, work.path(), &search),
     )?;
     progress::apalache_ended(number, answer.status, started.elapsed());
     Ok(answer)
@@ -678,6 +696,15 @@ pub fn typecheck_judged(answer: &Answer) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run staged to check `module`, from the predicate over its constants
+    /// where `starts_from_constants`.
+    fn checking(module: &str, starts_from_constants: bool) -> Staged {
+        Staged {
+            module: module.to_string(),
+            starts_from_constants,
+        }
+    }
 
     /// Turns red if a run a signal ended is read as an answer of its own, or a
     /// run that judged is read as one a signal ended.
@@ -946,7 +973,7 @@ mod tests {
         let inherited = std::env::join_paths(["/usr/bin", "/bin"]).expect("a search path");
         let search =
             search_path(run.tools.java_home, Some(inherited.as_os_str())).expect("a search path");
-        let built = command(&run, "M", false, Path::new("/work"), &search);
+        let built = command(&run, &checking("M", false), Path::new("/work"), &search);
         let env = |name: &str| {
             built
                 .get_envs()
@@ -984,7 +1011,7 @@ mod tests {
             memory: Memory::of_total(24576),
             ..run
         };
-        let sized = command(&larger, "M", false, Path::new("/work"), &search);
+        let sized = command(&larger, &checking("M", false), Path::new("/work"), &search);
         assert_eq!(
             sized
                 .get_envs()
@@ -1019,8 +1046,7 @@ mod tests {
         };
         let pruned = args(&command(
             &discarding,
-            "M",
-            false,
+            &checking("M", false),
             Path::new("/work"),
             &search,
         ));
@@ -1030,8 +1056,7 @@ mod tests {
         );
         let started = args(&command(
             &run,
-            "M_Constants",
-            true,
+            &checking("M_Constants", true),
             Path::new("/work"),
             &search,
         ));
@@ -1089,7 +1114,7 @@ mod tests {
             length: 1,
             disabled: Disabled::Kept,
         };
-        let checked = command(&run, "M", false, Path::new("/work"), &search);
+        let checked = command(&run, &checking("M", false), Path::new("/work"), &search);
         for name in [
             "JAVA_HOME",
             "PATH",

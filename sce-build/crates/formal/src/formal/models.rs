@@ -81,6 +81,7 @@ use super::houdini;
 use super::imports::{self, Imported};
 use super::inductive::{self, Inductive};
 use super::iteration::Reader;
+use super::kept_runs::{self, KeptRuns};
 use super::run_store::{self, RunStore};
 use super::shards;
 use super::symbolic;
@@ -1978,6 +1979,11 @@ pub struct Options<'a> {
     /// a candidate ([`houdini::record_subsets`]). Every other problem of the
     /// declaration is refused as it is without it ([`Records::Written`]).
     pub record: bool,
+    /// The runs a lane keeps (docs/adr/0250): each run of TLC that asks for no
+    /// graph and each run of Apalache is read of them where one before it
+    /// answered, and made or named as missing where none did ([`KeptRuns`]).
+    /// None makes every run.
+    pub kept: Option<&'a KeptRuns>,
 }
 
 /// What a report shows of what Apalache printed for a run that is not as
@@ -2604,6 +2610,13 @@ pub fn check(
             failures: outcome.failures,
         });
     }
+    if outcome.missing > 0 {
+        (report.out)(&format!(
+            "{} unit(s) ask for a run that is to be made; every other is as declared",
+            outcome.missing
+        ));
+        return Ok(());
+    }
     (report.out)("every model is as declared");
     Ok(())
 }
@@ -2614,6 +2627,9 @@ pub fn check(
 struct Judged {
     failures: Vec<String>,
     runs: usize,
+    /// How many units ask for a run that is to be made, which a judgement
+    /// that plans judges nothing of ([`Options::kept`]).
+    missing: usize,
     recorded: Vec<(String, Measured)>,
     subsets: Vec<houdini::Recorded>,
 }
@@ -2639,17 +2655,104 @@ fn judge_units(
     // TLC holds no module `Apalache`; a model that extends it is read with the
     // pinned Apalache's, the one module both tools read.
     let admitted = tlc::Admitted::pinned(&pins, accounts.iter().any(UnitReads::apalache))?;
-    let tools = admitted.tools();
-    let mut apalache_tool: Option<PathBuf> = None;
-    let mut outcome = Judged::default();
-    // The runs this judgement makes, which each run's line counts among.
-    let taken_runs = taken
-        .iter()
-        .filter(|unit| unit.place.kind() == units::Kind::Run)
-        .count();
-    let mut runs_started = 0usize;
-    for (unit, account) in taken.iter().zip(&accounts) {
-        let model = &manifest.models[unit.model];
+    let judging = Judging {
+        manifest,
+        options,
+        admitted: &admitted,
+        apalache: &pins.apalache,
+        runs: taken
+            .iter()
+            .filter(|unit| unit.place.kind() == units::Kind::Run)
+            .count(),
+    };
+    judging.all(taken, &accounts, report)
+}
+
+/// What the judgement of each unit of a manifest is given.
+struct Judging<'a> {
+    manifest: &'a Manifest,
+    options: &'a Options<'a>,
+    admitted: &'a tlc::Admitted,
+    apalache: &'a toolchain::ApalachePin,
+    /// The runs of TLC this judgement makes, which each run's line counts
+    /// among.
+    runs: usize,
+}
+
+/// How far a judgement of units has gone.
+#[derive(Default)]
+struct Going {
+    outcome: Judged,
+    runs_started: usize,
+    /// The pinned Apalache, once a unit asked for it.
+    apalache: Option<PathBuf>,
+}
+
+impl Judging<'_> {
+    /// Judge each of `taken`, whose accounts are `accounts`, in its order.
+    ///
+    /// A judgement given the runs a lane keeps ([`Options::kept`]) goes on past
+    /// a unit it could not judge: one that asks for a run it is to name and
+    /// not to make is left as missing, and one whose tool ended with no answer
+    /// is told and leaves the others judged, since a lane that stopped there
+    /// would stop there again each time and never reach the units behind it.
+    /// The judgement then ends as the first of those did, where nothing it did
+    /// judge is a failure.
+    fn all(
+        &self,
+        taken: &[&Unit],
+        accounts: &[UnitReads<'_>],
+        report: &mut Report<'_>,
+    ) -> Result<Judged, FormalError> {
+        let mut going = Going::default();
+        let mut unjudged: Option<FormalError> = None;
+        for (unit, account) in taken.iter().zip(accounts) {
+            let Some(kept) = self.options.kept else {
+                self.unit(unit, account, &mut going, report)?;
+                continue;
+            };
+            let shown = unit.shown();
+            let judged_before = going.outcome.runs;
+            kept.enter(&shown);
+            let ended = self.unit(unit, account, &mut going, report);
+            for line in kept.said() {
+                (report.out)(&line);
+            }
+            for why in kept.contradicted() {
+                (report.out)(&format!("FAIL {why}"));
+                going.outcome.failures.push(why);
+            }
+            match ended {
+                Ok(()) => kept.leave()?,
+                Err(_) if kept.is_missing() => {
+                    kept.leave()?;
+                    going.outcome.runs = judged_before;
+                    (report.out)(&format!("{shown}: a run it asks for is to be made"));
+                    going.outcome.missing += 1;
+                }
+                Err(err) => {
+                    (report.out)(&format!("{shown}: not judged: {err}"));
+                    unjudged.get_or_insert(err);
+                }
+            }
+        }
+        match unjudged {
+            Some(err) if going.outcome.failures.is_empty() => Err(err),
+            _ => Ok(going.outcome),
+        }
+    }
+
+    /// Judge `unit`, over what `account` says it reads, into `going`.
+    fn unit(
+        &self,
+        unit: &Unit,
+        account: &UnitReads<'_>,
+        going: &mut Going,
+        report: &mut Report<'_>,
+    ) -> Result<(), FormalError> {
+        let options = self.options;
+        let tools = self.admitted.tools();
+        let model = &self.manifest.models[unit.model];
         let shown = &unit.name.1;
         let stage = WorkDir::new("unit")?;
         account.stage(stage.path())?;
@@ -2657,9 +2760,10 @@ fn judge_units(
         match unit.place {
             Place::Run(at) => {
                 let run = &model.runs[at];
-                outcome.runs += 1;
-                runs_started += 1;
-                let _step = super::progress::step(format!("run {runs_started} of {taken_runs}"));
+                going.outcome.runs += 1;
+                going.runs_started += 1;
+                let _step =
+                    super::progress::step(format!("run {} of {}", going.runs_started, self.runs));
                 let read_config = read(&formal.join(&run.config));
                 // The events from outside the run states are given the model
                 // by a module that extends it, which every run of this
@@ -2679,7 +2783,7 @@ fn judge_units(
                     None => (model.module.as_str(), mutated.as_slice(), read_config),
                 };
                 let tlc_run = |config: &str, resources: tlc::Resources| {
-                    tlc::run(&tlc::Run {
+                    let asked = tlc::Run {
                         tools,
                         sources: formal,
                         module: checked,
@@ -2688,17 +2792,31 @@ fn judge_units(
                         extra: beside,
                         resources,
                         graph: tlc::Graph::Unasked,
-                    })
+                    };
+                    kept_runs::tlc_run(options.kept, &asked)
+                };
+                // A run that is to find a violation finds one that is a
+                // function of what it reads by one worker alone, and only such
+                // an answer is kept (docs/adr/0250, D2).
+                let to_violation = match options.kept {
+                    Some(_) => options.resources.by_one_worker(),
+                    None => options.resources,
+                };
+                let given = if run.holds() || run.possible.is_some() {
+                    options.resources
+                } else {
+                    to_violation
                 };
                 // The depth of a run a symbolic run names bounds that run's
                 // executions, and is read of this search alone.
                 let bounds = run.holds() && symbolic::names_run(model, &run.config);
-                let answer = tlc_run(&config_text, run_resources(model, run, options.resources))?;
+                let answer = tlc_run(&config_text, run_resources(model, run, given))?;
                 let mut output = answer.output.clone();
                 if options.record && run.holds() && answer.status == tlc::HOLDS {
                     if let Some(states) = answer.distinct_states() {
                         let depth = if bounds { answer.search_depth() } else { None };
-                        outcome
+                        going
+                            .outcome
                             .recorded
                             .push((run.config.clone(), Measured { states, depth }));
                     }
@@ -2728,8 +2846,7 @@ fn judge_units(
                 }
                 if wrong.is_none() {
                     if let Some(property) = property_alone(run, &config_text) {
-                        let alone =
-                            tlc_run(&promise_only(&config_text, property), options.resources)?;
+                        let alone = tlc_run(&promise_only(&config_text, property), to_violation)?;
                         output = alone.output.clone();
                         wrong = if alone.status == tlc::SANY_REFUSED {
                             Some(tlc::sany_refusal(&alone.output))
@@ -2740,8 +2857,11 @@ fn judge_units(
                 }
                 if wrong.is_none() && run.promise.is_some() {
                     if let Some(promise) = &model.promise {
-                        let promised =
-                            tlc_run(&promise_only(&config_text, promise), options.resources)?;
+                        let given = match run.promise.as_deref() {
+                            Some("broken") => to_violation,
+                            _ => options.resources,
+                        };
+                        let promised = tlc_run(&promise_only(&config_text, promise), given)?;
                         output = promised.output.clone();
                         wrong = promise_judged(run, promised.status);
                     }
@@ -2751,7 +2871,10 @@ fn judge_units(
                     Some(why) => {
                         (report.out)(&format!("FAIL {}: {why}", run.config));
                         (report.detail)(&tlc::reported(&output, 25));
-                        outcome.failures.push(format!("{}: {why}", run.config));
+                        going
+                            .outcome
+                            .failures
+                            .push(format!("{}: {why}", run.config));
                     }
                 }
             }
@@ -2759,19 +2882,26 @@ fn judge_units(
                 let _step = super::progress::step(shown.clone());
                 let stated = &model.inductive[stated_at];
                 let run = &stated.runs[at];
-                outcome.runs += 1;
-                let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
+                going.outcome.runs += 1;
+                let tool = apalache_found(&mut going.apalache, self.apalache)?;
                 let apalache_tools = apalache::Tools {
                     tool: &tool,
-                    java_home: admitted.java_home(),
+                    java_home: self.admitted.java_home(),
                 };
                 let memory = options.resources.memory;
-                match inductive::check_run(apalache_tools, memory, formal, model, stated, run)? {
+                match inductive::check_run(
+                    (apalache_tools, options.kept),
+                    memory,
+                    formal,
+                    model,
+                    stated,
+                    run,
+                )? {
                     None => (report.out)(&format!("ok   {shown}: {}", run.expect)),
                     Some((why, output)) => {
                         (report.out)(&format!("FAIL {shown}: {why}"));
                         (report.detail)(&apalache_reported(&output, 25));
-                        outcome.failures.push(format!("{shown}: {why}"));
+                        going.outcome.failures.push(format!("{shown}: {why}"));
                     }
                 }
             }
@@ -2779,8 +2909,8 @@ fn judge_units(
                 let _step = super::progress::step(shown.clone());
                 let entry = &model.houdini[at];
                 let module = entry.module_of(model);
-                outcome.runs += 1;
-                let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
+                going.outcome.runs += 1;
+                let tool = apalache_found(&mut going.apalache, self.apalache)?;
                 let budget = houdini::Budget::within(options.jobs, options.resources);
                 // The variables of the module, those of a module it imports
                 // among them (staged beside it, docs/adr/0220), each started
@@ -2789,8 +2919,9 @@ fn judge_units(
                 let checker = houdini::ApalacheChecker {
                     tools: apalache::Tools {
                         tool: &tool,
-                        java_home: admitted.java_home(),
+                        java_home: self.admitted.java_home(),
                     },
+                    kept: options.kept,
                     memory: budget.memory,
                     formal,
                     module,
@@ -2800,7 +2931,8 @@ fn judge_units(
                 };
                 let found = houdini::run(entry, &checker, budget.jobs)?;
                 if options.record {
-                    outcome
+                    going
+                        .outcome
                         .subsets
                         .push(houdini::Recorded::of(unit.model, at, &found));
                 }
@@ -2819,7 +2951,7 @@ fn judge_units(
                 } else {
                     for why in &wrong {
                         (report.out)(&format!("FAIL {shown}: {why}"));
-                        outcome.failures.push(format!("{shown}: {why}"));
+                        going.outcome.failures.push(format!("{shown}: {why}"));
                     }
                     if let Some(output) = houdini::unjudged_output(&found) {
                         (report.detail)(&apalache_reported(output, 25));
@@ -2834,23 +2966,23 @@ fn judge_units(
                     .iter()
                     .find(|run| run.config == symbolic_run.run())
                 else {
-                    continue;
+                    return Ok(());
                 };
-                outcome.runs += 1;
-                let Some(length) = symbolic_length(run, &outcome.recorded) else {
+                going.outcome.runs += 1;
+                let Some(length) = symbolic_length(run, &going.outcome.recorded) else {
                     let why = "the run records no depth of its search to bound the executions";
                     (report.out)(&format!("FAIL {shown}: {why}"));
-                    outcome.failures.push(format!("{shown}: {why}"));
-                    continue;
+                    going.outcome.failures.push(format!("{shown}: {why}"));
+                    return Ok(());
                 };
-                let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
+                let tool = apalache_found(&mut going.apalache, self.apalache)?;
                 let apalache_tools = apalache::Tools {
                     tool: &tool,
-                    java_home: admitted.java_home(),
+                    java_home: self.admitted.java_home(),
                 };
                 let memory = options.resources.memory;
                 match symbolic::check_run(
-                    apalache_tools,
+                    (apalache_tools, options.kept),
                     memory,
                     formal,
                     model,
@@ -2864,13 +2996,13 @@ fn judge_units(
                     Some((why, output)) => {
                         (report.out)(&format!("FAIL {shown}: {why}"));
                         (report.detail)(&apalache_reported(&output, 25));
-                        outcome.failures.push(format!("{shown}: {why}"));
+                        going.outcome.failures.push(format!("{shown}: {why}"));
                     }
                 }
             }
         }
+        Ok(())
     }
-    Ok(outcome)
 }
 
 /// The pinned Apalache, found once and kept in `found` for the runs after.
@@ -3209,6 +3341,262 @@ mod tests {
             Records::Read,
         );
         assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    /// A lane that keeps its runs (docs/adr/0250), over the fixture's manifest
+    /// and a program in TLC's place that answers each configuration from a
+    /// file and says each time it was started.
+    #[cfg(unix)]
+    struct Lane {
+        fixture: Fixture,
+        manifest: Value,
+        /// The program, what it answers and what it was started with.
+        tool: crate::formal::WorkDir,
+        kept: crate::formal::WorkDir,
+    }
+
+    #[cfg(unix)]
+    impl Lane {
+        const HOLDING: &'static str = "M.cfg";
+        const VIOLATING: &'static str = "M_without_part.cfg";
+
+        fn new() -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let fixture = Fixture::new();
+            let lane = Self {
+                manifest: fixture.manifest(),
+                fixture,
+                tool: crate::formal::WorkDir::new("test-lane-tool").expect("a directory"),
+                kept: crate::formal::WorkDir::new("test-lane-kept").expect("a directory"),
+            };
+            let at = lane.tool.path().display();
+            let program = lane.program();
+            std::fs::write(
+                &program,
+                format!(
+                    "#!/bin/sh\necho \"$*\" >>'{at}/started'\n\
+                     while [ $# -gt 1 ]; do [ \"$1\" = -config ] && config=$2; shift; done\n\
+                     cat \"{at}/$config\"\nexit \"$(cat \"{at}/$config.status\")\"\n"
+                ),
+            )
+            .expect("written");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .expect("made executable");
+            lane.answers(Self::HOLDING, tlc::HOLDS, &said::held(9, 7));
+            lane.answers(
+                Self::VIOLATING,
+                tlc::SAFETY,
+                &said::invariant_violated("Safe"),
+            );
+            lane
+        }
+
+        fn program(&self) -> PathBuf {
+            self.tool.path().join("java")
+        }
+
+        /// What the program answers `config` with from here on.
+        fn answers(&self, config: &str, status: i32, output: &str) {
+            let at = self.tool.path();
+            std::fs::write(at.join(config), output).expect("written");
+            std::fs::write(at.join(format!("{config}.status")), status.to_string())
+                .expect("written");
+        }
+
+        /// The arguments of each start of the program.
+        fn started(&self) -> Vec<String> {
+            read(&self.tool.path().join("started"))
+                .lines()
+                .map(str::to_string)
+                .collect()
+        }
+
+        /// A judgement of every unit by the runs kept: it plans, or, at the
+        /// run `run` of the lane, makes what is missing; and what it said.
+        fn judge(&self, run: Option<&str>) -> (Result<Judged, FormalError>, String) {
+            let made_at = run.map(|run| {
+                kept_runs::made_at_spec(&format!("{run},0123456789abcdef,2026-12-27"))
+                    .expect("a run of the lane")
+            });
+            let kept = KeptRuns::at(self.kept.path(), made_at).expect("the runs kept");
+            let options = Options {
+                only: None,
+                shard: None,
+                named: &[],
+                units: Units::Runs,
+                resources: tlc::Resources {
+                    workers: NonZeroUsize::new(4).expect("4 is not 0"),
+                    memory: tlc::Memory::of_total(4096),
+                },
+                jobs: Jobs::Count(NonZeroUsize::MIN),
+                record: false,
+                kept: Some(&kept),
+            };
+            let manifest: Manifest =
+                serde_json::from_value(self.manifest.clone()).expect("a manifest");
+            let units = units::units_of(&manifest, Units::Runs);
+            let taken: Vec<&Unit> = units.iter().collect();
+            let sources = Sources::read(self.fixture.formal(), &Imported::default());
+            let accounts: Vec<UnitReads<'_>> =
+                taken.iter().map(|unit| sources.reads(unit)).collect();
+            let admitted = tlc::Admitted::as_the_program(self.program());
+            let pins = toolchain::pinned();
+            let judging = Judging {
+                manifest: &manifest,
+                options: &options,
+                admitted: &admitted,
+                apalache: &pins.apalache,
+                runs: taken.len(),
+            };
+            let mut lines = Vec::new();
+            let judged = judging.all(
+                &taken,
+                &accounts,
+                &mut Report {
+                    out: &mut |line| lines.push(line.to_string()),
+                    detail: &mut |_| {},
+                },
+            );
+            (judged, lines.join("\n"))
+        }
+
+        /// What a judgement left in its list `list`.
+        fn list(&self, list: &str) -> String {
+            read(&self.kept.path().join(list))
+        }
+
+        /// Move what a part made to `place`, the store or the runs a plan has
+        /// made again.
+        fn join(&self, place: &str) -> usize {
+            let into = self.kept.path().join(place);
+            std::fs::create_dir_all(&into).expect("a directory");
+            let records = files_with(&self.kept.path().join("made"), "json");
+            for record in &records {
+                std::fs::copy(record, into.join(record.file_name().expect("a name")))
+                    .expect("copied");
+            }
+            records.len()
+        }
+    }
+
+    /// Turns red if a judgement that plans starts a checker or names no unit
+    /// it lacks a run of; if one that makes them does not keep them; if the
+    /// next one makes one again, or reads one without the run of the lane it
+    /// is from; if a run that is to violate is made by more than one worker,
+    /// or one that is to hold by one; or if a module that moved leaves its runs
+    /// answered.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_is_made_once_for_what_it_reads_and_read_with_the_run_it_is_from() {
+        let lane = Lane::new();
+        let missing = "- M/M.cfg\n- M/M_without_part.cfg\n";
+        let (plan, said) = lane.judge(None);
+        let plan = plan.expect("a plan");
+        assert_eq!((plan.missing, plan.runs), (2, 0), "{said}");
+        assert!(plan.failures.is_empty(), "{said}");
+        assert_eq!(lane.list("plan/missing"), missing);
+        assert_eq!(lane.list("plan/read"), "");
+        assert_eq!(lane.started(), Vec::<String>::new());
+
+        let (part, said) = lane.judge(Some("7"));
+        let part = part.expect("a part");
+        assert_eq!((part.missing, part.runs), (0, 2), "{said}");
+        assert!(part.failures.is_empty(), "{said}");
+        assert_eq!(lane.list("made/judged"), missing);
+        assert_eq!(lane.list("made/named"), lane.list("plan/named"));
+        let started = lane.started();
+        assert_eq!(started.len(), 2, "{started:?}");
+        assert!(started[0].contains("-workers 4 "), "{started:?}");
+        assert!(started[1].contains("-workers 1 "), "{started:?}");
+        assert_eq!(lane.join("store"), 2);
+
+        let (next, said) = lane.judge(None);
+        let next = next.expect("a judgement");
+        assert_eq!((next.missing, next.runs), (0, 2), "{said}");
+        assert!(next.failures.is_empty(), "{said}");
+        for from in [
+            "M/M.cfg: module M, configuration M.cfg: read, it was made at run 7, 0123456789, \
+             2026-12-27",
+            "M/M_without_part.cfg: module M, configuration M_without_part.cfg: read, it was made \
+             at run 7, 0123456789, 2026-12-27",
+        ] {
+            assert!(said.lines().any(|line| line == from), "{said}");
+        }
+        assert_eq!(lane.list("plan/read"), lane.list("plan/named"));
+        assert_eq!(lane.started().len(), 2, "a checker was started");
+
+        lane.fixture.append("M.tla", "\\* moved\n");
+        let (moved, said) = lane.judge(None);
+        assert_eq!(moved.expect("a plan").missing, 2, "{said}");
+    }
+
+    /// Turns red if a kept output is taken for its verdict: the judge of the
+    /// day asks another count of states and another invariant of runs it does
+    /// not make, and must find both wrong.
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_output_is_judged_by_the_judge_of_the_day() {
+        let mut lane = Lane::new();
+        lane.judge(Some("7")).0.expect("a part");
+        lane.join("store");
+        lane.manifest["models"][0]["runs"][0]["states"] = json!(8);
+        lane.manifest["models"][0]["runs"][1]["invariant"] = json!("Other");
+        let (judged, said) = lane.judge(None);
+        assert_eq!(
+            judged.expect("a judgement").failures,
+            [
+                "M.cfg: 7 distinct states, and the manifest records 8",
+                "M_without_part.cfg: expected a violation of Other, and TLC found [\"Safe\"]",
+            ],
+            "{said}"
+        );
+        assert_eq!(lane.started().len(), 2, "a checker was started");
+    }
+
+    /// Turns red if a run the plan has made again is read of its record, or if
+    /// one that answers otherwise is not a failure that names both answers, or
+    /// leaves no word for the join to drop the store by.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_made_again_is_held_to_its_record() {
+        let mut lane = Lane::new();
+        lane.judge(Some("7")).0.expect("a part");
+        lane.join("store");
+        lane.join("plan/again");
+        let (same, said) = lane.judge(Some("8"));
+        assert!(same.expect("a part").failures.is_empty(), "{said}");
+        assert_eq!(lane.started().len(), 4, "both are made again");
+        assert_eq!(lane.list("made/unsound.json"), "");
+
+        lane.answers(Lane::HOLDING, tlc::HOLDS, &said::held(9, 8));
+        lane.manifest["models"][0]["runs"][0]["states"] = json!(8);
+        let (other, said) = lane.judge(Some("9"));
+        let failures = other.expect("a part").failures;
+        assert_eq!(failures.len(), 1, "{said}");
+        assert!(
+            failures[0].contains("run 7, 2026-12-27 ended with 0 and said \"7 distinct states\"")
+                && failures[0].contains("run 9 ended with 0 and said \"8 distinct states\""),
+            "{failures:?}"
+        );
+        assert!(lane.list("made/unsound.json").contains("8 distinct states"));
+    }
+
+    /// Turns red if a run that ended with no answer keeps the units behind it
+    /// from being judged, is kept, or lets the judgement pass.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_that_ends_with_no_answer_leaves_the_ones_behind_it_judged() {
+        let lane = Lane::new();
+        lane.answers(Lane::HOLDING, 1, "java.lang.OutOfMemoryError\n");
+        let (judged, said) = lane.judge(Some("7"));
+        assert!(
+            matches!(judged, Err(FormalError::OutOfMemory { .. })),
+            "{said}"
+        );
+        assert!(said.contains("M/M.cfg: not judged: "), "{said}");
+        assert!(said.contains("ok   M_without_part.cfg: violates"), "{said}");
+        assert_eq!(lane.list("made/judged"), "- M/M_without_part.cfg\n");
+        assert_eq!(lane.join("store"), 1);
     }
 
     /// A judgement that writes the records (`--record`) answers a run that

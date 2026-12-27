@@ -42,34 +42,53 @@
 # memory the judge gives it, the judge judged nothing and the gate could not
 # run (`sce_gate_judge_ran` in lib.sh), which is no verdict about the models.
 #
-# The first part also judges docs/formal/quantities.json with
+# The gate also judges docs/formal/quantities.json with
 # `sce-codegen formal quantities` (docs/adr/0119, D4): each JANI model of a
 # document, the second encoding Storm reads, held to the TLA+ module of the same
 # document, its state graph to TLC's and every recorded run of the module to a
 # path of it. Storm is installed as the others are; the system libraries its
 # package asks for are the host image's.
 #
-# The first part also runs the tests of sce-build that a `#[ignore]` keeps out
+# The gate also runs the tests of sce-build that a `#[ignore]` keeps out
 # of the Rust lanes because they run the pinned Java, TLC and Apalache, by
 # the names the gate's `ignored_tests` gives (scripts/lib/ignored_tests.sh,
 # at the end). The two that need TLAPS are formal-theorems'.
+#
+# WHAT A LANE KEEPS (docs/adr/0250). On its own this gate makes every run and
+# reads no other's answer. The hosted lane runs it in one of three other ways:
+#
+#   * to PLAN, with SCE_FORMAL_MODELS_KEPT a directory of the checkout and no
+#     SCE_FORMAL_MODELS_PART: each run of docs/formal/models.json the store
+#     (`store/`) answers is judged from the output kept there, and the units
+#     that ask for one it does not are shared out into parts (`plan/`). TLC is
+#     started for the few runs whose graph is read and no other: a graph is not
+#     kept.
+#   * as a PART, SCE_FORMAL_MODELS_PART its number: the units of
+#     `plan/part-<number>` are judged, and each run made for them that ended in
+#     an answer is left as a record (`made/`).
+#   * for the FIXTURES, SCE_FORMAL_MODELS_PART the word `fixtures` and no
+#     directory: everything beside the runs of docs/formal/models.json, whose
+#     answers are not kept.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # `target/debug/sce-codegen` is built by `codegen-build`, which the registry
 # names as this gate's dependency.
-# In parts (ADR 0120, D3): when SCE_FORMAL_MODELS_SHARD names `k/N`, as the
-# lane's jobs and a landing's units do, the k-th part of this repository's runs
-# and inductive runs (`--units runs`), spread by their recorded weight
-# (`shard_runs` in sce-build/crates/formal/src/formal/models.rs, whose unit test holds the
-# parts to every run once). Unset, every run. Whole,
-# the runs took 1042 s on a hosted runner (job 138489726305, 2026-11-24). The
-# consumer fixture is four states and is judged by the first part alone.
-SHARD_ARGS=()
-FIRST_PART=1
-if [[ -n "${SCE_FORMAL_MODELS_SHARD:-}" ]]; then
-    SHARD_ARGS=(--shard "$SCE_FORMAL_MODELS_SHARD")
-    [[ "$SCE_FORMAL_MODELS_SHARD" == 1/* ]] || FIRST_PART=0
+#
+# How the gate runs, as the header says: whole, plan, part or fixtures.
+KEPT="${SCE_FORMAL_MODELS_KEPT:-}"
+PART="${SCE_FORMAL_MODELS_PART:-}"
+if [[ -z "$KEPT" ]]; then
+    case "$PART" in
+        "") MODE=whole ;;
+        fixtures) MODE=fixtures ;;
+        *) sce_gate_fail "SCE_FORMAL_MODELS_PART names part $PART and SCE_FORMAL_MODELS_KEPT no directory its plan is in" ;;
+    esac
+elif [[ -z "$PART" ]]; then
+    MODE=plan
+else
+    [[ -f "$KEPT/plan/part-$PART" ]] || sce_gate_fail "there is no part $PART in $KEPT/plan"
+    MODE=part
 fi
 
 for tool in java tlc apalache storm; do
@@ -199,7 +218,40 @@ quantities_are_as_declared() {
     (( status == 0 )) || sce_gate_fail "a JANI model is not held to its TLA+ model as $1 declares it"
 }
 
-judge docs/formal/models.json --units runs ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"}
+# This repository's manifest by the runs a lane keeps. The plan is shared out
+# before a red of what was read is said, so the parts make what is missing beside
+# it; which runs a unit lacks is not known before the one ahead of it is made, so
+# what is shared out is units.
+MANIFEST=docs/formal/models.json
+runs_are_planned() {
+    local status=0
+    target/debug/sce-codegen formal models --workers "$WORKERS" --manifest "$MANIFEST" --units runs \
+        --kept "$KEPT" || status=$?
+    sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
+    python3 scripts/lib/kept_runs.py plan --missing "$KEPT/plan/missing" --read "$KEPT/plan/read" \
+        --store "$KEPT/store" --into "$KEPT/plan" || sce_gate_fail "the missing units could not be shared out"
+    (( status == 0 )) || sce_gate_fail "a model is not as $MANIFEST declares it, by what is kept of its runs"
+}
+runs_of_the_part_are_made() {
+    local status=0 kind unit
+    local -a units=()
+    while read -r kind unit; do
+        [[ "$kind" == - ]] || sce_gate_fail "part $PART of $KEPT/plan names $kind $unit, which is no unit"
+        units+=(--unit "$unit")
+    done <"$KEPT/plan/part-$PART"
+    (( ${#units[@]} > 0 )) || sce_gate_fail "part $PART of $KEPT/plan names no unit"
+    target/debug/sce-codegen formal models --workers "$WORKERS" --manifest "$MANIFEST" "${units[@]}" \
+        --kept "$KEPT" --kept-at "${SCE_KEPT_RUNS_AT:-local,none},$(date -u +%F)" || status=$?
+    sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
+    (( status == 0 )) || sce_gate_fail "a model of part $PART is not as $MANIFEST declares it"
+}
+
+case "$MODE" in
+    whole) judge docs/formal/models.json --units runs ;;
+    plan) sce_gate_part "$MANIFEST by what is kept of its runs" runs_are_planned ;;
+    part) sce_gate_part "part $PART of $MANIFEST" runs_of_the_part_are_made ;;
+    fixtures) ;;
+esac
 # Each scenario written into `$1` is the one committed, and each committed one
 # was written: a scenario TLC no longer gives, or gives otherwise, moves the
 # runs every lane recorded of it (docs/adr/0115, D15).
@@ -300,7 +352,7 @@ turnstile_paths() {
     paths_are_committed "$1"
 }
 
-if [[ "$FIRST_PART" == 1 ]]; then
+if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
     judge sce-build/tests/fixtures/formal_consumer/formal/models.json
     judge sce-build/tests/fixtures/formal_theorems/formal/models.json
     judge sce-build/tests/fixtures/formal_houdini/formal/models.json
@@ -933,7 +985,7 @@ fi
 
 # The tests of the judges the Rust lanes cannot run, since they need the pinned
 # Java runtime, TLC and Apalache installed above, run here by their names
-# (scripts/lib/ignored_tests.sh), by the first part alone: a violating run that
+# (scripts/lib/ignored_tests.sh), beside the fixtures: a violating run that
 # names one property of several, the Houdini fixture's fixed point and its
 # record, each printed form of `tla_print` read by TLC as the formula it
 # means, the one graph of the turnstile's states, which decides each check
@@ -961,7 +1013,7 @@ fi
 # obligations discharged
 # under Apalache, their judgments written, judged and recomputed
 # (docs/adr/0169, D6 and D9). The fixture of event runs is formal-traces' (its test is run there).
-if [[ "$FIRST_PART" == 1 ]]; then
+if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
     source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
     sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
         a_violation_among_several_properties_is_of_the_one_the_run_names \

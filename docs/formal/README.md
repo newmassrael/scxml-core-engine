@@ -865,6 +865,18 @@ writes, for a build to declare, and `formal models` refuses it. `--unit <module>
 the declaration and no other unit; it takes no `--shard` or `--only`. A lane that keeps a verdict per key judges
 again only the units whose key moved, and a name no unit of the judgement has is refused as `formal/declaration`.
 
+`--kept <DIR>` judges the runs from the answers a lane keeps (docs/adr/0250). A run is kept by a key of what its tool was
+given: the pinned tools, the arguments and every file, by name and digest, the modules the judge writes among them, and
+never the generator that wrote them. A run `<DIR>/store` answers is not made: its whole output is read again and judged
+as if it had just been written, and the report says of each at which run of the lane, commit and day it was made. A unit
+that asks for a run nothing answers is not judged; it is named in `<DIR>/plan/missing`, and the judgement goes on with
+the next. With `--kept-at <run>,<commit>,<day>` such a run is made instead, and one that ended in an answer the key
+decides is left as `<DIR>/made/<key>.json`: one that held, or one of a single worker that found a violation, since more
+workers find whichever of several comes first. So with `--kept` a run that is to find a violation is given one worker.
+A run `<DIR>/plan/again` holds a record of is made again though the store answers it, and one that answers otherwise
+fails the judgement. `scripts/lib/kept_runs.py` fetches, shares out and joins what the directory holds, as
+`formal-models.yml` does. `--kept` takes no `--record` or `--list`, and no `--units parse`.
+
 `--units parse` makes no run: every module beside the manifest and every module of the semantics the judge carries is
 read by SANY alone, the parser TLC reads a model with, in a process of its own, as many at once as `--workers` says,
 but a lemma module of a theorem: no run of TLC reads one, it extends the library of the TLAPS that proves it
@@ -872,8 +884,7 @@ but a lemma module of a theorem: no run of TLC reads one, it extends the library
 module SANY refuses is one every run that reads it answers 150 for, "SANY refused a module, so TLC checked nothing";
 SANY ends 0 after a semantic error, so its report, not its status, says so. Reading all of `docs/formal` takes seconds
 where the runs take minutes, so the gate `formal-parse` judges it on every push that changes a module or the judge,
-while the gate `formal-models` is audited after landing by `formal-models.yml` on a push to `main` and on its daily
-schedule. Until the gate `formal-parse`, a module TLC could not parse reached `main` twice, on 2026-12-04 and on
+while the gate `formal-models` is audited after landing by `formal-models.yml` on a push to `main`. Until the gate `formal-parse`, a module TLC could not parse reached `main` twice, on 2026-12-04 and on
 2026-12-08, and was found only by that audit.
 
 `sce-codegen formal properties --parse` does the same for the modules the properties judge writes of two documents

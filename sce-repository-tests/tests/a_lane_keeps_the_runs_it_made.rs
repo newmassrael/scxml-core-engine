@@ -651,7 +651,7 @@ fn only_what_a_run_of_main_left_is_read() {
 /// request, and whatever the parts ended with.
 #[test]
 fn only_a_run_of_main_writes_the_store() {
-    for lane in ["genmc-queue"] {
+    for lane in ["genmc-queue", "formal-models"] {
         only_a_run_of_main_writes_the_store_of(lane);
     }
 }

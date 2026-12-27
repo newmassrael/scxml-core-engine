@@ -3398,7 +3398,8 @@ def workflow_starts_for(repo_root: Path, name: str, changed: list[str]) -> bool:
 # shape: `formal-models` ran on every push to main that changed a model, and
 # went red on each from 2026-12-02 on; a Values.tla TLC could not parse reached
 # main on 2026-12-04 and again on 2026-12-08 among those reds. That gate is
-# started on main and now on a clock as well. `formal-parse`, which reads the
+# started on main, and its lane says each run's own verdict (docs/adr/0250);
+# until 2026-12-27 a clock started it as well. `formal-parse`, which reads the
 # modules alone, judged them before landing until its builds were timed over the
 # landing's ceiling (docs/adr/0196, the amendment of 2026-12-24).
 CI_ONLY_RUN_ELSEWHERE: dict[str, str] = {

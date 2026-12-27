@@ -1,8 +1,9 @@
 # ADR 0250 — A run of a model checker is judged once for what it reads: a lane keeps the runs of main by a key of the run and not of the judge, says each answer it reads with the run it came from, and shares out only what is missing
 
 - Status: Accepted (2026-12-27), with what the review asked written into D1, D3 and the order. Built: each run of the
-  two lanes says that it starts, that it ends and how long it took, and `genmc-queue` keeps its runs
-  (`scripts/lib/kept_runs.py`, `scripts/gates/genmc-queue.sh`). Not built: the same of `formal-models`.
+  two lanes says that it starts, that it ends and how long it took, and both lanes keep their runs
+  (`scripts/lib/kept_runs.py`, `scripts/gates/genmc-queue.sh`, `scripts/gates/formal-models.sh`,
+  `sce-build/crates/formal/src/formal/kept_runs.rs`).
 - Date: 2026-12-27
 - Amends, when built: ADR 0230 D2 (what a key holds) and D5 ("no lane reads the store"), for the store of a lane alone;
   ADR 0120 D3 (parts of a fixed count) for the two lanes named here.
@@ -54,7 +55,14 @@ A run that is asked for a graph, whose answer is not its output alone, is made e
 
 A run that ended with no verdict: out of memory, cut, refused by its parser, not started. And a violation found by more
 than one worker, which the threads choose (ADR 0230 D4); so a run declared to violate is made with one worker, and its
-answer is then a function of its key as a holding run's is. That GenMC explores in one fixed order is to be shown by
+answer is then a function of its key as a holding run's is. The same holds of a run that ends because an action left a
+variable with no value: TLC ends as it does on an error of its own, but the variables it names are the answer such a run
+is declared to give, so of one worker it is kept too.
+
+The workers are in the record and not in the key. A record of one worker answers a run given any number; one of more
+answers no run given one, since a run is given one worker where its depth is read, and only one worker's search tells it.
+
+That GenMC explores in one fixed order is to be shown by
 making each harness's runs twice before the first record is kept.
 
 ### D3. The store of a lane is an artifact of its last run of main
@@ -90,6 +98,11 @@ One job plans: it lists the keys, takes out what the store answers and spreads t
 parts as hold each to about 30 minutes, at most eight. The seconds are the record's under the run's name, for a run
 whose key moved took about as long before; a run never timed counts as the longest there is. Nothing missing is no
 part, and the plan's job is the whole lane.
+
+For `formal-models` what is shared out is a unit of the manifest: an inductive entry makes its second run out of what the
+first answered, and Houdini each of its runs out of the one before, so which runs a unit lacks is not known until it is
+judged. The part that judges a unit reads those of its runs the store answers. The fixtures of the judges, the
+quantities and the tests run by name keep nothing and are a job of their own.
 
 A part cut at its limit names the runs it was in, from the lines each run now prints as it starts and ends. A run that
 is longer than a job's limit alone is found that way, by name, and is repaired in its model: no split of the lane

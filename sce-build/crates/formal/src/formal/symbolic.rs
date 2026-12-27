@@ -78,6 +78,7 @@ use serde_json::Value;
 
 use super::apalache;
 use super::document_flat::NO_OVERFLOW;
+use super::kept_runs::{self, KeptRuns};
 use super::models::{self, Model, RunDecl};
 use super::tlc;
 use super::FormalError;
@@ -376,9 +377,11 @@ pub fn judged(symbolic: &Symbolic, answer: &apalache::Answer) -> Option<String> 
 /// `model`, for `length` steps, the configurations and modules in `formal`,
 /// those of its unit, a module the manifest imports among them
 /// (`super::units`, docs/adr/0220 and docs/adr/0226). None where it agrees
-/// with TLC; otherwise what is wrong and what Apalache printed.
+/// with TLC; otherwise what is wrong and what Apalache printed. The answer is
+/// asked of `kept` first, the runs a lane keeps, where the judgement is given
+/// them.
 pub fn check_run(
-    tools: apalache::Tools<'_>,
+    (tools, kept): (apalache::Tools<'_>, Option<&KeptRuns>),
     memory: tlc::Memory,
     formal: &Path,
     model: &Model,
@@ -387,7 +390,8 @@ pub fn check_run(
     length: u32,
 ) -> Result<Option<(String, String)>, FormalError> {
     let asked = asked(formal, model, symbolic, run);
-    let answer = apalache::run(&apalache_run(tools, memory, formal, &asked, length))?;
+    let answer =
+        kept_runs::apalache_run(kept, &apalache_run(tools, memory, formal, &asked, length))?;
     Ok(judged(symbolic, &answer).map(|why| (why, answer.output)))
 }
 

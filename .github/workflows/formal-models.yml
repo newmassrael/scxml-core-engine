@@ -50,6 +50,8 @@ on:
       - 'sce-build/tests/formal_judge.rs'
       - 'sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs'
       - 'scripts/lib/ignored_tests.sh'
+      # What fetches, shares out and joins the runs the lane keeps.
+      - 'scripts/lib/kept_runs.py'
       - '.github/workflows/formal-models.yml'
   pull_request:
     branches: [ main ]
@@ -72,22 +74,19 @@ on:
       - 'sce-build/tests/formal_judge.rs'
       - 'sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs'
       - 'scripts/lib/ignored_tests.sh'
+      # What fetches, shares out and joins the runs the lane keeps.
+      - 'scripts/lib/kept_runs.py'
       - '.github/workflows/formal-models.yml'
-  # A clock beside the change set. The lane is audited after landing (the gate
-  # formal-models is `ci_only`), and a run of main that ends red is read in the
-  # next round: from 2026-12-02 to 2026-12-08 every run of main ended red, and a
-  # new red, a Values.tla TLC could not parse, arrived among the old ones. A run
-  # of main every day gives the reader of main's runs a verdict that no push
-  # selected, and one the image and the tools fetched afresh give, even in a
-  # week no model changes. 16:29 UTC is 01:29 in Korea, off the hour GitHub
-  # schedules cluster on.
-  schedule:
-    - cron: '29 16 * * *'
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
+
+# The run a record is made at, in the image and beside it alike
+# (`made_here` in scripts/lib/kept_runs.py).
+env:
+  SCE_KEPT_RUNS_AT: ${{ github.run_id }},${{ github.sha }}
 
 jobs:
   # Every module the runs read, read by SANY alone and no run made: the gate
@@ -142,29 +141,21 @@ jobs:
         if: always() && steps.compile-cache.outcome == 'success'
         run: sccache --show-stats
 
-  # The runs and the inductive runs in three parts, one job each, spread by the
-  # states each run records (`shard_runs` in sce-build/crates/formal/src/formal/models.rs,
-  # whose unit test holds the parts to every run once); the symbolic runs are
-  # formal-symbolic.yml's. Whole, the runs took 1042 s
-  # (job 138489726305, 2026-11-24), the largest 248 s, so three parts are
-  # about six minutes each beside the generator's build every job pays.
-  formal-models:
-    name: Formal Models (part ${{ matrix.shard }} of 3)
+  # Everything the gate judges beside the runs of docs/formal/models.json: the
+  # fixtures of each judge, the quantities and the tests run by name. Their
+  # answers are not kept, so they are judged at every run of the lane.
+  fixtures:
+    name: Formal Models (fixtures)
     runs-on: ubuntu-24.04
-    # Raised from 75 on 2026-12-24: 22 of the last 42 parts run on main were cut
-    # there, a verdict lost rather than a red, and part 3 took 67 and 73 the two
-    # times it ended.
+    # Raised from 75 on 2026-12-24, when this work was a third of the runs' as
+    # well: 22 of the last 42 jobs run on main were cut there, a verdict lost
+    # rather than a red.
     timeout-minutes: 150
     # `packages: read` pulls the gate's image
     # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:
       contents: read
       packages: read
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        shard: [1, 2, 3]
 
     steps:
       - name: Checkout Repository
@@ -202,7 +193,7 @@ jobs:
       - name: Formal models gate
         env:
           SCE_GATE_NO_FAIL_FAST: "1"
-          SCE_FORMAL_MODELS_SHARD: ${{ matrix.shard }}/3
+          SCE_FORMAL_MODELS_PART: fixtures
         run: scripts/gate formal-models
 
       # What the compile cache answered of this job, and what it could not
@@ -210,3 +201,239 @@ jobs:
       - name: Report what the compile cache answered
         if: always() && steps.compile-cache.outcome == 'success'
         run: sccache --show-stats
+
+  # ## A run is made once for what it reads (docs/adr/0250)
+  #
+  # The runs of docs/formal/models.json are over four hundred, and hardly any push
+  # changes what one of them reads. So the lane keeps each run it made, by a key
+  # of the pinned tools, their arguments and the files they were given, and makes
+  # those main has no answer for:
+  #
+  #   plan  judges every unit the store answers from the output kept there, and
+  #         shares out the units it does not by the seconds they took last;
+  #   make  is one job a part, and leaves each run as it ends, so a part that is
+  #         cut loses the run it was in and no other;
+  #   keep  joins what the parts made to the store it began from, on main alone.
+  #
+  # The generator is in no key: it writes what a tool is given, which is, and
+  # reads the output, which it reads anew at every run of the lane. The symbolic
+  # runs are formal-symbolic.yml's.
+  #
+  # ONLY A RUN OF MAIN WRITES THE STORE. The job that keeps runs on
+  # refs/heads/main and never for a pull request, and the reader asks the platform
+  # for the runs of main by their event, so what a pull request's run leaves under
+  # the same name is never listed (`fetch` in scripts/lib/kept_runs.py).
+  #
+  # No clock starts the lane: a day on which nothing a run reads has moved would
+  # read every answer and make one, which says nothing a push did not.
+  plan:
+    name: What main keeps, and what is missing
+    runs-on: ubuntu-24.04
+    # packages: read pulls the gate's image; actions: read lists this workflow's
+    # runs on main and what they left.
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    timeout-minutes: 90
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # The store of the last run of main, and what the parts of a later one that
+      # ended before its join had left.
+      - name: Read what main keeps
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          python3 scripts/lib/kept_runs.py fetch --workflow formal-models.yml --lane formal-models --into tmp/from-main
+          python3 scripts/lib/kept_runs.py join --into tmp/formal-models-kept/store tmp/from-main/*/
+
+      - name: Install Rust Toolchain
+        uses: ./.github/actions/install-rust
+
+      - name: Compile through the shared compile cache
+        id: compile-cache
+        uses: ./.github/actions/compile-cache
+
+      - name: Pull the gate's image
+        uses: ./.github/actions/gate-image
+
+      - name: Restore the Java runtime, TLC, Apalache and Storm
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cache/sce-gate-containers/formal-models/home/.cache/sce-formal
+            ~/.cache/sce-gate-containers/formal-models/home/.local/apalache
+            ~/.cache/sce-gate-containers/formal-models/home/.local/jdk
+            ~/.cache/sce-gate-containers/formal-models/home/.local/tlc
+            ~/.cache/sce-gate-containers/formal-models/home/.local/storm
+          # What a procedure puts in a place is its own as much as the pins': the
+          # key reads both, as a build machine's tool store does.
+          key: tlc-apalache-storm-${{ hashFiles('tools/formal/toolchain.json', 'tools/formal/install/java.sh', 'tools/formal/install/tlc.sh', 'tools/formal/install/source_of_commit.sh', 'tools/formal/install/apalache.sh', 'tools/formal/install/storm.sh') }}
+
+      # Names no part, so the gate plans. Red where a run that was read is not
+      # what the manifest declares; the plan is written all the same.
+      - name: Judge what is kept and name what is missing
+        env:
+          SCE_GATE_NO_FAIL_FAST: "1"
+          SCE_FORMAL_MODELS_KEPT: tmp/formal-models-kept
+        run: scripts/gate formal-models
+
+      - name: Hand the parts on
+        id: parts
+        if: always()
+        run: echo "parts=$(cat tmp/formal-models-kept/plan/parts.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the plan and the store it read
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: formal-models-plan
+          path: tmp/formal-models-kept/
+          retention-days: 30
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Report what the compile cache answered
+        if: always() && steps.compile-cache.outcome == 'success'
+        run: sccache --show-stats
+
+  make:
+    name: Formal Models (part ${{ matrix.part }})
+    needs: plan
+    # Beside a red of the plan too: what was read says nothing about what is
+    # missing. No part where nothing is.
+    if: ${{ !cancelled() && needs.plan.outputs.parts != '' && needs.plan.outputs.parts != '[]' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    # A part is planned to hold about half an hour by the seconds its units took
+    # last (`PART_SECONDS` in scripts/lib/kept_runs.py). The limit is for the units
+    # nobody has timed, and for one that alone is longer: the gate is ended a
+    # little before its job, so what the part did make is still handed on, and the
+    # judge's lines, which say when each run starts and ends, name the one it was
+    # in.
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Install Rust Toolchain
+        uses: ./.github/actions/install-rust
+
+      - name: Compile through the shared compile cache
+        id: compile-cache
+        uses: ./.github/actions/compile-cache
+
+      - name: Pull the gate's image
+        uses: ./.github/actions/gate-image
+
+      - name: Restore the Java runtime, TLC, Apalache and Storm
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cache/sce-gate-containers/formal-models/home/.cache/sce-formal
+            ~/.cache/sce-gate-containers/formal-models/home/.local/apalache
+            ~/.cache/sce-gate-containers/formal-models/home/.local/jdk
+            ~/.cache/sce-gate-containers/formal-models/home/.local/tlc
+            ~/.cache/sce-gate-containers/formal-models/home/.local/storm
+          # What a procedure puts in a place is its own as much as the pins': the
+          # key reads both, as a build machine's tool store does.
+          key: tlc-apalache-storm-${{ hashFiles('tools/formal/toolchain.json', 'tools/formal/install/java.sh', 'tools/formal/install/tlc.sh', 'tools/formal/install/source_of_commit.sh', 'tools/formal/install/apalache.sh', 'tools/formal/install/storm.sh') }}
+
+      - name: Download the plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: formal-models-plan
+          path: tmp/formal-models-kept
+
+      - name: Formal models gate
+        timeout-minutes: 210
+        env:
+          SCE_GATE_NO_FAIL_FAST: "1"
+          SCE_FORMAL_MODELS_KEPT: tmp/formal-models-kept
+          SCE_FORMAL_MODELS_PART: ${{ matrix.part }}
+        run: scripts/gate formal-models
+
+      # Kept as long as the store: a later run of main reads these where this
+      # one ends before its join.
+      - name: Upload what this part made
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: formal-models-part-${{ matrix.part }}
+          path: tmp/formal-models-kept/made/
+          retention-days: 90
+          if-no-files-found: warn
+          overwrite: true
+
+      - name: Report what the compile cache answered
+        if: always() && steps.compile-cache.outcome == 'success'
+        run: sccache --show-stats
+
+  keep:
+    name: Formal Models
+    needs: [plan, make]
+    # Whatever the parts ended with, on main and nowhere else.
+    if: ${{ always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Download the plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: formal-models-plan
+          path: tmp/formal-models-kept
+
+      - name: Download what the parts made
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: formal-models-part-*
+          path: tmp/parts
+
+      # The plan names the runs of the units it judged and the first run each
+      # other unit lacks; the part that judges such a unit names the rest.
+      - name: Join them to the store
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          named=(--named tmp/formal-models-kept/plan/named)
+          for list in tmp/parts/*/named; do named+=(--named "$list"); done
+          python3 scripts/lib/kept_runs.py join "${named[@]}" --into tmp/joined \
+            tmp/formal-models-kept/store tmp/parts/*/
+
+      - name: Upload the store
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: formal-models-kept
+          path: tmp/joined/
+          retention-days: 90
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Say what was made and what was read
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          lists=(--named tmp/formal-models-kept/plan/named --missing tmp/formal-models-kept/plan/missing)
+          for list in tmp/parts/*/named; do lists+=(--named "$list"); done
+          for list in tmp/parts/*/judged; do lists+=(--judged "$list"); done
+          python3 scripts/lib/kept_runs.py says "${lists[@]}" --store tmp/joined

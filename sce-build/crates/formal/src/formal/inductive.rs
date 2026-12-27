@@ -38,6 +38,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::apalache;
+use super::kept_runs::{self, KeptRuns};
 use super::models::{self, Model};
 use super::progress;
 use super::tlc;
@@ -337,9 +338,10 @@ pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
 /// `formal`, those of its unit, a module the manifest imports among them
 /// (`super::units`, docs/adr/0220 and docs/adr/0226): each obligation it
 /// checks in turn, stopping at the first answer that is not as declared. None where every answer is; otherwise what is wrong and what
-/// Apalache printed for it.
+/// Apalache printed for it. Each answer is asked of `kept` first, the runs a
+/// lane keeps, where the judgement is given them.
 pub fn check_run(
-    tools: apalache::Tools<'_>,
+    (tools, kept): (apalache::Tools<'_>, Option<&KeptRuns>),
     memory: tlc::Memory,
     formal: &Path,
     model: &Model,
@@ -352,7 +354,7 @@ pub fn check_run(
     for obligation in obligations(run) {
         let (init, invariants, length) = asked(obligation, inductive);
         let _step = progress::step(format!("obligation {}", obligation.name()));
-        let answer = apalache::run(&apalache::Run {
+        let asked = apalache::Run {
             tools,
             memory,
             sources: formal,
@@ -364,7 +366,8 @@ pub fn check_run(
             invariants: &invariants,
             length,
             disabled: apalache::Disabled::Kept,
-        })?;
+        };
+        let answer = kept_runs::apalache_run(kept, &asked)?;
         if let Some(why) = answer_judged(run, obligation, answer.status) {
             return Ok(Some((why, answer.output)));
         }

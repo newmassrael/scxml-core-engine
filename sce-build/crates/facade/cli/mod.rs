@@ -19118,6 +19118,20 @@ enum FormalCommand {
         /// `--record`.
         #[arg(long)]
         list: bool,
+        /// Read each run from the runs a lane keeps under this directory,
+        /// where one before it answered (docs/adr/0250), and judge the answer
+        /// anew. A unit that asks for a run nothing answers is left as
+        /// missing and is not judged, and the rest are; `--kept-at` makes such
+        /// a run. The directory is laid out as scripts/lib/kept_runs.py of
+        /// SCE's repository lays it out. Takes no `--record` or `--list`, and
+        /// no `--units parse`.
+        #[arg(long, value_name = "DIR")]
+        kept: Option<PathBuf>,
+        /// Make each run `--kept` holds no answer of and keep it there, as made
+        /// at this run of the lane, at this commit, on this day (YYYY-MM-DD).
+        #[arg(long, value_name = "RUN,COMMIT,DAY", requires = "kept",
+              value_parser = crate::formal::kept_runs::made_at_spec)]
+        kept_at: Option<crate::formal::kept_runs::MadeAt>,
     },
     /// Prove every theorem a models manifest declares, with the pinned TLAPS
     /// (docs/adr/0179, D4 and D5).
@@ -20224,11 +20238,20 @@ fn cmd_formal(judge: FormalCommand) {
             record,
             unit,
             list,
+            kept,
+            kept_at,
         } => {
             if list && (shard.is_some() || only.is_some() || !unit.is_empty() || record) {
                 cli_exit(CliError::Usage {
                     detail: "formal models: --list judges nothing and lists every unit --units \
                              takes; it takes no --shard, --only, --unit or --record"
+                        .to_string(),
+                });
+            }
+            if kept.is_some() && (list || record || matches!(units, FormalUnits::Parse)) {
+                cli_exit(CliError::Usage {
+                    detail: "formal models: --kept reads the answers of runs; it takes no --list \
+                             or --record, and no --units parse"
                         .to_string(),
                 });
             }
@@ -20277,6 +20300,13 @@ fn cmd_formal(judge: FormalCommand) {
                         .to_string(),
                 });
             }
+            let kept = match kept
+                .map(|dir| crate::formal::kept_runs::KeptRuns::at(&dir, kept_at))
+                .transpose()
+            {
+                Ok(kept) => kept,
+                Err(err) => leave(err),
+            };
             let options = models::Options {
                 only: only.as_deref(),
                 shard,
@@ -20285,6 +20315,7 @@ fn cmd_formal(judge: FormalCommand) {
                 resources: crate::formal::tlc::Resources { workers, memory },
                 jobs,
                 record,
+                kept: kept.as_ref(),
             };
             if let Err(err) = judged(|report| models::check(&manifest, &options, report)) {
                 leave(err);

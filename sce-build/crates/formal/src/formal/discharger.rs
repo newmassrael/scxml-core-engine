@@ -233,6 +233,7 @@ pub fn discharge(chosen: &Chosen<'_>, with: Discharging<'_>) -> Result<Ended, Fo
     let variables = tla_lex::read(&model.flat).variables;
     let checker = ApalacheChecker {
         tools: with.tools,
+        kept: None,
         memory: with.memory,
         // The flat module is whole: it reads no module a models manifest
         // imports (docs/adr/0220).

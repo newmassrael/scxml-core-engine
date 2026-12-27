@@ -21,11 +21,13 @@
     # `sce-codegen formal install` fetches and unpacks the pinned tool with.
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
-    # Its runs are spread over the lane's three jobs when SCE_FORMAL_MODELS_SHARD
-    # names `k/N` (`shard_runs` in sce-build/crates/formal/src/formal/models.rs): whole, they took
-    # 1042 s on a hosted runner (job 138489726305). A plan makes one unit per
-    # part (`shard_count`).
-    "shard_env": "SCE_FORMAL_MODELS_SHARD",
+    # What its lane sets for it, handed into the image (`container_env`): the
+    # directory of the runs the lane keeps, the part a job makes of the ones it
+    # lacks and the run of the lane that makes them ("WHAT A LANE KEEPS" in
+    # scripts/gates/formal-models.sh, docs/adr/0250). Not a `shard_env`: how many
+    # parts there are is the lane's plan of that run, so the gate anywhere else
+    # makes every run.
+    "container_env": ["SCE_FORMAL_MODELS_KEPT", "SCE_FORMAL_MODELS_PART", "SCE_KEPT_RUNS_AT"],
     # The judge and its pins are sce-build's (docs/adr/0146), and the consumer
     # fixture is judged with this repository's models. The quantities judge
     # (docs/adr/0119, D4) writes the JANI model of W3C test 403c again from its
@@ -36,6 +38,8 @@
               # The fixture of the judge of theorems (docs/adr/0179), whose
               # runs are judged as any models manifest's.
               "sce-build/tests/fixtures/formal_theorems/**",
+              # The fixture of Houdini (docs/adr/0156, D9).
+              "sce-build/tests/fixtures/formal_houdini/**",
               # The imports fixture (docs/adr/0220): two manifests, one of
               # which imports a module of the other.
               "sce-build/tests/fixtures/formal_imports/**",
@@ -48,8 +52,10 @@
               # under sce-build/crates/formal/src/formal, above).
               "sce-build/tests/formal_judge.rs",
               "sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs",
-              "scripts/lib/ignored_tests.sh"],
-    # The tests marked `#[ignore]` that the first part runs by name with
+              "scripts/lib/ignored_tests.sh",
+              # What fetches, shares out and joins the runs the lane keeps.
+              "scripts/lib/kept_runs.py"],
+    # The tests marked `#[ignore]` that the gate runs by name with
     # `--ignored`, by the file each is in: they need the pinned Java runtime,
     # TLC and Apalache this gate installs, which no Rust lane has. The
     # self-test (`ignored-tests-are-run`) holds each to being ignored in its
@@ -103,7 +109,7 @@
     "ci_only": "Every model is explored whole (the largest, BroadcastLog, 15.4 million "
                "states), which takes minutes of a push that has five for everything. "
                "formal-models.yml runs it on every change to a model or its judge.",
-    # The figure predates the first part's tests by name (`ignored_tests`):
+    # The figure predates the tests by name (`ignored_tests`):
     # the build of sce-build's `formal_judge` suite in the image's kept
     # target, and three tests over fixtures of a few states, one of them a
     # Houdini search under Apalache. Its next measurement reads them.
@@ -114,7 +120,7 @@
     "cache": True,
     # Keyed on the whole tree. Its judges alone read inside the triggers and
     # the runner's inputs (`bx --checks prepush --learn formal-models`, pc2,
-    # 2026-11-24: 124 reads and 4 listings), but the first part also runs
+    # 2026-11-24: 124 reads and 4 listings), but the gate also runs
     # sce-build's ignored tests (`ignored_tests`, run by name), and
     # `cargo test` compiles what no build of the generator does: the
     # dev-dependencies, and the library's test modules, whose compiled-in

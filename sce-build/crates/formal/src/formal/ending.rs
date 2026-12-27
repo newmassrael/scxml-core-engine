@@ -733,6 +733,7 @@ pub(crate) mod tests {
                 tool: Path::new(&tool),
                 java_home: Path::new("/nonexistent"),
             },
+            kept: None,
             memory: tlc::Memory::of_total(4096),
             formal: sources.path(),
             module: "M",

@@ -62,6 +62,7 @@ use serde_json::Value;
 
 use super::apalache;
 use super::inductive::is_name;
+use super::kept_runs::{self, KeptRuns};
 use super::models::{self, Manifest, Model, Records};
 use super::progress;
 use super::theorems::{Action, Library};
@@ -1179,6 +1180,9 @@ pub fn asked(obligation: Obligation<'_>) -> (String, String, u32) {
 /// execution of at most the obligation's steps.
 pub struct ApalacheChecker<'a> {
     pub tools: apalache::Tools<'a>,
+    /// The runs a lane keeps, asked for each answer first, where the judgement
+    /// is given them.
+    pub kept: Option<&'a KeptRuns>,
     pub memory: tlc::Memory,
     /// The directory of the modules each run reads: of a models manifest's
     /// entry, those of its unit, a module the manifest imports among them
@@ -1218,7 +1222,7 @@ impl ApalacheChecker<'_> {
                 checked.len()
             ),
         });
-        apalache::run(&apalache::Run {
+        let asked = apalache::Run {
             tools: self.tools,
             memory: self.memory,
             sources: self.formal,
@@ -1230,7 +1234,8 @@ impl ApalacheChecker<'_> {
             invariants: &invariants,
             length,
             disabled: apalache::Disabled::Kept,
-        })
+        };
+        kept_runs::apalache_run(self.kept, &asked)
     }
 }
 

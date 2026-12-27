@@ -115,6 +115,9 @@
 //!   as it starts and how far its search has gone.
 //! - [`discharge`]: the discharge cache of ADR 0169, D6: what a discharger
 //!   concluded, kept under the digest of its inputs (ADR 0179, D5).
+//! - [`kept_runs`]: the runs of TLC and of Apalache a lane keeps, each under
+//!   the digest of what it was given, and read by a later judgement of a
+//!   models manifest (ADR 0250).
 //! - `attestation` (the `cli` feature's): the integrator's namespace of that
 //!   cache, each record an in-toto statement of one obligation's judgment
 //!   signed by an executor, its revocation and its sampling (ADR 0169, D6).
@@ -177,6 +180,7 @@ pub mod iteration;
 #[cfg(feature = "cli")]
 pub mod judge;
 pub mod kani;
+pub mod kept_runs;
 mod lift_text;
 pub mod models;
 pub mod obligations;
@@ -412,8 +416,8 @@ fn carried_modules(reader: iteration::Reader) -> Vec<(&'static str, &'static str
 /// copy of each module of the semantics it carries as `reader` reads it
 /// ([`carried_modules`]), then `extra` (name, text), each over a file of the
 /// same name before it. It is the one account of what a run reads beside the
-/// tool: [`stage_modules`] writes it, and the store of runs keys a run by it
-/// (`run_store`), so no run reads what its key leaves out.
+/// tool: [`stage_modules`] writes it, and each store of runs keys a run by it
+/// (`run_store`, `kept_runs`), so no run reads what its key leaves out.
 pub(crate) fn staged_files(
     sources: &std::path::Path,
     extra: &[(String, String)],
