@@ -52,13 +52,14 @@ syn = { version = "2", features = ["parsing", "full", "visit", "visit-mut", "pri
 sha2 = { workspace = true }
 # The documents of the TTCN-3 lane, read as XML (`src/lane_corpus.rs`).
 roxmltree = "0.20"
+# The names a shell script expands, found in its text (`src/shell_names.rs`).
+regex = "1"
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # The validator the wire schemas of `schemas/` are held by, with the 2020-12 draft they are of.
 jsonschema = { version = "0.18", default-features = false, features = ["draft202012"] }
-regex = "1"
 # The generator's sources and the tests read as Rust, for the `Language` sites a new backend must
 # be decided at (`a_backend_is_decided_at_every_site_and_listed_once`).
 syn = { version = "2", features = ["parsing", "full", "visit"] }

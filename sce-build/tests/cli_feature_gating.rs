@@ -229,41 +229,28 @@ const TARGET_SUBCOMMANDS: &[&str] = &["cargo test", "cargo clippy", "cargo check
 /// Continuation backslashes join lines, so a command split for width is
 /// one string here.
 ///
-/// A variable the file assigns on a line of its own (`features=cli,...`) is
-/// read with its value in every command after it, as the shell runs them: a
-/// reader that took `$features` for a feature list would see neither a command
-/// nor its failure label enable `cli`. So is one a file it sources assigns
-/// ([`sourced`]), looked for in `files`, every command file by its path: every
-/// gate that builds the whole workspace takes its features from
-/// `scripts/lib/workspace_features.sh`.
+/// A variable the file gives one value (`features=cli,...`) is read with it in
+/// every command, as the shell runs them
+/// ([`common::shell_names::with_names_read`]): a reader that took `$features`
+/// for a feature list would see neither a command nor its failure label enable
+/// `cli`. So is one a file it sources assigns, looked for in `files`, every
+/// command file by its path: every gate that builds the whole workspace takes
+/// its features from `scripts/lib/workspace_features.sh`.
 fn cargo_test_commands(text: &str, files: &BTreeMap<String, String>) -> Vec<String> {
     let mut joined: Vec<String> = Vec::new();
     let mut pending = String::new();
-    let mut assigned: BTreeMap<String, String> = BTreeMap::new();
+    let text = common::shell_names::with_names_read(text, |path| files.get(path).cloned());
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('#') {
             continue;
         }
-        if pending.is_empty() {
-            if let Some(library) = sourced(trimmed).and_then(|path| files.get(path)) {
-                // At the start of a line alone: what a function of the library
-                // assigns is given when the function runs, not when it is read.
-                assigned.extend(library.lines().filter_map(assignment));
-                continue;
-            }
-            if let Some((name, value)) = assignment(trimmed) {
-                assigned.insert(name, value);
-                continue;
-            }
-        }
-        let expanded = expand(trimmed, &assigned);
-        if let Some(head) = expanded.strip_suffix('\\') {
+        if let Some(head) = trimmed.strip_suffix('\\') {
             pending.push_str(head);
             pending.push(' ');
             continue;
         }
-        pending.push_str(&expanded);
+        pending.push_str(trimmed);
         joined.push(std::mem::take(&mut pending));
     }
     if !pending.is_empty() {
@@ -274,75 +261,6 @@ fn cargo_test_commands(text: &str, files: &BTreeMap<String, String>) -> Vec<Stri
         .flat_map(|cmd| shell_segments(&cmd))
         .filter(|cmd| TARGET_SUBCOMMANDS.iter().any(|sub| cmd.contains(sub)))
         .collect()
-}
-
-/// The variable a line assigns and its value, when the line is one plain
-/// assignment: `name=value`, the value one word or one quoted string with
-/// nothing the shell would expand or substitute in it.
-fn assignment(line: &str) -> Option<(String, String)> {
-    let (name, value) = line.split_once('=')?;
-    let mut chars = name.chars();
-    let first = chars.next()?;
-    if !(first.is_ascii_alphabetic() || first == '_')
-        || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
-        return None;
-    }
-    let value = match value.as_bytes().first() {
-        Some(b'"') | Some(b'\'') => {
-            let quote = &value[..1];
-            value.strip_prefix(quote)?.strip_suffix(quote)?
-        }
-        _ => value,
-    };
-    if value.contains(|c: char| c.is_whitespace() || matches!(c, '$' | '`' | '"' | '\'')) {
-        return None;
-    }
-    Some((name.to_string(), value.to_string()))
-}
-
-/// The file a line sources, from the repository root, when the line is one
-/// `source "$SCE_REPO_ROOT/<path>"`, which is how a gate script names a library
-/// of `scripts/lib`. A file named any other way is not read here, and a
-/// variable only it assigns stays unexpanded, which reads as no feature.
-fn sourced(line: &str) -> Option<&str> {
-    line.strip_prefix("source \"$SCE_REPO_ROOT/")?
-        .strip_suffix('"')
-}
-
-/// `line` with each `$name` and `${name}` of a variable in `assigned`
-/// replaced by its value; any other `$` is left as it is.
-fn expand(line: &str, assigned: &BTreeMap<String, String>) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(at) = rest.find('$') {
-        out.push_str(&rest[..at]);
-        let after = &rest[at + 1..];
-        let (name, used) = match after.strip_prefix('{') {
-            Some(braced) => match braced.find('}') {
-                Some(end) => (&braced[..end], end + 2),
-                None => ("", 0),
-            },
-            None => {
-                let end = after
-                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                    .unwrap_or(after.len());
-                (&after[..end], end)
-            }
-        };
-        match assigned.get(name) {
-            Some(value) if used > 0 => {
-                out.push_str(value);
-                rest = &after[used..];
-            }
-            _ => {
-                out.push('$');
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 /// One joined line split at the shell operators that end a command.
@@ -652,9 +570,11 @@ fn every_command_that_reaches_a_gated_target_enables_the_feature() {
 /// A feature list a script takes from a library it sources is read through
 /// it, by the command and its failure label alike, and one that names the
 /// library any other way, or a library no command tree holds, is left as the
-/// variable it is, which enables nothing. Turns red if `cargo_test_commands`
-/// stops reading what `sourced` names, or reads what a function of the library
-/// assigns.
+/// variable it is, which enables nothing. So is a list one branch of the script
+/// assigns and another empties, which this suite read as the one that stands
+/// lower. Turns red if `cargo_test_commands` stops reading the names of a
+/// script (`common::shell_names`), reads what a function of the library assigns,
+/// or takes one of two values.
 #[test]
 fn a_feature_list_a_script_sources_is_read_through_it() {
     let files = BTreeMap::from([(
@@ -683,6 +603,7 @@ fn a_feature_list_a_script_sources_is_read_through_it() {
         ("source \"$SCE_REPO_ROOT/scripts/lib/features.sh\"", "LATER"),
         ("source \"$(dirname \"$0\")/../lib/features.sh\"", "ALL"),
         ("source \"$SCE_REPO_ROOT/scripts/lib/no_such.sh\"", "ALL"),
+        ("if quick; then\n    LIST=\nelse\n    LIST=cli\nfi", "LIST"),
     ] {
         for command in read(source, name) {
             assert!(

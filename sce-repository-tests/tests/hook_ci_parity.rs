@@ -63,7 +63,7 @@ fn hook_surface() -> String {
 /// The files [`hook_surface`] reads, each whole and in its order: the hook,
 /// the file it sources, and every gate script by name. A gate's own names are
 /// its own, so what a command of one means by `$name` is read in that file
-/// alone ([`assignments`]).
+/// alone ([`with_names_read`]).
 fn hook_scripts() -> Vec<String> {
     let mut out = vec![
         read("tools/git-hooks/pre-push"),
@@ -91,128 +91,69 @@ fn hook_scripts() -> Vec<String> {
     out
 }
 
-/// The names a shell script gives one plain value, each on a line of its own,
-/// `name=value`: the value bare, or in one pair of quotes, with no space, no
-/// expansion and no quote of its own in it. A name given two values is left
-/// out, since which one a command reads depends on where in the script it
-/// stands.
-fn assignments(script: &str) -> BTreeMap<String, String> {
-    let mut given: BTreeMap<String, Option<String>> = BTreeMap::new();
-    for line in script.lines() {
-        let Some((name, value)) = line.trim().split_once('=') else {
-            continue;
-        };
-        let named = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        let value = ['"', '\'']
-            .iter()
-            .find_map(|quote| {
-                value
-                    .strip_prefix(*quote)
-                    .and_then(|inner| inner.strip_suffix(*quote))
-            })
-            .unwrap_or(value);
-        let plain = !value
-            .chars()
-            .any(|c| c.is_whitespace() || matches!(c, '$' | '`' | '"' | '\'' | '(' | ')' | ';'));
-        if !named || !plain {
-            continue;
-        }
-        given
-            .entry(name.to_string())
-            .and_modify(|held| {
-                if held.as_deref() != Some(value) {
-                    *held = None;
-                }
-            })
-            .or_insert_with(|| Some(value.to_string()));
-    }
-    given
-        .into_iter()
-        .filter_map(|(name, value)| value.map(|value| (name, value)))
-        .collect()
-}
-
-/// `command` with each `$name` and `${name}` that `assigned` gives a value
-/// written as that value; any other expansion is left as it stands.
-fn expand_assigned(command: &str, assigned: &BTreeMap<String, String>) -> String {
-    let expansion =
-        regex::Regex::new(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
-            .expect("pattern");
-    expansion
-        .replace_all(command, |found: &regex::Captures<'_>| {
-            let name = found
-                .get(1)
-                .or_else(|| found.get(2))
-                .expect("one of the two names")
-                .as_str();
-            assigned
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| found[0].to_string())
-        })
-        .into_owned()
-}
-
-/// `script` as its commands read when it runs them: each name it gives one
-/// plain value ([`assignments`]), itself or through a library it sources as
-/// `source "$SCE_REPO_ROOT/<path>"`, written as that value. A name the script
-/// and a library give two values is left as it stands.
+/// `script` as its commands read when it runs them
+/// ([`common::shell_names::with_names_read`]), a library it sources taken from
+/// the checkout.
 fn with_names_read(script: &str) -> String {
-    let mut given = String::new();
-    for line in script.lines() {
-        let library = line
-            .trim()
-            .strip_prefix("source \"$SCE_REPO_ROOT/")
-            .and_then(|path| path.strip_suffix('"'));
-        match library {
-            Some(path) => given.push_str(&read(path)),
-            None => given.push_str(line),
-        }
-        given.push('\n');
-    }
-    expand_assigned(script, &assignments(&given))
+    common::shell_names::with_names_read(script, |path| Some(read(path)))
 }
 
 /// A feature list a gate script names through a variable it sets once, or one
 /// a library it sources sets, is read through it, and a name the script gives
 /// no plain value, or two, is left for the parity test to refuse. Turns red if
-/// `expand_assigned` leaves `$features` unread, if `assignments` reads a name
-/// given twice or a value that is itself an expansion, or if
-/// `with_names_read` passes over the library.
+/// the reader (`common::shell_names`) leaves `$features` unread, reads a name
+/// given twice, one extended after it was given or a value that is itself an
+/// expansion, passes over the library, or reads what a function of the library
+/// assigns.
 #[test]
 fn a_feature_list_named_through_a_variable_is_read_through_it() {
-    let script = "features=cli,sce-rust-mesh/wss\n\
-                  twice=a\n\
-                  twice=b\n\
-                  made=\"$(mktemp)\"\n\
-                  quoted='x'\n\
-                  cargo test --workspace --features \"$features\" --target-dir ${twice} $made $quoted\n";
-    let assigned = assignments(script);
-    assert_eq!(
-        assigned.into_iter().collect::<Vec<_>>(),
-        [
-            ("features".to_string(), "cli,sce-rust-mesh/wss".to_string()),
-            ("quoted".to_string(), "x".to_string()),
-        ]
-    );
-    let command = workspace_suite_invocations(script)
-        .pop()
-        .expect("the sample runs the suite");
-    assert_eq!(
-        expand_assigned(&command, &assignments(script)),
-        "cargo test --workspace --features \"cli,sce-rust-mesh/wss\" --target-dir ${twice} $made x"
-    );
+    let library = "LIST=cli\nset_it() {\n    IN_A_FUNCTION=cli\n}\n";
+    let sources = "source \"$SCE_REPO_ROOT/scripts/lib/a_library.sh\"\n";
+    for (gives, spelled, read_as) in [
+        (
+            "features=cli,sce-rust-mesh/wss",
+            "\"$features\"",
+            "\"cli,sce-rust-mesh/wss\"",
+        ),
+        ("quoted='x'", "${quoted},y", "x,y"),
+        ("same=a\nif true; then\n    same='a'\nfi", "$same", "a"),
+        ("two=a\nif true; then\n    two=b\nfi", "$two", "$two"),
+        ("grown=a\ngrown=\"$grown,b\"", "$grown", "$grown"),
+        ("added=a\nadded+=,b", "$added", "$added"),
+        ("made=\"$(mktemp)\"", "$made", "$made"),
+        (sources, "$LIST", "cli"),
+        (sources, "$IN_A_FUNCTION", "$IN_A_FUNCTION"),
+        (
+            "LIST=a\nsource \"$SCE_REPO_ROOT/scripts/lib/a_library.sh\"",
+            "$LIST",
+            "$LIST",
+        ),
+        (
+            "source \"$SCE_REPO_ROOT/scripts/lib/no_such.sh\"",
+            "$LIST",
+            "$LIST",
+        ),
+    ] {
+        let script = format!("{gives}\ncargo test --workspace --features {spelled}\n");
+        let script = common::shell_names::with_names_read(&script, |path| {
+            (path == "scripts/lib/a_library.sh").then(|| library.to_string())
+        });
+        assert_eq!(
+            workspace_suite_invocations(&script),
+            [format!("cargo test --workspace --features {read_as}")],
+            "{gives}"
+        );
+    }
 
+    // The library every gate of the whole workspace takes its features from.
     let sourcing = "source \"$SCE_REPO_ROOT/scripts/lib/workspace_features.sh\"\n\
                     cargo test --workspace --features \"$SCE_WORKSPACE_SUITE_FEATURES,a/$b\"\n";
-    let library = assignments(&read("scripts/lib/workspace_features.sh"));
-    assert_eq!(
-        workspace_suite_invocations(&with_names_read(sourcing)),
-        [format!(
-            "cargo test --workspace --features \"{},a/$b\"",
-            library["SCE_WORKSPACE_SUITE_FEATURES"]
-        )]
+    let read_as = workspace_suite_invocations(&with_names_read(sourcing));
+    assert!(
+        read_as.len() == 1
+            && read_as[0].starts_with("cargo test --workspace --features \"cli,")
+            && read_as[0].ends_with(",a/$b\""),
+        "{read_as:?}"
     );
 }
 
@@ -342,7 +283,7 @@ fn the_workspace_suite_runs_with_the_same_features_in_hook_and_ci() {
     assert!(
         unread.is_empty(),
         "pre-push names the features of {unread:?} through a variable its script \
-         gives no one plain value (`assignments`), so which suite it runs cannot \
+         gives no one plain value (`common::shell_names`), so which suite it runs cannot \
          be read here"
     );
 

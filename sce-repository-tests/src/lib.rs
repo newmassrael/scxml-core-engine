@@ -34,6 +34,7 @@ pub mod probe_crate;
 pub mod probe_gate;
 pub mod repository;
 pub mod rust_source;
+pub mod shell_names;
 pub mod sourced;
 pub mod test_groups;
 pub mod test_only_modules;

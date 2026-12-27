@@ -27,7 +27,7 @@
 # turn the feature on — and the floor under its sweeping arm.
 
 mutation_tests -p sce-build --test cli_feature_gating
-mutation_targets sce-build/tests/cli_feature_gating.rs
+mutation_targets sce-build/tests/cli_feature_gating.rs sce-repository-tests/src/shell_names.rs
 # Read at run time: the manifest is the declaration under judgement, and the
 # two gate scripts are commands that must enable the feature.
 mutation_runtime_targets sce-build/Cargo.toml scripts/gates/drift-suites.sh
@@ -149,7 +149,7 @@ PY
 # it takes the variable for a feature list: neither the lint nor the compile a
 # landing judges is read as enabling `cli`, and both are offenders.
 mutation_case "the reader stops following the file a script sources" <<'PY'
-edit("sce-build/tests/cli_feature_gating.rs",
+edit("sce-repository-tests/src/shell_names.rs",
      'line.strip_prefix("source \\"$SCE_REPO_ROOT/")?',
      'line.strip_prefix("source \\"$NO_SUCH_ROOT/")?')
 PY
