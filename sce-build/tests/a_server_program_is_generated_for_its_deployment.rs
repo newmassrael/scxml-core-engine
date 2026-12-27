@@ -12,6 +12,9 @@
 //     on the list;
 //   - a machine whose values an operator's file holds (`config_file:`) is
 //     generated with none of them, so one program serves many installations;
+//   - a server that is proved the persons its instances act for is told how, its
+//     configuration names their identity provider, and the run says that no
+//     client the generator writes proves one;
 //   - a name the deployment does not declare, a set of documents beside the
 //     server's own and a language no server is written in are refused, and so is
 //     a machine that calls a function a server cannot be given, by the codes a
@@ -26,6 +29,7 @@ use std::process::{Command, Output};
 const LEDGER: &str = "tests/server/deployments/ledger/deploy.yaml";
 const JOURNAL: &str = "tests/server/deployments/journal/deploy.yaml";
 const PROVISIONING: &str = "tests/server/deployments/provisioning/deploy.yaml";
+const CLUB: &str = "tests/server/deployments/club/deploy.yaml";
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -161,6 +165,39 @@ fn a_provisioning_endpoint_takes_its_issuer_from_the_operators_file() {
             "{file} holds the issuer of an installation"
         );
     }
+}
+
+/// docs/adr/0116, the amendment of 2026-12-27: a machine that reads the person an instance acts
+/// for is served, its root says how the persons are proved, and the schema of its configuration asks
+/// for the provider whole. Red if the root or the schema says nothing of them, or if an operator who
+/// requires a proof is not told that no generated client carries one.
+#[test]
+fn a_server_proved_its_persons_asks_its_operator_for_their_provider() {
+    let out = tempfile::tempdir().expect("an output directory");
+    let ran = orchestrate(CLUB, "club", "rust", out.path(), &[]);
+    assert!(ran.status.success(), "{}", stderr(&ran));
+    assert!(
+        stderr(&ran).contains("no client SCE generates carries one"),
+        "{}",
+        stderr(&ran)
+    );
+
+    let root = std::fs::read_to_string(out.path().join("main.rs")).expect("the root");
+    assert!(
+        root.contains("PersonProof::Required") && root.contains("machine: \"guest\""),
+        "{root}"
+    );
+    let schema = std::fs::read_to_string(out.path().join("club.config.schema.json"))
+        .expect("the schema of its configuration");
+    let schema: serde_json::Value = serde_json::from_str(&schema).expect("JSON");
+    assert!(
+        schema["required"]
+            .as_array()
+            .is_some_and(|required| required.contains(&"identity".into())),
+        "{schema:#}"
+    );
+    let asked = &schema["properties"]["identity"]["required"];
+    assert_eq!(asked.as_array().map(Vec::len), Some(7), "{asked}");
 }
 
 /// The deployment names its documents as `../../documents/<name>.scxml`. Red if

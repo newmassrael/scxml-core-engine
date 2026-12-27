@@ -3289,8 +3289,12 @@ topology:
         # exchange, how long one no session kept yet (and an offer) lives, and
         # how many stand at once. `max_subscriptions` (docs/adr/0152, D8): how
         # many subscriptions one member holds at once, written exactly when an
-        # audience of a `subscribable:` admits the machine.
-        members: { lease_ms: <integer>, provisional_ms: <integer>, max_instances: <integer>, max_subscriptions: <integer> }
+        # audience of a `subscribable:` admits the machine. `person`
+        # (docs/adr/0116, the amendment of 2026-12-27): how long an offer waits
+        # for its proof of a person, and whether an instance may join without
+        # one, written exactly when a generated server (`servers:`) is proved
+        # the person on its binding to the machine.
+        members: { lease_ms: <integer>, provisional_ms: <integer>, max_instances: <integer>, max_subscriptions: <integer>, person: { login_ms: <integer>, proof: required | accepted } }
 
         # The event journal (docs/adr/0114). Optional, on a keyed pool alone.
         # `journal: true` (D1): the sessions keep a journal of the facts their

@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A server whose instances act for persons (docs/adr/0116, the amendment of
+# 2026-12-27): the open machine `guest` is taken only with a proof of a person
+# by the identity provider the configuration names, a scenario's own. The club
+# signs its answers with a key the configuration holds.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      club:
+        source: ../../documents/club.scxml
+        sessions: { key_from: data.key, idle_ms: 300 }
+        bindings:
+          "#guest":
+            transport: https
+            listen: "127.0.0.1:9441"
+            authenticator: key
+            sign: club-door
+            fresh_ms: 600000
+            receipt: durable
+            rate: none
+    servers:
+      club:
+        machines: [club]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: clear
+        stop_within_ms: 20000
+        key_pins: first_use
+  phone:
+    machines:
+      guest:
+        source: ../../documents/client.scxml
+        instances: open
+        members:
+          lease_ms: 600000
+          provisional_ms: 600000
+          max_instances: 8
+          person: { login_ms: 600000, proof: required }
+        persistence: checkpoint
+        bindings:
+          "#club": { transport: https, url: "http://127.0.0.1:9441", authenticator: key, verify: club, receipt: durable }

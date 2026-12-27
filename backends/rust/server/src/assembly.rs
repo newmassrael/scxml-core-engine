@@ -24,6 +24,7 @@ use sce_rust_host_features::{
 use sce_rust_host_http::{NetworkSettings, NetworkTransport};
 use sce_rust_mesh::health::Health;
 use sce_rust_mesh::http_api::{self, DoorSettings, Tokens};
+use sce_rust_mesh::https::principal::{IdentityProof, Login};
 use sce_rust_mesh::https::server::{
     Authenticator, HttpsServer, KeyPins, Listening, PinStore, ServerSettings, StoredTokens,
 };
@@ -32,7 +33,7 @@ use sce_rust_mesh::peers::{HttpsAuthenticator, Machine};
 use sce_rust_mesh::pool::{Pool, PoolConfig, PoolConfigError, StorePart};
 use sce_rust_mesh::queues::Queues;
 use sce_rust_mesh::served::Served;
-use sce_rust_mesh::tls::ServerConfig;
+use sce_rust_mesh::tls::{authorities, ServerConfig};
 use sce_rust_metrics::openmetrics::OpenMetrics;
 use sce_rust_metrics::Metrics;
 use sce_rust_runtime::json::Value;
@@ -43,11 +44,15 @@ use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
 
 use crate::clock::ServerClock;
-use crate::configuration::{Configuration, ListenerConfiguration, SecretSource, KEY_BYTES};
+use crate::configuration::{
+    Configuration, IdentityConfiguration, ListenerConfiguration, SecretSource, KEY_BYTES,
+};
 use crate::credentials;
 use crate::declaration::{Accepts, Declaration, Destination, Destinations, KeyPinning, Listener};
 use crate::exchange::{Exchange, Hosts};
 use crate::exit::{self, Refusal};
+use crate::identity::{OpenIdConnect, Settings};
+use crate::observe::{note, Level};
 use crate::pace::Pace;
 use crate::pools::{ApiEdge, Edge, Kept, Outgoing, Serving, Way};
 use crate::runs::Runs;
@@ -134,6 +139,8 @@ pub struct Assembly {
     pub(crate) exposition: Option<Arc<OpenMetrics>>,
     metrics: Arc<dyn Metrics>,
     queues: Arc<Queues>,
+    /// What judges the proofs of a person, for every address: one server has one identity provider.
+    proofs: Option<Arc<dyn IdentityProof>>,
     pub(crate) calls: Option<SeamCallThreads>,
     pub(crate) standing: Vec<Standing>,
     pub(crate) doors: Vec<Door>,
@@ -168,6 +175,7 @@ impl Assembly {
             &*stores.of(""),
             &mut SystemClock::new(),
         )?;
+        let proofs = configuration.identity.as_ref().map(verifier).transpose()?;
         let exposition = configuration
             .metrics
             .is_some()
@@ -186,6 +194,7 @@ impl Assembly {
             exposition,
             queues: Queues::observed(Arc::clone(&metrics)),
             metrics,
+            proofs,
             calls: declared
                 .seam_threads
                 .and_then(NonZeroUsize::new)
@@ -418,6 +427,9 @@ impl Assembly {
                     if !machine.open_peers.is_empty() {
                         server.keep_members(Arc::clone(&kept.members), &machine);
                     }
+                    if let Some((proofs, logins)) = self.people_of(&machine) {
+                        server.keep_principals(proofs, logins);
+                    }
                     if let Some(values) = pool.values() {
                         server.keep_subscriptions(Arc::clone(values), &machine);
                     }
@@ -450,6 +462,35 @@ impl Assembly {
             runs,
         });
         Ok(())
+    }
+
+    /// What judges the proofs of the persons the instances `machine` is bound to act for, and the
+    /// terms of each open machine of them; none for a machine proved nobody.
+    fn people_of(
+        &self,
+        machine: &Machine,
+    ) -> Option<(Arc<dyn IdentityProof>, Vec<(String, Login)>)> {
+        let person_ttl_ms = self.configuration.identity.as_ref()?.person_ttl_ms;
+        let logins: Vec<(String, Login)> = self
+            .declared
+            .people
+            .iter()
+            .filter(|people| {
+                machine
+                    .open_peers
+                    .iter()
+                    .any(|open| open.peer.name == people.machine)
+            })
+            .map(|people| {
+                let login = Login {
+                    login_ms: people.login_ms,
+                    person_ttl_ms,
+                    proof: people.proof,
+                };
+                (people.machine.to_string(), login)
+            })
+            .collect();
+        (!logins.is_empty()).then_some((Arc::clone(self.proofs.as_ref()?), logins))
     }
 
     /// What the configuration states of the address `listen`.
@@ -698,6 +739,56 @@ impl Assembly {
     }
 }
 
+/// The verifier of the proofs of a person, by the identity provider `stated` names. It asks the
+/// provider for nothing yet, so one that is away stops no start.
+fn verifier(stated: &IdentityConfiguration) -> Result<Arc<dyn IdentityProof>, Refusal> {
+    let refused = |at: &str, why: &dyn Display| {
+        Refusal::new(
+            exit::CONFIG,
+            format!("`/identity{at}` cannot be used: {why}"),
+        )
+    };
+    let settings = Settings {
+        issuer: stated.issuer.clone(),
+        client_id: stated.client_id.clone(),
+        client_secret: secrets::token(
+            &stated.client_secret,
+            "the client secret of the identity provider",
+        )?,
+        redirect: stated.redirect.clone(),
+        max_age_s: stated.max_age_s,
+        subject: stated.subject.clone(),
+        authorities: match &stated.authorities {
+            Some(path) => {
+                let unusable = |why: &dyn Display| {
+                    refused("/authorities", &format_args!("{}: {why}", path.display()))
+                };
+                let text = std::fs::read(path).map_err(|error| unusable(&error))?;
+                authorities(&text).map_err(|error| unusable(&error))?
+            }
+            None => Vec::new(),
+        },
+        reaching: stated
+            .reaching
+            .iter()
+            .enumerate()
+            .map(|(place, block)| {
+                network(block).ok_or_else(|| {
+                    refused(
+                        &format!("/reaching/{place}"),
+                        &format_args!("{block} is no network of an address and a prefix"),
+                    )
+                })
+            })
+            .collect::<Result<_, _>>()?,
+    };
+    let verifier = OpenIdConnect::new(settings, default_provider(), |fault| {
+        note(Level::Error, &format_args!("{fault}"));
+    })
+    .map_err(|error| refused("", &error))?;
+    Ok(Arc::new(verifier))
+}
+
 fn not_pooled(machine: &str, error: &PoolConfigError) -> Refusal {
     // The build judged the machine's table, so what is left is the store's: its identity did not
     // answer, it is the one of another server, or its form keeps less than the machine needs.
@@ -787,6 +878,81 @@ mod tests {
             pins.pinned("phone").expect("a read"),
             Some(KeyPins::pin_of(&[7u8; KEY_BYTES]))
         );
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: a verifier is made of what the configuration
+    /// states with no call to the provider, and what it cannot be made of is refused as the
+    /// configuration's fault, at the member it is of. Red if a start waits for a provider, or goes
+    /// on with one it could never ask.
+    #[test]
+    fn a_verifier_is_made_of_what_the_configuration_states() {
+        let directory = std::env::temp_dir().join(format!(
+            "sce-server-verifier-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        let secret = directory.join("client.secret");
+        sce_rust_crypto::secret_file::create(&secret, "the secret", b"abc\n").expect("a secret");
+        let nothing = directory.join("nothing.pem");
+        std::fs::write(&nothing, "").expect("a file of no certificate");
+        let stated = IdentityConfiguration {
+            // An address of documentation, at which nobody answers.
+            issuer: "https://192.0.2.1/a".to_string(),
+            client_id: "desk".to_string(),
+            client_secret: SecretSource::File(secret),
+            redirect: "https://desk.example/in".to_string(),
+            max_age_s: 3_600,
+            person_ttl_ms: 1_000,
+            subject: "sub".to_string(),
+            authorities: None,
+            reaching: vec!["10.0.0.0/8".to_string()],
+        };
+        assert!(verifier(&stated).is_ok());
+        for (stated, says) in [
+            (
+                IdentityConfiguration {
+                    issuer: "http://id.example".to_string(),
+                    ..stated.clone()
+                },
+                "the issuer",
+            ),
+            (
+                IdentityConfiguration {
+                    redirect: "/in".to_string(),
+                    ..stated.clone()
+                },
+                "the redirect",
+            ),
+            (
+                IdentityConfiguration {
+                    reaching: vec!["10.0.0.0/8".to_string(), "10.0.0.0".to_string()],
+                    ..stated.clone()
+                },
+                "/identity/reaching/1",
+            ),
+            (
+                IdentityConfiguration {
+                    authorities: Some(nothing),
+                    ..stated.clone()
+                },
+                "/identity/authorities",
+            ),
+            (
+                IdentityConfiguration {
+                    client_secret: SecretSource::File(directory.join("no.secret")),
+                    ..stated.clone()
+                },
+                "the client secret",
+            ),
+        ] {
+            let Err(refused) = verifier(&stated) else {
+                panic!("{says}: a verifier was made");
+            };
+            assert_eq!(refused.status(), exit::CONFIG, "{refused}");
+            assert!(refused.text().contains(says), "{says}: {refused}");
+        }
+        std::fs::remove_dir_all(directory).expect("the scratch directory");
     }
 
     #[test]

@@ -146,8 +146,10 @@ Not built, and a server must not count on them:
 - What a generated server does not do, each refused where the program is generated (section 2.6): a server in another
   language than Rust; a machine that takes its peers over another transport than `https`, `http_api` and the store, or dials one; one
   that posts notifications or has a model generate, for which the reference host has no adapter; one that runs a script
-  engine, samples an input at each turn, calls a function of its host outside a seam, or reads the person an instance
-  acts for or a value its opener gives. A program written by hand can serve these.
+  engine, samples an input at each turn, calls a function of its host outside a seam, or reads a value its opener gives.
+  A program written by hand can serve these.
+- A client SCE generates that joins with a proof of a person: where a deployment requires one of every instance
+  (`members.person`, section 2.5), its clients are written by hand, and a build of the server says so.
 - A store on media several machines share, and an exchange routed to the process that holds its key's lease (ADR
   0109, D18): its direction is decided and it is built only once a deployment measures one active process with a
   standby as not enough (section 6).
@@ -473,14 +475,25 @@ section 14; ADR 0113, D1, D4 and D6):
 
 ```yaml
 instances: open
-members: { lease_ms: <integer>, provisional_ms: <integer>, max_instances: <integer> }
+members:
+  lease_ms: <integer>
+  provisional_ms: <integer>
+  max_instances: <integer>
+  person: { login_ms: <integer>, proof: required }      # or accepted; see below
 ```
 
-None of the three has a default. A member a session kept a message of lives `lease_ms` past its last exchange; one
+None of them has a default. A member a session kept a message of lives `lease_ms` past its last exchange; one
 no session kept yet, and an offer, `provisional_ms`, at most `lease_ms`; and at most `max_instances` stand at
 once. The machine's bindings are `https` and dialed by the instance; the server's binding to it names `fresh_ms`
 under `authenticator: key` (ADR 0117, D4), and `sign:` with `verify:` on the instance's side are the program's to
 name (section 0). Refusals: `docs/SCE_ACCEPTED_SUBSET.md` section 2.8.
+
+`person` says how an instance comes to act for a person (ADR 0116, the amendment of 2026-12-27). It is written exactly
+when a server of `servers:` is proved the person on its binding to the machine: under `authenticator: key`, with `sign:`
+on the server's side and `verify:` on the instance's, and `receipt: durable`. `login_ms` is how long an offer waits for its
+proof, as long as a person takes to sign in. `proof: required` takes an instance only with a proof, so no exchange is
+said for nobody; `accepted` lets one join for nobody as well, whose events a document reads as `_x.principal === null`.
+The identity provider is the configuration's (section 2.7, "Who the persons are").
 
 What the program does for it:
 
@@ -619,6 +632,7 @@ program reads it once at its start, from the JSON file its one argument names:
 | `store` | always | the store's file |
 | `key_encryption_key` | the server holds a key ring: its store is sealed, a binding names `sign`, or a machine makes, imports, derives, exports or retires a key, issues an access token, sends a request by `sce-host-http-exchange` or by the world of a seam (`exchanges: true`), or appends to the audit log | where the key is kept |
 | `listeners.<listen>` | for each address of the bindings, by its `listen` | `address`, taken in its place; `certificate`, `chain` and `key`; under `mtls`, `client_authorities` and `certificates`, the SHA-256 thumbprint each client's certificate has; under `key_pins: registered`, `registered_keys`, each client's Ed25519 public key; and the settings of section 2.1. For an address of `http_api`, `tokens` beside `address` and `certificate`: where each token its client is taken with is kept, at least one; and `max_requests`, the most requests in flight at once, with the settings of section 2.1 that bound connections and time |
+| `identity` | a machine of the server is proved the person an instance acts for (section 2.5) | the identity provider, below |
 | `metrics.address` | as wished | where the metrics and the health checks are read (section 10) |
 | `keys` | as wished, when a binding names `sign` or a machine signs, verifies, seals, opens, tags or derives | the keys the documents name by id: `signing`, `symmetric` and `mac`, each where a secret is kept, and `trust`, each set a list of `id` and `public_key` |
 | `credentials.<name>` | for each credential of the deployment | `secret`, and for `oauth2-refresh` `refresh_token`: where each is kept |
@@ -635,6 +649,33 @@ program reads it once at its start, from the JSON file its one argument names:
   same file leaves that one, and a start on another refresh token takes the new one. After `credential_unavailable`,
   which a revoked grant gives, obtain a refresh token, put it in the file and start the server again.
 - **A path** that is not absolute is taken from the directory of the file.
+- **Who the persons are** (ADR 0116, the amendment of 2026-12-27). `identity` names one provider of OpenID Connect, which
+  every address of the server judges proofs by:
+
+  ```json
+  "identity": {
+    "issuer": "https://login.example/tenant",
+    "client_id": "desk",
+    "client_secret": { "file": "client.secret" },
+    "redirect": "https://desk.example/signed-in",
+    "max_age_s": 3600,
+    "person_ttl_ms": 28800000,
+    "subject": "sub"
+  }
+  ```
+
+  - Register the server at the provider as a confidential client with that `redirect`, and have its ID tokens state
+    `auth_time`: some providers do so only for a client set up to.
+  - `max_age_s` is the oldest authentication taken, and `person_ttl_ms` how long an instance then acts for the person:
+    past it the person signs in again.
+  - `subject` is the claim that names the person. `sub` is the only one the standard promises; another, as a directory's
+    object id, is right only where the provider never gives one value to a second person.
+  - A provider within the operator's own network needs two members more: `authorities`, a PEM file of who vouches for its
+    certificate, and `reaching`, the networks it stands in, each a CIDR block. No other address is reached.
+  - The provider is asked for nothing before the first page or proof, so one that is away stops no start. What it cannot
+    do is said on the server's standard error, once a minute at most, and counted (section 10.3).
+  - A page reads where to send the person, and with what, from `GET <base_path>/sce-mesh/login/<machine>` (SCE_MESH.md
+    section 22.4).
 - **What it may hold is closed.** The schema and the program follow one declaration: a member it asks for and the file
   leaves out is refused, and so is one nobody reads, by its JSON pointer. Check a file against
   `<server>.config.schema.json` before a start.

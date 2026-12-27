@@ -2310,7 +2310,12 @@ lives `lease_ms` past its last exchange, one no session kept yet, and an offer,
 `provisional_ms`, and at most `max_instances` stand at once. An open machine
 without the section is refused as `mesh/deploy-invalid-instances`; a field
 below 1, a `provisional_ms` longer than `lease_ms`, or the section on a
-machine that runs once, as `mesh/deploy-invalid-members`. An instance's
+machine that runs once, as `mesh/deploy-invalid-members`. Its member
+`person: { login_ms, proof }`, `proof` one of `required` and `accepted`
+(docs/adr/0116, the amendment of 2026-12-27), says how an instance comes to
+act for a person; it is written exactly when a machine a server of `servers:`
+serves is proved the person on its binding to the open one, and left out
+there, or written anywhere else, it is the same code. An instance's
 origin, `mesh://<machine>/<instance>`, is a Mesh target on the Rust lane, as
 `#peer` is, whether a `targetexpr` computes it or a `target` writes it; every
 other backend refuses a document that writes one, by its backend's name
@@ -2508,9 +2513,8 @@ machines' documents too: a key of `destinations`, `exchanges`, `audit`, `seams`
 or `seam_threads` the documents ask for and the server leaves out, or that they
 do not ask for, is the same code, and a machine no generated server serves is
 `mesh/codegen-server-unsupported`, naming what it asks for: a backend other
-than Rust, a script engine, a value sampled or handed in by its opener, the
-person an instance acts for, a duty, a function of the host outside a seam, a
-child machine the document does not carry, a carried one that calls a seam, or
+than Rust, a script engine, a value sampled or handed in by its opener, a
+duty, a function of the host outside a seam, a child machine the document does not carry, a carried one that calls a seam, or
 an operation the reference host of a server has no adapter for.
 
 #### §2.8.1 `variant_defaults:` (RFC variant-default-overlay Atomic A)

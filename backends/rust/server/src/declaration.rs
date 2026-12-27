@@ -9,6 +9,7 @@
 
 pub use sce_rust_host_features::audit::Personal;
 pub use sce_rust_host_features::destination::Scheme;
+pub use sce_rust_mesh::https::principal::PersonProof;
 pub use sce_rust_mesh::peers::HttpsAuthenticator;
 
 /// One server program.
@@ -31,6 +32,9 @@ pub struct Declaration {
     pub read_every_ms: Option<u64>,
     /// The addresses the machines are reached at.
     pub listeners: &'static [Listener],
+    /// `members.person` of each open machine whose persons the server is proved: empty for a server
+    /// proved none, whose configuration names no identity provider.
+    pub people: &'static [People],
     /// `destinations:`: where a machine's requests may go; `None` when no machine makes one.
     pub destinations: Option<Destinations>,
     /// `exchanges:`: what the servers a machine's keyed requests reach are held to; `None` when no
@@ -72,6 +76,18 @@ pub enum Accepts {
     /// The `http_api` binding: another system's client, by the machine's own protocol, which
     /// proves itself by a token the configuration places (docs/adr/0238, step 8).
     HttpApi,
+}
+
+/// How the instances of an open machine come to act for a person (docs/adr/0116, the amendment of
+/// 2026-12-27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct People {
+    /// The open machine.
+    pub machine: &'static str,
+    /// `login_ms`: how long an offer waits for its proof.
+    pub login_ms: u64,
+    /// `proof`: whether an instance may join for nobody.
+    pub proof: PersonProof,
 }
 
 /// How the `key` authenticator learns the key a name is proved by.

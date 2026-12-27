@@ -47,8 +47,8 @@ macro_rules! servers {
 
 /// A server for each thing a declaration may ask of a configuration beside another: an address
 /// alone, a seam's world, the credential its requests present, the tokens of an API, the keys its
-/// documents name, and all the rest at once.
-const SERVERS: [Server; 6] = servers![ledger, outside, pulling, register, upgrade_2, whole];
+/// documents name, the identity provider it is proved persons by, and all the rest at once.
+const SERVERS: [Server; 7] = servers![ledger, outside, pulling, register, upgrade_2, club, whole];
 
 /// A configuration that states everything `declared` lets one state.
 fn whole(declared: &Declaration) -> Value {
@@ -121,6 +121,19 @@ fn whole(declared: &Declaration) -> Value {
             })
             .collect();
         configuration["credentials"] = Value::Object(credentials);
+    }
+    if !declared.people.is_empty() {
+        configuration["identity"] = json!({
+            "issuer": "https://id.example",
+            "client_id": "a",
+            "client_secret": secret,
+            "redirect": "https://a.example/in",
+            "max_age_s": 60,
+            "person_ttl_ms": 1000,
+            "subject": "sub",
+            "authorities": "ca.pem",
+            "reaching": ["10.0.0.0/8"],
+        });
     }
     if !declared.seams.is_empty() {
         let seams: Map<String, Value> = declared

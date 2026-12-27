@@ -29,7 +29,7 @@ use sce_rust_mesh::https::{
 };
 use sce_rust_mesh::link::LinkEvent;
 use sce_rust_mesh::reconnect::Backoff;
-use sce_rust_server::declaration::Accepts;
+use sce_rust_server::declaration::{Accepts, HttpsAuthenticator};
 use sce_rust_server::Declaration;
 
 use crate::clock::wall_ms;
@@ -231,12 +231,22 @@ pub struct Met {
 }
 
 /// The address the suite's client asks the server `declared` on: the first it takes for the https
-/// binding. `None` for a server only other systems' clients ask ([`crate::api`]).
+/// binding under the authenticator that client proves its name by, `install`. `None` for a server
+/// that has none: only other systems' clients ask it ([`crate::api`]), or instances a scenario
+/// speaks for.
 pub(crate) fn asked_on(declared: &'static Declaration) -> Option<&'static str> {
     declared
         .listeners
         .iter()
-        .find(|listener| matches!(listener.accepts, Accepts::Https { .. }))
+        .find(|listener| {
+            matches!(
+                listener.accepts,
+                Accepts::Https {
+                    authenticator: HttpsAuthenticator::Install,
+                    ..
+                }
+            )
+        })
         .map(|listener| listener.listen)
 }
 

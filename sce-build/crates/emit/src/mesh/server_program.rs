@@ -48,11 +48,13 @@ use crate::forge::seam_call::HostSeam;
 use crate::forge::standard_host;
 use crate::generator::{GeneratedOutput, Language};
 use crate::mesh::deploy::{
-    BindingConfig, DeployConfig, DeviceConfig, MachineConfig, PlatformClass, MAX_MESH_MILLIS,
+    BindingConfig, DeployConfig, DeviceConfig, MachineConfig, PersonConfig, PersonProof,
+    PlatformClass, MAX_MESH_MILLIS,
 };
 use crate::mesh::error::{CodegenError, DeployError, InvalidServerPayload, MeshError};
 use crate::mesh::http_api;
-use crate::mesh::principal::DEFAULT_AUTHENTICATOR;
+use crate::mesh::principal::{proof_of_person, DEFAULT_AUTHENTICATOR};
+use crate::mesh::target::TargetId;
 use crate::model::{Invoke, SCXMLModel};
 
 /// The word of `destinations:` that admits every host of the public internet.
@@ -675,6 +677,73 @@ pub fn validate(cfg: &DeployConfig) -> Result<(), DeployError> {
             validate_parts(&at, server)?;
         }
     }
+    validate_people(cfg)
+}
+
+/// The open machines a server is proved the persons of (docs/adr/0116, D10): those the machine
+/// `machine` is bound to, where the deployment proves it a person.
+fn people<'a>(cfg: &'a DeployConfig, machine: &str) -> Result<BTreeSet<&'a str>, String> {
+    proof_of_person(machine, cfg)?;
+    Ok(cfg
+        .topology
+        .values()
+        .find_map(|device| device.machines.get(machine))
+        .into_iter()
+        .flat_map(|machine| machine.bindings.keys())
+        .map(TargetId::name)
+        .filter(|target| cfg.is_open_machine(target))
+        .collect())
+}
+
+/// Refuse `members.person` left out of an open machine whose persons a server of the deployment is
+/// proved, and written on one whose persons none is, as nothing reads it there.
+fn validate_people(cfg: &DeployConfig) -> Result<(), DeployError> {
+    let served: BTreeSet<&str> = cfg
+        .topology
+        .values()
+        .flat_map(|device| device.servers.values())
+        .flat_map(|server| server.machines.iter().map(String::as_str))
+        .collect();
+    // Each open machine whose persons are proved, by a machine they are proved to.
+    let mut proved: BTreeMap<&str, &str> = BTreeMap::new();
+    for machine in &served {
+        for name in people(cfg, machine).into_iter().flatten() {
+            proved.entry(name).or_insert(machine);
+        }
+    }
+    // Why no server is proved the persons of `open`.
+    let unproved = |open: &str| {
+        served
+            .iter()
+            .find(|machine| {
+                cfg.topology
+                    .values()
+                    .find_map(|device| device.machines.get(**machine))
+                    .is_some_and(|machine| machine.bindings.keys().any(|to| to.name() == open))
+            })
+            .and_then(|machine| Some(format!("of '{machine}', {}", people(cfg, machine).err()?)))
+            .unwrap_or_else(|| "no server (`servers:`) serves a machine bound to it".to_string())
+    };
+    for (name, members) in cfg.open_members() {
+        let reason = match (proved.get(name.as_str()), members.person) {
+            (Some(machine), None) => format!(
+                "'{machine}', which a server serves, is proved the person an instance acts for, \
+                 and no `person:` says how long an offer waits for its proof (`login_ms`) and \
+                 whether one is `required` or `accepted` (`proof`), which have no default"
+            ),
+            (None, Some(_)) => format!(
+                "`person` is written, and no server of the deployment is proved the person an \
+                 instance acts for, so nothing reads it: {}",
+                unproved(&name)
+            ),
+            (Some(_), Some(_)) | (None, None) => continue,
+        };
+        return Err(DeployError::InvalidMembers {
+            machine: name,
+            field: Some("person"),
+            reason,
+        });
+    }
     Ok(())
 }
 
@@ -1094,13 +1163,6 @@ impl MachinePart {
                 "runs a script engine, whose state no checkpoint of a session holds".to_string(),
             ));
         }
-        if model.principal.is_some() {
-            return Err(refuse(
-                "reads the person an instance acts for (`sce:principal`), whose proof a generated \
-                 server does not verify"
-                    .to_string(),
-            ));
-        }
         if let Some(input) = crate::forge::turn_sample::inputs(model).next() {
             return Err(refuse(format!(
                 "samples '{}' from its host as each turn opens (`sce:direction=\"in\"`), and no key \
@@ -1247,6 +1309,14 @@ struct ListenerContext<'a> {
     key_pins: Option<&'static str>,
 }
 
+/// `members.person` of an open machine whose persons the server is proved.
+#[derive(Debug, Serialize)]
+struct PeopleContext<'a> {
+    machine: &'a str,
+    login_ms: u64,
+    proof: &'static str,
+}
+
 #[derive(Debug, Serialize)]
 struct DestinationContext<'a> {
     scheme: &'static str,
@@ -1372,6 +1442,36 @@ impl<'a> Declared<'a> {
 
     pub fn name(&self) -> &'a str {
         self.name
+    }
+
+    /// The open machines whose persons it is proved, each with what the deployment says of them.
+    fn people(&self) -> BTreeMap<&'a str, PersonConfig> {
+        let members = self.cfg.open_members();
+        self.server
+            .machines
+            .iter()
+            .filter_map(|machine| people(self.cfg, machine).ok())
+            .flatten()
+            .filter_map(|name| Some((name, members.get(name)?.person?)))
+            .collect()
+    }
+
+    /// What a build of the server says beside its files: an open machine every instance of which
+    /// is to prove a person, which no client the generator writes does.
+    pub fn notices(&self) -> Vec<String> {
+        self.people()
+            .into_iter()
+            .filter(|(_, person)| person.proof == PersonProof::Required)
+            .map(|(name, _)| {
+                format!(
+                    "Warning: server '{}' takes an instance of '{name}' only with a proof of a \
+                     person (`members.person.proof: required`), and no client SCE generates \
+                     carries one: a client of '{name}' joins as SCE_MESH.md section 22.4 has it, \
+                     written by hand",
+                    self.name
+                )
+            })
+            .collect()
     }
 
     /// Refuse a program in a language no server is written in, before a machine of it is
@@ -1548,7 +1648,20 @@ impl<'a> Declared<'a> {
         let asked = Asked {
             keyring: self.server.store == StoreForm::Sealed || signed || by_key_ring || exchanging,
             keys: signed || uses(&KEYED),
+            identity: !self.people().is_empty(),
         };
+        let people: Vec<PeopleContext<'_>> = self
+            .people()
+            .into_iter()
+            .map(|(machine, person)| PeopleContext {
+                machine,
+                login_ms: person.login_ms,
+                proof: match person.proof {
+                    PersonProof::Required => "Required",
+                    PersonProof::Accepted => "Accepted",
+                },
+            })
+            .collect();
         let listeners: Vec<ListenerContext<'_>> = doors
             .iter()
             .map(|(listen, door)| ListenerContext {
@@ -1681,6 +1794,7 @@ impl<'a> Declared<'a> {
                 stop_within_ms => self.server.stop_within_ms,
                 read_every_ms => self.server.read_every_ms,
                 listeners => listeners,
+                people => people,
                 public_internet =>
                     self.server.destinations == Some(Destinations::PublicInternet),
                 destinations => destinations,
@@ -1754,6 +1868,9 @@ struct Asked {
     keyring: bool,
     /// Whether the configuration may give keys the machines' documents name.
     keys: bool,
+    /// Whether the server is proved the persons its instances act for, by the identity provider the
+    /// configuration names.
+    identity: bool,
 }
 
 /// A JSON Schema of an object of `properties` and no other, of which `required` are given.
@@ -1849,6 +1966,61 @@ fn config_schema(
             .collect();
         properties["credentials"] = object(each.into(), &names);
         required.push("credentials");
+    }
+    if asked.identity {
+        properties["identity"] = object(
+            json!({
+                "issuer": {
+                    "description": "The identity provider, as its tokens name it: an https \
+                                    address, below which it publishes \
+                                    /.well-known/openid-configuration.",
+                    "$ref": "#/$defs/text",
+                },
+                "client_id": reference("text"),
+                "client_secret": reference("secret"),
+                "redirect": {
+                    "description": "The address the provider sends the person back to, as it is \
+                                    registered there.",
+                    "$ref": "#/$defs/text",
+                },
+                "max_age_s": {
+                    "description": "The oldest authentication taken, in seconds.",
+                    "$ref": "#/$defs/count",
+                },
+                "person_ttl_ms": {
+                    "description": "How long an instance acts for the person it proved, in \
+                                    milliseconds.",
+                    "$ref": "#/$defs/count",
+                },
+                "subject": {
+                    "description": "The claim that names the person: sub, or another the provider \
+                                    gives to no second person.",
+                    "$ref": "#/$defs/text",
+                },
+                "authorities": {
+                    "description": "A PEM file of the authorities believed beside the operating \
+                                    system's.",
+                    "$ref": "#/$defs/path",
+                },
+                "reaching": {
+                    "description": "The networks beside the public internet the provider may stand \
+                                    in, each a CIDR block.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": reference("text"),
+                },
+            }),
+            &[
+                "issuer",
+                "client_id",
+                "client_secret",
+                "redirect",
+                "max_age_s",
+                "person_ttl_ms",
+                "subject",
+            ],
+        );
+        required.push("identity");
     }
     if !server.seams.is_empty() {
         let each: serde_json::Map<String, serde_json::Value> = server
@@ -2179,6 +2351,97 @@ topology:
             "{}",
             refused.reason
         );
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: `members.person` stands on an open machine
+    /// exactly where a server the deployment generates is proved the person its instances act for,
+    /// so that nobody is let in for nobody unsaid, and nobody believes a proof is asked where none
+    /// is. Red if either is taken, or if a server is told of the persons of another's.
+    #[test]
+    fn a_person_is_said_of_an_open_machine_exactly_where_a_server_is_proved_one() {
+        let deployed = |person: &str, sign: &str, served: &str| {
+            format!(
+                r##"version: "1.0"
+topology:
+  host:
+    machines:
+      rooms:
+        source: rooms.scxml
+        sessions: {{ key_from: data.key, idle_ms: 60000 }}
+        bindings:
+          "#phone": {{ transport: https, listen: "127.0.0.1:9443", authenticator: key, fresh_ms: 60000{sign}, receipt: durable }}
+      stock:
+        source: stock.scxml
+        sessions: {{ key_from: data.key, idle_ms: 60000 }}
+    servers:
+      desk:
+        machines: [{served}]
+        lease: {{ ttl_ms: 15000, renew_every_ms: 5000 }}
+        store: clear
+        stop_within_ms: 20000
+{pins}  handset:
+    machines:
+      phone:
+        source: phone.scxml
+        instances: open
+        members: {{ lease_ms: 60000, provisional_ms: 1000, max_instances: 4{person} }}
+        persistence: checkpoint
+        bindings:
+          "#rooms": {{ transport: https, url: "https://rooms.example", authenticator: key, verify: rooms, receipt: durable }}
+"##,
+                pins = if served == "rooms" {
+                    "        key_pins: first_use\n"
+                } else {
+                    ""
+                }
+            )
+        };
+        const SIGNED: &str = ", sign: rooms-key";
+        const REQUIRED: &str = ", person: { login_ms: 1000, proof: required }";
+        let cfg = parse_deploy_str(&deployed(REQUIRED, SIGNED, "rooms")).expect("a server proved");
+        let desk = declared(&cfg, "desk").expect("the server");
+        assert_eq!(
+            desk.people(),
+            BTreeMap::from([(
+                "phone",
+                PersonConfig {
+                    login_ms: 1_000,
+                    proof: PersonProof::Required,
+                }
+            )])
+        );
+        let [said] = &desk.notices()[..] else {
+            panic!("{:?}", desk.notices());
+        };
+        assert!(
+            said.contains("'phone'") && said.contains("written by hand"),
+            "{said}"
+        );
+        let accepted = REQUIRED.replace("required", "accepted");
+        let cfg = parse_deploy_str(&deployed(&accepted, SIGNED, "rooms")).expect("a server proved");
+        let desk = declared(&cfg, "desk").expect("the server");
+        assert_eq!(desk.people().len(), 1);
+        assert!(desk.notices().is_empty(), "{:?}", desk.notices());
+
+        for (person, sign, served, says) in [
+            ("", SIGNED, "rooms", "no `person:` says"),
+            (REQUIRED, "", "rooms", "names no `sign:`"),
+            (REQUIRED, SIGNED, "stock", "no server (`servers:`) serves"),
+        ] {
+            match parse_deploy_str(&deployed(person, sign, served)) {
+                Err(DeployError::InvalidMembers {
+                    machine,
+                    field,
+                    reason,
+                }) => {
+                    assert_eq!((machine.as_str(), field), ("phone", Some("person")));
+                    assert!(reason.contains(says), "{says}: {reason}");
+                }
+                other => panic!("{says}: expected InvalidMembers, got {other:?}"),
+            }
+        }
+        parse_deploy_str(&deployed("", "", "rooms")).expect("a server proved nobody");
+        parse_deploy_str(&deployed("", SIGNED, "stock")).expect("a machine no server serves");
     }
 
     /// A refusal stands on the line of the key it is of. Red if its path leads elsewhere, or

@@ -65,7 +65,10 @@ sce-build = { path = "../../sce-build", features = ["cli"] }
 # `conformance`: the kit of the session machine's contract (docs/adr/0112), which the ledger and
 # the generated machines' adapter are each run through.
 sce-rust-mesh = { path = "../../backends/rust/mesh", features = ["https-conformance", "conformance"] }
-# The certificates a server's configuration names, written as the PEM files they are.
+# The TLS the identity provider of a scenario is reached over (docs/adr/0116).
+rustls = { version = "0.23", default-features = false, features = ["std"] }
+# The certificates a server's configuration names, written as the PEM files they are, and the text of
+# a token.
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 # The JSON Schema of a server's configuration is judged by an implementation that is not the
 # generator's, beside the reader of the program.

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A club whose guests come in for themselves (docs/adr/0116): each `club.enter` is
+  answered with the subject its sender acts for, as the server's identity provider
+  proved it. Its deployment takes no guest without a proof, so there is no answer to
+  one that acts for nobody.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="club" sce:principal="Person">
+  <sce:import kind="event-schema" src="club_enter.scxml" as="Enter"/>
+  <sce:import kind="event-schema" src="club_entered.scxml" as="Entered"/>
+  <sce:import kind="event-schema" src="club_person.scxml" as="Person"/>
+
+  <state id="open">
+    <transition event="club.enter">
+      <if cond="_x.principal !== null">
+        <send targetexpr="_event.origin" sce:targets="mesh://guest/{instance}" event="club.entered">
+          <param name="key" expr="_event.data.key"/>
+          <param name="who" expr="_x.principal.value.subject"/>
+        </send>
+      </if>
+    </transition>
+  </state>
+</scxml>

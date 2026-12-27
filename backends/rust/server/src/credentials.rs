@@ -211,6 +211,7 @@ mod tests {
             stop_within_ms: 5_000,
             read_every_ms: None,
             listeners: &[],
+            people: &[],
             destinations: None,
             exchanges: None,
             credentials,

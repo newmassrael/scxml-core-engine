@@ -4681,6 +4681,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "jsonschema",
+ "rustls",
  "sce-build",
  "sce-forge-runtime",
  "sce-rust-crypto",

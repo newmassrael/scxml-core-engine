@@ -45,6 +45,9 @@ pub struct Configuration {
     pub key_encryption_key: Option<SecretSource>,
     /// `listeners`: each address of the declaration, by its `listen`.
     pub listeners: BTreeMap<String, ListenerConfiguration>,
+    /// `identity`: the identity provider the server is proved its persons by; given exactly when the
+    /// declaration has the server proved some.
+    pub identity: Option<IdentityConfiguration>,
     /// `metrics.address`: where the metrics and the health checks are read; none are served
     /// without it.
     pub metrics: Option<String>,
@@ -54,6 +57,29 @@ pub struct Configuration {
     pub credentials: BTreeMap<String, CredentialConfiguration>,
     /// `seams`: what each seam's world is opened from.
     pub seams: BTreeMap<String, Value>,
+}
+
+/// What a configuration states of the identity provider (docs/adr/0116, the amendment of
+/// 2026-12-27): the application as the provider knows it, and what a proof of a person is held to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentityConfiguration {
+    /// `issuer`: the provider, as its tokens name it.
+    pub issuer: String,
+    pub client_id: String,
+    pub client_secret: SecretSource,
+    /// `redirect`: the address the provider sends the person back to, as it is registered there.
+    pub redirect: String,
+    /// `max_age_s`: the oldest authentication taken, in seconds.
+    pub max_age_s: u64,
+    /// `person_ttl_ms`: how long an incarnation acts for the person it proved.
+    pub person_ttl_ms: u64,
+    /// `subject`: the claim that names the person.
+    pub subject: String,
+    /// `authorities`: a PEM file of the authorities believed beside the operating system's.
+    pub authorities: Option<PathBuf>,
+    /// `reaching`: the networks beside the public internet the provider may stand in, each a CIDR
+    /// block.
+    pub reaching: Vec<String>,
 }
 
 /// What a configuration states of one address.
@@ -391,6 +417,9 @@ impl Configuration {
             }
             stated.end()?;
         }
+        let identity = (!declared.people.is_empty())
+            .then(|| identity_of(&root.require("identity")?, directory))
+            .transpose()?;
         let metrics = root
             .take("metrics")
             .map(|at| -> Result<String, ConfigurationError> {
@@ -445,12 +474,36 @@ impl Configuration {
             store,
             key_encryption_key,
             listeners,
+            identity,
             metrics,
             keys,
             credentials,
             seams,
         })
     }
+}
+
+fn identity_of(at: &At<'_>, directory: &Path) -> Result<IdentityConfiguration, ConfigurationError> {
+    let mut members = at.members()?;
+    let identity = IdentityConfiguration {
+        issuer: members.require("issuer")?.text()?,
+        client_id: members.require("client_id")?.text()?,
+        client_secret: members.require("client_secret")?.secret(directory)?,
+        redirect: members.require("redirect")?.text()?,
+        max_age_s: members.require("max_age_s")?.count()?,
+        person_ttl_ms: members.require("person_ttl_ms")?.count()?,
+        subject: members.require("subject")?.text()?,
+        authorities: members
+            .take("authorities")
+            .map(|at| at.path(directory))
+            .transpose()?,
+        reaching: match members.take("reaching") {
+            Some(at) => at.items()?.iter().map(At::text).collect::<Result<_, _>>()?,
+            None => Vec::new(),
+        },
+    };
+    members.end()?;
+    Ok(identity)
 }
 
 fn listener_of(
@@ -633,6 +686,7 @@ mod tests {
                 key_pins: None,
             },
         }],
+        people: &[],
         destinations: None,
         exchanges: None,
         credentials: &[],
@@ -705,6 +759,7 @@ mod tests {
             ),
             (r#""keys": {}"#, "/keys"),
             (r#""credentials": {}"#, "/credentials"),
+            (r#""identity": {}"#, "/identity"),
             (r#""seams": {}"#, "/seams"),
         ] {
             let text = format!(
@@ -998,6 +1053,76 @@ mod tests {
             refused(r#"{"owner": "a", "store": "s"}"#, &presenting).0,
             ""
         );
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: a server proved the persons of an open machine is
+    /// told of its identity provider whole, none of it by a default, and of the two things a
+    /// provider of the operator's own network needs where they are wished. Red if a member that is
+    /// left out is answered by a value of the server's.
+    #[test]
+    fn a_server_that_is_proved_persons_names_their_provider() {
+        const PROVED: Declaration = Declaration {
+            people: &[crate::declaration::People {
+                machine: "phone",
+                login_ms: 300_000,
+                proof: crate::declaration::PersonProof::Required,
+            }],
+            listeners: &[],
+            ..PLAIN
+        };
+        let stated = [
+            ("issuer", r#""https://id.example/a""#),
+            ("client_id", r#""desk""#),
+            ("client_secret", r#"{"file": "client.secret"}"#),
+            ("redirect", r#""https://desk.example/in""#),
+            ("max_age_s", "3600"),
+            ("person_ttl_ms", "28800000"),
+            ("subject", r#""oid""#),
+        ];
+        let text = |members: &[(&str, &str)]| {
+            let members: Vec<String> = members
+                .iter()
+                .map(|(name, value)| format!(r#""{name}": {value}"#))
+                .collect();
+            format!(
+                r#"{{"owner": "a", "store": "s", "identity": {{{}}}}}"#,
+                members.join(", ")
+            )
+        };
+        let least = IdentityConfiguration {
+            issuer: "https://id.example/a".to_string(),
+            client_id: "desk".to_string(),
+            client_secret: SecretSource::File(PathBuf::from("/etc/desk/client.secret")),
+            redirect: "https://desk.example/in".to_string(),
+            max_age_s: 3_600,
+            person_ttl_ms: 28_800_000,
+            subject: "oid".to_string(),
+            authorities: None,
+            reaching: Vec::new(),
+        };
+        let configuration = read(&text(&stated), &PROVED).expect("a whole configuration");
+        assert_eq!(configuration.identity, Some(least.clone()));
+        let mut own = stated.to_vec();
+        own.push(("authorities", r#""ca.pem""#));
+        own.push(("reaching", r#"["10.0.0.0/8"]"#));
+        let configuration = read(&text(&own), &PROVED).expect("a whole configuration");
+        assert_eq!(
+            configuration.identity,
+            Some(IdentityConfiguration {
+                authorities: Some(PathBuf::from("/etc/desk/ca.pem")),
+                reaching: vec!["10.0.0.0/8".to_string()],
+                ..least
+            })
+        );
+        for (place, (name, _)) in stated.iter().enumerate() {
+            let mut left = stated.to_vec();
+            left.remove(place);
+            let (pointer, reason) = refused(&text(&left), &PROVED);
+            assert_eq!(pointer, "/identity");
+            assert!(reason.contains(&format!("`{name}`")), "{reason}");
+        }
+        let (_, reason) = refused(r#"{"owner": "a", "store": "s"}"#, &PROVED);
+        assert!(reason.contains("`identity`"), "{reason}");
     }
 
     /// The keys a document names: a trust set's signers in their order, and each secret key by

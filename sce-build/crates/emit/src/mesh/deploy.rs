@@ -3507,6 +3507,9 @@ impl MachineConfig {
 ///   provisional_ms: 60000     # a member no session kept yet, and an offer
 ///   max_instances: 100000     # the members that stand at once
 ///   max_subscriptions: 16     # the subscriptions one member holds at once
+///   person:                   # the person an instance acts for (docs/adr/0116)
+///     login_ms: 300000        # an offer that waits for its proof
+///     proof: required         # or accepted: an instance may act for nobody
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -3527,6 +3530,33 @@ pub struct MembersConfig {
     /// machine ([`crate::mesh::subscribable::validate`]), and with no default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_subscriptions: Option<u32>,
+    /// How a generated server binds an instance to the person it acts for
+    /// (docs/adr/0116, the amendment of 2026-12-27); written exactly when such
+    /// a server is proved a person on its binding of the machine
+    /// ([`crate::mesh::server_program::validate`]), and with no default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<PersonConfig>,
+}
+
+/// `members.person` of an open machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PersonConfig {
+    /// How long an offer waits for its proof, in milliseconds: as long as a
+    /// person takes to sign in. At least 1.
+    pub login_ms: u64,
+    /// Whether an instance may join for nobody.
+    pub proof: PersonProof,
+}
+
+/// `members.person.proof`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonProof {
+    /// Every instance joins with a proof of a person.
+    Required,
+    /// An instance joins with a proof or for nobody.
+    Accepted,
 }
 
 /// A machine's `instances:` (docs/adr/0113, D1). Absent, the machine is one,
@@ -8241,6 +8271,12 @@ fn members_refusal(members: &MembersConfig) -> Option<(&'static str, String)> {
             ),
         ));
     }
+    if members.person.is_some_and(|person| person.login_ms == 0) {
+        return Some((
+            "person",
+            "`login_ms` is 0, and a person signs in while the offer waits".to_string(),
+        ));
+    }
     (members.provisional_ms > members.lease_ms).then(|| {
         (
             "provisional_ms",
@@ -11051,6 +11087,7 @@ topology:
             provisional_ms: 1_000,
             max_instances: 4,
             max_subscriptions: None,
+            person: None,
         };
         assert_eq!(
             cfg.topology["handset"].machines["phone"].members,
@@ -11110,6 +11147,12 @@ topology:
                 "lease_ms: 9, provisional_ms: 1, max_instances: 4, max_subscriptions: 0",
                 "max_subscriptions",
                 "`max_subscriptions` is 0",
+            ),
+            (
+                "lease_ms: 9, provisional_ms: 1, max_instances: 4, \
+                 person: { login_ms: 0, proof: accepted }",
+                "person",
+                "`login_ms` is 0",
             ),
             (
                 "lease_ms: 60000, provisional_ms: 90000, max_instances: 4",

@@ -7654,6 +7654,7 @@ fn compile_document_set(
             .map(|document| document.to_path_buf())
             .collect();
         outputs.add(server.name(), deployment.file, root, documents)?;
+        notices.extend(server.notices());
     }
 
     // docs/adr/0213, step 8d: the set is one C unit, held to one file-scope

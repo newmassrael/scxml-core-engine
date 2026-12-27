@@ -69,6 +69,15 @@ pub static DECLARED: Declaration = Declaration {
         },
 {%- endfor %}
     ],
+    people: &[
+{%- for person in people %}
+        sce_rust_server::declaration::People {
+            machine: "{{ person.machine | escape_rust }}",
+            login_ms: {{ person.login_ms }},
+            proof: sce_rust_server::declaration::PersonProof::{{ person.proof }},
+        },
+{%- endfor %}
+    ],
 {%- if public_internet %}
     destinations: Some(sce_rust_server::declaration::Destinations::PublicInternet),
 {%- elif destinations is none %}

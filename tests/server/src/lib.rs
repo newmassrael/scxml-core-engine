@@ -54,6 +54,11 @@
 //!   was lost is answered from its completion record; an instance whose lease ran out is fenced
 //!   `412` and joins again.
 //!
+//! * `a_person_signs_in_to_a_generated_server` (docs/adr/0116, the amendment of 2026-12-27): a
+//!   program whose deployment takes an instance only with a proof of a person: what a page reads to
+//!   sign one in, the join that announces no proof refused, the code of a provider redeemed, and
+//!   the machine told the person.
+//!
 //! * `a_server_upgraded_in_place_under_load_loses_nothing` (docs/adr/0109, D11, and
 //!   "Conformance"): a server of the first version of a generated document, stopped in order under
 //!   load, and the next build started on its store: every session migrates or is refused as D11
