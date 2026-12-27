@@ -244,28 +244,39 @@ impl std::error::Error for ProofError {
 /// What a page sends a person to their identity provider with (docs/adr/0116, the amendment of
 /// 2026-12-27), beside what is its own: the `nonce`, which is the text of the offer's
 /// [`Challenge`], and with OpenID Connect the `state` and the `code_challenge`. None of it is a
-/// secret, and whoever asks is given it.
+/// secret, and whoever asks is given it. The server adds how long an offer waits for its proof and
+/// how long a person then stands ([`Login`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignIn {
     /// Where the person is sent.
     pub authorization_endpoint: String,
     /// The parameters of the request, each what the port judges the proof by.
     pub parameters: Vec<(&'static str, String)>,
+    /// The address that signs the person out at the identity provider, with every application of
+    /// their browser, whole as a page goes there (docs/adr/0117, point 9 of the amendment of
+    /// 2026-12-27); `None` where the provider publishes none.
+    pub logout: Option<String>,
 }
 
 impl SignIn {
-    /// Its JSON text, as the server answers it: `authorization_endpoint`, and `parameters`, an
-    /// object of a text for each.
-    pub(crate) fn to_json(&self) -> String {
+    /// Its JSON text, as the server answers it for a machine held to `login`:
+    /// `authorization_endpoint`, `parameters`, an object of a text for each, `logout`, an address or
+    /// null, and in milliseconds `offer_ms` and `person_ms`.
+    pub(crate) fn to_json(&self, login: &Login) -> String {
         let parameters: Vec<String> = self
             .parameters
             .iter()
             .map(|(name, value)| alloc::format!("{}:{}", json::quote(name), json::quote(value)))
             .collect();
         alloc::format!(
-            "{{\"authorization_endpoint\":{},\"parameters\":{{{}}}}}",
+            "{{\"authorization_endpoint\":{},\"parameters\":{{{}}},\"logout\":{},\"offer_ms\":{},\"person_ms\":{}}}",
             json::quote(&self.authorization_endpoint),
-            parameters.join(",")
+            parameters.join(","),
+            self.logout
+                .as_deref()
+                .map_or_else(|| String::from("null"), json::quote),
+            login.login_ms,
+            login.person_ttl_ms,
         )
     }
 }

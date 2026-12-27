@@ -33,6 +33,9 @@ const VALUES_MOST: usize = 8192;
 #[derive(Debug, Clone)]
 pub(super) struct Published {
     pub(super) authorization_endpoint: String,
+    /// Where a person's session with the provider is ended (OpenID Connect RP-Initiated Logout
+    /// 1.0, section 2.1), where it publishes an address that is one.
+    end_session_endpoint: Option<String>,
     token_endpoint: String,
     keys_at: String,
     /// Whether an authorization answer states its issuer (RFC 9207, section 3).
@@ -181,6 +184,8 @@ impl Provider {
         let (keys, keys_held_ms) = self.keys(&keys_at)?;
         Ok(Published {
             authorization_endpoint: address("authorization_endpoint")?,
+            // Nothing signs in or fails to by it, so one that is no address is as none.
+            end_session_endpoint: address("end_session_endpoint").ok(),
             token_endpoint: address("token_endpoint")?,
             keys_at,
             states_issuer: document.member("authorization_response_iss_parameter_supported")
@@ -294,6 +299,26 @@ impl Provider {
             }
             _ => Lacking::Answer.into(),
         })
+    }
+}
+
+impl Published {
+    /// The address that signs a person out at the provider, for the client `settings` names, back
+    /// to the address it names if it names one (OpenID Connect RP-Initiated Logout 1.0, section 2).
+    /// It carries no `id_token_hint`, which no browser holds, so the provider may ask the person.
+    pub(super) fn logout(&self, settings: &Settings) -> Option<String> {
+        let endpoint = self.end_session_endpoint.as_deref()?;
+        // Section 2.1: the address may have a query of its own, which is kept.
+        let joined = if endpoint.contains('?') { '&' } else { '?' };
+        let mut address = format!(
+            "{endpoint}{joined}client_id={}",
+            form_encoded(&settings.client_id)
+        );
+        if let Some(back) = &settings.signed_out {
+            address.push_str("&post_logout_redirect_uri=");
+            address.push_str(&form_encoded(back));
+        }
+        Some(address)
     }
 }
 

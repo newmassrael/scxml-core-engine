@@ -57,6 +57,9 @@ pub struct Settings {
     pub client_secret: Zeroizing<String>,
     /// The address the provider sends the person back to, as the page gave it.
     pub redirect: String,
+    /// The address the provider sends a person to who signed out there, as it is registered;
+    /// `None` leaves them where the provider does.
+    pub signed_out: Option<String>,
     /// The oldest authentication taken, in seconds, of one from before the offer it is brought for:
     /// one made since is taken however long the person took. With 0 everyone authenticates anew.
     pub max_age_s: u64,
@@ -78,6 +81,8 @@ pub enum SettingsError {
     Empty(&'static str),
     /// The redirect address is no absolute one without a fragment.
     Redirect,
+    /// The address a person is sent to who signed out is none.
+    SignedOut,
     /// The TLS towards the provider cannot be set up, as with an authority that is no certificate.
     Transport(String),
 }
@@ -90,6 +95,7 @@ impl fmt::Display for SettingsError {
             }
             Self::Empty(name) => write!(f, "{name} is empty"),
             Self::Redirect => f.write_str("the redirect is no absolute address without a fragment"),
+            Self::SignedOut => f.write_str("signed_out is no absolute address without a fragment"),
             Self::Transport(why) => write!(f, "the provider cannot be reached over TLS: {why}"),
         }
     }
@@ -109,11 +115,18 @@ impl Settings {
                 return Err(SettingsError::Empty(name));
             }
         }
-        let absolute = self.redirect.split_once(':').is_some_and(|(scheme, rest)| {
-            scheme.starts_with(|first: char| first.is_ascii_alphabetic()) && !rest.is_empty()
-        });
-        if !absolute || self.redirect.contains('#') {
+        let absolute = |address: &str| {
+            !address.contains('#')
+                && address.split_once(':').is_some_and(|(scheme, rest)| {
+                    scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+                        && !rest.is_empty()
+                })
+        };
+        if !absolute(&self.redirect) {
             return Err(SettingsError::Redirect);
+        }
+        if !self.signed_out.as_deref().is_none_or(absolute) {
+            return Err(SettingsError::SignedOut);
         }
         origin(&self.issuer)
             .filter(|_| !self.issuer.contains('?'))
@@ -332,6 +345,7 @@ impl OpenIdConnect {
         };
         Ok(SignIn {
             authorization_endpoint: published.authorization_endpoint.clone(),
+            logout: published.logout(&self.settings),
             parameters: vec![
                 ("response_type", "code".to_string()),
                 ("client_id", self.settings.client_id.clone()),

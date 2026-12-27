@@ -675,6 +675,9 @@ program reads it once at its start, from the JSON file its one argument names:
     out, their time over, is answered for by the provider when the next one presses "sign in", without a word, and the
     next one works under the name of the last. A sign-out asks a new authentication of the next sign-in by itself, so it
     is those who only walk away that this is for.
+  - `signed_out`, where it is stated, is the address the provider sends a person to who signed out there, registered with
+    it as such. A provider that publishes an `end_session_endpoint` has it given to the page, which decides whether to
+    go: that ends the person's session with every application of their browser.
   - `subject` is the claim that names the person. `sub` is the only one the standard promises; another, as a directory's
     object id, is right only where the provider never gives one value to a second person.
   - A provider within the operator's own network needs two members more: `authorities`, a PEM file of who vouches for its

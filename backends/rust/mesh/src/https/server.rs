@@ -1652,12 +1652,11 @@ fn only(allowed: HeaderValue) -> Answer {
 /// (docs/adr/0116, the amendment of 2026-12-27). Whoever asks proved nothing, so the port asks its
 /// identity provider for no more than it must, and the answer holds no secret.
 async fn sign_in(shared: &Arc<Shared>, method: &Method, machine: &str) -> Answer {
-    let port = shared
-        .principals
-        .get()
-        .filter(|principals| principals.logins.contains_key(machine))
-        .map(|principals| Arc::clone(&principals.port));
-    let Some(port) = port else {
+    let known = shared.principals.get().and_then(|principals| {
+        let login = principals.logins.get(machine)?;
+        Some((Arc::clone(&principals.port), *login))
+    });
+    let Some((port, login)) = known else {
         return answer(ResponseStatus::NotFound);
     };
     if method != Method::GET {
@@ -1682,7 +1681,7 @@ async fn sign_in(shared: &Arc<Shared>, method: &Method, machine: &str) -> Answer
                     ("Cache-Control".to_string(), "no-store".to_string()),
                 ],
             );
-            *answered.response.body_mut() = Full::new(Bytes::from(sign_in.to_json()));
+            *answered.response.body_mut() = Full::new(Bytes::from(sign_in.to_json(&login)));
             answered
         }
         Ok(Ok(None)) => answer(ResponseStatus::NotFound),
@@ -6387,6 +6386,11 @@ mod tests {
                 ("client_id", "the-server".to_string()),
                 ("max_age", "60".to_string()),
             ],
+            logout: Some("https://id.example/end?client_id=the-server".to_string()),
+        };
+        let unended = SignIn {
+            logout: None,
+            ..known.clone()
         };
         let proving = Proving::new(Arc::new(Knowing(Ok(Some(known)))));
         let (head, body) = asked(&proving, "GET", "/sce-mesh/login/phone");
@@ -6395,8 +6399,12 @@ mod tests {
         assert!(head.contains("cache-control: no-store"), "{head}");
         assert_eq!(
             body,
-            r#"{"authorization_endpoint":"https://id.example/authorize?a=\"b\"","parameters":{"client_id":"the-server","max_age":"60"}}"#
+            r#"{"authorization_endpoint":"https://id.example/authorize?a=\"b\"","parameters":{"client_id":"the-server","max_age":"60"},"logout":"https://id.example/end?client_id=the-server","offer_ms":30000,"person_ms":5000}"#,
+            "with how long the offer waits and the person stands, as the machine is held to"
         );
+        let nowhere = Proving::new(Arc::new(Knowing(Ok(Some(unended)))));
+        let (_, body) = asked(&nowhere, "GET", "/sce-mesh/login/phone");
+        assert!(body.contains(r#""logout":null"#), "{body}");
         let (head, _) = asked(&proving, "POST", "/sce-mesh/login/phone");
         assert!(head.starts_with("http/1.1 405"), "{head}");
         assert!(head.contains("allow: get"), "{head}");

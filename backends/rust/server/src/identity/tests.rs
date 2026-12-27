@@ -200,6 +200,7 @@ fn settings() -> Settings {
         client_id: CLIENT.to_string(),
         client_secret: Zeroizing::new(SECRET.to_string()),
         redirect: REDIRECT.to_string(),
+        signed_out: None,
         max_age_s: MAX_AGE_S,
         subject: "sub".to_string(),
         authorities: Vec::new(),
@@ -985,6 +986,7 @@ fn a_provider_that_is_away_is_asked_again() {
                 ("max_age", MAX_AGE_S.to_string()),
                 ("code_challenge_method", "S256".to_string()),
             ],
+            logout: None,
         }))
     );
     assert!(judged(
@@ -994,6 +996,46 @@ fn a_provider_that_is_away_is_asked_again() {
         NOW_MS + 2
     )
     .is_ok());
+}
+
+/// docs/adr/0117, point 9 of the amendment of 2026-12-27: a page is given the address that signs a
+/// person out at a provider that publishes one, naming the client and where to go then, as the
+/// configuration does; a query the address has is kept, and one that is no address of TLS is as
+/// none and costs nobody their sign-in. Red if a page sends a person to an address nobody serves.
+#[test]
+fn a_page_is_given_where_the_provider_signs_a_person_out() {
+    let logout = |published: Option<&str>, signed_out: Option<&str>| {
+        let id = id();
+        if let Some(address) = published {
+            id.lock()
+                .expect("held")
+                .document
+                .insert("end_session_endpoint", format!(r#""{address}""#));
+        }
+        let (port, _) = verifier(
+            &id,
+            Settings {
+                signed_out: signed_out.map(str::to_string),
+                ..settings()
+            },
+        );
+        let sign_in = port.sign_in(NOW_MS).expect("known").expect("a page's");
+        sign_in.logout
+    };
+    let back = Some("https://app.example/out?a=1");
+    assert_eq!(
+        logout(Some("https://id.example/end"), None).as_deref(),
+        Some("https://id.example/end?client_id=the-server")
+    );
+    assert_eq!(
+        logout(Some("https://id.example/end?p=x"), back).as_deref(),
+        Some(
+            "https://id.example/end?p=x&client_id=the-server\
+             &post_logout_redirect_uri=https%3A%2F%2Fapp.example%2Fout%3Fa%3D1"
+        )
+    );
+    assert_eq!(logout(Some("http://id.example/end"), back), None);
+    assert_eq!(logout(None, back), None);
 }
 
 /// As many calls as the bound are under way at once and no more, one of a kind at a time, and
@@ -1034,6 +1076,13 @@ fn settings_that_name_no_provider_are_refused() {
                 ..settings()
             }),
             Some(SettingsError::Redirect)
+        );
+        assert_eq!(
+            made(Settings {
+                signed_out: Some(redirect.to_string()),
+                ..settings()
+            }),
+            Some(SettingsError::SignedOut)
         );
     }
     assert_eq!(

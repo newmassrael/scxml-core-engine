@@ -897,6 +897,7 @@ fn verifier(stated: &IdentityConfiguration) -> Result<Arc<dyn IdentityProof>, Re
             "the client secret of the identity provider",
         )?,
         redirect: stated.redirect.clone(),
+        signed_out: stated.signed_out.clone(),
         max_age_s: stated.max_age_s,
         subject: stated.subject.clone(),
         authorities: match &stated.authorities {
@@ -1046,6 +1047,7 @@ mod tests {
             client_id: "desk".to_string(),
             client_secret: SecretSource::File(secret),
             redirect: "https://desk.example/in".to_string(),
+            signed_out: None,
             max_age_s: 3_600,
             person_ttl_ms: 1_000,
             subject: "sub".to_string(),
@@ -1195,6 +1197,7 @@ mod tests {
                 client_id: "desk".to_string(),
                 client_secret: SecretSource::Variable("NONE".to_string()),
                 redirect: "https://desk.example/in".to_string(),
+                signed_out: None,
                 max_age_s: 1,
                 person_ttl_ms: 1,
                 subject: "sub".to_string(),

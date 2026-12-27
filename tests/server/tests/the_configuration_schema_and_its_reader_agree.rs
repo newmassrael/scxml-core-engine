@@ -138,6 +138,7 @@ fn whole(declared: &Declaration) -> Value {
             "client_id": "a",
             "client_secret": secret,
             "redirect": "https://a.example/in",
+            "signed_out": "https://a.example/out",
             "max_age_s": 60,
             "person_ttl_ms": 1000,
             "subject": "sub",

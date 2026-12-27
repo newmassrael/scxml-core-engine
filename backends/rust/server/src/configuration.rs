@@ -72,6 +72,8 @@ pub struct IdentityConfiguration {
     pub client_secret: SecretSource,
     /// `redirect`: the address the provider sends the person back to, as it is registered there.
     pub redirect: String,
+    /// `signed_out`: the address it sends a person to who signed out there, as it is registered.
+    pub signed_out: Option<String>,
     /// `max_age_s`: the oldest authentication taken, in seconds. With 0 everyone authenticates anew
     /// at every sign-in (docs/adr/0117, point 9 of the amendment of 2026-12-27).
     pub max_age_s: u64,
@@ -520,6 +522,7 @@ fn identity_of(at: &At<'_>, directory: &Path) -> Result<IdentityConfiguration, C
         client_id: members.require("client_id")?.text()?,
         client_secret: members.require("client_secret")?.secret(directory)?,
         redirect: members.require("redirect")?.text()?,
+        signed_out: members.take("signed_out").map(|at| at.text()).transpose()?,
         max_age_s: members.require("max_age_s")?.whole()?,
         person_ttl_ms: members.require("person_ttl_ms")?.count()?,
         subject: members.require("subject")?.text()?,
@@ -1126,6 +1129,7 @@ mod tests {
             client_id: "desk".to_string(),
             client_secret: SecretSource::File(PathBuf::from("/etc/desk/client.secret")),
             redirect: "https://desk.example/in".to_string(),
+            signed_out: None,
             max_age_s: 3_600,
             person_ttl_ms: 28_800_000,
             subject: "oid".to_string(),
@@ -1149,12 +1153,14 @@ mod tests {
         }
         let mut own = stated.to_vec();
         own.push(("authorities", r#""ca.pem""#));
+        own.push(("signed_out", r#""https://desk.example/out""#));
         own.push(("reaching", r#"["10.0.0.0/8"]"#));
         let configuration = read(&text(&own), &PROVED).expect("a whole configuration");
         assert_eq!(
             configuration.identity,
             Some(IdentityConfiguration {
                 authorities: Some(PathBuf::from("/etc/desk/ca.pem")),
+                signed_out: Some("https://desk.example/out".to_string()),
                 reaching: vec!["10.0.0.0/8".to_string()],
                 ..least
             })

@@ -2024,6 +2024,11 @@ fn config_schema(
                                     registered there.",
                     "$ref": "#/$defs/text",
                 },
+                "signed_out": {
+                    "description": "The address the provider sends a person to who signed out \
+                                    there, as it is registered.",
+                    "$ref": "#/$defs/text",
+                },
                 "max_age_s": {
                     "description": "The oldest authentication taken, in seconds. With 0 everyone \
                                     authenticates anew at every sign-in, as is right for devices \

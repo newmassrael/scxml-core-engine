@@ -172,7 +172,7 @@ fn answer(
         return (
             "200 OK",
             format!(
-                r#"{{"issuer":"{issuer}","authorization_endpoint":"{issuer}/authorize","token_endpoint":"{issuer}/token","jwks_uri":"{issuer}/keys","id_token_signing_alg_values_supported":["EdDSA"],"code_challenge_methods_supported":["S256"]}}"#
+                r#"{{"issuer":"{issuer}","authorization_endpoint":"{issuer}/authorize","token_endpoint":"{issuer}/token","end_session_endpoint":"{issuer}/end","jwks_uri":"{issuer}/keys","id_token_signing_alg_values_supported":["EdDSA"],"code_challenge_methods_supported":["S256"]}}"#
             ),
         );
     }
@@ -409,6 +409,15 @@ fn an_instance_acts_for_the_person_the_provider_signed_in() {
     ] {
         assert_eq!(text(parameters, name), value, "{name}");
     }
+    assert_eq!(
+        text(&signs_in, "logout"),
+        format!("{}/end?client_id={CLIENT_ID}", provider.issuer)
+    );
+    assert_eq!(
+        signs_in.member("person_ms"),
+        Some(&Value::Number("600000".to_string())),
+        "how long a person stands"
+    );
     let (status, _) = page(address, "/sce-mesh/login/club");
     assert!(status.contains("404"), "{status}");
 
