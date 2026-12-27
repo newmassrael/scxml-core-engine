@@ -34,6 +34,10 @@
               "backends/rust/view-reference/src/lib.rs",
               "backends/rust/view-reference/src/lifted.rs",
               "backends/rust/view-reference/src/page.rs",
+              "backends/rust/forge-runtime/src/graph.rs",
+              "backends/rust/forge-runtime/src/graph/**",
+              "backends/rust/forge-runtime/src/view_maintenance.rs",
+              "backends/rust/forge-runtime/src/view_maintenance/ranked.rs",
               "backends/rust/formal-spec/**"],
     "ci_only": "22s measured 2026-11-23 on a host that has Verus, and the push set runs "
                "on a developer's machine, which need not carry it or the Rust release it "
