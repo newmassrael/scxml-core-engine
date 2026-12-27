@@ -246,6 +246,9 @@ scan_exclusions = [
     # The build-script client of the sce-codegen program (`sce-codegen-build`, ADR 0111 D6).
     # Measured 2026-12-09 over its 10 Rust sources: no citation of any ledger.
     "sce-codegen-build/",
+    # The example of a test manager (`examples/test_manager/`): no Mesh code. Measured
+    # 2026-12-28 over its 11 Rust sources: no `§` citation of any ledger.
+    "examples/test_manager/",
 ]
 severity_missing = "reject"
 # Path B curated: every §mesh-<n> cite is bound to a ratified

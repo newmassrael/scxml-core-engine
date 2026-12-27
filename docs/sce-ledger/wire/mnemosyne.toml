@@ -105,6 +105,9 @@ scan_exclusions = [
     # `§` names a section of docs/SCE_TEST_PROFILE.md or of ES 201 873-1, none of any
     # ledger.
     "sce-ttcn3-validator/",
+    # The example of a test manager (`examples/test_manager/`). Measured
+    # 2026-12-28 over its 11 Rust sources: no `§` citation of any ledger.
+    "examples/test_manager/",
     # The build-script client of the sce-codegen program (`sce-codegen-build`, ADR 0111 D6).
     # Measured 2026-12-09 over its 10 Rust sources: no citation of any ledger.
     "sce-codegen-build/",
