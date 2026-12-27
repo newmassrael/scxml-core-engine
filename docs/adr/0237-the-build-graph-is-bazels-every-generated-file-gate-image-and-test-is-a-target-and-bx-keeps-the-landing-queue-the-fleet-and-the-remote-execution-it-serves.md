@@ -623,6 +623,169 @@ Python, Rust and Swift, the W3C suites of Rust and Kotlin, `rust-server-suite`, 
    documents as a target of its own, so an edit of one moves only the trees that are given its directory. This lifts
    item 4 of the amendment above.
 
+## Amendment of 2026-12-28 (proposed): step (d), the Rust workspace, is not begun
+
+Proposed for the owner to decide, who accepted the order of work. Until then no rule of step (d) is written. What is
+measured says so, and what is computed from it (5); the rest is read off the sources (rules_rust 0.75.0, the build
+scripts, the compile gate, bx's records).
+
+The unit it is about is `workspace-compiles`: `cargo check` of every target with warnings refused (ADR 0196). Clippy is
+judged after the landing, by hosted CI.
+
+**1. What there is to save.** Read with `scripts/measure_compile_peaks.py` on one core, in processor seconds: 2,068 for
+the whole workspace, 1,275 after a line of the emitter, and 830 from an empty target directory with nothing changed.
+The 830 are the most Bazel could save a landing, and they are this:
+
+| What was run with nothing changed | s | Under Bazel |
+|---|---|---|
+| The generations of `forge-conformance` (113) and `world` (28), whose scripts ask no store | 141 | kept |
+| Procedural macros and programs, which are linked and which the compile cache keeps no result of | 56 at least | kept |
+| The lists of a crate's files the compile cache makes its keys from | 30 at least | not made |
+| Libraries the cache had and did not give, the generator's core (84) and `sce-rust-scenarios` (46) the largest | 204 | no gain of Bazel's |
+| Other listings and small programs | 118 | not known |
+| In no sample: cargo, the cache's client, what ended within half a second | 282 | Bazel has costs of its own there |
+
+The 204 are look-ups that passed their limit on a busy cache, as far as is known. That is to be repaired at the
+cache, and Bazel would ask the same service. The crates whose trees are declared (`scenarios`, `tests`, `server`)
+are not in the table: a store of generations answered for them already.
+
+**2. How many landings it would reach.** Of the last 100 (2026-12-16 to 2026-12-28, median 5 commits), 82 changed the
+generator, its templates or its schemas. The generator is in the key of every generation (D2), so each of those runs all
+of them again, under Bazel as under cargo. 18 did not, and 7 of these changed a Rust source or manifest at all.
+
+| Landing | Of 100 | Saved for certain | Saved at most |
+|---|---|---|---|
+| leaves the generator alone | 18 | 227 s | 626 s |
+| changes it | 82 | 86 s | 485 s |
+
+The most is the 830 without the 204, and without the 141 where the generator changed. It would be reached only if Bazel
+itself cost nothing. For certain it is about three hours of processor time in 100 landings, which took twelve days.
+The 1,275 s after a line of the emitter hold 365 of the five longest build scripts, and nothing of that is saved.
+
+**3. What it costs to build.** 37 of the 57 packages have no target in this module, and none of the 649 integration
+tests and 95 unit-test builds has one. The ten scripts that link the generator become actions. The tree
+`rust-static-datamodel` is one action of 158 generations as declared, so Bazel would be slower than the script for an
+edit of one document until it is cut into one action a generation. The clippy aspect judges what cargo's lint does only
+when five differences are closed:
+
+| What | cargo | The aspect | What closes it |
+|---|---|---|---|
+| Targets | finds them in the manifest | sees those a BUILD file declares; a build script's program is tagged `manual` | the test of D6, over every target of `cargo metadata`, build scripts named |
+| Features | the workspace's, with five more the gate asks for | one set a target, written in it | the same test, against the features cargo resolves |
+| Warnings | `-D warnings` | refuses warnings only where it is given no flag, and the workspace's lints are flags | the flag, given explicitly |
+| `clippy.toml` | the nearest above a crate; the engine's runtime has its own | one file for the build | a build of that one package with its file, or the aspect wrapped |
+| What a lint waits for | metadata of the libraries | their compiled code, unless `pipelined_compilation` is set (off by default) | the setting |
+
+The setting makes a library's front end run twice, for its metadata and for its lint. The landing queue would need a
+gate that gives Bazel the run's cache (`BX_REMOTE_CACHE`, bx RFC 0121), its cores and a bound on its memory, and a place
+outside a slot for what Bazel downloads. Neither the cache on every judging machine nor Bazel's sandbox inside a unit
+has been tried.
+
+**4. What it costs to keep.** A second description of the workspace, held to the first by tests. Of the same 100
+landings 38 changed a manifest, 49 added or removed a file of a test, an example or a program, and 18 changed the
+declaration of a tree. The trees show what that means: writing the first 17 found 82 inputs missing, two of the other 16
+were out of date within two days, and a file moved out of a package left the module unloadable on `main` for four
+landings, which only the hosted lane saw.
+
+**5. What a landing waits for.** The owner waits for the length of the gate and not for its processor time. In landings
+it took 900 to 2,361 s, on one machine that gave it 0.5 to 0.9 cores. So the figures above were set over cargo's graph
+of units, read off `cargo metadata` for the gate's features: 1,623 compiles, scripts and their runs.
+
+- **What is read and what is taken.** The 40 or so largest units and the total of each command are the reading's. The
+  rest of each total is spread over its other units by the size of their sources. A script's generations run side by
+  side, as `Jobs` runs them; those of `world` run in a row. A library that is linked gives 0.57 of its time to its
+  front end, which is the check of the core against its build, and the rest to four threads.
+- **What it agrees with.** The units a line of the emitter reaches come to 1,176 s, where 1,275 were read, and to 124,
+  521 and 530 in the three commands, where 136, 535 and 604 were read.
+- **What it leaves out.** On one core the readings took 1.5 to 1.75 times the processor time, which went to waiting for
+  the disk, the cache and the processor. Whatever runs the compiles waits so, and the table does not hold it.
+- **Bazel's columns** are its best case: it checks a library where cargo does, which rules_rust does only for its lint.
+  An action pays 0.5 s for its way, and 5 s where its compile takes ten or more. The first is over the 0.3 s bx read for
+  a small call the site answered (RFC 0045, 11). The second is 100 MB at 20 MB/s, which is an assumption.
+
+In seconds, by the cores there are. A compile cache answers as it did in the reading:
+
+| Landing | Who | 1 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| From empty: 2,068 s of work, longest chain 248 | the gate, three commands | 2,068 | 628 | 439 | 369 | 340 |
+| | cargo, one command | 2,068 | 568 | 342 | 265 | 251 |
+| | Bazel on several machines | 3,272 | 877 | 522 | 328 | 299 |
+| After a line of the emitter: 1,176 s, chain 159 | the gate, three commands | 1,176 | 366 | 262 | 216 | 194 |
+| | cargo, one command | 1,176 | 313 | 205 | 175 | 166 |
+| | Bazel on several machines | 3,642 | 929 | 507 | 329 | 261 |
+| The same line, no generated byte moved: chain 110 | cargo, one command, the cache answers in time | 962 | 268 | 169 | 133 | 120 |
+| | Bazel on several machines | 3,203 | 833 | 463 | 288 | 208 |
+| Generator left alone, nothing else changed: 830 s, chain 130 | the gate, three commands | 830 | 247 | 174 | 153 | 143 |
+| | cargo, one command | 830 | 225 | 156 | 136 | 132 |
+| | the same, the cache answers in time | 639 | 160 | 80 | 53 | 45 |
+| | Bazel, every action answered | 9 | 9 | 9 | 9 | 9 |
+
+The longest chain from empty is `syn`, `bindgen`, `libxml`, the core (56), the emitter (48), `sce-gen-formal` (24),
+`sce-build` (8), `sce-rust-scenarios` (54) and the unit tests of `sce-rust-tests` (24). After a line of the emitter it
+is the same from the emitter on. Priced for the way it is 292, 194 and 152 s in the three cases.
+
+**It is a matter of cores, and cargo on one machine uses them as well.** Eight cores bring the gate as it stands from
+1,176 to 262 s after a line of the emitter. The same eight, spread over machines by Bazel, are slower than cargo with
+them on one machine: the graph is the same one, so at no price for the way the two are alike, and the way is added.
+After that line 32 cores spread are behind eight in one place. Past sixteen no one gains much: the chain is reached.
+The gate's own readings say the same. On 2026-12-25 it took 641 s with 4.7 of eight cores in use, with the generator in
+one crate and about 3,000 s of work (ADR 0196).
+
+Spreading wins in one case: where no machine has eight cores to give and several have a few. Bazel's other gain is the
+last row. It reaches the landings that leave the generator alone, 18 of 100, and of these the 7 that changed a Rust
+source or manifest first: the gate is selected only where a crate or a build script reads what changed. The 9 s are
+look-ups along the deepest chain, without Bazel's own start, which was not read, and without what the landing itself
+changed.
+
+Where Bazel's columns are weakest is the price: at three times it, the eight cores take 839 s from empty and not 522.
+
+**6. What actions on several machines would need here.** Read in bx's records, nothing was run.
+
+- **Machines and a scheduler: none new.** A site's build machines are the workers already, and bx runs Buildbarn as its
+  scheduler and store, chosen for what it can do and measured beside NativeLink (RFC 0001, 3.5 and 17). It is kept for
+  the C and C++ compiles whatever this repository does.
+- **Memory.** bx's runner admits each action by the ledger of its machine, holds it to that figure and learns the
+  next one from what it read (RFC 0022, 4.3 to 4.5). An action with many inputs is known by its command, which a change
+  of a source does not move (RFC 0038, 10). So bx has to know nothing more of Bazel's actions, but it knows a new one
+  only by its kind: the first runs of the core (3.5 GB) and of `sce-rust-scenarios` (3.3 GB) can end at their figure
+  and be run again. The gain is real: pieces of 3.5 GB find a place where the gate asks for 13.
+- **What would be new.** An image that holds what the build scripts link (libxml2, libclang), a run that hands Bazel the
+  site's store and its certificate, and the memory of Bazel itself, which the unit keeps.
+- **It needs no Bazel.** RFC 0045 makes each `rustc` call of a cargo build such an action, and has built it: the graph
+  stays cargo's, build scripts run where cargo does. It compares each crate sixty times before it sends one, and a site
+  turns it on. Whether this site has was not read. In the reading above bx sent no compile away, as the run had no
+  image to send it for.
+
+**7. Conclusion: cores first, and step (d) is not begun.** In this order, each read before the next:
+
+1. **The unit gets the eight cores it asks for.** It is worth 914 of 1,176 s after a line of the emitter, and nothing
+   has to be written here. The two readings above were given one core, of a machine whose ledger had none free. At the
+   end of the first the ledger had 8 GB free while the machine had 79 GB available, so memory was promised and not
+   used. Were the machines truly full, actions would find no cores on them either, since they pass the same ledgers.
+2. **One command in place of three.** They were parted for a peak of 15.8 GB, when the generator was one crate. The
+   model has the one command at 10 GB on eight cores, under the 13 the unit asks for, and 57 to 97 s shorter. It takes
+   every small compile for 300 MB, so the peak is to be read on eight cores before the script changes.
+3. **The compile cache answers in time.** 156 s become 80 where the generator is left alone.
+4. **If no machine can give eight cores, calls of `rustc` as actions (RFC 0045),** which take no second description of
+   the workspace. Cargo's early start on a library's metadata is lost to an action, and is lost today: a crate waited
+   for the whole of the one before it in both readings, as far as is known by the compile cache's wrapper.
+
+What the module holds is kept for its other user: ADR 0238 builds the generator and the verdict of a deployment's seams
+with it. No landing is judged by the trees themselves.
+
+**8. What would make the step pay.** All of these together, read before a rule is written:
+
+- Points 1 to 3 above are done, and the length of the gate still matters.
+- **Most landings leave alone what a generation is keyed by.** After ADR 0245 parts the judges it would be 24 of these
+  100 and not 18. A program for each language would not bring it to half: up to 73 of them changed the core.
+- The way costs an action well under the half second taken here, read at the site.
+
+Or one alone: **a landing has to judge the lint.** An action keeps the lint of what did not change. bx sends no clippy
+call as an action (RFC 0045, 4.2), and whether the compile cache keeps one was not read.
+
+An earlier text of this amendment, never accepted, asked only whether the longest chain is under half of what the unit
+takes. It is. That was the wrong question, since cargo reaches the same chain with the same cores.
+
 ## References
 
 - Andrey Mokhov, Neil Mitchell, Simon Peyton Jones, "Build Systems a la Carte", Proc. ACM Program. Lang. 2 (ICFP 2018);
