@@ -47,457 +47,119 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
 const LAYOUT: i64 = 22;
 
-/// What layout 22 added (ADR 0243, D6), dropped from a file this build made so that it is left as a
-/// build of layout 21 left it: no request of a call made for the entry of a journal. Every
-/// `WITHOUT_LAYOUT_` below begins with it, the later layout's first.
-const WITHOUT_LAYOUT_22: &str = "DROP TABLE fact_requests;";
+/// What each layout brought a file to, undone in a file this build made, the latest layout first:
+/// undoing every one after a layout leaves the file as a build of that layout left it
+/// ([`left_by_layout`]). A layout that is not here is undone with the one before it.
+const UNDONE: [(i64, &str); 16] = [
+    // The requests of calls made for the entries of a journal (ADR 0243, D6).
+    (22, "DROP TABLE fact_requests;"),
+    // The credentials outbound exchanges present (ADR 0150, D5).
+    (21, "DROP TABLE outbound_credentials;"),
+    // The requests of outbound exchanges (ADR 0150, D6).
+    (20, "DROP TABLE exchange_requests;"),
+    // The incarnation in the identity a put-if's first result and an append's sequence are kept by (ADR
+    // 0150, D6): kept by one without it again.
+    (
+        19,
+        "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+         start INTEGER NOT NULL, outcome TEXT NOT NULL, version INTEGER NOT NULL, \
+         PRIMARY KEY (session, invoke, start)); INSERT INTO kv_first_results_18 SELECT \
+         session, invoke, start, outcome, version FROM kv_first_results; DROP TABLE \
+         kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+         CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+         start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, \
+         invoke, start)); INSERT INTO audit_identities_18 SELECT session, invoke, \
+         start, sequence FROM audit_identities; DROP TABLE audit_identities; ALTER \
+         TABLE audit_identities_18 RENAME TO audit_identities;",
+    ),
+    // The version of an entry of the journal, and with it more than one observed entry of a stream and
+    // an origin id (ADR 0243, D3).
+    (
+        18,
+        "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+         CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) WHERE \
+         origin IS NOT NULL;",
+    ),
+    // The subscriptions of members (ADR 0152, D3).
+    (
+        17,
+        "DROP TABLE subscription_heads; DROP TABLE subscriptions;",
+    ),
+    // The queues of store bindings and the identity of the store (ADR 0182, D1 to D3).
+    (
+        16,
+        "DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity;",
+    ),
+    // The changelogs of published values (ADR 0152, D2).
+    (
+        15,
+        "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs;",
+    ),
+    // What an entry of the journal was decided having read (ADR 0116, D5).
+    (14, "DROP TABLE journal_reads;"),
+    // Who an entry of the journal was said for (ADR 0116, D7).
+    (
+        13,
+        "ALTER TABLE journal_entries DROP COLUMN actor_instance; ALTER TABLE \
+         journal_entries DROP COLUMN actor_issuer; ALTER TABLE journal_entries DROP \
+         COLUMN actor_subject; ALTER TABLE journal_entries DROP COLUMN actor_proved_ms; \
+         ALTER TABLE journal_entries DROP COLUMN actor_method;",
+    ),
+    // The machine of a session, its lease, its notes and what it sent, each by its key alone again, and
+    // the readers of the journal (ADR 0114, D2).
+    (
+        12,
+        "DROP TABLE journal_readers; CREATE TABLE sessions_9 (session TEXT PRIMARY KEY \
+         NOT NULL, state BLOB NOT NULL, version INTEGER NOT NULL, earliest_due \
+         INTEGER); INSERT INTO sessions_9 SELECT session, state, version, earliest_due \
+         FROM sessions; DROP TABLE sessions; ALTER TABLE sessions_9 RENAME TO sessions; \
+         CREATE INDEX sessions_by_due ON sessions (earliest_due, session) WHERE \
+         earliest_due IS NOT NULL; CREATE TABLE leases_9 (session TEXT PRIMARY KEY NOT \
+         NULL, owner TEXT NOT NULL, fence INTEGER NOT NULL, expires_ms INTEGER NOT \
+         NULL); INSERT INTO leases_9 SELECT session, owner, fence, expires_ms FROM \
+         leases; DROP TABLE leases; ALTER TABLE leases_9 RENAME TO leases; DROP INDEX \
+         outbox_notes_by_session; ALTER TABLE outbox_notes DROP COLUMN machine; CREATE \
+         INDEX outbox_notes_by_session ON outbox_notes (session, id); ALTER TABLE \
+         outbox_entries DROP COLUMN machine;",
+    ),
+    // The members of open machines (ADR 0113), and with them what layouts 10 and 11 added to them.
+    (9, "DROP TABLE member_offers; DROP TABLE members;"),
+    // The journal (ADR 0114).
+    (8, "DROP TABLE journal_entries; DROP TABLE journal_head;"),
+    // The audit log (ADR 0109, D14).
+    (
+        7,
+        "DROP TABLE audit_identities; DROP TABLE audit_checkpoints; DROP TABLE \
+         audit_rows; DROP TABLE audit_heads;",
+    ),
+    // The values of the key-value feature (ADR 0109, D13).
+    (
+        6,
+        "DROP TABLE kv_first_results; DROP TABLE kv_numbers; DROP TABLE kv_values;",
+    ),
+    // The outboxes of durable clients (ADR 0109, D10).
+    (
+        5,
+        "DROP INDEX outbox_notes_by_session; DROP TABLE outbox_notes; DROP TABLE \
+         outbox_entries; DROP TABLE outbox_heads;",
+    ),
+];
 
-/// What layouts 22 and 21 added (ADR 0243, D6; ADR 0150, D5), dropped from a file this build made
-/// so that it is left as a build of layout 20 left it: no credential of an outbound exchange. Every
-/// `WITHOUT_LAYOUT_` below begins with it, the later layout's first.
-const WITHOUT_LAYOUT_21: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials;";
-
-/// What layouts 22 to 20 added (ADR 0243, D6; ADR 0150, D5 and D6), dropped from a file this build made so that it is left as a
-/// build of layout 19 left it: no request of an outbound exchange. Every `WITHOUT_LAYOUT_` below
-/// begins with it, the later layout's first.
-const WITHOUT_LAYOUT_20: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests;";
-
-/// What layouts 22 to 19 changed (ADR 0243, D6; ADR 0150, D5 and D6), undone in a file this build made so that it is left as a
-/// build of layout 18 left it: a put-if's first result and an append's sequence kept by an identity
-/// with no incarnation. Every `WITHOUT_LAYOUT_` below begins with it, the later layout's first.
-const WITHOUT_LAYOUT_19: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities;";
-
-/// What layouts 22 to 18 changed (ADR 0243, D6; ADR 0150, D5 and D6; ADR 0243, D3), undone in a file this build made so
-/// that it is left as a build of layout 17 left it: a put-if's first result and an append's sequence
-/// kept by an identity with no incarnation, an entry of the journal with no version, and an observed
-/// entry one per stream and origin id. Every `WITHOUT_LAYOUT_` below begins with it, the later
-/// layout's first.
-const WITHOUT_LAYOUT_18: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; \
-     ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL;";
-
-/// What layouts 22 to 17 changed (ADR 0243, D6; ADR 0150, D5 and D6; ADR 0243, D3; ADR 0152, D3), undone in a file this build made so
-/// that it is left as a build of layout 16 left it: no version of an observed change and no
-/// subscription of a member. Every `WITHOUT_LAYOUT_` below begins with it, the later layout's
-/// first.
-const WITHOUT_LAYOUT_17: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL; \
-     DROP TABLE subscription_heads; DROP TABLE subscriptions;";
-
-/// What layouts 22 to 16 changed (ADR 0243, D6; ADR 0150, D5 and D6; ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3), undone in a file
-/// this build made so that it is left as a build of layout 15 left it: no version of an observed
-/// change, no subscription of a member, no queue of a store binding and no identity. Every `WITHOUT_LAYOUT_` below begins with it, the later
-/// layout's first.
-const WITHOUT_LAYOUT_16: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL; \
-     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
-     DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity;";
-
-/// What layouts 22 to 15 changed (ADR 0243, D6; ADR 0150, D5 and D6; ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3; ADR 0152, D2),
-/// undone in a file this build made so that it is left as a build of layout 14 left it: no version,
-/// no subscription, no queue, no identity and no changelog of a published value. Every `WITHOUT_LAYOUT_` below begins with it,
-/// the later layout's first.
-const WITHOUT_LAYOUT_15: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL; \
-     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
-     DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
-     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs;";
-
-/// What layouts 15 and 14 added (ADR 0152, D2; ADR 0116, D5), dropped from a file this build made
-/// so that it is left as a build of layout 13 left it: no changelog, and an entry of the journal
-/// with nothing it was decided having read. Every `WITHOUT_LAYOUT_` below begins with it, the
-/// later layout's first.
-const WITHOUT_LAYOUT_14: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL; \
-     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
-     DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
-     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
-     DROP TABLE journal_reads;";
-
-/// What layouts 14 and 13 added (ADR 0116, D5 and D7), dropped from a file this build made so that
-/// it is left as a build of layout 12 left it: an entry of the journal with no one it was said for
-/// and nothing it was decided having read.
-const WITHOUT_LAYOUT_13: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL; \
-     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
-     DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
-     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
-     DROP TABLE journal_reads; \
-     ALTER TABLE journal_entries DROP COLUMN actor_instance; \
-     ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
-     ALTER TABLE journal_entries DROP COLUMN actor_subject; \
-     ALTER TABLE journal_entries DROP COLUMN actor_proved_ms; \
-     ALTER TABLE journal_entries DROP COLUMN actor_method;";
-
-/// What layouts 13 and 12 changed (ADR 0114, D2), undone in a file this build made so that it is
-/// left as a build of layout 11 left it: a session, its lease and its notes by the key alone, an
-/// outbox entry with no machine, and no reader of the journal. Every `WITHOUT_LAYOUT_` below
-/// begins with it, the later layout's first.
-const WITHOUT_LAYOUT_12: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL; \
-     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
-     DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
-     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
-     DROP TABLE journal_reads; \
-     ALTER TABLE journal_entries DROP COLUMN actor_instance; \
-     ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
-     ALTER TABLE journal_entries DROP COLUMN actor_subject; \
-     ALTER TABLE journal_entries DROP COLUMN actor_proved_ms; \
-     ALTER TABLE journal_entries DROP COLUMN actor_method; \
-     DROP TABLE journal_readers; \
-     CREATE TABLE sessions_9 (session TEXT PRIMARY KEY NOT NULL, state BLOB NOT NULL, \
-     version INTEGER NOT NULL, earliest_due INTEGER); \
-     INSERT INTO sessions_9 SELECT session, state, version, earliest_due FROM sessions; \
-     DROP TABLE sessions; ALTER TABLE sessions_9 RENAME TO sessions; \
-     CREATE INDEX sessions_by_due ON sessions (earliest_due, session) \
-     WHERE earliest_due IS NOT NULL; \
-     CREATE TABLE leases_9 (session TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, \
-     fence INTEGER NOT NULL, expires_ms INTEGER NOT NULL); \
-     INSERT INTO leases_9 SELECT session, owner, fence, expires_ms FROM leases; \
-     DROP TABLE leases; ALTER TABLE leases_9 RENAME TO leases; \
-     DROP INDEX outbox_notes_by_session; ALTER TABLE outbox_notes DROP COLUMN machine; \
-     CREATE INDEX outbox_notes_by_session ON outbox_notes (session, id); \
-     ALTER TABLE outbox_entries DROP COLUMN machine;";
-
-/// The tables layout 9 added (ADR 0113), dropped from a file this build made so that it is left as
-/// a build of layout 8 left it.
-const WITHOUT_LAYOUT_9: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL; \
-     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
-     DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
-     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
-     DROP TABLE journal_reads; \
-     ALTER TABLE journal_entries DROP COLUMN actor_instance; \
-     ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
-     ALTER TABLE journal_entries DROP COLUMN actor_subject; \
-     ALTER TABLE journal_entries DROP COLUMN actor_proved_ms; \
-     ALTER TABLE journal_entries DROP COLUMN actor_method; \
-     DROP TABLE journal_readers; \
-     CREATE TABLE sessions_9 (session TEXT PRIMARY KEY NOT NULL, state BLOB NOT NULL, \
-     version INTEGER NOT NULL, earliest_due INTEGER); \
-     INSERT INTO sessions_9 SELECT session, state, version, earliest_due FROM sessions; \
-     DROP TABLE sessions; ALTER TABLE sessions_9 RENAME TO sessions; \
-     CREATE INDEX sessions_by_due ON sessions (earliest_due, session) \
-     WHERE earliest_due IS NOT NULL; \
-     CREATE TABLE leases_9 (session TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, \
-     fence INTEGER NOT NULL, expires_ms INTEGER NOT NULL); \
-     INSERT INTO leases_9 SELECT session, owner, fence, expires_ms FROM leases; \
-     DROP TABLE leases; ALTER TABLE leases_9 RENAME TO leases; \
-     DROP INDEX outbox_notes_by_session; ALTER TABLE outbox_notes DROP COLUMN machine; \
-     CREATE INDEX outbox_notes_by_session ON outbox_notes (session, id); \
-     ALTER TABLE outbox_entries DROP COLUMN machine; \
-     DROP TABLE member_offers; DROP TABLE members;";
-
-/// The tables layouts 8 (ADR 0114) and 9 (ADR 0113) added, dropped from a file this build made so
-/// that it is left as a build of layout 7 left it: the later layout's first.
-const WITHOUT_LAYOUT_8: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL; \
-     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
-     DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
-     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
-     DROP TABLE journal_reads; \
-     ALTER TABLE journal_entries DROP COLUMN actor_instance; \
-     ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
-     ALTER TABLE journal_entries DROP COLUMN actor_subject; \
-     ALTER TABLE journal_entries DROP COLUMN actor_proved_ms; \
-     ALTER TABLE journal_entries DROP COLUMN actor_method; \
-     DROP TABLE journal_readers; \
-     CREATE TABLE sessions_9 (session TEXT PRIMARY KEY NOT NULL, state BLOB NOT NULL, \
-     version INTEGER NOT NULL, earliest_due INTEGER); \
-     INSERT INTO sessions_9 SELECT session, state, version, earliest_due FROM sessions; \
-     DROP TABLE sessions; ALTER TABLE sessions_9 RENAME TO sessions; \
-     CREATE INDEX sessions_by_due ON sessions (earliest_due, session) \
-     WHERE earliest_due IS NOT NULL; \
-     CREATE TABLE leases_9 (session TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, \
-     fence INTEGER NOT NULL, expires_ms INTEGER NOT NULL); \
-     INSERT INTO leases_9 SELECT session, owner, fence, expires_ms FROM leases; \
-     DROP TABLE leases; ALTER TABLE leases_9 RENAME TO leases; \
-     DROP INDEX outbox_notes_by_session; ALTER TABLE outbox_notes DROP COLUMN machine; \
-     CREATE INDEX outbox_notes_by_session ON outbox_notes (session, id); \
-     ALTER TABLE outbox_entries DROP COLUMN machine; \
-     DROP TABLE member_offers; DROP TABLE members; \
-     DROP TABLE journal_entries; DROP TABLE journal_head;";
-
-/// The tables layouts 7 (ADR 0109, D14) to 9 (ADR 0113) added, dropped from a file this build made
-/// so that it is left as a build of layout 6 left it: the later layouts' first.
-const WITHOUT_LAYOUT_7: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL; \
-     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
-     DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
-     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
-     DROP TABLE journal_reads; \
-     ALTER TABLE journal_entries DROP COLUMN actor_instance; \
-     ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
-     ALTER TABLE journal_entries DROP COLUMN actor_subject; \
-     ALTER TABLE journal_entries DROP COLUMN actor_proved_ms; \
-     ALTER TABLE journal_entries DROP COLUMN actor_method; \
-     DROP TABLE journal_readers; \
-     CREATE TABLE sessions_9 (session TEXT PRIMARY KEY NOT NULL, state BLOB NOT NULL, \
-     version INTEGER NOT NULL, earliest_due INTEGER); \
-     INSERT INTO sessions_9 SELECT session, state, version, earliest_due FROM sessions; \
-     DROP TABLE sessions; ALTER TABLE sessions_9 RENAME TO sessions; \
-     CREATE INDEX sessions_by_due ON sessions (earliest_due, session) \
-     WHERE earliest_due IS NOT NULL; \
-     CREATE TABLE leases_9 (session TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, \
-     fence INTEGER NOT NULL, expires_ms INTEGER NOT NULL); \
-     INSERT INTO leases_9 SELECT session, owner, fence, expires_ms FROM leases; \
-     DROP TABLE leases; ALTER TABLE leases_9 RENAME TO leases; \
-     DROP INDEX outbox_notes_by_session; ALTER TABLE outbox_notes DROP COLUMN machine; \
-     CREATE INDEX outbox_notes_by_session ON outbox_notes (session, id); \
-     ALTER TABLE outbox_entries DROP COLUMN machine; \
-     DROP TABLE member_offers; DROP TABLE members; \
-     DROP TABLE journal_entries; DROP TABLE journal_head; \
-     DROP TABLE audit_identities; DROP TABLE audit_checkpoints; \
-     DROP TABLE audit_rows; DROP TABLE audit_heads;";
-
-/// The tables layouts 6 (ADR 0109, D13) to 9 (ADR 0113) added, dropped from a file this build made
-/// so that it is left as a build of layout 5 left it: the later layouts' first.
-const WITHOUT_LAYOUT_6: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL; \
-     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
-     DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
-     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
-     DROP TABLE journal_reads; \
-     ALTER TABLE journal_entries DROP COLUMN actor_instance; \
-     ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
-     ALTER TABLE journal_entries DROP COLUMN actor_subject; \
-     ALTER TABLE journal_entries DROP COLUMN actor_proved_ms; \
-     ALTER TABLE journal_entries DROP COLUMN actor_method; \
-     DROP TABLE journal_readers; \
-     CREATE TABLE sessions_9 (session TEXT PRIMARY KEY NOT NULL, state BLOB NOT NULL, \
-     version INTEGER NOT NULL, earliest_due INTEGER); \
-     INSERT INTO sessions_9 SELECT session, state, version, earliest_due FROM sessions; \
-     DROP TABLE sessions; ALTER TABLE sessions_9 RENAME TO sessions; \
-     CREATE INDEX sessions_by_due ON sessions (earliest_due, session) \
-     WHERE earliest_due IS NOT NULL; \
-     CREATE TABLE leases_9 (session TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, \
-     fence INTEGER NOT NULL, expires_ms INTEGER NOT NULL); \
-     INSERT INTO leases_9 SELECT session, owner, fence, expires_ms FROM leases; \
-     DROP TABLE leases; ALTER TABLE leases_9 RENAME TO leases; \
-     DROP INDEX outbox_notes_by_session; ALTER TABLE outbox_notes DROP COLUMN machine; \
-     CREATE INDEX outbox_notes_by_session ON outbox_notes (session, id); \
-     ALTER TABLE outbox_entries DROP COLUMN machine; \
-     DROP TABLE member_offers; DROP TABLE members; \
-     DROP TABLE journal_entries; DROP TABLE journal_head; \
-     DROP TABLE audit_identities; DROP TABLE audit_checkpoints; \
-     DROP TABLE audit_rows; DROP TABLE audit_heads; \
-     DROP TABLE kv_first_results; DROP TABLE kv_numbers; DROP TABLE kv_values;";
-
-/// The tables layouts 5 (ADR 0109, D10) to 9 (ADR 0113) added, dropped from a file this build made
-/// so that it is left as a build of layout 4 or earlier left it: the later layouts' first.
-const WITHOUT_LAYOUT_5: &str = "DROP TABLE fact_requests; DROP TABLE outbound_credentials; \
-     DROP TABLE exchange_requests; \
-     CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
-     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
-     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
-     FROM kv_first_results; \
-     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
-     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
-     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
-     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
-     FROM audit_identities; \
-     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
-     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
-     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
-     WHERE origin IS NOT NULL; \
-     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
-     DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
-     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
-     DROP TABLE journal_reads; \
-     ALTER TABLE journal_entries DROP COLUMN actor_instance; \
-     ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
-     ALTER TABLE journal_entries DROP COLUMN actor_subject; \
-     ALTER TABLE journal_entries DROP COLUMN actor_proved_ms; \
-     ALTER TABLE journal_entries DROP COLUMN actor_method; \
-     DROP TABLE journal_readers; \
-     CREATE TABLE sessions_9 (session TEXT PRIMARY KEY NOT NULL, state BLOB NOT NULL, \
-     version INTEGER NOT NULL, earliest_due INTEGER); \
-     INSERT INTO sessions_9 SELECT session, state, version, earliest_due FROM sessions; \
-     DROP TABLE sessions; ALTER TABLE sessions_9 RENAME TO sessions; \
-     CREATE INDEX sessions_by_due ON sessions (earliest_due, session) \
-     WHERE earliest_due IS NOT NULL; \
-     CREATE TABLE leases_9 (session TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, \
-     fence INTEGER NOT NULL, expires_ms INTEGER NOT NULL); \
-     INSERT INTO leases_9 SELECT session, owner, fence, expires_ms FROM leases; \
-     DROP TABLE leases; ALTER TABLE leases_9 RENAME TO leases; \
-     DROP INDEX outbox_notes_by_session; ALTER TABLE outbox_notes DROP COLUMN machine; \
-     CREATE INDEX outbox_notes_by_session ON outbox_notes (session, id); \
-     ALTER TABLE outbox_entries DROP COLUMN machine; \
-     DROP TABLE member_offers; DROP TABLE members; \
-     DROP TABLE journal_entries; DROP TABLE journal_head; \
-     DROP TABLE audit_identities; DROP TABLE audit_checkpoints; \
-     DROP TABLE audit_rows; DROP TABLE audit_heads; \
-     DROP TABLE kv_first_results; DROP TABLE kv_numbers; DROP TABLE kv_values; \
-     DROP INDEX outbox_notes_by_session; DROP TABLE outbox_notes; \
-     DROP TABLE outbox_entries; DROP TABLE outbox_heads;";
+/// Leave the file of `scratch`, which this build made, as a build of layout `layout` left it, and
+/// answer a connection to it.
+fn left_by_layout(scratch: &Scratch, layout: i64) -> Connection {
+    let connection =
+        Connection::open(scratch.database()).expect("a connection of an earlier build");
+    for (_, statements) in UNDONE.iter().take_while(|(of, _)| *of > layout) {
+        connection
+            .execute_batch(statements)
+            .expect("undoing what a later layout brought");
+    }
+    connection
+        .pragma_update(None, "user_version", layout)
+        .expect("the file under its layout's number");
+    connection
+}
 
 /// ADR 0109, Open question 1: a file of layout 1 is brought to this build's layout when it is
 /// opened, its sessions and its counter kept, and the keys of layout 2, the credentials of
@@ -567,11 +229,7 @@ fn a_file_of_layout_2_is_brought_to_layout_5_with_its_keys() {
     }
     // What a build of layout 2 left: its tables and its number, and none of layout 3's or later.
     {
-        let connection =
-            Connection::open(scratch.database()).expect("a connection of a build of layout 2");
-        connection
-            .execute_batch(WITHOUT_LAYOUT_5)
-            .expect("the file without layout 5's tables");
+        let connection = left_by_layout(&scratch, 4);
         connection
             .execute_batch(
                 "DROP INDEX credential_tokens_by_name; DROP TABLE credential_tokens; \
@@ -605,11 +263,7 @@ fn a_file_of_layout_3_is_brought_to_layout_5_with_its_tokens() {
     // What a build of layout 3 left: its tables, a token in them, and its number.
     {
         drop(SqliteStore::open(scratch.database()).expect("making the store"));
-        let connection =
-            Connection::open(scratch.database()).expect("a connection of a build of layout 3");
-        connection
-            .execute_batch(WITHOUT_LAYOUT_5)
-            .expect("the file without layout 5's tables");
+        let connection = left_by_layout(&scratch, 4);
         connection
             .execute_batch(
                 "DROP INDEX credential_tokens_by_name; DROP TABLE credential_tokens; \
@@ -674,16 +328,7 @@ fn a_file_of_layout_4_is_brought_to_layout_5_and_keeps_an_outbox() {
             .expect("a session");
         (lease, version)
     };
-    {
-        let connection =
-            Connection::open(scratch.database()).expect("a connection of a build of layout 4");
-        connection
-            .execute_batch(WITHOUT_LAYOUT_5)
-            .expect("the file without layout 5's tables");
-        connection
-            .pragma_update(None, "user_version", 4)
-            .expect("the file as layout 4 left it");
-    }
+    left_by_layout(&scratch, 4);
     let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 4");
     let layout: i64 = Connection::open(scratch.database())
         .expect("a second connection")
@@ -1276,7 +921,7 @@ mod kv {
         Identity, KvEntry, KvStore, Put, PutIf, SessionStore, SqliteStore,
     };
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_19, WITHOUT_LAYOUT_6};
+    use super::{left_by_layout, LAYOUT};
     use crate::common::Scratch;
 
     /// The identity of the first start of the put-if `putif` in the session `s-1`, a session
@@ -1303,16 +948,7 @@ mod kv {
             SessionStore::put(&store, "k", b"of layout 5", None, 0, lease.fence)
                 .expect("a session");
         }
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 5");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_6)
-                .expect("the file without layout 6's tables");
-            connection
-                .pragma_update(None, "user_version", 5)
-                .expect("the file as layout 5 left it");
-        }
+        left_by_layout(&scratch, 5);
         let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 5");
         let layout: i64 = Connection::open(scratch.database())
             .expect("a second connection")
@@ -1355,16 +991,7 @@ mod kv {
                 PutIf::Written { version: 1 }
             );
         }
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 18");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_19)
-                .expect("the file as layout 18 laid it out");
-            connection
-                .pragma_update(None, "user_version", 18)
-                .expect("the file as layout 18 left it");
-        }
+        left_by_layout(&scratch, 18);
         let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 18");
         let layout: i64 = Connection::open(scratch.database())
             .expect("a second connection")
@@ -1522,7 +1149,7 @@ mod audit {
         AuditAppend, AuditHead, AuditRow, AuditStore, Identity, SessionStore, SqliteStore,
     };
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_7};
+    use super::{left_by_layout, LAYOUT};
     use crate::common::Scratch;
 
     /// Row `sequence` of the stream `s`, its chain the sequence's bytes.
@@ -1549,16 +1176,7 @@ mod audit {
             SessionStore::put(&store, "k", b"of layout 6", None, 0, lease.fence)
                 .expect("a session");
         }
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 6");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_7)
-                .expect("the file without layout 7's tables");
-            connection
-                .pragma_update(None, "user_version", 6)
-                .expect("the file as layout 6 left it");
-        }
+        left_by_layout(&scratch, 6);
         let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 6");
         let layout: i64 = Connection::open(scratch.database())
             .expect("a second connection")
@@ -1682,7 +1300,7 @@ mod journal {
         Person, Read, SessionStore, SqliteStore, Stream, Write, WriteError, LATEST_MOMENT,
     };
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_13, WITHOUT_LAYOUT_14, WITHOUT_LAYOUT_8};
+    use super::{left_by_layout, LAYOUT};
     use crate::common::Scratch;
 
     fn fact(data: &[u8]) -> Fact<'_> {
@@ -1752,16 +1370,7 @@ mod journal {
                 .expect("a session");
             (lease, version)
         };
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 7");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_8)
-                .expect("the file without layout 8's tables");
-            connection
-                .pragma_update(None, "user_version", 7)
-                .expect("the file as layout 7 left it");
-        }
+        left_by_layout(&scratch, 7);
         let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 7");
         let layout: i64 = Connection::open(scratch.database())
             .expect("a second connection")
@@ -1801,16 +1410,7 @@ mod journal {
                 .version;
             (lease.fence, version)
         };
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 12");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_13)
-                .expect("the file as layout 12 laid it out");
-            connection
-                .pragma_update(None, "user_version", 12)
-                .expect("the file as layout 12 left it");
-        }
+        left_by_layout(&scratch, 12);
         let alice = Actor {
             instance: "a1",
             issuer: "https://id.example",
@@ -1891,16 +1491,7 @@ mod journal {
                 .version;
             (lease.fence, version)
         };
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 13");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_14)
-                .expect("the file as layout 13 laid it out");
-            connection
-                .pragma_update(None, "user_version", 13)
-                .expect("the file as layout 13 left it");
-        }
+        left_by_layout(&scratch, 13);
         // Not in the order of their names: the store keeps the order the write gave.
         let read = [
             Read {
@@ -2204,7 +1795,7 @@ mod members {
         SqliteStore, Terms, Under, Write, WriteError,
     };
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_9};
+    use super::{left_by_layout, LAYOUT};
     use crate::common::Scratch;
 
     const TERMS: Terms = Terms {
@@ -2248,11 +1839,7 @@ mod members {
         let scratch = Scratch::new("layout-9");
         drop(SqliteStore::open(scratch.database()).expect("making the store"));
         {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 9");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_9)
-                .expect("the file without the members of this layout");
+            let connection = left_by_layout(&scratch, 8);
             connection
                 .execute_batch(LAYOUT_9_MEMBERS)
                 .expect("the members as layout 9 kept them");
@@ -2346,16 +1933,7 @@ mod members {
                 .put("k", b"of layout 8", None, 0, lease.fence)
                 .expect("a session");
         }
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 8");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_9)
-                .expect("the file without layout 9's tables");
-            connection
-                .pragma_update(None, "user_version", 8)
-                .expect("the file as layout 8 left it");
-        }
+        left_by_layout(&scratch, 8);
         let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 8");
         let layout: i64 = Connection::open(scratch.database())
             .expect("a second connection")
@@ -2449,7 +2027,7 @@ mod machines {
     use rusqlite::Connection;
     use sce_rust_session_store::{Due, SessionStore, SqliteStore, LATEST_MOMENT};
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_12};
+    use super::{left_by_layout, LAYOUT};
     use crate::common::Scratch;
 
     /// A file of layout 11 is brought to this build's layout when it is opened, in place: each
@@ -2467,16 +2045,7 @@ mod machines {
                 .expect("a session");
             lease.fence
         };
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 11");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_12)
-                .expect("the file as layout 11 laid it out");
-            connection
-                .pragma_update(None, "user_version", 11)
-                .expect("the file as layout 11 left it");
-        }
+        left_by_layout(&scratch, 11);
         let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 11");
         let layout: i64 = Connection::open(scratch.database())
             .expect("a second connection")
@@ -2536,7 +2105,7 @@ mod values {
         ValueWrite, Write,
     };
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_15};
+    use super::{left_by_layout, LAYOUT};
     use crate::common::Scratch;
 
     /// A file of layout 14 is brought to this build's layout when it is opened, in place, its
@@ -2554,16 +2123,7 @@ mod values {
                 .expect("a put of layout 14");
             (lease.fence, version)
         };
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 14");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_15)
-                .expect("the file as layout 14 laid it out");
-            connection
-                .pragma_update(None, "user_version", 14)
-                .expect("the file as layout 14 left it");
-        }
+        left_by_layout(&scratch, 14);
         let room = Published {
             value: "room",
             viewer: "",
@@ -2640,7 +2200,7 @@ mod queues {
         Enqueue, FactData, Queue, QueueStore, SessionStore, SqliteStore, Write,
     };
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_16};
+    use super::{left_by_layout, LAYOUT};
     use crate::common::Scratch;
 
     /// A file of layout 15 is brought to this build's layout when it is opened, in place, its
@@ -2658,16 +2218,7 @@ mod queues {
                 .expect("a put of layout 15");
             (lease.fence, version)
         };
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 15");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_16)
-                .expect("the file as layout 15 laid it out");
-            connection
-                .pragma_update(None, "user_version", 15)
-                .expect("the file as layout 15 left it");
-        }
+        left_by_layout(&scratch, 15);
         let queue = [Enqueue {
             receiver: "view",
             key: "r",
@@ -2731,7 +2282,7 @@ mod subscriptions {
         MembershipStore, Named, SqliteStore, Subscribing, SubscriptionStore, Terms,
     };
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_17};
+    use super::{left_by_layout, LAYOUT};
     use crate::common::Scratch;
 
     const TERMS: Terms = Terms {
@@ -2763,16 +2314,7 @@ mod subscriptions {
                 .expect("a confirmation");
             offered.incarnation
         };
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 16");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_17)
-                .expect("the file as layout 16 laid it out");
-            connection
-                .pragma_update(None, "user_version", 16)
-                .expect("the file as layout 16 left it");
-        }
+        left_by_layout(&scratch, 16);
         {
             let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 16");
             let layout: i64 = Connection::open(scratch.database())
@@ -2810,7 +2352,7 @@ mod versions {
     use rusqlite::Connection;
     use sce_rust_session_store::{Fact, FactData, JournalStore, Observation, SqliteStore, Stream};
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_18};
+    use super::{left_by_layout, LAYOUT};
     use crate::common::Scratch;
 
     fn fact(data: &[u8]) -> Fact<'_> {
@@ -2838,16 +2380,7 @@ mod versions {
                 .observe("bank", "tx-1", b"", &fact(b"seen before versions"), 1_000)
                 .expect("an observation")
         };
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 17");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_18)
-                .expect("the file as layout 17 laid it out");
-            connection
-                .pragma_update(None, "user_version", 17)
-                .expect("the file as layout 17 left it");
-        }
+        left_by_layout(&scratch, 17);
         let versioned = {
             let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 17");
             let layout: i64 = Connection::open(scratch.database())
@@ -2910,7 +2443,7 @@ mod exchanges {
         OperationIdentity, QueueStore, SessionStore, SqliteStore, Write, LATEST_MOMENT,
     };
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_20, WITHOUT_LAYOUT_22};
+    use super::{left_by_layout, LAYOUT};
     use crate::common::Scratch;
 
     /// The identity of the first start of the exchange `post` in the session `s-1`.
@@ -2937,16 +2470,7 @@ mod exchanges {
     fn a_kept_request_is_there_when_the_file_is_opened_again() {
         let scratch = Scratch::new("exchange-layout-19");
         drop(SqliteStore::open(scratch.database()).expect("making the store"));
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 19");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_20)
-                .expect("the file as layout 19 laid it out");
-            connection
-                .pragma_update(None, "user_version", 19)
-                .expect("the file as layout 19 left it");
-        }
+        left_by_layout(&scratch, 19);
         {
             let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 19");
             let layout: i64 = Connection::open(scratch.database())
@@ -3007,16 +2531,7 @@ mod exchanges {
             let store = SqliteStore::open(scratch.database()).expect("making the store");
             store.keep_request(&FIRST, None, &first()).expect("a keep");
         }
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 21");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_22)
-                .expect("the file as layout 21 laid it out");
-            connection
-                .pragma_update(None, "user_version", 21)
-                .expect("the file as layout 21 left it");
-        }
+        left_by_layout(&scratch, 21);
         let own = {
             let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 21");
             let layout: i64 = Connection::open(scratch.database())
@@ -3127,7 +2642,7 @@ mod outbound_credentials {
         OutboundCredentialStore, OutboundWrite, OutboundWritten, SqliteStore,
     };
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_21};
+    use super::{left_by_layout, LAYOUT};
     use crate::common::Scratch;
 
     /// A file of layout 20 is brought to this build's layout when it is opened, with no credential;
@@ -3139,16 +2654,7 @@ mod outbound_credentials {
     fn a_credential_and_its_refresh_are_there_when_the_file_is_opened_again() {
         let scratch = Scratch::new("outbound-layout-20");
         drop(SqliteStore::open(scratch.database()).expect("making the store"));
-        {
-            let connection =
-                Connection::open(scratch.database()).expect("a connection of a build of layout 20");
-            connection
-                .execute_batch(WITHOUT_LAYOUT_21)
-                .expect("the file as layout 20 laid it out");
-            connection
-                .pragma_update(None, "user_version", 20)
-                .expect("the file as layout 20 left it");
-        }
+        left_by_layout(&scratch, 20);
         let provisioned = {
             let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 20");
             let layout: i64 = Connection::open(scratch.database())
