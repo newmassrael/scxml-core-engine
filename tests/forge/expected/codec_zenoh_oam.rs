@@ -1304,8 +1304,22 @@ impl<'a> CodecZenohOamView<'a> {
         // can round-trip it back onto the wire.
         match (header >> 5) & 0x03 {
             0u8 => _out.body = CodecZenohOamViewVariant::CodecZenohExtUnit(CodecZenohExtUnitView::read_with(cursor, _hook)),
-            1u8 => _out.body = CodecZenohOamViewVariant::CodecZenohExtZint(CodecZenohExtZintView::read_with(cursor, _hook)),
-            2u8 => _out.body = CodecZenohOamViewVariant::CodecZenohExtZbuf(CodecZenohExtZbufView::read_with(cursor, _hook)),
+            1u8 => {
+                if !matches!(_out.body, CodecZenohOamViewVariant::CodecZenohExtZint(_)) {
+                    _out.body = CodecZenohOamViewVariant::CodecZenohExtZint(CodecZenohExtZintView::default());
+                }
+                if let CodecZenohOamViewVariant::CodecZenohExtZint(_b) = &mut _out.body {
+                    CodecZenohExtZintView::read_into_with(cursor, _b, _hook);
+                }
+            }
+            2u8 => {
+                if !matches!(_out.body, CodecZenohOamViewVariant::CodecZenohExtZbuf(_)) {
+                    _out.body = CodecZenohOamViewVariant::CodecZenohExtZbuf(CodecZenohExtZbufView::default());
+                }
+                if let CodecZenohOamViewVariant::CodecZenohExtZbuf(_b) = &mut _out.body {
+                    CodecZenohExtZbufView::read_into_with(cursor, _b, _hook);
+                }
+            }
             other => _out.body = CodecZenohOamViewVariant::Default {
                 tag: CodecZenohOamUnknownTag(other),
                 body: CodecZenohExtUnitView::read_with(cursor, _hook),

@@ -379,9 +379,9 @@ unit, fat LTO and no unwinding. The code of the program, the runtime and the cor
 
 | what the image reads | before | after | repaired |
 |---|---:|---:|---:|
-| the declaration, its build naming a chain (D7, fifteenth amendment) | 6,427 | 6,999 | 6,264 |
-| the declaration, its build naming none | 6,078 | 6,186 | 5,810 |
-| one declaration alone | 2,575 | 2,928 | 2,758 |
+| the declaration, its build naming a chain (D7, fifteenth amendment) | 6,427 | 6,999 | 6,242 |
+| the declaration, its build naming none | 6,078 | 6,186 | 5,788 |
+| one declaration alone | 2,575 | 2,928 | 2,736 |
 | one undeclaration alone | 2,614 | 2,682 | 2,682 |
 
 - **The shared bodies were not the cause.** An image that reaches every arm holds each of them once where it held three
@@ -391,9 +391,10 @@ unit, fat LTO and no unwinding. The code of the program, the runtime and the cor
   - the check of a text by words, which held routines of its own for lengths core's check, linked beside it, answers
     as well: 251 bytes over core's check alone, and 59 now (docs/adr/0128, amended 2026-12-27);
   - the default of a body made in the place of an arm and then overwritten whole by the read of its shape, 154 to 167
-    bytes for three arms (docs/adr/0227, amendment of 2026-12-27).
+    bytes for three arms (docs/adr/0227, amendment of 2026-12-27; the 22 bytes its correction of 2026-12-28 gave back
+    are in the last column).
 - **An image that reaches one reader of a shape pays for the shape.** Its one body is out of line all the same
-  (`#[inline(never)]`), so the call, and the value it answers by, are bytes the arm's own read did not have: 68 and 183.
+  (`#[inline(never)]`), so the call, and the value it answers by, are bytes the arm's own read did not have: 161 and 68.
   The generator does not see which arms a program reaches, and the compiler, which does, is given no word that says
   "in line where there is one caller": with the hint, with no attribute and with `#[inline(always)]` the image that
   reaches every arm grew by 43 to 490 bytes. The body stays out of line, for the image that reads what was shared.

@@ -353,14 +353,14 @@ const EVERY_ARM: [Image; 2] = [
         what: "the declaration, its build naming a chain",
         view: "image_declare::ImageDeclareView",
         named: true,
-        bytes: 6264,
+        bytes: 6242,
         before: 6427,
     },
     Image {
         what: "the declaration, its build naming none",
         view: "image_declare::ImageDeclareView",
         named: false,
-        bytes: 5810,
+        bytes: 5788,
         before: 6078,
     },
 ];
@@ -374,7 +374,7 @@ const ONE_ARM: [Image; 2] = [
         what: "one declaration alone",
         view: "image_decl_reader::ImageDeclReaderView",
         named: true,
-        bytes: 2758,
+        bytes: 2736,
         before: 2575,
     },
     Image {

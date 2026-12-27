@@ -376,10 +376,34 @@ fn the_declaration_set_compiles_with_its_arms_read_by_one_body() {
     }
 }
 
-/// A codec that holds two declarations of the tree where it stands, each where a
-/// flag of its header says: a token's, one of a shape the set reads by one body,
-/// and a queryable's, of a shape of its own.
+/// A codec that holds three bodies where it stands, each where a flag of its
+/// header says: a token's declaration of the tree, one of a shape the set reads
+/// by one body, a queryable's, of a shape of its own, and a run of text
+/// ([`runs`]).
 const HOLDER: &str = "codec_arm_holder";
+
+/// Two codecs of one shape, each its own view: a run of text and its length,
+/// with no list, no body and no variant of a codec.
+const RUNS: [&str; 2] = ["codec_arm_run_of_ours", "codec_arm_run_of_theirs"];
+
+/// The documents of [`RUNS`].
+fn runs() -> impl Iterator<Item = (String, String)> {
+    RUNS.into_iter().map(|name| {
+        (
+            name.to_string(),
+            format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}">
+  <datamodel>
+    <sce:field id="run_len" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+    <sce:field id="run" sce:type="string" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="run_len" sce:max-size="64"/>
+  </datamodel>
+</scxml>"#
+            ),
+        )
+    })
+}
 
 /// The document of [`HOLDER`].
 fn holder() -> (String, String) {
@@ -395,10 +419,12 @@ fn holder() -> (String, String) {
     <sce:flag-bind input="N" source="header.M"/>
     <sce:flag-bind input="Z" source="header.Z"/>
   </sce:import>
+  <sce:import src="codec_arm_run_of_ours.scxml" kind="codec" as="codec_arm_run_of_ours"/>
   <datamodel>
     <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
       <sce:flag name="T" bit="0"/>
       <sce:flag name="Q" bit="1"/>
+      <sce:flag name="R" bit="2"/>
       <sce:flag name="N" bit="5"/>
       <sce:flag name="M" bit="6"/>
       <sce:flag name="Z" bit="7"/>
@@ -406,6 +432,7 @@ fn holder() -> (String, String) {
     <sce:embed id="token" type="codec_zenoh_decl_token" sce:byte="1" sce:present-if="header.T"/>
     <sce:embed id="queryable" type="codec_zenoh_decl_queryable" sce:byte="2"
                sce:present-if="header.Q"/>
+    <sce:embed id="run" type="codec_arm_run_of_ours" sce:byte="3" sce:present-if="header.R"/>
   </datamodel>
 </scxml>"#
         ),
@@ -419,17 +446,21 @@ fn holder() -> (String, String) {
 /// (docs/adr/0227, amendment of 2026-12-27). A body of a shape of its own is
 /// read into its place as before, and so is every one of them where each
 /// document is generated alone, whose views their own bodies read into place.
+/// So is, in both, a body of a codec that is its own view, though its set holds
+/// another of its shape: no one body reads the two.
 ///
 /// Turns red where `rust_read_by_value` of `generator.rs` answers by the codec's
 /// model alone (`rust_view::read_by_value`), so an arm of a shape is made
 /// holding a default its read overwrites whole, or where it answers for a codec
-/// no other of the set is read with.
+/// no other of the set is read with, one that is its own view among them
+/// (`rust_view_has_mates`).
 #[test]
 fn a_place_that_holds_a_body_of_a_shape_is_made_of_its_one_read() {
     let documents: Vec<(String, String)> = DECLARATION_SET
         .iter()
         .copied()
         .map(fixture)
+        .chain(runs())
         .chain(std::iter::once(holder()))
         .collect();
     let shaped = [
@@ -476,6 +507,15 @@ fn a_place_that_holds_a_body_of_a_shape_is_made_of_its_one_read() {
                 "_out.queryable.get_or_insert_with(CodecZenohDeclQueryableView::default)"
             ),
             "the gated body of a shape of its own is not read where it stands \
+             (as a set: {as_a_set}):\n{held}"
+        );
+        assert_eq!(
+            (
+                held.contains("_out.run.get_or_insert_with(CodecArmRunOfOursView::default)"),
+                held.contains("_out.run.set(CodecArmRunOfOursView::read_with(cursor,"),
+            ),
+            (true, false),
+            "the gated body that is its own view is not read where it stands \
              (as a set: {as_a_set}):\n{held}"
         );
         if as_a_set && rustc_present() {

@@ -14828,13 +14828,16 @@ fn rust_view_shared(
 
 /// Whether the view of `m` is one of a shape's that this build reads by one
 /// body wherever it prints them ([`rust_view_shared`]), `own` saying how the
-/// body reads of `m` are printed.
+/// body reads of `m` are printed. A codec that is its own view
+/// ([`CodecModel::has_own_view`]) is of a shape too where its set holds another
+/// like it, and prints no read of a view: its value's read is its view's, so no
+/// body is shared for it.
 fn rust_view_has_mates(
     m: &CodecModel,
     options: &crate::ForgeCompileOptions,
     own: crate::forge::body_reads::BodyReadForms,
 ) -> bool {
-    if m.group_feature().is_some() || own.every {
+    if !m.has_own_view() || m.group_feature().is_some() || own.every {
         return false;
     }
     let Some(group) = options.body_reads.view_shape_group(&m.name) else {
@@ -20103,9 +20106,8 @@ fn render_codec(
             });
             // A view no read of which reaches a chain shows its hook nothing,
             // so the one body is its read, handed no site and no hook
-            // (docs/adr/0195; docs/adr/0225, D4, amendment of 2026-12-20). A
-            // codec that is its own view prints no read of a view to share.
-            if !view_table_route && m.has_own_view() && chains_shaped && !grouped {
+            // (docs/adr/0195; docs/adr/0225, D4, amendment of 2026-12-20).
+            if !view_table_route && chains_shaped && !grouped {
                 // Each argument the body is handed after the frame's reader and
                 // the caller's flags: the rule of each chain's site and, where
                 // the views hand it, the chain's keep; and the fields of this

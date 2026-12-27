@@ -508,6 +508,17 @@ of the arm before them were 154 to 167 bytes of the dispatcher's read.
   another view of the shape alike. `CodecModel::view_is_read_by_value` stays the answer of the model alone, and a body
   the walk of a chain keeps is stored by that answer, as before: no document of the tree keeps a body whose codec is one
   of a shape.
+- **A codec that is its own view is asked of its model alone** (corrected 2026-12-28). It holds no list, no body and no
+  variant, so it prints no read of a view and no one body reads it with the others of its shape (docs/adr/0225, D4); its
+  set may count such a shape all the same. The build was first asked whether the shape is counted, and answered for such
+  a codec too: a dispatcher over two of them made each arm of a value read, which for such a codec is its default, its
+  read into it and a move, held in place twice. On a downstream consumer's image the read of a key, two arms of one
+  such shape, grew by 275 bytes. It is read where its place stands again, as before this amendment.
+- **Two such arms are not read once under both their tags** (measured 2026-12-28). A downstream consumer asked that the
+  fields of a shape be read once and the arm stored with them. Joined so, the dispatcher holds the one read by value
+  and a move of its fields into each arm: on the image of docs/adr/0225, D4, 195 bytes where it held 74 before this
+  amendment, and the images that read a declaration grew by 86 bytes each. The reads of two such codecs differ by the
+  names of their types alone, and the linked image holds one function for both, so there was no second read to spare.
 - A codec read by its own body, alone in its shape, in its set or by a document generated alone, prints as before.
 
 ### Consequences
@@ -521,7 +532,8 @@ of the arm before them were 154 to 167 bytes of the dispatcher's read.
 
 - `sce-build/tests/a_set_reads_the_arms_of_one_shape_by_one_body.rs`: an arm and a gated body of a shape are made of
   the one read, one of a shape of its own by its read into place, and each of them by its read into place where every
-  document is generated alone (`a_place_that_holds_a_body_of_a_shape_is_made_of_its_one_read`); an arm that keeps an
+  document is generated alone, and one that is its own view by its read into place in both
+  (`a_place_that_holds_a_body_of_a_shape_is_made_of_its_one_read`); an arm that keeps an
   entry is read where it stands in every build (`the_arms_of_one_shape_share_one_body_in_every_build`).
 - `sce-build/tests/arms_that_know_other_identities_are_read_by_one_body.rs`: of four arms of one shape the three that
   keep a body are read where they stand and the fourth is made of the read; every arm's frames are read as before.
