@@ -107,6 +107,13 @@ const WIRE_FORMAT_EXEMPT: &[&str] = &[
     // across the crate, and `bound` is also the name of a field the Rust and
     // Kotlin templates probe on their own models, which this record is not.
     "requirement_manifest.rs",
+    // `RequirementRecord` — the `sce-codegen requirements` NDJSON record
+    // (docs/SCE_ACCEPTED_SUBSET.md): serialised straight to JSON and never fed
+    // into a minijinja template, so omitting an absent `action_type` or
+    // `location` is the wire convention.
+    // Its fields are `pub` because the crate that writes the report stands
+    // above the one that walks the requirements (docs/adr/0245).
+    "requirement_tree.rs",
     // The figures of `sce-codegen diagram --format json`
     // (`schemas/sce-diagram.v1.schema.json`), serialised straight to JSON for
     // the host that draws them and never fed into a minijinja template, so
