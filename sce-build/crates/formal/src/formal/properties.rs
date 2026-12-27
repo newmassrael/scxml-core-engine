@@ -6955,6 +6955,24 @@ mod tests {
         );
     }
 
+    /// docs/adr/0194, D9: the statement of a view read by pages is judged as that of
+    /// any other, by the operator that compares every page. Turns red if a machine
+    /// that holds such a view is refused.
+    #[test]
+    fn a_statement_of_a_view_read_by_pages_is_judged_on_its_pages() {
+        let written = written_of(
+            "view_pages_properties.scxml",
+            "view_pages_exploration.scxml",
+        );
+        let operators: Vec<&str> = written
+            .guarantees
+            .iter()
+            .map(|guarantee| guarantee.operator.as_str())
+            .collect();
+        assert_eq!(operators, ["ViewNoninterference_pages"]);
+        assert!(written.composed.is_some());
+    }
+
     /// docs/adr/0151, D7: a statement of a view names it by the alias the
     /// machine imports it under, and a machine with no view with a viewer has
     /// no self-composition. Turns red if a statement of an alias the machine

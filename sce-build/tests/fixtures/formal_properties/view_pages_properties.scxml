@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, D9: what the desk read by pages promises of what each person
+     reads. PAGES-1, every page a person reads, of any project it names, after any
+     task and of any length, is the same whatever is in the tables that person may
+     not read. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="view_pages_properties">
+  <sce:machine src="view_pages.scxml"/>
+  <sce:guarantee>
+    <sce:noninterference req="PAGES-1" view="Pages"/>
+  </sce:guarantee>
+</scxml>

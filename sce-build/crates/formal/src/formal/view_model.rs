@@ -10,7 +10,12 @@
 //! for one viewer at a time: `View_<id>_<n>(d, v)` is the rows of the viewer
 //! `v`'s partition at the operator `n` of the plan of the view the variable
 //! `id` holds, over the machine's data `d`, and `View_<id>(d, v)` is the
-//! viewer's value. Each table is read from the variable the machine binds to
+//! viewer's value. A view read by pages, with parameters or none, has no one
+//! value but a page of each read (docs/adr/0194, D9): its operators take the
+//! values `a` of its parameters too, in their order, or `<<>>` for the query
+//! that selects none, `View_<id>_Page(d, v, a, after, limit)` is a page, and
+//! `View_<id>_Same(d, e, v)` says that every page two data give the viewer is
+//! one. Each table is read from the variable the machine binds to
 //! it, in the form of the evaluator's input; a view the plan reads is written
 //! under its alias, and a document of relations as the least fixed point of
 //! each stratum of its rules.
@@ -21,16 +26,19 @@
 //! after each removal that leaves that as it is.
 //!
 //! What has no translation is refused by name, never written in part: a table
-//! that declares `at`, a view read by pages or with parameters, a relation that
-//! admits everyone, a floating value, and a shift, a ring operation, a floating
+//! that declares `at`, a relation that admits everyone, a floating value, a
+//! parameter of a type whose values the model names no one of, and a shift, a ring operation, a floating
 //! conversion and a bitwise operation of an expression.
 
 use std::collections::BTreeMap;
 
 use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, UnaryOp};
+use sce_view_reference::page::seek_terms;
 use sce_view_reference::plan::{
-    Aggregate, Body, Operator, OrderKey, Plan, Query, Relations, Rewrite, Source, Term, Visibility,
+    Aggregate, Body, Operator, OrderKey, Page, Parameter, Plan, Query, Relations, Rewrite, Source,
+    Term, Visibility,
 };
+use sce_view_reference::types::{Records, Type};
 use sce_view_reference::Value;
 
 use super::document_model::{is_tla_identifier, tla_string, Held};
@@ -58,6 +66,22 @@ pub struct Translated {
     pub filtered: Vec<String>,
     /// Each variable bound to a table the plan declares public, once.
     pub public: Vec<String>,
+    /// Whether the view is read by pages, so that it has a page of each read and
+    /// no one value.
+    pub paged: bool,
+}
+
+impl Translated {
+    /// That the view whose operators are named from `view` gives the viewer
+    /// `viewer` over the data `first` what it does over `second`: its value, or
+    /// every page of it.
+    pub fn same(&self, view: &str, first: &str, second: &str, viewer: &str) -> String {
+        if self.paged {
+            format!("{view}_Same({first}, {second}, {viewer})")
+        } else {
+            format!("{view}({first}, {viewer}) = {view}({second}, {viewer})")
+        }
+    }
 }
 
 /// The operators of the plan `plan` of the view the variable `id` holds, its
@@ -76,6 +100,7 @@ pub fn translate(
         held,
         out: Translated::default(),
         filters: Vec::new(),
+        named: Vec::new(),
     };
     let name = format!("View_{id}");
     writer.query_plan(plan, &[], &name)?;
@@ -129,11 +154,24 @@ struct Filter {
     tuples: String,
 }
 
+/// The relation a viewer must stand in to the value it names of a parameter
+/// (docs/adr/0194, the amendment of 2026-12-27, A4): the operator that derives
+/// it, the text values of the viewer's type, the object type and the relation,
+/// and the variable of the tuples.
+struct NamedUnder {
+    derived: String,
+    viewer: String,
+    object_type: String,
+    relation: String,
+    tuples: String,
+}
+
 struct Writer<'a> {
     tables: &'a [BoundTable],
     held: &'a BTreeMap<String, Held>,
     out: Translated,
     filters: Vec<Filter>,
+    named: Vec<NamedUnder>,
 }
 
 impl Writer<'_> {
@@ -181,17 +219,7 @@ impl Writer<'_> {
                 plan.view
             ));
         };
-        if query.page.is_some() || !query.parameters.is_empty() {
-            return Err(format!(
-                "{} is read by pages or with parameters (docs/adr/0194), whose value is a page \
-                 of a binding, which no translation writes",
-                plan.view
-            ));
-        }
         self.query(plan, query, path, name)?;
-        let Some(Operator::Cut { input, bound }) = query.operators.get(query.output) else {
-            return Err(format!("the output of {} is no cut of an order", plan.view));
-        };
         let fields: Vec<String> = query
             .result_fields
             .iter()
@@ -204,6 +232,18 @@ impl Writer<'_> {
             "{name}_Result(row) == VwRecord({})",
             sequence(&fields)
         ));
+        let (input, bound) = match (query.operators.get(query.output), &query.page) {
+            (Some(Operator::Cut { input, bound }), None) => (*input, *bound),
+            // A view another one reads is read as its first rows, whether or not a
+            // host reads it by pages, and one with parameters is read by none.
+            (Some(Operator::Order { .. }), Some(page)) if !path.is_empty() => {
+                (query.output, page.bound)
+            }
+            (Some(Operator::Order { by, .. }), Some(page)) => {
+                return self.pages(plan, query, page, by, name)
+            }
+            _ => return Err(format!("the output of {} is no cut of an order", plan.view)),
+        };
         self.line(&format!(
             "\\* The value of {} for the viewer v over the data d.",
             plan.view
@@ -223,6 +263,8 @@ impl Writer<'_> {
         name: &str,
     ) -> Result<(), String> {
         let lifted = query.lifted;
+        // The values of the parameters, where there are some.
+        let given = arguments(query);
         let first_join = query
             .operators
             .iter()
@@ -234,7 +276,7 @@ impl Writer<'_> {
                 }
                 Operator::Filter { input, table } => {
                     let alias = scan_alias(query, *table)?;
-                    let input = format!("{name}_{input}(d, v)");
+                    let input = format!("{name}_{input}(d, v{given})");
                     filtered(query, name, *table, alias, &input, lifted)
                 }
                 Operator::Join {
@@ -252,19 +294,19 @@ impl Writer<'_> {
                         .collect();
                     let absent = format!("{{{}}}", absent.join(", "));
                     let outer = boolean(*outer);
-                    let lefts = format!("{name}_{left}(d, v)");
+                    let lefts = format!("{name}_{left}(d, v{given})");
                     // docs/adr/0151, D6: a right side that carries its viewer
                     // meets the left row's viewer's rows alone; the part
                     // JoinOnViewers taken out meets every viewer's.
                     let carries = !matches!(query.operators[*right], Operator::Scan { .. });
                     let rights = if lifted && carries {
                         format!(
-                            "IF {} /\\ JoinOnViewers THEN {name}_{right}(d, v)\n        \
-                             ELSE VwFlat([k \\in DOMAIN VwViewerOrder |-> {name}_{right}(d, VwViewerOrder[k])])",
+                            "IF {} /\\ JoinOnViewers THEN {name}_{right}(d, v{given})\n        \
+                             ELSE VwFlat([k \\in DOMAIN VwViewerOrder |-> {name}_{right}(d, VwViewerOrder[k]{given})])",
                             boolean(*on_viewers)
                         )
                     } else {
-                        format!("{name}_{right}(d, v)")
+                        format!("{name}_{right}(d, v{given})")
                     };
                     let joined = format!(
                         "VwJoin({lefts},\n        {rights},\n        {outer}, {absent}, {on_op})"
@@ -281,7 +323,7 @@ impl Writer<'_> {
                         {
                             let alias = scan_alias(query, *table)?;
                             let moved = format!(
-                                "VwJoin({lefts}, {name}_{scan}(d, v), {outer}, {absent}, {on_op})"
+                                "VwJoin({lefts}, {name}_{scan}(d, v{given}), {outer}, {absent}, {on_op})"
                             );
                             let kept = filtered(query, name, *table, alias, &moved, lifted);
                             format!("IF FilterFirst\n    THEN {joined}\n    ELSE {kept}")
@@ -295,7 +337,7 @@ impl Writer<'_> {
                         "{cond_op}(row) == VwHolds({})",
                         expr(cond, "row")?
                     ));
-                    format!("VwWhere({name}_{input}(d, v), {cond_op})")
+                    format!("VwWhere({name}_{input}(d, v{given}), {cond_op})")
                 }
                 Operator::Select { input, fields } => {
                     let fields_op = format!("{name}_Fields{at}");
@@ -308,7 +350,7 @@ impl Writer<'_> {
                         );
                     }
                     self.line(&format!("{fields_op}(row) == {out}"));
-                    format!("VwSelect({name}_{input}(d, v), {fields_op})")
+                    format!("VwSelect({name}_{input}(d, v{given}), {fields_op})")
                 }
                 Operator::Group { input, by, outputs } => {
                     let by_op = format!("{name}_By{at}");
@@ -324,21 +366,227 @@ impl Writer<'_> {
                     }
                     let out_op = format!("{name}_Out{at}");
                     self.line(&format!("{out_op}(rows) == {out}"));
-                    format!("VwGrouped({name}_{input}(d, v), {by_op}, {out_op})")
+                    format!("VwGrouped({name}_{input}(d, v{given}), {by_op}, {out_op})")
                 }
                 Operator::Order { input, by } => {
                     let keys_op = format!("{name}_Keys{at}");
                     let (keys, flags) = order_keys(by)?;
                     self.line(&format!("{keys_op}(row) == {keys}"));
-                    format!("VwOrdered({name}_{input}(d, v), {keys_op}, {flags})")
+                    format!("VwOrdered({name}_{input}(d, v{given}), {keys_op}, {flags})")
                 }
                 Operator::Cut { input, bound } => {
-                    format!("VwFirst({name}_{input}(d, v), {bound})")
+                    format!("VwFirst({name}_{input}(d, v{given}), {bound})")
                 }
             };
-            self.line(&format!("{name}_{at}(d, v) ==\n    {body}\n"));
+            let body = self.selected(query, at, body)?;
+            self.line(&format!("{name}_{at}(d, v{given}) ==\n    {body}\n"));
         }
         Ok(())
+    }
+
+    /// The rows `body` gives at the operator `at` of `query`, or, where the conjunct of
+    /// a parameter was read over them, those its value selects: the query with the
+    /// values `a` in place (docs/adr/0194, D3), and every row where `a` is `<<>>`.
+    fn selected(&self, query: &Query, at: usize, body: String) -> Result<String, String> {
+        let conjuncts = query
+            .parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, parameter)| parameter.at == at)
+            .map(|(place, parameter)| {
+                let comparison = match parameter.op {
+                    BinaryOp::Eq => "VwEq",
+                    BinaryOp::Lt => "VwLt",
+                    BinaryOp::Le => "VwLe",
+                    BinaryOp::Gt => "VwGt",
+                    BinaryOp::Ge => "VwGe",
+                    other => {
+                        return Err(format!(
+                            "the parameter {} stands against its column by {other:?}, which is \
+                             neither a lookup nor a bound (docs/adr/0194, D2)",
+                            parameter.name
+                        ))
+                    }
+                };
+                Ok(format!(
+                    "VwHolds({comparison}({}, a[{}]))",
+                    expr(&parameter.column, "row")?,
+                    place + 1
+                ))
+            })
+            .collect::<Result<Vec<String>, String>>()?;
+        if conjuncts.is_empty() {
+            return Ok(body);
+        }
+        Ok(format!(
+            "LET given == {body}\n        \
+             Asked(row) == {}\n    \
+             IN IF a = <<>> THEN given ELSE VwWhere(given, Asked)",
+            conjuncts.join(" /\\ ")
+        ))
+    }
+
+    /// The page of the view `plan` whose order is `by`, and that every page of it is
+    /// the same over two data (docs/adr/0194, D9).
+    fn pages(
+        &mut self,
+        plan: &Plan,
+        query: &Query,
+        page: &Page,
+        by: &[OrderKey],
+        name: &str,
+    ) -> Result<(), String> {
+        let given = arguments(query);
+        let output = query.output;
+        let appended = by
+            .len()
+            .checked_sub(page.fixed + page.written)
+            .ok_or_else(|| format!("the order of {} is shorter than its seek key", plan.view))?;
+        let (first, end) = seek_terms(page.fixed, page.written, appended);
+        let (keys, flags) = order_keys(&by[first..end])?;
+        self.line(&format!("{name}_SeekKey(row) == {keys}"));
+        let record_of = |alias: &str| {
+            plan.records
+                .get(alias)
+                .ok_or_else(|| format!("the plan of {} names no record {alias}", plan.view))
+        };
+        let after: Vec<String> = record_of(&page.after)?
+            .iter()
+            .map(|(field, _)| {
+                let field = tla_string(field);
+                format!("<<{field}, VwAt(row, {field})>>")
+            })
+            .collect();
+        self.line(&format!(
+            "{name}_After(row) == VwRecord({})",
+            sequence(&after)
+        ));
+        let rows = self.named(plan, query, name)?;
+        let parts = record_of(&page.record)?
+            .iter()
+            .map(|(field, _)| match field.as_str() {
+                "rows" | "total" | "next" => Ok(format!("<<{}, p.{field}>>", tla_string(field))),
+                other => Err(format!(
+                    "the page of {} declares {other}, which no page holds",
+                    plan.view
+                )),
+            })
+            .collect::<Result<Vec<String>, String>>()?;
+        self.line(&format!(
+            "\\* A page of {} for the viewer v over the data d (docs/adr/0194, D4).",
+            plan.view
+        ));
+        self.line(&format!(
+            "{name}_Page(d, v{given}, after, limit) ==\n    \
+             LET p == VwPage({rows}, {name}_SeekKey, {flags},\n                    \
+             after, limit, {}, {name}_Result, {name}_After)\n    \
+             IN VwRecord({})\n",
+            page.bound,
+            sequence(&parts)
+        ));
+        self.line(&format!(
+            "\\* The keys a page is read after: none, and that of each row the binding has\n\
+             \\* over the data d or the data e.\n\
+             {name}_Afters(d, e, v{given}) ==\n    \
+             {{<<>>}} \\cup {{{name}_SeekKey(row) : row \\in\n        \
+             VwRange({name}_{output}(d, v{given})) \\cup VwRange({name}_{output}(e, v{given}))}}\n"
+        ));
+        let values = self.asked(plan, query, name)?;
+        self.line(&format!(
+            "\\* Every page of {} the viewer v reads is one over the data d and the data e.\n\
+             {name}_Same(d, e, v) ==\n    \
+             {values}\\A after \\in {name}_Afters(d, e, v{given}) :\n        \
+             \\A limit \\in {{0, 1, {bound}, {past}}} :\n            \
+             {name}_Page(d, v{given}, after, limit) = {name}_Page(e, v{given}, after, limit)\n",
+            plan.view,
+            bound = page.bound,
+            past = u64::from(page.bound) + 1,
+        ));
+        self.out.paged = true;
+        Ok(())
+    }
+
+    /// The rows of a binding the viewer `v` is shown: those of the output of `query`, or
+    /// none where a parameter states a relation the viewer does not stand in to the
+    /// value it names (docs/adr/0194, the amendment of 2026-12-27, A4).
+    fn named(&mut self, plan: &Plan, query: &Query, name: &str) -> Result<String, String> {
+        let rows = format!("{name}_{}(d, v{})", query.output, arguments(query));
+        let mut stands = Vec::new();
+        for (place, parameter) in query.parameters.iter().enumerate() {
+            let Some(visible) = &parameter.visible else {
+                continue;
+            };
+            let viewer = plan
+                .viewer
+                .as_deref()
+                .ok_or_else(|| format!("{} names a relation and no viewer", plan.view))?;
+            let under = NamedUnder {
+                derived: format!("{name}_{}_Derived", visible.relations),
+                viewer: text_value(viewer),
+                object_type: text_value(&visible.object_type),
+                relation: text_value(&visible.relation),
+                tuples: self.tuples_variable(&[], &visible.relations, plan)?,
+            };
+            stands.push(format!(
+                "VwStands({}(d), {}, v, {}, a[{}], {})",
+                under.derived,
+                under.viewer,
+                under.object_type,
+                place + 1,
+                under.relation
+            ));
+            self.named.push(under);
+        }
+        if stands.is_empty() {
+            return Ok(rows);
+        }
+        self.line(&format!(
+            "\\* Whether the viewer v may name the values a (docs/adr/0194, the amendment\n\
+             \\* of 2026-12-27, A4).\n\
+             {name}_Named(d, v, a) == {}",
+            stands.join(" /\\ ")
+        ));
+        Ok(format!("IF {name}_Named(d, v, a) THEN {rows} ELSE <<>>"))
+    }
+
+    /// The operator of the values each parameter of `query` is read with, over the data
+    /// `d` and `e` and every viewer's rows, and the quantifier over them; the empty text
+    /// where the view has no parameter.
+    fn asked(&mut self, plan: &Plan, query: &Query, name: &str) -> Result<String, String> {
+        if query.parameters.is_empty() {
+            return Ok(String::new());
+        }
+        let mut places = Vec::new();
+        for (place, parameter) in query.parameters.iter().enumerate() {
+            let of = format!("{name}_Values{}", place + 1);
+            let (least, optional) = least_of(parameter, &plan.records)?;
+            let drawn = match parameter.op {
+                BinaryOp::Eq => "VwAsked",
+                _ => "VwBounds",
+            };
+            let absent = if optional { " \\cup {VwAbsent}" } else { "" };
+            self.line(&format!(
+                "\\* What the parameter {} is read with.\n\
+                 {of}(d, e) ==\n    \
+                 LET rows == UNION {{VwRange({name}_{at}(x, w, <<>>)) : x \\in {{d, e}}, w \\in Viewers}}\n    \
+                 IN {drawn}({{{column} : row \\in rows}}, {least}){absent}",
+                parameter.name,
+                at = parameter.at,
+                column = expr(&parameter.column, "row")?,
+            ));
+            places.push((format!("a{}", place + 1), of));
+        }
+        let given: Vec<&str> = places.iter().map(|(value, _)| value.as_str()).collect();
+        let each: Vec<String> = places
+            .iter()
+            .map(|(value, of)| format!("{value} \\in {of}(d, e)"))
+            .collect();
+        self.line(&format!(
+            "{name}_Bindings(d, e) == {{<<{}>> : {}}}\n",
+            given.join(", "),
+            each.join(", ")
+        ));
+        Ok(format!("\\A a \\in {name}_Bindings(d, e) :\n        "))
     }
 
     /// A scan of the table at `table` named `alias`: every row of it, as the
@@ -678,7 +926,8 @@ impl Writer<'_> {
 
     /// `<name>_Vis(d, v)`, what the viewer may read of the tables (D7's
     /// `Vis`): the rows of each filtered table it may read, and the objects
-    /// it stands in each relation a filter names to; and `<name>_Hidden(d,
+    /// it stands in each relation a filter, or a parameter's values, are named
+    /// under to; and `<name>_Hidden(d,
     /// v)`, the data after each removal that leaves that as it is.
     fn vis_and_hidden(&mut self, name: &str) {
         let mut parts = Vec::new();
@@ -706,6 +955,15 @@ impl Writer<'_> {
             ));
             if !tuples.contains(&filter.tuples.as_str()) {
                 tuples.push(filter.tuples.as_str());
+            }
+        }
+        for under in &self.named {
+            parts.push(format!(
+                "VwStoodIn({}(d), {}, v, {}, {})",
+                under.derived, under.viewer, under.object_type, under.relation
+            ));
+            if !tuples.contains(&under.tuples.as_str()) {
+                tuples.push(under.tuples.as_str());
             }
         }
         for tuples in &tuples {
@@ -768,8 +1026,6 @@ fn filtered(
     }
 }
 
-/// The TLA+ of a rewrite of the relations of objects whose type is the text
-/// value `object`, over the tuples `ts` and the relations derived so far `r`.
 /// Whether a direct term of `rewrite`, at any depth, admits everyone.
 fn admits_everyone(rewrite: &Rewrite) -> bool {
     rewrite.terms.iter().any(|term| match term {
@@ -779,6 +1035,8 @@ fn admits_everyone(rewrite: &Rewrite) -> bool {
     }) || rewrite.excluded.as_deref().is_some_and(admits_everyone)
 }
 
+/// The TLA+ of a rewrite of the relations of objects whose type is the text
+/// value `object`, over the tuples `ts` and the relations derived so far `r`.
 fn rewrite(rewrite: &Rewrite, object: &str) -> String {
     let terms: Vec<String> = rewrite.terms.iter().map(|t| term(t, object)).collect();
     let combined = if terms.is_empty() {
@@ -818,6 +1076,60 @@ fn term(term: &Term, object: &str) -> String {
         ),
         Term::All(inner) => rewrite(inner, object),
     }
+}
+
+/// The argument an operator of `query` takes beside its data and its viewer: the
+/// values of its parameters, where it has some.
+fn arguments(query: &Query) -> &'static str {
+    if query.parameters.is_empty() {
+        ""
+    } else {
+        ", a"
+    }
+}
+
+/// A value of the type of `parameter`, its least where the type has one, and whether
+/// the type holds the absent value too.
+fn least_of(parameter: &Parameter, records: &Records) -> Result<(String, bool), String> {
+    let refused = |of: &str| {
+        format!(
+            "the parameter {} is of {of}, of which the model names no value to read a page \
+             with (docs/adr/0194, D9)",
+            parameter.name
+        )
+    };
+    fn least(ty: &Type, records: &Records) -> Result<String, &'static str> {
+        Ok(match ty {
+            Type::Int { .. } | Type::Enum => "VwInt(0)".to_string(),
+            Type::Bool => "VwBool(FALSE)".to_string(),
+            Type::Text => "VwText(<<>>)".to_string(),
+            Type::Bytes => "VwBytes(<<>>)".to_string(),
+            Type::Record(alias) => {
+                let fields = records
+                    .get(alias)
+                    .ok_or("a record the plan does not hold")?
+                    .iter()
+                    .map(|(field, ty)| {
+                        Ok(format!(
+                            "<<{}, {}>>",
+                            tla_string(field),
+                            least(ty, records)?
+                        ))
+                    })
+                    .collect::<Result<Vec<String>, &'static str>>()?;
+                format!("VwRecord({})", sequence(&fields))
+            }
+            Type::Optional(_) => "VwAbsent".to_string(),
+            Type::Float { .. } => return Err("a floating number"),
+            Type::JsonObject { .. } => return Err("a JSON object of no schema"),
+            Type::List(_) | Type::Map(..) | Type::Set(_) => return Err("a collection"),
+        })
+    }
+    match &parameter.ty {
+        Type::Optional(inner) => least(inner, records).map(|value| (value, true)),
+        ty => least(ty, records).map(|value| (value, false)),
+    }
+    .map_err(refused)
 }
 
 /// The keys of an order and their flags, each `<<descending, absent first>>`.

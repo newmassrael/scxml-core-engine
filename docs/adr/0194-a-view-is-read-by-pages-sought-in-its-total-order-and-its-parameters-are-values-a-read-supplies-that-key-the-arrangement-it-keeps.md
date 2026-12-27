@@ -607,7 +607,7 @@ Step 6, on Rust, the host's read (2026-12-27):
     The struct of the parameters stands beside the circuit and not, as D6 says, beside the machine, since two machines
     may hold one view.
 24. **The model still refuses a view read by pages by name** (D9 is step 4 of the order): a first page would be the
-    value it judges, and a host now reads every other one.
+    value it judges, and a host now reads every other one. (Until item 35.)
 
 Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
 
@@ -645,7 +645,10 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     every other does, one stands for all of them; a bound is met at a row's value, before it and after it; and a key
     read after stands at a row of the binding or between two. The limits are D9's. `Page` is of the query with the
     values in place, as the reference is, so a machine's model does not rest on T3.
-35. **The `<sce:visible>` of a parameter takes neither `object` nor `at`.** The object is the value; and the position a
+35. **A statement of a view read by pages compares every page** a viewer reads of the two copies, in place of the one
+    value such a view has not, and what the viewer may name (A4) is of what it may read, held fixed as the rest of it
+    is. A view read by another is read as its first rows, whether or not a host reads it by pages.
+36. **The `<sce:visible>` of a parameter takes neither `object` nor `at`.** The object is the value; and the position a
     row was written under orders a row's writer against the relations' (ADR 0151, D9), and no row is written here.
 
 ## Measured

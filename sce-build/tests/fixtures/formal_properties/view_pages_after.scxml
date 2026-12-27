@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The seek key a page of the desk of docs/adr/0194, D9 is read after. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="view_pages_after"
+       sce:event-name="pages.after">
+  <datamodel>
+    <data id="task" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

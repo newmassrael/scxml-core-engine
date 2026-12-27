@@ -249,17 +249,23 @@ fn text(model: &DocumentModel, module: &str, document: &str) -> String {
         first = first_rest.join(", "),
         second = second_rest.join(", "),
     ));
-    for (id, _) in &tables.views {
+    for (id, translated) in &tables.views {
         let view = format!("View_{id}");
         text.push_str(&format!(
-            "\\* docs/adr/0151, D7: the viewer's value of the view {id} is the same in\n\
+            "\\* docs/adr/0151, D7: the viewer's {read} the same in\n\
              \\* both copies where what it may read of the tables is.\n\
              {spec} ==\n    \
              SCInit /\\ [][SCNext \\/ FirstChanged({view}_Hidden(datamodel, viewer))\n        \
              \\/ SecondChanged({view}_Hidden(datamodel2, viewer))]_scvars\n\n\
              {invariant} ==\n    \
              Quiet /\\ {view}_Vis(datamodel, viewer) = {view}_Vis(datamodel2, viewer)\n        \
-             => {view}(datamodel, viewer) = {view}(datamodel2, viewer)\n\n",
+             => {same}\n\n",
+            same = translated.same(&view, "datamodel", "datamodel2", "viewer"),
+            read = if translated.paged {
+                format!("pages of the view {id} are")
+            } else {
+                format!("value of the view {id} is")
+            },
             spec = view_spec(id),
             invariant = view_invariant(id),
         ));
@@ -369,6 +375,67 @@ mod tests {
         }
         assert_eq!(spec_of(&view_invariant("desk")), "ViewSpec_desk");
         assert_eq!(spec_of(MACHINE_INVARIANT), MACHINE_SPEC);
+    }
+
+    /// docs/adr/0194, D9: a view read by pages is its query with the values of its
+    /// parameters in place, and what its statement compares is every page a read
+    /// can ask, the values drawn from the rows of both copies. A value the viewer
+    /// may not name gives it no row, and which it may name is of what it may read.
+    /// Turns red if the selection is written over another operator's rows, if the
+    /// seek key holds the viewer or the lookup's column, if a page asks no
+    /// relation, or if the statement compares one value.
+    #[test]
+    fn a_view_read_by_pages_is_compared_page_by_page() {
+        let model = modelled("view_pages.scxml", &["setup"]).expect("the desk's model");
+        let (id, pages) = &model.tables.views[0];
+        assert_eq!(id, "pages");
+        assert!(pages.paged);
+        assert_eq!(pages.filtered, ["tasks"]);
+        let column = "VwName(row, << \"t\", \"row\", \"project\" >>)";
+        let access = "View_pages_Access_Derived";
+        let project = text_of("project");
+        let (person, seat) = (text_of("person"), text_of("seat"));
+        for written in [
+            format!("Asked(row) == VwHolds(VwEq({column}, a[1]))"),
+            "IN IF a = <<>> THEN given ELSE VwWhere(given, Asked)".to_string(),
+            "View_pages_SeekKey(row) == << VwName(row, << \"task\" >>) >>\n".to_string(),
+            "View_pages_After(row) == VwRecord(<< <<\"task\", VwAt(row, \"task\")>> >>)\n"
+                .to_string(),
+            format!(
+                "View_pages_Named(d, v, a) == VwStands({access}(d), {person}, v, {project}, \
+                 a[1], {seat})\n"
+            ),
+            format!("VwStoodIn({access}(d), {person}, v, {project}, {seat})"),
+            format!("IN VwAsked({{{column} : row \\in rows}}, VwInt(0))\n"),
+            "View_pages_Bindings(d, e) == {<<a1>> : a1 \\in View_pages_Values1(d, e)}\n"
+                .to_string(),
+            "\\A limit \\in {0, 1, 1, 2} :".to_string(),
+        ] {
+            assert!(
+                pages.text.contains(&written),
+                "missing {written:?} in\n{}",
+                pages.text
+            );
+        }
+        assert!(
+            !pages.text.contains("View_pages(d, v)"),
+            "a view read by pages has no one value:\n{}",
+            pages.text
+        );
+        let composed = write(&model, "view_pages.scxml").expect("a self-composition");
+        assert!(
+            composed
+                .text
+                .contains("=> View_pages_Same(datamodel, datamodel2, viewer)\n"),
+            "{}",
+            composed.text
+        );
+    }
+
+    /// A text as View.tla holds it.
+    fn text_of(text: &str) -> String {
+        let points: Vec<String> = text.chars().map(|c| u32::from(c).to_string()).collect();
+        format!("VwText(<< {} >>)", points.join(", "))
     }
 
     /// docs/adr/0151, D10: what a machine publishes is each variable it

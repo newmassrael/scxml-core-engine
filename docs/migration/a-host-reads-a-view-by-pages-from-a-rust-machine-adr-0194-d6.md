@@ -18,4 +18,5 @@ A Rust host of a machine that holds a view with a `<sce:page>`. Every other mach
 - Read no variable that holds a view with parameters: it has a value for each of theirs, so it is in neither the
   snapshot nor a saved state, and an expression that reads it is refused as `generate/unsupported-feature`.
 - A document reads no page yet, and a deployment does not answer a request with one: the host does, by the methods
-  above. The formal model refuses a machine that holds a view read by pages, by name.
+  above. The formal model holds such a view as its pages, so a statement of what a
+  viewer reads (`<sce:noninterference view>`) compares every page of it.
