@@ -683,7 +683,7 @@ impl Assembly {
                 },
             })
             .collect();
-        let settlement = self.stores.of("").settle(&settling).map_err(|failure| {
+        let settlement = self.stores.settle(&settling).map_err(|failure| {
             Refusal::new(
                 exit::IO_ERROR,
                 format!("the store was not held to the values of its deployment: {failure}"),

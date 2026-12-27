@@ -15,8 +15,8 @@ use sce_rust_crypto::Zeroizing;
 use sce_rust_mesh::pool::PoolStores;
 use sce_rust_mesh::queues::Queues;
 use sce_rust_session_store::{
-    AuditStore, CredentialStore, ExchangeStore, JournalStore, KvStore, MembershipStore,
-    OutboundCredentialStore, PublishingStore, QueueStore, SqliteStore,
+    AuditStore, CredentialStore, ExchangeStore, Failure, JournalStore, KvStore, MembershipStore,
+    OutboundCredentialStore, PublishingStore, QueueStore, Settlement, Settling, SqliteStore,
 };
 
 use crate::configuration::KEY_BYTES;
@@ -139,6 +139,17 @@ impl Stores {
         }
     }
 
+    /// Hold every server over the store to the values `settling` brings, all of them or none
+    /// ([`MembershipStore::settle`]). Asked of no machine's handle: a value is settled for as many
+    /// machines as it names.
+    pub(crate) fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure> {
+        let file = self.file.of_machine("");
+        match &self.sealing {
+            None => file.settle(settling),
+            Some(keys) => Sealed::new(file, keys.clone()).settle(settling),
+        }
+    }
+
     /// What the pool of `machine` keeps its sessions in, joined to the store bindings of the server
     /// by `queues`.
     pub(crate) fn pooled(
@@ -189,7 +200,7 @@ mod tests {
     use crate::testing::Scratch;
     use sce_rust_crypto::keyring::Purpose;
     use sce_rust_mesh::pool::StorePart;
-    use sce_rust_session_store::{KeyUse, SessionStore, Write};
+    use sce_rust_session_store::{Changes, Fact, FactData, Journal, KeyUse, SessionStore, Write};
 
     const NOW: u64 = 1_700_000_000_000;
 
@@ -218,6 +229,33 @@ mod tests {
             .write(key, &Write::put(state, None, 0, lease.fence))
             .expect("a first write");
         store.release(key, lease.fence).expect("the lease held");
+    }
+
+    /// A session of the machine "orders" that said one fact, and is removed again.
+    fn say_and_end(store: &dyn SessionStore) {
+        let lease = store
+            .acquire("k", "a", 60_000, NOW)
+            .expect("a lease nobody holds");
+        let facts = [Fact {
+            schema: "said",
+            revision: 1,
+            data: FactData::Bytes(b"one"),
+            valid_ms: None,
+            actor: None,
+            read: &[],
+        }];
+        let said = Write {
+            journal: Some(Journal {
+                machine: "orders",
+                facts: &facts,
+            }),
+            ..Write::put(b"order", None, 0, lease.fence)
+        };
+        let written = store.write("k", &said).expect("a write that says a fact");
+        store
+            .write("k", &Write::delete(written.version, lease.fence))
+            .expect("the session is removed");
+        store.release("k", lease.fence).expect("the lease held");
     }
 
     /// Two machines of one file keep an equal key apart, and a file opened again holds what was
@@ -256,6 +294,42 @@ mod tests {
             for part in StorePart::EVERY {
                 assert!(pooled.stores.keeps(part), "{file} is given no {part:?}");
             }
+        }
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: a store of either form is held to a value once a
+    /// machine it is settled for said a fact, whose session is gone, and to none before. Red if a
+    /// sealed store is asked past what seals it: its journal is kept under a digest of the machine's
+    /// name, so the fact is not found and every start may bring another value.
+    #[test]
+    fn a_store_of_either_form_is_held_to_the_value_a_fact_was_said_under() {
+        let scratch = Scratch::new("stores-settled");
+        for (file, sealed) in [("clear.db", false), ("sealed.db", true)] {
+            let stores = Stores::open(&scratch.path(file), sealed, wrapping(7), NOW)
+                .unwrap_or_else(|refusal| panic!("{file}: {refusal:?}"));
+            let bring = |value| {
+                stores
+                    .settle(&[Settling {
+                        name: "a-value",
+                        value,
+                        machines: &["orders"],
+                        changes: Changes::OnPurpose { replaces: None },
+                    }])
+                    .unwrap_or_else(|failure| panic!("{file}: {failure}"))
+            };
+            let kept = Settlement::Kept { ended: Vec::new() };
+            assert_eq!(bring("first"), kept, "{file}");
+            assert_eq!(bring("second"), kept, "{file} holds no fact yet");
+            say_and_end(&*of_pool(&stores, "orders"));
+            assert_eq!(
+                bring("third"),
+                Settlement::Refused {
+                    name: "a-value".to_string(),
+                    held: "second".to_string(),
+                },
+                "{file}"
+            );
+            assert_eq!(bring("second"), kept, "{file}");
         }
     }
 
