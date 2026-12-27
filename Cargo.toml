@@ -89,6 +89,9 @@ members = [
     "backends/rust/assurance",
     # The suite that holds a server's durability and scale (docs/adr/0107, decision D10).
     "tests/server",
+    # A test manager that runs the program of any test suite (docs/adr/0247, order step 4). It links
+    # nothing of this repository.
+    "examples/test_manager",
     # The tests that judge this repository and not its generator (docs/adr/0245, D7), which link
     # nothing of it, and what they share with the generator's own.
     "sce-repository-tests",

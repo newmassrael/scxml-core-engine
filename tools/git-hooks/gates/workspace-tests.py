@@ -107,6 +107,9 @@
         # The server suite (docs/adr/0107, D10), a workspace member outside
         # `backends/rust/**`.
         "tests/server/**",
+        # The example of a test manager (docs/adr/0247, order step 4), another
+        # member outside `backends/rust/**`.
+        "examples/test_manager/**",
         # The policy documents `forge_conformance` compiles into its
         # per-language run tests.
         "tests/forge/resources/**",

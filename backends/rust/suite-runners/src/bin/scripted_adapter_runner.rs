@@ -5,10 +5,12 @@
 //! (docs/adr/0247, D1), which does what a script says: what an exchange of the
 //! protocol `sce-test-run.v1` says its adapter does, or what a live link and a
 //! process of its own do to a run. The tests that start it are
-//! `tests/a_suites_program_holds_the_exchanges_of_a_test_manager.rs`.
+//! `tests/a_suites_program_holds_the_exchanges_of_a_test_manager.rs` and
+//! `tests/the_example_of_a_manager_runs_a_suites_program.rs`.
 //!
 //! A command line has `--managed` alone, so the variable
-//! `SCE_SCRIPTED_ADAPTER` names the script. The script says the suite too.
+//! `SCE_SCRIPTED_ADAPTER` names the script. The script says the suite too. Where
+//! it opens a test link, `SCE_SCRIPTED_LINK` is the address it listens at.
 //!
 //! ```text
 //! SCE_SCRIPTED_ADAPTER=<script> scripted_adapter_runner --managed
@@ -16,6 +18,8 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+#[cfg(unix)]
+use std::process::Child;
 use std::process::{Command, ExitCode};
 use std::sync::mpsc;
 use std::thread;
@@ -32,6 +36,9 @@ use sce_rust_scenarios::integration::static_datamodel::{
 
 /// The variable that names the script.
 const SCRIPT: &str = "SCE_SCRIPTED_ADAPTER";
+
+/// The variable that has the address the test link of a script listens at.
+const LINK: &str = "SCE_SCRIPTED_LINK";
 
 /// The longest a script waits for what ends it, so that a run nobody ends leaves
 /// no process behind. The tests wait for less.
@@ -152,6 +159,34 @@ fn script_of(name: &str) -> Option<(Suite, Making)> {
                 ..Scripted::of(bed)
             }),
         ),
+        "does_not_hear_its_stop" => (
+            runtime_suite::suite(),
+            does(|bed| Scripted {
+                then: Then::DoesNotHearItsStop,
+                ..Scripted::of(bed)
+            }),
+        ),
+        #[cfg(unix)]
+        "crashes_with_a_child_on_its_link" => (
+            runtime_suite::suite(),
+            Box::new(|bed| {
+                let link = opened_link()?;
+                let child = left_on(&link);
+                Ok(Box::new(Scripted {
+                    then: Then::Crashes(child),
+                    ..Scripted::of(bed)
+                }))
+            }),
+        ),
+        "opens_its_link" => (
+            runtime_suite::suite(),
+            Box::new(|bed| {
+                opened_link()?;
+                let scripted = Scripted::of(bed);
+                let answers = scripted.answering(ANSWERS_THE_JOB, &answers_the_job::test_case());
+                Ok(Box::new(answers))
+            }),
+        ),
         "hears_an_answer_on_a_thread" => (runtime_suite::suite(), Box::new(hearing)),
         "is_refused_before_the_test_case" => (
             runtime_suite::suite(),
@@ -205,6 +240,12 @@ enum Then {
     Panics,
     /// Leaves its wait by the stop of its run alone.
     WaitsForItsStop,
+    /// Waits as one that hears no stop.
+    DoesNotHearItsStop,
+    /// Ends its program as a fault of the machine does, with nothing said, and
+    /// leaves the child behind.
+    #[cfg(unix)]
+    Crashes(Child),
 }
 
 impl Scripted {
@@ -291,6 +332,12 @@ impl SystemAdapter for Scripted {
             Then::Fails(failure) => return Err(failure.clone()),
             Then::Panics => panic!("index out of range"),
             Then::WaitsForItsStop => self.wait_until(None),
+            Then::DoesNotHearItsStop => thread::sleep(AT_MOST),
+            #[cfg(unix)]
+            Then::Crashes(child) => {
+                eprintln!("the child {} is left behind", child.id());
+                std::process::abort()
+            }
         }
         Ok(None)
     }
@@ -418,6 +465,27 @@ impl SystemAdapter for Hearing {
     fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
         Ok(())
     }
+}
+
+/// The test link of a script, which listens at the address of [`LINK`].
+fn opened_link() -> Result<TcpListener, TestSystemFailure> {
+    let address = std::env::var(LINK).expect("the address of the link is given");
+    TcpListener::bind(address).map_err(|error| {
+        let unavailable = AdapterFailure::TestLinkUnavailable;
+        TestSystemFailure::new(unavailable, error.to_string()).on("sut")
+    })
+}
+
+/// A child that has `link` open and does not end by itself, as a tool an
+/// adapter starts to serve a link does where nobody ends it.
+#[cfg(unix)]
+fn left_on(link: &TcpListener) -> Child {
+    let link = link.try_clone().expect("a second handle of the link");
+    Command::new("sleep")
+        .arg(AT_MOST.as_secs().to_string())
+        .stdin(std::os::fd::OwnedFd::from(link))
+        .spawn()
+        .expect("a child starts")
 }
 
 /// An address of this machine nobody listens at: one a listener has just let go

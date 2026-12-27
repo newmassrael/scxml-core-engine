@@ -347,6 +347,10 @@ scan_exclusions = [
     # this workspace, and each section of theirs is cited in a tree `paths` reads.
     "sce-repository-tests/",
     "tests/",
+    # The example of a test manager (`sce-example-test-manager`, ADR 0247), which knows of no
+    # statechart. Measured 2026-12-27 over its 10 Rust sources: not one carries a `§` citation, so
+    # excluding them swallows no section from this gate.
+    "examples/test_manager/",
     # The works folder (`sce-specs/`), which the workbench (a repository of its
     # own) links and the authoring MCP reaches through `sce-spec`. It stores
     # whatever specification text a person writes and implements no clause of the

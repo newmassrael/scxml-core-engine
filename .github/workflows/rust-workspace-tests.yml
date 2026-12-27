@@ -173,6 +173,9 @@ on:
       # The server suite (docs/adr/0107, D10): a workspace member outside
       # `backends/rust/**`, so an edit of it alone starts the suite that runs it.
       - 'tests/server/**'
+      # The example of a test manager (docs/adr/0247, order step 4), another member
+      # outside `backends/rust/**`, which the suite runners' tests run too.
+      - 'examples/test_manager/**'
       # The policy documents `forge_conformance` compiles into its per-language
       # run tests: an edit to one changes what those tests assert.
       - 'tests/forge/resources/**'
@@ -523,6 +526,9 @@ on:
       # The server suite (docs/adr/0107, D10): a workspace member outside
       # `backends/rust/**`, so an edit of it alone starts the suite that runs it.
       - 'tests/server/**'
+      # The example of a test manager (docs/adr/0247, order step 4), another member
+      # outside `backends/rust/**`, which the suite runners' tests run too.
+      - 'examples/test_manager/**'
       # The policy documents `forge_conformance` compiles into its per-language
       # run tests: an edit to one changes what those tests assert.
       - 'tests/forge/resources/**'

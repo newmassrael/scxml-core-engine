@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+# A test manager (docs/adr/0247, order step 4): a program that runs the test
+# cases of a generated suite in processes of their own, by the protocol
+# `sce-test-run.v1`.
+#
+# It knows the suite by what the suite's program says and by nothing else, so it
+# takes no crate of this repository: what it holds a line to are the wire schemas
+# of `schemas/`, which it compiles in as text. That is what makes it a test of
+# every backend's program, whatever language that one is of, and
+# `a_manager_takes_no_crate_of_sce` holds this file to it.
+
+[package]
+name = "sce-example-test-manager"
+version.workspace = true
+edition.workspace = true
+# What the other packages that read a wire schema with `jsonschema` declare.
+rust-version = "1.88"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "An example of a test manager, which runs the program of a generated test suite over its standard streams"
+publish = false
+# The package is not published, and cargo would open its README for each build of
+# the workspace, the generator's among them.
+readme = false
+
+[lib]
+name = "test_manager"
+path = "src/lib.rs"
+
+[[bin]]
+name = "test_manager"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = "1"
+# The reader of the wire schemas, which are of draft 7.
+jsonschema = { version = "0.18", default-features = false }
+
+# A program and what it starts are one process group, which is ended whole, and a
+# secret is not shown as it is typed; the standard library has a call for neither.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+toml = "0.8"

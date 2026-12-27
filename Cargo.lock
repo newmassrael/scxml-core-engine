@@ -4087,6 +4087,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sce-example-test-manager"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "sce-feature-conformance"
 version = "0.1.0"
 dependencies = [
@@ -4561,9 +4572,11 @@ dependencies = [
 name = "sce-rust-suite-runners"
 version = "0.1.0"
 dependencies = [
+ "sce-example-test-manager",
  "sce-rust-runtime",
  "sce-rust-scenarios",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

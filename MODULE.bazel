@@ -112,6 +112,7 @@ crate.from_cargo(
         "//:backends/rust/trust/Cargo.toml",
         "//backends/rust/view-reference:Cargo.toml",
         "//:backends/rust/world/Cargo.toml",
+        "//:examples/test_manager/Cargo.toml",
         "//sce-build:Cargo.toml",
         "//sce-build/crates/diagram:Cargo.toml",
         "//sce-build/crates/formal:Cargo.toml",

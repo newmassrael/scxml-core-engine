@@ -238,6 +238,9 @@ scan_exclusions = [
     # The durability suite of a server (`sce-server-suite`, ADR 0107 D10). Measured
     # 2026-12-25 over its 57 Rust sources: no citation of any ledger.
     "tests/server/",
+    # The example of a test manager (`sce-example-test-manager`, ADR 0247). Measured 2026-12-27
+    # over its 10 Rust sources: no citation of any ledger.
+    "examples/test_manager/",
     # The standard engine documents the Forge generator writes into the Rust runtime
     # (`sce:std/engine`), which the SCXML ledger scans. Measured 2026-11-19 over its 2
     # Rust sources: no §synth- citation.

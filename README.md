@@ -398,7 +398,7 @@ target_link_libraries(editor PRIVATE player_sm SCE::sce_scripting)
 
 ## Examples
 
-SCE provides seven examples with progressive complexity for learning the framework:
+SCE provides eight examples with progressive complexity for learning the framework:
 
 ### Learning Path
 
@@ -601,6 +601,19 @@ eventLoop.join();
 - Timer management API: `startTimer()`, `stopTimer()`, `isTimerRunning()`
 - Automatic timer cleanup on dispatcher shutdown
 - Timer accuracy: ±30ms tolerance for typical delays
+
+#### 7. [test_manager](examples/test_manager/) - Running a Generated Test Suite
+
+**What you'll learn**:
+- Starting the program of a generated test suite, one process for each test case
+- Telling a verdict from a run that was stopped and from a test system that failed
+- Putting the test log and the trace of a run together from its frames
+
+**Complexity**: Advanced (a program in Rust that takes no crate of SCE)
+
+```bash
+cargo run -p sce-example-test-manager -- --traces <dir> <program of the suite>
+```
 
 Each example includes a detailed README with building instructions and usage patterns.
 
