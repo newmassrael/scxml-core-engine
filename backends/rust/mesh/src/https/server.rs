@@ -6970,8 +6970,13 @@ mod tests {
     }
 
     fn subscribe(cursor: Cursor) -> WireValue {
+        numbered(1, cursor)
+    }
+
+    /// The subscription `number` to `board`, of which the client holds `cursor`.
+    fn numbered(number: u64, cursor: Cursor) -> WireValue {
         WireValue::Subscribe(Subscribe {
-            number: 1,
+            number,
             asked: Some(ValueAsked {
                 value: "board".to_string(),
                 session_key: None,
@@ -7081,6 +7086,113 @@ mod tests {
                 }],
             })]
         );
+    }
+
+    /// docs/adr/0152, D5: a poll that reaches the server after an exchange that subscribed to more
+    /// than it names is not held, since it would not carry a change of what it does not name; the
+    /// client's next poll names all. It is answered so once for each subscription made: one that
+    /// names no more after that is held as asked. Red if the late poll is held, or if every poll
+    /// that names less than was once subscribed to is answered at once.
+    #[test]
+    fn a_poll_older_than_a_subscription_is_answered_at_once_and_only_once() {
+        use sce_rust_session_store::{Edit, Row};
+
+        let publishing = Publishing::new();
+        let first = publishing.keep(
+            b"1",
+            0,
+            Edit::Start {
+                generation: &[1; 16],
+                rows: &[Row::new(ONE_ROW, &[0x01], &[])],
+            },
+        );
+        let whole = subscribe(Cursor::Whole {
+            generation: [1; 16],
+            version: first,
+        });
+        let (offer, _) = publishing.joined(&[subscribe(Cursor::Nothing)]);
+        let subscribed = publishing.send(publishing.request(
+            &[whole.clone(), numbered(2, Cursor::Nothing)],
+            0,
+            &under_offer(offer),
+        ));
+        assert!(
+            !values_of(&subscribed).is_empty(),
+            "the second subscription is given its value"
+        );
+
+        let polled = |hold_ms: u64| {
+            let poll =
+                publishing.request(core::slice::from_ref(&whole), hold_ms, &under_offer(offer));
+            let started = Instant::now();
+            let answer = publishing.send(poll);
+            assert_eq!(answer.status, 200);
+            assert!(values_of(&answer).is_empty(), "it is owed nothing");
+            started.elapsed()
+        };
+        let late = polled(5_000);
+        assert!(
+            late < Duration::from_millis(2_500),
+            "a poll that names less than was subscribed to was held {late:?}"
+        );
+        let again = polled(1_500);
+        assert!(
+            again >= Duration::from_millis(1_500),
+            "a poll after the first was answered after {again:?}, before its hold ran out"
+        );
+    }
+
+    /// docs/adr/0152, D5: what a held poll waits for is what it named, whatever another exchange of
+    /// the client names while it is held. Red if an exchange that names less takes the held one off
+    /// what a change makes due.
+    #[test]
+    fn an_exchange_that_names_less_takes_nothing_from_a_held_poll() {
+        use sce_rust_session_store::{Edit, Markers, Row};
+
+        let publishing = Publishing::new();
+        let first = publishing.keep(
+            b"1",
+            0,
+            Edit::Start {
+                generation: &[1; 16],
+                rows: &[Row::new(ONE_ROW, &[0x01], &[])],
+            },
+        );
+        let (offer, _) = publishing.joined(&[subscribe(Cursor::Nothing)]);
+        let held = publishing.request(
+            &[subscribe(Cursor::Whole {
+                generation: [1; 16],
+                version: first,
+            })],
+            5_000,
+            &under_offer(offer),
+        );
+        let started = Instant::now();
+        let woken = std::thread::scope(|scope| {
+            let answer = scope.spawn(|| publishing.send(held));
+            std::thread::sleep(Duration::from_millis(300));
+            let beside = publishing.send(publishing.request(&[], 0, &under_offer(offer)));
+            assert_eq!(beside.status, 200);
+            publishing.keep(
+                b"2",
+                first,
+                Edit::Change {
+                    rows: &[Row::new(ONE_ROW, &[0x02], &[])],
+                    removed: &[],
+                    markers: Markers {
+                        tombstones: 8,
+                        retention_ms: 60_000,
+                    },
+                },
+            );
+            answer.join().expect("the held exchange")
+        });
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_millis(2_500),
+            "the change waited {took:?} for the poll's hold to run out"
+        );
+        assert_eq!(values_of(&woken).len(), 1, "the one unit of the change");
     }
 
     /// docs/adr/0152, D8 and D9: a value the deployment does not list is gone, a subscribe past

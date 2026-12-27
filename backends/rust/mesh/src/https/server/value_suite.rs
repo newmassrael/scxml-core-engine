@@ -14,6 +14,7 @@ use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use std::collections::HashMap;
 use std::io::{Read, Write as _};
 use std::net::{SocketAddr, TcpStream};
@@ -496,25 +497,42 @@ impl Suite {
     }
 }
 
+/// Hand `client` the subscribe of its machine to `value`, or its end of that subscription.
+fn ask(client: &HttpsClient, value: &str, ends: bool) {
+    let asked = ValueAsk {
+        value,
+        ends,
+        data: "{}",
+    };
+    assert!(
+        matches!(client.transport().subscribe("cloud", &asked), Some(Ok(()))),
+        "the client takes what is asked of {value}"
+    );
+}
+
 /// Hand `client` the subscribe of its machine to every value of `VALUES`.
 fn subscribe_all(client: &HttpsClient) {
-    let mut transport = client.transport();
     for value in VALUES {
-        let ask = ValueAsk {
-            value,
-            ends: false,
-            data: "{}",
-        };
-        assert!(
-            matches!(transport.subscribe("cloud", &ask), Some(Ok(()))),
-            "the client takes the subscribe to {value}"
-        );
+        ask(client, value, false);
     }
 }
 
 /// Every value of `VALUES` holding `id`.
 fn every(id: u32) -> Vec<(&'static str, u32)> {
     VALUES.iter().map(|&value| (value, id)).collect()
+}
+
+/// A port that counts the exchanges begun on it.
+struct Counting {
+    port: Arc<HyperTransport>,
+    begun: AtomicUsize,
+}
+
+impl HttpsTransport for Counting {
+    fn exchange(&self, request: HttpsRequest) -> Result<HttpsResponse, HttpsFailure> {
+        self.begun.fetch_add(1, Ordering::Relaxed);
+        self.port.exchange(request)
+    }
 }
 
 /// A port that carries each exchange over a connection of its own, as HTTP/1.1, and reads the
@@ -691,6 +709,71 @@ fn a_subscriber_that_stops_polling_delays_no_other() {
     let took = suite.told_within(GONE..GONE + LIVE, &[(VALUES[2], 2)], HOLD);
     assert!(took < HOLD, "{took:?}");
     drop(live);
+}
+
+/// docs/adr/0152, D5: a value subscribed to while a poll is held is told its next change when it
+/// is kept, and not when that poll's hold runs out. The poll named what the client held as it
+/// began, the subscribe went out beside it, and a change of the new value is owed to nothing the
+/// poll named. Red if a held poll goes on waiting once the client subscribed to more than it names.
+#[test]
+fn a_value_subscribed_to_beside_a_held_poll_is_told_its_next_change_at_once() {
+    let mut suite = Suite::new();
+    let client = suite.start(
+        0,
+        Arc::clone(&suite.port) as Arc<dyn HttpsTransport>,
+        Holding::new(),
+    );
+    ask(&client, VALUES[0], false);
+    suite.told_within(0..1, &[(VALUES[0], 0)], Duration::from_secs(30));
+    // The poll that names the first value is held by now.
+    std::thread::sleep(Duration::from_millis(500));
+    ask(&client, VALUES[2], false);
+    suite.told_within(0..1, &[(VALUES[2], 0)], Duration::from_secs(30));
+
+    let bytes = row(2);
+    suite.write(&[changed(VALUES[2], &one_row(&bytes))]);
+    let took = suite.told_within(0..1, &[(VALUES[2], 2)], HOLD * 2);
+    assert!(
+        took < HOLD / 2,
+        "the change waited {took:?} for the poll's hold to run out"
+    );
+    drop(client);
+}
+
+/// docs/adr/0152, D5: a client that subscribed to a value and gave it up polls as one that never
+/// did: over two holds with nothing owed it begins no more exchanges than the holds that ran out.
+/// Red if a poll is answered at once for as long as it names less than the client once did.
+#[test]
+fn a_client_that_gave_a_value_up_is_held_as_before() {
+    let suite = Suite::new();
+    let port = Arc::new(Counting {
+        port: Arc::clone(&suite.port),
+        begun: AtomicUsize::new(0),
+    });
+    let client = suite.start(
+        0,
+        Arc::clone(&port) as Arc<dyn HttpsTransport>,
+        Holding::new(),
+    );
+    ask(&client, VALUES[0], false);
+    ask(&client, VALUES[2], false);
+    suite.told_within(
+        0..1,
+        &[(VALUES[0], 0), (VALUES[2], 0)],
+        Duration::from_secs(30),
+    );
+    ask(&client, VALUES[2], true);
+    // The end is asked, answered, and the poll beside it begun again.
+    std::thread::sleep(Duration::from_secs(1));
+
+    let before = port.begun.load(Ordering::Relaxed);
+    std::thread::sleep(HOLD * 2);
+    let begun = port.begun.load(Ordering::Relaxed) - before;
+    assert!(
+        begun <= 3,
+        "{begun} exchanges were begun over two holds with nothing owed"
+    );
+    drop(client);
 }
 
 /// docs/adr/0152, step 5: a subscriber that reads each response one byte at a time costs the
