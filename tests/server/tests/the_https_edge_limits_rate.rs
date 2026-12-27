@@ -20,8 +20,8 @@ use sce_rust_mesh::https::adapter::{AdapterSettings, HyperTransport, ProxyPolicy
 use sce_rust_mesh::https::rate::Cidr;
 use sce_rust_mesh::https::server::{Authenticator, HttpsServer, MemoryCredentials, ServerSettings};
 use sce_rust_mesh::https::{
-    draw_install_secret, Credential, HttpsRequest, HttpsResponse, HttpsTransport, ACK_HEADER,
-    CONTENT_TYPE, HOLD_HEADER,
+    draw_install_secret, Credential, HttpsRequest, HttpsResponse, HttpsTransport, RequestMethod,
+    ACK_HEADER, CONTENT_TYPE, HOLD_HEADER,
 };
 use sce_rust_mesh::link::LinkEvent;
 use sce_rust_mesh::peers::{EdgeRate, EdgeRates};
@@ -109,6 +109,7 @@ impl Edge {
             .expect("a secret is sent in a header");
         self.port
             .exchange(HttpsRequest {
+                method: RequestMethod::Post,
                 url: format!("http://{}/sce-mesh/1/{name}", self.address),
                 headers: vec![
                     ("Content-Type".to_string(), CONTENT_TYPE.to_string()),

@@ -38,6 +38,11 @@ fn an_envelope_crosses_and_its_reply_comes_back() {
 }
 
 #[test]
+fn a_request_is_carried_by_its_method() {
+    conformance::a_request_is_carried_by_its_method(&Hyper);
+}
+
+#[test]
 fn a_server_under_an_unknown_authority_is_refused() {
     conformance::a_server_under_an_unknown_authority_is_refused(&Hyper);
 }

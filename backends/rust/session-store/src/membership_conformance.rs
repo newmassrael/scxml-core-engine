@@ -35,6 +35,8 @@
 //! * [`an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone`]: an append written for
 //!   an incarnation its client no longer stands under is kept nowhere, answered as such and noted
 //!   for the session that sent it.
+//! * [`an_incarnation_given_up_is_ended_before_it_is_confirmed_too`]: an offer named by its own
+//!   incarnation is withdrawn, and what stands or waits beside it is not touched;
 //! * [`an_ended_member_is_ended_to_every_handle`]: a member a sweep removed is no member to
 //!   any handle, one a revocation ended stands to none, and one that ran out and was not yet
 //!   removed is answered with the end it ran out at, which a host checks a session's bindings by
@@ -1401,6 +1403,61 @@ pub fn a_revocation_ends_what_it_names_in_one_write(harness: &impl MembershipHar
     ];
     told.sort_by_key(|gone| gone.incarnation);
     assert_eq!(swept, told, "the sweep tells every one a revocation ended");
+}
+
+/// ADR 0117, point 9 of the amendment of 2026-12-27: an incarnation given up is ended whether it
+/// was confirmed or only offered. An offer named by its incarnation is withdrawn, so the exchange
+/// that would confirm it is fenced and the name is free for the next join; and what waits beside a
+/// member, or stands beside an offer, is not touched. Red if an instance that left before its proof
+/// arrived stands once it does.
+pub fn an_incarnation_given_up_is_ended_before_it_is_confirmed_too(
+    harness: &impl MembershipHarness,
+) {
+    let store = harness.handle();
+    let another = harness.handle();
+    let given_up = |incarnation: u64| {
+        store
+            .end_revoked(Revocation::Incarnation {
+                member: PHONE,
+                incarnation,
+            })
+            .expect("revoking")
+    };
+    let standing = joined(&store, PHONE, "n1", 0);
+    let waiting = offer(&store, PHONE, "n2", 100).incarnation;
+    assert_eq!(given_up(waiting + 1), Vec::new(), "nobody's incarnation");
+    assert_eq!(
+        held(&another, PHONE).offer.map(|offer| offer.incarnation),
+        Some(waiting)
+    );
+    assert_eq!(given_up(waiting), Vec::new(), "no member ended");
+    let left = held(&another, PHONE);
+    assert_eq!(left.offer, None, "the offer is withdrawn");
+    assert_eq!(
+        left.member.map(|member| member.incarnation),
+        Some(standing),
+        "the member beside it stands"
+    );
+    assert_eq!(
+        admit(&another, PHONE, waiting, 1, 200),
+        Admission::Fenced {
+            current: Some(standing)
+        },
+        "what would have confirmed the offer comes too late"
+    );
+    let next = offer(&store, PHONE, "n3", 300).incarnation;
+    assert_eq!(
+        given_up(standing),
+        vec![revoked(&store, PHONE, standing)],
+        "the member ends"
+    );
+    assert!(
+        matches!(
+            admit(&another, PHONE, next, 1, 400),
+            Admission::Confirmed { .. }
+        ),
+        "the offer beside it stands and is confirmed"
+    );
 }
 
 /// ADR 0238, step 8 (ADR 0116, D6): a session's write that revokes persons ends every delegation of

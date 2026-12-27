@@ -52,8 +52,8 @@ use sce_rust_crypto::random::RandomSource;
 
 use super::freshness::FRESH_HEADER;
 use super::{
-    ACK_HEADER, EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER,
-    JOINING_HEADER, MARK_HEADER,
+    RequestMethod, ACK_HEADER, EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER,
+    IF_MATCH_HEADER, JOINING_HEADER, MARK_HEADER,
 };
 
 /// The field that names what a signature covers and how (RFC 9421 section 4.1).
@@ -608,6 +608,8 @@ impl fmt::Display for Refusal {
 /// request carried them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answered {
+    /// The request's method.
+    pub method: RequestMethod,
     /// The request's target URI, normalized ([`normalize_target_uri`]).
     pub target_uri: String,
     /// The request's `Sce-Mesh-Ack`.
@@ -924,7 +926,7 @@ fn field_named(name: &str) -> Option<Field> {
 /// derived, and the fields it carried.
 fn answered_value(answered: &Answered, field: Field) -> Option<String> {
     match field {
-        Field::Method => Some("POST".to_string()),
+        Field::Method => Some(answered.method.name().to_string()),
         Field::TargetUri => Some(answered.target_uri.clone()),
         Field::Ack => Some(answered.ack.clone()),
         Field::Nonce => Some(answered.nonce.clone()),
@@ -1323,18 +1325,19 @@ impl RequestSigner {
         self.public.key_id()
     }
 
-    /// The fields that sign a `POST` to `target_uri` (normalized) whose other fields are
+    /// The fields that sign a request of `method` to `target_uri` (normalized) whose other fields are
     /// `headers`, made at `created` (seconds since the Unix epoch): `Sce-Mesh-Key`,
     /// `Signature-Input` and `Signature`. `headers` holds `Content-Digest`, `Sce-Mesh-Ack`,
     /// `Sce-Mesh-Hold-Ms`, `Sce-Mesh-Nonce` and, when the request names them, `Sce-Mesh-Epoch` and
     /// `Sce-Mesh-Fresh`; `None` when one of the others is missing.
     pub fn sign(
         &self,
+        method: RequestMethod,
         target_uri: &str,
         headers: &[(String, String)],
         created: i64,
     ) -> Option<[(String, String); 3]> {
-        let unsigned = self.public.prepare(target_uri, headers, created)?;
+        let unsigned = self.public.prepare(method, target_uri, headers, created)?;
         let signature = self.key.sign(unsigned.base());
         Some(unsigned.fields(&signature))
     }
@@ -1365,11 +1368,12 @@ impl RequestKey {
         &self.key_id
     }
 
-    /// What the key signs for a `POST` to `target_uri` (normalized) whose other fields are
+    /// What the key signs for a request of `method` to `target_uri` (normalized) whose other fields are
     /// `headers`, made at `created` (seconds since the Unix epoch), as [`RequestSigner::sign`]
     /// reads them; `None` when one of the fields it covers is missing.
     pub fn prepare(
         &self,
+        method: RequestMethod,
         target_uri: &str,
         headers: &[(String, String)],
         created: i64,
@@ -1380,7 +1384,7 @@ impl RequestKey {
         let expected = request_components(&field);
         let derived = |component: &Component| -> Option<String> {
             match component.name.as_str() {
-                "@method" => Some("POST".to_string()),
+                "@method" => Some(method.name().to_string()),
                 "@target-uri" => Some(target_uri.to_string()),
                 _ => None,
             }
@@ -1463,12 +1467,13 @@ impl RequestSignature {
         &self.key_id
     }
 
-    /// Whether `public_key` made it over a `POST` to `target_uri` whose fields `field` reads, at
+    /// Whether `public_key` made it over a request of `method` to `target_uri` whose fields `field` reads, at
     /// a `created` no further than `max_skew_s` seconds from `now_s`. The body is held to its
     /// `Content-Digest` apart ([`digest_matches`]), once it has arrived.
     pub fn verify(
         &self,
         public_key: &[u8; PUBLIC_KEY_BYTES],
+        method: RequestMethod,
         target_uri: &str,
         field: &dyn Fn(&str) -> Option<String>,
         now_s: i64,
@@ -1484,7 +1489,7 @@ impl RequestSignature {
         let expected = request_components(field);
         let derived = |component: &Component| -> Option<String> {
             match component.name.as_str() {
-                "@method" => Some("POST".to_string()),
+                "@method" => Some(method.name().to_string()),
                 "@target-uri" => Some(target_uri.to_string()),
                 _ => None,
             }
@@ -1682,6 +1687,7 @@ mod tests {
 
     fn answered() -> Answered {
         Answered {
+            method: RequestMethod::Post,
             target_uri: "https://cal.example/sce-mesh/1/phone".to_string(),
             ack: "4".to_string(),
             nonce: "AAECAwQFBgcICQoLDA0ODw".to_string(),
@@ -1837,11 +1843,18 @@ mod tests {
         let signer = RequestSigner::new(client_key());
         let mut headers = request_headers(&[0x05], Some(EPOCH));
         headers.push((FRESH_HEADER.to_string(), FRESH.to_string()));
-        headers.extend(signer.sign(TARGET, &headers, 1_000_000).expect("signed"));
+        headers.extend(
+            signer
+                .sign(RequestMethod::Post, TARGET, &headers, 1_000_000)
+                .expect("signed"),
+        );
         let field = |name: &str| field_value(&headers, name);
         let read = RequestSignature::read(&field).expect("the profile's signature");
         let key = client_key().public_key();
-        assert_eq!(read.verify(&key, TARGET, &field, 1_000_000, 300), Ok(()));
+        assert_eq!(
+            read.verify(&key, RequestMethod::Post, TARGET, &field, 1_000_000, 300),
+            Ok(())
+        );
         let mut changed = headers.clone();
         changed
             .iter_mut()
@@ -1850,7 +1863,14 @@ mod tests {
             .1 = "28333334.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".to_string();
         let changed_field = |name: &str| field_value(&changed, name);
         assert_eq!(
-            read.verify(&key, TARGET, &changed_field, 1_000_000, 300),
+            read.verify(
+                &key,
+                RequestMethod::Post,
+                TARGET,
+                &changed_field,
+                1_000_000,
+                300
+            ),
             Err(Refusal::Signature),
             "a value changed"
         );
@@ -1955,23 +1975,42 @@ mod tests {
     fn a_request_verifies_under_its_key_and_its_clock() {
         let signer = RequestSigner::new(client_key());
         let mut headers = request_headers(&[0x05], Some(EPOCH));
-        headers.extend(signer.sign(TARGET, &headers, 1_000_000).expect("signed"));
+        headers.extend(
+            signer
+                .sign(RequestMethod::Post, TARGET, &headers, 1_000_000)
+                .expect("signed"),
+        );
         let field = |name: &str| field_value(&headers, name);
         let read = RequestSignature::read(&field).expect("the profile's signature");
         assert_eq!(read.key_id(), signer.key_id());
         let offered = key_of_offer(&field(KEY_HEADER).expect("an offer")).expect("a key");
         assert_eq!(offered, client_key().public_key());
         assert_eq!(
-            read.verify(&offered, TARGET, &field, 1_000_000 + 300, 300),
+            read.verify(
+                &offered,
+                RequestMethod::Post,
+                TARGET,
+                &field,
+                1_000_000 + 300,
+                300
+            ),
             Ok(())
         );
         assert_eq!(
-            read.verify(&offered, TARGET, &field, 1_000_000 - 301, 300),
+            read.verify(
+                &offered,
+                RequestMethod::Post,
+                TARGET,
+                &field,
+                1_000_000 - 301,
+                300
+            ),
             Err(Refusal::Skew)
         );
         assert_eq!(
             read.verify(
                 &KeyPair::from_seed(&[8u8; 32]).public_key(),
+                RequestMethod::Post,
                 TARGET,
                 &field,
                 1_000_000,
@@ -1983,6 +2022,7 @@ mod tests {
         assert_eq!(
             read.verify(
                 &offered,
+                RequestMethod::Post,
                 "https://cal.example/sce-mesh/1/tablet",
                 &field,
                 1_000_000,
@@ -1990,6 +2030,18 @@ mod tests {
             ),
             Err(Refusal::Signature),
             "a signature for one name is no signature for another"
+        );
+        assert_eq!(
+            read.verify(
+                &offered,
+                RequestMethod::Delete,
+                TARGET,
+                &field,
+                1_000_000,
+                300
+            ),
+            Err(Refusal::Signature),
+            "an exchange signed is no leave signed"
         );
         let mut acked = headers.clone();
         acked
@@ -1999,15 +2051,29 @@ mod tests {
             .1 = "9".to_string();
         let acked_field = |name: &str| field_value(&acked, name);
         assert_eq!(
-            read.verify(&offered, TARGET, &acked_field, 1_000_000, 300),
+            read.verify(
+                &offered,
+                RequestMethod::Post,
+                TARGET,
+                &acked_field,
+                1_000_000,
+                300
+            ),
             Err(Refusal::Signature)
         );
 
         let mut first = request_headers(&[], None);
-        first.extend(signer.sign(TARGET, &first, 7).expect("signed"));
+        first.extend(
+            signer
+                .sign(RequestMethod::Post, TARGET, &first, 7)
+                .expect("signed"),
+        );
         let first_field = |name: &str| field_value(&first, name);
         let read = RequestSignature::read(&first_field).expect("without an incarnation");
-        assert_eq!(read.verify(&offered, TARGET, &first_field, 7, 0), Ok(()));
+        assert_eq!(
+            read.verify(&offered, RequestMethod::Post, TARGET, &first_field, 7, 0),
+            Ok(())
+        );
     }
 
     /// docs/adr/0113, D4, and docs/formal/OpenInstances.tla, `OpenInstances_without_signed_mark`
@@ -2021,11 +2087,18 @@ mod tests {
         let mut headers = request_headers(&[0x05], Some(EPOCH));
         headers.push((IF_MATCH_HEADER.to_string(), super::super::entity_tag(7)));
         headers.push((MARK_HEADER.to_string(), "3".to_string()));
-        headers.extend(signer.sign(TARGET, &headers, 1_000).expect("signed"));
+        headers.extend(
+            signer
+                .sign(RequestMethod::Post, TARGET, &headers, 1_000)
+                .expect("signed"),
+        );
         let field = |name: &str| field_value(&headers, name);
         let read = RequestSignature::read(&field).expect("the profile's signature");
         let key = client_key().public_key();
-        assert_eq!(read.verify(&key, TARGET, &field, 1_000, 0), Ok(()));
+        assert_eq!(
+            read.verify(&key, RequestMethod::Post, TARGET, &field, 1_000, 0),
+            Ok(())
+        );
         for (name, forged) in [
             (IF_MATCH_HEADER, super::super::entity_tag(8)),
             (MARK_HEADER, "9".to_string()),
@@ -2038,7 +2111,7 @@ mod tests {
                 .1 = forged;
             let changed_field = |header: &str| field_value(&changed, header);
             assert_eq!(
-                read.verify(&key, TARGET, &changed_field, 1_000, 0),
+                read.verify(&key, RequestMethod::Post, TARGET, &changed_field, 1_000, 0),
                 Err(Refusal::Signature),
                 "{name} changed"
             );
@@ -2075,6 +2148,15 @@ mod tests {
         );
         let field = |name: &str| field_value(&fence, name);
         assert_eq!(verify_response(&trusted, 412, &field, &[], &fenced), Ok(()));
+        let leave = Answered {
+            method: RequestMethod::Delete,
+            ..fenced.clone()
+        };
+        assert_eq!(
+            verify_response(&trusted, 412, &field, &[], &leave),
+            Err(Refusal::Signature),
+            "a fence of an exchange answers no leave"
+        );
         let other = Answered {
             if_match: Some(super::super::entity_tag(8)),
             ..answered()

@@ -95,9 +95,9 @@ use super::signature::{
 };
 use super::{
     decode_install_secret, draw_epoch, entity_tag, incarnation_of, install_digest, is_epoch,
-    is_path_segment, split_sequence, LinkEvent, ACK_HEADER, BEARER_SCHEME, CONTENT_TYPE,
-    EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER, INSTALL_SCHEME,
-    JOINING_FRESH_PROOF, JOINING_PROOF, LOGIN_PATH, PATH_ROOT,
+    is_path_segment, split_sequence, LinkEvent, RequestMethod, ACK_HEADER, BEARER_SCHEME,
+    CONTENT_TYPE, EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER,
+    INSTALL_SCHEME, JOINING_FRESH_PROOF, JOINING_PROOF, LOGIN_PATH, PATH_ROOT,
 };
 use crate::endpoint::{Sending, Transport, TransportFailure};
 use crate::frame::{self, LinkVersion};
@@ -112,7 +112,7 @@ use crate::values::PublishedValues;
 use sce_rust_crypto::equal::same_secret;
 use sce_rust_runtime::Principal;
 use sce_rust_session_store::{
-    Exchange, Failure, Holder, Join, Joined, Joining, MembershipStore, Terms,
+    Exchange, Failure, Holder, Join, Joined, Joining, MembershipStore, Revocation, Terms,
 };
 
 use self::subscriptions::{Live, Owes, Refused, Subscriptions};
@@ -1028,6 +1028,13 @@ impl Shared {
         unauthorized(&self.authenticator)
     }
 
+    /// Whether `body` is the one its request was signed with, as the `Content-Digest` its signature
+    /// covers says: under an authenticator that asks for no signature, any is.
+    fn is_signed(&self, digest: Option<&str>, body: &[u8]) -> bool {
+        !matches!(self.authenticator, Authenticator::Key(_))
+            || digest.is_some_and(|digest| digest_matches(digest, body))
+    }
+
     /// The present value of the freshness step for `name` (docs/adr/0117, D4), when the server
     /// holds requests to one: under the `key` authenticator, whose signature covers it.
     fn present_value(&self, name: &str) -> Option<String> {
@@ -1848,6 +1855,62 @@ fn fenced(shared: &Shared, answered: Option<&Answered>) -> Answer {
     )
 }
 
+/// The answer to a leave of the instance `name` (docs/adr/0117, point 9 of the amendment of
+/// 2026-12-27): the incarnation it names is ended, whether `name` is a member under it or was only
+/// offered it, so that nobody is confirmed by an exchange that arrives later. The sessions that bind
+/// the member are told by the sweep that removes it (`Pool::end_members`), as of one whose lease ran
+/// out. `200` where the store held one or the other, and the fence's `412` where it held neither, as
+/// a leave repeated finds it. Nothing else of the request is acted on.
+async fn leave(
+    shared: &Arc<Shared>,
+    name: &str,
+    asked: Option<Asked>,
+    answered: Option<&Answered>,
+) -> Answer {
+    let Some(Asked::Under { incarnation, .. }) = asked else {
+        return answer(ResponseStatus::BadRequest);
+    };
+    let Some(members) = shared.members.get() else {
+        return shared.shed(
+            ServerShed::Store,
+            ResponseStatus::ServiceUnavailable,
+            shared.settings.retry_after,
+        );
+    };
+    if members.holding(name).is_none() {
+        return answer(ResponseStatus::NotFound);
+    }
+    let left = tokio::task::spawn_blocking({
+        let store = Arc::clone(&members.store);
+        let member = name.to_string();
+        move || {
+            // Read apart from the end: an offer confirmed in between is a member the end finds.
+            let offered = store
+                .membership(&member)?
+                .offer
+                .is_some_and(|offer| offer.incarnation == incarnation);
+            let ended = store.end_revoked(Revocation::Incarnation {
+                member: &member,
+                incarnation,
+            })?;
+            Ok::<_, Failure>(offered || !ended.is_empty())
+        }
+    })
+    .await;
+    match left {
+        Ok(Ok(true)) => answer_with(
+            ResponseStatus::Ok,
+            signed_empty(shared, 200, Vec::new(), answered),
+        ),
+        Ok(Ok(false)) => fenced(shared, answered),
+        Ok(Err(_)) | Err(_) => shared.shed(
+            ServerShed::Store,
+            ResponseStatus::ServiceUnavailable,
+            shared.settings.retry_after,
+        ),
+    }
+}
+
 /// A request header read as a number: absent is 0, anything but digits is `None` (a `400`, as
 /// §mesh-22.1 answers a binding header that is not a number).
 fn number_header(request: &Request<Incoming>, name: &str) -> Option<u64> {
@@ -1943,6 +2006,7 @@ enum Admission {
 /// (docs/adr/0248, D1): it reads the pins of a store, or runs the program's own check.
 struct Claim {
     name: String,
+    method: RequestMethod,
     headers: HeaderMap,
     /// The client's certificate, DER, under `mtls`.
     certificate: Option<Arc<Vec<u8>>>,
@@ -2099,7 +2163,14 @@ fn admit_key(keys: &KeyPins, members: Option<&OpenMembers>, claim: &Claim) -> Ad
     let max_skew_s = claim.max_skew.as_secs();
     let verifies = |public_key: &[u8; PUBLIC_KEY_BYTES]| {
         signature
-            .verify(public_key, target, &field, unix_seconds(), max_skew_s)
+            .verify(
+                public_key,
+                claim.method,
+                target,
+                &field,
+                unix_seconds(),
+                max_skew_s,
+            )
             .is_ok()
     };
     let offered = || field(KEY_HEADER).and_then(|offer| key_of_offer(&offer));
@@ -2166,10 +2237,21 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     if let Some(machine) = signs_in(&settings.base_path, request.uri().path()) {
         return sign_in(&shared, request.method(), machine).await;
     }
-    if request.method() != Method::POST {
-        return only(HeaderValue::from_static("POST"));
-    }
-    let Some((version, name)) = client_of(&settings.base_path, request.uri().path()) else {
+    let client = client_of(&settings.base_path, request.uri().path());
+    let open = client.is_some_and(|(_, name)| instance_of(name).is_some());
+    let method = if request.method() == Method::POST {
+        RequestMethod::Post
+    } else if request.method() == Method::DELETE && open {
+        RequestMethod::Delete
+    } else {
+        // An instance of an open machine has an incarnation to give up; a listed client has none.
+        return only(HeaderValue::from_static(if open {
+            "POST, DELETE"
+        } else {
+            "POST"
+        }));
+    };
+    let Some((version, name)) = client else {
         return answer(ResponseStatus::NotFound);
     };
     let name = name.to_string();
@@ -2205,6 +2287,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
         header_field(request.headers(), NONCE_HEADER),
     ) {
         (Some(target), Some(ack), Some(nonce)) => Some(Answered {
+            method,
             target_uri: target.clone(),
             ack,
             nonce,
@@ -2217,6 +2300,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     let signed_digest = header_field(request.headers(), CONTENT_DIGEST_HEADER);
     let claim = Claim {
         name: name.clone(),
+        method,
         headers: request.headers().clone(),
         certificate: came.certificate,
         target,
@@ -2287,6 +2371,19 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     let Ok(asked) = asked(&request, &name) else {
         return answer(ResponseStatus::BadRequest);
     };
+    if method == RequestMethod::Delete {
+        // A leave carries nothing: the incarnation it names is all it says.
+        return match whole_body(request.into_body(), 0, settings.body_timeout).await {
+            Ok(_) if !shared.is_signed(signed_digest.as_deref(), &[]) => {
+                shared.edge(|edge, now| edge.failed(Some(&name), address, now));
+                shared.unauthorized()
+            }
+            Ok(_) => leave(&shared, &name, asked, answered.as_ref()).await,
+            Err(NoBody::TooSlow) => answer(ResponseStatus::RequestTimeout),
+            Err(NoBody::TooLarge) => answer(ResponseStatus::PayloadTooLarge),
+            Err(NoBody::Broken) => answer(ResponseStatus::BadRequest),
+        };
+    }
     if declares_more(request.headers(), settings.max_body_bytes) {
         return answer(ResponseStatus::PayloadTooLarge);
     }
@@ -2356,9 +2453,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     }
     // §mesh-22.9: a signed request proves its body by the `Content-Digest` its
     // signature covers, so a body that is not the one signed is no request of the client's.
-    if matches!(shared.authenticator, Authenticator::Key(_))
-        && !signed_digest.is_some_and(|digest| digest_matches(&digest, &body))
-    {
+    if !shared.is_signed(signed_digest.as_deref(), &body) {
         shared.edge(|edge, now| edge.failed(Some(&name), address, now));
         return shared.unauthorized();
     }
@@ -3124,6 +3219,7 @@ mod tests {
 
     mod holding;
     mod incarnations;
+    mod leaving;
     mod waiting;
 
     /// §mesh-22.1: a server serves both versions of the binding and refuses any other at the path.
@@ -3941,6 +4037,7 @@ mod tests {
         authorization: &str,
     ) -> super::super::HttpsRequest {
         super::super::HttpsRequest {
+            method: RequestMethod::Post,
             url: alloc::format!("http://{address}/sce-mesh/1/{name}"),
             headers: alloc::vec![
                 ("Content-Type".to_string(), CONTENT_TYPE.to_string()),
@@ -4608,6 +4705,7 @@ mod tests {
     fn answered_by(request: &super::super::HttpsRequest) -> Answered {
         let field = |name: &str| field_value(&request.headers, name).expect("a field it carried");
         Answered {
+            method: request.method,
             target_uri: normalize_target_uri(&request.url).expect("a URL"),
             ack: field(ACK_HEADER),
             nonce: field(NONCE_HEADER),
@@ -4732,6 +4830,7 @@ mod tests {
         }
         let signed = RequestSigner::new(key.clone())
             .sign(
+                RequestMethod::Post,
                 &normalize_target_uri(&url).expect("a URL"),
                 &headers,
                 created,
@@ -4739,6 +4838,7 @@ mod tests {
             .expect("every covered field");
         headers.extend(signed);
         super::super::HttpsRequest {
+            method: RequestMethod::Post,
             url,
             headers,
             body,
@@ -5794,6 +5894,7 @@ mod tests {
             let field = |name: &str| response.header(name).map(str::to_string);
             let sent = |name: &str| field_value(&request.headers, name);
             let answered = Answered {
+                method: request.method,
                 target_uri: normalize_target_uri(&request.url).expect("a URL"),
                 ack: sent(ACK_HEADER).expect("an acknowledgement"),
                 nonce: sent(NONCE_HEADER).expect("a nonce"),
@@ -5866,9 +5967,25 @@ mod tests {
         let other_offer = offer_of(&port.exchange(other).expect("a response"));
         let past = instance_request("phone/b2", address, Vec::new(), "n2", Some(other_offer));
         assert_eq!(
-            port.exchange(past).expect("a response").status,
+            port.exchange(past.clone()).expect("a response").status,
             503,
             "no member is taken past max_instances, and none is put out"
+        );
+
+        let leaves = |incarnation| super::super::HttpsRequest {
+            method: RequestMethod::Delete,
+            ..instance_request("phone/a1", address, Vec::new(), "n7", Some(incarnation))
+        };
+        for (incarnation, status) in [(first, 412), (second, 200), (second, 412)] {
+            let leave = leaves(incarnation);
+            let answered = port.exchange(leave.clone()).expect("a response");
+            assert_eq!(answered.status, status, "the leave of {incarnation}");
+            assert_eq!(verified(&leave, &answered), Ok(()), "its answer is signed");
+        }
+        assert_eq!(
+            port.exchange(past).expect("a response").status,
+            200,
+            "whoever leaves gives their place up"
         );
     }
 
@@ -5948,6 +6065,16 @@ mod tests {
         /// An exchange of `phone/a1` that carries `body` and the fields `extra`, signed by its
         /// key.
         fn send(&self, body: Vec<u8>, extra: &[(&str, String)]) -> super::super::HttpsResponse {
+            self.ask(RequestMethod::Post, body, extra)
+        }
+
+        /// [`Self::send`], a request of `method`.
+        fn ask(
+            &self,
+            method: RequestMethod,
+            body: Vec<u8>,
+            extra: &[(&str, String)],
+        ) -> super::super::HttpsResponse {
             use super::super::HttpsTransport;
 
             let url = alloc::format!("http://{}/sce-mesh/1/phone/a1", self.serving.address);
@@ -5965,6 +6092,7 @@ mod tests {
             );
             let signed = RequestSigner::new(self.key.clone())
                 .sign(
+                    method,
                     &normalize_target_uri(&url).expect("a URL"),
                     &headers,
                     unix_seconds(),
@@ -5974,6 +6102,7 @@ mod tests {
             self.serving
                 .port
                 .exchange(super::super::HttpsRequest {
+                    method,
                     url,
                     headers,
                     body,
@@ -6632,6 +6761,7 @@ mod tests {
             );
             let signed = RequestSigner::new(self.key.clone())
                 .sign(
+                    RequestMethod::Post,
                     &normalize_target_uri(&url).expect("a URL"),
                     &headers,
                     unix_seconds(),
@@ -6639,6 +6769,7 @@ mod tests {
                 .expect("every covered field");
             headers.extend(signed);
             super::super::HttpsRequest {
+                method: RequestMethod::Post,
                 url,
                 headers,
                 body,

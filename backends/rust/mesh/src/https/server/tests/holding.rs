@@ -98,6 +98,7 @@ impl Served {
             Brings::Key => headers.extend(
                 RequestSigner::new(KeyPair::from_seed(&[device; 32]))
                     .sign(
+                        RequestMethod::Post,
                         &normalize_target_uri(&url).expect("a URL"),
                         &headers,
                         unix_seconds(),
@@ -109,6 +110,7 @@ impl Served {
             .serving
             .port
             .exchange(crate::https::HttpsRequest {
+                method: RequestMethod::Post,
                 url,
                 headers,
                 body: Vec::new(),

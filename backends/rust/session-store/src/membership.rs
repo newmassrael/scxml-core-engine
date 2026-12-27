@@ -393,7 +393,9 @@ pub enum Revocation<'a> {
     /// The incarnation the member of this name is a member under, whoever it acts for.
     Instance(&'a str),
     /// The incarnation `incarnation` of the member `member`, when it is the one it is a member
-    /// under: what an instance that gives its incarnation up ends.
+    /// under, or the one its offer waits to be confirmed under: what an instance that gives its
+    /// incarnation up ends (docs/adr/0117, point 9 of the amendment of 2026-12-27). An offer named
+    /// so is withdrawn, so that an exchange under it that arrives later confirms nobody.
     Incarnation { member: &'a str, incarnation: u64 },
 }
 
@@ -538,7 +540,9 @@ pub trait MembershipStore: SessionStore {
     /// End every incarnation `revocation` names, standing or run out and not yet removed, in one
     /// write, and answer the members whose incarnations it ended, each by the entry the store keeps
     /// it under ([`Self::member_entry`]), in the order of those entries' UTF-8 bytes; one a
-    /// revocation ended before is not answered again. An offer is no incarnation yet, and stays.
+    /// revocation ended before is not answered again. An offer is no incarnation yet, and stays,
+    /// unless its own incarnation is the one named ([`Revocation::Incarnation`]): it is then removed
+    /// in the same write, and nothing is answered for it.
     ///
     /// Each stands at no moment from this write on ([`Member::revoked`]), as one a session's write
     /// revoked, and is not removed by it: the next [`Self::end_expired`] finds it first, ends its
@@ -1008,12 +1012,24 @@ pub(crate) mod judge {
             } => member == name && held.incarnation == incarnation,
         }
     }
+
+    /// Whether `revocation` withdraws the offer `held` of the name `name`: only one that names
+    /// its incarnation does.
+    pub(crate) fn withdraws(revocation: &Revocation<'_>, name: &str, held: &Offer) -> bool {
+        match *revocation {
+            Revocation::Person(_) | Revocation::Instance(_) => false,
+            Revocation::Incarnation {
+                member,
+                incarnation,
+            } => member == name && held.incarnation == incarnation,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::judge::{
-        admit, admit_under, join, kept, one_more_proof, renew, revoke, revoked, revokes,
+        admit, admit_under, join, kept, one_more_proof, renew, revoke, revoked, revokes, withdraws,
         JoinJudged, Judged, OfferJudged,
     };
     use super::*;
@@ -1553,7 +1569,8 @@ mod tests {
     }
 
     /// ADR 0116, D6: a revocation names a person, an instance or one incarnation of it. Red if a
-    /// person's revocation ends a member that acts for nobody or for another.
+    /// person's revocation ends a member that acts for nobody or for another, or if an offer is
+    /// withdrawn by what does not name its incarnation.
     #[test]
     fn a_revocation_names_its_person_its_instance_or_its_incarnation() {
         let alice = PersonKey {
@@ -1568,6 +1585,16 @@ mod tests {
             delegation: Some(delegation("bob", 900)),
             ..member(8, 500)
         };
+        let named = |incarnation: u64| Revocation::Incarnation {
+            member: "a",
+            incarnation,
+        };
+        let waiting = offer(7, 500);
+        assert!(withdraws(&named(7), "a", &waiting));
+        assert!(!withdraws(&named(6), "a", &waiting));
+        assert!(!withdraws(&named(7), "b", &waiting));
+        assert!(!withdraws(&Revocation::Instance("a"), "a", &waiting));
+        assert!(!withdraws(&Revocation::Person(alice), "a", &waiting));
         assert!(revokes(&Revocation::Person(alice), "a", &hers));
         assert!(!revokes(&Revocation::Person(alice), "b", &his));
         assert!(!revokes(&Revocation::Person(alice), "c", &member(9, 500)));

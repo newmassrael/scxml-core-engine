@@ -72,8 +72,9 @@ use super::signature::{
 };
 use super::{
     entity_tag, incarnation_of, is_epoch, join_sequence, read_retry_after, split_sequence,
-    HttpsFailure, HttpsRequest, HttpsResponse, LinkEvent, RetryAfter, ACK_HEADER, CONTENT_TYPE,
-    EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER, MARK_HEADER,
+    HttpsFailure, HttpsRequest, HttpsResponse, LinkEvent, RequestMethod, RetryAfter, ACK_HEADER,
+    CONTENT_TYPE, EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER,
+    MARK_HEADER,
 };
 use crate::frame::{self, LinkVersion, Unframed};
 use crate::generated::envelope::Envelope;
@@ -879,6 +880,7 @@ impl ClientCore {
             self.values.named()
         };
         let request = HttpsRequest {
+            method: RequestMethod::Post,
             url: self.settings.url.clone(),
             headers,
             body,
@@ -1002,6 +1004,7 @@ impl ClientCore {
             .push((NONCE_HEADER.to_string(), nonce.clone()));
         if self.settings.verify.is_some() {
             exchange.sent.answered = Some(Answered {
+                method: request.method,
                 target_uri: self.settings.target_uri.clone(),
                 ack: exchange.sent.mark.ack.to_string(),
                 nonce,
@@ -1900,6 +1903,7 @@ mod tests {
         }
         headers.push(("Authorization".to_string(), "Bearer t".to_string()));
         HttpsRequest {
+            method: RequestMethod::Post,
             url: URL.to_string(),
             headers,
             body: body.to_vec(),
@@ -2333,6 +2337,7 @@ mod tests {
     fn signed(request: &HttpsRequest, first: Option<u64>, body: &[u8]) -> HttpsResponse {
         let field = |name: &str| field_value(&request.headers, name).unwrap_or_default();
         let answered = Answered {
+            method: RequestMethod::Post,
             target_uri: request.url.clone(),
             ack: field(ACK_HEADER),
             nonce: field(NONCE_HEADER),
@@ -2460,6 +2465,7 @@ mod tests {
             [Effect::Ask(
                 Lane::Send,
                 Task::Sign {
+                    method: RequestMethod::Post,
                     target_uri: URL.to_string(),
                     headers: headers.clone(),
                     created: 1_700_000_000,
@@ -3153,6 +3159,7 @@ mod tests {
     fn signed_refusal(request: &HttpsRequest, value: &str) -> HttpsResponse {
         let field = |name: &str| field_value(&request.headers, name).unwrap_or_default();
         let answered = Answered {
+            method: RequestMethod::Post,
             target_uri: request.url.clone(),
             ack: field(ACK_HEADER),
             nonce: field(NONCE_HEADER),
@@ -3620,6 +3627,7 @@ mod tests {
         });
         core.step(drawn(Lane::Poll, "j1"));
         let answered_join = Answered {
+            method: RequestMethod::Post,
             target_uri: URL.to_string(),
             ack: "0".to_string(),
             nonce: "j1".to_string(),

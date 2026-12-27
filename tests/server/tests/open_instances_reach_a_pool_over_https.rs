@@ -42,7 +42,9 @@ use sce_rust_mesh::https::{
     entity_tag, incarnation_of, split_sequence, HttpsRequest, HttpsResponse, HttpsTransport,
     ACK_HEADER, CONTENT_TYPE, EPOCH_HEADER, ETAG_HEADER, HOLD_HEADER, IF_MATCH_HEADER, MARK_HEADER,
 };
-use sce_rust_mesh::https::{Credential, HttpsFailure, JOINING_HEADER, JOINING_PROOF};
+use sce_rust_mesh::https::{
+    Credential, HttpsFailure, RequestMethod, JOINING_HEADER, JOINING_PROOF,
+};
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::link::{deliver, LinkEvent};
 use sce_rust_mesh::peers::{Machine, Members, OpenPeer, Peer};
@@ -301,6 +303,7 @@ impl Served {
         }
         self.port
             .exchange(HttpsRequest {
+                method: RequestMethod::Post,
                 url: format!("http://{}/sce-mesh/1/{PHONE}/{instance}", self.address),
                 headers,
                 body,
@@ -697,10 +700,11 @@ fn an_instance_acts_for_the_person_its_proof_bound_in_the_pools_session() {
         );
         let seconds = i64::try_from(unix_ms() / 1_000).unwrap_or(i64::MAX);
         let signed = signer
-            .sign(&target, &headers, seconds)
+            .sign(RequestMethod::Post, &target, &headers, seconds)
             .expect("every covered field");
         headers.extend(signed);
         port.exchange(HttpsRequest {
+            method: RequestMethod::Post,
             url: url.clone(),
             headers,
             body,

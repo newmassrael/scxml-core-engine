@@ -34,6 +34,8 @@
 //! * [`an_envelope_crosses_and_its_reply_comes_back`]: a client reaches a local server, an envelope
 //!   it sends reaches the server's machine once, and the reply that machine sends reaches the
 //!   client's.
+//! * [`a_request_is_carried_by_its_method`]: an adapter posts an exchange, and carries a leave as
+//!   the `DELETE` it is.
 //! * [`a_server_under_an_unknown_authority_is_refused`]: an adapter believes no authority it was
 //!   not given, and says so as [`HttpsFailure::Tls`].
 //! * [`through_an_explicit_proxy`]: the adapter reaches the server through a `CONNECT` tunnel.
@@ -80,8 +82,8 @@ use super::server::{
     server_tls, Authenticator, HttpsServer, MailboxTransport, ResponseSigner, ServerSettings,
 };
 use super::{
-    deliver, Credential, HttpsFailure, HttpsRequest, HttpsTransport, LinkEvent, ACK_HEADER,
-    CONTENT_TYPE, HOLD_HEADER,
+    deliver, Credential, HttpsFailure, HttpsRequest, HttpsTransport, LinkEvent, RequestMethod,
+    ACK_HEADER, CONTENT_TYPE, HOLD_HEADER,
 };
 use crate::endpoint::{Endpoint, EngineCall, Environment, MESH_PROCESSOR_TYPE};
 use crate::inbound::Delivery;
@@ -552,6 +554,7 @@ pub fn an_envelope_crosses_and_its_reply_comes_back<H: Harness>(harness: &H) {
 /// A poll of the binding, as the port carries it.
 fn poll(url: String) -> HttpsRequest {
     HttpsRequest {
+        method: RequestMethod::Post,
         url,
         headers: alloc::vec![
             ("Content-Type".to_string(), CONTENT_TYPE.to_string()),
@@ -565,6 +568,27 @@ fn poll(url: String) -> HttpsRequest {
         body: Vec::new(),
         timeout: Duration::from_secs(10),
     }
+}
+
+/// An adapter carries a request by its own method: the resource of a listed client takes an
+/// exchange alone, so a leave of it is answered `405` where the same request posted is taken. Red if
+/// an adapter posts whatever it is handed.
+pub fn a_request_is_carried_by_its_method<H: Harness>(harness: &H) {
+    let bench = Bench::new();
+    let port = harness.transport(&[bench.authority.der()], None);
+    let url = alloc::format!("{}/sce-mesh/1/phone", bench.base());
+    let posted = poll(url);
+    assert_eq!(
+        port.exchange(posted.clone()).map(|answer| answer.status),
+        Ok(200)
+    );
+    let leave = HttpsRequest {
+        method: RequestMethod::Delete,
+        ..posted
+    };
+    let answered = port.exchange(leave).expect("an answer");
+    assert_eq!(answered.status, 405);
+    assert_eq!(answered.header("Allow"), Some("POST"));
 }
 
 /// An adapter believes no authority it was not given: a server under the kit's authority is

@@ -39,7 +39,7 @@ use rustls::ClientConfig;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use super::{HttpsFailure, HttpsRequest, HttpsResponse, HttpsTransport};
+use super::{HttpsFailure, HttpsRequest, HttpsResponse, HttpsTransport, RequestMethod};
 
 /// Which proxy the adapter reaches an `https://` server through.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -322,7 +322,11 @@ async fn send(
             .unwrap_or_else(|| "/".to_string()),
         Sender::Two(_) => uri.to_string(),
     };
-    let mut builder = Request::builder().method(Method::POST).uri(target);
+    let method = match request.method {
+        RequestMethod::Post => Method::POST,
+        RequestMethod::Delete => Method::DELETE,
+    };
+    let mut builder = Request::builder().method(method).uri(target);
     if matches!(sender, Sender::One(_)) {
         builder = builder.header(HOST, authority);
     }
@@ -494,6 +498,7 @@ mod tests {
 
     fn request(url: String, timeout: Duration) -> HttpsRequest {
         HttpsRequest {
+            method: RequestMethod::Post,
             url,
             headers: alloc::vec![("Sce-Mesh-Ack".to_string(), "3".to_string())],
             body: Vec::new(),

@@ -1876,7 +1876,11 @@ impl MembershipStore for MemoryStore {
     }
 
     fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<RevokedMember>, Failure> {
-        Ok(self.records().revoke(&revocation))
+        let mut records = self.records();
+        records
+            .offers
+            .retain(|name, offer| !judge::withdraws(&revocation, name, offer));
+        Ok(records.revoke(&revocation))
     }
 
     fn renew_delegation(

@@ -163,10 +163,31 @@ pub const DEFAULT_ABSENCE_MS: u32 = 120_000;
 /// deploy.yaml's `mailbox` on the accepting side when the binding sets none.
 pub const DEFAULT_MAILBOX: u32 = 1024;
 
-/// One exchange, as the binding hands it to the port (§mesh-22.6): a POST of `body` to `url`
-/// with `headers`, answered within `timeout` or failed as [`HttpsFailure::Timeout`].
+/// What a client asks of the resource of its name (SCE_MESH.md sections 22.1 and 22.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestMethod {
+    /// An exchange: what the client sends, acknowledges and waits for.
+    Post,
+    /// A leave: the incarnation the request names is given up (docs/adr/0117, point 9 of the
+    /// amendment of 2026-12-27).
+    Delete,
+}
+
+impl RequestMethod {
+    /// Its name, as HTTP and a signature's `@method` spell it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            RequestMethod::Post => "POST",
+            RequestMethod::Delete => "DELETE",
+        }
+    }
+}
+
+/// One exchange, as the binding hands it to the port (§mesh-22.6): a request of `method` to
+/// `url` with `headers` and `body`, answered within `timeout` or failed as [`HttpsFailure::Timeout`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpsRequest {
+    pub method: RequestMethod,
     /// The full URL: the deployment's base and the binding's path.
     pub url: String,
     /// Every header of the request but those the HTTP version itself owns (`Host`,

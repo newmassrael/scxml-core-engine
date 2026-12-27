@@ -1904,6 +1904,22 @@ fn members_for(connection: &Connection, person: PersonKey<'_>) -> rusqlite::Resu
     rows.collect()
 }
 
+/// Remove the offer `revocation` withdraws ([`judge::withdraws`]), if it names one that waits.
+fn withdraw_in(connection: &Connection, revocation: &Revocation<'_>) -> rusqlite::Result<()> {
+    // Only one that names an incarnation withdraws an offer, and it names the member it is of.
+    let Revocation::Incarnation { member, .. } = *revocation else {
+        return Ok(());
+    };
+    if offer_of(connection, member)?
+        .is_some_and(|offer| judge::withdraws(revocation, member, &offer))
+    {
+        connection
+            .prepare_cached("DELETE FROM member_offers WHERE member = ?1")?
+            .execute((member,))?;
+    }
+    Ok(())
+}
+
 /// End every member `revocation` names, in the transaction (or the savepoint of one) `connection`
 /// holds, and answer those it ended, by name: what a write's revocation and a host's both do.
 fn revoke_in(
@@ -3366,6 +3382,7 @@ impl MembershipStore for SqliteStore {
     fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<RevokedMember>, Failure> {
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
+        withdraw_in(&transaction, &revocation)?;
         let ended = revoke_in(&transaction, &revocation)?;
         transaction.commit()?;
         Ok(ended)

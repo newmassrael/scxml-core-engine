@@ -38,8 +38,8 @@ use sce_rust_mesh::https::signature::{
 };
 use sce_rust_mesh::https::{
     entity_tag, incarnation_of, split_sequence, HttpsRequest, HttpsResponse, HttpsTransport,
-    ACK_HEADER, CONTENT_TYPE, ETAG_HEADER, HOLD_HEADER, IF_MATCH_HEADER, JOINING_HEADER,
-    JOINING_PROOF, MARK_HEADER,
+    RequestMethod, ACK_HEADER, CONTENT_TYPE, ETAG_HEADER, HOLD_HEADER, IF_MATCH_HEADER,
+    JOINING_HEADER, JOINING_PROOF, MARK_HEADER,
 };
 use sce_rust_runtime::json::{self, Value};
 use sce_server_suite::process::{Program, ServerOptions, ServerProcess};
@@ -277,20 +277,35 @@ impl Guest {
 
     /// One exchange, under the freshness value the server gives.
     fn send(&mut self, body: &[u8], extra: &[(&str, String)]) -> HttpsResponse {
+        self.ask(RequestMethod::Post, body, extra)
+    }
+
+    /// [`Self::send`], a request of `method`.
+    fn ask(
+        &mut self,
+        method: RequestMethod,
+        body: &[u8],
+        extra: &[(&str, String)],
+    ) -> HttpsResponse {
         let before = self.fresh.clone();
-        let response = self.exchange(body, extra);
+        let response = self.exchange(method, body, extra);
         self.fresh = response
             .header(FRESH_HEADER)
             .map(str::to_string)
             .or(self.fresh.take());
         // A server that was not told its value answers with it, and has judged nothing else.
         if response.status == 401 && before.is_none() && self.fresh.is_some() {
-            return self.exchange(body, extra);
+            return self.exchange(method, body, extra);
         }
         response
     }
 
-    fn exchange(&mut self, body: &[u8], extra: &[(&str, String)]) -> HttpsResponse {
+    fn exchange(
+        &mut self,
+        method: RequestMethod,
+        body: &[u8],
+        extra: &[(&str, String)],
+    ) -> HttpsResponse {
         self.exchanges += 1;
         let mut headers = vec![
             ("Content-Type".to_string(), CONTENT_TYPE.to_string()),
@@ -313,17 +328,44 @@ impl Guest {
         let seconds = i64::try_from(unix_ms() / 1_000).unwrap_or(i64::MAX);
         let signed = self
             .signer
-            .sign(&target, &headers, seconds)
+            .sign(method, &target, &headers, seconds)
             .expect("every covered field");
         headers.extend(signed);
         self.port
             .exchange(HttpsRequest {
+                method,
                 url: self.url.clone(),
                 headers,
                 body: body.to_vec(),
                 timeout: Duration::from_secs(30),
             })
             .expect("a response")
+    }
+}
+
+impl Guest {
+    /// A join that says a proof follows: the fields that name its offer, and the nonce the person
+    /// signs in with for it.
+    fn offered(&mut self) -> ([(&'static str, String); 2], String) {
+        let offered = self.send(&[], &[(JOINING_HEADER, JOINING_PROOF.to_string())]);
+        assert_eq!(offered.status, 200, "a join that says a proof follows");
+        let offer = offered
+            .header(ETAG_HEADER)
+            .and_then(incarnation_of)
+            .expect("an offer");
+        let under = [
+            (IF_MATCH_HEADER, entity_tag(offer)),
+            (MARK_HEADER, "1".to_string()),
+        ];
+        let nonce = Challenge::of(&Offering {
+            server: CLUB,
+            machine: GUEST,
+            instance: INSTANCE,
+            key: self.signer.key_id(),
+            incarnation: offer,
+        })
+        .text();
+        (under, nonce)
     }
 }
 
@@ -433,25 +475,7 @@ fn an_instance_acts_for_the_person_the_provider_signed_in() {
         refused.headers
     );
 
-    let offered = guest.send(&[], &[(JOINING_HEADER, JOINING_PROOF.to_string())]);
-    assert_eq!(offered.status, 200, "a join that says a proof follows");
-    let offer = offered
-        .header(ETAG_HEADER)
-        .and_then(incarnation_of)
-        .expect("an offer");
-    let under = [
-        (IF_MATCH_HEADER, entity_tag(offer)),
-        (MARK_HEADER, "1".to_string()),
-    ];
-    let key = guest.signer.key_id().to_string();
-    let nonce = Challenge::of(&Offering {
-        server: CLUB,
-        machine: GUEST,
-        instance: INSTANCE,
-        key: &key,
-        incarnation: offer,
-    })
-    .text();
+    let (under, nonce) = guest.offered();
     let proof = |code: &str| {
         format!(r#"{{"code":"{code}","code_verifier":"{CODE_VERIFIER}"}}"#).into_bytes()
     };
@@ -488,6 +512,15 @@ fn an_instance_acts_for_the_person_the_provider_signed_in() {
     let data = json::parse(&entered.data).expect("an event's data");
     assert_eq!(text(&data, "key"), "front");
     assert_eq!(text(&data, "who"), "alice");
+
+    // Whoever signs out stands no more, and may sign in again.
+    let leave = |guest: &mut Guest| guest.ask(RequestMethod::Delete, &[], &under).status;
+    assert_eq!(leave(&mut guest), 200);
+    assert_eq!(guest.send(&enter(2), &under).status, 412);
+    assert_eq!(leave(&mut guest), 412, "a leave repeated");
+    let (under, nonce) = guest.offered();
+    provider.signs_in("again", "alice", &nonce);
+    assert_eq!(guest.send(&proof("again"), &under).status, 200);
 
     // Whom the members of the store act for was read from one claim, so a server that reads
     // another is not started over it, until its operator says that it replaces the one before.

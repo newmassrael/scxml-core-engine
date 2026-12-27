@@ -82,7 +82,7 @@ use super::client_core::{
 use super::signature::{
     draw_nonce, normalize_target_uri, RequestKey, UnsignedRequest, NONCE_BYTES,
 };
-use super::{is_path_segment, Credential, HttpsFailure, HttpsResponse, LinkEvent};
+use super::{is_path_segment, Credential, HttpsFailure, HttpsResponse, LinkEvent, RequestMethod};
 use crate::frame;
 use crate::generated::envelope::Envelope;
 use crate::inbound::sequenced;
@@ -414,7 +414,10 @@ impl BrowserClient {
                     headers,
                     created,
                 },
-            ) => match self.key.prepare(&target_uri, &headers, created) {
+            ) => match self
+                .key
+                .prepare(RequestMethod::Post, &target_uri, &headers, created)
+            {
                 Some(unsigned) => {
                     effects.push(json!({
                         "ask": "sign",
@@ -953,14 +956,21 @@ mod tests {
         let headers = headers_of(&carry);
         let (unsigned, fields) = headers.split_at(headers.len() - 3);
         let native = RequestSigner::new(key())
-            .sign(TARGET, unsigned, NOW_S)
+            .sign(RequestMethod::Post, TARGET, unsigned, NOW_S)
             .expect("every field the signature covers");
         assert_eq!(fields, native.as_slice());
         let field = |name: &str| field_value(&headers, name);
         let read = RequestSignature::read(&field).expect("a signature of the profile");
         assert_eq!(read.key_id(), client.key_id());
         assert_eq!(
-            read.verify(&key().public_key(), TARGET, &field, NOW_S, 300),
+            read.verify(
+                &key().public_key(),
+                RequestMethod::Post,
+                TARGET,
+                &field,
+                NOW_S,
+                300
+            ),
             Ok(())
         );
     }

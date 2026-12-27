@@ -50,7 +50,9 @@ use super::client_core::{
     ClientCore, CoreSettings, Drawn, Effect, Input, Lane, Task, Transmission, Wait,
 };
 use super::signature::{draw_nonce, normalize_target_uri, RequestSigner};
-use super::{is_path_segment, until, Credential, HttpsTransport, LinkEvent, PATH_PREFIX};
+use super::{
+    is_path_segment, until, Credential, HttpsTransport, LinkEvent, RequestMethod, PATH_PREFIX,
+};
 use crate::endpoint::{Sending, Transport, TransportFailure, ValueAsk};
 use crate::frame;
 use crate::key::key_in;
@@ -628,7 +630,9 @@ fn run(shared: &Shared, lane: Lane) {
                 shared
                     .signer
                     .as_ref()
-                    .and_then(|signer| signer.sign(&target_uri, &headers, created))
+                    .and_then(|signer| {
+                        signer.sign(RequestMethod::Post, &target_uri, &headers, created)
+                    })
                     .map(Vec::from),
             ),
             Task::Carry(request) => Input::Answered(lane, shared.port.exchange(request)),
@@ -1586,6 +1590,7 @@ mod tests {
             };
             let first = (!body.is_empty()).then_some("1");
             let answered = Answered {
+                method: request.method,
                 target_uri: normalize_target_uri(&request.url).expect("a URL the client posts to"),
                 ack: header(ACK_HEADER),
                 nonce: header(NONCE_HEADER),
@@ -1723,7 +1728,7 @@ mod tests {
             let target = normalize_target_uri(&request.url).expect("a target");
             let signature = RequestSignature::read(&field).expect("a signature of the profile");
             assert_eq!(
-                signature.verify(&key.public_key(), &target, &field, now, 300),
+                signature.verify(&key.public_key(), request.method, &target, &field, now, 300),
                 Ok(()),
                 "{request:?}"
             );

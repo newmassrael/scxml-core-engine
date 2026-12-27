@@ -23,6 +23,7 @@ use sce_rust_mesh::https::signature::{
     RequestSigner, ResponseSigner, Signer, When, CONTENT_DIGEST_HEADER, KEY_HEADER, LABEL,
     SIGNATURE_INPUT_HEADER, SIGNED_STATUSES, TABLE,
 };
+use sce_rust_mesh::https::RequestMethod;
 
 /// A list of header fields, each a name and a value.
 type Fields = Vec<(String, String)>;
@@ -100,6 +101,7 @@ fn received(case: &serde_json::Value) -> Fields {
 fn answered(case: &serde_json::Value) -> Answered {
     let answered = &case["answered"];
     Answered {
+        method: RequestMethod::Post,
         target_uri: text(answered, "target_uri").to_string(),
         ack: text(answered, "ack").to_string(),
         nonce: text(answered, "nonce").to_string(),
@@ -161,6 +163,7 @@ fn every_request_case_the_rust_signer_writes_byte_for_byte() {
         let signer = RequestSigner::new(KeyPair::from_seed(&bytes32(&case, "seed")));
         let signed = signer
             .sign(
+                RequestMethod::Post,
                 text(&case, "target_uri"),
                 &fields(&case["headers"]),
                 case["created"].as_i64().expect("a moment"),
@@ -196,7 +199,7 @@ fn every_request_case_verifies_at_the_rust_server() {
         assert_eq!(offered, bytes32(&case, "public_key"), "{label}");
         let signature = RequestSignature::read(&field).expect("a signature of the profile");
         assert_eq!(
-            signature.verify(&offered, target, &field, created, 300),
+            signature.verify(&offered, RequestMethod::Post, target, &field, created, 300),
             Ok(()),
             "{label}"
         );
@@ -204,7 +207,14 @@ fn every_request_case_verifies_at_the_rust_server() {
         let acknowledged = changed(&headers, "Sce-Mesh-Ack");
         let changed_field = |name: &str| field_value(&acknowledged, name);
         assert_eq!(
-            signature.verify(&offered, target, &changed_field, created, 300),
+            signature.verify(
+                &offered,
+                RequestMethod::Post,
+                target,
+                &changed_field,
+                created,
+                300
+            ),
             Err(Refusal::Signature),
             "{label}: a changed acknowledgement"
         );
@@ -212,8 +222,16 @@ fn every_request_case_verifies_at_the_rust_server() {
         for (covered, _) in fields(&case["headers"]) {
             let less = without(&headers, &covered);
             let less_field = |name: &str| field_value(&less, name);
-            let verdict = RequestSignature::read(&less_field)
-                .and_then(|read| read.verify(&offered, target, &less_field, created, 300));
+            let verdict = RequestSignature::read(&less_field).and_then(|read| {
+                read.verify(
+                    &offered,
+                    RequestMethod::Post,
+                    target,
+                    &less_field,
+                    created,
+                    300,
+                )
+            });
             assert_eq!(
                 verdict,
                 Err(Refusal::Profile),
