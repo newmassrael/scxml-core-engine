@@ -21879,7 +21879,7 @@ void _start(void) {
     #[test]
     fn a_known_arms_held_codec_is_found_from_a_relative_directory() {
         // A unit test runs from the directory of its package.
-        let base_dir = Path::new("../../tests/forge/resources");
+        let base_dir = Path::new("../../../tests/forge/resources");
         let entry = base_dir.join("codec_variant_tag_except.scxml");
         assert!(
             entry.is_relative() && entry.is_file(),

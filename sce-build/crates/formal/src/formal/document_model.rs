@@ -16238,48 +16238,59 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
 
     /// docs/adr/0214, D2: an event a seam's call answers, its completion
     /// `done.invoke.<id>` or a breach `error.seam.contract`, is the
-    /// platform's, so a send of one value of it is refused by name, whether
-    /// the completion's record is declared or the event has no schema. Turns
-    /// red if a document may forge a seam's answer as one value of another
-    /// form (`one_value_record`'s schema check, `one_values_alone`'s
-    /// platform check).
+    /// platform's, so a send of one value of it is refused by name. The record
+    /// of a completion is declared, as the schema of its `result`, so the
+    /// document is refused where it is read, for a send that gives the field no
+    /// value; the event of a breach has no schema, and the model refuses it.
+    /// Turns red if a document may forge a seam's answer as one value of
+    /// another form (`event_schema_check::fields_left_out`,
+    /// `one_values_alone`'s platform check).
     #[test]
     fn one_value_of_an_event_a_seam_call_answers_is_refused() {
-        let elsewhere = format!(": {}", Construct::Send(ONE_VALUE_ELSEWHERE));
-        let completion = refused(
-            &fixture_text(
-                "formal_seam_call",
-                r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-                        version="1.0" datamodel="sce-static" initial="a">
-                    <sce:import kind="seam" src="stamp.scxml" as="stamp"/>
-                    <datamodel>
-                        <data id="raw" sce:type="bytes[4]" expr="'ab'"/>
-                        <data id="label" sce:type="string[8]" expr="''"/>
-                    </datamodel>
-                    <state id="a">
-                        <onentry>
-                            <send target="#_internal" event="done.invoke.look">
-                                <content expr="label"/>
-                            </send>
-                        </onentry>
-                        <invoke type="sce:seam" id="look" sce:operation="stamp.mark">
-                            <param name="frame" expr="raw"/>
-                        </invoke>
-                        <transition event="done.invoke.look" target="b">
-                            <assign location="label" expr="_event.data.result"/>
-                        </transition>
-                    </state>
-                    <final id="b"/>
-                </scxml>"##,
-            ),
-            Options::default(),
+        let completion = SCXMLParser::new().parse_file_text(
+            r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="seam" src="stamp.scxml" as="stamp"/>
+                <datamodel>
+                    <data id="raw" sce:type="bytes[4]" expr="'ab'"/>
+                    <data id="label" sce:type="string[8]" expr="''"/>
+                </datamodel>
+                <state id="a">
+                    <onentry>
+                        <send target="#_internal" event="done.invoke.look">
+                            <content expr="label"/>
+                        </send>
+                    </onentry>
+                    <invoke type="sce:seam" id="look" sce:operation="stamp.mark">
+                        <param name="frame" expr="raw"/>
+                    </invoke>
+                    <transition event="done.invoke.look" target="b">
+                        <assign location="label" expr="_event.data.result"/>
+                    </transition>
+                </state>
+                <final id="b"/>
+            </scxml>"##,
+            &fixture_path("formal_seam_call"),
         );
+        let refused_where_read = match &completion {
+            Err(located) => match &located.error {
+                ForgeError::Validation(why) => matches!(
+                    why.as_ref(),
+                    crate::forge::error::ValidationError::EventPayloadFieldMissing {
+                        event_name,
+                        fields,
+                        ..
+                    } if event_name == "done.invoke.look" && *fields == ["result"]
+                ),
+                _ => false,
+            },
+            Ok(_) => false,
+        };
         assert!(
-            completion
-                .iter()
-                .any(|refusal| refusal.ends_with(&elsewhere)),
-            "missing {elsewhere:?} in {completion:#?}"
+            refused_where_read,
+            "a completion sent as one value is not refused for its result: {completion:?}"
         );
+        let elsewhere = format!(": {}", Construct::Send(ONE_VALUE_ELSEWHERE));
         let breach = refused(
             &fixture_text(
                 "formal_seam_call",
