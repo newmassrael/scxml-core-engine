@@ -813,6 +813,9 @@ included, is 23,757 s in 82 runs.
 | `kit-sends-as-it-joins` | 1 | 2 | 0 | 0 | 0 |
 | together | 56 | 348 | 212 | 21,709 | 23,757 |
 
+The rule for a name that several files have was made narrower after this count: such a name counts by its directory. It
+takes one check of 133 s from these ten, and each find of the third row below was asked again and is still found.
+
 The number of filters is not the price. The unit tests of a package are one program, and 294 of them ran in 2.4 s: the
 rest of such a run is the compile and the link. So the price is counted by the program.
 
@@ -839,5 +842,25 @@ reasons ask for stands in the seconds of both.
   they name nowhere; five judge every file of the repository and one every document. No text joins such a test to such a
   change. The run of the whole suite in hosted CI is what finds them, and this program does not replace it.
 
-**What holds it**: the program's own cases, which `a_line_of_commits_names_the_checks_it_owes` runs. A reason that paid
-nothing is `UNPAID` there, and the table is made again before another joins or leaves it.
+**The three reasons refuse on one condition: the program's list replaces the lists by hand.** The ten branches owe
+21,709 s of tests by it, where they spent 23,757 s by hand, so it costs nothing as long as nobody runs the old list
+beside it. Run beside one, it doubles what is asked of the build machines, and that is not what was decided. So a
+reason that found red refuses, the dearest too: a file that a test names.
+
+**What reopens it: fifty commits judged by the program.** Each answer it leaves holds, by reason, how many checks were
+green, red and without a run (`found`). After fifty, a reason that refused and never found a red run is `UNPAID`: it is
+named and refuses nothing.
+
+**No green reads as more than it is.** Where a file the generator is made of changed, the answer says beside its rows
+that the whole suite judges generated text and that hosted CI runs it after the landing. Which files those are is read
+of the build of the generator's program, as the gates read it.
+
+**Asked once, read by whoever has seconds.** An answer takes most of a minute, and a hook has ten seconds. So the
+program leaves its answer under git's common directory, by the name of the head, of what was asked, and of the digest
+of the files that decide; `--answered <commit>...` reads it. It covers the commits of its line. The content of a commit
+never changes, so a green answer stays. One of another version of the program is no answer, and no fault of the author
+either: where the other version was green, the reader says so, ends with 3, and names the command that asks this
+version in the author's checkout. That starts no run, since the runs answer by content. It is a note between programs
+of one machine and no lock: whoever writes the file by hand has answered to nobody.
+
+**What holds it**: the program's own cases, which `a_line_of_commits_names_the_checks_it_owes` runs.

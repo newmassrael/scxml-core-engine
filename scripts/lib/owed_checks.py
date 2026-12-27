@@ -6,6 +6,9 @@
     python3 scripts/lib/owed_checks.py <base>..<head> [--stack] [--no-gates]
         prints each check the commits owe, as the command that runs it, and
         beside it the run that answers it for this very content
+    python3 scripts/lib/owed_checks.py --answered <commit or range>...
+        says of each commit whether an answer was left for it, in no time: for a
+        hook that has seconds
     python3 scripts/lib/owed_checks.py --self-test
 
 It runs in a clean checkout whose HEAD is <head>, and starts no check itself.
@@ -26,13 +29,13 @@ whole workspace: which of them the change concerns is in no text. The gates that
 the change reaches are the landing queue's and hosted CI's to run; they are
 named at the end, each under who runs it, and are not missing.
 
-WHERE IT IS OWED (docs/adr/0196, the amendment of 2026-12-28 on it). A branch owes its tests. The lints are owed once, where the
-branches stand on one another and are submitted (--stack): one lint of the
-workspace covers every commit of them. So a branch is told which packages that
-lint will read, and a stack which tests have a run for the joined content, and
-neither is refused over it. A check owed only for what never found a red run
-(UNPAID) is named and refuses nothing. A run that is red for this very content is
-red everywhere.
+WHERE IT IS OWED (docs/adr/0196, the amendment of 2026-12-28 on it). A branch
+owes its tests. The lints are owed once, where the branches stand on one another
+and are submitted (--stack): one lint of the workspace covers every commit of
+them. So a branch is told which packages that lint will read, and a stack which
+tests have a run for the joined content, and neither is refused over it. A check
+owed only for what never found a red run (UNPAID) is named and refuses nothing. A
+run that is red for this very content is red everywhere.
 
 WHAT ANSWERS is a run bx kept: the log of the run, in target/bx-logs of a
 checkout of this repository, holds the command, the commit both machines agreed
@@ -53,8 +56,24 @@ content it was given. A run answers a check only where all of this is shown:
 Whatever cannot be shown leaves the check without an answer. The newest run
 that answers decides, green or red.
 
+WHAT NO ANSWER SAYS. A test of what the generator writes names no part of it, so
+a change of the generator has none of those tests owed. Where one of the files the
+generator is made of changed, that is said beside the answer (WHOLE_SUITE): green
+is then what was asked, and not that nothing is red.
+
+AN ANSWER IS LEFT for whoever asks later, in the directory LEFT of git's common
+directory, which every checkout of the repository has: under the name of <head>,
+of what was asked (a branch's or a stack's) and of the digest of the files that
+decide, so an answer of another version of this program is none; --answered says
+so with the command that asks this version, which starts no run. It holds the
+commits it covers, <base>..<head>. A commit's content never changes, so an answer
+that is green stays so; one that is not is written anew by asking again. It is a
+note between the programs of one machine and no lock.
+
 Ends with 0 when every check that is owed here has a green run, with 1 when one
-is red or has none, and with 2 when the question cannot be answered.
+is red or has none, and with 2 when the question cannot be answered. --answered
+ends with 3 where all that lacks is an answer of this version, and another
+version's was green: that is no fault of who made the commits.
 """
 
 import argparse
@@ -67,6 +86,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -84,6 +104,19 @@ FEATURES = "scripts/lib/workspace_features.sh"
 # How cargo is told to end red for a warning, in the one form that lets a run
 # name every lint (scripts/lib/rust_warnings.sh).
 DENY = 'build.warnings="deny"'
+
+# What compiles the generator, and so names the files it is made of.
+GENERATOR = "cargo build -p sce-build --features cli --bin sce-codegen"
+WHOLE_SUITE = "the whole suite judges generated text; hosted CI runs it after the landing"
+
+# Where answers are left, and for how long: long enough to count what each reason
+# found over many commits.
+LEFT = "sce-owed-checks"
+LEFT_FOR = 90 * 24 * 3600
+
+# The files whose text decides an answer, beside the tree it is of.
+DECIDES = ("scripts/lib/owed_checks.py", "scripts/lib/test_groups.py",
+           "tools/git-hooks/trigger_globs.py")
 
 # The words of a test file that asks which files the repository holds
 # (sce-repository-tests/src/repository.rs, and git's own).
@@ -255,16 +288,17 @@ class Tree:
         return read(os.path.join(self.root, path))
 
     def literals(self, path):
-        """{word of a path: the offsets of the literals of the source "path" that
-        hold it}. A literal that holds a blank is prose and names no file it
+        """{word of a path: [(offset, the word before it)] of the literals of the
+        source "path" that hold it}. A literal that holds a blank is prose and names no file it
         opens; any other is cut where no file name goes on."""
         if path not in self._literals:
             found = collections.defaultdict(list)
             for at, value in strings_of(self.text(path)):
                 if re.search(r"\s", value):
                     continue
-                for word in set(re.split(r"[^\w.-]+", value)):
-                    found[word].append(at)
+                words = re.split(r"[^\w.-]+", value)
+                for before, word in set(zip([""] + words, words)):
+                    found[word].append((at, before))
             self._literals[path] = found
         return self._literals[path]
 
@@ -312,18 +346,21 @@ def test_file_check(tree, row, cause):
 
 def names(tree, reader, path, start=0):
     """Whether the literals of "reader" from "start" on name the file "path": by
-    its base name, with its directory where another file has the same one, or a
-    fixture by its stem alone, where no other file has that."""
+    its base name, or a fixture by its stem alone, where no other file has that. A
+    base name that several files have counts where its directory stands before it,
+    or where nothing does and another literal holds the directory."""
     base, home = os.path.basename(path), os.path.basename(os.path.dirname(path))
     literals = tree.literals(reader)
 
-    def said(word):
-        return any(at >= start for at in literals.get(word, ()))
+    def before(word):
+        return {previous for at, previous in literals.get(word, ()) if at >= start}
 
-    if said(base):
-        return tree.bases[base] < 2 or said(home)
+    if found := before(base):
+        return (tree.bases[base] < 2 or home in found
+                or bool(found & {"", ".", ".."}) and bool(before(home)))
     stem = base.split(".", 1)[0]
-    return tree.stems[stem] < 2 and "/tests/" in f"/{path}" and "_" in stem and said(stem)
+    return (tree.stems[stem] < 2 and "/tests/" in f"/{path}" and "_" in stem
+            and bool(before(stem)))
 
 
 def owed(tree, changed):
@@ -412,9 +449,10 @@ def together(check):
 
 def workspace_lint(tree):
     """The one lint of every package, with the features its gate names."""
-    features = f" --features {','.join(tree.linted_with)}" if tree.linted_with else ""
-    return (f"cargo clippy --config '{DENY}' --keep-going --workspace --all-targets"
-            f"{features} -- --cap-lints warn")
+    words = ["cargo clippy --config", f"'{DENY}'", "--keep-going --workspace --all-targets"]
+    if tree.linted_with:
+        words += ["--features", ",".join(tree.linted_with)]
+    return " ".join(words + ["-- --cap-lints warn"])
 
 
 def command(checks):
@@ -779,9 +817,126 @@ def gates_of(root, changed):
     return chosen, sorted(reached - set(chosen))
 
 
+def makes_the_generator(root, changed, reads=commands_read):
+    """Whether one of the files "changed" is one the generator is made of; so too
+    where that cannot be read."""
+    is_read = reads(root, GENERATOR) if changed else (lambda path: False)
+    return is_read is None or any(is_read(path) for path in changed)
+
+
+# ── The answer that is left ─────────────────────────────────────────────────
+
+
+def deciding():
+    """The digest of the program that decides, by the files of this copy of it."""
+    digest = hashlib.sha256()
+    for name in DECIDES:
+        digest.update((HERE.parents[1] / name).read_bytes() + b"\0")
+    return digest.hexdigest()[:16]
+
+
+def left_in(root):
+    return Path(git(root, "rev-parse", "--path-format=absolute",
+                    "--git-common-dir").decode().strip(), LEFT)
+
+
+def leave(root, base, head, stack, lines, green, said, now=None):
+    """Leave the answer for <base>..<head>: written whole under its name. "said"
+    is [(reason, what a run said)] of the checks. One that is past its time goes."""
+    home = left_in(root)
+    home.mkdir(exist_ok=True)
+    now = time.time() if now is None else now
+    for old in home.iterdir():
+        if now - old.stat().st_mtime > LEFT_FOR:
+            old.unlink(missing_ok=True)
+    found = collections.defaultdict(collections.Counter)
+    for reason_of_it, answer in said:
+        found[reason_of_it][answer] += 1
+    scope = "stack" if stack else "branch"
+    path = home / f"{head}.{scope}.{deciding()}.json"
+    aside = home / f".{path.name}.{os.getpid()}"
+    aside.write_text(json.dumps({
+        "head": head, "base": base, "asked": scope, "green": green, "lines": lines,
+        "commits": git(root, "rev-list", f"{base}..{head}").decode().split(),
+        "found": found}, indent=1), encoding="utf-8")
+    aside.replace(path)
+    return path
+
+
+def checkout_of(root, head):
+    """A checkout that stands at "head", or None."""
+    at = None
+    for line in git(root, "worktree", "list", "--porcelain").decode().splitlines():
+        if line.startswith("worktree "):
+            at = line.split(" ", 1)[1]
+        elif line == f"HEAD {head}":
+            return at
+    return None
+
+
+def answered(root, asked, stack=False):
+    """(the lines that say of each commit of "asked" what was left for it, and 0
+    where each has a green answer, 3 where the ones that lack one have it of
+    another version of this program, 1 else)."""
+    commits = []
+    for one in asked:
+        # As git cherry-pick takes them: a range, or a commit by itself.
+        walk = [] if ".." in one or one.startswith("^") else ["--no-walk"]
+        commits += git(root, "rev-list", *walk, one).decode().split()
+    answers = []
+    home = left_in(root)
+    scope = "stack" if stack else "branch"
+    for path in home.glob(f"*.{scope}.*.json") if home.is_dir() else ():
+        try:
+            answers.append((path.stat().st_mtime, path.name,
+                            json.loads(path.read_text(encoding="utf-8"))))
+        except (OSError, ValueError):
+            continue
+    answers.sort(key=lambda of_it: of_it[:2])
+    this = f".{deciding()}.json"
+    ask = f"python3 {shlex.quote(str(HERE.parents[1] / DECIDES[0]))}"
+    how = " --stack" if stack else ""
+    out, ends, whole = [], set() if commits else {1}, False
+    for commit in commits:
+        of_it = [a for _, name, a in answers if commit in a["commits"] and name.endswith(this)]
+        others = [a for _, name, a in answers
+                  if commit in a["commits"] and not name.endswith(this) and a["green"]]
+        good = next((a for a in of_it if a["green"]), None)
+        if good:
+            out.append(f"{commit[:12]} green, asked for {good['base'][:12]}..{good['head'][:12]}")
+            whole = whole or WHOLE_SUITE in good["lines"]
+            continue
+        if of_it:
+            ends.add(1)
+            last = of_it[-1]
+            out.append(f"{commit[:12]} not green, asked for "
+                       f"{last['base'][:12]}..{last['head'][:12]}:")
+            out += [f"  {line}" for line in last["lines"]
+                    if line.startswith(("red ", "none ", "owed: "))]
+        elif others:
+            ends.add(3)
+            last = others[-1]
+            at = checkout_of(root, last["head"])
+            out.append(f"{commit[:12]} was green by another version of the program, and its "
+                       "author did nothing wrong. Ask this version, which starts no run, in "
+                       + (at or f"a checkout of {last['head'][:12]}") + ":")
+            out.append(f"  {ask} {last['base'][:12]}..{last['head'][:12]}{how}")
+        else:
+            ends.add(1)
+            out.append(f"{commit[:12]} has no answer. In a checkout of the head of its line:")
+            out.append(f"  {ask} <base>..<head>{how}")
+    return (out + ([WHOLE_SUITE] if whole else []),
+            1 if 1 in ends else 3 if ends else 0)
+
+
 def main(argv):
     if argv == ["--self-test"]:
         return self_test()
+    if argv[:1] == ["--answered"]:
+        stack = "--stack" in argv
+        lines, end = answered(".", [a for a in argv[1:] if a != "--stack"], stack)
+        print("\n".join(lines))
+        return end
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("range", metavar="<base>..<head>")
@@ -806,8 +961,12 @@ def main(argv):
     os.chdir(root)
     tree = Tree(root, test_groups.metadata(), names_of(git(root, "ls-files", "-z")))
     checks, common = owed(tree, changed)
-    lines, green = report(checks, Records(tree, head, [Run(p) for p in logs_of(root)]),
-                          asked.stack)
+    records = Records(tree, head, [Run(p) for p in logs_of(root)])
+    lines, green = report(checks, records, asked.stack)
+    if makes_the_generator(root, changed):
+        lines.append(WHOLE_SUITE)
+    leave(root, base, head, asked.stack, lines, green,
+          [(reason(c), records.answer(c)[0] or "none") for c in checks])
     print(f"{base[:12]}..{head[:12]}: {len(changed)} files changed, {len(checks)} checks owed")
     print("\n".join(lines))
     for path, count in common:
@@ -859,6 +1018,10 @@ def self_test():
         put("data/queue.txt", "")
         put("data/plain.txt", "")
         put("Cargo.toml", "")
+        for home_of_it in ("docs", "notes", "rules"):
+            put(f"{home_of_it}/README.md", "")
+        put("tests/pages.rs", 'const READ: [&str; 2] = ["docs/README.md", "rules"];\n'
+                              'fn all() { read(READ[1], "README.md"); }\n')
         put(FEATURES, "# Said.\nSCE_WORKSPACE_FEATURES=cli,probe-core/wide\n")
         first = commit("first")
 
@@ -872,7 +1035,8 @@ def self_test():
             {"name": "probe", "features": {"cli": []},
              "manifest_path": os.path.join(root, "Cargo.toml"),
              "targets": [target("test", "queues", "tests/groups/queues.rs", ["cli"]),
-                         target("test", "alone", "tests/alone.rs")]}]}
+                         target("test", "alone", "tests/alone.rs"),
+                         target("test", "pages", "tests/pages.rs")]}]}
         tree = Tree(root, metadata, names_of(git(root, "ls-files", "-z")))
 
         def owes(*changed):
@@ -907,6 +1071,10 @@ def self_test():
         holds(owes("data/queue.txt"), [order])
         holds(owes("core/tests/fixtures/limits_table.json"), plan)
         holds(owes("data/plain.txt"), [])
+        # A name that several files have, by its directory before it or beside it.
+        pages = ("test", "probe", "test pages", (), "")
+        holds([owes(f"{of_it}/README.md") for of_it in ("docs", "rules", "notes")],
+              [[pages], [pages], []])
         # A source that is gone has no test left, and its package a lint.
         holds(owes("core/src/gone.rs"), [lint])
         many = [f"tests/many_{i}.rs" for i in range(MANY + 1)]
@@ -1057,6 +1225,46 @@ def self_test():
         lines, green = report([shared], Records(tree, first, [], state=digests.get))
         assert green and lines == [
             "not refused for want of a run, 1 that use a shared module: depth"], lines
+        # A change of what the generator is made of is said beside the answer.
+        def compiles(_, line):
+            assert line == GENERATOR, line
+            return lambda path: path.startswith("core/")
+
+        assert makes_the_generator(root, ["data/plain.txt", "core/src/lib.rs"], compiles)
+        assert not makes_the_generator(root, ["data/plain.txt"], compiles)
+        assert makes_the_generator(root, ["data/plain.txt"], lambda *_: None)
+        assert not makes_the_generator(root, [], compiles)
+
+        # An answer that was left covers the commits of its line and no other, and
+        # only as this version of the program gave it.
+        third = git(root, "rev-parse", "HEAD").decode().strip()
+        second = git(root, "rev-parse", "HEAD~1").decode().strip()
+        holds(answered(root, [second])[1], 1)
+        path = leave(root, first, third, False, ["red       2s  cargo test", "for x"], False,
+                     [(REASONS[2], "red"), (REASONS[2], "green")])
+        holds(json.loads(path.read_text())["found"], {REASONS[2]: {"red": 1, "green": 1}})
+        lines, end = answered(root, [second])
+        assert end == 1 and lines[1:] == ["  red       2s  cargo test"], lines
+        leave(root, first, third, False, [WHOLE_SUITE], True, [])
+        lines, end = answered(root, [f"{first}..{third}"])
+        assert end == 0 and len(lines) == 3 and lines[-1] == WHOLE_SUITE, lines
+        holds([answered(root, [second, third])[1], answered(root, [first, third])[1],
+               answered(root, [third], stack=True)[1],
+               answered(root, [f"{third}..{third}"])[1]], [0, 1, 1, 1])
+        # What another version found green is no answer and no fault: it is said with
+        # the command that asks this version. What it did not find green is one.
+        other = path.with_name(path.name.replace(deciding(), "0" * 16))
+        path.rename(other)
+        lines, end = answered(root, [second])
+        assert end == 3 and len(lines) == 2, lines
+        assert os.path.realpath(root) in lines[0], lines
+        holds(lines[1], f"  python3 {Path(__file__).resolve()} {first[:12]}..{third[:12]}")
+        holds(answered(root, [first, third])[1], 1)
+        other.write_text(other.read_text().replace('"green": true', '"green": false'))
+        holds(answered(root, [third])[1], 1)
+        # One that is past its time goes as the next is left.
+        kept = leave(root, second, third, True, [], True, [], now=time.time() + LEFT_FOR + 60)
+        assert [p.name for p in kept.parent.iterdir()] == [kept.name]
         # A test that is red for this content is red in a stack too.
         assert not report([checks[1], checks[3]], records, stack=True)[1]
     print("owed_checks: self-test passed")
