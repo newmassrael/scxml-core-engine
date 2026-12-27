@@ -86,6 +86,10 @@ pub(crate) struct Standing {
     pub(crate) runs: Arc<Runs>,
 }
 
+/// What judges the proofs of the persons a machine's instances act for, and the terms of each open
+/// machine of them, by its name.
+type PeopleProved = (Arc<dyn IdentityProof>, Vec<(String, Login)>);
+
 /// A value a start brings for the store to hold the server to (docs/adr/0116, the amendment of
 /// 2026-12-27).
 struct Brought {
@@ -569,10 +573,7 @@ impl Assembly {
 
     /// What judges the proofs of the persons the instances `machine` is bound to act for, and the
     /// terms of each open machine of them; none for a machine proved nobody.
-    fn people_of(
-        &self,
-        machine: &Machine,
-    ) -> Option<(Arc<dyn IdentityProof>, Vec<(String, Login)>)> {
+    fn people_of(&self, machine: &Machine) -> Option<PeopleProved> {
         let person_ttl_ms = self.configuration.identity.as_ref()?.person_ttl_ms;
         let logins: Vec<(String, Login)> = self
             .declared
