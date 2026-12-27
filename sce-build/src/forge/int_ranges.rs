@@ -417,11 +417,11 @@ pub(crate) fn judge(
     // local, holds at most that bound (docs/adr/0192, D3).
     for (name, ty) in &ctx.vars {
         if is_sequence(ty) {
-            env.admit(&Term::Len(name.to_string()));
+            env.admit(&Term::Len((*name).into()));
         }
     }
     for (name, max) in &analysis.stated_lengths {
-        env.constrain(&Term::Len(name.clone()), &Term::Zero, *max);
+        env.constrain(&Term::Len(name.as_str().into()), &Term::Zero, *max);
     }
     analysis.block(body, &mut env);
     let proven = operations_by_expression(&analysis.safe, &analysis.found);
@@ -537,8 +537,178 @@ fn scalar_range(ty: &AlgorithmValueType) -> Option<Interval> {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Term {
     Zero,
-    Name(String),
-    Len(String),
+    Name(Rc<str>),
+    Len(Rc<str>),
+}
+
+/// What is proven of differences: `x - y <= c` for some pairs of terms, a
+/// difference-bound matrix (Dill, "Timing Assumptions and Verification of
+/// Finite-State Concurrent Systems", 1989), kept closed by what writes it: every
+/// bound a sum of two others implies is held.
+///
+/// One matrix, a row and a column for each term, since the facts of a long body
+/// relate most pairs of its terms and a state is copied at every branch and
+/// every round: a pair is found by the places of its two terms, and a copy is a
+/// copy of numbers.
+#[derive(Debug, Clone, Default)]
+struct Zone {
+    /// The terms the matrix has a row and a column for, in order. A term none
+    /// of whose bounds is held is one the zone says nothing of.
+    terms: Vec<Term>,
+    /// By rows: the bound of `terms[x] - terms[y]` at `x * terms.len() + y`,
+    /// [`UNBOUNDED`] where none is held and on the diagonal.
+    bounds: Vec<i128>,
+}
+
+/// The bound of a pair no bound is held of: no sum of two bounds is below it.
+const UNBOUNDED: i128 = i128::MAX;
+
+/// `a + b`, unbounded where either is.
+fn through(a: i128, b: i128) -> i128 {
+    if a == UNBOUNDED || b == UNBOUNDED {
+        UNBOUNDED
+    } else {
+        a.saturating_add(b)
+    }
+}
+
+impl Zone {
+    /// The place of `term`, where the matrix has one for it.
+    fn place(&self, term: &Term) -> Option<usize> {
+        self.terms.binary_search(term).ok()
+    }
+
+    /// The place of `term`, given one where it had none.
+    fn enter(&mut self, term: &Term) -> usize {
+        match self.terms.binary_search(term) {
+            Ok(at) => at,
+            Err(at) => {
+                let old = self.terms.len();
+                let mut bounds = Vec::with_capacity((old + 1) * (old + 1));
+                for x in 0..old {
+                    if x == at {
+                        bounds.resize(bounds.len() + old + 1, UNBOUNDED);
+                    }
+                    let row = &self.bounds[x * old..(x + 1) * old];
+                    bounds.extend_from_slice(&row[..at]);
+                    bounds.push(UNBOUNDED);
+                    bounds.extend_from_slice(&row[at..]);
+                }
+                bounds.resize((old + 1) * (old + 1), UNBOUNDED);
+                self.bounds = bounds;
+                self.terms.insert(at, term.clone());
+                at
+            }
+        }
+    }
+
+    /// The bound held of `a - b`.
+    fn bound(&self, a: &Term, b: &Term) -> Option<i128> {
+        let held = self.at(self.place(a)?, self.place(b)?);
+        (held != UNBOUNDED).then_some(held)
+    }
+
+    /// The bound of the terms at two places, [`UNBOUNDED`] where none is held.
+    fn at(&self, x: usize, y: usize) -> i128 {
+        self.bounds[x * self.terms.len() + y]
+    }
+
+    fn set(&mut self, x: usize, y: usize, bound: i128) {
+        let terms = self.terms.len();
+        self.bounds[x * terms + y] = bound;
+    }
+
+    /// Whether any bound names `term`.
+    fn mentions(&self, term: &Term) -> bool {
+        self.place(term).is_some_and(|at| self.names(at))
+    }
+
+    /// Whether any bound names the term at `at`.
+    fn names(&self, at: usize) -> bool {
+        (0..self.terms.len())
+            .any(|other| self.at(at, other) != UNBOUNDED || self.at(other, at) != UNBOUNDED)
+    }
+
+    /// The matrix of the terms at `kept`, in their order, which are places of
+    /// this one.
+    fn of_places(&self, kept: &[usize]) -> Self {
+        let mut bounds = Vec::with_capacity(kept.len() * kept.len());
+        for &x in kept {
+            bounds.extend(kept.iter().map(|&y| self.at(x, y)));
+        }
+        Self {
+            terms: kept.iter().map(|&at| self.terms[at].clone()).collect(),
+            bounds,
+        }
+    }
+
+    /// Every bound naming a term `of` holds of, dropped.
+    fn forget(&mut self, of: impl Fn(&Term) -> bool) {
+        let kept: Vec<usize> = (0..self.terms.len())
+            .filter(|&at| !of(&self.terms[at]))
+            .collect();
+        if kept.len() < self.terms.len() {
+            *self = self.of_places(&kept);
+        }
+    }
+
+    /// This zone and `other` over the terms both have a place for, in one
+    /// order: the places of each term in the two.
+    fn shared(&self, other: &Self) -> (Vec<usize>, Vec<usize>) {
+        self.terms
+            .iter()
+            .enumerate()
+            .filter_map(|(at, term)| other.place(term).map(|there| (at, there)))
+            .unzip()
+    }
+
+    /// The bounds that hold in both zones, each at the weaker of its two
+    /// values; two closed zones join into a closed one.
+    fn join(&self, other: &Self) -> Self {
+        let weaker = |mut one: Self, two: &[i128]| {
+            for (held, there) in one.bounds.iter_mut().zip(two) {
+                *held = (*held).max(*there);
+            }
+            one
+        };
+        if self.terms == other.terms {
+            return weaker(self.clone(), &other.bounds);
+        }
+        let (here, there) = self.shared(other);
+        weaker(self.of_places(&here), &other.of_places(&there).bounds)
+    }
+
+    /// Every bound above what `before` holds of its pair, dropped: the zone's
+    /// widening, after which a bound only stays or goes.
+    fn widen(&mut self, before: &Self) {
+        let places: Vec<Option<usize>> = self.terms.iter().map(|term| before.place(term)).collect();
+        for (x, was_x) in places.iter().enumerate() {
+            for (y, was_y) in places.iter().enumerate() {
+                let was = match (was_x, was_y) {
+                    (Some(was_x), Some(was_y)) => before.at(*was_x, *was_y),
+                    _ => UNBOUNDED,
+                };
+                if was == UNBOUNDED || self.at(x, y) > was {
+                    self.set(x, y, UNBOUNDED);
+                }
+            }
+        }
+    }
+}
+
+/// Two zones are one where they hold the same bounds, whichever terms they have
+/// places for and say nothing of.
+impl PartialEq for Zone {
+    fn eq(&self, other: &Self) -> bool {
+        if self.terms == other.terms {
+            return self.bounds == other.bounds;
+        }
+        let said = |zone: &Self| -> Vec<usize> {
+            (0..zone.terms.len()).filter(|&at| zone.names(at)).collect()
+        };
+        let (one, two) = (self.of_places(&said(self)), other.of_places(&said(other)));
+        one.terms == two.terms && one.bounds == two.bounds
+    }
 }
 
 /// The range each tracked name holds at one point of the body, or none at a
@@ -551,14 +721,13 @@ struct Env {
     /// divisor is guarded by, so the fact is kept beside the range.
     nonzero: std::collections::BTreeSet<String>,
     /// What the conditions and stores that reach this point prove of
-    /// differences: `(a, b) -> c` is `a - b <= c`, for `a` and `b` each 0, a
-    /// name or a length (a zone, kept closed: every bound a sum of two others
-    /// implies is held). A range cannot hold a relation between two values,
+    /// differences: `a - b <= c`, for `a` and `b` each 0, a name or a length.
+    /// A range cannot hold a relation between two values,
     /// and an index is safe exactly when it is below its collection's length —
     /// so the facts are kept beside the ranges, as `nonzero` is. `i < len(a)`
     /// is `i - len(a) <= -1`, `len(frame) > 1` is `0 - len(frame) <= -2`, and
     /// `n = len(a)` is two bounds of 0 between `n` and `len(a)`.
-    rel: BTreeMap<(Term, Term), i128>,
+    rel: Zone,
     /// Pairs `(map, key)` a guard has shown `has(map, key)` of
     /// (docs/adr/0108, D3 and D6): the value read at the key is read inside the
     /// map exactly where it is held, so the fact is kept beside the range, as
@@ -591,15 +760,10 @@ impl Env {
             .iter()
             .filter_map(|(k, a)| other.vars.get(k).map(|b| (k.clone(), a.join(*b))))
             .collect();
-        let rel = self
-            .rel
-            .iter()
-            .filter_map(|(k, a)| other.rel.get(k).map(|b| (k.clone(), (*a).max(*b))))
-            .collect();
         Self {
             vars,
             nonzero: self.nonzero.intersection(&other.nonzero).cloned().collect(),
-            rel,
+            rel: self.rel.join(&other.rel),
             held_keys: self
                 .held_keys
                 .intersection(&other.held_keys)
@@ -615,7 +779,7 @@ impl Env {
     /// known held, and its length is not known.
     fn forget_contents(&mut self, collection: &str) {
         self.held_keys.retain(|(held, _)| held != collection);
-        self.forget_term(&Term::Len(collection.to_string()));
+        self.forget_term(&Term::Len(collection.into()));
     }
 
     /// The least `c` with `a - b <= c` held, `0` of a term against itself.
@@ -623,30 +787,24 @@ impl Env {
         if a == b {
             return Some(0);
         }
-        self.rel.get(&(a.clone(), b.clone())).copied()
-    }
-
-    /// Whether any bound names `term`.
-    fn mentions(&self, term: &Term) -> bool {
-        self.rel.keys().any(|(a, b)| a == term || b == term)
+        self.rel.bound(a, b)
     }
 
     /// A length the zone does not name yet, entered with what every length
     /// is: at least 0, so at least whatever is at most 0.
     fn admit(&mut self, term: &Term) {
-        if !matches!(term, Term::Len(_)) || self.mentions(term) {
+        if !matches!(term, Term::Len(_)) || self.rel.mentions(term) {
             return;
         }
-        let at_most_zero: Vec<(Term, i128)> = self
-            .rel
-            .iter()
-            .filter(|((_, b), _)| *b == Term::Zero)
-            .map(|((a, _), c)| (a.clone(), *c))
-            .collect();
-        self.rel.insert((Term::Zero, term.clone()), 0);
-        for (a, c) in at_most_zero {
-            self.rel.insert((a, term.clone()), c);
+        self.rel.enter(&Term::Zero);
+        let length = self.rel.enter(term);
+        // Entered first and before it: `Zero` is the least of the terms.
+        let zero = 0;
+        for x in 0..self.rel.terms.len() {
+            let at_most_zero = self.rel.at(x, zero);
+            self.rel.set(x, length, at_most_zero);
         }
+        self.rel.set(zero, length, 0);
     }
 
     /// Record `a - b <= c`, closing the zone over it: each `x - y` is at most
@@ -675,39 +833,34 @@ impl Env {
         if self.bound(a, b).is_some_and(|known| known <= c) {
             return;
         }
+        self.rel.enter(a);
+        self.rel.enter(b);
+        let place = |term: &Term| {
+            self.rel
+                .place(term)
+                .expect("the zone holds an entered term")
+        };
+        let (a, b) = (place(a), place(b));
         // Only a path through the new edge can be shorter: from each `x` with
         // a bound to `a` (`a` itself at 0) to each `y` `b` has one to (`b`
-        // itself at 0), read off the rows and columns that name them rather
-        // than over every pair of terms.
-        let to_a: Vec<(Term, i128)> = std::iter::once((a.clone(), 0))
-            .chain(
-                self.rel
-                    .iter()
-                    .filter(|((_, y), _)| y == a)
-                    .map(|((x, _), c)| (x.clone(), *c)),
-            )
+        // itself at 0).
+        let terms = self.rel.terms.len();
+        let from_b: Vec<i128> = (0..terms)
+            .map(|y| if y == b { 0 } else { self.rel.at(b, y) })
             .collect();
-        let from_b: Vec<(Term, i128)> = std::iter::once((b.clone(), 0))
-            .chain(
-                self.rel
-                    .range((b.clone(), Term::Zero)..)
-                    .take_while(|((x, _), _)| x == b)
-                    .map(|((_, y), c)| (y.clone(), *c)),
-            )
-            .collect();
-        let mut tighter = Vec::new();
-        for (x, into_a) in &to_a {
-            for (y, out_of_b) in &from_b {
-                if x == y {
-                    continue;
-                }
-                let through = into_a.saturating_add(c).saturating_add(*out_of_b);
-                if self.bound(x, y).is_none_or(|known| through < known) {
-                    tighter.push(((x.clone(), y.clone()), through));
+        for x in 0..terms {
+            let into_a = if x == a { 0 } else { self.rel.at(x, a) };
+            let into_b = through(into_a, c);
+            if into_b == UNBOUNDED {
+                continue;
+            }
+            let row = &mut self.rel.bounds[x * terms..(x + 1) * terms];
+            for (y, (held, out_of_b)) in row.iter_mut().zip(&from_b).enumerate() {
+                if y != x {
+                    *held = (*held).min(through(into_b, *out_of_b));
                 }
             }
         }
-        self.rel.extend(tighter);
     }
 
     /// `term` grew by `k` (`i = i + 1`, one element appended): each bound
@@ -725,34 +878,24 @@ impl Env {
     /// is still the least one and the zone stays closed.
     fn grow(&mut self, term: &Term, least: i128, most: Option<i128>) {
         self.admit(term);
-        let Some(most) = most else {
-            self.forget_upper_bounds(term);
-            for ((_, b), c) in self.rel.iter_mut() {
-                if b == term {
-                    *c = c.saturating_sub(least);
-                }
-            }
+        let Some(at) = self.rel.place(term) else {
             return;
         };
-        for ((a, b), c) in self.rel.iter_mut() {
-            if a == term {
-                *c = c.saturating_add(most);
-            } else if b == term {
-                *c = c.saturating_sub(least);
-            }
+        for other in 0..self.rel.terms.len() {
+            let above = match most {
+                Some(most) => through(self.rel.at(at, other), most),
+                None => UNBOUNDED,
+            };
+            self.rel.set(at, other, above);
+            let below = through(self.rel.at(other, at), least.saturating_neg());
+            self.rel.set(other, at, below);
         }
     }
 
     /// Every bound naming `term`, dropped: it holds a value nothing here
     /// relates. What is left of a closed zone is closed.
     fn forget_term(&mut self, term: &Term) {
-        self.rel.retain(|(a, b), _| a != term && b != term);
-    }
-
-    /// Every bound above `term` (`term - y <= c`), dropped: it grew by an
-    /// amount nothing here bounds, so what was below it still is.
-    fn forget_upper_bounds(&mut self, term: &Term) {
-        self.rel.retain(|(a, _), _| a != term);
+        self.rel.forget(|held| held == term);
     }
 
     /// Everything known about `name` against another value, about its length,
@@ -763,7 +906,7 @@ impl Env {
             Term::Zero => false,
             Term::Name(place) | Term::Len(place) => is_in(place, name),
         };
-        self.rel.retain(|(a, b), _| !of(a) && !of(b));
+        self.rel.forget(of);
         self.held_keys
             .retain(|(map, key)| !is_in(map, name) && !is_in(key, name));
     }
@@ -779,7 +922,7 @@ impl Env {
 
     /// `collection` holds exactly `len` elements: declared empty, say.
     fn length_is(&mut self, collection: &str, len: i128) {
-        let term = Term::Len(collection.to_string());
+        let term = Term::Len(collection.into());
         self.constrain(&term, &Term::Zero, len);
         self.constrain(&Term::Zero, &term, -len);
     }
@@ -1136,9 +1279,33 @@ impl Written {
                 head.held_keys.insert((map.clone(), key.clone()));
             }
         }
-        for ((a, b), c) in &entry.rel {
-            if !self.term(a) && !self.term(b) {
-                head.constrain(a, b, *c);
+        let kept: Vec<usize> = (0..entry.rel.terms.len())
+            .filter(|&at| !self.term(&entry.rel.terms[at]))
+            .collect();
+        // The head's own places of them, read again when a bound it did not hold
+        // gives a term a place.
+        let places_in = |head: &Env| -> Vec<Option<usize>> {
+            kept.iter()
+                .map(|&at| head.rel.place(&entry.rel.terms[at]))
+                .collect()
+        };
+        let mut places = places_in(&head);
+        for (i, &x) in kept.iter().enumerate() {
+            for (j, &y) in kept.iter().enumerate() {
+                let bound = entry.rel.at(x, y);
+                if bound == UNBOUNDED {
+                    continue;
+                }
+                if let (Some(x), Some(y)) = (places[i], places[j]) {
+                    if head.rel.at(x, y) <= bound {
+                        continue;
+                    }
+                }
+                head.constrain(&entry.rel.terms[x], &entry.rel.terms[y], bound);
+                if head.unreachable {
+                    return head;
+                }
+                places = places_in(&head);
             }
         }
         head
@@ -1395,7 +1562,7 @@ impl Analysis<'_, '_> {
                 // the append either wrote the element or ended the body. An
                 // append nothing here bounds leaves no bound above it.
                 let (least, most) = self.appended_length(target, expr, value, env);
-                env.grow(&Term::Len(target.to_string()), least, most);
+                env.grow(&Term::Len(target.into()), least, most);
                 self.judge_capacity(target, expr, expr_spelling.as_ref(), env);
             }
             // A map's key and value are judged like any expression
@@ -1708,10 +1875,10 @@ impl Analysis<'_, '_> {
         let proven = entailed(env, &Term::Len(name.clone()), &Term::Zero);
         let declared = self
             .capacities
-            .get(&name)
+            .get(&*name)
             .copied()
             .flatten()
-            .or_else(|| self.arrays.get(&name).copied());
+            .or_else(|| self.arrays.get(&*name).copied());
         match (proven, declared) {
             (Some(proven), Some(declared)) => Some(proven.min(declared)),
             (proven, declared) => proven.or(declared),
@@ -1773,7 +1940,7 @@ impl Analysis<'_, '_> {
         shares
             .into_iter()
             .map(|(buffer, share)| {
-                let counter = Term::Name(format!("#rounds{walks}#{buffer}"));
+                let counter = Term::Name(format!("#rounds{walks}#{buffer}").into());
                 entry.forget_term(&counter);
                 entry.constrain(&counter, &Term::Zero, 0);
                 entry.constrain(&Term::Zero, &counter, 0);
@@ -1796,10 +1963,10 @@ impl Analysis<'_, '_> {
         item_range: Option<Interval>,
         body: &[AlgorithmStmt],
     ) -> Vec<(String, i128)> {
-        let start_of = |buffer: &str| Term::Name(format!("#start#{buffer}"));
+        let start_of = |buffer: &str| Term::Name(format!("#start#{buffer}").into());
         let mut start = head.clone();
         for buffer in buffers {
-            let (mark, length) = (start_of(buffer), Term::Len(buffer.clone()));
+            let (mark, length) = (start_of(buffer), Term::Len(buffer.as_str().into()));
             start.forget_term(&mark);
             start.constrain(&mark, &length, 0);
             start.constrain(&length, &mark, 0);
@@ -1817,7 +1984,7 @@ impl Analysis<'_, '_> {
         buffers
             .iter()
             .filter_map(|buffer| {
-                let share = entailed(&end, &Term::Len(buffer.clone()), &start_of(buffer))?;
+                let share = entailed(&end, &Term::Len(buffer.as_str().into()), &start_of(buffer))?;
                 (share > 0).then(|| (buffer.clone(), share))
             })
             .collect()
@@ -2075,10 +2242,8 @@ impl Analysis<'_, '_> {
                 }
             }
         }
-        // A bound on a difference that grew is dropped: the zone's widening,
-        // after which a bound only stays or goes, so the loop ends.
-        out.rel
-            .retain(|key, c| prev.rel.get(key).is_some_and(|before| *c <= *before));
+        // A bound on a difference that grew is dropped, so the loop ends.
+        out.rel.widen(&prev.rel);
         out
     }
 
@@ -2534,7 +2699,7 @@ impl Analysis<'_, '_> {
                 // narrows it further: past `len(frame) >= 2`, it is at least 2.
                 let known = match args.as_slice() {
                     [arg] => collection_name_of(arg).map(|c| {
-                        let length = Term::Len(c);
+                        let length = Term::Len(c.into());
                         let lo = entailed(env, &Term::Zero, &length)
                             .map_or(contract.lo, i128::saturating_neg);
                         let hi = entailed(env, &length, &Term::Zero).unwrap_or(contract.hi);
@@ -2738,7 +2903,7 @@ impl Analysis<'_, '_> {
         let form = self
             .typed(expr, self.declared_type(name))
             .and_then(|tree| linear_form(&tree));
-        let me = Term::Name(name.to_string());
+        let me = Term::Name(name.into());
         match form {
             Some((term, k)) if term == me => {
                 env.shift(&me, k);
@@ -2754,7 +2919,7 @@ impl Analysis<'_, '_> {
                     }
                 }
                 if self.declared_type(name).as_ref().is_some_and(is_sequence) {
-                    env.admit(&Term::Len(name.to_string()));
+                    env.admit(&Term::Len(name.into()));
                 }
             }
         }
@@ -2793,7 +2958,7 @@ impl Analysis<'_, '_> {
             Some(InferredType::Optional(_)) => present_value_path(local),
             _ => local.to_string(),
         };
-        env.constrain(&Term::Len(held), &Term::Zero, most);
+        env.constrain(&Term::Len(held.into()), &Term::Zero, most);
     }
 
     /// The most bytes the value `expr` holds at `env` ([`Self::most_bytes`]),
@@ -2888,7 +3053,7 @@ impl Analysis<'_, '_> {
                     _ => collection_name_of(node),
                 };
                 let proven = read
-                    .and_then(|name| entailed(env, &Term::Len(name), &Term::Zero))
+                    .and_then(|name| entailed(env, &Term::Len(name.into()), &Term::Zero))
                     .and_then(|most| u64::try_from(most.max(0)).ok());
                 // The present value a test proves is read of the element it
                 // is, as [`Self::typed_aside`] types it.
@@ -2977,7 +3142,7 @@ impl Analysis<'_, '_> {
         let Some(capacity) = self.capacities.get(buffer).copied() else {
             return;
         };
-        let reached = entailed(env, &Term::Len(buffer.to_string()), &Term::Zero);
+        let reached = entailed(env, &Term::Len(buffer.into()), &Term::Zero);
         if capacity
             .zip(reached)
             .is_some_and(|(capacity, reached)| reached <= capacity)
@@ -3035,7 +3200,7 @@ fn byte_length(node: &TypedExpr, env: &Env) -> (i128, Option<i128>) {
         }
         _ => match collection_name_of(node) {
             Some(name) => {
-                let length = Term::Len(name);
+                let length = Term::Len(name.into());
                 let least =
                     entailed(env, &Term::Zero, &length).map_or(0, |d| d.saturating_neg().max(0));
                 (least, entailed(env, &length, &Term::Zero))
@@ -3096,11 +3261,11 @@ fn linear_form(node: &TypedExpr) -> Option<(Term, i128)> {
             operand,
         } => linear_form(operand),
         ExprKind::Ident(_) | ExprKind::Raw(_) | ExprKind::Member { .. } => {
-            name_of(node).map(|name| (Term::Name(name), 0))
+            name_of(node).map(|name| (Term::Name(name.into()), 0))
         }
         ExprKind::Call { callee, args, .. } if matches!(&callee.kind, ExprKind::Ident(n) | ExprKind::Raw(n) if n == "len") => {
             match args.as_slice() {
-                [arg] => collection_name_of(arg).map(|c| (Term::Len(c), 0)),
+                [arg] => collection_name_of(arg).map(|c| (Term::Len(c.into()), 0)),
                 _ => None,
             }
         }
@@ -3126,6 +3291,11 @@ fn linear_form(node: &TypedExpr) -> Option<(Term, i128)> {
     }
 }
 
+/// A bound no execution reaches: what the facts of a point that contradict one
+/// another prove of a difference, below every bound of values an execution
+/// holds and with room to be added to.
+const CONTRADICTED: i128 = i128::MIN / 4;
+
 /// The least bound the facts at `env` prove on `a - b`, `None` when none
 /// does: the shortest path to `a` from `b` (Bellman-Ford), each bound
 /// `x - y <= c` of the zone an edge from `y` to `x` of weight `c`, and each
@@ -3137,40 +3307,74 @@ fn entailed(env: &Env, a: &Term, b: &Term) -> Option<i128> {
     if a == b {
         return Some(0);
     }
-    let zero = Term::Zero;
-    let names: Vec<(Term, Interval)> = env
-        .vars
+    let zone = &env.rel;
+    let terms = zone.terms.len();
+    let range_of = |term: &Term| match term {
+        Term::Name(name) => env.vars.get(&**name).copied(),
+        Term::Zero | Term::Len(_) => None,
+    };
+    // A node for each term of the zone, and one for 0 where the zone has no
+    // place for it. A name the zone has no place for is related to 0 alone, by
+    // its range, so it is a node only where the path starts or ends.
+    let zero = zone.place(&Term::Zero).unwrap_or(terms);
+    let ranges: Vec<(usize, Interval)> = zone
+        .terms
         .iter()
-        .map(|(name, range)| (Term::Name(name.clone()), *range))
+        .enumerate()
+        .filter_map(|(at, term)| range_of(term).map(|range| (at, range)))
         .collect();
-    let mut edges: Vec<(&Term, &Term, i128)> =
-        env.rel.iter().map(|((x, y), c)| (y, x, *c)).collect();
-    for (name, range) in &names {
-        edges.push((&zero, name, range.hi));
-        edges.push((name, &zero, range.lo.saturating_neg()));
+    let node = |term: &Term| match term {
+        Term::Zero => Some(zero),
+        Term::Name(_) | Term::Len(_) => zone.place(term),
+    };
+    let mut reached = vec![UNBOUNDED; terms + 1];
+    match node(b) {
+        Some(at) => reached[at] = 0,
+        None => reached[zero] = range_of(b)?.lo.saturating_neg(),
     }
-    let mut dist: BTreeMap<&Term, i128> = BTreeMap::new();
-    dist.insert(b, 0);
-    // A shortest path visits each term once, and there are at most one more
-    // terms than edges; the zone is closed, so most paths are a hop or two and
-    // the rounds stop as soon as one changes nothing.
-    for _ in 0..=edges.len() {
+    // One round over every edge, each bound no lower than `least`: whether it
+    // lowered one, which is then `lowered(it)`.
+    let round = |reached: &mut Vec<i128>, lowered: &dyn Fn(i128) -> i128| {
         let mut changed = false;
-        for (from, to, weight) in &edges {
-            let Some(at) = dist.get(from).copied() else {
-                continue;
-            };
-            let through = at.saturating_add(*weight);
-            if dist.get(to).is_none_or(|known| through < *known) {
-                dist.insert(*to, through);
+        let mut step = |reached: &mut Vec<i128>, from: usize, to: usize, weight: i128| {
+            let found = through(reached[from], weight).max(CONTRADICTED);
+            if found < reached[to] {
+                reached[to] = lowered(found);
                 changed = true;
             }
+        };
+        for to in 0..terms {
+            for from in 0..terms {
+                step(reached, from, to, zone.at(to, from));
+            }
         }
-        if !changed {
+        for &(name, range) in &ranges {
+            step(reached, zero, name, range.hi);
+            step(reached, name, zero, range.lo.saturating_neg());
+        }
+        changed
+    };
+    // A shortest path visits each term once, so the rounds that lower a bound are
+    // no more than the terms; the zone is closed but for what a widening
+    // dropped, so most paths are a hop or two and the rounds stop as soon as
+    // one changes nothing. A bound still lowered past them lies on a cycle that
+    // lowers it for ever, where the facts contradict one another, and so does
+    // every bound reached from it.
+    let mut settled = false;
+    for _ in 0..=terms {
+        if !round(&mut reached, &|found| found) {
+            settled = true;
             break;
         }
     }
-    dist.get(a).copied()
+    if !settled {
+        while round(&mut reached, &|_| CONTRADICTED) {}
+    }
+    let held = match node(a) {
+        Some(at) => reached[at],
+        None => through(reached[zero], range_of(a)?.hi),
+    };
+    (held != UNBOUNDED).then_some(held)
 }
 
 /// What the facts at `env` prove of `left - right` where each side is a term
@@ -3197,7 +3401,7 @@ fn difference(env: &Env, left: &TypedExpr, right: &TypedExpr) -> Option<Interval
 /// bound on that term against the length; for any other, by the top of its
 /// range against the least the length is known to hold.
 fn within_length(index: &TypedExpr, range: Option<Interval>, collection: &str, env: &Env) -> bool {
-    let length = Term::Len(collection.to_string());
+    let length = Term::Len(collection.into());
     let at_least_zero = range.is_some_and(|r| r.lo >= 0);
     match linear_form(index) {
         Some((term, k)) => {
@@ -4961,7 +5165,7 @@ mod tests {
                 args_spelling: None,
             },
         ];
-        let length = Term::Len("m".to_string());
+        let length = Term::Len("m".into());
         let held = ("m".to_string(), "k".to_string());
         let elsewhere = ("n".to_string(), "k".to_string());
         for written in &writes {
@@ -6546,5 +6750,265 @@ mod tests {
             assert_eq!(stores[0].place, WholeValue::Returned);
             assert_eq!(stores[0].bound, Some(16));
         }
+    }
+
+    /// The bounds of a zone written out pair by pair, and each step on them as
+    /// its definition says it: what [`Zone`] and [`entailed`] are held to.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    struct Pairs(BTreeMap<(Term, Term), i128>);
+
+    impl Pairs {
+        fn of(zone: &Zone) -> Self {
+            let terms = &zone.terms;
+            let pair = |x: &Term, y: &Term| {
+                let bound = zone.bound(x, y)?;
+                Some(((x.clone(), y.clone()), bound))
+            };
+            Self(
+                terms
+                    .iter()
+                    .flat_map(|x| terms.iter().filter_map(move |y| pair(x, y)))
+                    .collect(),
+            )
+        }
+
+        fn bound(&self, x: &Term, y: &Term) -> Option<i128> {
+            if x == y {
+                return Some(0);
+            }
+            self.0.get(&(x.clone(), y.clone())).copied()
+        }
+
+        fn terms(&self) -> BTreeSet<Term> {
+            self.0
+                .keys()
+                .flat_map(|(x, y)| [x.clone(), y.clone()])
+                .collect()
+        }
+
+        fn admit(&mut self, term: &Term) {
+            if matches!(term, Term::Len(_)) && !self.terms().contains(term) {
+                for x in self.terms() {
+                    if let Some(c) = self.bound(&x, &Term::Zero) {
+                        self.0.insert((x, term.clone()), c);
+                    }
+                }
+                self.0.insert((Term::Zero, term.clone()), 0);
+            }
+        }
+
+        /// Whether `a - b <= c` leaves an execution.
+        fn constrain(&mut self, a: &Term, b: &Term, c: i128) -> bool {
+            if a == b {
+                return c >= 0;
+            }
+            self.admit(a);
+            self.admit(b);
+            if self.bound(b, a).is_some_and(|back| back + c < 0) {
+                return false;
+            }
+            let held = self.clone();
+            let mut terms = self.terms();
+            terms.extend([a.clone(), b.clone()]);
+            for x in &terms {
+                for y in &terms {
+                    let through = held
+                        .bound(x, a)
+                        .zip(held.bound(b, y))
+                        .map(|(to, from)| to + c + from);
+                    let least = held.bound(x, y).into_iter().chain(through).min();
+                    if let (true, Some(least)) = (x != y, least) {
+                        self.0.insert((x.clone(), y.clone()), least);
+                    }
+                }
+            }
+            true
+        }
+
+        fn grow(&mut self, term: &Term, least: i128, most: Option<i128>) {
+            self.admit(term);
+            self.0.retain(|(x, _), _| most.is_some() || x != term);
+            for ((x, y), c) in &mut self.0 {
+                if x == term {
+                    *c += most.unwrap_or(0);
+                } else if y == term {
+                    *c -= least;
+                }
+            }
+        }
+
+        /// The least bound of `a - b` the pairs and the ranges `vars` prove
+        /// together, over every path (Floyd-Warshall), or `Err` where they
+        /// contradict one another.
+        fn entailed(
+            &self,
+            vars: &BTreeMap<String, Interval>,
+            every: &[Term],
+        ) -> Result<BTreeMap<(Term, Term), i128>, ()> {
+            let mut least = self.0.clone();
+            for term in every {
+                least.insert((term.clone(), term.clone()), 0);
+            }
+            for (name, range) in vars {
+                let name = Term::Name(name.as_str().into());
+                for (pair, c) in [
+                    ((name.clone(), Term::Zero), range.hi),
+                    ((Term::Zero, name.clone()), -range.lo),
+                ] {
+                    let held = least.entry(pair).or_insert(c);
+                    *held = (*held).min(c);
+                }
+            }
+            for by in every {
+                for x in every {
+                    for y in every {
+                        let to = least.get(&(x.clone(), by.clone())).copied();
+                        let from = least.get(&(by.clone(), y.clone())).copied();
+                        if let Some((to, from)) = to.zip(from) {
+                            let held = least.entry((x.clone(), y.clone())).or_insert(i128::MAX);
+                            *held = (*held).min(to + from);
+                        }
+                    }
+                }
+            }
+            if every.iter().any(|x| least[&(x.clone(), x.clone())] < 0) {
+                return Err(());
+            }
+            Ok(least)
+        }
+    }
+
+    /// Turns red if a step of the matrix answers another bound than the pairs
+    /// written out do: a row left unmoved, a term dropped with a bound it names,
+    /// a join or a widening that reads one matrix by the places of the other,
+    /// or a path the entailment does not follow.
+    #[test]
+    fn a_zone_holds_the_bounds_its_pairs_written_out_hold() {
+        let name = |n: &str| Term::Name(n.into());
+        let len = |n: &str| Term::Len(n.into());
+        let every = [
+            Term::Zero,
+            name("i"),
+            name("j"),
+            name("k"),
+            len("a"),
+            len("b"),
+            len("i"),
+        ];
+        // A linear congruential generator: the same steps at every run.
+        let mut state: u64 = 20261227;
+        let mut below = |n: u64| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) % n
+        };
+        let (mut env, mut pairs) = (Env::default(), Pairs::default());
+        let (mut env_before, mut pairs_before) = (env.clone(), pairs.clone());
+        let (mut dead, mut contradicted, mut entailments) = (0, 0, 0);
+        for step in 0..6000 {
+            let a = every[below(7) as usize].clone();
+            let b = every[below(7) as usize].clone();
+            match below(12) {
+                0..=5 => {
+                    let c = i128::from(below(12)) - 4;
+                    env.constrain(&a, &b, c);
+                    if !pairs.constrain(&a, &b, c) {
+                        assert!(env.unreachable, "step {step}: {a:?} - {b:?} <= {c}");
+                        dead += 1;
+                        (env, pairs) = (env_before.clone(), pairs_before.clone());
+                    }
+                }
+                6 | 7 => {
+                    let least = i128::from(below(3));
+                    let most = (below(4) > 0).then(|| least + i128::from(below(3)));
+                    if a != Term::Zero {
+                        env.grow(&a, least, most);
+                        pairs.grow(&a, least, most);
+                    }
+                }
+                8 => {
+                    if a != Term::Zero {
+                        env.forget_term(&a);
+                        pairs.0.retain(|(x, y), _| *x != a && *y != a);
+                    }
+                }
+                9 => {
+                    env = env.join(&env_before);
+                    pairs.0 = pairs
+                        .0
+                        .iter()
+                        .filter_map(|(pair, c)| {
+                            let other = pairs_before.0.get(pair)?;
+                            Some((pair.clone(), *c.max(other)))
+                        })
+                        .collect();
+                }
+                10 => {
+                    env.rel.widen(&env_before.rel);
+                    pairs.0.retain(|pair, c| {
+                        pairs_before.0.get(pair).is_some_and(|before| *c <= *before)
+                    });
+                }
+                _ => (env_before, pairs_before) = (env.clone(), pairs.clone()),
+            }
+            assert!(!env.unreachable, "step {step}");
+            assert_eq!(Pairs::of(&env.rel), pairs, "step {step}");
+            assert_eq!(
+                env.rel == env_before.rel,
+                pairs == pairs_before,
+                "step {step}"
+            );
+            env.vars.clear();
+            for named in ["i", "j", "k"] {
+                if below(2) == 0 {
+                    let lo = i128::from(below(9)) - 4;
+                    let hi = lo + i128::from(below(9));
+                    env.vars.insert(named.to_string(), Interval { lo, hi });
+                }
+            }
+            match pairs.entailed(&env.vars, &every) {
+                Ok(least) => {
+                    entailments += 1;
+                    for x in &every {
+                        for y in &every {
+                            let held = least.get(&(x.clone(), y.clone())).copied();
+                            assert_eq!(entailed(&env, x, y), held, "step {step}: {x:?} - {y:?}");
+                        }
+                    }
+                }
+                Err(()) => {
+                    contradicted += 1;
+                    for x in &every {
+                        for y in &every {
+                            // It is answered, whatever is answered.
+                            let _ = entailed(&env, x, y);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            dead > 50 && contradicted > 50 && entailments > 1000,
+            "the steps reach each case: {dead}, {contradicted}, {entailments}"
+        );
+    }
+
+    /// Where the facts of a point contradict one another, a bound every value
+    /// an execution could hold there is below is proven, whatever it is asked
+    /// of: no execution reaches the point.
+    #[test]
+    fn what_contradicts_itself_proves_any_bound() {
+        let (i, length) = (Term::Name("i".into()), Term::Len("a".into()));
+        let mut env = Env::default();
+        // `len(a) <= i` and `len(a) >= 9` where `i` is at most 3.
+        env.constrain(&length, &i, 0);
+        env.constrain(&Term::Zero, &length, -9);
+        env.vars.insert("i".to_string(), Interval { lo: 0, hi: 3 });
+        let far = i128::from(i64::MIN);
+        assert!(entailed(&env, &i, &length).is_some_and(|d| d < far));
+        assert!(entailed(&env, &Term::Zero, &i).is_some_and(|d| d < far));
+        // A term nothing relates to them is still related to nothing.
+        assert_eq!(entailed(&env, &Term::Len("b".into()), &i), None);
     }
 }
