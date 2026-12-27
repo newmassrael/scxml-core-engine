@@ -625,7 +625,7 @@ Each step lands with a test that fails without it, and says the day it landed.
    sends the same key and body; the process killed after the server applied and before its answer, and restored; a
    session made again sends the same key; a start past the window completes `outcome_unknown` with nothing sent; one
    write at the server and one answer in the follower's journal in each case).
-7. **The worked deployment of D6**, under `tests/server`: the four machines, a seam `tracker` with `changes` and
+7. (2026-12-27) **The worked deployment of D6**, under `tests/server`: the four machines, a seam `tracker` with `changes` and
    `create` and its body over ADR 0150's exchange, against a scripted HTTP server; on ADR 0150's steps 3 to 6. Test:
    `an_outside_store_is_kept_in_step_both_ways` (processes killed at random points; at the end the server holds one
    item per order, the stream holds each change once, and the read model equals the server's state).
