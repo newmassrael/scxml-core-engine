@@ -55,7 +55,7 @@ use sce_server_suite::upgrade::{
     key_data, object_data, take_data, Notes, CLOSE, END, MACHINE_NAME, NOTE, READ, RECHECK,
     REMINDED, SEAL, TAKE,
 };
-use sce_server_suite::wire::{self, Ids, Request, Seen};
+use sce_server_suite::wire::{self, Ids, Request, Seen, Speaker};
 
 /// The server that leaves sessions of another document under the machine's name.
 const FOREIGN: Program = sce_server_suite::program!(upgrade_foreign);
@@ -147,7 +147,7 @@ impl Caller {
             store: scratch.store(),
             keys: notes.configured(scratch.path()),
             server: None,
-            binding: Some(Client::new(FOREIGN.declared, None)),
+            binding: Some(Client::new(FOREIGN.declared, Speaker::CLIENT, None)),
             ids: Ids::new(seed),
             asked: Vec::new(),
             taken: Vec::new(),

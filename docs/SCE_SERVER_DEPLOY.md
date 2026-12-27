@@ -582,8 +582,9 @@ says it, with `class: ap`; `class: mcu` is refused. A server takes a machine's p
 section 23), each on an address of its own, and other machines over the store. One address leads to one machine, whose
 `https` bindings on it name one `authenticator`, one `sign` and one `fresh_ms`. A server keeps one pin of a client's name, so a client proves its name to all the machines of a server by
 `install` or to all of them by `key`, beside any it proves it to by `bearer` or `mtls`. A machine that publishes values
-(`subscribable:`) is served from a store left clear, and neither it nor one that accepts an open machine is also bound
-over the store: the library's pools do not join those parts.
+(`subscribable:`) is served from a store left clear, since a sealed store does not keep values yet. Beside that a machine
+may be all a deployment declares of one at once: bound over the store, accepting an open machine, keeping a journal,
+following one and publishing values.
 
 The pools of two servers may meet in one store, when both configurations name its one file: a view in one then follows
 the journal a machine of the other writes, and a machine bound to another over the store sends to it there.

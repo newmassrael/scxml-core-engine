@@ -34,8 +34,8 @@ use sce_rust_server::Declaration;
 
 use crate::clock::wall_ms;
 use crate::draw::Draw;
-use crate::ledger::CLIENT;
 use crate::protocol::Report;
+use crate::wire::Speaker;
 
 /// How long a poll asks the server to hold it while it has nothing for the client.
 const HOLD: Duration = Duration::from_millis(200);
@@ -259,11 +259,12 @@ struct Bound {
 }
 
 impl Bound {
-    /// The binding of a client of the server `name`, which it asks on the address `listen`, over a
-    /// road that fails it as `faults` say. What it is handed is told to `told`.
+    /// The binding of the client `speaker` of the server `name`, which it asks on the address
+    /// `listen`, over a road that fails it as `faults` say. What it is handed is told to `told`.
     fn new(
         name: &'static str,
         listen: &'static str,
+        speaker: Speaker,
         faults: Option<Faults>,
         told: Sender<Reported>,
     ) -> Bound {
@@ -287,7 +288,8 @@ impl Bound {
         let settings = ClientSettings {
             hold: HOLD,
             backoff: BACKOFF,
-            ..ClientSettings::new(base, CLIENT, name, Credential::Install(SECRET))
+            instance: speaker.instance.map(str::to_string),
+            ..ClientSettings::new(base, speaker.machine, name, Credential::Install(SECRET))
         };
         let port: Arc<dyn HttpsTransport> = road.clone();
         let binding = HttpsClient::start(settings, port, move |event| {
@@ -309,15 +311,15 @@ impl Bound {
 }
 
 impl Client {
-    /// The client of the server `declared`, which it asks on the first address the server takes for
-    /// the https binding, over a road that fails it as `faults` say, or that fails it only while the
-    /// server has no address.
-    pub fn new(declared: &'static Declaration, faults: Option<Faults>) -> Client {
+    /// The client `speaker` of the server `declared`, which it asks on the first address the server
+    /// takes for the https binding, over a road that fails it as `faults` say, or that fails it only
+    /// while the server has no address.
+    pub fn new(declared: &'static Declaration, speaker: Speaker, faults: Option<Faults>) -> Client {
         let (sink, reports) = mpsc::channel();
         Client {
             server: declared.name,
             bound: asked_on(declared)
-                .map(|listen| Bound::new(declared.name, listen, faults, sink.clone())),
+                .map(|listen| Bound::new(declared.name, listen, speaker, faults, sink.clone())),
             sink,
             reports,
         }

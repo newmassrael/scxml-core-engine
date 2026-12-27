@@ -29,10 +29,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use sce_forge_runtime::portable::{Inline, SceBytes, SceString};
-use sce_rust_crypto::keyring::Keyring;
-use sce_rust_crypto::random::SystemRandom;
-use sce_rust_crypto::sealed::{Sealed, SealingKeys};
-use sce_rust_crypto::wrap::KeyEncryptionKey;
+use sce_rust_crypto::sealed::Sealed;
 use sce_rust_mesh::checkpoint;
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::record_cbor;
@@ -42,6 +39,7 @@ use sce_rust_session_store::{ExchangeStore, JournalStore, KeptIdentity, SqliteSt
 
 use crate::clock::wall_ms;
 use crate::draw::Draw;
+use crate::sealed::SealedFile;
 use crate::servers::outside::program::answered::Answered;
 use crate::servers::outside::program::create_answer::CreateAnswerPayload;
 use crate::servers::outside::program::create_outcome::CreateOutcome;
@@ -865,27 +863,17 @@ fn item_of(record: &Value) -> Result<Item, String> {
     })
 }
 
-/// The store the server kept, opened by the key its keys are wrapped under.
-pub struct Kept {
-    file: SqliteStore,
-    keys: SealingKeys,
-}
+/// The store the server kept, as [`SealedFile`] opens it.
+pub struct Kept(SealedFile);
 
 impl Kept {
-    /// The store at `path`, which a server opened before, wrapped under `wrapping`.
-    pub fn open(path: &Path, wrapping: [u8; 32]) -> Result<Kept, String> {
-        let file = SqliteStore::open(path).map_err(|failure| failure.to_string())?;
-        let ring = Keyring::new(
-            Box::new(file.of_machine("")),
-            Box::new(KeyEncryptionKey::new(wrapping)),
-        );
-        let keys = SealingKeys::from_keyring(&ring, wall_ms(), &mut SystemRandom)
-            .map_err(|error| error.to_string())?;
-        Ok(Kept { file, keys })
+    /// The store at `path`, which a server opened before.
+    pub fn open(path: &Path) -> Result<Kept, String> {
+        SealedFile::open(path).map(Kept)
     }
 
     fn of(&self, machine: &str) -> Sealed<SqliteStore> {
-        Sealed::new(self.file.of_machine(machine), self.keys.clone())
+        self.0.of(machine)
     }
 
     /// The read model; empty before the board's first checkpoint.

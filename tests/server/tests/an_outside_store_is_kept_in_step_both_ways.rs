@@ -29,6 +29,7 @@ use sce_server_suite::outside::{
 };
 use sce_server_suite::process::{Program, ServerOptions};
 use sce_server_suite::scratch::Scratch;
+use sce_server_suite::sealed;
 use sce_server_suite::{count_from, KILLS_VARIABLE};
 
 const SERVER: Program = sce_server_suite::program!(outside);
@@ -47,24 +48,17 @@ const TOKEN: &str = "swordfish-of-the-tracker";
 /// The file that holds it, which the configuration names.
 const TOKEN_FILE: &str = "tracker.token";
 
-/// The key the server's keys are wrapped under.
-const WRAPPING: [u8; 32] = [0x4b; 32];
-
 /// The configuration of the server in `scratch`, the secrets it names written beside it.
 fn configured(scratch: &Scratch) -> ServerOptions {
-    for (name, contents) in [
-        ("wrapping.key", &WRAPPING[..]),
-        (TOKEN_FILE, TOKEN.as_bytes()),
-    ] {
-        secret_file::create(&scratch.path().join(name), name, contents)
-            .unwrap_or_else(|error| panic!("{error}"));
-    }
+    secret_file::create(
+        &scratch.path().join(TOKEN_FILE),
+        TOKEN_FILE,
+        TOKEN.as_bytes(),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
     ServerOptions {
         members: vec![
-            (
-                "key_encryption_key",
-                r#"{"file": "wrapping.key"}"#.to_string(),
-            ),
+            sealed::wrapped_in(scratch),
             (
                 "credentials",
                 format!(r#"{{"{CREDENTIAL}": {{"secret": {{"file": "{TOKEN_FILE}"}}}}}}"#),
@@ -134,7 +128,7 @@ fn an_outside_store_is_kept_in_step_both_ways() {
         campaign.all_answered()
             && settled
             && board.carried.len() == titles.len()
-            && Kept::open(&scratch.store(), WRAPPING)
+            && Kept::open(&scratch.store())
                 .and_then(|kept| kept.board())
                 .is_ok_and(|kept| kept == board)
     };
@@ -166,7 +160,7 @@ fn an_outside_store_is_kept_in_step_both_ways() {
         .map(|(order, title)| (order.as_str(), title.as_str()))
         .collect();
     assert_eq!(made, placed, "one item for each order; {summary}");
-    let kept = Kept::open(&scratch.store(), WRAPPING).expect("the store the server kept");
+    let kept = Kept::open(&scratch.store()).expect("the store the server kept");
     for item in items.iter().filter(|item| !item.order.is_empty()) {
         assert_eq!(
             kept.said_of(&item.order),

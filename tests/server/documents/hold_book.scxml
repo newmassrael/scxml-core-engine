@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The book of the orders of hold.scxml: one session that follows their journal
+  (docs/adr/0114, D4) and keeps how each ended, in the order said.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="reading" datamodel="sce-static" name="hold_book">
+  <sce:import kind="event-schema" src="hold_ended.scxml" as="Ended"/>
+  <datamodel>
+    <!-- Each order that ended, and beside it, at the same place, how. -->
+    <data id="orders" sce:type="list&lt;string[32]&gt;[128]"/>
+    <data id="outcomes" sce:type="list&lt;string[16]&gt;[128]"/>
+  </datamodel>
+
+  <state id="reading">
+    <transition event="hold.ended">
+      <sce:append target="orders" expr="_event.data.order"/>
+      <sce:append target="outcomes" expr="_event.data.outcome"/>
+    </transition>
+  </state>
+</scxml>

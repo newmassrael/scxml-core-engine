@@ -897,24 +897,10 @@ fn validate_machines<'a>(
             .subscribable
             .as_ref()
             .is_some_and(|values| !values.is_empty());
-        let open = machine
-            .bindings
-            .keys()
-            .any(|target| cfg.is_open_machine(target.name()));
-        if over_store && (publishes || open) {
-            return Err(refuse(format!(
-                "'{name}' is bound over the store and {}, and the Rust host core serves the two \
-                 as two kinds of pool",
-                if publishes {
-                    "publishes values (`subscribable:`)"
-                } else {
-                    "accepts an open machine"
-                }
-            )));
-        }
         if publishes && server.store == StoreForm::Sealed {
             return Err(refuse(format!(
-                "'{name}' publishes values (`subscribable:`), which a sealed store does not keep"
+                "'{name}' publishes values (`subscribable:`), and a sealed store does not keep \
+                 values yet"
             )));
         }
         if reads.is_none() && over_store {
@@ -2262,6 +2248,65 @@ topology:
         assert!(refused.keys.is_empty(), "{refused:?}");
         assert!(
             refused.reason.contains("the same name"),
+            "{}",
+            refused.reason
+        );
+    }
+
+    /// One machine may be bound over the store, accept an open machine, publish values and keep a
+    /// journal, and its server is one server of them all. Red if two of the four are refused
+    /// together; a sealed store keeps no values, and is refused for them alone.
+    #[test]
+    fn a_machine_bound_over_the_store_accepts_an_open_machine_and_publishes() {
+        let joined = |store: &str, values: &str| {
+            format!(
+                r##"version: "1.0"
+topology:
+  cloud:
+    machines:
+      rooms:
+        source: rooms.scxml
+        sessions: {{ key_from: data.room, idle_ms: 60000 }}
+        journal: true
+{values}        bindings:
+          "#phone": {{ transport: https, listen: "127.0.0.1:9443", authenticator: key, fresh_ms: 60000, sign: rooms-key }}
+          "#stock": {{ transport: store }}
+      stock:
+        source: stock.scxml
+        sessions: {{ key_from: data.item, idle_ms: 60000 }}
+        bindings:
+          "#rooms": {{ transport: store }}
+    servers:
+      desk:
+        machines: [rooms, stock]
+        lease: {{ ttl_ms: 15000, renew_every_ms: 5000 }}
+        store: {store}
+        stop_within_ms: 20000
+        read_every_ms: 20
+        key_pins: first_use
+  handset:
+    machines:
+      phone:
+        source: phone.scxml
+        instances: open
+        members: {{ lease_ms: 60000, provisional_ms: 1000, max_instances: 4, max_subscriptions: 4 }}
+        bindings:
+          "#rooms": {{ transport: https, url: "https://rooms.example", authenticator: key, verify: rooms-trust }}
+"##
+            )
+        };
+        let values = "        subscribable:
+          - { value: board, audience: [phone], tombstones: 64, tombstone_retention_ms: 600000 }
+";
+        parse_deploy_str(&joined("clear", values)).expect("one machine of all four");
+        let unsubscribed = joined("sealed", "").replace(", max_subscriptions: 4", "");
+        parse_deploy_str(&unsubscribed).expect("a sealed store of all but the values");
+        let refused = refusal(&joined("sealed", values));
+        assert_eq!(refused.value.as_deref(), Some("rooms"));
+        assert!(
+            refused
+                .reason
+                .contains("a sealed store does not keep values yet"),
             "{}",
             refused.reason
         );

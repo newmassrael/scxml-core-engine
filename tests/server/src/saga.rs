@@ -169,7 +169,7 @@ impl Shelf {
 
 /// What `store`, a machine's handle, keeps of its session `key`, read by `from_state` from its
 /// last durable checkpoint; `None` when it keeps no such session.
-fn read<S, V>(
+pub(crate) fn read<S, V>(
     store: &S,
     key: &str,
     from_state: fn(&SavedState) -> Result<V, String>,

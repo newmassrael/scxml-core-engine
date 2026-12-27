@@ -102,6 +102,14 @@
 //!   another system over HTTP, each once, and what changes there pulled back into a stream a read
 //!   model follows, by a server killed at every stage of its work while the other one is busy and
 //!   loses answers; at the end both hold the same.
+//! * `a_pool_serves_every_combination_of_the_parts_its_store_keeps` (docs/adr/0107, D3): the kit of a
+//!   pool's parts (`sce_rust_mesh::pool_conformance`) over the reference stores, in memory, in a
+//!   file and sealed: a pool made of each combination of what its store keeps, ended after each
+//!   step of its work.
+//! * `a_machine_of_every_part_is_served_from_one_sealed_store` (docs/adr/0113, 0114 and 0182): one
+//!   machine that accepts an open machine, is bound over the store and keeps a journal, in a sealed
+//!   store and with no value published, by a server killed at every stage of its work; each order
+//!   of an instance is held once, told once and said once.
 //! * `an_api_answers_what_one_write_kept` (docs/adr/0238, step 8): a machine that speaks a protocol
 //!   of its own to a client that is not SCE's, over HTTP; the change a request makes and the
 //!   observation that says it are one write, killed at every stage of the session's work; the
@@ -133,6 +141,8 @@
 //! * [`saga`]: two machines bound to each other over the store (docs/adr/0182), the orders and
 //!   the stock they reserve, and what reads both back; [`desk`] is the client of the servers
 //!   that serve them, driven a step at a time.
+//! * [`joined`]: the machine that is bound every way a sealed store keeps, as an instance asks it,
+//!   and what reads it back; [`sealed`]: the key of a sealed store and what opens it.
 //! * [`journal`]: the view that follows the ledger's journal, and what reads both back.
 //! * [`pulling`]: the machine that pulls a scripted source into an observed stream, the source,
 //!   which is the body and the world of its seam, and what reads the stream and the cursors back.
@@ -159,6 +169,7 @@ pub mod clock;
 pub mod desk;
 pub mod directory;
 pub mod draw;
+pub mod joined;
 pub mod journal;
 pub mod ledger;
 pub mod machines;
@@ -168,6 +179,7 @@ pub mod protocol;
 pub mod pulling;
 pub mod saga;
 pub mod scratch;
+pub mod sealed;
 pub mod servers;
 pub mod shape;
 pub mod upgrade;

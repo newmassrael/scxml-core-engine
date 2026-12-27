@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  An order placed by an instance of an open machine (docs/adr/0113), a session
+  per order: it asks an item of the stock (stock.scxml) for one unit over the
+  store (docs/adr/0182), and says how it ended into its journal (docs/adr/0114).
+
+  The instance is answered at once, at the origin its request came from. That
+  origin is kept, since the instance is told how the order ended by a send of a
+  later macrostep, which processes the answer of the stock.
+
+  An order that waits reads error.communication as its reserve unsent, as one
+  of orders.scxml does.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="hold">
+  <sce:import kind="event-schema" src="hold_place.scxml" as="Place"/>
+  <sce:import kind="event-schema" src="hold_placed.scxml" as="Placed"/>
+  <sce:import kind="event-schema" src="hold_ended.scxml" as="Ended"/>
+  <sce:import kind="event-schema" src="order_settled.scxml" as="Settled"/>
+  <sce:import kind="event-schema" src="stock_reserve.scxml" as="Reserve"/>
+  <sce:import kind="event-schema" src="stock_reserved.scxml" as="Reserved"/>
+  <sce:import kind="event-schema" src="stock_refused.scxml" as="Refused"/>
+  <datamodel>
+    <data id="order" sce:type="string[32]" expr="''"/>
+    <data id="placer" sce:type="string[96]" expr="''"/>
+    <data id="outcome" sce:type="string[16]" expr="''"/>
+    <!-- How many requests to place the order reached the session. -->
+    <data id="placed" sce:type="uint32" expr="0"/>
+  </datamodel>
+
+  <state id="open">
+    <transition event="service.request.hold" target="reserving">
+      <assign location="order" expr="_event.data.order"/>
+      <assign location="placer" expr="_event.origin"/>
+      <assign location="placed" expr="1"/>
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance}" event="service.response.hold">
+        <param name="order" expr="order"/>
+        <param name="placed" expr="placed"/>
+      </send>
+      <send target="#stock" event="stock.reserve">
+        <param name="item" expr="_event.data.item"/>
+        <param name="order" expr="order"/>
+      </send>
+    </transition>
+  </state>
+
+  <state id="taken" initial="reserving">
+    <transition event="service.request.hold">
+      <assign location="placed" expr="placed + 1"/>
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance}" event="service.response.hold">
+        <param name="order" expr="order"/>
+        <param name="placed" expr="placed"/>
+      </send>
+    </transition>
+
+    <state id="reserving">
+      <transition event="stock.reserved" target="ended">
+        <assign location="outcome" expr="'confirmed'"/>
+      </transition>
+      <transition event="stock.refused" target="ended">
+        <assign location="outcome" expr="'refused'"/>
+      </transition>
+      <transition event="error.communication" target="ended">
+        <assign location="outcome" expr="'unsent'"/>
+      </transition>
+    </state>
+
+    <state id="ended">
+      <onentry>
+        <send type="sce:journal" event="hold.ended">
+          <param name="order" expr="order"/>
+          <param name="outcome" expr="outcome"/>
+        </send>
+        <send targetexpr="placer" sce:targets="mesh://phone/{instance}" event="settled">
+          <param name="key" expr="order"/>
+          <param name="outcome" expr="outcome"/>
+        </send>
+      </onentry>
+    </state>
+  </state>
+</scxml>

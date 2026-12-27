@@ -119,10 +119,10 @@ impl Campaign {
     /// every choice from `seed`.
     pub fn new(options: ServerOptions, seed: u64) -> Campaign {
         Campaign {
+            ids: Ids::of(options.speaker, seed),
             options,
             seed,
             draw: Draw::new(seed),
-            ids: Ids::new(seed),
             asked: Vec::new(),
             by_wire: HashMap::new(),
             owed: VecDeque::new(),
@@ -208,7 +208,11 @@ impl Campaign {
     /// patience ends. An error is a server that could not be started or never said it serves;
     /// what the server did is for the scenario to judge.
     pub fn run(&mut self, plan: &Plan, finished: impl Fn(&Campaign) -> bool) -> Result<(), String> {
-        let mut client = Client::new(self.options.program.declared, self.faults.clone());
+        let mut client = Client::new(
+            self.options.program.declared,
+            self.options.speaker,
+            self.faults.clone(),
+        );
         let mut sent_new = 0;
         for life in 0..=plan.kills {
             let last = life == plan.kills;

@@ -28,6 +28,7 @@ pub use crate::client::Reported;
 use crate::client::{asked_on, Client};
 use crate::clock::wall_ms;
 use crate::protocol::{Halt, Report};
+use crate::wire::Speaker;
 
 /// How often a parent that waits for a server looks whether it ended.
 const LOOK: Duration = Duration::from_millis(20);
@@ -64,6 +65,8 @@ pub struct ServerOptions {
     pub store: PathBuf,
     /// The name the process holds its leases under.
     pub owner: String,
+    /// Who its client is to it.
+    pub speaker: Speaker,
     /// Where it stops and waits to be killed.
     pub halt: Option<Halt>,
     /// What the configuration states for each seam: its name, and a JSON value.
@@ -85,6 +88,7 @@ impl ServerOptions {
             owner: program.declared.name.to_string(),
             program,
             store,
+            speaker: Speaker::CLIENT,
             halt: None,
             seams: Vec::new(),
             members: Vec::new(),
@@ -189,7 +193,10 @@ impl ServerProcess {
     /// Start a server with `options` and a client of its own, which ends with it. Its standard
     /// error is the test's, so what it says when it fails to start is seen.
     pub fn start(options: &ServerOptions) -> io::Result<ServerProcess> {
-        Self::start_for(Client::new(options.program.declared, None), options)
+        Self::start_for(
+            Client::new(options.program.declared, options.speaker, None),
+            options,
+        )
     }
 
     /// Start a server with `options` for `client`, a client of an earlier life of it.

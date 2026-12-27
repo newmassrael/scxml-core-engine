@@ -48,18 +48,58 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Envelope ids for one client: a nonce of its own and a count, so that two clients of one test
-/// (which share the peer name the server knows them by, and so one duplicate window) never send
-/// two envelopes under one id.
+/// Who the client of a server is to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Speaker {
+    /// The machine it speaks as.
+    pub machine: &'static str,
+    /// Which instance of it, where the machine is open (docs/adr/0113); `None` for one that runs
+    /// once.
+    pub instance: Option<&'static str>,
+}
+
+impl Speaker {
+    /// The client of every deployment that declares no open machine.
+    pub const CLIENT: Speaker = Speaker {
+        machine: CLIENT,
+        instance: None,
+    };
+}
+
+/// What one client writes its envelopes under. Ids are a nonce of its own and a count, so that two
+/// clients of one test (which share the peer name the server knows them by, and so one duplicate
+/// window) never send two envelopes under one id. An instance numbers its envelopes too, from 1,
+/// which is what its server's completion records know a repeat by (docs/adr/0113, D5).
 #[derive(Debug, Clone)]
 pub struct Ids {
     nonce: u64,
     next: u64,
+    speaker: Speaker,
+    /// How many envelopes were numbered.
+    numbered: u64,
 }
 
 impl Ids {
+    /// The ids of a client of [`Speaker::CLIENT`].
     pub fn new(nonce: u64) -> Ids {
-        Ids { nonce, next: 0 }
+        Ids::of(Speaker::CLIENT, nonce)
+    }
+
+    /// The ids of a client that is `speaker`.
+    pub fn of(speaker: Speaker, nonce: u64) -> Ids {
+        Ids {
+            nonce,
+            next: 0,
+            speaker,
+            numbered: 0,
+        }
+    }
+
+    /// The number of the next envelope of an instance; none for a machine that runs once.
+    fn number(&mut self) -> Option<u64> {
+        self.speaker.instance?;
+        self.numbered += 1;
+        Some(self.numbered)
     }
 
     /// The next id.
@@ -80,14 +120,19 @@ pub struct Request {
     pub bytes: Vec<u8>,
 }
 
-/// The request `event` with `data` (a JSON object) from the client, as an `RpcRequest` envelope:
+/// The request `event` with `data` (a JSON object) from the client `ids` are of, as an `RpcRequest` envelope:
 /// the shape a client machine's `<invoke type="sce:mesh-rpc">` puts on the wire.
 pub fn request(ids: &mut Ids, event: &str, data: &str) -> Request {
     let envelope_id = ids.draw();
     let wire_id = ids.draw();
     let bytes = Envelope {
         id: (&envelope_id).into(),
-        source: Bounded::try_from(CLIENT).expect("the client's name fits an envelope"),
+        source: Bounded::try_from(ids.speaker.machine).expect("the client's name fits an envelope"),
+        instance: ids
+            .speaker
+            .instance
+            .map(|id| Bounded::try_from(id).expect("an instance id fits an envelope")),
+        sequence_no: ids.number(),
         event_type: Bounded::try_from(event).expect("an event name fits an envelope"),
         pattern: PatternKind::RpcRequest,
         datacontenttype: PayloadCodec::Json,
@@ -213,5 +258,34 @@ mod tests {
             "the envelope's id and its invoke id are two ids"
         );
         assert!(!seen.is_ok_reply());
+    }
+
+    /// An instance names itself and numbers what it sends, each number its own; a machine that
+    /// runs once does neither.
+    #[test]
+    fn an_instance_numbers_what_it_sends() {
+        let sent = |ids: &mut Ids| {
+            let sent = request(ids, "service.request.take", "{}");
+            let envelope = Envelope::decode(&mut SceCursor::new(&sent.bytes)).expect("an envelope");
+            (
+                envelope.source.to_string(),
+                envelope.instance.map(|id| id.to_string()),
+                envelope.sequence_no,
+            )
+        };
+        let mut phone = Ids::of(
+            Speaker {
+                machine: "phone",
+                instance: Some("a1"),
+            },
+            3,
+        );
+        for number in 1..=2 {
+            assert_eq!(
+                sent(&mut phone),
+                ("phone".to_string(), Some("a1".to_string()), Some(number))
+            );
+        }
+        assert_eq!(sent(&mut Ids::new(3)), (CLIENT.to_string(), None, None));
     }
 }
