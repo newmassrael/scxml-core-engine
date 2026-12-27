@@ -54,8 +54,10 @@ inline ::SCE::Test::Suite suite() {
 
 /// The runner program of the suite `{{ suite_name }}` (docs/SCE_TTCN3_LANE.md §4): every test
 /// case the world of `--world` selects, run against its recorded input trace from
-/// `--trace-dir`, its canonical test log written to `--log-dir` (`SCE::Test::Runner::main`). A
-/// build makes it a program with a `main` that calls it.
+/// `--trace-dir`, its canonical test log written to `--log-dir`; or, on `--managed`, the one test
+/// case a test manager asks for, replayed from the trace it gives
+/// (`SCE::Test::Runner::main`). A build makes it a program with a `main` that calls it; one
+/// that runs its test cases against a system adapter calls `SCE::Test::Runner::mainWith`.
 inline int main(int argc, char **argv) {
     return ::SCE::Test::Runner::main(suite(), argc, argv);
 }

@@ -82,6 +82,9 @@ TEST(TheRunner, ReadsTheCommandLineAsEveryRunnerReadsIt) {
          "what --module-parameter is given is not <id>=<value>"},
         {{"--trace-dir", "t", "--log-dir", "l", "--module-parameter", "job=1", "--module-parameter", "job=2"},
          "'job' is given twice"},
+        // The command line of a test manager is that one word and no other.
+        {{"--managed"}, "--managed stands alone on the command line"},
+        {{"--trace-dir", "t", "--log-dir", "l", "--managed"}, "--managed stands alone on the command line"},
     };
     for (const auto &[line, why] : refused) {
         const std::string reason = refusal([&line = line] { (void)RunnerOptions::parse(line); });

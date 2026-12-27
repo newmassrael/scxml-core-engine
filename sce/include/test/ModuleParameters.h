@@ -94,6 +94,29 @@ struct Bool {};
 /// An integer type of the profile (docs/SCE_TEST_PROFILE.md §8.1).
 enum class Integer : std::uint8_t { Int8, Int16, Int32, Int64, Uint8, Uint16, Uint32, Uint64 };
 
+/// The name a document gives the type.
+constexpr const char *nameOf(Integer type) {
+    switch (type) {
+    case Integer::Int8:
+        return "int8";
+    case Integer::Int16:
+        return "int16";
+    case Integer::Int32:
+        return "int32";
+    case Integer::Int64:
+        return "int64";
+    case Integer::Uint8:
+        return "uint8";
+    case Integer::Uint16:
+        return "uint16";
+    case Integer::Uint32:
+        return "uint32";
+    case Integer::Uint64:
+        break;
+    }
+    return "uint64";
+}
+
 /// `string[N]`: a text of at most `bound` bytes of UTF-8.
 struct Text {
     std::size_t bound;
@@ -150,25 +173,26 @@ struct ReadCanonical {
     }
 
     ReadValue operator()(ParameterType::Integer type) const {
+        const char *name = nameOf(type);
         switch (type) {
         case ParameterType::Integer::Int8:
-            return integer("int8", &SCE::Saved::savedWriteInt8);
+            return integer(name, &SCE::Saved::savedWriteInt8);
         case ParameterType::Integer::Int16:
-            return integer("int16", &SCE::Saved::savedWriteInt16);
+            return integer(name, &SCE::Saved::savedWriteInt16);
         case ParameterType::Integer::Int32:
-            return integer("int32", &SCE::Saved::savedWriteInt32);
+            return integer(name, &SCE::Saved::savedWriteInt32);
         case ParameterType::Integer::Int64:
-            return integer("int64", &SCE::Saved::savedWriteInt64);
+            return integer(name, &SCE::Saved::savedWriteInt64);
         case ParameterType::Integer::Uint8:
-            return integer("uint8", &SCE::Saved::savedWriteUint8);
+            return integer(name, &SCE::Saved::savedWriteUint8);
         case ParameterType::Integer::Uint16:
-            return integer("uint16", &SCE::Saved::savedWriteUint16);
+            return integer(name, &SCE::Saved::savedWriteUint16);
         case ParameterType::Integer::Uint32:
-            return integer("uint32", &SCE::Saved::savedWriteUint32);
+            return integer(name, &SCE::Saved::savedWriteUint32);
         case ParameterType::Integer::Uint64:
             break;
         }
-        return integer("uint64", &SCE::Saved::savedWriteUint64);
+        return integer(name, &SCE::Saved::savedWriteUint64);
     }
 
     ReadValue operator()(const ParameterType::Text &type) const {

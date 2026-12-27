@@ -42,6 +42,7 @@
               "schemas/sce-test-log.v1.schema.json",
               "schemas/sce-test-trace.v1.schema.json",
               "schemas/sce-test-run-frame.v1.schema.json",
+              "schemas/sce-test-run-request.v1.schema.json",
               "tools/codegen/templates/**", "sce-build/src/**", "sce-build/crates/**"],
     "deps": ["codegen-build"],
     "ci_only": "the whole emscripten tree, each suite linked with "

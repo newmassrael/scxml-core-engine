@@ -10082,6 +10082,11 @@ CONDITIONAL_TESTS: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("cpp-suite", "scripts/gates/cpp-suite.sh", r"^sce_main_build_dir$"),),
     "!_WIN32": (
         ("cpp-suite", "tools/ci-images/host/Containerfile", r"^FROM ubuntu:"),),
+    # The descriptors a test manager's exchange moves (sce/include/test/managed/
+    # Streams.h): a POSIX system that is no Emscripten one.
+    "SCE_TEST_STREAMS_MOVE": (
+        ("cpp-suite", "scripts/gates/cpp-suite.sh", r"^sce_main_build_dir$"),
+        ("cpp-suite", "tools/ci-images/host/Containerfile", r"^FROM ubuntu:"),),
     # The reference host's COSE operations: built where libsodium is found
     # (AUTO, the default), which the host image holds, and required by the
     # Windows lane's configure.

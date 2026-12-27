@@ -68,6 +68,7 @@
               "schemas/sce-test-log.v1.schema.json",
               "schemas/sce-test-trace.v1.schema.json",
               "schemas/sce-test-run-frame.v1.schema.json",
+              "schemas/sce-test-run-request.v1.schema.json",
               # The statecharts that call a seam and the seams they import,
               # which the build generates for AStatechartCallsASeamTest, with
               # the C runtimes the seams' C11 headers and their bodies are

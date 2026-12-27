@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // What a run is asked with that does not fit its suite (docs/adr/0247, D4;
-// docs/SCE_TEST_PROFILE.md §12.4): the world it is to run in, and the values
-// its module parameters are given.
+// docs/SCE_TEST_PROFILE.md §12.4): the world it is to run in, the test cases a
+// test manager names, and the values its module parameters are given; and what
+// of a manager's request has not the form of one.
 //
 // Every such thing is refused at once, before any test case runs, so whoever
 // asks mends all of it and asks again. Nothing of it is a verdict: no test case
@@ -22,6 +23,25 @@
 #include <vector>
 
 namespace SCE::Test {
+
+/// Why a member of a request a test manager writes is not the one its kind has
+/// (docs/adr/0247, D2).
+enum class RequestMisfit : std::uint8_t {
+    /// The kind of request has no member of the name.
+    Unknown,
+    /// The kind of request has the member and the request does not.
+    Missing,
+    /// What the member holds has not the form it is written in.
+    WrongForm
+};
+
+/// Why a test case a run is asked for does not fit the suite.
+enum class TestCaseMisfit : std::uint8_t {
+    /// The suite has no test case of the name.
+    Unknown,
+    /// The world does not select the test case (docs/SCE_TEST_PROFILE.md §11.8).
+    NotSelected
+};
 
 /// Why a feature of a world does not fit the suite.
 enum class FeatureMisfit : std::uint8_t {
@@ -50,13 +70,21 @@ enum class ValueMisfit : std::uint8_t {
 };
 
 /// What a refusal is of, by the type of the misfit, and why.
-using Misfit = std::variant<FeatureMisfit, ValueMisfit>;
+using Misfit = std::variant<RequestMisfit, FeatureMisfit, TestCaseMisfit, ValueMisfit>;
 
 /// What a refusal for @p misfit is of, as every report of one names it.
 inline const char *subjectOf(const Misfit &misfit) {
     struct Subject {
+        const char *operator()(RequestMisfit) const {
+            return "request";
+        }
+
         const char *operator()(FeatureMisfit) const {
             return "feature";
+        }
+
+        const char *operator()(TestCaseMisfit) const {
+            return "test-case";
         }
 
         const char *operator()(ValueMisfit) const {
@@ -65,6 +93,30 @@ inline const char *subjectOf(const Misfit &misfit) {
     };
 
     return std::visit(Subject{}, misfit);
+}
+
+/// Why, as the word a program reads.
+constexpr const char *reasonOf(RequestMisfit misfit) {
+    switch (misfit) {
+    case RequestMisfit::Unknown:
+        return "unknown";
+    case RequestMisfit::Missing:
+        return "missing";
+    case RequestMisfit::WrongForm:
+        break;
+    }
+    return "wrong-form";
+}
+
+/// Why, as the word a program reads.
+constexpr const char *reasonOf(TestCaseMisfit misfit) {
+    switch (misfit) {
+    case TestCaseMisfit::Unknown:
+        return "unknown";
+    case TestCaseMisfit::NotSelected:
+        break;
+    }
+    return "not-selected";
 }
 
 /// Why, as the word a program reads.
@@ -104,7 +156,8 @@ inline const char *reasonOf(const Misfit &misfit) {
 
 /// One thing a run is asked with that does not fit its suite.
 struct Refusal {
-    /// The name of the feature or of the module parameter.
+    /// The name of the member, of the feature, of the test case or of the module
+    /// parameter.
     std::string name;
     /// What it is, and why it does not fit.
     Misfit misfit;
@@ -126,9 +179,12 @@ struct Refusal {
  * @brief Everything a run is asked with that does not fit its suite, at least
  *        one thing
  *
- * The features first and then the module parameters, each in the suite's order
- * with what the suite does not declare after them, by name. The exception's
- * text is each refusal on a line of its own.
+ * The features first, then the test cases and then the module parameters, each
+ * in the suite's order with what the suite does not declare after them, by name.
+ * Of a request that has not the form of one it is what is wrong with its form
+ * alone: the members of its kind in the order the kind has them, and after them
+ * what is no member of it, by name. The exception's text is each refusal on a
+ * line of its own.
  */
 class Refusals : public std::invalid_argument {
 public:

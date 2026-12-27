@@ -315,6 +315,12 @@ add_executable(sce_scxml_tests
     # The judgement of a module parameter's value by its declared type
     # (docs/adr/0247, D4).
     test_runtime/ModuleParametersTest.cpp
+    # The exchange of a test manager and the program of a suite (docs/adr/0247):
+    # what each side writes, what waits for the manager, and the runs, held to
+    # the two schemas they read from SCE_PROJECT_ROOT.
+    test_runtime/ManagedRequestTest.cpp
+    test_runtime/ManagedOutletTest.cpp
+    test_runtime/ManagedTest.cpp
     concurrency/TypeRegistryThreadSafetyTest.cpp
     common/EventDataHelperTest.cpp
     common/TestSummaryExitStatusTest.cpp

@@ -65,7 +65,16 @@ enum class RuntimeFailure : std::uint8_t {
     TraceUnfit,
     /// There is no system adapter for the test case, and no trace to replay in
     /// place of one.
-    AdapterMissing
+    AdapterMissing,
+    /// What the run says of itself did not reach the test manager that asked for it:
+    /// the frames that waited for the manager to read them were more than may wait.
+    FramesNotTaken,
+    /// The test manager that asked for the run wrote, while it went on, something
+    /// that is no request a run takes.
+    RequestBroken,
+    /// The program stopped on a fault of its own, an exception nothing took: of the
+    /// system adapter, of a component or of the runtime.
+    ProgramFault
 };
 
 /// The class of the failure a run ended by: the adapter's, or the runtime's own.
@@ -96,9 +105,15 @@ constexpr const char *nameOf(RuntimeFailure failure) {
     case RuntimeFailure::TraceUnfit:
         return "trace-unfit";
     case RuntimeFailure::AdapterMissing:
+        return "adapter-missing";
+    case RuntimeFailure::FramesNotTaken:
+        return "frames-not-taken";
+    case RuntimeFailure::RequestBroken:
+        return "request-broken";
+    case RuntimeFailure::ProgramFault:
         break;
     }
-    return "adapter-missing";
+    return "program-fault";
 }
 
 /// The name a program reads the class by.

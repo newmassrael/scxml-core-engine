@@ -247,10 +247,11 @@ On C11 it is `<suite>_main(argc, argv)`, over `sce/test/runner.h`, which a one-l
 
 The program has a second use, which is no part of this lane: started with `--managed` and nothing else, it is asked by a
 test manager in another process, over its standard input and output, what the suite takes, whether values fit, or to run
-one test case (docs/adr/0247). It is in place on Rust, where a program linked with a system adapter runs the test cases
-against it (`runner::main_with`), and its usage names both. On Windows it refuses `--managed`, by
-`platform-unsupported` on its standard error and status 2 (docs/adr/0247, D11). The other six runners refuse it as no
-option of theirs until each follows (docs/adr/0247, "Order").
+one test case (docs/adr/0247). It is in place on Rust and C++, where a program linked with a system adapter runs the
+test cases against it (Rust: `runner::main_with`, C++: `Runner::mainWith`), and its usage names both. On Windows it
+refuses `--managed`, by `platform-unsupported` on its standard error and status 2 (docs/adr/0247, D11), as on C++ it does
+on every system without POSIX descriptors. The other five runners refuse it as no option of theirs until each follows
+(docs/adr/0247, "Order").
 
 While every surface above is `pre-release`, SCE may change one in a way that is not additive, under the policy of
 `SCE_WIRE_CONTRACTS.md`. The downstream's `SCE_PIN` is what keeps it working across such a change: it moves to a new
@@ -462,9 +463,10 @@ twins of the Rust tests (`ATestSuiteRunsThroughItsRunnerTest.kt`, `ARecordReadsB
 words of the Rust one.
 
 On C++ the same is in place: `sce/include/test/` (`Trace.h`, `FromCanonical.h`, `runSuiteWithTraces` and
-`recordSuiteWithTraces` of `Suite.h`, `Recorder.h`, `Runner.h`) in the runtime, `CppReading` beside `CppCanonical`, and the C++ twins of
-the Rust tests (`tests/test_runtime/TraceTest.cpp`, `RecorderTest.cpp`, `RunnerTest.cpp`, `ModuleParametersTest.cpp`,
-and `ATestSuiteRunsEndToEndTest.cpp`, `ARecordReadsBackTheFormItWritesTest.cpp` and
+`recordSuiteWithTraces` of `Suite.h`, `Recorder.h`, `Runner.h` and, for `--managed`, `Managed.h`) in the runtime,
+`CppReading` beside `CppCanonical`, and the C++ twins of the Rust tests (`tests/test_runtime/TraceTest.cpp`,
+`RecorderTest.cpp`, `RunnerTest.cpp`, `ManagedTest.cpp`, `ManagedRequestTest.cpp`, `ManagedOutletTest.cpp`,
+`ModuleParametersTest.cpp`, and `ATestSuiteRunsEndToEndTest.cpp`, `ARecordReadsBackTheFormItWritesTest.cpp` and
 `ARunnerProgramWritesTheLogOfEachTraceTest.cpp` under
 `tests/integration/`), in the words of the Rust reader. Its configuration of every form is the one Rust and Kotlin
 read, `trace_forms/forms_configuration.scxml`, whose `order_placed` holds a union, a value of each of its cases (one

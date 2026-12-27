@@ -84,16 +84,29 @@ struct TestCase {
     /// say.
     std::optional<std::string> description = std::nullopt;
 
-    /// The ids of the module parameters a run of it needs a value of, each once,
-    /// by name: those its components read, and those the maps of its configuration
-    /// hand its system adapter (docs/adr/0247, D12).
-    std::set<std::string> needs() const {
-        std::set<std::string> ids(moduleParameters.begin(), moduleParameters.end());
+    /// The ids of the module parameters its components read, each once, by name.
+    std::set<std::string> componentValues() const {
+        return std::set<std::string>(moduleParameters.begin(), moduleParameters.end());
+    }
+
+    /// The ids of the module parameters whose values the maps of its configuration
+    /// hand its system adapter (docs/adr/0247, D12), each once, by name. A component
+    /// may read one of them too.
+    std::set<std::string> testBedValues() const {
+        std::set<std::string> ids;
         for (const SystemPort &port : configuration.systemPorts) {
             for (std::string &id : port.moduleParameters()) {
                 ids.insert(std::move(id));
             }
         }
+        return ids;
+    }
+
+    /// The ids of the module parameters a run of it needs a value of, each once, by
+    /// name: those its components read, and those its maps hand over.
+    std::set<std::string> needs() const {
+        std::set<std::string> ids = componentValues();
+        ids.merge(testBedValues());
         return ids;
     }
 
@@ -129,6 +142,12 @@ struct Execute {
     /// Whether @p world selects the test case (P11).
     bool isSelected(const Features &world) const {
         return selection == nullptr || selection(world);
+    }
+
+    /// What the adapter of a run of it with @p parameters is made for, a run @p stop
+    /// stops.
+    TestBed testBed(const ModuleParameters &parameters, const Stop &stop) const {
+        return TestBed{testCase.name, testCase.testBedPorts(parameters), stop};
     }
 };
 
@@ -168,13 +187,74 @@ struct Suite {
      * what it takes neither refuses.
      */
     ModuleParameters judged(const Features &world, const GivenValues &given) const {
-        std::vector<Refusal> refusals = worldRefused(world);
         std::vector<const Execute *> toRun;
         for (const Execute &execute : executes) {
             if (execute.isSelected(world)) {
                 toRun.push_back(&execute);
             }
         }
+        return judgedToRun(worldRefused(world), toRun, given);
+    }
+
+    /// judged(), for the runs of the test cases @p named names, as a test manager
+    /// asks for them (docs/adr/0247, D4).
+    ///
+    /// Refused with the rest, after the world: a test case @p world does not select,
+    /// and one the suite does not have. A module parameter that has neither a value
+    /// nor a default is refused where a test case named here reads it.
+    ModuleParameters judgedFor(const Features &world, const std::set<std::string> &named,
+                               const GivenValues &given) const {
+        std::vector<Refusal> refusals = worldRefused(world);
+        std::set<std::string> unknown = named;
+        std::vector<const Execute *> toRun;
+        for (const Execute *execute : testCases(world)) {
+            const std::string &name = execute->testCase.name;
+            if (unknown.erase(name) == 0) {
+                continue;
+            }
+            toRun.push_back(execute);
+            if (!execute->isSelected(world)) {
+                refusals.push_back(Refusal{name, TestCaseMisfit::NotSelected, "the world does not select it"});
+            }
+        }
+        for (const std::string &name : unknown) {
+            refusals.push_back(Refusal{name, TestCaseMisfit::Unknown, "the suite has no such test case"});
+        }
+        return judgedToRun(std::move(refusals), toRun, given);
+    }
+
+    /// Refuses @p world with Refusals where it is no world of the suite, everything
+    /// of it that is not at once, as judged() does.
+    void judgedWorld(const Features &world) const {
+        std::vector<Refusal> refusals = worldRefused(world);
+        if (!refusals.empty()) {
+            throw Refusals(std::move(refusals));
+        }
+    }
+
+    /// Each test case of the suite once, in the suite's order, as a run of it in
+    /// @p world is made: by the first `<sce:execute>` of it the world selects, and by
+    /// its first where the world selects none.
+    std::vector<const Execute *> testCases(const Features &world) const {
+        std::vector<const Execute *> listed;
+        for (const Execute &execute : executes) {
+            const auto other = std::find_if(listed.begin(), listed.end(), [&execute](const Execute *held) {
+                return held->testCase.name == execute.testCase.name;
+            });
+            if (other == listed.end()) {
+                listed.push_back(&execute);
+            } else if (!(*other)->isSelected(world) && execute.isSelected(world)) {
+                *other = &execute;
+            }
+        }
+        return listed;
+    }
+
+private:
+    /// The judgement of @p given for runs of the test cases @p toRun, after
+    /// @p refusals, what was refused before it.
+    ModuleParameters judgedToRun(std::vector<Refusal> refusals, const std::vector<const Execute *> &toRun,
+                                 const GivenValues &given) const {
         ModuleParameters parameters;
         for (const ModuleParameter &parameter : moduleParameters) {
             auto judgement = parameter.judged(given);
@@ -199,7 +279,6 @@ struct Suite {
         return parameters;
     }
 
-private:
     /// What of @p world is no world of the suite: a feature whose requirements it
     /// does not have, in the suite's order, and then each the suite does not
     /// have, by name.
@@ -332,7 +411,7 @@ inline std::vector<CaseResult> runSelected(const Suite &suite, const Features &w
         }
         const TestCase &testCase = execute.testCase;
         // The run's own stop, which its adapter has a copy of and may raise.
-        const TestBed bed{testCase.name, testCase.testBedPorts(parameters), Stop()};
+        const TestBed bed = execute.testBed(parameters, Stop());
         const Adapted adapted = adapterOf(testCase, bed);
         if (const auto *failure = std::get_if<RunFailure>(&adapted)) {
             // What a wait the stop ended answered is no failure, as it is none of

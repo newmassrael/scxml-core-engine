@@ -129,9 +129,28 @@ struct TraceMessage {
         const MessageValue &value = std::get<Message>(crossing).value;
         return TraceMessage{at, systemPort, value.typeName(), TracePayload{value.canonical()}};
     }
+
+    /// The message as a trace writes it: `at`, `port`, `type`, and the `value` or
+    /// the `octets` it holds.
+    SCE::Saved::JsonValue toValue() const {
+        SCE::Saved::JsonObject record;
+        record.set("at", SCE::Saved::JsonValue(std::to_string(at)));
+        record.set("port", SCE::Saved::JsonValue(port));
+        record.set("type", SCE::Saved::JsonValue(messageType));
+        if (const auto *octets = payload.octets()) {
+            record.set("octets", Canonical::bytes(*octets));
+        } else {
+            record.set("value", payload.valueOf(messageType));
+        }
+        return SCE::Saved::JsonValue(std::move(record));
+    }
 };
 
 namespace detail {
+
+/// The containers a message's value stands in below the trace's root: the trace, its
+/// `inputs` or `outputs`, and the message.
+inline constexpr std::size_t MESSAGE_WITHIN = 3;
 
 /// A member an object of a trace may hold.
 struct TraceMember {
@@ -249,22 +268,12 @@ inline std::vector<TraceMessage> messagesOf(const SCE::Saved::JsonValue &items, 
     return read;
 }
 
-/// @p messages as the trace writes them: `at`, `port`, `type`, and the `value` or
-/// the `octets` of each.
+/// @p messages as the trace writes them.
 inline SCE::Saved::JsonValue messagesWritten(const std::vector<TraceMessage> &messages) {
     SCE::Saved::JsonArray written;
     written.reserve(messages.size());
     for (const TraceMessage &message : messages) {
-        SCE::Saved::JsonObject record;
-        record.set("at", SCE::Saved::JsonValue(std::to_string(message.at)));
-        record.set("port", SCE::Saved::JsonValue(message.port));
-        record.set("type", SCE::Saved::JsonValue(message.messageType));
-        if (const auto *octets = message.payload.octets()) {
-            record.set("octets", Canonical::bytes(*octets));
-        } else {
-            record.set("value", message.payload.valueOf(message.messageType));
-        }
-        written.emplace_back(std::move(record));
+        written.push_back(message.toValue());
     }
     return SCE::Saved::JsonValue(std::move(written));
 }
@@ -299,12 +308,29 @@ struct Trace {
         }
         SCE::Saved::JsonValue value;
         try {
-            // A message's value stands in three containers below the trace's root: the trace, its
-            // `inputs` and the message.
-            value = SCE::Saved::parseJsonAround(body, 3);
+            value = SCE::Saved::parseJsonAround(body, detail::MESSAGE_WITHIN);
         } catch (const SCE::Saved::JsonError &refused) {
             throw TraceRefusal(std::string("the trace is ") + refused.what());
         }
+        Trace trace = ofValue(value);
+        const TraceRefusal notCanonical(
+            "the trace is not written in its one canonical text, the JSON Canonicalization Scheme");
+        std::string canonical;
+        try {
+            canonical = trace.canonicalText();
+        } catch (const SCE::Saved::JsonError &) {
+            throw notCanonical;
+        }
+        if (canonical != body) {
+            throw notCanonical;
+        }
+        return trace;
+    }
+
+    /// The trace @p value is, however its text was spelled: what the request of a
+    /// test manager holds (docs/adr/0247, D8). Refused as parse() refuses one, but
+    /// for the spelling.
+    static Trace ofValue(const SCE::Saved::JsonValue &value) {
         const std::array<detail::TraceMember, 5> known{
             {{"schema"}, {"suite"}, {"test_case"}, {"inputs"}, {"outputs", false}}};
         const auto [schema, suiteName, caseName, inputsRead, outputsRead] = detail::members(value, known, "the trace");
@@ -317,17 +343,6 @@ struct Trace {
         trace.inputs = detail::messagesOf(*inputsRead, "input");
         if (outputsRead != nullptr) {
             trace.outputs = detail::messagesOf(*outputsRead, "output");
-        }
-        const TraceRefusal notCanonical(
-            "the trace is not written in its one canonical text, the JSON Canonicalization Scheme");
-        std::string canonical;
-        try {
-            canonical = trace.canonicalText();
-        } catch (const SCE::Saved::JsonError &) {
-            throw notCanonical;
-        }
-        if (canonical != body) {
-            throw notCanonical;
         }
         return trace;
     }

@@ -57,8 +57,7 @@ std::set<std::string> namesOfTheFrames() {
 }
 
 /// Each class has the name the frames of a run give it, no two have one, and the
-/// frames name beside them only the classes of a run a manager drives, which this
-/// runtime does not state.
+/// frames name no other.
 TEST(AFailure, OfEachClassHasTheNameTheFramesOfARunGiveIt) {
     const std::vector<FailureClass> classes = {
         AdapterFailure::UpperTesterUnreachable,
@@ -69,8 +68,11 @@ TEST(AFailure, OfEachClassHasTheNameTheFramesOfARunGiveIt) {
         AdapterFailure::AdapterFailed,
         RuntimeFailure::TraceUnfit,
         RuntimeFailure::AdapterMissing,
+        RuntimeFailure::FramesNotTaken,
+        RuntimeFailure::RequestBroken,
+        RuntimeFailure::ProgramFault,
     };
-    std::set<std::string> names{"frames-not-taken", "request-broken", "program-fault"};
+    std::set<std::string> names;
     for (const FailureClass &failure : classes) {
         EXPECT_TRUE(names.insert(SCE::Test::nameOf(failure)).second)
             << SCE::Test::nameOf(failure) << " is the name of another class";

@@ -12,6 +12,12 @@
 //
 //   <runner> --trace-dir <dir> --log-dir <dir> [--record-dir <dir>] [--world <feature>,...]
 //            [--module-parameter <id>=<value>]...
+//   <runner> --managed
+//
+// `--managed` is for a test manager, a program that starts this one: it runs one test
+// case, asked for on the standard input and told of on the standard output
+// (docs/adr/0247; test/Managed.h). It stands alone, and what follows is of the other
+// use, the replay of recorded traces.
 //
 // - `--trace-dir`: the directory of the traces, `<test case>.json` each
 //   (`schemas/sce-test-trace.v1.schema.json`);
@@ -74,17 +80,23 @@
 #include "common/LogSink.h"
 #include "common/Logger.h"
 #include "common/SourceLocation.h"
+#include "test/Managed.h"
 #include "test/ModuleParameters.h"
 #include "test/Refusal.h"
 #include "test/Suite.h"
+#include "test/SystemAdapter.h"
 #include "test/Trace.h"
 #include "test/Verdict.h"
 
 namespace SCE::Test::Runner {
 
-/// The program's usage line.
+/// The program's usage, a line for each of its two uses.
 inline constexpr const char *USAGE = "usage: <runner> --trace-dir <dir> --log-dir <dir> [--record-dir <dir>] "
-                                     "[--world <feature>,...] [--module-parameter <id>=<value>]...";
+                                     "[--world <feature>,...] [--module-parameter <id>=<value>]...\n"
+                                     "usage: <runner> --managed";
+
+/// The command line of a test manager.
+inline constexpr const char *MANAGED = "--managed";
 
 /// What the command line asks of the runner.
 struct RunnerOptions {
@@ -112,6 +124,9 @@ struct RunnerOptions {
         // Every option takes one value: the line is read a pair at a time.
         for (std::size_t at = 0; at < args.size(); at += 2) {
             const std::string &option = args[at];
+            if (option == MANAGED) {
+                throw std::invalid_argument(option + " stands alone on the command line");
+            }
             if (at + 1 == args.size()) {
                 throw std::invalid_argument(option + " is given no value");
             }
@@ -256,7 +271,8 @@ inline bool report(const std::string &suite, const RunnerOptions &options, const
 /// The runner program of @p suite on the command line @p args, the program's
 /// name not among them (docs/SCE_TTCN3_LANE.md §4), which prints each test
 /// case's verdict on @p out and each reason on @p err: see the header's
-/// description. Returns the exit status.
+/// description. Returns the exit status. It replays recorded traces alone:
+/// `--managed` is of the process's own streams, and refused here.
 inline int main(const Suite &suite, const std::vector<std::string> &args, std::ostream &out, std::ostream &err) {
     RunnerOptions options;
     try {
@@ -383,26 +399,45 @@ inline constexpr LogSink STANDARD_ERROR_SINK{&standardErrorWanted, &standardErro
 }  // namespace detail
 
 /// The runner program of @p suite on the command line of a program's `main`:
-/// main() above, which prints on the standard output and the standard error.
+/// main() above, which prints on the standard output and the standard error, or on
+/// `--managed` the program of a test manager (Managed::main()), which runs a test case
+/// it asks for against the system adapter @p adapters makes for it.
+///
+/// @p adapters is asked once for each such run, when its values are judged and before
+/// the test case starts, on the thread of the run. On a system with POSIX descriptors
+/// the standard output of the process is its standard error by then, and its standard
+/// input is at its end, for it and for each process it starts. On any other the program
+/// refuses `--managed`.
 ///
 /// The program is what chooses where SCE's diagnostics go (docs/adr/0060), and
 /// it chooses the standard error before any machine runs: SCE::Logger's own
 /// sink writes them to the standard output, which here is the contract's
 /// alone. A host that calls the stream overload above chooses for itself.
-inline int main(const Suite &suite, int argc, char **argv) {
+inline int mainWith(const Suite &suite, int argc, char **argv, const AdapterFactory &adapters) {
     installLogSink(&detail::STANDARD_ERROR_SINK);
     std::vector<std::string> args;
     for (int at = 1; at < argc; ++at) {
         args.emplace_back(argv[at]);
     }
-    detail::CStreamBuffer standardOutput(stdout);
     detail::CStreamBuffer standardError(stderr);
-    std::ostream out(&standardOutput);
     std::ostream err(&standardError);
+    if (args == std::vector<std::string>{MANAGED}) {
+        const int status = Managed::main(suite, adapters, err);
+        err.flush();
+        return status;
+    }
+    detail::CStreamBuffer standardOutput(stdout);
+    std::ostream out(&standardOutput);
     const int status = main(suite, args, out, err);
     out.flush();
     err.flush();
     return status;
+}
+
+/// mainWith(), of a program with no system adapter: a test manager can have it replay a
+/// trace and nothing else.
+inline int main(const Suite &suite, int argc, char **argv) {
+    return mainWith(suite, argc, argv, AdapterFactory());
 }
 
 }  // namespace SCE::Test::Runner

@@ -17,7 +17,9 @@
 // system adapter says as it is asked. A run looks in one order for what ended
 // it, so that one that could have had two ends has the first (TestCaseEnd). A
 // caller may be handed each record of the test log as the run writes it
-// (TestCaseRun::withRecordSink()), which changes nothing the run does.
+// (TestCaseRun::withRecordSink()), which changes nothing the run does; the
+// program a test manager runs is told of what crosses the system adapter as well
+// (RunObserver).
 
 #ifndef SCE_CPP_TEST_TEST_CASE_RUN_H
 #define SCE_CPP_TEST_TEST_CASE_RUN_H
@@ -94,6 +96,12 @@ struct TestCaseError {
     std::string component;
     /// Words for a person.
     std::string detail;
+
+    /// The error in one line for a person: a dynamic error with the component it is
+    /// of.
+    std::string text() const {
+        return cause == ErrorCause::DynamicError ? component + ": " + detail : detail;
+    }
 };
 
 /// The outcome of one test case: its verdict, the instant it ended at, the
@@ -353,6 +361,98 @@ private:
 using RecordSink = std::function<void(const TestLogRecord &)>;
 
 /**
+ * @brief Whoever is told of a run as it goes: what it writes and what crosses its
+ *        system adapter, in the order the run makes them
+ *
+ * Every call is made on the thread that drives the run, and none inside a call of
+ * the SystemAdapter. A failure one answers is a failure of the test system: it is
+ * kept until the next boundary of a round, as that of a send is, and the first of
+ * the two stands. The adapter is asked and handed everything until then. What one
+ * throws is no answer: the observer is told no more, and it leaves the run at that
+ * boundary.
+ */
+class RunObserver {
+public:
+    /// How a call went: none, or the failure of the test system it is.
+    using Told = std::optional<RunFailure>;
+
+    virtual ~RunObserver() = default;
+
+    /// The adapter has started the clock of the run, @p clock: the first call of a
+    /// run whose test case starts, and none of one whose does not.
+    virtual void started(const Clock &clock) = 0;
+
+    /// The run wrote @p record into its test log.
+    virtual Told recorded(const TestLogRecord &record) = 0;
+
+    /// @p crossing came in on @p systemPort, as the run takes it at @p at: each
+    /// input the adapter handed over in one answer, before the record of any.
+    virtual Told taken(Instant at, const std::string &systemPort, const Crossing &crossing) = 0;
+
+    /// The adapter took @p crossing, sent to @p systemPort at @p at: directly after
+    /// the record that it was sent.
+    virtual Told sent(Instant at, const std::string &systemPort, const Crossing &crossing) = 0;
+
+    /// The adapter did not take @p crossing: the send of it failed, or one before it
+    /// had. In the place of sent().
+    virtual Told unsent(Instant at, const std::string &systemPort, const Crossing &crossing) = 0;
+
+    /// The run is ending because of the stop: the failure of the test system it was
+    /// raised for, or none where whoever raised it asked for the end.
+    virtual Told stopped() = 0;
+};
+
+namespace detail {
+
+/// The sink of TestCaseRun::withRecordSink(), which is told of the records alone.
+class Records final : public RunObserver {
+public:
+    explicit Records(RecordSink sink) : sink_(std::move(sink)) {}
+
+    void started(const Clock &) override {}
+
+    Told recorded(const TestLogRecord &record) override {
+        sink_(record);
+        return std::nullopt;
+    }
+
+    Told taken(Instant, const std::string &, const Crossing &) override {
+        return std::nullopt;
+    }
+
+    Told sent(Instant, const std::string &, const Crossing &) override {
+        return std::nullopt;
+    }
+
+    Told unsent(Instant, const std::string &, const Crossing &) override {
+        return std::nullopt;
+    }
+
+    Told stopped() override {
+        return std::nullopt;
+    }
+
+private:
+    RecordSink sink_;
+};
+
+/// Makes @p call; the failure of the test system it is where the call throws, a
+/// fault of the program (docs/adr/0247, D6), and none where it returns.
+template <typename Call> std::optional<RunFailure> caught(Call &&call) {
+    const std::string stopped = "the program stopped on an exception nothing took";
+    try {
+        std::forward<Call>(call)();
+        return std::nullopt;
+    } catch (const std::exception &thrown) {
+        return RunFailure{RuntimeFailure::ProgramFault, std::nullopt, stopped + ": " + thrown.what()};
+    } catch (...) {
+        return RunFailure{RuntimeFailure::ProgramFault, std::nullopt, stopped};
+    }
+}
+
+}  // namespace detail
+
+/**
  * @brief One run of one test case (§2.3, §3, §4.9 to §4.11, §5)
  *
  * The components run on the calling thread, in the order they were created;
@@ -376,7 +476,7 @@ public:
     /// still here, and hand the adapter and the sink nothing.
     ~TestCaseRun() {
         unhanded_ = true;
-        const RecordSink told = std::exchange(sink_, nullptr);
+        const std::unique_ptr<RunObserver> told = std::move(observer_);
         std::exchange(entities_, {}).clear();
     }
 
@@ -411,7 +511,15 @@ public:
     /// dynamic error or the first send that failed: a message sent after that has its
     /// record and is not handed on (docs/SCE_TEST_PROFILE.md §12.5).
     TestCaseRun &withRecordSink(RecordSink sink) {
-        sink_ = std::move(sink);
+        observer_ = sink ? std::make_unique<detail::Records>(std::move(sink)) : nullptr;
+        return *this;
+    }
+
+    /// Has @p observer told of the run as it goes, in place of any other, and its
+    /// end be without the lines and the records that were told. Returns this run.
+    TestCaseRun &toldTo(std::unique_ptr<RunObserver> observer) {
+        observer_ = std::move(observer);
+        keeps_ = false;
         return *this;
     }
 
@@ -450,21 +558,35 @@ public:
     /// sink, leaves the run from here, one of a send or of the sink at the next
     /// boundary of a round, and the adapter is not closed.
     TestCaseEnd runUnlessStopped(const Stop &stop) {
-        if (std::exchange(ran_, true)) {
-            throw std::logic_error("a run of a test case is made once, and a second is another TestCaseRun");
-        }
-        TestCaseEnd end = endOf(drive(stop));
-        if (fault_) {
-            // The sink's, of a record the end of the test case wrote.
-            std::rethrow_exception(fault_);
-        }
+        beginOnce();
+        TestCaseEnd end = runOver(stop);
         // Last, once the run is over: what the close says is of the whole run.
-        try {
-            adapter_.close();
-        } catch (const TestSystemFailure &stated) {
-            return failedToClose(end, stated.failure());
+        const std::optional<RunFailure> failure = closed();
+        return failure ? TestCaseEnd(failedToClose(end, *failure)) : end;
+    }
+
+    /// runUnlessStopped(), where an exception nothing took is a failure of the test
+    /// system as well (RuntimeFailure::ProgramFault, docs/adr/0247, D6). It is no
+    /// answer of the adapter, which is then not closed: whoever holds it destroys it
+    /// once this run is destroyed.
+    ///
+    /// What the run held when it was thrown stands as it was left, so of a failed
+    /// run its records are the ones written until then. It is for a program that
+    /// ends with the run.
+    TestCaseEnd runCaught(const Stop &stop) {
+        beginOnce();
+        std::optional<TestCaseEnd> end;
+        if (const std::optional<RunFailure> fault =
+                detail::caught([this, &end, &stop] { end.emplace(runOver(stop)); })) {
+            TestCaseResult written = std::exchange(result_, TestCaseResult{});
+            return FailedRun{now_, std::move(written.log), std::move(written.records), *fault, std::nullopt};
         }
-        return end;
+        std::optional<RunFailure> failure;
+        const std::optional<RunFailure> fault = detail::caught([this, &failure] { failure = closed(); });
+        if (fault) {
+            failure = fault;
+        }
+        return failure ? TestCaseEnd(failedToClose(*end, *failure)) : std::move(*end);
     }
 
 private:
@@ -482,6 +604,32 @@ private:
 
     // ── The run, and what ends it (§12.4) ────────────────────────────
 
+    void beginOnce() {
+        if (std::exchange(ran_, true)) {
+            throw std::logic_error("a run of a test case is made once, and a second is another TestCaseRun");
+        }
+    }
+
+    /// Runs the test case until the run is over, the adapter still to be closed.
+    TestCaseEnd runOver(const Stop &stop) {
+        TestCaseEnd end = endOf(drive(stop));
+        if (fault_) {
+            // The observer's, of what it was told as the run ended.
+            std::rethrow_exception(fault_);
+        }
+        return end;
+    }
+
+    /// Closes the adapter: how that failed, or none.
+    std::optional<RunFailure> closed() {
+        try {
+            adapter_.close();
+            return std::nullopt;
+        } catch (const TestSystemFailure &stated) {
+            return stated.failure();
+        }
+    }
+
     /// What ended a run (TestCaseEnd).
     enum class Cause : std::uint8_t { End, Stop, Failure };
 
@@ -493,11 +641,17 @@ private:
         if (stop.isStopped()) {
             return Cause::Stop;
         }
-        // What moves `NOW` changes nothing the run does: it goes to the instants
-        // the adapter answers, however they come.
-        if (!answerOf([this] { return adapter_.start(); }, stop)) {
+        const std::optional<Clock> clock = answerOf([this] { return adapter_.start(); }, stop);
+        if (!clock) {
             return failure_ ? Cause::Failure : Cause::Stop;
         }
+        // What moves `NOW` changes nothing the run does: it goes to the instants
+        // the adapter answers, however they come. Whoever is told of the run may
+        // have to know.
+        tell([&clock](RunObserver &observer) -> RunObserver::Told {
+            observer.started(*clock);
+            return std::nullopt;
+        });
         trace(TestLog::TestCaseStarted{});
         createEntity(MTC_NAME, configuration_.mtcType);
         while (true) {
@@ -529,25 +683,27 @@ private:
         unhanded_ = true;
         std::vector<Entity> removed;
         if (cause == Cause::End) {
+            // The end of the test case is a record too, which whoever is told of the
+            // run may have been the first to fail at.
             removed = finish();
+        } else if (cause == Cause::Stop) {
+            tell([](RunObserver &observer) { return observer.stopped(); });
         }
-        // The sink goes with what was written, and last: letting go of what it holds
-        // is a call into its owner.
-        const RecordSink told = std::exchange(sink_, nullptr);
+        // The observer goes with what was written, and last: letting go of what it
+        // holds is a call into its owner.
+        const std::unique_ptr<RunObserver> told = std::move(observer_);
         TestCaseResult written = std::exchange(result_, TestCaseResult{});
         removed.clear();
         // Taken out of the run before one is destroyed, so that a machine that
         // looks for another as it goes finds none.
         std::exchange(entities_, {}).clear();
-        switch (cause) {
-        case Cause::End:
-            return TestCaseEnd(std::move(written));
-        case Cause::Stop:
-            return StoppedRun{now_, std::move(written.log), std::move(written.records)};
-        case Cause::Failure:
-            break;
+        if (failure_) {
+            return FailedRun{now_, std::move(written.log), std::move(written.records), *failure_, std::nullopt};
         }
-        return FailedRun{now_, std::move(written.log), std::move(written.records), *failure_, std::nullopt};
+        if (cause == Cause::Stop) {
+            return StoppedRun{now_, std::move(written.log), std::move(written.records)};
+        }
+        return TestCaseEnd(std::move(written));
     }
 
     /// The run that had the end @p end, where the adapter was then closed and
@@ -600,6 +756,32 @@ private:
         }
     }
 
+    /// The exception being handled is no answer of whoever threw it. It is kept until
+    /// the next boundary of a round, where it leaves the run, so that no component's
+    /// machine, inside which it may have been thrown, sees it. The first is kept.
+    void faulted() {
+        if (!fault_) {
+            fault_ = std::current_exception();
+        }
+    }
+
+    /// Tells whoever is told of the run, if anyone is, by @p call.
+    template <typename Call> void tell(Call &&call) {
+        if (!observer_) {
+            return;
+        }
+        RunObserver::Told told;
+        try {
+            told = std::forward<Call>(call)(*observer_);
+        } catch (...) {
+            faulted();
+            observer_ = nullptr;
+        }
+        if (told) {
+            failed(*told);
+        }
+    }
+
     // ── The round (§3.2, §12.4) ──────────────────────────────────────
 
     /// One round. It is cut short where @p stop is raised while the adapter is
@@ -611,6 +793,11 @@ private:
         auto due = answerOf([this] { return adapter_.takeInputsDue(now_); }, stop);
         if (!due) {
             return;
+        }
+        // Each of them crossed, the ones a dynamic error keeps from being delivered
+        // among them (docs/adr/0247, D8).
+        for (const auto &input : *due) {
+            tell([this, &input](RunObserver &observer) { return observer.taken(now_, input.first, input.second); });
         }
         for (auto &[systemPort, crossing] : *due) {
             // docs/adr/0102, section 2.3: nothing more is delivered once a dynamic
@@ -864,22 +1051,22 @@ private:
     /// the adapter is handed nothing: a system under test that got the second of
     /// two messages and not the first would have seen an exchange no test case
     /// describes (docs/adr/0247, D8).
-    ///
-    /// The call is made from inside a component's machine, so what it throws is
-    /// kept until the next boundary of a round, and no machine sees it.
     void hand(const std::string &systemPort, const Crossing &crossing) {
-        if (unhanded_) {
-            return;
+        if (!unhanded_) {
+            try {
+                adapter_.send(systemPort, crossing, now_);
+            } catch (const TestSystemFailure &stated) {
+                unhanded_ = true;
+                failed(stated.failure());
+            } catch (...) {
+                unhanded_ = true;
+                faulted();
+            }
         }
-        try {
-            adapter_.send(systemPort, crossing, now_);
-        } catch (const TestSystemFailure &stated) {
-            unhanded_ = true;
-            failed(stated.failure());
-        } catch (...) {
-            unhanded_ = true;
-            fault_ = std::current_exception();
-        }
+        // It crossed where the adapter is handed the next one still.
+        tell([this, &systemPort, &crossing](RunObserver &observer) {
+            return unhanded_ ? observer.unsent(now_, systemPort, crossing) : observer.sent(now_, systemPort, crossing);
+        });
     }
 
     void deliverInput(const std::string &systemPort, Crossing crossing) {
@@ -963,27 +1150,19 @@ private:
     }
 
     void record(const std::string &component, LogKind kind, std::string detail) {
+        if (!keeps_) {
+            return;
+        }
         result_.log.push_back(LogRecord{now_, component, kind, std::move(detail)});
     }
 
-    /// A record of the test log, at `NOW`: kept, and handed to the sink of the run,
-    /// where it has one. The one place a record is written.
-    ///
-    /// Most records are written from inside a component's machine, so what the sink
-    /// throws is kept until the next boundary of a round, and no machine sees it.
-    /// The sink is then told no more.
+    /// A record of the test log, at `NOW`: told to whoever is told of the run, and
+    /// kept where its end is to hold it. The one place a record is written.
     void trace(TestLogEvent event) {
-        result_.records.push_back(TestLogRecord{now_, std::move(event)});
-        if (!sink_) {
-            return;
-        }
-        try {
-            sink_(result_.records.back());
-        } catch (...) {
-            if (!fault_) {
-                fault_ = std::current_exception();
-            }
-            sink_ = nullptr;
+        TestLogRecord written{now_, std::move(event)};
+        tell([&written](RunObserver &observer) { return observer.recorded(written); });
+        if (keeps_) {
+            result_.records.push_back(std::move(written));
         }
     }
 
@@ -1003,14 +1182,16 @@ private:
     /// The failure of the test system the run ends by at the next boundary of a
     /// round: the first.
     std::optional<RunFailure> failure_;
-    /// What a send threw that is no failure of the test system, or the sink, which
-    /// leaves the run there.
+    /// What a send threw that is no failure of the test system, or the observer,
+    /// which leaves the run there.
     std::exception_ptr fault_;
     /// The adapter is handed nothing more: a send failed, or the run is over.
     bool unhanded_ = false;
-    /// Who is told of each record of the test log; none where nobody asked, once it
-    /// has thrown, and once the run is over.
-    RecordSink sink_;
+    /// Who is told of the run; none where nobody asked, once it has thrown, and once
+    /// the run is over.
+    std::unique_ptr<RunObserver> observer_;
+    /// The end of the run holds what it wrote.
+    bool keeps_ = true;
     /// The run was made.
     bool ran_ = false;
     TestCaseResult result_;
