@@ -2704,6 +2704,9 @@ enum HostLinkContext {
         /// Under `receipt: durable` (docs/adr/0109, D10), how the machine's durable bindings
         /// send; `None` for `receipt: transport`.
         receipt: Option<super::deploy::ReceiptConfig>,
+        /// `members.person.proof` of the machine (docs/adr/0117, the amendment of 2026-12-27);
+        /// `None` where its instances act for nobody.
+        person: Option<super::deploy::PersonProof>,
         /// The values of the peer the machine's instances may subscribe to over the binding
         /// (docs/adr/0152, D6).
         subscribed: Vec<super::subscribable::SubscribedValue>,
@@ -2932,6 +2935,10 @@ fn generate_host_mesh(
                     verify: verify.clone(),
                     receipt: (*receipt == super::deploy::ReceiptMode::Durable)
                         .then_some(machine_receipt),
+                    person: open_members
+                        .get(deploy_machine_name)
+                        .and_then(|members| members.person)
+                        .map(|person| person.proof),
                     subscribed: values
                         .subscribed
                         .get(t.target.name())

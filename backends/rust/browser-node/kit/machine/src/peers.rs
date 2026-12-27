@@ -10,7 +10,7 @@
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::peers::{
     EdgeRates, Follows, HttpsAuthenticator, Instances, KeyFrom, Machine, Members, OpenPeer, Peer,
-    PeerLink, Receipt, Sessions, Subscribable, Subscribed,
+    PeerLink, PersonProof, Receipt, Sessions, Subscribable, Subscribed,
 };
 use sce_rust_mesh::router::{PeerConfig, Responders};
 
@@ -65,6 +65,9 @@ pub static VIEWER: Machine = Machine {
             hold_ms: 1_000,
             verify: None,
             receipt: Receipt::Transport,
+            // A page's settings may ask for a person all the same, or for none
+            // (`sce_rust_mesh::page`), which is how the kit has pages of each kind.
+            person: Some(PersonProof::Accepted),
             subscribed: &[Subscribed {
                 value: BOARD,
                 key_from: KeyFrom::One,

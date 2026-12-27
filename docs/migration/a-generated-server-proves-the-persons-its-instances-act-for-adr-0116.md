@@ -5,7 +5,7 @@ A server of `servers:` serves a machine that reads the person an instance acts f
 configuration names. The open machine says how long an offer waits for its proof and whether every instance needs one:
 `members.person: { login_ms, proof: required | accepted }`.
 
-No client SCE generates joins with a proof yet. A build of a server that requires one says so.
+A page's node and a Rust client bring one, and a build of a server that requires one says how.
 
 ## Who it concerns
 

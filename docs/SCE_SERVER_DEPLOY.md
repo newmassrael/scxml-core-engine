@@ -148,8 +148,8 @@ Not built, and a server must not count on them:
   that posts notifications or has a model generate, for which the reference host has no adapter; one that runs a script
   engine, samples an input at each turn, calls a function of its host outside a seam, or reads a value its opener gives.
   A program written by hand can serve these.
-- A client SCE generates that joins with a proof of a person: where a deployment requires one of every instance
-  (`members.person`, section 2.5), its clients are written by hand, and a build of the server says so.
+- A C++ client that joins with a proof of a person: where a deployment requires one of every instance (`members.person`,
+  section 2.5), its instance is a page's node or a Rust client, and is refused for C++. A build of the server says so.
 - A store on media several machines share, and an exchange routed to the process that holds its key's lease (ADR
   0109, D18): its direction is decided and it is built only once a deployment measures one active process with a
   standby as not enough (section 6).

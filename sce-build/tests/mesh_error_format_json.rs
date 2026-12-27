@@ -468,6 +468,7 @@ fn an_https_dialing_binding_reaches_the_rust_peer_table_with_its_url_and_hold() 
         "url: \"https://cal.example/api\",",
         "authenticator: sce_rust_mesh::peers::HttpsAuthenticator::Install,",
         "hold_ms: 9000,",
+        "person: None,",
     ] {
         assert!(table.contains(line), "missing `{line}`:\n{table}");
     }

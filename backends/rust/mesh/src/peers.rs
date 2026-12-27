@@ -70,6 +70,10 @@ pub enum PeerLink {
         /// [`Receipt::Durable`] the client acknowledges only what a durable checkpoint of its own
         /// holds, and keeps what it sends in its checkpoint until a `200` carried it.
         receipt: Receipt,
+        /// deploy.yaml's `members.person.proof` of this machine, whose instances act for people
+        /// (docs/adr/0117, the amendment of 2026-12-27); `None` for one whose instances act for
+        /// nobody, and for one that is not open.
+        person: Option<PersonProof>,
         /// The values of the peer this machine may subscribe to over the binding (docs/adr/0152,
         /// D1 and D6): each a `subscribable:` entry of the peer whose audience admits this
         /// machine. Empty for a binding that carries no subscription.
@@ -282,6 +286,17 @@ pub enum HttpsAuthenticator {
     /// Every request signed by the client's Ed25519 key, pinned at the first exchange or
     /// registered by the server's host (docs/adr/0109, D9; SCE_MESH.md section 22.9).
     Key,
+}
+
+/// Whether an instance of an open machine may act for nobody (deploy.yaml's `members.person.proof`;
+/// docs/adr/0116, the amendment of 2026-12-27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersonProof {
+    /// Every instance joins with a proof of a person: a join that announces none is offered
+    /// nothing, and a member that acts for nobody, made before a proof was required, stands no more.
+    Required,
+    /// An instance may join with a proof or act for nobody.
+    Accepted,
 }
 
 /// A value of a peer this machine may subscribe to over the `https` binding it dials
@@ -1124,6 +1139,7 @@ mod tests {
                     window,
                     retry_ms: 1_000,
                 },
+                person: None,
                 subscribed: &[],
             },
         }]));
@@ -1204,6 +1220,7 @@ mod tests {
             hold_ms: 25_000,
             verify: None,
             receipt: Receipt::Transport,
+            person: None,
             subscribed: &[],
         };
         assert!(!at_receipt_of_transport.acknowledges_once_durable(Instances::One));

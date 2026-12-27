@@ -166,6 +166,7 @@ impl ClientSettings {
             hold_ms,
             verify,
             receipt,
+            person,
             subscribed,
         } = peer.link
         else {
@@ -187,6 +188,7 @@ impl ClientSettings {
             verify: trusted,
             durable: matches!(receipt, Receipt::Durable { .. }),
             subscribed: subscribed.to_vec(),
+            person,
             ..ClientSettings::new(url, own, peer.name, credential)
         })
     }
@@ -879,6 +881,7 @@ mod tests {
                 hold_ms: 9_000,
                 verify: None,
                 receipt: Receipt::Transport,
+                person: None,
                 subscribed: &[],
             },
         }
@@ -933,6 +936,7 @@ mod tests {
                 hold_ms: 9_000,
                 verify: Some("servers"),
                 receipt: Receipt::Transport,
+                person: None,
                 subscribed: &[],
             },
             ..dialed(HttpsAuthenticator::Key)
@@ -964,6 +968,33 @@ mod tests {
             .is_none(),
             "a token for the `key` authenticator"
         );
+    }
+
+    /// docs/adr/0117, the amendment of 2026-12-27: a machine whose deployment lets instances act
+    /// for people gives its client the deployment's word, and an instance that is to prove a person
+    /// is told so. Red if `from_peer` leaves the word out, whose client would join for nobody.
+    #[test]
+    fn a_dialing_link_says_whether_an_instance_acts_for_a_person() {
+        use crate::peers::PersonProof::{Accepted, Required};
+        for proof in [None, Some(Accepted), Some(Required)] {
+            let peer = Peer {
+                link: PeerLink::HttpsDial {
+                    url: "https://cal.example/api",
+                    authenticator: HttpsAuthenticator::Key,
+                    hold_ms: 9_000,
+                    verify: None,
+                    receipt: Receipt::Transport,
+                    person: proof,
+                    subscribed: &[],
+                },
+                ..dialed(HttpsAuthenticator::Key)
+            };
+            let key = Credential::Key(super::super::signature::RequestSigner::new(
+                sce_rust_crypto::ed25519::KeyPair::from_seed(&[5u8; 32]),
+            ));
+            let settings = ClientSettings::from_peer("phone", &peer, key, None).expect("a key");
+            assert_eq!(settings.person, proof);
+        }
     }
 
     #[test]

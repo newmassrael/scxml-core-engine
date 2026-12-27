@@ -1498,8 +1498,9 @@ impl<'a> Declared<'a> {
             .collect()
     }
 
-    /// What a build of the server says beside its files: an open machine every instance of which
-    /// is to prove a person, which no client the generator writes does.
+    /// What a build of the server says beside its files: of an open machine every instance of which
+    /// is to prove a person, which clients can join (docs/adr/0117, point 11 of the amendment of
+    /// 2026-12-27).
     pub fn notices(&self) -> Vec<String> {
         self.people()
             .into_iter()
@@ -1507,9 +1508,10 @@ impl<'a> Declared<'a> {
             .map(|(name, _)| {
                 format!(
                     "Warning: server '{}' takes an instance of '{name}' only with a proof of a \
-                     person (`members.person.proof: required`), and no client SCE generates \
-                     carries one: a client of '{name}' joins as SCE_MESH.md section 22.4 has it, \
-                     written by hand",
+                     person (`members.person.proof: required`): a page brings one where its node's \
+                     settings say `person: \"required\"` and it calls `signIn()`, and a Rust client \
+                     where its host calls `HttpsClient::sign_in` and `prove`; any other joins as \
+                     SCE_MESH.md section 22.4 has it, written by hand",
                     self.name
                 )
             })
@@ -2555,7 +2557,7 @@ topology:
             panic!("{:?}", desk.notices());
         };
         assert!(
-            said.contains("'phone'") && said.contains("written by hand"),
+            said.contains("'phone'") && said.contains("`signIn()`") && said.contains("`prove`"),
             "{said}"
         );
         let accepted = REQUIRED.replace("required", "accepted");

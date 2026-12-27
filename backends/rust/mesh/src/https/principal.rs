@@ -46,6 +46,9 @@ use sce_rust_session_store::{
 };
 
 use crate::peers::instance_peer;
+/// deploy.yaml's word for whether an instance may act for nobody, which the peer table of its
+/// machine carries too.
+pub use crate::peers::PersonProof;
 
 /// The name the challenge is a hash under, so that no hash of the same values made for another
 /// purpose is one.
@@ -317,17 +320,6 @@ pub struct Login {
     pub person_ttl_ms: u64,
     /// Whether every instance acts for a person.
     pub proof: PersonProof,
-}
-
-/// Whether an instance of an open machine may act for nobody (docs/adr/0116, the amendment of
-/// 2026-12-27).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PersonProof {
-    /// Every instance joins with a proof of a person: a join that announces none is offered
-    /// nothing, and a member that acts for nobody, made before a proof was required, stands no more.
-    Required,
-    /// An instance may join with a proof or act for nobody.
-    Accepted,
 }
 
 /// The exchange that confirms an offer with a proof of a person: who sent it, the key that signed

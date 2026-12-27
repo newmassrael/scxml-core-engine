@@ -58,7 +58,7 @@ use crate::endpoint::{
 use crate::key::key_in;
 use crate::link::{deliver, LinkEvent};
 use crate::outbound::Attempts;
-use crate::peers::{KeyFrom, Machine, PeerLink, Receipt, Subscribed};
+use crate::peers::{KeyFrom, Machine, PeerLink, PersonProof, Receipt, Subscribed};
 use crate::rpc::{uuid_text, uuid_v7};
 use crate::served::{ServedMachine, TICKS_PER_RUN};
 
@@ -330,7 +330,7 @@ impl<P: PersistentPolicy> Page<P> {
     /// `settings` are the node's (JSON): its `server`, which must be the one server the table
     /// dials over `https`, and, for an instance of an open machine, its `instance`, which the
     /// router speaks as. The values it lists as `subscribed` are the ones the binding lists, each
-    /// by its record.
+    /// by its record; and `person` asks for people as the binding does.
     /// The effects of the start are the first input's ([`Self::woken`]).
     pub fn start(
         table: &'static Machine,
@@ -358,7 +358,11 @@ impl<P: PersistentPolicy> Page<P> {
         let server = text("server")?
             .ok_or_else(|| PageError::Settings("`server` is missing".to_string()))?;
         let instance = text("instance")?;
-        let (name, subscribed) = dialed(table)?;
+        let Dialed {
+            server: name,
+            person,
+            subscribed,
+        } = dialed(table)?;
         if name != server {
             return Err(PageError::OtherServer {
                 table: name,
@@ -366,6 +370,7 @@ impl<P: PersistentPolicy> Page<P> {
             });
         }
         same_subscriptions(&settings, name, subscribed)?;
+        asks_for_people(text("person")?.as_deref(), name, person)?;
         let mut router = table
             .router()
             .map_err(|error| PageError::Router(alloc::format!("{error:?}")))?;
@@ -507,28 +512,71 @@ impl<P: PersistentPolicy> PageMachine for Page<P> {
     }
 }
 
-/// The one server `table` dials over `https`, and the values of it the binding may subscribe
-/// to: what a page's node is a client of.
-fn dialed(table: &'static Machine) -> Result<(&'static str, &'static [Subscribed]), PageError> {
+/// What a page's node is a client of, as the one `https` binding its machine dials says it.
+#[derive(Debug, PartialEq, Eq)]
+struct Dialed {
+    server: &'static str,
+    /// Whether an instance may act for nobody; `None` where none acts for a person.
+    person: Option<PersonProof>,
+    /// The values of the server the binding may subscribe to.
+    subscribed: &'static [Subscribed],
+}
+
+/// The one server `table` dials over `https`.
+fn dialed(table: &'static Machine) -> Result<Dialed, PageError> {
     let mut dialed = table.peers.iter().filter_map(|peer| match &peer.link {
         PeerLink::HttpsDial {
             receipt,
+            person,
             subscribed,
             ..
         } => Some((
-            peer.name,
+            Dialed {
+                server: peer.name,
+                person: *person,
+                subscribed,
+            },
             matches!(receipt, Receipt::Durable { .. }),
-            *subscribed,
         )),
         _ => None,
     });
-    let (Some((server, durable, subscribed)), None) = (dialed.next(), dialed.next()) else {
+    let (Some((dialed, durable)), None) = (dialed.next(), dialed.next()) else {
         return Err(PageError::NoServer(table.name));
     };
     if durable {
-        return Err(PageError::Durable(server));
+        return Err(PageError::Durable(dialed.server));
     }
-    Ok((server, subscribed))
+    Ok(dialed)
+}
+
+/// Whether `stated`, the node's setting `person`, asks for people as the deployment of the binding
+/// to `server` does (docs/adr/0117, D11 and the amendment of 2026-12-27). A node may ask more of
+/// whoever sits before it than its deployment, a person where one is only accepted, and never less:
+/// one that joins for nobody where a person is required is taken by no server, and one that asks for
+/// a person where nobody's proof is judged finds nothing to sign them in with.
+fn asks_for_people(
+    stated: Option<&str>,
+    server: &str,
+    bound: Option<PersonProof>,
+) -> Result<(), PageError> {
+    let deployed = match bound {
+        None => "acts for no person",
+        Some(PersonProof::Required) => "has to prove a person",
+        Some(PersonProof::Accepted) => "may prove a person",
+    };
+    let agrees = match bound {
+        None => stated.is_none(),
+        Some(PersonProof::Required) => stated == Some("required"),
+        Some(PersonProof::Accepted) => true,
+    };
+    if agrees {
+        return Ok(());
+    }
+    Err(PageError::Settings(alloc::format!(
+        "the node's settings say {} of `person`, and by the binding to {server} an instance \
+         {deployed} (`members.person.proof`)",
+        stated.map_or_else(|| "nothing".to_string(), |word| alloc::format!("{word:?}")),
+    )))
 }
 
 /// Whether the node's `settings` list as `subscribed` the values the binding to `server` lists,
@@ -722,6 +770,7 @@ mod tests {
                 hold_ms: 2_000,
                 verify: None,
                 receipt,
+                person: Some(PersonProof::Accepted),
                 subscribed: SUBSCRIBED,
             },
         };
@@ -881,9 +930,14 @@ mod tests {
     /// first of two servers, or a durable binding.
     #[test]
     fn a_page_dials_one_server_and_no_durable_binding() {
-        let (server, subscribed) = dialed(table(Receipt::Transport, &[])).expect("one server");
-        assert_eq!(server, "kit");
-        assert_eq!(subscribed.len(), 2);
+        assert_eq!(
+            dialed(table(Receipt::Transport, &[])),
+            Ok(Dialed {
+                server: "kit",
+                person: Some(PersonProof::Accepted),
+                subscribed: SUBSCRIBED,
+            })
+        );
         assert_eq!(
             dialed(table(Receipt::Transport, &["other"])),
             Err(PageError::NoServer("phone"))
@@ -893,6 +947,34 @@ mod tests {
             retry_ms: 1_000,
         };
         assert_eq!(dialed(table(durable, &[])), Err(PageError::Durable("kit")));
+    }
+
+    /// docs/adr/0117, D11 and the amendment of 2026-12-27: a page's node asks for people as its
+    /// machine's deployment does, or for a person where one may act for nobody. Red if a node that
+    /// joins for nobody is taken where a person is required, or one that asks for a person where no
+    /// server judges a proof.
+    #[test]
+    fn the_nodes_settings_ask_for_people_as_the_deployment_does() {
+        use PersonProof::{Accepted, Required};
+        let (required, accepted) = (Some("required"), Some("accepted"));
+        for (bound, stated, taken) in [
+            (None, None, true),
+            (None, accepted, false),
+            (None, required, false),
+            (Some(Accepted), None, true),
+            (Some(Accepted), accepted, true),
+            (Some(Accepted), required, true),
+            (Some(Required), None, false),
+            (Some(Required), accepted, false),
+            (Some(Required), required, true),
+        ] {
+            let judged = asks_for_people(stated, "kit", bound);
+            assert_eq!(
+                judged.is_ok(),
+                taken,
+                "{stated:?} under {bound:?}: {judged:?}"
+            );
+        }
     }
 
     /// docs/adr/0152, D6 and D7: the node presents each value by the record its settings give

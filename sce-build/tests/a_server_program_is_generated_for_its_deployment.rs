@@ -199,14 +199,14 @@ fn a_provisioning_endpoint_takes_its_issuer_from_the_operators_file() {
 /// docs/adr/0116, the amendment of 2026-12-27: a machine that reads the person an instance acts
 /// for is served, its root says how the persons are proved, and the schema of its configuration asks
 /// for the provider whole. Red if the root or the schema says nothing of them, or if an operator who
-/// requires a proof is not told that no generated client carries one.
+/// requires a proof is not told which clients bring one.
 #[test]
 fn a_server_proved_its_persons_asks_its_operator_for_their_provider() {
     let out = tempfile::tempdir().expect("an output directory");
     let ran = orchestrate(CLUB, "club", "rust", out.path(), &[]);
     assert!(ran.status.success(), "{}", stderr(&ran));
     assert!(
-        stderr(&ran).contains("no client SCE generates carries one"),
+        stderr(&ran).contains("a page brings one where its node's settings say"),
         "{}",
         stderr(&ran)
     );
@@ -259,7 +259,8 @@ fn a_server_proved_its_persons_asks_its_operator_for_their_provider() {
 /// an instance only with a proof of a person is refused for a backend whose client brings none, by
 /// a code of its own that names the machine. Red if it is generated, if its author is told of the
 /// durable receipt first and of the proof after it, or if a machine that may join for nobody is
-/// refused for the proof.
+/// refused for the proof. The Rust instance is generated, and its peer table says whether it may act
+/// for nobody: red if the table leaves the word out, whose client would join for nobody.
 #[test]
 fn a_client_that_has_to_prove_a_person_is_refused_where_its_core_cannot() {
     let scratch = tempfile::tempdir().expect("a directory for the deployments");
@@ -308,6 +309,19 @@ fn a_client_that_has_to_prove_a_person_is_refused_where_its_core_cannot() {
         "mesh/codegen-durable-receipt-unsupported",
     );
     assert_eq!(code_of("required", "rust"), None);
+    assert_eq!(code_of("accepted", "rust"), None);
+    // The instance's own table tells its client the deployment's word.
+    for (proof, word) in [("required", "Required"), ("accepted", "Accepted")] {
+        let written = scratch.path().join("deployments").join(proof).join("rust");
+        let table = std::fs::read_dir(&written)
+            .expect("the machine's files")
+            .map(|entry| entry.expect("a file").path())
+            .find(|path| path.to_string_lossy().ends_with("_mesh_peers.rs"))
+            .unwrap_or_else(|| panic!("no peer table in {}", written.display()));
+        let table = std::fs::read_to_string(table).expect("the peer table");
+        let line = format!("person: Some(sce_rust_mesh::peers::PersonProof::{word}),");
+        assert!(table.contains(&line), "missing `{line}`:\n{table}");
+    }
     assert_eq!(code_of("required", "cpp").as_deref(), Some(proof));
     assert_eq!(code_of("required", "kotlin").as_deref(), Some(durable));
     assert_eq!(code_of("accepted", "cpp").as_deref(), Some(durable));

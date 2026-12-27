@@ -15,6 +15,11 @@ sce_rust_mesh::peers::HttpsAuthenticator::{% if word == "bearer" %}Bearer{% elif
 {%- macro receipt(durable) -%}
 {%- if durable %}sce_rust_mesh::peers::Receipt::Durable { window: {{ durable.window }}, retry_ms: {{ durable.retry_ms }} }{% else %}sce_rust_mesh::peers::Receipt::Transport{% endif %}
 {%- endmacro %}
+{#- Whether an instance of the machine may act for nobody, `members.person.proof`, or none where
+    its instances act for no person (docs/adr/0117, the amendment of 2026-12-27). -#}
+{%- macro person_proof(proof) -%}
+{%- if proof == "required" %}Some(sce_rust_mesh::peers::PersonProof::Required){% elif proof == "accepted" %}Some(sce_rust_mesh::peers::PersonProof::Accepted){% else %}None{% endif %}
+{%- endmacro %}
 {#- Where a keyed pool reads a session's key: `topology::KeyedPool::key_from`, a
     `SessionKeySource` written as `{"source": "field", "field": <name>}`, `{"source": "client"}`
     or `{"source": "one"}`, the last a pool that keeps one session (docs/adr/0114, D4). The
@@ -148,6 +153,7 @@ pub const MACHINE: Machine = Machine {
                 hold_ms: {{ peer.link.hold_ms }},
                 verify: {{ optional_name(peer.link.verify) }},
                 receipt: {{ receipt(peer.link.receipt) }},
+                person: {{ person_proof(peer.link.person) }},
 {#- The values of the peer this machine's instances may subscribe to over the binding
     (docs/adr/0152, D6), as `subscribable::values` read them against the document: where the
     publisher reads a session's key, and the record `field.notify.<value>` is read by. -#}

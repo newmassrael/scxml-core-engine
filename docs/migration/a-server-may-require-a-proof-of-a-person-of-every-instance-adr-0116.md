@@ -16,4 +16,5 @@ A program that calls `HttpsServer::keep_principals`, builds a `Terms` of the mem
   person_ttl_ms, proof: PersonProof::Accepted })]` is what one `Login` said before. A machine left out keeps no people.
 - Write `proof_required: false` where you make a `Terms`.
 - Hold a store of your own to `a_member_acts_for_a_person_where_a_proof_is_required` of the conformance kit.
-- No client SCE generates joins with a proof yet: under `PersonProof::Required` only a client of your own can.
+- Under `PersonProof::Required` an instance joins by a page's node or a Rust client that asks for a person, or by a
+  client of your own; a C++ client brings no proof.
