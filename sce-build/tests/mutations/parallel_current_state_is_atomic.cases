@@ -21,10 +21,8 @@
 
 mutation_ctest --test-dir build -R '^IntegrationTests$'
 mutation_targets backends/c/runtime/include/sce/engine/procedures_general_walk.h
-# Measured on the engine's own descent before the move: both cases red
-# `ParallelCurrentStateAotTest.CurrentStateIsAtomicAfterACompoundTarget`, and
-# that suite lives in one file. Not measured since the cases were aimed at the
-# one engine's descent.
+# The case reds `ParallelCurrentStateAotTest.CurrentStateIsAtomicAfterACompoundTarget`,
+# and that suite lives in one file.
 mutation_oracles tests/integration/ParallelCurrentStateAotTest.cpp
 
 # ── No descent at all ──────────────────────────────────────────────
@@ -42,18 +40,8 @@ edit("backends/c/runtime/include/sce/engine/procedures_general_walk.h",
     while (!sce_tables_is_atomic(tables, current)) {""")
 PY
 
-# ── The descent ignores parentage ──────────────────────────────────
-#
-# The descent chooses among the CHILDREN of the state it stands on, in
-# document order, the first one the configuration holds. Broken here to
-# choose among every active state after it in document order instead — which a
-# descent written without the parent test would do: it wanders out of `drive`
-# and lands in the sibling region.
-
-mutation_case "the descent does not check parentage" <<'PY'
-edit("backends/c/runtime/include/sce/engine/procedures_general_walk.h",
-     """        const uint32_t last = SCE_ENGINE_CAST(uint32_t, sce_tables_last_descendant(tables, current));
-        uint32_t child = SCE_ENGINE_CAST(uint32_t, current) + 1u;""",
-     """        const uint32_t last = SCE_ENGINE_CAST(uint32_t, tables->state_count) - 1u;
-        uint32_t child = SCE_ENGINE_CAST(uint32_t, current) + 1u;""")
-PY
+# That the descent stays among the children of the state it stands on has no
+# case: a state's number is before its descendants' and theirs before every
+# state after it, and an active compound state has an active child, so a walk
+# to the end of the document finds that child before it leaves the subtree. The
+# round of 2026-12-23 read such a case SURVIVED for that reason.

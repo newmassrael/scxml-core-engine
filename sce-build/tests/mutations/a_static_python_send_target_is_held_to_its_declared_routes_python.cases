@@ -30,8 +30,16 @@ edit("tools/codegen/templates/python/actions/send.py.jinja2",
      "{{ indent }}    pass\n")
 PY
 
+# An empty target is refused twice: by the template's own test, and by the engine,
+# whose `send_to_target` classifies it unreachable and whose answer the template
+# reports as the same single error. Taking away the first alone changes nothing a
+# test can see, which is why this case used to survive, so the decision is taken
+# away at both places.
 mutation_case "a value that names no route raises nothing" <<'PY'
 edit("tools/codegen/templates/python/actions/send.py.jinja2",
      "{{ indent }}if _is_unreachable_target(_target_str):\n",
      "{{ indent }}if False and _is_unreachable_target(_target_str):\n")
+edit("tools/codegen/templates/python/actions/send.py.jinja2",
+     "{{ indent }}if _routed == \"unreachable\":\n",
+     "{{ indent }}if False and _routed == \"unreachable\":\n")
 PY
