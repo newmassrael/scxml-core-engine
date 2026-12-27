@@ -281,7 +281,7 @@ impl<'f, H: ?Sized + SetBodiesHook<'f>> ::sce_forge_runtime::codec::ChainBodiesS
     fn read<'n>(
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         hook: &mut H,
-        entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
+        entry_of: (::sce_forge_runtime::codec::ChainSite, u64),
         number: u8,
         body: &'f [u8],
         refuse_unread: bool,
@@ -468,4 +468,180 @@ impl<'a> ShapedViewB8419E610A6F7F5B<'a> {
         }
 
     }
+}
+/// The document name of the codec that declares the chain `site` and the id of
+/// the chain's field, of the set; `None` for a site of none of
+/// them (docs/adr/0225, D7, sixteenth amendment).
+#[allow(dead_code)]
+pub fn chain_site_name(
+    site: ::sce_forge_runtime::codec::ChainSite,
+) -> Option<(&'static str, &'static str)> {
+    const NAMES: &[::sce_forge_runtime::codec::ChainSiteNames] = &[
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x36200f5e),
+            codec_end: 22,
+            field_end: 32,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xf04d779c),
+            codec_end: 56,
+            field_end: 66,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xb48c79f0),
+            codec_end: 88,
+            field_end: 98,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xa634ce19),
+            codec_end: 122,
+            field_end: 132,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x1011a7e2),
+            codec_end: 149,
+            field_end: 159,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x397e9b3f),
+            codec_end: 176,
+            field_end: 186,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xf1c282d6),
+            codec_end: 203,
+            field_end: 213,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xb838b77c),
+            codec_end: 230,
+            field_end: 240,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x7013cf3f),
+            codec_end: 257,
+            field_end: 267,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xc1abe90c),
+            codec_end: 284,
+            field_end: 294,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x65cd6065),
+            codec_end: 311,
+            field_end: 321,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xa5254d71),
+            codec_end: 338,
+            field_end: 348,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xf321ab56),
+            codec_end: 365,
+            field_end: 375,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x62a89f0c),
+            codec_end: 392,
+            field_end: 402,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x4fa070a7),
+            codec_end: 419,
+            field_end: 429,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xb40cfa9a),
+            codec_end: 446,
+            field_end: 456,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xa5f6fc8b),
+            codec_end: 473,
+            field_end: 483,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x3bb2a800),
+            codec_end: 500,
+            field_end: 510,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x0b988021),
+            codec_end: 527,
+            field_end: 537,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x985aee9e),
+            codec_end: 554,
+            field_end: 564,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xa09a42de),
+            codec_end: 583,
+            field_end: 593,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xde101c7f),
+            codec_end: 608,
+            field_end: 618,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x06314435),
+            codec_end: 642,
+            field_end: 652,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x88f6238b),
+            codec_end: 672,
+            field_end: 682,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xa104e02f),
+            codec_end: 701,
+            field_end: 711,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xbf9494f0),
+            codec_end: 730,
+            field_end: 740,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x3283c0d2),
+            codec_end: 755,
+            field_end: 765,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x832e66a6),
+            codec_end: 782,
+            field_end: 792,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xa5cb3261),
+            codec_end: 815,
+            field_end: 819,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x202a4086),
+            codec_end: 836,
+            field_end: 846,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xa78c8a71),
+            codec_end: 865,
+            field_end: 875,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x6c4d1f1f),
+            codec_end: 895,
+            field_end: 905,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x2a9b2aa7),
+            codec_end: 931,
+            field_end: 941,
+        },
+    ];
+    ::sce_forge_runtime::codec::chain_site_text(site, "codec_bodies_one_plainextensionscodec_bodies_one_readingextensionscodec_bodies_two_plainextensionscodec_bodies_two_readingextensionscodec_walks_one_aextensionscodec_walks_one_bextensionscodec_walks_one_cextensionscodec_walks_one_dextensionscodec_walks_one_eextensionscodec_walks_one_fextensionscodec_walks_one_gextensionscodec_walks_one_hextensionscodec_walks_one_iextensionscodec_walks_one_jextensionscodec_walks_one_kextensionscodec_walks_one_lextensionscodec_walks_two_aextensionscodec_walks_two_bextensionscodec_walks_two_cextensionscodec_walks_two_dextensionscodec_zenoh_declareextensionscodec_zenoh_errextensionscodec_zenoh_ext_envelopeextensionscodec_zenoh_interestextensionscodec_zenoh_msg_delextensionscodec_zenoh_msg_putextensionscodec_zenoh_oamextensionscodec_zenoh_queryextensionscodec_zenoh_query_valueextscodec_zenoh_replyextensionscodec_zenoh_requestextensionscodec_zenoh_responseextensionscodec_zenoh_response_finalextensions", NAMES)
 }

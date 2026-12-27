@@ -492,7 +492,7 @@ pub trait CodecWalksSliceHook<'f> {
         &mut self,
         _reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         _admit: &::sce_forge_runtime::codec::ChainAdmit,
-        _entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
+        _entry_of: (::sce_forge_runtime::codec::ChainSite, u64),
         _rank: Option<u32>,
         _entry: &'f [u8],
     ) -> bool {
@@ -522,7 +522,7 @@ impl<'f, H: ?Sized + CodecWalksSliceHook<'f>> ::sce_forge_runtime::table::TableH
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         admit: &::sce_forge_runtime::codec::ChainAdmit,
-        entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
+        entry_of: (::sce_forge_runtime::codec::ChainSite, u64),
         rank: Option<u32>,
         entry: &'f [u8],
     ) {

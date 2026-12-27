@@ -73,3 +73,39 @@ impl SetChains {
     /// The place of a chain's scan in the table of scans.
     pub const SCAN_FBEE28CD0E886DCC: u16 = 3;
 }
+/// The document name of the codec that declares the chain `site` and the id of
+/// the chain's field, of the set; `None` for a site of none of
+/// them (docs/adr/0225, D7, sixteenth amendment).
+#[allow(dead_code)]
+pub fn chain_site_name(
+    site: ::sce_forge_runtime::codec::ChainSite,
+) -> Option<(&'static str, &'static str)> {
+    const NAMES: &[::sce_forge_runtime::codec::ChainSiteNames] = &[
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x69e45889),
+            codec_end: 22,
+            field_end: 29,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x00871989),
+            codec_end: 53,
+            field_end: 60,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x9c9d546d),
+            codec_end: 82,
+            field_end: 89,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0xcdbe0bd5),
+            codec_end: 110,
+            field_end: 120,
+        },
+        ::sce_forge_runtime::codec::ChainSiteNames {
+            site: ::sce_forge_runtime::codec::ChainSite::new(0x574a02c5),
+            codec_end: 152,
+            field_end: 159,
+        },
+    ];
+    ::sce_forge_runtime::codec::chain_site_text(site, "codec_chain_has_taggedentriescodec_chain_prev_carrierentriescodec_chain_prev_gatedentriescodec_tlv_chain_basicextensionscodec_tlv_chain_present_if_basicentries", NAMES)
+}

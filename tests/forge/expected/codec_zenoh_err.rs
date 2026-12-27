@@ -702,7 +702,7 @@ pub trait CodecZenohErrHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, super
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         admit: &::sce_forge_runtime::codec::ChainAdmit,
-        entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
+        entry_of: (::sce_forge_runtime::codec::ChainSite, u64),
         rank: Option<u32>,
         entry: &'f [u8],
     ) -> bool {
@@ -733,7 +733,7 @@ impl<'f, H: ?Sized + CodecZenohErrHook<'f>> ::sce_forge_runtime::table::TableHoo
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         admit: &::sce_forge_runtime::codec::ChainAdmit,
-        entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
+        entry_of: (::sce_forge_runtime::codec::ChainSite, u64),
         rank: Option<u32>,
         entry: &'f [u8],
     ) {
@@ -786,9 +786,10 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohErrView<'a> {
 // frames `CodecZenohErr::decode` refuses, with the same error: the entries
 // are decoded once to check them, and a walk afterwards cannot fail.
 /// The site the entries of the chain `extensions` are shown to a hook at
-/// (docs/adr/0130), which a hook that tells its chains apart names rather
-/// than spells (docs/adr/0199, D6).
-pub const CODEC_ZENOH_ERR_EXTENSIONS_SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_err", field: "extensions" };
+/// (docs/adr/0130), a number of its set, which a hook that tells its chains
+/// apart names rather than spells (docs/adr/0199, D6; docs/adr/0225, D7,
+/// sixteenth amendment).
+pub const CODEC_ZENOH_ERR_EXTENSIONS_SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite::new(0xde101c7f);
 
 /// How `extensions` reads its entries: the walk of every list of `CodecZenohExtEntryView` that
 /// carries nothing from one entry to the next.
@@ -800,7 +801,7 @@ pub type CodecZenohErrExtensionsWalk = super::codec_zenoh_ext_entry::CodecZenohE
 /// its entries are shown to a hook at, and the places of its scan, of what
 /// it admits and of the slot and the kind its view keeps and notes the
 /// entry of each rank by, which the view's read hands the walk of its hook.
-const CODEC_ZENOH_ERR_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery<super::shared_bodies::SetChains>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_ZENOH_ERR_EXTENSIONS_SITE, super::shared_bodies::SetChains::SCAN_E66935398A102169, ::sce_forge_runtime::codec::AdmitsEvery::new());
+const CODEC_ZENOH_ERR_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery<super::shared_bodies::SetChains>> = ::sce_forge_runtime::codec::ChainSiteRule::new(CODEC_ZENOH_ERR_EXTENSIONS_SITE, super::shared_bodies::SetChains::SCAN_E66935398A102169, ::sce_forge_runtime::codec::AdmitsEvery::new());
 
 #[allow(dead_code)]
 #[repr(C)]
