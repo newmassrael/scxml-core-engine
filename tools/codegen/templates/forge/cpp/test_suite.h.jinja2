@@ -18,8 +18,7 @@
 {% for header in std_includes %}#include <{{ header }}>
 {% endfor %}
 
-#include "saved/SavedJson.h"
-#include "saved/SavedValues.h"
+#include "test/Canonical.h"
 #include "test/ModuleParameters.h"
 #include "test/Runner.h"
 #include "test/Suite.h"
@@ -30,14 +29,18 @@
 namespace SCE::Generated::{{ namespace }} {
 
 /// The test suite `{{ suite_name }}` (docs/SCE_TEST_PROFILE.md §11.8) as the runner reads it
-/// (`SCE::Test::runSuite`): each module parameter at its default, held as the saved value of
-/// its declared type, and each `<sce:execute>` in run order, with its test case, its guard and
-/// the selection that runs it in a world of the suite's features.
+/// (`SCE::Test::runSuite`): the features its test cases are selected by, each with what it
+/// requires; its module parameters, each with the type a value of it is judged by and its
+/// default, in the canonical form of that type; and each `<sce:execute>` in run order, with its
+/// test case, its guard and the selection that runs it in a world of the features.
 inline ::SCE::Test::Suite suite() {
     ::SCE::Test::Suite suite;
     suite.name = {{ name_literal }};
-{% for parameter in parameters if parameter.value is not none %}
-    suite.moduleParameters.set({{ parameter.id }}, {{ parameter.value }});
+{% for feature in features %}
+    suite.features.push_back(::SCE::Test::Feature{ {{- feature.name }}, ::std::vector<::std::string>{ {{- feature.required -}} }});
+{% endfor %}
+{% for parameter in parameters %}
+    suite.moduleParameters.push_back(::SCE::Test::ModuleParameter{ {{- parameter.id }}, {{ parameter.reader }}, {% if parameter.value is none %}::std::nullopt{% else %}{{ parameter.value }}{% endif -%} });
 {% endfor %}
 {% for execute in executes %}
     suite.executes.push_back(::SCE::Test::Execute{ {{- execute.test_case }}, {{ execute.guard }}, {{ execute.selection -}} });
@@ -45,32 +48,12 @@ inline ::SCE::Test::Suite suite() {
     return suite;
 }
 
-/// The value the runner is given for the module parameter `id` (docs/SCE_TTCN3_LANE.md §4,
-/// `--module-parameter id=value`), a literal of its declared type as the `value` of a
-/// `<sce:module-parameter>` writes one (docs/SCE_TEST_PROFILE.md §11.4), read as the saved value
-/// of that type; `std::invalid_argument`, naming why, where the suite declares no such
-/// parameter or the literal is no value of its type.
-{% if parameters %}
-inline ::SCE::Test::ModuleParameterValue moduleParameter(const ::std::string &id, const ::std::string &literal) {
-{% for parameter in parameters %}
-    if (id == {{ parameter.id }}) {
-        return {{ parameter.reader }};
-    }
-{% endfor %}
-    throw ::SCE::Test::Runner::undeclaredParameter(id);
-}
-{% else %}
-inline ::SCE::Test::ModuleParameterValue moduleParameter(const ::std::string &id, const ::std::string &) {
-    throw ::SCE::Test::Runner::undeclaredParameter(id);
-}
-{% endif %}
-
 /// The runner program of the suite `{{ suite_name }}` (docs/SCE_TTCN3_LANE.md §4): every test
 /// case the world of `--world` selects, run against its recorded input trace from
 /// `--trace-dir`, its canonical test log written to `--log-dir` (`SCE::Test::Runner::main`). A
 /// build makes it a program with a `main` that calls it.
 inline int main(int argc, char **argv) {
-    return ::SCE::Test::Runner::main(suite(), &moduleParameter, argc, argv);
+    return ::SCE::Test::Runner::main(suite(), argc, argv);
 }
 
 }  // namespace SCE::Generated::{{ namespace }}

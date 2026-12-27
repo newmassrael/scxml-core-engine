@@ -30,8 +30,10 @@
 #include "keeping_configuration.h"
 #include "reply_ok.h"
 #include "runtime_suite.h"
-#include "saved/SavedValues.h"
 #include "serving_configuration.h"
+#include "test/Canonical.h"
+#include "test/ModuleParameters.h"
+#include "test/Refusal.h"
 #include "test/Runner.h"
 #include "test/Suite.h"
 #include "test/TestCaseRun.h"
@@ -273,8 +275,9 @@ std::string fileText(const std::filesystem::path &path) {
 /// and prints each case's verdict. In the world of every feature it replays
 /// every trace of the directory, and each log it writes is its case's expected
 /// log (§12, §13.1 S2). A module parameter's value on its command line
-/// replaces its default, and one the suite does not declare is refused with
-/// exit status 2 before any case runs.
+/// replaces its default. A world and values that do not fit the suite are
+/// refused with exit status 2 before any case runs, each on a line of its own
+/// and with no usage, as the line itself is well written.
 TEST(ATestSuite, TheSuitesRunnerWritesTheLogOfEachTrace) {
     const auto runner = [](const std::filesystem::path &logs, std::vector<std::string> more, std::string &out,
                            std::string &err) {
@@ -282,9 +285,7 @@ TEST(ATestSuite, TheSuitesRunnerWritesTheLogOfEachTrace) {
         args.insert(args.end(), more.begin(), more.end());
         std::ostringstream printed;
         std::ostringstream refused;
-        const int status =
-            SCE::Test::Runner::main(SCE::Generated::RuntimeSuite::suite(),
-                                    &SCE::Generated::RuntimeSuite::moduleParameter, args, printed, refused);
+        const int status = SCE::Test::Runner::main(SCE::Generated::RuntimeSuite::suite(), args, printed, refused);
         out = printed.str();
         err = refused.str();
         return status;
@@ -305,10 +306,20 @@ TEST(ATestSuite, TheSuitesRunnerWritesTheLogOfEachTrace) {
         << "the request names the job of the value given: " << log;
     std::filesystem::remove_all(overridden);
 
-    const std::filesystem::path undeclared = logDir("undeclared");
-    EXPECT_EQ(runner(undeclared, {"--module-parameter", "limit=1"}, out, err), 2);
-    EXPECT_NE(err.find("the suite declares no module parameter 'limit'"), std::string::npos) << err;
-    EXPECT_FALSE(std::filesystem::exists(undeclared)) << "no case ran, so no log was written";
+    const std::filesystem::path unfit = logDir("unfit");
+    EXPECT_EQ(runner(unfit,
+                     {"--world", "removal,turbo", "--module-parameter", "limit=1", "--module-parameter", "job=-1"}, out,
+                     err),
+              2);
+    EXPECT_EQ(err, "feature removal: requirement-missing: removal requires ptcs, which the world does not have\n"
+                   "feature turbo: unknown: the suite has no such feature\n"
+                   "module-parameter job: out-of-range: a uint32 is at least 0\n"
+                   "module-parameter limit: unknown: the suite declares no such module parameter\n");
+    EXPECT_EQ(out, "");
+    EXPECT_FALSE(std::filesystem::exists(unfit)) << "no case ran, so no log was written";
+
+    EXPECT_EQ(runner(unfit, {"--module-parameter", "job"}, out, err), 2);
+    EXPECT_NE(err.find("usage: "), std::string::npos) << "a line that is not well written is told the usage: " << err;
 }
 
 /// §11.8: a world runs the test cases whose selection it satisfies, in the
@@ -324,28 +335,35 @@ TEST(ATestSuite, RunsTheTestCasesAWorldSelects) {
 
 /// -1 §8.2.1, §11.5: a value the caller gives the module parameter replaces the
 /// suite's default, and the component asks for the job it names.
-TEST(ATestSuite, AsksForTheJobAnOverrideOfItsModuleParameterNames) {
+TEST(ATestSuite, AsksForTheJobAValueGivenItsModuleParameterNames) {
     std::vector<std::uint32_t> requested;
-    SCE::Test::ModuleParameters overrides;
-    overrides.set("job", SCE::Saved::savedWriteUint32(9));
+    SCE::Test::GivenValues given;
+    given.give("job", SCE::Test::Canonical::integer(std::uint32_t{9}));
     const auto results =
-        SCE::Test::runSuite(SCE::Generated::RuntimeSuite::suite(), {}, responders(0, requested), overrides);
+        SCE::Test::runSuite(SCE::Generated::RuntimeSuite::suite(), {}, responders(0, requested), given);
     ASSERT_EQ(results.size(), 1u);
     EXPECT_EQ(results[0].result.verdict, Verdict::Pass);
     EXPECT_EQ(requested, (std::vector<std::uint32_t>{9}));
 }
 
-/// P13: a value of the module parameter that is not of the type the component
-/// declares ends the test case in error before the component starts.
-TEST(ATestSuite, EndsInErrorWhenAModuleParameterIsNotOfItsType) {
+/// docs/SCE_TEST_PROFILE.md §12.4, docs/adr/0247, D4: a value that is not of the
+/// type the suite declares for its module parameter is refused before any
+/// component starts: it is the caller's mistake and no verdict.
+TEST(ATestSuite, RefusesAModuleParameterThatIsNotOfItsType) {
     std::vector<std::uint32_t> requested;
-    SCE::Test::ModuleParameters overrides;
-    overrides.set("job", SCE::Saved::savedWriteString("seven"));
-    const auto results =
-        SCE::Test::runSuite(SCE::Generated::RuntimeSuite::suite(), {}, responders(0, requested), overrides);
-    ASSERT_EQ(results.size(), 1u);
-    EXPECT_EQ(results[0].result.verdict, Verdict::Error);
-    EXPECT_TRUE(requested.empty()) << "the component did not start, so it sent nothing";
+    SCE::Test::GivenValues given;
+    given.give("job", SCE::Test::Canonical::text("seven"));
+    std::vector<SCE::Test::Refusal> refused;
+    try {
+        SCE::Test::runSuite(SCE::Generated::RuntimeSuite::suite(), {}, responders(0, requested), given);
+    } catch (const SCE::Test::Refusals &refusals) {
+        refused = refusals.all();
+    }
+    ASSERT_EQ(refused.size(), 1u) << "the text is no uint32";
+    EXPECT_EQ(refused[0].name, "job");
+    EXPECT_TRUE(refused[0].misfit == SCE::Test::Misfit(SCE::Test::ValueMisfit::WrongForm));
+    EXPECT_EQ(refused[0].detail, "a uint32 is the text of its decimal digits");
+    EXPECT_TRUE(requested.empty()) << "no component started, so none sent";
 }
 
 /// The session id `machine` runs as, when it is a component of the type `Component`.

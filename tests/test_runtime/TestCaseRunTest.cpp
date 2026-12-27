@@ -14,7 +14,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,8 +21,11 @@
 #include "saved/SavedJson.h"
 #include "saved/SavedValues.h"
 #include "test/Canonical.h"
+#include "test/ModuleParameters.h"
+#include "test/Refusal.h"
 #include "test/Suite.h"
 #include "test/TestCaseRun.h"
+#include "test/Trace.h"
 
 namespace {
 
@@ -549,6 +551,7 @@ SCE::Test::AdapterFactory tracing(std::vector<std::string> &built) {
 TEST(TestSuiteRun, RunsTheTestCasesAWorldSelectsInTheSuitesOrder) {
     SCE::Test::Suite suite;
     suite.name = "ordered";
+    suite.features = {{"x", {}}, {"y", {}}};
     suite.executes.push_back(SCE::Test::Execute{endsWith("first", "First", Verdict::Pass), std::nullopt, nullptr});
     suite.executes.push_back(
         SCE::Test::Execute{endsWith("second", "Second", Verdict::Fail), std::nullopt,
@@ -585,50 +588,141 @@ TEST(TestSuiteRun, EachTestCaseIsAFreshRunUnderItsOwnGuard) {
     EXPECT_EQ(results[1].result.endedAt, 0) << "the second starts again at NOW = 0";
 }
 
-/// -1 §8.2.1: a value the caller gives a module parameter replaces the suite's
-/// default, and a parameter the suite does not declare cannot be given one.
-TEST(TestSuiteRun, AnOverrideReplacesTheDefaultOfAModuleParameterTheSuiteDeclares) {
-    std::optional<std::uint32_t> job;
+/// The suite whose one test case, `reads`, reads the module parameter `job`, a
+/// `uint32` at the default @p standing where it has one, and hands @p job what its
+/// component read.
+SCE::Test::Suite suiteThatReadsAJob(std::optional<SCE::Saved::JsonValue> standing, std::optional<std::uint32_t> &job) {
     Machines machines;
     machines.types["Reader"] = {readsJob(job), [](ComponentContext &, Scripted &) {}};
     SCE::Test::Suite suite;
     suite.name = "parameters";
-    suite.moduleParameters.set("job", SCE::Saved::savedWriteUint32(7));
+    suite.moduleParameters.push_back(
+        SCE::Test::ModuleParameter{"job", SCE::Test::ParameterType::Integer::Uint32, std::move(standing)});
     suite.executes.push_back(SCE::Test::Execute{
         SCE::Test::TestCase{"reads", lone("Reader"), machines.factory(), {"job"}, SCE::Test::noInputs}, std::nullopt,
         nullptr});
-    std::vector<std::string> built;
-    auto results = SCE::Test::runSuite(suite, {}, tracing(built));
-    ASSERT_EQ(results.size(), 1u);
-    EXPECT_EQ(results[0].result.verdict, Verdict::Pass);
-    EXPECT_EQ(job, std::optional<std::uint32_t>(7)) << "the default";
-
-    SCE::Test::ModuleParameters overrides;
-    overrides.set("job", SCE::Saved::savedWriteUint32(9));
-    results = SCE::Test::runSuite(suite, {}, tracing(built), overrides);
-    ASSERT_EQ(results.size(), 1u);
-    EXPECT_EQ(job, std::optional<std::uint32_t>(9)) << "the override";
-
-    SCE::Test::ModuleParameters stray;
-    stray.set("limit", SCE::Saved::savedWriteUint32(1));
-    EXPECT_THROW(SCE::Test::runSuite(suite, {}, tracing(built), stray), std::invalid_argument);
+    return suite;
 }
 
-/// P13: a test case whose components read a module parameter the run has no
-/// value for ends with error before anything of it runs, its adapter included.
-TEST(TestSuiteRun, ATestCaseThatReadsAModuleParameterWithNoValueIsAnError) {
-    SCE::Test::TestCase reads = endsWith("reads", "Reader", Verdict::Pass);
-    reads.moduleParameters = {"job"};
+/// What the run @p ask asks for is refused for, each refusal on a line, which it
+/// must be; and the line of each is the exception's own.
+template <typename Ask> std::string refusals(Ask ask) {
+    try {
+        ask();
+    } catch (const SCE::Test::Refusals &refused) {
+        std::string lines;
+        for (const SCE::Test::Refusal &refusal : refused.all()) {
+            lines += (lines.empty() ? "" : "\n") + refusal.text();
+        }
+        EXPECT_EQ(refused.what(), lines);
+        return lines;
+    }
+    ADD_FAILURE() << "what is asked is refused";
+    return "";
+}
+
+/// -1 §8.2.1: a value the caller gives a module parameter replaces the suite's
+/// default, in the canonical form of its type or as the literal a command line
+/// holds, and stands where there is no default.
+TEST(TestSuiteRun, AValueGivenStandsInPlaceOfTheDefaultOfAModuleParameter) {
+    const auto reads = [](const std::optional<SCE::Saved::JsonValue> &standing, const SCE::Test::GivenValues &given) {
+        std::optional<std::uint32_t> job;
+        std::vector<std::string> built;
+        const auto results = SCE::Test::runSuite(suiteThatReadsAJob(standing, job), {}, tracing(built), given);
+        EXPECT_EQ(results.size(), 1u);
+        EXPECT_TRUE(!results.empty() && results[0].result.verdict == Verdict::Pass);
+        return job;
+    };
+    SCE::Test::GivenValues nine;
+    nine.give("job", SCE::Test::Canonical::integer(std::uint32_t{9}));
+    SCE::Test::GivenValues eleven;
+    eleven.giveLiteral("job", "11");
+    const SCE::Saved::JsonValue seven = SCE::Test::Canonical::integer(std::uint32_t{7});
+    EXPECT_EQ(reads(seven, SCE::Test::GivenValues()), std::optional<std::uint32_t>(7)) << "the default";
+    EXPECT_EQ(reads(seven, nine), std::optional<std::uint32_t>(9)) << "in place of the default";
+    EXPECT_EQ(reads(std::nullopt, nine), std::optional<std::uint32_t>(9)) << "where there is no default";
+    EXPECT_EQ(reads(std::nullopt, eleven), std::optional<std::uint32_t>(11)) << "the literal of a command line";
+}
+
+/// §12.4, docs/adr/0247, D4: what a run is asked with is judged before its first
+/// test case, and everything that does not fit is refused at once: a feature the
+/// world has without what it requires, and one the suite does not have; then the
+/// module parameters in the suite's order, one that a test case reads and nothing
+/// gives a value, and each value that is none of its type; and last the one the
+/// suite does not declare. No adapter is built and nothing of any test case runs,
+/// not of one nothing is wrong with either.
+TEST(TestSuiteRun, EverythingThatDoesNotFitTheSuiteIsRefusedBeforeAnyTestCaseRuns) {
+    using SCE::Test::ModuleParameter;
+    namespace Canonical = SCE::Test::Canonical;
+    namespace ParameterType = SCE::Test::ParameterType;
+    SCE::Test::TestCase answers = endsWith("answers_in_time", "Tester", Verdict::Pass);
+    answers.moduleParameters = {"answer_limit_ms", "device_address"};
     SCE::Test::Suite suite;
-    suite.name = "undeclared";
-    suite.executes.push_back(SCE::Test::Execute{reads, std::nullopt, nullptr});
+    suite.name = "bench";
+    suite.features = {{"retry", {}}, {"retry-twice", {"retry"}}};
+    suite.moduleParameters = {
+        ModuleParameter{"device_address", ParameterType::Text{64}, std::nullopt},
+        ModuleParameter{"access_key", ParameterType::Bytes{16}, std::nullopt},
+        ModuleParameter{"expected_mode", ParameterType::Enum{"device_mode", {"idle", "active", "faulted"}},
+                        Canonical::enumerated("idle")},
+        ModuleParameter{"answer_limit_ms", ParameterType::Integer::Uint32, Canonical::integer(std::uint32_t{500})},
+        ModuleParameter{"unread", ParameterType::Integer::Uint32, std::nullopt},
+    };
+    suite.executes.push_back(SCE::Test::Execute{endsWith("quick", "Quick", Verdict::Pass), std::nullopt, nullptr});
+    suite.executes.push_back(SCE::Test::Execute{answers, std::nullopt, nullptr});
+    SCE::Test::GivenValues given;
+    given.give("access_key", Canonical::text("0AF"));
+    given.giveLiteral("answer_limit_ms", "-1");
+    given.give("device_addres", Canonical::text("bench-3"));
+    given.give("expected_mode", Canonical::text("sleeping"));
     std::vector<std::string> built;
-    const auto results = SCE::Test::runSuite(suite, {}, tracing(built));
-    ASSERT_EQ(results.size(), 1u);
-    EXPECT_EQ(results[0].result.verdict, Verdict::Error);
-    ASSERT_EQ(results[0].result.log.size(), 1u);
-    EXPECT_NE(results[0].result.log[0].detail.find("'job'"), std::string::npos);
-    EXPECT_TRUE(built.empty()) << "no adapter is built for a case that cannot start";
+    const std::string refused = "feature retry-twice: requirement-missing: retry-twice requires retry, which the world "
+                                "does not have\n"
+                                "feature turbo: unknown: the suite has no such feature\n"
+                                "module-parameter device_address: missing: answers_in_time reads it and it has no "
+                                "default\n"
+                                "module-parameter access_key: wrong-form: octets are written as pairs of upper-case "
+                                "hex digits\n"
+                                "module-parameter expected_mode: no-such-variant: a device_mode is one of idle, "
+                                "active, faulted\n"
+                                "module-parameter answer_limit_ms: out-of-range: a uint32 is at least 0\n"
+                                "module-parameter device_addres: unknown: the suite declares no such module parameter";
+    const SCE::Test::Features world{"retry-twice", "turbo"};
+    EXPECT_EQ(refusals([&] { SCE::Test::runSuite(suite, world, tracing(built), given); }), refused);
+    EXPECT_TRUE(built.empty()) << "no adapter is built";
+
+    std::vector<std::string> asked;
+    const auto traces = [&asked](const std::string &testCase) {
+        asked.push_back(testCase);
+        SCE::Test::Trace trace;
+        trace.suite = "bench";
+        trace.testCase = testCase;
+        return trace;
+    };
+    EXPECT_EQ(refusals([&] { SCE::Test::runSuiteWithTraces(suite, world, traces, given); }), refused);
+    EXPECT_TRUE(asked.empty()) << "no trace is asked for";
+
+    SCE::Test::GivenValues fitting;
+    fitting.give("device_address", Canonical::text("bench-3"));
+    EXPECT_EQ(SCE::Test::runSuite(suite, {"retry", "retry-twice"}, tracing(built), fitting).size(), 2u)
+        << "a parameter no test case reads needs no value";
+}
+
+/// §12.4: only a test case the world selects has to have its values, and a module
+/// parameter a test case reads that a suite written by hand does not declare is
+/// refused as one that has none.
+TEST(TestSuiteRun, ATestCaseTheWorldDoesNotSelectNeedsNoValue) {
+    std::optional<std::uint32_t> job;
+    SCE::Test::Suite suite = suiteThatReadsAJob(std::nullopt, job);
+    suite.features = {{"x", {}}};
+    suite.executes[0].selection = [](const SCE::Test::Features &world) { return SCE::Test::enabled(world, "x"); };
+    const SCE::Test::GivenValues none;
+    EXPECT_TRUE(suite.judged({}, none).values().empty());
+    EXPECT_EQ(refusals([&] { suite.judged({"x"}, none); }),
+              "module-parameter job: missing: reads reads it and it has no default");
+    suite.moduleParameters.clear();
+    EXPECT_EQ(refusals([&] { suite.judged({"x"}, none); }),
+              "module-parameter job: missing: a test case reads it and the suite does not declare it");
 }
 
 /// P13: a test case the caller gives no system adapter ends with error.

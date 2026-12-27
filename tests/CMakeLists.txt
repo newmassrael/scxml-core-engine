@@ -297,9 +297,12 @@ add_executable(sce_scxml_tests
     # The recorded input trace, its player and the readers of the canonical
     # form it holds (docs/SCE_TTCN3_LANE.md §10), held to the schema it reads
     # from SCE_PROJECT_ROOT; and the command line of a suite's runner program
-    # (§4) with the readers of its module parameters.
+    # (§4).
     test_runtime/TraceTest.cpp
     test_runtime/RunnerTest.cpp
+    # The judgement of a module parameter's value by its declared type
+    # (docs/adr/0247, D4).
+    test_runtime/ModuleParametersTest.cpp
     concurrency/TypeRegistryThreadSafetyTest.cpp
     common/EventDataHelperTest.cpp
     common/TestSummaryExitStatusTest.cpp

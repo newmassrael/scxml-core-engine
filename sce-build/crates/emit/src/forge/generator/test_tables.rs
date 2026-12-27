@@ -22,7 +22,8 @@
 
 use super::test_template_walk::{log_type_name, Connectives};
 use super::*;
-use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
+use crate::feature_model::FeatureDeclaration;
+use crate::forge::value_type::{ScopedRecord, TypeOf, TypeScope, ValueType};
 use crate::presence_condition::PresenceExpr;
 
 /// The refusal of the document `kind` `name`, at `at`, for `why`.
@@ -697,6 +698,83 @@ pub(super) fn module_parameter_rows<'m>(
             })
         })
         .collect()
+}
+
+/// The type of a module parameter as the table of a suite declares it to a
+/// runtime that judges every value of the parameter by it (docs/adr/0247, D4),
+/// which each backend spells in its language.
+pub(super) enum DeclaredType<'i> {
+    /// `bool`.
+    Bool,
+    /// An integer, by the name of its type with a capital (`Uint32`), as a
+    /// runtime's enumeration of the integer types names it.
+    Integer(&'static str),
+    /// `string[N]`, by the most bytes of UTF-8 a value has.
+    Text(u32),
+    /// `bytes[N]`, by the most octets a value has.
+    Bytes(u32),
+    /// An enum.
+    Enum {
+        /// Its name, its document's.
+        name: &'i str,
+        /// The names of its variants, in the order its document declares them.
+        variants: &'i [String],
+    },
+}
+
+/// The type `ty` of a module parameter as a suite's table declares it, an enum
+/// read from the import of `imports` that names it. `None` for a type a suite
+/// declares no module parameter of, and for an enum of no import.
+pub(super) fn declared_type<'i>(
+    ty: &ValueType,
+    imports: &'i [ImportContext],
+) -> Option<DeclaredType<'i>> {
+    match ty {
+        TypeOf::Scalar(scalar) => match scalar {
+            SceType::Bool => Some(DeclaredType::Bool),
+            SceType::Int8 => Some(DeclaredType::Integer("Int8")),
+            SceType::Int16 => Some(DeclaredType::Integer("Int16")),
+            SceType::Int32 => Some(DeclaredType::Integer("Int32")),
+            SceType::Int64 => Some(DeclaredType::Integer("Int64")),
+            SceType::Uint8 => Some(DeclaredType::Integer("Uint8")),
+            SceType::Uint16 => Some(DeclaredType::Integer("Uint16")),
+            SceType::Uint32 => Some(DeclaredType::Integer("Uint32")),
+            SceType::Uint64 => Some(DeclaredType::Integer("Uint64")),
+            SceType::Enum(reference) => imports
+                .iter()
+                .find(|import| import.kind == "enum" && import.alias == reference.alias)
+                .map(|import| DeclaredType::Enum {
+                    name: &import.enum_source_name,
+                    variants: &import.enum_variants,
+                }),
+            SceType::Float32 | SceType::Float64 | SceType::String | SceType::Bytes => None,
+        },
+        TypeOf::Text { max } => Some(DeclaredType::Text(max.max)),
+        TypeOf::Bytes { max } => Some(DeclaredType::Bytes(max.max)),
+        TypeOf::Regexp { .. }
+        | TypeOf::Optional { .. }
+        | TypeOf::Record { .. }
+        | TypeOf::Union { .. }
+        | TypeOf::List { .. }
+        | TypeOf::Map { .. }
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_)
+        | TypeOf::JsonObject(_)
+        | TypeOf::Inductive { .. } => None,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+    }
+}
+
+/// The features a suite whose imports are `imports` selects its test cases by,
+/// in the order its feature model declares them; none where it imports no model.
+pub(super) fn suite_features(
+    imports: &[ImportContext],
+) -> impl Iterator<Item = &FeatureDeclaration> {
+    imports
+        .iter()
+        .flat_map(|import| &import.feature_declarations)
 }
 
 /// One `<sce:execute>` of a suite, as its unit writes it.

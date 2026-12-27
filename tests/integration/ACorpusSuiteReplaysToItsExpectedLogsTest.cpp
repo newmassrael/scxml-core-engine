@@ -47,8 +47,6 @@ struct Replayed {
     std::string name;
     /// The suite's table, which the runner runs.
     SCE::Test::Suite suite;
-    /// The reader of a module parameter's value from the command line.
-    SCE::Test::Runner::ParameterReader parameter;
     /// The world that selects every test case, as `--world` takes it.
     std::string world;
     /// What the runner prints: each test case its world selects, in the
@@ -69,7 +67,7 @@ void replays(const Replayed &replayed) {
     std::ostringstream refused;
     const std::vector<std::string> args{
         "--trace-dir", (runs / "traces").string(), "--log-dir", logs.string(), "--world", replayed.world};
-    ASSERT_EQ(SCE::Test::Runner::main(replayed.suite, replayed.parameter, args, printed, refused), 0) << refused.str();
+    ASSERT_EQ(SCE::Test::Runner::main(replayed.suite, args, printed, refused), 0) << refused.str();
     EXPECT_EQ(printed.str(), replayed.verdicts) << refused.str();
     const std::filesystem::path expectedDir = runs / "expected_logs";
     std::vector<std::string> expected;
@@ -109,8 +107,7 @@ void replays(const Replayed &replayed) {
 /// to, a test case that can never end and a dynamic error, and a branch taken
 /// before the states it leaves log their exits (docs/SCE_TEST_PROFILE.md §4.4).
 TEST(TheCorpus, TheBoundarySuiteReplaysToItsExpectedLogs) {
-    replays(Replayed{"boundary_suite", SCE::Generated::BoundarySuite::suite(),
-                     &SCE::Generated::BoundarySuite::moduleParameter, "",
+    replays(Replayed{"boundary_suite", SCE::Generated::BoundarySuite::suite(), "",
                      "exchanges_signed_numbers pass\nanswers_another_job fail\nsets_no_verdict none\n"
                      "never_ends error\nsends_to_a_removed_ptc error\ntakes_before_its_exits pass\n"});
 }
@@ -120,16 +117,15 @@ TEST(TheCorpus, TheBoundarySuiteReplaysToItsExpectedLogs) {
 /// the helper is told and passes, and the tester settles for the duration its
 /// start gives and passes at 501 ms.
 TEST(TheCorpus, TheJobSuiteReplaysToItsExpectedLogs) {
-    replays(Replayed{"job_suite", SCE::Generated::JobSuite::suite(), &SCE::Generated::JobSuite::moduleParameter,
-                     "job-timeout,job-retry", "completes_in_time pass\n"});
+    replays(
+        Replayed{"job_suite", SCE::Generated::JobSuite::suite(), "job-timeout,job-retry", "completes_in_time pass\n"});
 }
 
 /// docs/SCE_TEST_PROFILE.md §9.5: an order of two lines, a customer and a card,
 /// which `order_placed_match` accepts over its union, its list of records and
 /// its template references, at 1 ms.
 TEST(TheCorpus, TheOrdersSuiteReplaysToItsExpectedLogs) {
-    replays(Replayed{"orders_suite", SCE::Generated::OrdersSuite::suite(),
-                     &SCE::Generated::OrdersSuite::moduleParameter, "", "orders_case pass\n"});
+    replays(Replayed{"orders_suite", SCE::Generated::OrdersSuite::suite(), "", "orders_case pass\n"});
 }
 
 /// docs/SCE_TEST_PROFILE.md §4.5 (P5), §4.7 (P7): an order at 100 ms, which the
@@ -137,8 +133,7 @@ TEST(TheCorpus, TheOrdersSuiteReplaysToItsExpectedLogs) {
 /// 500 ms, which the ancestor's internal branch takes, restarting the running
 /// timer; the inner timer then runs out twice and the tester passes at 1250 ms.
 TEST(TheCorpus, TheNestedSuiteReplaysToItsExpectedLogs) {
-    replays(Replayed{"nested_suite", SCE::Generated::NestedSuite::suite(),
-                     &SCE::Generated::NestedSuite::moduleParameter, "", "nested_case pass\n"});
+    replays(Replayed{"nested_suite", SCE::Generated::NestedSuite::suite(), "", "nested_case pass\n"});
 }
 
 /// docs/SCE_TEST_PROFILE.md §11.4, §11.5: a batch whose second chunk is an initiation,
@@ -146,8 +141,7 @@ TEST(TheCorpus, TheNestedSuiteReplaysToItsExpectedLogs) {
 /// octet at the index 1 replaced, passing at 2 ms; and a cookie of one octet, too
 /// short for the replacement, a dynamic error of the send (§5.2, P13).
 TEST(TheCorpus, TheCookieSuiteReplaysToItsExpectedLogs) {
-    replays(Replayed{"cookie_suite", SCE::Generated::CookieSuite::suite(),
-                     &SCE::Generated::CookieSuite::moduleParameter, "",
+    replays(Replayed{"cookie_suite", SCE::Generated::CookieSuite::suite(), "",
                      "echoes_the_cookie pass\nmeets_a_short_cookie error\n"});
 }
 
@@ -156,8 +150,7 @@ TEST(TheCorpus, TheCookieSuiteReplaysToItsExpectedLogs) {
 /// truncated once) and half as long again as it, passing at 18333333 us; a
 /// division by zero and a negative duration, dynamic errors (§5.2, P13).
 TEST(TheCorpus, TheKeepaliveSuiteReplaysToItsExpectedLogs) {
-    replays(Replayed{"keepalive_suite", SCE::Generated::KeepaliveSuite::suite(),
-                     &SCE::Generated::KeepaliveSuite::moduleParameter, "",
+    replays(Replayed{"keepalive_suite", SCE::Generated::KeepaliveSuite::suite(), "",
                      "keeps_alive pass\ndivides_by_zero error\nmeets_a_negative_duration error\n"});
 }
 

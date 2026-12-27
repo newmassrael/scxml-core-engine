@@ -25,7 +25,8 @@ use super::rust_test_template::{
 };
 use super::test_tables::{
     configuration_rows, execute_rows, map_param_rows, module_parameter_rows, selection_body,
-    test_case_configuration, trace_records, EndpointRow, TraceRecords,
+    suite_features, test_case_configuration, trace_records, DeclaredType, EndpointRow,
+    TraceRecords,
 };
 use super::test_template_walk::{
     canonical_form, canonical_value, hex_octets, integer_literal, CanonicalForm, CanonicalSpelling,
@@ -475,9 +476,7 @@ pub(super) fn render_test_suite_rust(
             held
         })
         .collect();
-    let features: Vec<serde_json::Value> = imports
-        .iter()
-        .flat_map(|import| &import.feature_declarations)
+    let features: Vec<serde_json::Value> = suite_features(imports)
         .map(|feature| {
             let requires: Vec<String> = feature.requires.iter().map(|name| owned(name)).collect();
             serde_json::json!({ "name": literal(&feature.name), "requires": requires.join(", ") })
@@ -612,51 +611,23 @@ impl ValueLiteral {
 }
 
 /// The type `ty` of a module parameter as the suite's table declares it to the
-/// runtime (`sce_rust_runtime::test::ModuleParameterType`), which judges every
-/// value of the parameter by it: an integer's type, the bound of a text or a
-/// byte string, and an enum's name with the names of its variants, read from the
-/// import of `imports` that names it. `None` for a type a suite declares no
-/// module parameter of, and for an enum of no import.
+/// runtime (`sce_rust_runtime::test::ModuleParameterType`), as the shared rows
+/// read it ([`super::test_tables::declared_type`]).
 fn declared_type(ty: &ValueType, imports: &[ImportContext]) -> Option<String> {
-    let integer = |name: &str| format!("Integer(::sce_rust_runtime::test::IntegerType::{name})");
-    let declared = match ty {
-        TypeOf::Scalar(scalar) => match scalar {
-            SceType::Bool => "Bool".to_string(),
-            SceType::Int8 => integer("Int8"),
-            SceType::Int16 => integer("Int16"),
-            SceType::Int32 => integer("Int32"),
-            SceType::Int64 => integer("Int64"),
-            SceType::Uint8 => integer("Uint8"),
-            SceType::Uint16 => integer("Uint16"),
-            SceType::Uint32 => integer("Uint32"),
-            SceType::Uint64 => integer("Uint64"),
-            SceType::Enum(reference) => {
-                let import = imports
-                    .iter()
-                    .find(|import| import.kind == "enum" && import.alias == reference.alias)?;
-                let variants: Vec<String> = import.enum_variants.iter().map(|v| owned(v)).collect();
-                format!(
-                    "Enum {{ name: {}, variants: vec![{}] }}",
-                    owned(&import.enum_source_name),
-                    variants.join(", ")
-                )
-            }
-            SceType::Float32 | SceType::Float64 | SceType::String | SceType::Bytes => return None,
-        },
-        TypeOf::Text { max } => format!("Text {{ bound: {} }}", max.max),
-        TypeOf::Bytes { max } => format!("Bytes {{ bound: {} }}", max.max),
-        TypeOf::Regexp { .. }
-        | TypeOf::Optional { .. }
-        | TypeOf::Record { .. }
-        | TypeOf::Union { .. }
-        | TypeOf::List { .. }
-        | TypeOf::Map { .. }
-        | TypeOf::Set { .. }
-        | TypeOf::Decimal(_)
-        | TypeOf::JsonObject(_)
-        | TypeOf::Inductive { .. } => return None,
-        TypeOf::Param { .. } => {
-            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+    let declared = match super::test_tables::declared_type(ty, imports)? {
+        DeclaredType::Bool => "Bool".to_string(),
+        DeclaredType::Integer(name) => {
+            format!("Integer(::sce_rust_runtime::test::IntegerType::{name})")
+        }
+        DeclaredType::Text(bound) => format!("Text {{ bound: {bound} }}"),
+        DeclaredType::Bytes(bound) => format!("Bytes {{ bound: {bound} }}"),
+        DeclaredType::Enum { name, variants } => {
+            let variants: Vec<String> = variants.iter().map(|variant| owned(variant)).collect();
+            format!(
+                "Enum {{ name: {}, variants: vec![{}] }}",
+                owned(name),
+                variants.join(", ")
+            )
         }
     };
     Some(format!(

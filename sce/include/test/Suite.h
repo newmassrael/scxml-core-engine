@@ -24,20 +24,31 @@
 #include <memory>
 #include <optional>
 #include <set>
-#include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "test/ModuleParameters.h"
+#include "test/Refusal.h"
 #include "test/TestCaseRun.h"
 #include "test/Trace.h"
 
 namespace SCE::Test {
 
 /// The features a world of a suite's feature model enables (ADR 0057 §2): a
-/// configuration of the model, closed under its `requires` edges.
+/// configuration of the model, closed under its `requires` edges, which a run is
+/// refused in where it is not (Suite::judged()).
 using Features = std::set<std::string>;
+
+/// A feature of the suite's feature model (docs/adr/0057, §2).
+struct Feature {
+    /// Its name.
+    std::string name;
+    /// The features it requires directly, by name: a world that has it has each
+    /// of them.
+    std::vector<std::string> required;
+};
 
 /// Whether @p world enables @p feature: the one test a selection is made of.
 inline bool enabled(const Features &world, const std::string &feature) {
@@ -74,14 +85,130 @@ struct Execute {
     std::optional<Duration> guard;
     /// The selection, or none for a test case every world runs.
     Selection selection = nullptr;
+
+    /// Whether @p world selects the test case (P11).
+    bool isSelected(const Features &world) const {
+        return selection == nullptr || selection(world);
+    }
 };
 
-/// A `test-suite` (§11.8): its test cases in run order and its module
-/// parameters at their defaults.
+/**
+ * @brief A `test-suite` (§11.8): the features its test cases are selected by,
+ *        its module parameters, and its test cases in run order
+ */
 struct Suite {
     std::string name;
-    ModuleParameters moduleParameters;
+    /// The features of its feature model, in the model's order; none where it
+    /// imports no model.
+    std::vector<Feature> features;
+    /// The module parameters it declares, in its document's order.
+    std::vector<ModuleParameter> moduleParameters;
     std::vector<Execute> executes;
+
+    /**
+     * @brief The module parameters a run of the test cases @p world selects
+     *        hands its components: what @p given gives each the suite declares,
+     *        and its default where it gives none
+     *
+     * Everything that does not fit is refused at once with Refusals
+     * (docs/adr/0247, D4): a feature of the world the suite does not have or
+     * whose requirements the world does not have; a value that does not belong
+     * to the type of its parameter, whether a test case reads it or not; a value
+     * of a parameter the suite does not declare; and a parameter a selected test
+     * case reads that has neither a value nor a default. This is the judgement
+     * runSuite() and runSuiteWithTraces() make before their first test case, so
+     * what it takes neither refuses.
+     */
+    ModuleParameters judged(const Features &world, const GivenValues &given) const {
+        std::vector<Refusal> refusals = worldRefused(world);
+        std::vector<const Execute *> toRun;
+        for (const Execute &execute : executes) {
+            if (execute.isSelected(world)) {
+                toRun.push_back(&execute);
+            }
+        }
+        ModuleParameters parameters;
+        for (const ModuleParameter &parameter : moduleParameters) {
+            auto judgement = parameter.judged(given);
+            if (auto *value = std::get_if<ModuleParameterValue>(&judgement)) {
+                parameters.set(parameter.id, std::move(*value));
+            } else if (auto *refusal = std::get_if<Refusal>(&judgement)) {
+                refusals.push_back(std::move(*refusal));
+            } else if (const TestCase *reader = readerOf(toRun, parameter.id)) {
+                refusals.push_back(
+                    Refusal{parameter.id, ValueMisfit::Missing, reader->name + " reads it and it has no default"});
+            }
+        }
+        for (const std::string &id : undeclared(toRun, given)) {
+            refusals.push_back(
+                given.has(id)
+                    ? Refusal{id, ValueMisfit::Unknown, "the suite declares no such module parameter"}
+                    : Refusal{id, ValueMisfit::Missing, "a test case reads it and the suite does not declare it"});
+        }
+        if (!refusals.empty()) {
+            throw Refusals(std::move(refusals));
+        }
+        return parameters;
+    }
+
+private:
+    /// What of @p world is no world of the suite: a feature whose requirements it
+    /// does not have, in the suite's order, and then each the suite does not
+    /// have, by name.
+    std::vector<Refusal> worldRefused(const Features &world) const {
+        std::vector<Refusal> refusals;
+        for (const Feature &feature : features) {
+            if (!enabled(world, feature.name)) {
+                continue;
+            }
+            std::string missing;
+            for (const std::string &name : feature.required) {
+                if (!enabled(world, name)) {
+                    missing += (missing.empty() ? "" : " and ") + name;
+                }
+            }
+            if (!missing.empty()) {
+                refusals.push_back(Refusal{feature.name, FeatureMisfit::RequirementMissing,
+                                           feature.name + " requires " + missing + ", which the world does not have"});
+            }
+        }
+        for (const std::string &name : world) {
+            const bool known = std::any_of(features.begin(), features.end(),
+                                           [&name](const Feature &feature) { return feature.name == name; });
+            if (!known) {
+                refusals.push_back(Refusal{name, FeatureMisfit::Unknown, "the suite has no such feature"});
+            }
+        }
+        return refusals;
+    }
+
+    /// The first test case of @p toRun whose components read the module parameter
+    /// @p id; none where none does.
+    static const TestCase *readerOf(const std::vector<const Execute *> &toRun, const std::string &id) {
+        for (const Execute *execute : toRun) {
+            const std::vector<std::string> &read = execute->testCase.moduleParameters;
+            if (std::find(read.begin(), read.end(), id) != read.end()) {
+                return &execute->testCase;
+            }
+        }
+        return nullptr;
+    }
+
+    /// The module parameters the suite does not declare, by name, that @p given
+    /// gives a value or a test case of @p toRun reads. A generated suite declares
+    /// every one its test cases read, which the build has checked.
+    std::set<std::string> undeclared(const std::vector<const Execute *> &toRun, const GivenValues &given) const {
+        const std::vector<std::string> givenNames = given.names();
+        std::set<std::string> ids(givenNames.begin(), givenNames.end());
+        for (const Execute *execute : toRun) {
+            const std::vector<std::string> &read = execute->testCase.moduleParameters;
+            ids.insert(read.begin(), read.end());
+        }
+        for (const ModuleParameter &parameter : moduleParameters) {
+            ids.erase(parameter.id);
+        }
+        return ids;
+    }
 };
 
 /// Builds the system adapter a test case runs against, given the test case's
@@ -125,31 +252,18 @@ inline CaseResult refusedCase(const std::string &testCase, std::string why) {
 }
 
 /// The runner of runSuite() and runSuiteWithTraces(): the test cases @p world
-/// selects, each against the adapter @p adapterOf builds for it, or ended with
-/// `error` for the reason it gives where it builds none.
-inline std::vector<CaseResult> runSelected(const Suite &suite, const Features &world, const ModuleParameters &overrides,
+/// selects, with the values @p given gives, each against the adapter
+/// @p adapterOf builds for it, or ended with `error` for the reason it gives
+/// where it builds none.
+inline std::vector<CaseResult> runSelected(const Suite &suite, const Features &world, const GivenValues &given,
                                            const std::function<Adapted(const TestCase &)> &adapterOf) {
-    ModuleParameters parameters = suite.moduleParameters;
-    for (const auto &[id, value] : overrides.values()) {
-        if (!parameters.has(id)) {
-            throw std::invalid_argument("overrides the module parameter '" + id + "', which the suite '" + suite.name +
-                                        "' does not declare");
-        }
-        parameters.set(id, value);
-    }
+    const ModuleParameters parameters = suite.judged(world, given);
     std::vector<CaseResult> results;
     for (const Execute &execute : suite.executes) {
-        if (execute.selection != nullptr && !execute.selection(world)) {
+        if (!execute.isSelected(world)) {
             continue;
         }
         const TestCase &testCase = execute.testCase;
-        const auto missing = std::find_if(testCase.moduleParameters.begin(), testCase.moduleParameters.end(),
-                                          [&](const std::string &id) { return !parameters.has(id); });
-        if (missing != testCase.moduleParameters.end()) {
-            results.push_back(refusedCase(testCase.name, "the test case reads the module parameter '" + *missing +
-                                                             "', which is given no value"));
-            continue;
-        }
         Adapted adapted = adapterOf(testCase);
         if (!adapted.adapter) {
             results.push_back(refusedCase(testCase.name, std::move(adapted.refusal)));
@@ -169,17 +283,17 @@ inline std::vector<CaseResult> runSelected(const Suite &suite, const Features &w
  * One at a time, on the calling thread, in the suite's order, each a fresh run
  * from `NOW = 0` with fresh entities against the adapter @p adapters builds for
  * it. Each component reads the suite's module parameters, with the values
- * @p overrides gives in place of their defaults.
+ * @p given gives in place of their defaults.
  *
- * A test case whose components read a module parameter the run has no value
- * for ends with `error` (P13) before any component is created, as does one for
- * which @p adapters builds no adapter. An override of a module parameter the
- * suite does not declare is the caller's mistake, not a verdict of any test
- * case: it is refused with std::invalid_argument before any case runs.
+ * A world that is none of the suite's, and a value that is missing or does not
+ * fit, are the caller's mistakes and no verdict of any test case: all of them
+ * are refused at once, with Refusals, before any test case runs
+ * (Suite::judged()). A test case for which @p adapters builds no adapter ends
+ * with `error` (P13) before any component is created.
  */
 inline std::vector<CaseResult> runSuite(const Suite &suite, const Features &world, const AdapterFactory &adapters,
-                                        const ModuleParameters &overrides = ModuleParameters()) {
-    return detail::runSelected(suite, world, overrides, [&](const TestCase &testCase) {
+                                        const GivenValues &given = GivenValues()) {
+    return detail::runSelected(suite, world, given, [&](const TestCase &testCase) {
         std::unique_ptr<SystemAdapter> adapter = adapters(testCase.name);
         if (!adapter) {
             return detail::Adapted{nullptr, "no system adapter is given for the test case"};
@@ -199,13 +313,12 @@ inline std::vector<CaseResult> runSuite(const Suite &suite, const Features &worl
  * A test case whose trace is not given, is of another suite or test case, or
  * does not fit its configuration (a port that is no system port of it, a type
  * its port does not take, a value that does not belong to its type) ends with
- * `error` (P13) before any component is created, its log line naming why. So
- * does one whose components read a module parameter the run has no value for,
- * as under runSuite(), before its trace is asked for.
+ * `error` (P13) before any component is created, its log line naming why. What
+ * runSuite() refuses is refused here too, before any trace is asked for.
  */
 inline std::vector<CaseResult> runSuiteWithTraces(const Suite &suite, const Features &world, const TraceSource &traces,
-                                                  const ModuleParameters &overrides = ModuleParameters()) {
-    return detail::runSelected(suite, world, overrides, [&](const TestCase &testCase) {
+                                                  const GivenValues &given = GivenValues()) {
+    return detail::runSelected(suite, world, given, [&](const TestCase &testCase) {
         try {
             const Trace trace = traces(testCase.name);
             if (trace.suite != suite.name || trace.testCase != testCase.name) {

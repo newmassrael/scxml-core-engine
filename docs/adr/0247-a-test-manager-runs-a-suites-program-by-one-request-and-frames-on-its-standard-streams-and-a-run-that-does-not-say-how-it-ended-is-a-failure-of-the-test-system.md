@@ -1076,6 +1076,12 @@ Each step is one landing or a few, and is done when its test is green.
    port of the test link is followed by a test case that opens it.
 5. **The C++ runtime**: the stop, the sink and everything of step 3. *Test:* the same exchanges, and the example of
    step 4, unchanged, against the C++ program. This is the evidence that the protocol is bound to no language.
+   *In five landings, and codec messages after them (2026-12-27).* First the values, as on Rust: the types, the defaults
+   and the features in the tables of the unit and the judgement of D4 before every run. Then the adapter of D6 whole,
+   whose calls carry the octets of a codec type from their first form, so that the author of an adapter writes it once.
+   Then the recorder and `--record-dir`, then `--managed`, then the scripted adapters and the example. Of the exchanges
+   the one over octets no codec reads needs the codec door of step 6 of docs/adr/0102, which C++ does not have. It is
+   named by the test that runs the others and is played once that door is in place.
 6. **Kotlin, Go, Python, Swift and C11**, one at a time, each with the exchanges. C11 is last: its runtime has no
    thread, and the writer of D9 and the reader of D5 need one from its platform's tier.
 

@@ -8,8 +8,8 @@
   Where this document and the ADR disagree, the ADR is amended or this document is wrong; neither is read as
   overriding the other.
 - Amended by: ADR 0247, as its steps land: what a map hands the system adapter (§11.3, §11.6), what a suite says of
-  itself and its values (§11.7, §11.8), and, on Rust so far, the whole values of a run, the calls of the system
-  adapter and the failure of the test system, which is no `error` (§5.2, §12.4, §12.5).
+  itself and its values (§11.7, §11.8), the whole values of a run, on Rust and C++ so far (§12.4), and, on Rust so far,
+  the calls of the system adapter and the failure of the test system, which is no `error` (§5.2, §12.4, §12.5).
 - Migration: how a consumer moves its existing test documents onto the profile, and checks that a moved test decides
   what the old one decided, is `docs/SCE_TEST_PROFILE_MIGRATION.md` (ADR 0091 order of work step 7).
 - Sources, pinned by ADR 0091 answer 2:
@@ -1984,10 +1984,11 @@ and names only the units of its own imports:
   type, which the run ends with `error` where it is created; and `moduleParameters()`, the ids its components read;
 - a test case declares `NAME` and `testCase()`, the `SCE::Test::TestCase` of its name, its configuration's tables
   and the module parameters they read;
-- a suite declares `suite()`, the `SCE::Test::Suite` of its module parameters at their defaults, each written by
-  the saved writer of its declared type (an enum's as the name its document declares for the variant), and of its
-  `<sce:execute>` entries in run order, each with its test case, its guard in microseconds and its selection: the
-  condition lowered to a function of the world's features, `all` a conjunction and `any` a disjunction. A guard
+- a suite declares `suite()`, the `SCE::Test::Suite` of the features of its feature model, each with the features it
+  requires; of its module parameters (`SCE::Test::ModuleParameter`), each with its type, an integer's width, a text's
+  or a byte string's bound or an enum's variants, and with its default in the canonical form of that type (§12.5); and
+  of its `<sce:execute>` entries in run order, each with its test case, its guard in microseconds and its selection:
+  the condition lowered to a function of the world's features, `all` a conjunction and `any` a disjunction. A guard
   past the microseconds the runtime's clock counts to is refused by name.
 
 The runner `SCE::Test::runSuite` (`sce/include/test/Suite.h`) runs the test cases a world selects (§12.4).
@@ -2299,7 +2300,8 @@ alone read is no matter of the adapter's.
 
 The caller may give a module parameter another value than the suite's default. A test case that reads a module
 parameter the run has no value for, in a component or in a map, is refused before any test case runs, with every other
-value that does not fit (docs/adr/0247, D4; Rust: `Suite::judged`, whose refusal is `Refusals`). What does not fit is:
+value that does not fit (docs/adr/0247, D4; Rust and C++: `Suite::judged`, whose refusal is `Refusals`, on C++ an
+exception). What does not fit is:
 
 - a feature of the world the suite's feature model does not have, or one whose requirements the world does not have
   (docs/adr/0057, section 2);
@@ -2312,9 +2314,10 @@ A value is given in the canonical form of its type (§12.5), or on a runner's co
 the same value. The refusal names the feature or the parameter and says what the suite or the type takes. It never
 repeats a value, which may be a secret (§11.8).
 
-This is so on Rust. The other six runtimes take a value as the saved value of its type. They refuse before any test
-case runs a value for a parameter the suite does not declare, and nothing else: they do not judge the world, and a test
-case whose components read a parameter the run has no value for, or one of another type, ends with `error` (P13).
+This is so on Rust and C++. The other five runtimes take a value as the saved value of its type. They refuse before
+any test case runs a value for a parameter the suite does not declare, and nothing else: they do not judge the world,
+and a test case whose components read a parameter the run has no value for, or one of another type, ends with `error`
+(P13).
 
 A suite is also run against recorded input traces (docs/SCE_TTCN3_LANE.md §10), the wire surface
 `schemas/sce-test-trace.v1.schema.json`: each test case the world selects against the trace of its inputs, each input

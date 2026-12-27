@@ -7,10 +7,8 @@
 //
 // The unit of a suite generates the program's `main`
 // (`SCE::Generated::<Suite>::main`), which hands Runner::main() the suite's
-// tables and the reader of its module parameters
-// (`SCE::Generated::<Suite>::moduleParameter`); a build makes it a program
-// with a one-line `main` that calls it. The command line is the same on every
-// backend:
+// tables; a build makes it a program with a one-line `main` that calls it. The
+// command line is the same on every backend:
 //
 //   <runner> --trace-dir <dir> --log-dir <dir> [--world <feature>,...] [--module-parameter <id>=<value>]...
 //
@@ -19,18 +17,21 @@
 // - `--log-dir`: the directory the logs are written to, `<test case>.log.json`
 //   each, the canonical test log's text with nothing after it
 //   (`schemas/sce-test-log.v1.schema.json`), made where it is missing;
-// - `--world`: the features the world enables, by name, separated by commas;
-//   none where it is not given (ADR 0057 §2);
-// - `--module-parameter`: a module parameter's value in place of its default,
-//   written as `<sce:module-parameter value>` writes a literal of its type
-//   (docs/SCE_TEST_PROFILE.md §11.4, §11.8); repeated, one per parameter.
+// - `--world`: the features the world enables, by name, separated by commas,
+//   each with every feature it requires; none where it is not given (ADR 0057
+//   §2);
+// - `--module-parameter`: a module parameter's value, in place of its default
+//   where it has one, written as `<sce:module-parameter value>` writes a literal
+//   of its type (docs/SCE_TEST_PROFILE.md §11.4, §11.8); repeated, one per
+//   parameter.
 //
 // Each test case run prints `<test case> <verdict>` on its own line. A test
 // case whose trace is missing or refused ends with `error` and its log is
 // written, the reason on the standard error (P13). The exit status is 0 when
 // every selected test case ran and its log was written, whatever its verdict:
 // the verdict is the log's. It is 2 when the command line is not one of the
-// above, a module parameter's value is refused, or a log cannot be written.
+// above, when what it asks for does not fit the suite (Suite::judged()), each
+// thing of it on a line of the standard error, or when a log cannot be written.
 // The Rust sibling is `sce_rust_runtime::test::runner`, whose command line,
 // output and refusals these are, word for word.
 
@@ -39,7 +40,6 @@
 
 #include <cerrno>
 #include <cstddef>
-#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -51,29 +51,19 @@
 #include <streambuf>
 #include <string>
 #include <system_error>
-#include <utility>
 #include <vector>
 
 #include "common/ILoggerBackend.h"
 #include "common/LogSink.h"
 #include "common/Logger.h"
 #include "common/SourceLocation.h"
-#include "saved/SavedJson.h"
-#include "saved/SavedValues.h"
-#include "test/FromCanonical.h"
 #include "test/ModuleParameters.h"
+#include "test/Refusal.h"
 #include "test/Suite.h"
 #include "test/Trace.h"
 #include "test/Verdict.h"
 
 namespace SCE::Test::Runner {
-
-/// The reader of a suite's module parameters, generated as
-/// `SCE::Generated::<Suite>::moduleParameter`: the saved value of the module
-/// parameter @p id of its declared type, read from @p literal, the value the
-/// command line gives it; std::invalid_argument, naming why, where it is not
-/// one.
-using ParameterReader = ModuleParameterValue (*)(const std::string &id, const std::string &literal);
 
 /// The program's usage line.
 inline constexpr const char *USAGE = "usage: <runner> --trace-dir <dir> --log-dir <dir> "
@@ -87,9 +77,8 @@ struct RunnerOptions {
     std::filesystem::path logDir;
     /// The features the world enables.
     Features world;
-    /// Each `--module-parameter`, its id and the literal it gives, in the
-    /// order given.
-    std::vector<std::pair<std::string, std::string>> moduleParameters;
+    /// Each `--module-parameter`, the literal it gives by its id.
+    GivenValues moduleParameters;
 
     /// The options @p args give, the program's name not among them; refused
     /// with std::invalid_argument, naming why, where they are not the
@@ -119,15 +108,14 @@ struct RunnerOptions {
             } else if (option == "--module-parameter") {
                 const std::size_t equals = value.find('=');
                 if (equals == std::string::npos) {
-                    throw std::invalid_argument("--module-parameter " + value + " is not <id>=<value>");
+                    // What it holds is not repeated: it may be a secret's value.
+                    throw std::invalid_argument("what --module-parameter is given is not <id>=<value>");
                 }
-                std::string id = value.substr(0, equals);
-                for (const auto &given : options.moduleParameters) {
-                    if (given.first == id) {
-                        throw std::invalid_argument("the module parameter '" + id + "' is given twice");
-                    }
+                const std::string id = value.substr(0, equals);
+                if (options.moduleParameters.has(id)) {
+                    throw std::invalid_argument("the module parameter '" + id + "' is given twice");
                 }
-                options.moduleParameters.emplace_back(std::move(id), value.substr(equals + 1));
+                options.moduleParameters.giveLiteral(id, value.substr(equals + 1));
             } else if (option == "--trace-dir" || option == "--log-dir" || option == "--world") {
                 throw std::invalid_argument(option + " is given twice");
             } else {
@@ -167,38 +155,27 @@ inline Trace readTrace(const std::filesystem::path &dir, const std::string &test
     return Trace::parse(text.str());
 }
 
-/// The runner program of @p suite, its module parameters read by
-/// @p parameter, on the command line @p args, the program's name not among
-/// them (docs/SCE_TTCN3_LANE.md §4), which prints each test case's verdict on
-/// @p out and each reason on @p err: see the header's description. Returns
-/// the exit status.
-inline int main(const Suite &suite, ParameterReader parameter, const std::vector<std::string> &args, std::ostream &out,
-                std::ostream &err) {
-    const auto usage = [&err](const std::string &why) {
-        err << why << "\n" << USAGE << "\n";
-        return 2;
-    };
+/// The runner program of @p suite on the command line @p args, the program's
+/// name not among them (docs/SCE_TTCN3_LANE.md §4), which prints each test
+/// case's verdict on @p out and each reason on @p err: see the header's
+/// description. Returns the exit status.
+inline int main(const Suite &suite, const std::vector<std::string> &args, std::ostream &out, std::ostream &err) {
     RunnerOptions options;
     try {
         options = RunnerOptions::parse(args);
     } catch (const std::invalid_argument &refused) {
-        return usage(refused.what());
-    }
-    ModuleParameters overrides;
-    for (const auto &[id, literal] : options.moduleParameters) {
-        try {
-            overrides.set(id, parameter(id, literal));
-        } catch (const std::invalid_argument &refused) {
-            return usage("--module-parameter " + id + "=" + literal + ": " + refused.what());
-        }
+        err << refused.what() << "\n" << USAGE << "\n";
+        return 2;
     }
     std::vector<CaseResult> results;
     try {
         results = runSuiteWithTraces(
             suite, options.world,
-            [&options](const std::string &testCase) { return readTrace(options.traceDir, testCase); }, overrides);
-    } catch (const std::invalid_argument &refused) {
-        return usage(refused.what());
+            [&options](const std::string &testCase) { return readTrace(options.traceDir, testCase); },
+            options.moduleParameters);
+    } catch (const Refusals &refused) {
+        err << refused.what() << "\n";
+        return 2;
     }
     std::error_code made;
     std::filesystem::create_directories(options.logDir, made);
@@ -302,15 +279,14 @@ inline constexpr LogSink STANDARD_ERROR_SINK{&standardErrorWanted, &standardErro
 
 }  // namespace detail
 
-/// The runner program of @p suite, its module parameters read by
-/// @p parameter, on the command line of a program's `main`: main() above,
-/// which prints on the standard output and the standard error.
+/// The runner program of @p suite on the command line of a program's `main`:
+/// main() above, which prints on the standard output and the standard error.
 ///
 /// The program is what chooses where SCE's diagnostics go (docs/adr/0060), and
 /// it chooses the standard error before any machine runs: SCE::Logger's own
 /// sink writes them to the standard output, which here is the contract's
 /// alone. A host that calls the stream overload above chooses for itself.
-inline int main(const Suite &suite, ParameterReader parameter, int argc, char **argv) {
+inline int main(const Suite &suite, int argc, char **argv) {
     installLogSink(&detail::STANDARD_ERROR_SINK);
     std::vector<std::string> args;
     for (int at = 1; at < argc; ++at) {
@@ -320,84 +296,10 @@ inline int main(const Suite &suite, ParameterReader parameter, int argc, char **
     detail::CStreamBuffer standardError(stderr);
     std::ostream out(&standardOutput);
     std::ostream err(&standardError);
-    const int status = main(suite, parameter, args, out, err);
+    const int status = main(suite, args, out, err);
     out.flush();
     err.flush();
     return status;
-}
-
-/// The refusal of a value for the module parameter @p id, which the suite does
-/// not declare.
-inline std::invalid_argument undeclaredParameter(const std::string &id) {
-    return std::invalid_argument("the suite declares no module parameter '" + id + "'");
-}
-
-/// A value of the integer type `Integer` of the module parameter @p id: the
-/// text of its decimal digits, as the canonical form writes one, saved by
-/// @p write, the writer of its type (saved/SavedValues.h).
-template <typename Integer>
-ModuleParameterValue integerParameter(const std::string &id, const std::string &literal,
-                                      SCE::Saved::JsonValue (*write)(Integer)) {
-    try {
-        return write(FromCanonical::integer<Integer>(SCE::Saved::JsonValue(literal), id));
-    } catch (const TraceRefusal &refused) {
-        throw std::invalid_argument(refused.reason());
-    }
-}
-
-/// A value of the `bool` module parameter @p id: `true` or `false`.
-inline ModuleParameterValue boolParameter(const std::string &id, const std::string &literal) {
-    if (literal == "true") {
-        return SCE::Saved::savedWriteBool(true);
-    }
-    if (literal == "false") {
-        return SCE::Saved::savedWriteBool(false);
-    }
-    throw std::invalid_argument(id + ": '" + literal + "' is neither true nor false");
-}
-
-/// A value of a text module parameter: the text itself. Its bound, like every
-/// value's type, is held where the component reads it, as for a default.
-inline ModuleParameterValue textParameter(const std::string &literal) {
-    return SCE::Saved::savedWriteString(literal);
-}
-
-/// A value of an enum module parameter: the name its document declares for the
-/// variant, which is how a value of an enum is saved. A name its enum does not
-/// declare is refused where the component reads it, as for a default.
-inline ModuleParameterValue enumParameter(const std::string &literal) {
-    return SCE::Saved::JsonValue(literal);
-}
-
-/// A value of the byte string module parameter @p id: its octets in hex, two
-/// digits each, as a literal of docs/SCE_TEST_PROFILE.md §11.4 writes them.
-inline ModuleParameterValue bytesParameter(const std::string &id, const std::string &literal) {
-    const auto digit = [](char hex) -> int {
-        if (hex >= '0' && hex <= '9') {
-            return hex - '0';
-        }
-        if (hex >= 'a' && hex <= 'f') {
-            return hex - 'a' + 10;
-        }
-        if (hex >= 'A' && hex <= 'F') {
-            return hex - 'A' + 10;
-        }
-        return -1;
-    };
-    const std::invalid_argument refused(id + ": '" + literal + "' is not octets in hex");
-    if (literal.size() % 2 != 0) {
-        throw refused;
-    }
-    std::vector<std::uint8_t> octets;
-    for (std::size_t at = 0; at < literal.size(); at += 2) {
-        const int high = digit(literal[at]);
-        const int low = digit(literal[at + 1]);
-        if (high < 0 || low < 0) {
-            throw refused;
-        }
-        octets.push_back(static_cast<std::uint8_t>(high * 16 + low));
-    }
-    return SCE::Saved::savedWriteBytes(octets);
 }
 
 }  // namespace SCE::Test::Runner

@@ -93,8 +93,9 @@ ProgramRun runProgram(const std::filesystem::path &logs, const std::filesystem::
 /// canonical log with nothing after it, and prints each case's verdict. In the
 /// world of every feature it replays every trace of the directory, and each
 /// log it writes is its case's expected log (§12, §13.1 S2). A module
-/// parameter's value on its command line replaces its default, and one the
-/// suite does not declare is refused with exit status 2 before any case runs.
+/// parameter's value on its command line replaces its default. A world and
+/// values that do not fit the suite are refused with exit status 2 before any
+/// case runs, each on a line of its own.
 TEST(ARunnerProgram, WritesTheLogOfEachTrace) {
     const std::filesystem::path streams = scratch("streams");
 
@@ -121,13 +122,18 @@ TEST(ARunnerProgram, WritesTheLogOfEachTrace) {
               std::string::npos)
         << "the request names the job of the value given: " << log;
 
-    const std::filesystem::path undeclared = scratch("undeclared") / "logs";
-    const ProgramRun third = runProgram(undeclared, streams, {"--module-parameter", "limit=1"});
+    const std::filesystem::path unfit = scratch("unfit") / "logs";
+    const ProgramRun third = runProgram(
+        unfit, streams, {"--world", "removal,turbo", "--module-parameter", "limit=1", "--module-parameter", "job=-1"});
     EXPECT_EQ(third.status, 2);
-    EXPECT_NE(third.err.find("the suite declares no module parameter 'limit'"), std::string::npos) << third.err;
-    EXPECT_FALSE(std::filesystem::exists(undeclared)) << "no case ran, so no log was written";
+    EXPECT_EQ(third.err, "feature removal: requirement-missing: removal requires ptcs, which the world does not have\n"
+                         "feature turbo: unknown: the suite has no such feature\n"
+                         "module-parameter job: out-of-range: a uint32 is at least 0\n"
+                         "module-parameter limit: unknown: the suite declares no such module parameter\n");
+    EXPECT_EQ(third.out, "");
+    EXPECT_FALSE(std::filesystem::exists(unfit)) << "no case ran, so no log was written";
 
-    for (const std::string name : {"streams", "every", "overridden", "undeclared"}) {
+    for (const std::string name : {"streams", "every", "overridden", "unfit"}) {
         std::filesystem::remove_all(scratchPath(name));
     }
 }

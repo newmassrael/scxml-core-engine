@@ -223,11 +223,11 @@ one can overlook, where an `error` written on one side can meet an `error` of an
 still ends with `error` (P13) and its log is written, the reason on the standard error, until its runtime follows
 (docs/adr/0247, "Order"; the table of TP §12.4).
 
-The Rust runner refuses the same way everything else of the command line that does not fit the suite
+The Rust and the C++ runner refuse the same way everything else of the command line that does not fit the suite
 (TP §12.4): a feature of the world the suite does not have or whose requirements the world does not have, and a module
-parameter that a test case the world selects reads, with no value given and no default. It says all of it at once, a
+parameter that a test case the world selects reads, with no value given and no default. They say all of it at once, a
 line for each on the standard error, `module-parameter <id>: <reason>: <what the type takes>` or
-`feature <name>: <reason>: <why>`, the reasons those of docs/adr/0247, D4, and runs no test case. The other six judge no
+`feature <name>: <reason>: <why>`, the reasons those of docs/adr/0247, D4, and run no test case. The other five judge no
 world and end a test case that reads such a parameter with `error` (P13). The runner is generated per suite as the
 `main` of the suite's unit, which a crate makes a program with a binary target of one line (Rust: `<suite>::main`,
 over `sce_rust_runtime::test::runner`).
@@ -462,7 +462,7 @@ words of the Rust one.
 
 On C++ the same is in place: `sce/include/test/` (`Trace.h`, `FromCanonical.h`, `runSuiteWithTraces` of `Suite.h`,
 `Runner.h`) in the runtime, `CppReading` beside `CppCanonical`, and the C++ twins of the Rust tests
-(`tests/test_runtime/TraceTest.cpp`, `RunnerTest.cpp`, and `ATestSuiteRunsEndToEndTest.cpp`,
+(`tests/test_runtime/TraceTest.cpp`, `RunnerTest.cpp`, `ModuleParametersTest.cpp`, and `ATestSuiteRunsEndToEndTest.cpp`,
 `ARecordReadsBackTheFormItWritesTest.cpp` and `ARunnerProgramWritesTheLogOfEachTraceTest.cpp` under
 `tests/integration/`), in the words of the Rust reader. Its configuration of every form is the one Rust and Kotlin
 read, `trace_forms/forms_configuration.scxml`, whose `order_placed` holds a union, a value of each of its cases (one

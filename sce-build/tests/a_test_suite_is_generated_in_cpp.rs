@@ -5,10 +5,10 @@
 //! §11.9, §12.2, §12.6 slice 5): a test configuration's header declares the
 //! configuration the profile's runtime reads, the factory of its components'
 //! machines and the module parameters they read; a test case's header its
-//! entry of the runner, through its configuration's unit; a suite's header its
-//! module parameters at their defaults, as saved values of their types, and its
-//! test cases in run order, each with its guard and its selection. A port type
-//! writes no file.
+//! entry of the runner, through its configuration's unit; a suite's header the
+//! features of its feature model, its module parameters, each with its type and
+//! its default in the canonical form of that type, and its test cases in run
+//! order, each with its guard and its selection. A port type writes no file.
 //!
 //! What the generated tables do when they run is held by
 //! `tests/integration/ATestSuiteRunsEndToEndTest.cpp`, which compiles them from
@@ -299,40 +299,67 @@ fn a_test_case_names_its_configurations_tables() {
     }
 }
 
-/// docs/SCE_TTCN3_LANE.md §4: a suite's header reads the value its runner's
-/// command line gives each module parameter by the reader of its type, refuses
-/// one the suite does not declare, and declares the runner program's `main`.
+/// The entry of the feature `name` in a suite's table, which requires
+/// `requires`, the elements of a list.
+fn feature(name: &str, requires: &str) -> String {
+    format!(
+        "suite.features.push_back(::SCE::Test::Feature{{\"{name}\", \
+         ::std::vector<::std::string>{{{requires}}}}});"
+    )
+}
+
+/// The entry of the module parameter `id` in a suite's table: its type
+/// `parameter_type`, of the runtime's `ParameterType`, and its default, the
+/// expression of an optional.
+fn parameter(id: &str, parameter_type: &str, default: &str) -> String {
+    format!(
+        "suite.moduleParameters.push_back(::SCE::Test::ModuleParameter{{\"{id}\", \
+         ::SCE::Test::ParameterType::{parameter_type}, {default}}});"
+    )
+}
+
+/// A default written by the writer `form` of the canonical form of a value.
+fn written(form: &str, value: &str) -> String {
+    format!("::SCE::Test::Canonical::{form}({value})")
+}
+
+/// docs/SCE_TTCN3_LANE.md §4: a suite's header declares the runner program's
+/// `main`, which hands the runner the suite, whose table says all a value given
+/// on the command line is judged by, so the header writes no reader of one.
 #[test]
 fn a_suite_declares_its_runner_program() {
     let suite = header("runtime_suite");
     for needle in [
         "#include \"test/Runner.h\"",
-        "inline ::SCE::Test::ModuleParameterValue moduleParameter(const ::std::string &id, const \
-         ::std::string &literal) {",
-        "if (id == \"job\") {",
-        "return ::SCE::Test::Runner::integerParameter(id, literal, &::SCE::Saved::savedWriteUint32);",
-        "throw ::SCE::Test::Runner::undeclaredParameter(id);",
         "inline int main(int argc, char **argv) {",
-        "return ::SCE::Test::Runner::main(suite(), &moduleParameter, argc, argv);",
+        "return ::SCE::Test::Runner::main(suite(), argc, argv);",
     ] {
         assert!(suite.contains(needle), "`{needle}` in\n{suite}");
     }
+    assert!(!suite.contains(" moduleParameter("), "{suite}");
 }
 
-/// §11.8, P11: a suite holds its module parameters at their defaults and its
-/// test cases in run order, each with its guard and its selection over the
-/// features; the feature model writes no unit, so none is included.
+/// §11.8, §12.4, P11: a suite holds the features of its feature model, each
+/// with what it requires, its module parameters with their types and defaults,
+/// and its test cases in run order, each with its guard and its selection over
+/// the features; the feature model writes no unit, so none is included.
 #[test]
 fn a_suite_holds_its_cases_in_order_with_guards_and_selections() {
     let suite = header("runtime_suite");
     for needle in [
-        "namespace SCE::Generated::RuntimeSuite {",
-        "#include \"saved/SavedValues.h\"",
-        "#include \"test/Suite.h\"",
-        "suite.name = \"runtime_suite\";",
-        "suite.moduleParameters.set(\"job\", ::SCE::Saved::savedWriteUint32(uint32_t{7}));",
+        "namespace SCE::Generated::RuntimeSuite {".to_string(),
+        "#include \"test/Canonical.h\"".to_string(),
+        "#include \"test/Suite.h\"".to_string(),
+        "suite.name = \"runtime_suite\";".to_string(),
+        feature("ptcs", ""),
+        feature("removal", "\"ptcs\""),
+        feature("guard", ""),
+        parameter("job", "Integer::Uint32", &written("integer", "uint32_t{7}")),
     ] {
-        assert!(suite.contains(needle), "runtime_suite holds `{needle}`");
+        assert!(
+            suite.contains(&needle),
+            "runtime_suite holds `{needle}`:\n{suite}"
+        );
     }
     assert!(!suite.contains("runtime_features"), "{suite}");
     let executes = [
@@ -368,11 +395,12 @@ fn a_suite_holds_its_cases_in_order_with_guards_and_selections() {
     }
 }
 
-/// §11.8, §12.2: each module parameter's default is written by the writer of
-/// its type, the one a machine's saved state writes a value of that type with,
-/// and a value of an enum as the name its document declares for the variant.
+/// §11.8, §12.2, §12.5: each module parameter has its type, by which the runtime
+/// judges every value of it, an enum with the names of its variants in the
+/// order its document declares them; and its default in the canonical form of
+/// that type, by the writer a message's value of it is written by.
 #[test]
-fn a_module_parameter_default_is_the_saved_value_of_its_type() {
+fn a_module_parameter_has_its_type_and_the_canonical_form_of_its_default() {
     let dir = tempfile::tempdir().expect("a directory");
     let suite = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -398,58 +426,80 @@ fn a_module_parameter_default_is_the_saved_value_of_its_type() {
     let files = generate(&path).unwrap_or_else(|e| panic!("the suite generates on C++: {e:?}"));
     let text = &files[0].1;
     for needle in [
-        "suite.moduleParameters.set(\"armed\", ::SCE::Saved::savedWriteBool(true));",
-        "suite.moduleParameters.set(\"offset\", ::SCE::Saved::savedWriteInt8(int8_t{-5}));",
-        "suite.moduleParameters.set(\"widest\", ::SCE::Saved::savedWriteUint64(uint64_t{",
-        "suite.moduleParameters.set(\"label\", ::SCE::Saved::savedWriteString(\"nightly\"));",
-        "suite.moduleParameters.set(\"key\", \
-         ::SCE::Saved::savedWriteBytes(::std::vector<::std::uint8_t>{0x0a, 0xff}));",
-        "suite.moduleParameters.set(\"color\", ::SCE::Saved::JsonValue(\"green\"));",
+        parameter("job", "Integer::Uint32", &written("integer", "uint32_t{7}")),
+        parameter("armed", "Bool{}", &written("boolean", "true")),
+        parameter("offset", "Integer::Int8", &written("integer", "int8_t{-5}")),
+        parameter(
+            "widest",
+            "Integer::Uint64",
+            &written("integer", "uint64_t{18446744073709551615ULL}"),
+        ),
+        parameter("label", "Text{8u}", &written("text", "\"nightly\"")),
+        parameter(
+            "key",
+            "Bytes{2u}",
+            &written("bytes", "::std::vector<::std::uint8_t>{0x0a, 0xff}"),
+        ),
+        parameter(
+            "color",
+            "Enum{\"paint_color\", ::std::vector<::std::string>{\"red\", \"green\", \"blue\"}}",
+            &written("enumerated", "\"green\""),
+        ),
         "::SCE::Test::Execute{::SCE::Generated::AnswersTheJob::testCase(), ::std::nullopt, \
-         nullptr}",
-        "return ::SCE::Test::Runner::boolParameter(id, literal);",
-        "return ::SCE::Test::Runner::integerParameter(id, literal, &::SCE::Saved::savedWriteInt8);",
-        "return ::SCE::Test::Runner::integerParameter(id, literal, &::SCE::Saved::savedWriteUint64);",
-        "return ::SCE::Test::Runner::textParameter(literal);",
-        "return ::SCE::Test::Runner::bytesParameter(id, literal);",
-        "return ::SCE::Test::Runner::enumParameter(literal);",
+         nullptr}"
+            .to_string(),
     ] {
         assert!(
-            text.contains(needle),
+            text.contains(&needle),
             "typed_defaults holds `{needle}`:\n{text}"
         );
     }
     assert!(
         !text.contains("paint_color.h"),
-        "an enum's default is its variant's name, so its unit is not included"
+        "an enum is known by its names, so its unit is not included"
     );
 }
 
-/// §11.8, docs/adr/0247, D12: a module parameter with no default is set to no
-/// value by the suite's unit, which reads one the runner is given for it as it
-/// reads one of any other.
+/// §11.8, docs/adr/0247, D12: a module parameter with no default has none in the
+/// suite's table, which says what a value given for it is judged by as it says it
+/// of any other.
 #[test]
-fn a_module_parameter_with_no_default_is_given_no_value() {
+fn a_module_parameter_with_no_default_has_none_in_the_table() {
     let dir = tempfile::tempdir().expect("a directory");
     let path = common::profile_suite::write_suite_without_defaults(dir.path(), &runtime_dir());
     let files = generate(&path).unwrap_or_else(|e| panic!("the suite generates on C++: {e:?}"));
     let text = &files[0].1;
     for needle in [
-        "suite.moduleParameters.set(\"run_label\", ::SCE::Saved::savedWriteString(\"nightly\"));",
-        "return ::SCE::Test::Runner::integerParameter(id, literal, &::SCE::Saved::savedWriteUint32);",
-        "return ::SCE::Test::Runner::bytesParameter(id, literal);",
+        parameter("job", "Integer::Uint32", "::std::nullopt"),
+        parameter("run_label", "Text{8u}", &written("text", "\"nightly\"")),
+        parameter("key", "Bytes{2u}", "::std::nullopt"),
     ] {
         assert!(
-            text.contains(needle),
+            text.contains(&needle),
             "no_defaults holds `{needle}`:\n{text}"
         );
     }
-    for id in ["job", "key"] {
-        assert!(
-            !text.contains(&format!("moduleParameters.set(\"{id}\"")),
-            "the unit makes up no value of `{id}`:\n{text}"
-        );
-    }
+}
+
+/// §11.8: a suite that imports no feature model, declares no module parameter and
+/// runs no test case holds the empty tables a suite begins with.
+#[test]
+fn an_empty_suite_has_empty_tables() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("empty_suite.scxml");
+    std::fs::write(
+        &path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="empty_suite">
+</scxml>
+"#,
+    )
+    .expect("the suite is written");
+    let files = generate(&path).unwrap_or_else(|e| panic!("the suite generates on C++: {e:?}"));
+    let text = &files[0].1;
+    assert!(text.contains("suite.name = \"empty_suite\";"), "{text}");
+    assert!(!text.contains("push_back"), "{text}");
 }
 
 /// §11.6, docs/adr/0247, D12: the tables of a configuration hold no value a map
@@ -523,13 +573,18 @@ fn the_kind_examples_generate_their_tables() {
         .unwrap_or_else(|e| panic!("the example suite generates on C++: {e:?}"));
     assert_eq!(suite[0].0, "test_suite.h");
     for needle in [
-        "suite.moduleParameters.set(\"elapsed_limit\", ::SCE::Saved::savedWriteUint32(uint32_t{500}));",
+        parameter(
+            "elapsed_limit",
+            "Integer::Uint32",
+            &written("integer", "uint32_t{500}"),
+        ),
         "::SCE::Test::Execute{::SCE::Generated::TestCase::testCase(), \
          ::SCE::Test::Duration{10000000}, [](const ::SCE::Test::Features &world) { return \
-         ::SCE::Test::enabled(world, \"session-unicast\"); }}",
+         ::SCE::Test::enabled(world, \"session-unicast\"); }}"
+            .to_string(),
     ] {
         assert!(
-            suite[0].1.contains(needle),
+            suite[0].1.contains(&needle),
             "the example suite holds `{needle}`"
         );
     }

@@ -171,9 +171,9 @@ std::optional<SCE::Forge::Bounded<L, Max, Min>> heldOctets(std::vector<std::uint
 }  // namespace detail
 
 /// The integer @p digits spells as the canonical form writes one: an optional
-/// minus and decimal digits with no leading zero, never `-0`, within the range
-/// of a 128-bit integer. None for any other text.
-inline std::optional<Decimal> decimal(const std::string &digits) {
+/// minus and decimal digits with no leading zero, never `-0`, of any magnitude.
+/// None for any other text.
+inline std::optional<Decimal> spelledDecimal(const std::string &digits) {
     Decimal read;
     std::size_t at = 0;
     if (!digits.empty() && digits[0] == '-') {
@@ -196,7 +196,19 @@ inline std::optional<Decimal> decimal(const std::string &digits) {
     if (read.negative && magnitude == "0") {
         return std::nullopt;
     }
-    const std::string &limit = read.negative ? detail::leastMagnitude() : detail::greatestMagnitude();
+    return read;
+}
+
+/// The integer @p digits spells as the canonical form writes one
+/// (spelledDecimal()), within the range of a 128-bit integer. None for any other
+/// text.
+inline std::optional<Decimal> decimal(const std::string &digits) {
+    std::optional<Decimal> read = spelledDecimal(digits);
+    if (!read) {
+        return std::nullopt;
+    }
+    const std::string &magnitude = read->magnitude;
+    const std::string &limit = read->negative ? detail::leastMagnitude() : detail::greatestMagnitude();
     if (magnitude.size() > limit.size() || (magnitude.size() == limit.size() && magnitude > limit)) {
         return std::nullopt;
     }

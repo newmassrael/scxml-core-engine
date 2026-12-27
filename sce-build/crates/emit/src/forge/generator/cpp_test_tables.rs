@@ -7,8 +7,7 @@
 //! profile's runtime and its runner read (`sce/include/test/TestCaseRun.h`,
 //! `sce/include/test/Suite.h`). A configuration's unit also reads the inputs
 //! of a recorded trace (`input`, docs/SCE_TTCN3_LANE.md §10.5), and a suite's
-//! declares the `main` of its runner program and the reader of its module
-//! parameters' values (§4, `sce/include/test/Runner.h`).
+//! declares the `main` of its runner program (§4, `sce/include/test/Runner.h`).
 //!
 //! Which rows each unit holds, and what is refused, is decided by the rows
 //! every backend shares ([`super::test_tables`]); this file spells them in
@@ -17,15 +16,23 @@
 
 use super::cpp_test_template::{cpp_literal as literal, cpp_record_type, CppCanonical, CppReading};
 use super::test_tables::{
-    configuration_rows, execute_rows, module_parameter_rows, selection_expr,
-    test_case_configuration, trace_records, EndpointRow,
+    configuration_rows, execute_rows, module_parameter_rows, selection_expr, suite_features,
+    test_case_configuration, trace_records, DeclaredType, EndpointRow,
 };
 use super::test_template_walk::{
-    canonical_form, canonical_value, CanonicalForm, CanonicalSpelling,
+    canonical_form, canonical_value, hex_octets, CanonicalForm, CanonicalSpelling,
 };
 use super::*;
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
+
+/// The elements of a list of texts, each of `names` as a literal.
+fn strings<'n>(names: impl Iterator<Item = &'n String>) -> String {
+    names
+        .map(|name| literal(name))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 // ── §11.6: the configuration ───────────────────────────────────
 
@@ -65,12 +72,6 @@ pub(super) fn render_test_configuration_cpp(
         .iter()
         .map(|(port, system_port)| format!("{{{}, {}}}", endpoint(*port), literal(system_port)))
         .collect();
-    let strings = |ids: &[String]| -> String {
-        ids.iter()
-            .map(|id| literal(id))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
     let types_json: Vec<serde_json::Value> = rows
         .component_types
         .iter()
@@ -78,8 +79,8 @@ pub(super) fn render_test_configuration_cpp(
             serde_json::json!({
                 "name": literal(&ty.machine),
                 "component": format!("::SCE::Generated::{0}::{0}Component", ty.machine),
-                "ports": (!ty.ports.is_empty()).then(|| strings(&ty.ports)),
-                "timers": (!ty.timers.is_empty()).then(|| strings(&ty.timers)),
+                "ports": (!ty.ports.is_empty()).then(|| strings(ty.ports.iter())),
+                "timers": (!ty.timers.is_empty()).then(|| strings(ty.timers.iter())),
             })
         })
         .collect();
@@ -232,16 +233,26 @@ pub(super) fn render_test_case_cpp(
 
 // ── §11.8: the suite ───────────────────────────────────────────
 
-/// The unit of the test suite `m`: its module parameters at their defaults,
-/// and its test cases in run order, each with its guard and its selection.
+/// The unit of the test suite `m`, whose imports are `imports`: the features of
+/// its feature model, each with what it requires; its module parameters, each
+/// with its type and its default; and its test cases in run order, each with its
+/// guard and its selection.
 pub(super) fn render_test_suite_cpp(
     env: &minijinja::Environment,
     m: &TestSuiteModel,
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
-    let rows = module_parameter_rows(m, "C++", saved_default, parameter_reader)?;
+    let rows = module_parameter_rows(m, "C++", canonical_default, |ty| declared_type(ty, imports))?;
     let parameters: Vec<serde_json::Value> =
         rows.iter().map(|row| row.json(literal(row.id))).collect();
+    let features: Vec<serde_json::Value> = suite_features(imports)
+        .map(|feature| {
+            serde_json::json!({
+                "name": literal(&feature.name),
+                "required": strings(feature.requires.iter()),
+            })
+        })
+        .collect();
     let mut includes: Vec<String> = Vec::new();
     let mut executes: Vec<serde_json::Value> = Vec::new();
     for execute in execute_rows(m, imports)? {
@@ -273,98 +284,69 @@ pub(super) fn render_test_suite_cpp(
     let mut ctx = l.base_context(&m.name);
     ctx.insert("suite_name".into(), m.name.clone().into());
     ctx.insert("name_literal".into(), literal(&m.name).into());
+    ctx.insert("features".into(), serde_json::Value::Array(features));
     ctx.insert("parameters".into(), serde_json::Value::Array(parameters));
     ctx.insert("executes".into(), serde_json::Value::Array(executes));
     ctx.insert("case_includes".into(), serde_json::json!(includes));
     l.render(env, "test_suite", ctx)
 }
 
-/// The writer of the saved value of the integer type `scalar`
-/// (`sce/include/saved/SavedValues.h`), named for its `sce:type`
-/// (`savedWriteUint32`): the one a machine's saved state writes a value of
-/// that type with.
-fn saved_writer(scalar: &SceType) -> String {
-    let attr = scalar.as_attr();
-    let (first, rest) = attr.split_at(1);
-    format!("::SCE::Saved::savedWrite{}{rest}", first.to_uppercase())
-}
-
-/// The runner's reader of a value of a module parameter of type `ty`, given
-/// on its command line as a literal of docs/SCE_TEST_PROFILE.md §11.4
-/// (docs/SCE_TTCN3_LANE.md §4): an expression of the saved value of `ty` the
-/// literal `literal` is, for the module parameter `id`, by the readers of
-/// `sce/include/test/Runner.h`, which throw `std::invalid_argument`, naming
-/// why, where it is none. `None` for the types [`saved_default`] has no value
-/// of, of which no suite declares a module parameter.
-fn parameter_reader(ty: &ValueType) -> Option<String> {
-    const RUNNER: &str = "::SCE::Test::Runner";
-    match ty {
-        TypeOf::Scalar(SceType::Bool) => Some(format!("{RUNNER}::boolParameter(id, literal)")),
-        TypeOf::Scalar(SceType::Enum(_)) => Some(format!("{RUNNER}::enumParameter(literal)")),
-        TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => Some(format!(
-            "{RUNNER}::integerParameter(id, literal, &{})",
-            saved_writer(scalar)
-        )),
-        TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
-            Some(format!("{RUNNER}::textParameter(literal)"))
-        }
-        TypeOf::Bytes { .. } => Some(format!("{RUNNER}::bytesParameter(id, literal)")),
-        TypeOf::Scalar(_)
-        | TypeOf::Optional { .. }
-        | TypeOf::Record { .. }
-        | TypeOf::Union { .. }
-        | TypeOf::List { .. }
-        | TypeOf::Map { .. }
-        | TypeOf::Set { .. }
-        | TypeOf::Decimal(_)
-        | TypeOf::JsonObject(_)
-        | TypeOf::Inductive { .. } => None,
-        TypeOf::Param { .. } => {
-            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
-        }
-    }
+/// The type `ty` of a module parameter as the suite's table declares it to the
+/// runtime (`SCE::Test::ModuleParameterType`), as the shared rows read it
+/// ([`super::test_tables::declared_type`]).
+fn declared_type(ty: &ValueType, imports: &[ImportContext]) -> Option<String> {
+    let declared = match super::test_tables::declared_type(ty, imports)? {
+        DeclaredType::Bool => "Bool{}".to_string(),
+        DeclaredType::Integer(name) => format!("Integer::{name}"),
+        DeclaredType::Text(bound) => format!("Text{{{bound}u}}"),
+        DeclaredType::Bytes(bound) => format!("Bytes{{{bound}u}}"),
+        DeclaredType::Enum { name, variants } => format!(
+            "Enum{{{}, ::std::vector<::std::string>{{{}}}}}",
+            literal(name),
+            strings(variants.iter())
+        ),
+    };
+    Some(format!("::SCE::Test::ParameterType::{declared}"))
 }
 
 /// The default `value` of a module parameter of type `ty`, a literal of
-/// docs/SCE_TEST_PROFILE.md §11.4, as the saved value the runtime holds it in
-/// (`sce/include/test/ModuleParameters.h`): written by the writer of its type
-/// (`sce/include/saved/SavedValues.h`), the one a machine's saved state writes a
-/// value of that type with, so the component reads it back by its own type. A
-/// value of an enum is saved as the name its document declares for the
-/// variant. `None` for a type a suite declares no module parameter of.
-fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
+/// docs/SCE_TEST_PROFILE.md §11.4, in the canonical form of its type (§12.5), by
+/// the writers a message's value is written by (`sce/include/test/Canonical.h`):
+/// the runtime judges it as it judges a value given in its place. `None` for a
+/// type a suite declares no module parameter of, and for a literal that is none
+/// of its type.
+fn canonical_default(ty: &ValueType, value: &str) -> Option<String> {
+    const CANONICAL: &str = "::SCE::Test::Canonical";
     match ty {
         TypeOf::Scalar(SceType::Bool) => match value.trim() {
-            held @ ("true" | "false") => Some(format!("::SCE::Saved::savedWriteBool({held})")),
+            held @ ("true" | "false") => Some(format!("{CANONICAL}::boolean({held})")),
             _ => None,
         },
         TypeOf::Scalar(SceType::Enum(_)) => Some(format!(
-            "::SCE::Saved::JsonValue({})",
+            "{CANONICAL}::enumerated({})",
             literal(value.trim())
         )),
         TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => Some(format!(
-            "{}({}{{{}}})",
-            saved_writer(scalar),
+            "{CANONICAL}::integer({}{{{}}})",
             cpp_type(scalar),
             super::cpp_test_template::cpp_integer_literal(value)?
         )),
-        TypeOf::Text { .. } | TypeOf::Regexp { .. } => Some(format!(
-            "::SCE::Saved::savedWriteString({})",
+        TypeOf::Text { .. } => Some(format!(
+            "{CANONICAL}::text({})",
             filters::cpp_text_expression(value)
         )),
         TypeOf::Bytes { .. } => {
-            let octets: Vec<String> = value
-                .trim()
-                .as_bytes()
-                .chunks(2)
-                .map(|pair| format!("0x{}", String::from_utf8_lossy(pair)))
+            let octets: Vec<String> = hex_octets(value)?
+                .iter()
+                .map(|pair| format!("0x{pair}"))
                 .collect();
             Some(format!(
-                "::SCE::Saved::savedWriteBytes(::std::vector<::std::uint8_t>{{{}}})",
+                "{CANONICAL}::bytes(::std::vector<::std::uint8_t>{{{}}})",
                 octets.join(", ")
             ))
         }
         TypeOf::Scalar(_)
+        | TypeOf::Regexp { .. }
         | TypeOf::Optional { .. }
         | TypeOf::Record { .. }
         | TypeOf::Union { .. }
