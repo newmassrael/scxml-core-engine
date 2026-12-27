@@ -1185,7 +1185,8 @@ fn every_source_of_the_generator_is_read_and_the_ones_that_read_documents_are_am
     // A module only a test build compiles is none of them, though it is a file of its own.
     let of_tests = "crates/emit/src/unreachable_statements.rs";
     assert!(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
+        common::repository::root()
+            .join("sce-build")
             .join(of_tests)
             .is_file(),
         "{of_tests} is no source, so nothing here says that one is passed over"

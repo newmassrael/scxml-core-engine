@@ -46,8 +46,9 @@ use sce_repository_tests as common;
 
 // The languages as the generator's own file has them, which names nothing else
 // of it and is compiled by its build script the same way. What this asks of
-// them and the generator does not, and the other way round, is no dead code.
-#[allow(dead_code)]
+// them and the generator does not, and the other way round, is no dead code, and a
+// feature it asks for is one of the generator's crate, which this package has not.
+#[allow(dead_code, unexpected_cfgs)]
 #[path = "../../sce-build/src/language.rs"]
 mod language;
 
