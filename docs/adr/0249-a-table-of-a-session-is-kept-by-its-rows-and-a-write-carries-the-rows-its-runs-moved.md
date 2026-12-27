@@ -390,6 +390,11 @@ is a shadow page and its root (Lorie 1977): until the root is written, a restore
   table under a new number, a change that moves so many rows among them (a group's end with all its memberships), since
   a whole write is right wherever the rows that moved are. A commit of several sessions together (ADR 0109, D15) moves
   no more.
+- **A piece is 4,096 rows and 1 MiB** (`PIECE`). The first measure chose it over 1,024 rows, with the rows in the order
+  of the map. It was looked at again with the rows in the order the store finds them by, and stayed: between 256, 1,024
+  and 4,096 rows no difference stands out from that of the disk's load, and a server deletes a piece in each tenth of a
+  second, so a piece of 4,096 has the second copy of a table gone in a quarter of the time one of 1,024 takes, some 8 s
+  and not 31 at the bounds above.
 - **The sealed store** seals each piece as it is put and counts it into the digests the process holds; the last write
   seals them into the session's record, so a hand on a staged row is found as one on any other is (D7). A pass that
   looks for the rows of a key to be destroyed finds none that are staged, since they are of no session. So the write
@@ -462,6 +467,25 @@ reads the whole table; a table's change in memory costs what ADR 0108 D8 and ADR
   asks: a restore reads them all. It costs the logarithm of the size for each row, in nodes that are rows of their own.
 - **Each row stamped with the version that wrote it.** The session's record would not know which stamp is the last one,
   so an earlier row with its earlier stamp is as good as the present one.
+
+- **The log written back outside the turn**, by a connection beside the one that writes, so that no save waits for a
+  commit that finds the log due. The measure of the first write says that it is not needed. With the rows in the order
+  the store finds them by, no save failed beside it, and what is left of the longest wait is mostly the disk's own: a
+  save with nothing beside it took up to 3.6 s. The longest of each on the disk, in milliseconds, with the longest piece
+  (`docs/SCE_SERVER_DEPLOY.md` section 3.1 has the whole table and what it was measured on):
+
+  | Store | Rows a piece | First write | A piece | A save beside | A save alone |
+  |---|---|---|---|---|---|
+  | clear | 256 | 4,335 | 1,753 | 1,797 | 459 |
+  | clear | 1,024 | 3,725 | 3,835 | 3,894 | 609 |
+  | clear | 4,096 | 4,055 | 2,563 | 2,559 | 2,185 |
+  | sealed | 256 | 9,991 | 494 | 506 | 3,623 |
+  | sealed | 1,024 | 6,243 | 136 | 756 | 1,627 |
+  | sealed | 4,096 | 4,467 | 1,267 | 1,097 | 264 |
+
+  Where the store is in the clear the save beside is as long as a piece, so what it waited for is one commit, by the
+  code one that wrote the log back. That is under the 5 s a save waits, and it would be asked again if a save failed for
+  it.
 
 ## Decided on acceptance
 

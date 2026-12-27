@@ -1081,51 +1081,52 @@ its rows take to delete once it is removed. `--pieces` gives other sizes of a pi
 `--in-one-write` another bound of the write that names them; `--accounts`, `--groups`, `--memberships`, `--times` and
 `--places` ask for other directories and places. A wrong argument is answered with what each means.
 
-Measured 2026-12-27 on a build machine under other builds, its disk very busy, so the lines are to be compared with each
-other. The rows of a table were still staged in the order of the map, and not in the one the store finds them by, so the
-first write and the letting go took longer than they do now; the measure is owed again. The directory above, 47.7 MB, in
-milliseconds, the median of three but for the longest save. No save failed:
+Measured 2026-12-27 on a build machine under other builds, so the lines are to be compared with each other and not with
+those of another day. The directory above, 47.7 MB, in milliseconds: the median of three, but a piece is its median and
+its longest, and a save the longest one there was. No save failed:
 
-| Place | Store | Rows a piece | Kept whole | First write | A piece | A save beside, longest | Two rows | Read | Let go |
-|---|---|---|---|---|---|---|---|---|---|
-| memory | clear | 256 | 203 | 3,636 | 1.1 | 250 | 0.16 | 537 | 1,185 |
-| memory | clear | 1,024 | 196 | 2,369 | 4.6 | 163 | 0.22 | 409 | 760 |
-| memory | clear | 4,096 | 209 | 3,149 | 26.7 | 158 | 0.17 | 315 | 704 |
-| memory | sealed | 256 | 377 | 4,981 | 2.6 | 153 | 0.64 | 2,083 | 3,924 |
-| memory | sealed | 1,024 | 366 | 4,606 | 11.7 | 235 | 0.71 | 1,933 | 3,914 |
-| memory | sealed | 4,096 | 333 | 3,413 | 35.7 | 150 | 0.28 | 1,829 | 3,823 |
-| disk | clear | 256 | 383 | 32,750 | 2.3 | 3,256 | 6.2 | 285 | 8,186 |
-| disk | clear | 1,024 | 737 | 30,286 | 25.1 | 2,802 | 5.4 | 310 | 4,299 |
-| disk | clear | 4,096 | 260 | 26,822 | 134 | 3,891 | 5.9 | 253 | 2,204 |
-| disk | sealed | 256 | 1,029 | 50,706 | 15.1 | 2,956 | 5.9 | 2,083 | 54,681 |
-| disk | sealed | 1,024 | 1,438 | 40,272 | 48.9 | 3,858 | 6.8 | 2,114 | 65,259 |
-| disk | sealed | 4,096 | 1,391 | 14,317 | 150 | 1,304 | 5.5 | 1,960 | 24,249 |
+| Place | Store | Rows a piece | Kept whole | First write | A piece | A save beside | A save alone | Two rows | Read | Let go |
+|---|---|---|---|---|---|---|---|---|---|---|
+| memory | clear | 256 | 132 | 903 | 0.35 / 23 | 134 | 8.1 | 0.16 | 280 | 617 |
+| memory | clear | 1,024 | 218 | 1,159 | 1.3 / 86 | 326 | 33 | 0.16 | 270 | 699 |
+| memory | clear | 4,096 | 444 | 1,253 | 6.4 / 87 | 191 | 13 | 0.18 | 269 | 615 |
+| memory | sealed | 256 | 287 | 1,983 | 1.0 / 28 | 155 | 23 | 1.3 | 1,687 | 626 |
+| memory | sealed | 1,024 | 320 | 1,930 | 3.8 / 29 | 154 | 4.2 | 0.29 | 1,227 | 528 |
+| memory | sealed | 4,096 | 327 | 2,023 | 17 / 39 | 127 | 16 | 0.29 | 1,295 | 602 |
+| disk | clear | 256 | 374 | 4,335 | 0.44 / 1,753 | 1,797 | 459 | 154 | 164 | 2,030 |
+| disk | clear | 1,024 | 287 | 3,725 | 2.1 / 3,835 | 3,894 | 609 | 724 | 198 | 1,691 |
+| disk | clear | 4,096 | 403 | 4,055 | 21 / 2,563 | 2,559 | 2,185 | 7.9 | 237 | 2,727 |
+| disk | sealed | 256 | 1,027 | 9,991 | 1.3 / 494 | 506 | 3,623 | 8.5 | 1,327 | 2,295 |
+| disk | sealed | 1,024 | 1,097 | 6,243 | 12 / 136 | 756 | 1,627 | 9.5 | 1,193 | 2,624 |
+| disk | sealed | 4,096 | 1,001 | 4,467 | 26 / 1,267 | 1,097 | 264 | 13 | 1,228 | 1,859 |
 
 What carries over, and what follows for a server:
 
-- **The callers of the session that is written wait for all of the first write**: some 2 to 5 s in memory, and 14 to 51
-  s on this disk. It is once for each session, at its next write after the deployment is given the key, and again for a
+- **The callers of the session that is written wait for all of the first write**: some 1 to 2 s in memory, and 4 to 10 s
+  on this disk. It is once for each session, at its next write after the deployment is given the key, and again for a
   change that moves more than one write may. Give a deployment the key at an hour that bears it.
-- **The callers of the others wait for one piece or for the write that names them**, 0.15 to 0.25 s in memory whatever
-  the size of a piece. On the disk the longest wait was 1.3 to 3.9 s and did not follow the size of a piece either. By
-  the code it is the disk's: a save that has its turn syncs the log itself, with whatever the pieces before it left
-  there, and the commit that finds a thousand pages in the log writes them back to the file and syncs both before the
-  next has its turn. The store bounds how long a save waits for its turn, 5 s, and fails it then. It does not bound a
-  sync, and nothing does: where sessions were saved and nothing else was written, one save took 1.4 s, on the busy disk
-  of the table of the leases above. A disk whose syncs take seconds is too slow for a server, with or without tables.
-- **A piece is 4,096 rows and 1 MiB.** With it the disk let go of the rows in about half the time or less, and the
-  sealed table was written in a third of it. The median piece took 0.15 s, short beside the period leases are renewed
-  in, which is looked at between two pieces.
+- **The order of the rows is what it depends on.** They are put in the order the store finds them by. In the order of
+  the map the same directory took 14 to 51 s on this disk, under other builds of that hour, and 2 to 65 s to let go of.
+- **The callers of the others wait for one piece or for the write that names them**, 0.13 to 0.33 s in memory. On the
+  disk the longest wait was 0.5 to 3.9 s, and it is the disk's: a save with nothing written beside it took up to 3.6 s
+  there, and of the pieces, whose median is some milliseconds, the longest took seconds: by the code one whose commit
+  found a thousand pages in the log, wrote them back to the file and synced both. The store bounds how long a save
+  waits for its turn, 5 s, and fails it then. It does not bound a sync, and nothing does. A disk whose syncs take
+  seconds is too slow for a server, with or without tables.
+- **A piece is 4,096 rows and 1 MiB.** Its size makes no difference that stands out from that of the disk's load, and a
+  larger one is let go of sooner. Its median is short beside the period leases are renewed in, which is looked at
+  between two pieces.
 - **One write moves 16,384 rows and 4 MiB at most.** Before there were pieces the same directory was written in one
   transaction, on another machine under other builds: 7.4 s, and 17.1 s sealed, and 3 and 8 saves beside it failed. By
-  the row that is 0.4 s and 0.9 s for 16,384, less than a fifth of the 5 s a save waits.
-- **The disk holds two copies** of such a session until the rows it had are let go of, for as long as the last column
-  says and at a piece in each tenth of a second at the fastest, and beside them a log.
-- **A restore of a sealed session reads its rows in some 2 s**, against 0.3 s in the clear: every row is opened and
-  counted. A session that is evicted pays it at its next input, so give one of this size an `idle_ms` that keeps it in
-  memory.
+  the row that is 0.4 s and 0.9 s for 16,384, less than a fifth of the 5 s a save waits. The write that names the pieces
+  took 0.7 s here at the longest.
+- **The disk holds two copies** of such a session until the rows it had are let go of, and beside them a log. A server
+  deletes a piece in each tenth of a second at the fastest, so this directory's are gone after some 8 s.
+- **A restore of a sealed session reads its rows in some 1.2 to 1.7 s**, against 0.2 to 0.3 s in the clear: every row is
+  opened and counted. A session that is evicted pays it at its next input, so give one of this size an `idle_ms` that
+  keeps it in memory.
 - **A session kept whole holds the store for as long as it takes to write all of it, at every save**: this one 0.3 to
-  0.7 s and 1.0 to 1.4 s sealed here, and 3.5 s and 5.7 s on the other machine, where a save of another session that
+  0.4 s and 1.0 to 1.1 s sealed here, and 3.5 s and 5.7 s on the other machine, where a save of another session that
   waited for it could fail. By the slower of the two, a session of up to some 13 MB in the clear and 8 MB sealed stays
   under a fifth of the 5 s. Give a machine whose session grows past that `tables: rows`.
 
