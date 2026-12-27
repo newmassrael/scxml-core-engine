@@ -1822,6 +1822,7 @@ mod tests {
             lease_ms: 60_000,
             provisional_ms: 60_000,
             max_members: 2,
+            proof_required: false,
         };
         let store = MemoryStore::new();
         let gated = Arc::new(Gated::over(store.clone()));

@@ -51,6 +51,8 @@
 //! * [`an_offer_for_a_proof_is_confirmed_by_one_alone`]: a join that says a proof follows is
 //!   offered an incarnation that waits as long as it was given, and only an exchange that carries
 //!   a person confirms it.
+//! * [`a_member_acts_for_a_person_where_a_proof_is_required`]: where every member acts for a person,
+//!   one that acts for nobody stands no more, and an offer that waits for no proof makes none.
 //! * [`an_offer_is_judged_by_as_many_proofs_as_may_be`]: every proof judged for an offer is counted
 //!   before it is judged, to every handle, and the one past the bound ends the offer.
 //! * [`a_confirmation_binds_its_person_to_its_incarnation_alone`] (`without_one_person`,
@@ -104,6 +106,7 @@ const TERMS: Terms = Terms {
     lease_ms: 10_000,
     provisional_ms: 1_000,
     max_members: 2,
+    proof_required: false,
 };
 
 /// The names of three instances of one open machine.
@@ -1870,4 +1873,60 @@ pub fn a_name_is_held_by_its_credential_while_its_offer_or_its_member_stands(
         .end_revoked(Revocation::Instance(PHONE))
         .expect("a revocation");
     offered(joins_with(&other, PHONE, "n4", "key-b", swept));
+}
+
+/// Where every member is to act for a person (ADR 0116, the amendment of 2026-12-27), an exchange
+/// that makes a member that acts for nobody, or renews one made before that was asked, is fenced
+/// and writes nothing; a member that acts for a person stands as ever. Red if an instance goes on
+/// for nobody because it was a member already.
+pub fn a_member_acts_for_a_person_where_a_proof_is_required(harness: &impl MembershipHarness) {
+    let store = harness.handle();
+    let required = Terms {
+        proof_required: true,
+        ..TERMS
+    };
+    let asks = |member: &str, incarnation: u64, now_ms: u64| {
+        store
+            .admit(member, incarnation, 5, required, now_ms)
+            .expect("an exchange is judged")
+    };
+
+    let offered = offer(&store, PHONE, "n1", 100);
+    let waiting = held(&store, PHONE);
+    assert_eq!(
+        asks(PHONE, offered.incarnation, 200),
+        Admission::Fenced { current: None }
+    );
+    assert_eq!(held(&store, PHONE), waiting, "nothing is written");
+    assert!(matches!(
+        admit(&store, PHONE, offered.incarnation, 1, 200),
+        Admission::Confirmed { .. }
+    ));
+    let nobodys = held(&store, PHONE);
+    assert_eq!(
+        asks(PHONE, offered.incarnation, 300),
+        Admission::Fenced {
+            current: Some(offered.incarnation)
+        }
+    );
+    assert_eq!(held(&store, PHONE), nobodys, "nothing is written");
+
+    let waiting = offer_for_a_proof(&store, PHONE, "n2", 1_000, 300);
+    let bound = delegation("alice", 9_000);
+    let exchange = Exchange {
+        incarnation: waiting.incarnation,
+        mark: 1,
+        credential: None,
+        delegation: Some(&bound),
+    };
+    assert!(matches!(
+        store
+            .admit_as(PHONE, &exchange, required, 400)
+            .expect("an exchange is judged"),
+        Admission::Confirmed { .. }
+    ));
+    assert_eq!(
+        asks(PHONE, waiting.incarnation, 500),
+        Admission::Current { mark: 5 }
+    );
 }

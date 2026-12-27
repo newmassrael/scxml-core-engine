@@ -55,6 +55,7 @@ const TERMS: Terms = Terms {
     lease_ms: 600_000,
     provisional_ms: 600_000,
     max_members: 8,
+    proof_required: false,
 };
 
 /// The data of a `person.out` of `subject`.

@@ -77,6 +77,10 @@ pub struct Terms {
     pub provisional_ms: u64,
     /// `max_instances`: the most members that stand at once.
     pub max_members: u64,
+    /// Whether every member acts for a person (ADR 0116, the amendment of 2026-12-27): one that acts
+    /// for nobody, made before it was asked, is renewed no more, and an offer that waits for no
+    /// proof makes no member.
+    pub proof_required: bool,
 }
 
 /// The incarnation a join was offered, and when the offer stops standing unless an exchange
@@ -725,7 +729,13 @@ pub(crate) mod judge {
         let mark = exchange.mark.min(crate::LATEST_MOMENT);
         let lease_ms = terms.lease_ms.min(crate::LATEST_MOMENT);
         let standing = held.filter(|member| member_stands(member, now_ms));
+        let fenced = Judged::Refuse(Admission::Fenced {
+            current: standing.map(|member| member.incarnation),
+        });
         if let Some(member) = standing.filter(|member| member.incarnation == exchange.incarnation) {
+            if terms.proof_required && member.delegation.is_none() {
+                return fenced;
+            }
             let lease = if member.kept {
                 terms.lease_ms
             } else {
@@ -744,11 +754,11 @@ pub(crate) mod judge {
             };
         }
         let Some(offer) = offered.filter(|offer| {
-            offer.incarnation == exchange.incarnation && stands(offer.expires_ms, now_ms)
+            offer.incarnation == exchange.incarnation
+                && stands(offer.expires_ms, now_ms)
+                && !(terms.proof_required && offer.joining == Joining::Exchange)
         }) else {
-            return Judged::Refuse(Admission::Fenced {
-                current: standing.map(|member| member.incarnation),
-            });
+            return fenced;
         };
         // ADR 0116, D2: an offer made for a proof is confirmed by the exchange that carries one,
         // and by no other, so that an incarnation never acts for nobody before its person.
@@ -953,6 +963,7 @@ mod tests {
         lease_ms: 1_000,
         provisional_ms: 100,
         max_members: 2,
+        proof_required: false,
     };
 
     fn member(incarnation: u64, expires_ms: u64) -> Member {

@@ -12,8 +12,8 @@ use std::path::Path;
 
 use sce_rust_metrics::{
     AnsweredBy, AuthenticatorKind, Counter, Eviction, ExchangeOutcome, Family, Gauge, Histogram,
-    HostFailure, HostOperation, PoolShed, RequestStatus, ResponseStatus, RestoredFrom, ServerShed,
-    FAMILIES, METRICS_INFO, REGISTRY,
+    HostFailure, HostOperation, PersonProofOutcome, PoolShed, RequestStatus, ResponseStatus,
+    RestoredFrom, ServerShed, FAMILIES, METRICS_INFO, REGISTRY,
 };
 use serde_json::Value;
 
@@ -48,6 +48,9 @@ fn every_counter() -> Vec<Counter> {
         all.push(Counter::AuthenticationFailures {
             authenticator: *authenticator,
         });
+    }
+    for outcome in PersonProofOutcome::ALL {
+        all.push(Counter::PersonProofs { outcome: *outcome });
     }
     for checkpoint in RestoredFrom::ALL {
         all.push(Counter::Restores {

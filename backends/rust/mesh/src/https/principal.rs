@@ -238,6 +238,19 @@ pub struct Login {
     /// `person_ttl_ms`: how long an incarnation acts for its person after the proof, or after the
     /// last renewal (`MembershipStore::renew_delegation`).
     pub person_ttl_ms: u64,
+    /// Whether every instance acts for a person.
+    pub proof: PersonProof,
+}
+
+/// Whether an instance of an open machine may act for nobody (docs/adr/0116, the amendment of
+/// 2026-12-27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersonProof {
+    /// Every instance joins with a proof of a person: a join that announces none is offered
+    /// nothing, and a member that acts for nobody, made before a proof was required, stands no more.
+    Required,
+    /// An instance may join with a proof or act for nobody.
+    Accepted,
 }
 
 /// The exchange that confirms an offer with a proof of a person: who sent it, the key that signed
@@ -404,10 +417,12 @@ mod tests {
         lease_ms: 10_000,
         provisional_ms: 1_000,
         max_members: 4,
+        proof_required: false,
     };
     const LOGIN: Login = Login {
         login_ms: 30_000,
         person_ttl_ms: 5_000,
+        proof: PersonProof::Accepted,
     };
 
     fn port() -> TestProof {

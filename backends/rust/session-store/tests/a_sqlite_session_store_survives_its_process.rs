@@ -1819,6 +1819,7 @@ mod members {
         lease_ms: 10_000,
         provisional_ms: 1_000,
         max_members: 4,
+        proof_required: false,
     };
 
     /// The members as a build of layout 9 kept them, its tables as it made them, with one member a
@@ -2565,6 +2566,7 @@ mod subscriptions {
         lease_ms: 60_000,
         provisional_ms: 60_000,
         max_members: 4,
+        proof_required: false,
     };
 
     const BOARD: Named<'static> = Named::new("rooms", "r1", "board", "");

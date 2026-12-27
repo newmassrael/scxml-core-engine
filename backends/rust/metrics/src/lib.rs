@@ -178,6 +178,18 @@ pub static SERVER_AUTHENTICATION_FAILURES: Family = Family {
     buckets: &[],
 };
 
+/// `sce_server_person_proofs`: [`Counter::PersonProofs`].
+pub static SERVER_PERSON_PROOFS: Family = Family {
+    name: "sce_server_person_proofs",
+    kind: Kind::Counter,
+    unit: "",
+    help:
+        "Proofs of a person the instances of open machines brought the https server, by what came \
+           of each, and the joins refused for announcing none.",
+    labels: &["outcome"],
+    buckets: &[],
+};
+
 /// `sce_pool_live_sessions`: [`Gauge::LiveSessions`].
 pub static POOL_LIVE_SESSIONS: Family = Family {
     name: "sce_pool_live_sessions",
@@ -357,13 +369,14 @@ pub static CLIENT_EXCHANGES: Family = Family {
 };
 
 /// Every family of the registry, in the order an exposition renders them.
-pub static FAMILIES: [&Family; 23] = [
+pub static FAMILIES: [&Family; 24] = [
     &METRICS_INFO,
     &SERVER_EXCHANGES,
     &SERVER_REQUESTS,
     &SERVER_HELD_EXCHANGES,
     &SERVER_SHEDS,
     &SERVER_AUTHENTICATION_FAILURES,
+    &SERVER_PERSON_PROOFS,
     &POOL_LIVE_SESSIONS,
     &POOL_LOADS,
     &POOL_RESTORES,
@@ -652,6 +665,39 @@ label_set! {
 }
 
 label_set! {
+    /// What came of a proof of a person (docs/adr/0116, the amendment of 2026-12-27). Whoever sent
+    /// it is told no more than that it was refused or not judged; an operator reads why here.
+    PersonProofOutcome {
+        /// The person was bound to the incarnation.
+        Accepted => "accepted",
+        /// A join announced none where every instance acts for a person.
+        Required => "required",
+        /// The bytes are no proof.
+        Malformed => "malformed",
+        /// It was made for another offer, server, instance or key.
+        Challenge => "challenge",
+        /// No key its issuer publishes signed it.
+        Signature => "signature",
+        /// It was made for another audience.
+        Audience => "audience",
+        /// Its issuer is not the one trusted.
+        Issuer => "issuer",
+        /// It is not good at the moment it was judged.
+        Time => "time",
+        /// The identity provider did not redeem its code.
+        Code => "code",
+        /// Not judged: as many are judged as may be at once.
+        Busy => "busy",
+        /// Not judged: the identity provider did not answer.
+        Unreachable => "unreachable",
+        /// Not judged: the identity provider refused the server's own credentials.
+        ClientRefused => "client_refused",
+        /// Not judged: the identity provider does not do what is asked of it.
+        ProviderInvalid => "provider_invalid",
+    }
+}
+
+label_set! {
     /// Whether the checkpoint a session was restored from was clean.
     RestoredFrom {
         /// Saved idle or by an orderly stop: the restore raises nothing.
@@ -811,6 +857,9 @@ pub enum Counter {
     ServerSheds { reason: ServerShed },
     /// An exchange the `https` server, or a request the `http_api` door, answered `401`.
     AuthenticationFailures { authenticator: AuthenticatorKind },
+    /// A proof of a person an instance brought the `https` server, or a join refused for announcing
+    /// none.
+    PersonProofs { outcome: PersonProofOutcome },
     /// A session the keyed pool brought into memory, started or restored.
     Loads,
     /// A session the keyed pool restored from its last durable checkpoint.
@@ -845,6 +894,7 @@ impl Counter {
             Counter::ServerRequests { .. } => &SERVER_REQUESTS,
             Counter::ServerSheds { .. } => &SERVER_SHEDS,
             Counter::AuthenticationFailures { .. } => &SERVER_AUTHENTICATION_FAILURES,
+            Counter::PersonProofs { .. } => &SERVER_PERSON_PROOFS,
             Counter::Loads => &POOL_LOADS,
             Counter::Restores { .. } => &POOL_RESTORES,
             Counter::Evictions { .. } => &POOL_EVICTIONS,
@@ -874,6 +924,7 @@ impl Counter {
             Counter::AuthenticationFailures { authenticator } => {
                 Labels::one("authenticator", authenticator.value())
             }
+            Counter::PersonProofs { outcome } => Labels::one("outcome", outcome.value()),
             Counter::Restores { checkpoint } => Labels::one("checkpoint", checkpoint.value()),
             Counter::Evictions { reason } => Labels::one("reason", reason.value()),
             Counter::PoolSheds { reason } => Labels::one("reason", reason.value()),
@@ -1009,6 +1060,11 @@ mod tests {
                 authenticator: *authenticator,
             }
         }));
+        all.extend(
+            PersonProofOutcome::ALL
+                .iter()
+                .map(|outcome| Counter::PersonProofs { outcome: *outcome }),
+        );
         all.extend(
             RestoredFrom::ALL
                 .iter()

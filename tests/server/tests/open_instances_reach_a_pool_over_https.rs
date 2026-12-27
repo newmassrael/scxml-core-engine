@@ -29,7 +29,7 @@ use sce_rust_mesh::generated::pattern_kind::PatternKind;
 use sce_rust_mesh::generated::payload_codec::PayloadCodec;
 use sce_rust_mesh::https::adapter::{AdapterSettings, HyperTransport, ProxyPolicy};
 use sce_rust_mesh::https::client::{ClientSettings, HttpsClient, HttpsClientTransport};
-use sce_rust_mesh::https::principal::{Challenge, Login, Offering};
+use sce_rust_mesh::https::principal::{Challenge, Login, Offering, PersonProof};
 use sce_rust_mesh::https::principal_conformance::TestProof;
 use sce_rust_mesh::https::server::{
     Authenticator, Durability, HttpsServer, Judgement, MailboxTransport, ServerHost, ServerSettings,
@@ -630,10 +630,14 @@ fn an_instance_acts_for_the_person_its_proof_bound_in_the_pools_session() {
     server.keep_members(Arc::clone(&store) as Arc<dyn MembershipStore>, &machine);
     server.keep_principals(
         Arc::new(TestProof::new(PROOF_KEY, ISSUER, server_name, 60_000)),
-        Login {
-            login_ms: 30_000,
-            person_ttl_ms: 600_000,
-        },
+        [(
+            PHONE.to_string(),
+            Login {
+                login_ms: 30_000,
+                person_ttl_ms: 600_000,
+                proof: PersonProof::Accepted,
+            },
+        )],
     );
     let witnessed = Pool::new(
         machine,

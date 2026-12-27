@@ -76,12 +76,17 @@ use tokio::sync::{Notify, Semaphore};
 
 use sce_rust_crypto::cose::{cose_key_ed25519_required, ed25519_of_cose_key};
 use sce_rust_crypto::ed25519::PUBLIC_KEY_BYTES;
-use sce_rust_metrics::{AuthenticatorKind, Counter, Gauge, Metrics, ResponseStatus, ServerShed};
+use sce_rust_metrics::{
+    AuthenticatorKind, Counter, Gauge, Metrics, PersonProofOutcome, ResponseStatus, ServerShed,
+};
 
 use super::freshness::{Freshness, FRESH_HEADER, USE_FRESH};
 pub use super::front::address_key;
 use super::front::{self, credential, declares_more, unix_millis, whole_body, Came, Front, NoBody};
-use super::principal::{Confirming, Edge as PersonEdge, IdentityProof, Login, Proved};
+use super::principal::{
+    Confirming, Edge as PersonEdge, IdentityProof, Login, PersonProof, ProofRefused, Proved,
+    Unjudged,
+};
 use super::rate::{retry_seconds, Cidr, Edge, Verdict};
 pub use super::signature::ResponseSigner;
 use super::signature::{
@@ -995,11 +1000,12 @@ struct OpenMembers {
     server: String,
 }
 
-/// The port the proofs of a person are judged by and the terms of the people behind instances
-/// (docs/adr/0116, D2 and D6), given by [`HttpsServer::keep_principals`].
+/// The port the proofs of a person are judged by and, of each open machine whose instances act for
+/// people, the terms they are held to (docs/adr/0116, D2 and D6), given by
+/// [`HttpsServer::keep_principals`].
 struct Principals {
     port: Arc<dyn IdentityProof>,
-    login: Login,
+    logins: HashMap<String, Login>,
 }
 
 impl Shared {
@@ -1208,15 +1214,24 @@ impl HttpsServer {
     }
 
     /// Judge the proofs of a person an instance's join says will follow (`Sce-Mesh-Joining:
-    /// proof`, docs/adr/0116, D2) by `port`, under `login`: such a join is offered an
-    /// incarnation that waits `login_ms` ([`Edge::join`](super::principal::Edge::join)), and only
+    /// proof`, docs/adr/0116, D2) by `port`, for the instances of each open machine `logins`
+    /// names, under its terms: such a join is offered an incarnation that waits `login_ms` ([`Edge::join`](super::principal::Edge::join)), and only
     /// the exchange under it whose body is a proof the port judges good for that offer, made for
     /// the key that signed the exchange, confirms it, binding the person to the incarnation until
     /// `person_ttl_ms` ([`Edge::confirm`](super::principal::Edge::confirm)). Needs the `key`
-    /// authenticator, whose signature names the key. Given once, before the server serves; a
-    /// second call is ignored.
-    pub fn keep_principals(&self, port: Arc<dyn IdentityProof>, login: Login) {
-        let _ = self.shared.principals.set(Principals { port, login });
+    /// authenticator, whose signature names the key. Where a proof is required
+    /// ([`PersonProof::Required`]), a join that announces none is refused `401` with the error
+    /// `proof_required`, and an exchange under an incarnation that acts for nobody is fenced. Given
+    /// once, before the server serves; a second call is ignored.
+    pub fn keep_principals(
+        &self,
+        port: Arc<dyn IdentityProof>,
+        logins: impl IntoIterator<Item = (String, Login)>,
+    ) {
+        let _ = self.shared.principals.set(Principals {
+            port,
+            logins: logins.into_iter().collect(),
+        });
     }
 
     /// Stop the server in order (docs/adr/0109, D10): accept no connection more, answer every
@@ -1700,11 +1715,15 @@ fn offered(shared: &Shared, incarnation: u64, answered: Option<&Answered>) -> An
     )
 }
 
-/// The answer to an exchange that names an offer waiting for a proof of a person (docs/adr/0116,
-/// D2) and carried none, or one the port refused: `401` with the `key` authenticator's scheme and
-/// the error `invalid_proof`, reported as a failed authentication. Nothing was written, and the
-/// offer stands, until it runs out, for a good one.
-fn unproved(shared: &Shared) -> Answer {
+/// An exchange that names an offer waiting for a proof of a person carried none, or one the port
+/// refused: nobody was bound, and the offer stands, until it runs out, for a good one.
+const INVALID_PROOF: &str = "invalid_proof";
+/// A join announced no proof of a person where every instance acts for one: nothing was offered.
+const PROOF_REQUIRED: &str = "proof_required";
+
+/// The answer to an exchange refused for want of a proof of a person (docs/adr/0116, D2 and D8):
+/// `401` with the `key` authenticator's scheme and `error`, reported as a failed authentication.
+fn unproved(shared: &Shared, error: &str) -> Answer {
     shared.front.metrics().count(
         Counter::AuthenticationFailures {
             authenticator: shared.authenticator.kind(),
@@ -1712,15 +1731,45 @@ fn unproved(shared: &Shared) -> Answer {
         1,
     );
     let mut answered = answer(ResponseStatus::Unauthorized);
-    if let Ok(value) =
-        HeaderValue::from_str(&alloc::format!("{KEY_SCHEME} error=\"invalid_proof\""))
-    {
+    if let Ok(value) = HeaderValue::from_str(&alloc::format!("{KEY_SCHEME} error=\"{error}\"")) {
         answered
             .response
             .headers_mut()
             .insert("WWW-Authenticate", value);
     }
     answered
+}
+
+/// What came of the proof `proved` judged, as the metrics count it; `None` where none was judged,
+/// or a good one bound nobody, since the exchange that carried it was refused.
+fn outcome_of(proved: &Proved) -> Option<PersonProofOutcome> {
+    Some(match proved {
+        Proved::Judged(sce_rust_session_store::Admission::Confirmed { .. }) => {
+            PersonProofOutcome::Accepted
+        }
+        Proved::Judged(
+            sce_rust_session_store::Admission::Current { .. }
+            | sce_rust_session_store::Admission::Fenced { .. }
+            | sce_rust_session_store::Admission::Full
+            | sce_rust_session_store::Admission::Held
+            | sce_rust_session_store::Admission::Unproved,
+        ) => return None,
+        Proved::Refused(refused) => match refused {
+            ProofRefused::Malformed => PersonProofOutcome::Malformed,
+            ProofRefused::Challenge => PersonProofOutcome::Challenge,
+            ProofRefused::Signature => PersonProofOutcome::Signature,
+            ProofRefused::Audience => PersonProofOutcome::Audience,
+            ProofRefused::Issuer => PersonProofOutcome::Issuer,
+            ProofRefused::Time => PersonProofOutcome::Time,
+            ProofRefused::Code => PersonProofOutcome::Code,
+        },
+        Proved::Unavailable(why) => match why {
+            Unjudged::Busy => PersonProofOutcome::Busy,
+            Unjudged::Unreachable => PersonProofOutcome::Unreachable,
+            Unjudged::ClientRefused => PersonProofOutcome::ClientRefused,
+            Unjudged::ProviderInvalid => PersonProofOutcome::ProviderInvalid,
+        },
+    })
 }
 
 /// The fence (docs/adr/0113, D4; RFC 9110 section 15.5.13): `412`, the exchange made under an
@@ -2293,7 +2342,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                     settings.retry_after,
                 );
             };
-            let Some(((machine, instance), terms)) =
+            let Some(((machine, instance), mut terms)) =
                 instance_of(&name).and_then(|(machine, instance)| {
                     members
                         .terms
@@ -2307,16 +2356,29 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
             let server = members.server.clone();
             // docs/adr/0116, D2: the people behind instances, when the program keeps them, with the
             // key whose signature over this exchange the authenticator verified.
-            let people = shared
-                .principals
-                .get()
-                .map(|principals| (Arc::clone(&principals.port), principals.login));
+            let people = shared.principals.get().and_then(|principals| {
+                let login = principals.logins.get(&machine)?;
+                Some((Arc::clone(&principals.port), *login))
+            });
+            terms.proof_required =
+                matches!(&people, Some((_, login)) if login.proof == PersonProof::Required);
             let member = name.clone();
             let now = unix_millis();
             match asked {
                 Asked::Join { nonce, proof } => {
                     if !body.is_empty() || (proof && (people.is_none() || signed_by.is_none())) {
                         return answer(ResponseStatus::BadRequest);
+                    }
+                    // docs/adr/0116, the amendment of 2026-12-27: apart from a refused proof, so
+                    // that a page that never sent a person to log in is told to.
+                    if terms.proof_required && !proof {
+                        shared.front.metrics().count(
+                            Counter::PersonProofs {
+                                outcome: PersonProofOutcome::Required,
+                            },
+                            1,
+                        );
+                        return unproved(&shared, PROOF_REQUIRED);
                     }
                     let offer =
                         tokio::task::spawn_blocking(move || match people.filter(|_| proof) {
@@ -2373,6 +2435,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                     let key = signed_by.clone();
                     let proof = body.to_vec();
                     let reads_people = people.is_some();
+                    let counting = Arc::clone(&shared);
                     // An exchange that names an offer waiting for a proof confirms it only with a
                     // proof in its body, judged for that offer and the key that signed it.
                     let admitted = tokio::task::spawn_blocking(move || {
@@ -2418,7 +2481,15 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                                 credential: holds.as_deref(),
                                 proof: &proof,
                             };
-                            (edge.confirm(&confirming, now)?, true)
+                            let proved = edge.confirm(&confirming, now)?;
+                            // Here, as a client that is gone has had its proof judged all the same.
+                            if let Some(outcome) = outcome_of(&proved) {
+                                counting
+                                    .front
+                                    .metrics()
+                                    .count(Counter::PersonProofs { outcome }, 1);
+                            }
+                            (proved, true)
                         };
                         let confirmed = match judged {
                             Proved::Judged(sce_rust_session_store::Admission::Current {
@@ -2514,7 +2585,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                             | Proved::Refused(_),
                             _,
                             _,
-                        ))) => return unproved(&shared),
+                        ))) => return unproved(&shared, INVALID_PROOF),
                         // docs/adr/0116, D8: the port could not judge the proof, since the
                         // identity provider it asks did not answer. That is no refusal: it is load
                         // the server cannot take now, and the offer stands, as after a refusal.
@@ -5723,7 +5794,7 @@ mod tests {
         );
     }
 
-    use super::super::principal::{Challenge, Offering, ProofError, Unjudged};
+    use super::super::principal::{Challenge, Offering, PersonProof, ProofError, Unjudged};
     use super::super::principal_conformance::TestProof;
 
     /// The key the identity provider a server's [`TestProof`] trusts signs its proofs under, and
@@ -5747,6 +5818,19 @@ mod tests {
         /// The server, judging proofs by `port` under a `login_ms` of 30 s and a
         /// `person_ttl_ms` of 5 s.
         fn new(port: Arc<dyn IdentityProof>) -> Self {
+            Self::over(
+                Arc::new(sce_rust_session_store::MemoryStore::new()),
+                port,
+                PersonProof::Accepted,
+            )
+        }
+
+        /// The server over `store`, whose instances may act for nobody or not, as `proof` says.
+        fn over(
+            store: Arc<sce_rust_session_store::MemoryStore>,
+            port: Arc<dyn IdentityProof>,
+            proof: PersonProof,
+        ) -> Self {
             let host = OfInstances {
                 judged: Arc::new(Mutex::new(Vec::new())),
                 answer: Arc::new(Mutex::new(Durability::Now)),
@@ -5760,14 +5844,17 @@ mod tests {
                 Arc::clone(&recording) as Arc<dyn Metrics>,
             )
             .expect("a server");
-            let store = Arc::new(sce_rust_session_store::MemoryStore::new());
             server.keep_members(Arc::clone(&store) as Arc<dyn MembershipStore>, &OPEN);
             server.keep_principals(
                 port,
-                Login {
-                    login_ms: 30_000,
-                    person_ttl_ms: 5_000,
-                },
+                [(
+                    "phone".to_string(),
+                    Login {
+                        login_ms: 30_000,
+                        person_ttl_ms: 5_000,
+                        proof,
+                    },
+                )],
             );
             Proving {
                 serving: listening(server),
@@ -5815,6 +5902,11 @@ mod tests {
                 .expect("a response")
         }
 
+        /// How many proofs came to `outcome`.
+        fn proofs(&self, outcome: PersonProofOutcome) -> u64 {
+            self.recording.counted(Counter::PersonProofs { outcome })
+        }
+
         /// A join of `phone/a1` that says a proof follows: the incarnation it is offered.
         fn join(&self) -> u64 {
             use super::super::JOINING_HEADER;
@@ -5845,6 +5937,114 @@ mod tests {
                 }),
                 unix_millis(),
             )
+        }
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: where every instance acts for a person, a join
+    /// that announces no proof is told that one is required, apart from a proof refused, and is
+    /// offered nothing; and an instance made a member before that was asked, or offered before,
+    /// is fenced, whose next join with a proof stands. Red if an instance acts for nobody there.
+    #[test]
+    fn an_instance_that_acts_for_nobody_does_not_stand_where_a_proof_is_required() {
+        let port = || {
+            Arc::new(TestProof::new(PROOF_KEY, ISSUER, OPEN.name, 60_000)) as Arc<dyn IdentityProof>
+        };
+        let accepted = Proving::new(port());
+        let anonymous = accepted.send(Vec::new(), &[]);
+        assert_eq!(anonymous.status, 200, "one may act for nobody");
+        let member = anonymous
+            .header(ETAG_HEADER)
+            .and_then(incarnation_of)
+            .expect("an offer");
+        let store = Arc::clone(&accepted.store);
+        let requiring = Proving::over(store, port(), PersonProof::Required);
+        let offered_before = requiring.send(Vec::new(), &under_offer(member));
+        assert_eq!(
+            offered_before.status, 412,
+            "an offer that waits for no proof"
+        );
+        assert_eq!(accepted.send(Vec::new(), &under_offer(member)).status, 200);
+        let before = accepted.store.membership("phone/a1").expect("read");
+        assert_eq!(
+            requiring.send(Vec::new(), &under_offer(member)).status,
+            412,
+            "a member that acts for nobody"
+        );
+        assert_eq!(
+            accepted.store.membership("phone/a1").expect("read"),
+            before,
+            "and is not renewed"
+        );
+
+        let refused = requiring.send(Vec::new(), &[]);
+        assert_eq!(refused.status, 401);
+        assert_eq!(
+            refused.header("WWW-Authenticate"),
+            Some("SCE-Signature error=\"proof_required\"")
+        );
+        assert_eq!(
+            requiring.store.membership("phone/a1").expect("read"),
+            before,
+            "nothing was offered"
+        );
+        assert_eq!(requiring.proofs(PersonProofOutcome::Required), 1);
+
+        let offer = requiring.join();
+        let under = under_offer(offer);
+        let proved = requiring.send(requiring.proof("alice", offer), &under);
+        assert_eq!(proved.status, 200);
+        assert_eq!(requiring.send(Vec::new(), &under).status, 200);
+        assert_eq!(requiring.proofs(PersonProofOutcome::Accepted), 1);
+        assert_eq!(accepted.proofs(PersonProofOutcome::Required), 0);
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: what a client is not told of a proof, the
+    /// operator counts: each reason under a label of its own, and an exchange judged with no proof
+    /// under none. Red if two reasons an operator mends differently are one count.
+    #[test]
+    fn each_reason_a_proof_bound_nobody_is_counted_apart() {
+        use super::super::principal::ProofRefused;
+        use sce_rust_session_store::Admission;
+
+        let answers = [
+            Proved::Judged(Admission::Confirmed {
+                mark: 1,
+                ended: None,
+                undelivered: 0,
+            }),
+            Proved::Refused(ProofRefused::Malformed),
+            Proved::Refused(ProofRefused::Challenge),
+            Proved::Refused(ProofRefused::Signature),
+            Proved::Refused(ProofRefused::Audience),
+            Proved::Refused(ProofRefused::Issuer),
+            Proved::Refused(ProofRefused::Time),
+            Proved::Refused(ProofRefused::Code),
+            Proved::Unavailable(Unjudged::Busy),
+            Proved::Unavailable(Unjudged::Unreachable),
+            Proved::Unavailable(Unjudged::ClientRefused),
+            Proved::Unavailable(Unjudged::ProviderInvalid),
+        ];
+        let mut counted: Vec<PersonProofOutcome> = answers.iter().filter_map(outcome_of).collect();
+        counted.push(PersonProofOutcome::Required);
+        for outcome in PersonProofOutcome::ALL {
+            assert_eq!(
+                counted.iter().filter(|counted| *counted == outcome).count(),
+                1,
+                "{outcome:?}"
+            );
+        }
+        for uncounted in [
+            Admission::Current { mark: 1 },
+            Admission::Fenced { current: None },
+            Admission::Full,
+            Admission::Held,
+            Admission::Unproved,
+        ] {
+            assert_eq!(
+                outcome_of(&Proved::Judged(uncounted)),
+                None,
+                "{uncounted:?}"
+            );
         }
     }
 
@@ -6044,6 +6244,7 @@ mod tests {
             0,
             "no proof was refused"
         );
+        assert_eq!(proving.proofs(PersonProofOutcome::Unreachable), 1);
         let membership = proving.store.membership("phone/a1").expect("read");
         assert!(membership.member.is_none(), "nothing was written");
         assert_eq!(

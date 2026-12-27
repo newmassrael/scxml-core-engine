@@ -994,6 +994,7 @@ mod tests {
             lease_ms: RETAIN_MS,
             provisional_ms: RETAIN_MS,
             max_members: 1,
+            proof_required: false,
         };
         let offered = store
             .offer(PHONE, nonce, terms.provisional_ms, now_ms)

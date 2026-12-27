@@ -1599,6 +1599,7 @@ value.
 | `sce_server_held_exchanges` | gauge | none | an exchange held open while its client's mailbox is empty, from its first wait until it is answered or its connection drops |
 | `sce_server_sheds_total` | counter | `reason`: `rate`, `concurrency`, `max_clients`, `max_connections`, `max_connections_per_address`, `durability`, `unanswered`, `store`, `stopping`, `random_source`, `max_instances`, `identity_provider` | each `429` and each `503` a server answered of its own, and each connection it closed at accept, by why (below) |
 | `sce_server_authentication_failures_total` | counter | `authenticator`: `bearer`, `install`, `mtls`, `key` | each `401`, by the authenticator that refused it |
+| `sce_server_person_proofs_total` | counter | `outcome`: `accepted`, `required`, `malformed`, `challenge`, `signature`, `audience`, `issuer`, `time`, `code`, `busy`, `unreachable`, `client_refused`, `provider_invalid` | each proof of a person an instance brought (docs/adr/0116): bound to its incarnation, refused and why, or not judged and why; and each join that announced none where one is `required`. An exchange that carries no proof for an offer that waits for one counts here as nothing. No series names a person |
 | `sce_pool_live_sessions` | gauge | none | a session brought into memory, and one dropped from it (finished, evicted, lost, stopped) |
 | `sce_pool_loads_total` | counter | none | each session brought into memory, started or restored |
 | `sce_pool_restores_total` | counter | `checkpoint`: `clean`, `not_clean` | each session restored from its last durable checkpoint; a `not_clean` one is told what SCE_MESH.md section 16.7 row 17 says of its peers (`restored`) |
@@ -1684,6 +1685,10 @@ the same names, and chooses its own buckets.
   envelopes (ADR 0116, "Amendment of 2026-12-25") may take a queue above its window, to twice it.
 - **A follower that does not return to a state that takes its journal**: `sce_pool_held_entries` above zero and not
   falling; the reader's mark stays below the entry it holds.
+- **People who cannot sign in**: `sce_server_person_proofs_total` by `outcome`. `client_refused` is a client secret that
+  ran out or was changed at the identity provider; `provider_invalid` is a provider set up without something the server
+  asks for, which the server's log names; `unreachable` is a provider that is away; `code` alone is mostly a page sent
+  again after its sign-in was used.
 - **Guessing**: `sce_server_authentication_failures_total` with `sce_server_sheds_total{reason="rate"}`.
 
 ### 10.4 Readiness and liveness

@@ -565,6 +565,7 @@ mod tests {
             lease_ms: 10_000,
             provisional_ms: 1_000,
             max_members: 4,
+            proof_required: false,
         };
         let offered = store
             .offer(member, "n", terms.provisional_ms, 0)

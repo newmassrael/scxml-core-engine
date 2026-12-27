@@ -45,6 +45,13 @@
       "lanes": ["rust"]
     },
     {
+      "name": "sce_server_person_proofs",
+      "type": "counter",
+      "unit": "",
+      "labels": [{"name": "outcome", "values": ["accepted", "required", "malformed", "challenge", "signature", "audience", "issuer", "time", "code", "busy", "unreachable", "client_refused", "provider_invalid"]}],
+      "lanes": ["rust"]
+    },
+    {
       "name": "sce_pool_live_sessions",
       "type": "gauge",
       "unit": "",

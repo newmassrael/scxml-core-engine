@@ -538,6 +538,7 @@ fn whoever_acts_for_a_person_is_out_with_the_request_that_ends_them() {
         lease_ms: 600_000,
         provisional_ms: 600_000,
         max_members: 32,
+        proof_required: false,
     };
     let endpoint = Endpoint::new("persons-out");
     let store = SqliteStore::open(endpoint.scratch.store()).expect("the store the server writes");

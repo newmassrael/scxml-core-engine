@@ -1183,6 +1183,7 @@ fn a_member_is_kept_under_the_entry_of_its_name_and_a_write_names_it_so() {
         lease_ms: 10_000,
         provisional_ms: 1_000,
         max_members: 4,
+        proof_required: false,
     };
     let scratch = Scratch::new("membership-entry");
     let sealed = Sealed::new(
@@ -1998,6 +1999,7 @@ mod members_in_memory {
             a_batch_judges_each_write_by_its_own_incarnations,
             a_name_is_held_by_its_credential_while_its_offer_or_its_member_stands,
             an_offer_for_a_proof_is_confirmed_by_one_alone,
+            a_member_acts_for_a_person_where_a_proof_is_required,
             an_offer_is_judged_by_as_many_proofs_as_may_be,
             a_confirmation_binds_its_person_to_its_incarnation_alone,
             a_confirmation_ends_the_outbox_of_the_incarnation_before,
@@ -2030,6 +2032,7 @@ mod members_on_sqlite {
             a_batch_judges_each_write_by_its_own_incarnations,
             a_name_is_held_by_its_credential_while_its_offer_or_its_member_stands,
             an_offer_for_a_proof_is_confirmed_by_one_alone,
+            a_member_acts_for_a_person_where_a_proof_is_required,
             an_offer_is_judged_by_as_many_proofs_as_may_be,
             a_confirmation_binds_its_person_to_its_incarnation_alone,
             a_confirmation_ends_the_outbox_of_the_incarnation_before,
@@ -2059,6 +2062,7 @@ mod members_sealed {
         lease_ms: 10_000,
         provisional_ms: 1_000,
         max_members: 8,
+        proof_required: false,
     };
 
     /// The delegation to the person `subject`, proved at 50 with a passkey, until 60000.

@@ -540,6 +540,7 @@ impl Members {
             lease_ms: self.lease_ms,
             provisional_ms: self.provisional_ms,
             max_members: u64::from(self.max_instances),
+            proof_required: false,
         }
     }
 }
@@ -1009,6 +1010,7 @@ mod tests {
                 lease_ms: 60_000,
                 provisional_ms: 1_000,
                 max_members: 1,
+                proof_required: false,
             }
         );
         assert!(SERVER.open_peer("elsewhere").is_none());
