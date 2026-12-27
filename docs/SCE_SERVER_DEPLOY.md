@@ -161,7 +161,8 @@ Not built, and a server must not count on them:
 - A client of the `https` binding on the Kotlin and Swift host cores (SCE_MESH.md section 22.8).
 - The server of an open machine on any backend but Rust's, and an instance of one on any but Rust's and C++'s (ADR
   0113, D7; ADR 0181, D8), each refused by name (`mesh/codegen-open-instances-unsupported`); and a C++ instance under
-  `receipt: durable` (ADR 0181, D2), refused as every durable receipt on C++ is.
+  `receipt: durable` (ADR 0181, D2), refused as every durable receipt on C++ is, or where the deployment requires a proof
+  of a person of it (`mesh/codegen-person-proof-unsupported`).
 - The build's refusal of an open machine's binding under `authenticator: key` that names no `sign:` on the
   server's side or no `verify:` on the instance's (ADR 0113, D4): a deployment that declares a document reading
   the person an instance acts for is refused without them (`mesh/codegen-principal-unproved`), and any other is

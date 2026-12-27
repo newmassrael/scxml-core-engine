@@ -1307,6 +1307,23 @@ fn runs_as_instance(language: Language) -> bool {
     }
 }
 
+/// The backends whose client core brings the proof of a person to the server of
+/// an open machine (docs/adr/0117, the amendment of 2026-12-27), of those that
+/// run as an instance ([`runs_as_instance`]). The C++ client core (docs/adr/0181)
+/// has no word for it: its machine is refused where the deployment requires one
+/// ([`CodegenError::PersonProofUnsupported`]).
+fn brings_a_proof(language: Language) -> bool {
+    match language {
+        Language::Rust => true,
+        Language::Cpp
+        | Language::Kotlin
+        | Language::Swift
+        | Language::Go
+        | Language::Python
+        | Language::C11 => false,
+    }
+}
+
 /// The backends whose Mesh core tells the instances of one machine apart
 /// (`instances: open`, docs/adr/0113, D7): the Rust host core, whose router
 /// binds an instance at its one lookup and keeps the membership store and the
@@ -1417,6 +1434,27 @@ pub fn generate_mesh(
                 backend: language.canonical_name().to_string(),
             });
         }
+    }
+    // docs/adr/0117, point 11 of the amendment of 2026-12-27: first, since a
+    // machine whose instances prove a person is durable too, and its author is
+    // told what the backend lacks and not the half of it.
+    let required = |members: &super::deploy::MembersConfig| {
+        members
+            .person
+            .is_some_and(|person| person.proof == super::deploy::PersonProof::Required)
+    };
+    if inputs.open
+        && runs_as_instance(language)
+        && !brings_a_proof(language)
+        && inputs
+            .open_members
+            .get(inputs.deploy_machine_name)
+            .is_some_and(required)
+    {
+        return Err(CodegenError::PersonProofUnsupported {
+            machine: inputs.deploy_machine_name.to_string(),
+            backend: language.canonical_name().to_string(),
+        });
     }
     // docs/adr/0109, D0 and D10: refused by name, before anything else of the
     // machine, rather than emitted as one that loses what the deployment

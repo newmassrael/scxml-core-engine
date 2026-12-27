@@ -1454,6 +1454,7 @@ pub(crate) fn non_overlap_class(code: DiagnosticCode) -> NonOverlapClass {
         | MeshCodegenDurableReceiptUnsupported
         | MeshCodegenOpenInstancesUnsupported
         | MeshCodegenPersistenceWithoutSavedState
+        | MeshCodegenPersonProofUnsupported
         | MeshCodegenJournalMismatch
         | MeshCodegenJournalReadRefused
         | MeshCodegenPrincipalUnproved

@@ -2315,7 +2315,10 @@ machine that runs once, as `mesh/deploy-invalid-members`. Its member
 (docs/adr/0116, the amendment of 2026-12-27), says how an instance comes to
 act for a person; it is written exactly when a machine a server of `servers:`
 serves is proved the person on its binding to the open one, and left out
-there, or written anywhere else, it is the same code. An instance's
+there, or written anywhere else, it is the same code. Under `required` the open
+machine is refused for C++, whose client core brings no proof of a person
+(docs/adr/0117, the amendment of 2026-12-27; `mesh/codegen-person-proof-unsupported`,
+naming the machine, before the refusal of what else it lacks). An instance's
 origin, `mesh://<machine>/<instance>`, is a Mesh target on the Rust lane, as
 `#peer` is, whether a `targetexpr` computes it or a `target` writes it; every
 other backend refuses a document that writes one, by its backend's name
@@ -16363,6 +16366,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/codegen-durable-receipt-unsupported` | Mesh Codegen |
 | `mesh/codegen-open-instances-unsupported` | Mesh Codegen |
 | `mesh/codegen-persistence-without-saved-state` | Mesh Codegen |
+| `mesh/codegen-person-proof-unsupported` | Mesh Codegen |
 | `mesh/codegen-journal-mismatch` | Mesh Codegen |
 | `mesh/codegen-principal-unproved` | Mesh Codegen |
 | `mesh/codegen-journal-read-refused` | Mesh Codegen |

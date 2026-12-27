@@ -4587,6 +4587,17 @@ pub enum CodegenError {
     )]
     OpenInstancesUnsupported { machine: String, backend: String },
 
+    /// An open machine whose server takes an instance only with a proof of a person
+    /// (`members.person.proof: required`), generated for a backend that runs as an instance and whose
+    /// client core brings no such proof (docs/adr/0117, point 11 of the amendment of 2026-12-27).
+    /// Refused by name rather than emitted as a client every join of which is refused.
+    #[error(
+        "machine '{machine}' is an open machine whose server takes an instance only with a proof \
+         of a person (`members.person.proof: required`), and the {backend} Mesh core brings none \
+         (docs/adr/0117, the amendment of 2026-12-27). Generate this machine with `--lang rust`."
+    )]
+    PersonProofUnsupported { machine: String, backend: String },
+
     /// A machine the deployment checkpoints (`persistence: checkpoint`, SCE_MESH.md section
     /// 10.11) whose document has no saved state for a checkpoint to hold: one not under the
     /// statically typed data model, or one that starts a child whose state a saved tree cannot
@@ -7934,6 +7945,16 @@ fn codegen_fields(e: &CodegenError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![machine.clone(), backend.clone()],
         },
+        CodegenError::PersonProofUnsupported { machine, backend } => DiagnosticPayload {
+            code: DiagnosticCode::MeshCodegenPersonProofUnsupported,
+            stage: Stage::MeshCodegen,
+            actual: Some(machine.clone()),
+            // Another backend, or a deployment that takes an instance for nobody: neither is
+            // offered as the fix.
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone(), backend.clone()],
+        },
         CodegenError::PersistenceWithoutSavedState { machine } => DiagnosticPayload {
             code: DiagnosticCode::MeshCodegenPersistenceWithoutSavedState,
             stage: Stage::MeshCodegen,
@@ -10014,6 +10035,15 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:d22e4e08a43f9043","code":"mesh/codegen-persistence-without-saved-state","stage":"mesh-codegen","spec":"SCE Mesh §10.11","message":"machine 'calendar' declares `persistence: checkpoint`, and its document has no saved state for a checkpoint to hold (SCE_MESH.md section 10.11): a document saves under `datamodel=\"sce-static\"` when every child it can start saves too. Make the document one that saves, or remove `persistence:` from deploy.yaml.","actual":"calendar"}"#,
+            ),
+            (
+                "mesh/codegen-person-proof-unsupported",
+                CodegenError::PersonProofUnsupported {
+                    machine: "guest".into(),
+                    backend: "cpp".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:e5677f350e9d0f07","code":"mesh/codegen-person-proof-unsupported","stage":"mesh-codegen","spec":"ADR 0117","message":"machine 'guest' is an open machine whose server takes an instance only with a proof of a person (`members.person.proof: required`), and the cpp Mesh core brings none (docs/adr/0117, the amendment of 2026-12-27). Generate this machine with `--lang rust`.","actual":"guest"}"#,
             ),
             (
                 "mesh/codegen-journal-mismatch",

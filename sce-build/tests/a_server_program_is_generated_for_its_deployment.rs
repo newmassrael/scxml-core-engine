@@ -15,6 +15,8 @@
 //   - a server that is proved the persons its instances act for is told how, its
 //     configuration names their identity provider, and the run says that no
 //     client the generator writes proves one;
+//   - the client of such a server is refused by name for a backend whose client
+//     core brings no proof of a person;
 //   - a name the deployment does not declare, a set of documents beside the
 //     server's own and a language no server is written in are refused, and so is
 //     a machine that calls a function a server cannot be given, by the codes a
@@ -251,6 +253,64 @@ fn a_server_proved_its_persons_asks_its_operator_for_their_provider() {
         Some(vec!["identity.issuer", "identity.subject"]),
         "{changed}"
     );
+}
+
+/// docs/adr/0117, point 11 of the amendment of 2026-12-27: the open machine of a server that takes
+/// an instance only with a proof of a person is refused for a backend whose client brings none, by
+/// a code of its own that names the machine. Red if it is generated, if its author is told of the
+/// durable receipt first and of the proof after it, or if a machine that may join for nobody is
+/// refused for the proof.
+#[test]
+fn a_client_that_has_to_prove_a_person_is_refused_where_its_core_cannot() {
+    let scratch = tempfile::tempdir().expect("a directory for the deployments");
+    let documents = scratch.path().join("documents");
+    std::fs::create_dir(&documents).expect("the documents' directory");
+    for entry in
+        std::fs::read_dir(repo_root().join("tests/server/documents")).expect("the documents")
+    {
+        let entry = entry.expect("a document");
+        if entry.path().is_file() {
+            let copy = documents.join(entry.file_name());
+            std::fs::copy(entry.path(), copy).expect("a document copied");
+        }
+    }
+    let authored = std::fs::read_to_string(repo_root().join(CLUB)).expect("the deployment");
+    let code_of = |proof: &str, language: &str| {
+        let directory = scratch.path().join("deployments").join(proof);
+        std::fs::create_dir_all(&directory).expect("the deployment's directory");
+        let deploy = directory.join("deploy.yaml");
+        let stated = authored.replace("proof: required", &format!("proof: {proof}"));
+        std::fs::write(&deploy, stated).expect("the deployment written");
+        let ran = run(&[
+            "--error-format",
+            "json",
+            "generate",
+            &documents.join("client.scxml").display().to_string(),
+            "--language",
+            language,
+            "--output-dir",
+            &directory.join(language).display().to_string(),
+            "--deploy",
+            &deploy.display().to_string(),
+        ]);
+        let said = stderr(&ran);
+        (!ran.status.success()).then(|| {
+            let record = said
+                .lines()
+                .find_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .unwrap_or_else(|| panic!("{language} refused in no record: {said}"));
+            assert_eq!(record["actual"], "guest", "{record}");
+            record["code"].as_str().expect("a code").to_string()
+        })
+    };
+    let (proof, durable) = (
+        "mesh/codegen-person-proof-unsupported",
+        "mesh/codegen-durable-receipt-unsupported",
+    );
+    assert_eq!(code_of("required", "rust"), None);
+    assert_eq!(code_of("required", "cpp").as_deref(), Some(proof));
+    assert_eq!(code_of("required", "kotlin").as_deref(), Some(durable));
+    assert_eq!(code_of("accepted", "cpp").as_deref(), Some(durable));
 }
 
 /// The deployment names its documents as `../../documents/<name>.scxml`. Red if

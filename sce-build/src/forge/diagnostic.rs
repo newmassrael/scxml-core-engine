@@ -4804,6 +4804,11 @@ pub enum DiagnosticCode {
     /// state for a checkpoint to hold.
     #[serde(rename = "mesh/codegen-persistence-without-saved-state")]
     MeshCodegenPersistenceWithoutSavedState,
+    /// An open machine whose server takes an instance only with a proof of a
+    /// person (docs/adr/0117, the amendment of 2026-12-27) is generated for a
+    /// backend whose client core brings none.
+    #[serde(rename = "mesh/codegen-person-proof-unsupported")]
+    MeshCodegenPersonProofUnsupported,
     /// A machine whose document and deployment disagree about its event
     /// journal (docs/adr/0114, D1 and D4).
     #[serde(rename = "mesh/codegen-journal-mismatch")]
@@ -6041,6 +6046,9 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // ADR 0113, D7: an open machine on a core that serves none
         MeshCodegenOpenInstancesUnsupported,
         MeshCodegenPersistenceWithoutSavedState,
+        // ADR 0117, the amendment of 2026-12-27: an instance that has to prove its person on a
+        // core that brings no proof
+        MeshCodegenPersonProofUnsupported,
         // ADR 0114, D1 and D4: a document and its deployment that disagree about its journal
         MeshCodegenJournalMismatch,
         // ADR 0114, D5: a read of a stream the machine neither keeps nor follows
@@ -7013,6 +7021,7 @@ impl DiagnosticCode {
 
             // ── An open set of instances (docs/adr/0113, D2 and D7) ──
             MeshDeployInvalidInstances | MeshCodegenOpenInstancesUnsupported => Some("ADR 0113 D7"),
+            MeshCodegenPersonProofUnsupported => Some("ADR 0117"),
             MeshTopologyOpenMachineNamedLiterally => Some("ADR 0113 D2"),
             MeshDeployInvalidMembers => Some("ADR 0113 D4"),
 
@@ -8202,6 +8211,7 @@ impl DiagnosticCode {
             | MeshCodegenDurableReceiptUnsupported
             | MeshCodegenOpenInstancesUnsupported
             | MeshCodegenPersistenceWithoutSavedState
+            | MeshCodegenPersonProofUnsupported
             | MeshCodegenJournalMismatch
             | MeshCodegenJournalReadRefused
             | MeshCodegenPrincipalUnproved
@@ -9174,6 +9184,7 @@ impl DiagnosticCode {
             MeshCodegenPersistenceWithoutSavedState => {
                 "mesh/codegen-persistence-without-saved-state"
             }
+            MeshCodegenPersonProofUnsupported => "mesh/codegen-person-proof-unsupported",
             MeshCodegenJournalMismatch => "mesh/codegen-journal-mismatch",
             MeshCodegenJournalReadRefused => "mesh/codegen-journal-read-refused",
             MeshCodegenPrincipalUnproved => "mesh/codegen-principal-unproved",
@@ -27114,6 +27125,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshCodegenDurableReceiptUnsupported
             | MeshCodegenOpenInstancesUnsupported
             | MeshCodegenPersistenceWithoutSavedState
+            | MeshCodegenPersonProofUnsupported
             | MeshCodegenJournalMismatch
             | MeshCodegenJournalReadRefused
             | MeshCodegenPrincipalUnproved

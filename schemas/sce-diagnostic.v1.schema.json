@@ -751,6 +751,7 @@
         "mesh/codegen-durable-receipt-unsupported",
         "mesh/codegen-open-instances-unsupported",
         "mesh/codegen-persistence-without-saved-state",
+        "mesh/codegen-person-proof-unsupported",
         "mesh/codegen-journal-mismatch",
         "mesh/codegen-journal-read-refused",
         "mesh/codegen-principal-unproved",
