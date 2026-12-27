@@ -157,3 +157,56 @@ fn a_held_exchange_of_an_incarnation_that_ended_is_fenced() {
     let (_, _, body) = polled(&serving, second, "n6");
     assert_eq!(body, alloc::vec![0x05]);
 }
+
+/// Whoever left is given nothing more from the answer to their leave on, though no sweep found them
+/// yet and a session goes on writing to them: their held exchange is woken by what it wrote and is
+/// fenced without it, and so is every request they make next. Red if the end of a member is read
+/// from the sweep and not from the leave: whoever signed out reads on until it.
+#[test]
+fn whoever_left_is_given_nothing_before_the_sweep_that_tells_of_them() {
+    let store = MemoryStore::new();
+    let (serving, recording) = serving_instances(&store);
+    let first = offered(&serving, "n1");
+    polled(&serving, first, "n2");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn({
+        let port = Arc::clone(&serving.port);
+        let held = poll(&serving, first, "n3", 20_000);
+        move || {
+            let _ = tx.send(port.exchange(held));
+        }
+    });
+    assert!(
+        within_five_seconds(|| recording.level(Gauge::HeldExchanges) == 1),
+        "the poll is held"
+    );
+
+    let left = serving.port.exchange(HttpsRequest {
+        method: RequestMethod::Delete,
+        ..poll(&serving, first, "n4", 0)
+    });
+    assert_eq!(left.expect("a response").status, 200);
+    sent(&serving, 0x05);
+    let answered = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("what was sent woke the held exchange")
+        .expect("a response");
+    assert_eq!((answered.status, answered.body), (412, Vec::new()));
+    let carrying = HttpsRequest {
+        body: alloc::vec![0x06],
+        ..poll(&serving, first, "n5", 0)
+    };
+    for request in [poll(&serving, first, "n6", 0), carrying] {
+        let answered = serving.port.exchange(request).expect("a response");
+        assert_eq!((answered.status, answered.body), (412, Vec::new()));
+    }
+    let swept = store.end_expired(0, 8).expect("a sweep");
+    assert_eq!(
+        swept
+            .iter()
+            .map(|ended| ended.incarnation)
+            .collect::<Vec<u64>>(),
+        [first],
+        "none of it waited for the sweep, which finds them now"
+    );
+}
