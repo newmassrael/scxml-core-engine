@@ -539,7 +539,7 @@ most of what its cases do is start the compilers of the languages the generator 
 Each row is one run of the test on one tree, with the generator out of every compile cache. Seconds are of processor
 time; in brackets they are scaled by a fixed loop each run timed, as in ADR 0245, since the machines differed.
 
-| the generator's level | the level of the crates it links | crates compiled | cores | loop | the build | the test | both | memory needed, MB |
+| the generator's level | the level of the crates it links | crates to build | cores | loop | the build | the test | both | memory needed, MB |
 |---|---|---|---|---|---|---|---|---|
 | 1 | 1 | 1 | 2 | 1.58 | 1,136 | 409 | 1,545 (1,271) | 10,465 |
 | 0 | 1 | 8 | 3 | 1.29 | 249 | 454 | 703 (708) | 7,665 |
@@ -547,8 +547,9 @@ time; in brackets they are scaled by a fixed loop each run timed, as in ADR 0245
 
 The compilers the cases start took 385, 410 and 352 s of the test, and its own process 24, 44 and 64. So optimising the
 generator wins 40 s back and costs more than 600. The first and the second row found the crates the generator links
-compiled; the third had 213 to compile, itself among them, and is what `--profile dev` compiles: it was read with the
-test profile set to 0 in the root manifest, for the length of the run.
+built; the third had 213 to build, itself among them, and took part of them from the compile cache, which answered 183
+requests of the run and had 176 results made anew. That is what `--profile dev` compiles: it was read with the test
+profile set to 0 in the root manifest, for the length of the run.
 
 **So the test is run as** `cargo test --profile dev -p sce-build --features cli --test forge_conformance`, in three
 places: the gate, the step of `scripts/regen_all_committed_trees.sh` that the action `regen-forge-goldens` runs, and
