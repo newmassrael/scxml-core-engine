@@ -603,8 +603,9 @@ offer, the deletion, the wait for the server's answer before anything is shown, 
 clock, the incarnation a leave names, the leave under a trip whose proof is out, the offer a leave ends, the count in the
 transaction of a sign-out. `PersonSends.tla` is the invariant on a native host, whose endpoint hears of a change later
 than its client makes it: what the endpoint lets go of, what the client judges and lets go of, and that nobody is one of
-those who act, each of which TLC must miss as well. What `BrowserPerson` takes as given is said in it;
-one thing no part of this can hold: another person who sits down within the time of one who did not sign out is that
+those who act, each of which TLC must miss as well. It also says that what was sent is in the end carried or told as
+undone, which rests on every letting-go being told and on none of those four. What `BrowserPerson` takes as given is
+said in it; one thing no part of this can hold: another person who sits down within the time of one who did not sign out is that
 person to the browser, and one who comes after it gets a fresh authentication only if the page asks for one.
 
 ### Order of work

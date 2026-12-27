@@ -1263,6 +1263,63 @@
       ]
     },
     {
+      "module": "PersonSends",
+      "decision": "docs/adr/0117",
+      "parts": {
+        "LetGoAtEndpoint": "TRUE",
+        "JudgedAsTaken": "TRUE",
+        "LetGoAtClient": "TRUE",
+        "NobodyIsAnother": "TRUE",
+        "EachTold": "TRUE"
+      },
+      "runs": [
+        {
+          "config": "PersonSends.cfg",
+          "expect": "holds",
+          "states": 2515
+        },
+        {
+          "config": "PersonSends_without_letting_go_at_endpoint.cfg",
+          "expect": "violates",
+          "invariant": "CarriedForItsSender",
+          "without": "LetGoAtEndpoint"
+        },
+        {
+          "config": "PersonSends_without_judging.cfg",
+          "expect": "violates",
+          "invariant": "CarriedForItsSender",
+          "without": "JudgedAsTaken"
+        },
+        {
+          "config": "PersonSends_without_letting_go_at_client.cfg",
+          "expect": "violates",
+          "invariant": "CarriedForItsSender",
+          "without": "LetGoAtClient"
+        },
+        {
+          "config": "PersonSends_without_nobody_apart.cfg",
+          "expect": "violates",
+          "invariant": "CarriedForItsSender",
+          "without": "NobodyIsAnother"
+        },
+        {
+          "config": "PersonSends_without_each_told.cfg",
+          "expect": "violates",
+          "property": "Ended",
+          "without": "EachTold"
+        },
+        {
+          "config": "PersonSends_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Ended",
+          "against": "the fairness of LiveSpec"
+        }
+      ],
+      "progress": [
+        "Ended"
+      ]
+    },
+    {
       "module": "Freshness",
       "decision": "docs/adr/0117",
       "parts": {
