@@ -85,10 +85,11 @@ rust_library(
         ],
     ),
     # What the library compiles in by a path rather than as a module: its files
-    # that are not Rust. One outside the package is compiled in from the copy its
-    # build script makes.
+    # that are not Rust, of which it may hold none. One outside the package is
+    # compiled in from the copy its build script makes.
     compile_data = glob(
         ["**"],
+        allow_empty = True,
         exclude = [
             "**/*.rs",
             "BUILD.bazel",

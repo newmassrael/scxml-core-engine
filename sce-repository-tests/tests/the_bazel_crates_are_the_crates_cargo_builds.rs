@@ -16,7 +16,10 @@
 // - the features each target states are the ones cargo resolves for the
 //   generator's build, `cargo build --bin sce-codegen --features cli -p sce-build`,
 //   which every such BUILD file says it states
-//   (`each_bazel_crate_states_the_features_cargo_resolves_for_the_generator`).
+//   (`each_bazel_crate_states_the_features_cargo_resolves_for_the_generator`);
+// - each `glob` of these BUILD files and of the root's gives a file, or says that
+//   it may give none, as Bazel asks before it builds anything
+//   (`each_glob_gives_a_file_or_says_that_it_may_give_none`).
 //
 // A dependency of a `[target.<cfg>]` table counts where its cfg holds on every
 // platform MODULE.bazel has crate_universe resolve for, and one that holds on
@@ -888,6 +891,151 @@ fn targets(package: &str) -> Vec<Target> {
         .collect()
 }
 
+// ── The files a `glob` gives ─────────────────────────────────────────
+
+/// Every `glob` the BUILD file `file` calls, wherever in it the call stands.
+fn globs(text: &str, file: &str) -> Vec<Call> {
+    let tokens = starlark_tokens(text, file);
+    let called = [Token::Word("glob".to_string()), Token::Mark('(')];
+    tokens
+        .windows(called.len())
+        .enumerate()
+        .filter(|(_, found)| **found == called)
+        .map(|(at, _)| {
+            let mut reader = Reader {
+                tokens: tokens[at + called.len()..].to_vec(),
+                at: 0,
+                file,
+            };
+            reader.call("glob".to_string())
+        })
+        .collect()
+}
+
+/// The strings a `glob` is given at the place `at` or by the keyword `key`.
+fn patterns(
+    call: &Call,
+    at: usize,
+    key: &str,
+    names: &BTreeMap<String, Expr>,
+    file: &str,
+) -> Vec<String> {
+    call.arguments
+        .get(at)
+        .or_else(|| keyword(call, key))
+        .map(|value| texts(value, names, file))
+        .unwrap_or_default()
+}
+
+/// Whether the one component `name` of a path matches `pattern`, in which `*`
+/// stands for any run of characters.
+fn component_matches(pattern: &str, name: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == name,
+        Some((head, rest)) => name.strip_prefix(head).is_some_and(|tail| {
+            (0..=tail.len())
+                .filter(|&at| tail.is_char_boundary(at))
+                .any(|at| component_matches(rest, &tail[at..]))
+        }),
+    }
+}
+
+/// Whether a path matches a pattern component by component, where `**` stands
+/// for any number of components, none among them.
+fn path_matches(pattern: &[&str], path: &[&str]) -> bool {
+    match pattern.split_first() {
+        None => path.is_empty(),
+        Some((&"**", rest)) => (0..=path.len()).any(|skipped| path_matches(rest, &path[skipped..])),
+        Some((first, rest)) => path.split_first().is_some_and(|(name, below)| {
+            component_matches(first, name) && path_matches(rest, below)
+        }),
+    }
+}
+
+fn components(path: &str) -> Vec<&str> {
+    path.split('/').collect()
+}
+
+/// The files below `dir`, by their paths from the package that begins with
+/// `above`: those of a package below it are that package's and no `glob`'s of this.
+fn files_below(dir: &Path, above: &str, files: &mut Vec<String>) {
+    let entries = fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+    for entry in entries {
+        let path = entry.expect("an entry").path();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_else(|| panic!("{} has a name of text", path.display()));
+        let relative = format!("{above}{name}");
+        if !path.is_dir() {
+            files.push(relative);
+        } else if !path.join("BUILD.bazel").is_file() {
+            files_below(&path, &format!("{relative}/"), files);
+        }
+    }
+}
+
+/// The files of the package in `package` that `pattern` matches, looked for below
+/// the directories the pattern names outright.
+fn files_matching(package: &Path, pattern: &str) -> Vec<String> {
+    let parts = components(pattern);
+    let mut dir = package.to_path_buf();
+    let mut above = String::new();
+    for part in parts[..parts.len() - 1]
+        .iter()
+        .take_while(|part| !part.contains('*'))
+    {
+        dir.push(part);
+        if !dir.is_dir() || dir.join("BUILD.bazel").is_file() {
+            return Vec::new();
+        }
+        above.push_str(part);
+        above.push('/');
+    }
+    let mut files = Vec::new();
+    files_below(&dir, &above, &mut files);
+    files.retain(|file| path_matches(&parts, &components(file)));
+    files
+}
+
+/// What Bazel refuses of the `glob`s of the BUILD file `file`, whose text is `text`
+/// and whose package is in `package`: a pattern that matches no file, and a `glob`
+/// that excludes each file it matches, unless the call allows that.
+fn empty_globs(package: &Path, text: &str, file: &str) -> Vec<String> {
+    let (names, _) = statements(text, file);
+    let mut findings = Vec::new();
+    for call in globs(text, file) {
+        if matches!(keyword(&call, "allow_empty"), Some(Expr::Name(value)) if value == "True") {
+            continue;
+        }
+        let included = patterns(&call, 0, "include", &names, file);
+        let excluded = patterns(&call, 1, "exclude", &names, file);
+        let mut given = 0usize;
+        let mut matched = 0usize;
+        for pattern in &included {
+            let files = files_matching(package, pattern);
+            if files.is_empty() {
+                findings.push(format!("{file}: the pattern {pattern} matches no file"));
+            }
+            matched += files.len();
+            given += files
+                .iter()
+                .filter(|path| {
+                    !excluded
+                        .iter()
+                        .any(|pattern| path_matches(&components(pattern), &components(path)))
+                })
+                .count();
+        }
+        if given == 0 && matched > 0 {
+            findings.push(format!(
+                "{file}: the glob of {included:?} excludes every file it matches"
+            ));
+        }
+    }
+    findings
+}
+
 /// Every member of the Cargo workspace whose package declares a target that
 /// builds a crate: its manifest and those targets.
 fn bazel_crates(
@@ -1251,5 +1399,80 @@ fn each_bazel_crate_states_the_features_cargo_resolves_for_the_generator() {
          `cargo build --bin sce-codegen --features cli -p sce-build` ({} finding(s)):\n{}",
         findings.len(),
         findings.join("\n")
+    );
+}
+
+/// Bazel refuses a package one of whose `glob`s gives no file, and with it every
+/// target that rests on it. The last file such a `glob` gave can leave the package
+/// in a change that touches no BUILD file.
+#[test]
+fn each_glob_gives_a_file_or_says_that_it_may_give_none() {
+    let root = repo_root();
+    let (workspace, inherited) = workspace();
+    let packages: Vec<String> = std::iter::once(String::new())
+        .chain(
+            bazel_crates(&workspace, &inherited)
+                .into_iter()
+                .map(|(manifest, _)| format!("{}/", manifest.dir)),
+        )
+        .collect();
+    let mut read_calls = 0usize;
+    let mut findings = Vec::new();
+    for package in &packages {
+        let file = format!("{package}BUILD.bazel");
+        let text = read(&file);
+        read_calls += globs(&text, &file).len();
+        findings.extend(empty_globs(&root.join(package), &text, &file));
+    }
+    assert!(
+        read_calls > packages.len(),
+        "read {read_calls} glob(s) in {} BUILD files: the reader finds no call",
+        packages.len()
+    );
+    assert!(
+        findings.is_empty(),
+        "Bazel builds nothing of a package with such a glob ({} finding(s)):\n{}",
+        findings.len(),
+        findings.join("\n")
+    );
+}
+
+#[test]
+fn a_glob_that_gives_no_file_is_found_and_one_that_may_is_not() {
+    let package = tempfile::tempdir().expect("a directory for the package");
+    let write = |path: &str| {
+        let path = package.path().join(path);
+        fs::create_dir_all(path.parent().expect("a directory")).expect("the directory is made");
+        fs::write(path, "").expect("the file is written");
+    };
+    write("lib.rs");
+    write("deep/er/module.rs");
+    write("below/BUILD.bazel");
+    write("below/data.txt");
+    let found = |text: &str| empty_globs(package.path(), text, "BUILD.bazel");
+
+    for given in [
+        "x(srcs = glob([\"**/*.rs\"]))",
+        "x(srcs = glob([\"deep/**\"], exclude = [\"*.rs\"]))",
+        "x(srcs = [\"a\"] + glob(include = [\"l*.rs\"]))",
+        "x(srcs = glob([\"**\"], allow_empty = True, exclude = [\"**/*.rs\"]))",
+    ] {
+        assert_eq!(found(given), Vec::<String>::new(), "{given}");
+    }
+    assert_eq!(
+        found("x(srcs = glob([\"**\"], exclude = [\"**/*.rs\"]))"),
+        ["BUILD.bazel: the glob of [\"**\"] excludes every file it matches"]
+    );
+    assert_eq!(
+        found("NONE = [\"**/*.txt\"]\n\nx(srcs = select({\"c\": glob(NONE)}))"),
+        ["BUILD.bazel: the pattern **/*.txt matches no file"],
+        "the one text file is of the package below"
+    );
+    assert_eq!(
+        found("x(srcs = glob([\"below/**\", \"gone/*.rs\", \"*.rs\"]))"),
+        [
+            "BUILD.bazel: the pattern below/** matches no file",
+            "BUILD.bazel: the pattern gone/*.rs matches no file"
+        ]
     );
 }
