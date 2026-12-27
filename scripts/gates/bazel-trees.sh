@@ -11,7 +11,8 @@
 # tools/bazel/trees), and holds every file an action writes to the committed
 # one with a diff_test. The test suite below is those holdings, every committed
 # tree the root package declares. A tree no checkout commits is held to nothing
-# here and is built: a file its action does not write as declared ends the build.
+# here and is built: a file its action does not write as declared ends the build,
+# and so does a document a tree materialized whole refuses or is not given.
 #
 # Bazel is the pinned release (`SCE_BAZEL_VERSION` of scripts/lib/bazel_pins.sh),
 # found by `sce_bazel_select`: the host image's at BAZEL_ROOT, where the gate

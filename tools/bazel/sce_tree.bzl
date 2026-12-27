@@ -33,12 +33,19 @@
 # sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs holds to
 # the tree's manifest under tools/codegen/trees.
 #
+# A tree whose files are not named by its documents' names, since a document's
+# content decides them (the child an inline invoke makes, what an import brings, a
+# document a backend refuses), is one action whose output is a directory
+# (docs/adr/0237 Q3, monadic): `sce_materialized_tree`, which runs the generator's
+# own `materialize` over the tree's manifest and the files the declaration gives it.
+#
 # A generation's output names are a function of its document's name (`{stem}`, or
 # `{pascal}` where a file is named for the type it holds; docs/adr/0237 Q3,
 # applicative): they are declared before anything runs.
 
 load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load(":document_directories.bzl", "label_part")
 load(":document_imports.bzl", "DOCUMENT_IMPORTS")
 
 # The argument the document's path is given as.
@@ -252,6 +259,86 @@ sce_rustfmt = rule(
     ],
 )
 
+# How many generations of one tree run at once, and what the machine is told of it.
+_GENERATIONS_AT_ONCE = 4
+
+def _materialize_resources(_os, _inputs):
+    return {"cpu": _GENERATIONS_AT_ONCE, "memory": 512 * _GENERATIONS_AT_ONCE}
+
+# Writes a tree by `sce-codegen materialize`. The compiler is asked its name and compiles
+# nothing: the name is part of the generator's identity, by which `materialize` keys what
+# it runs (sce-build/crates/facade/action/identity.rs). Arguments: the generator, the tree,
+# the directory it is written into, the compiler the generator was built by, how many
+# generations run at once, and a file that lists the inputs, one a line.
+#
+# The inputs are laid out as plain files under a root of the action's own, which is
+# the checkout the generator is told of: the ones Bazel gives are links that lead out
+# of it, and a read outside the checkout is refused. The action cache `materialize`
+# keeps is one for this run, since Bazel's is the one that is kept.
+_MATERIALIZE = """set -eu
+here="$PWD"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/sce-tree.XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+mkdir "$scratch/root"
+xargs -d '\\n' cp -L --parents -t "$scratch/root" < "$6"
+cd "$scratch/root"
+SCE_WORKSPACE_ROOT="$scratch/root" SCE_ACTION_CACHE="$scratch/cache" RUSTC="$here/$4" \\
+    "$here/$1" materialize "$2" --into "$here/$3" --jobs "$5"
+"""
+
+def _sce_materialized_tree_impl(ctx):
+    tree = ctx.actions.declare_directory(ctx.label.name)
+    compiler = ctx.toolchains[_RUST_TOOLCHAIN]
+    listed = ctx.actions.declare_file(ctx.label.name + ".inputs")
+    ctx.actions.write(listed, "".join([file.path + "\n" for file in ctx.files.inputs]))
+    ctx.actions.run_shell(
+        command = _MATERIALIZE,
+        arguments = [
+            ctx.executable._generator.path,
+            ctx.attr.tree,
+            tree.path,
+            compiler.rustc.path,
+            str(_GENERATIONS_AT_ONCE),
+            listed.path,
+        ],
+        inputs = depset(ctx.files.inputs + [listed]),
+        tools = [
+            ctx.attr._generator[DefaultInfo].files_to_run,
+            compiler.rustc,
+            compiler.rustc_lib,
+        ],
+        outputs = [tree],
+        env = _BASE_ENVIRONMENT,
+        use_default_shell_env = True,
+        mnemonic = "SceMaterialize",
+        progress_message = "Materializing the tree " + ctx.attr.tree,
+        resource_set = _materialize_resources,
+        toolchain = _RUST_TOOLCHAIN,
+    )
+    return [DefaultInfo(files = depset([tree]))]
+
+sce_materialized_tree = rule(
+    implementation = _sce_materialized_tree_impl,
+    doc = "A whole tree, as `materialize` writes it: one directory, whose files the documents decide.",
+    attrs = {
+        "inputs": attr.label_list(
+            doc = "The tree's manifest and every file its generations list or read, each a file of the checkout.",
+            allow_files = True,
+            mandatory = True,
+        ),
+        "tree": attr.string(
+            doc = "The tree, as its manifest names it.",
+            mandatory = True,
+        ),
+        "_generator": attr.label(
+            default = Label("//sce-build:sce-codegen"),
+            executable = True,
+            cfg = "exec",
+        ),
+    },
+    toolchains = [_RUST_TOOLCHAIN],
+)
+
 # The formatters a tree may be kept in, each with the files of a directory it formats.
 _FORMATTED_BY = {
     "rustfmt": struct(rule = sce_rustfmt, suffix = ".rs"),
@@ -268,9 +355,6 @@ def _named(text, stem):
     pascal = "".join([word[:1].upper() + word[1:] for word in stem.split("_")])
     return text.replace(_STEM, stem).replace(_PASCAL, pascal)
 
-def _label_part(text):
-    return "".join([c if c.isalnum() or c == "_" else "_" for c in text.elems()])
-
 def _committed_label(tree, path):
     """The label of the committed file at `path`, of the package of the checkout that holds it."""
     holder = ""
@@ -283,7 +367,7 @@ def _committed_label(tree, path):
 
 def _held_to_the_committed_file(name, tree, target, path):
     """Declares the test that the file at `path` of the tree `name`, which `target` writes, is the committed one."""
-    test = "%s_%s" % (target, _label_part(path.rpartition("/")[2]))
+    test = "%s_%s" % (target, label_part(path.rpartition("/")[2]))
     diff_test(
         name = test,
         file1 = ":%s/%s" % (name, path),
@@ -329,7 +413,7 @@ def _finished(name, tree, target, paths):
     for path in paths:
         tool = _formatter(tree, path)
         if tool:
-            formatted = "%s_%s_%s" % (target, _label_part(path.rpartition("/")[2]), tool)
+            formatted = "%s_%s_%s" % (target, label_part(path.rpartition("/")[2]), tool)
             _FORMATTED_BY[tool].rule(
                 name = formatted,
                 src = ":" + _written_at(name, tree, path),
@@ -360,15 +444,42 @@ def _read_beside(generation, document):
     patterns = generation.get("inputs", []) + DOCUMENT_IMPORTS.get(document, [])
     return native.glob(patterns, allow_empty = False) if patterns else []
 
+def _given(tree):
+    """The labels of what the materialized `tree` is given: its manifest, and what each of its patterns names.
+
+    The root's `glob` reaches no file of a package below it. The documents the
+    generator's own tests keep are files of //sce-build, which gives each directory
+    of them, whole, by its path (document_directories.bzl).
+    """
+    own = ["tools/codegen/trees/%s.toml" % tree["tree"]]
+    labels = []
+    for pattern in tree["given"]:
+        if not pattern.startswith("sce-build/"):
+            own.append(pattern)
+        elif pattern.endswith("/**"):
+            labels.append("//sce-build:" + label_part(pattern[len("sce-build/"):-len("/**")]))
+        else:
+            fail("%s is given a directory of //sce-build whole, and %s names part of one" % (tree["tree"], pattern))
+    return native.glob(own, allow_empty = False) + labels
+
 def _sce_tree(name, tree):
     """Declares the files of `tree` as `name`, and answers the tests that hold them to the committed ones."""
+    if "given" in tree:
+        if tree["committed"] or "generations" in tree:
+            fail("%s is materialized whole, so no checkout commits it and it declares no generation" % tree["tree"])
+        sce_materialized_tree(
+            name = name,
+            tree = tree["tree"],
+            inputs = _given(tree),
+        )
+        return []
     generated = []
     tests = []
     files_in = {}
     for index, generation in enumerate(tree["generations"]):
         for document in native.glob(generation["documents"], allow_empty = False):
             stem = _stem(document)
-            target = "%s_%d_%s" % (name, index, _label_part(stem))
+            target = "%s_%d_%s" % (name, index, label_part(stem))
             place = _named(generation["place"], stem)
             paths = ["%s/%s" % (place, _named(output, stem)) for output in generation["outputs"]]
             sce_generation(
@@ -413,18 +524,20 @@ def sce_trees(trees):
     `every_tree_is_the_committed_tree` each of them.
 
     Args:
-        trees: the declarations, each with `tree` (its name), `committed` and
-            `generations`, each with `documents` (glob patterns), `arguments`,
-            `place` and `outputs` (names, `{stem}` or `{pascal}` the document's
-            name, which `place` may hold as well), and optionally `environment`,
-            `inputs` (glob patterns of what its arguments name beside its document) and
-            `tools` (the names of those the generator runs); and optionally
-            `indexes`, each the `file` of a `directory` that holds `header` and,
-            for each of its `entries`, the `line` of each module (`{module}` its
-            name) whose file `files` matches; `formats`, each a `tool` and the
-            `directories` (patterns) whose files it formats; and `packages`, the
-            packages below the root that hold the committed files, each of which
-            exports them.
+        trees: the declarations, each with `tree` (its name), `committed` and either
+            `given` or `generations`. `given` is the patterns of the files the tree is
+            materialized from, whose own files are then one directory's, and it is all
+            such a declaration says. `generations` are one action a document, each
+            with `documents` (glob patterns), `arguments`, `place` and `outputs`
+            (names, `{stem}` or `{pascal}` the document's name, which `place` may
+            hold as well), and optionally `environment`, `inputs` (glob patterns of
+            what its arguments name beside its document) and `tools` (the names of
+            those the generator runs); and optionally `indexes`, each the `file` of
+            a `directory` that holds `header` and, for each of its `entries`, the
+            `line` of each module (`{module}` its name) whose file `files` matches;
+            `formats`, each a `tool` and the `directories` (patterns) whose files it
+            formats; and `packages`, the packages below the root that hold the
+            committed files, each of which exports them.
     """
     if native.package_name() != "":
         fail("sce_trees reads its documents from the root of the module, so it is called in //:BUILD.bazel")

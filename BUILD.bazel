@@ -6,14 +6,22 @@
 # them, and the generated trees declared as targets.
 
 load("//tools/bazel:sce_tree.bzl", "sce_trees")
+load("//tools/bazel/trees:browser_node_kit.bzl", "BROWSER_NODE_KIT")
+load("//tools/bazel/trees:go_integration.bzl", "GO_INTEGRATION")
 load("//tools/bazel/trees:go_round_trip.bzl", "GO_ROUND_TRIP")
+load("//tools/bazel/trees:go_static_datamodel.bzl", "GO_STATIC_DATAMODEL")
+load("//tools/bazel/trees:kotlin_integration.bzl", "KOTLIN_INTEGRATION")
 load("//tools/bazel/trees:kotlin_method_size.bzl", "KOTLIN_METHOD_SIZE")
+load("//tools/bazel/trees:kotlin_static_datamodel.bzl", "KOTLIN_STATIC_DATAMODEL")
+load("//tools/bazel/trees:kotlin_w3c.bzl", "KOTLIN_W3C")
 load("//tools/bazel/trees:link_runtime.bzl", "LINK_RUNTIME")
 load("//tools/bazel/trees:mesh_cpp.bzl", "MESH_CPP")
 load("//tools/bazel/trees:mesh_kotlin.bzl", "MESH_KOTLIN")
 load("//tools/bazel/trees:mesh_rust.bzl", "MESH_RUST")
 load("//tools/bazel/trees:mesh_swift.bzl", "MESH_SWIFT")
 load("//tools/bazel/trees:mesh_swift_wss.bzl", "MESH_SWIFT_WSS")
+load("//tools/bazel/trees:python_integration.bzl", "PYTHON_INTEGRATION")
+load("//tools/bazel/trees:python_static_datamodel.bzl", "PYTHON_STATIC_DATAMODEL")
 load("//tools/bazel/trees:runtime_c.bzl", "RUNTIME_C")
 load("//tools/bazel/trees:runtime_cpp.bzl", "RUNTIME_CPP")
 load("//tools/bazel/trees:runtime_go.bzl", "RUNTIME_GO")
@@ -21,8 +29,16 @@ load("//tools/bazel/trees:runtime_kotlin.bzl", "RUNTIME_KOTLIN")
 load("//tools/bazel/trees:runtime_python.bzl", "RUNTIME_PYTHON")
 load("//tools/bazel/trees:runtime_rust.bzl", "RUNTIME_RUST")
 load("//tools/bazel/trees:runtime_swift.bzl", "RUNTIME_SWIFT")
+load("//tools/bazel/trees:rust_integration.bzl", "RUST_INTEGRATION")
+load("//tools/bazel/trees:rust_server_suite.bzl", "RUST_SERVER_SUITE")
+load("//tools/bazel/trees:rust_static_datamodel.bzl", "RUST_STATIC_DATAMODEL")
+load("//tools/bazel/trees:rust_w3c.bzl", "RUST_W3C")
 load("//tools/bazel/trees:seam_conformance.bzl", "SEAM_CONFORMANCE")
 load("//tools/bazel/trees:specs.bzl", "SPECS")
+load("//tools/bazel/trees:swift_ecmascript.bzl", "SWIFT_ECMASCRIPT")
+load("//tools/bazel/trees:swift_integration.bzl", "SWIFT_INTEGRATION")
+load("//tools/bazel/trees:swift_statecharts.bzl", "SWIFT_STATECHARTS")
+load("//tools/bazel/trees:swift_static_datamodel.bzl", "SWIFT_STATIC_DATAMODEL")
 
 # The members of the generator's witness that are in this package
 # (`WITNESS_FILES` and `WITNESS_TREES` of sce-build/src/generator_witness.rs),
@@ -139,14 +155,22 @@ filegroup(
 # file, and `bazel test //:every_tree_is_the_committed_tree` each file of every
 # tree the checkout commits. `bazel build //:every_tree` generates them all.
 sce_trees([
+    BROWSER_NODE_KIT,
+    GO_INTEGRATION,
     GO_ROUND_TRIP,
+    GO_STATIC_DATAMODEL,
+    KOTLIN_INTEGRATION,
     KOTLIN_METHOD_SIZE,
+    KOTLIN_STATIC_DATAMODEL,
+    KOTLIN_W3C,
     LINK_RUNTIME,
     MESH_CPP,
     MESH_KOTLIN,
     MESH_RUST,
     MESH_SWIFT,
     MESH_SWIFT_WSS,
+    PYTHON_INTEGRATION,
+    PYTHON_STATIC_DATAMODEL,
     RUNTIME_C,
     RUNTIME_CPP,
     RUNTIME_GO,
@@ -154,6 +178,14 @@ sce_trees([
     RUNTIME_PYTHON,
     RUNTIME_RUST,
     RUNTIME_SWIFT,
+    RUST_INTEGRATION,
+    RUST_SERVER_SUITE,
+    RUST_STATIC_DATAMODEL,
+    RUST_W3C,
     SEAM_CONFORMANCE,
     SPECS,
+    SWIFT_ECMASCRIPT,
+    SWIFT_INTEGRATION,
+    SWIFT_STATECHARTS,
+    SWIFT_STATIC_DATAMODEL,
 ])

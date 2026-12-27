@@ -591,6 +591,38 @@ The trees of the Mesh libraries (`mesh-rust`, `mesh-kotlin`, `mesh-swift`, `mesh
 4. **A tree whose documents are another package's stays out for now.** `swift-statecharts` is generated from fixtures
    of `//sce-build`. The declaration of such a tree has to be made where its documents are.
 
+## Amendment of 2026-12-27: a tree whose documents decide its files is one directory
+
+The other 16 trees are declared, so all 33 stand under Bazel: the integration and static data model trees of Go, Kotlin,
+Python, Rust and Swift, the W3C suites of Rust and Kotlin, `rust-server-suite`, `browser-node-kit`,
+`swift-ecmascript` and `swift-statecharts`.
+
+1. **What makes them one form is that a name is not a function of a document's name.** The child an inline invoke makes
+   is named in its parent's text, `--with-imports` writes a file for each document an import reaches, a document a
+   backend refuses writes none, and `generate-w3c` writes the whole suite in one run. Q3 gives such a set one directory
+   output, since no action per file can be declared before the documents are read.
+2. **The directory is the tree, and `materialize` writes it.** One action (`sce_materialized_tree`) runs `sce-codegen
+   materialize` with the tree's manifest, so D2's one implementation places the files, keeps what `keep` keeps, passes
+   over what a backend refuses and writes the indexes, and nothing of the manifest is written a second time. The
+   declaration says one thing more than the tree's name: the files the action is given (`given`).
+3. **The unit of incrementality is then the tree.** An edit of one document runs the whole tree's generations, where an
+   applicative tree runs one. The action keeps no `materialize` cache between runs, since a cache an action reads and
+   does not declare is an input nobody sees. A tree whose time matters is made applicative or split into several, which
+   Q3 asks of a Go generation in any case before a rule of Bazel compiles it.
+4. **The action sees a root that holds what it is given.** Bazel's inputs are links that lead out of the sandbox, and
+   the generator refuses a read outside its checkout, so the action lays the files out as plain ones first. That root
+   holds none of the generator's sources, so the generator names itself by the digest it carries and reads the
+   run-time files it carries (ADR 0097, the amendment of 2026-11-29), with the compiler of the module's toolchain in
+   the identity.
+5. **An input left out can be silent.** A manifest that lists a directory the action was not given lists it empty, and
+   the tree lacks files with no run refused. The parity test therefore expands each manifest over the files given alone
+   and holds it to the checkout's expansion, follows what each document names, and, for the four small trees, holds
+   the tree `materialize` writes from those files to the one it writes from the checkout. It does not see a file that a
+   run looks for, does not find and passes over in the large trees; giving whole directories is what keeps that rare.
+6. **A document of another package is given by that package.** `//sce-build` gives each directory of its tests'
+   documents as a target of its own, so an edit of one moves only the trees that are given its directory. This lifts
+   item 4 of the amendment above.
+
 ## References
 
 - Andrey Mokhov, Neil Mitchell, Simon Peyton Jones, "Build Systems a la Carte", Proc. ACM Program. Lang. 2 (ICFP 2018);

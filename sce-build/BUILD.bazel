@@ -13,6 +13,7 @@
 load("@crates//:defs.bzl", "crate_deps")
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tools/bazel:document_directories.bzl", "document_directories")
 
 _FEATURES = [
     "clap",
@@ -37,12 +38,20 @@ filegroup(
 )
 
 # The kind examples, which the core's build script copies for its library to
-# compile in.
+# compile in and trees of the root package are generated from.
 filegroup(
     name = "kind_examples",
     srcs = glob(["kind-examples/**"]),
-    visibility = ["//sce-build/src:__pkg__"],
+    visibility = [
+        "//:__pkg__",
+        "//sce-build/src:__pkg__",
+    ],
 )
+
+# Each directory of the documents this package's tests keep, whole, as
+# `tests_fixtures_<directory>`: the trees of the root package that are generated
+# from them are given the ones they read (tools/bazel/sce_tree.bzl).
+document_directories("tests/fixtures")
 
 # The build script names the generator by the digest of its witness: the witness
 # of every package that holds a member of it. `CARGO_MANIFEST_DIR` is this

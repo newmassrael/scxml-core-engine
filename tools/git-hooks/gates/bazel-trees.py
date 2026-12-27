@@ -8,7 +8,8 @@
 # every committed tree the module declares, `//:every_tree_is_the_committed_tree`,
 # which builds the generator from the BUILD.bazel files beside its crates'
 # manifests, runs one action per generation and compares each file it writes
-# with the committed one (scripts/gates/bazel-trees.sh). The BUILD files
+# with the committed one, and the build of every other tree, one whose documents
+# decide its files in one action (scripts/gates/bazel-trees.sh). The BUILD files
 # are held to the manifests by
 # sce-repository-tests/tests/the_bazel_crates_are_the_crates_cargo_builds.rs, and the
 # trees' declarations to their manifests by
@@ -18,8 +19,9 @@
 # `cost_s` is an ESTIMATE, absent from COST_MEASURED: the gate has no timed run
 # on a build host. A cold run fetches the Rust release and every crate of
 # Cargo.lock the generator links, and compiles them and the generator, as a cold
-# cargo build of the generator does, before it runs the generations, which are
-# seconds: a tree more costs next to nothing. The hosted jobs of 2026-12-26 took
+# cargo build of the generator does, before it runs the generations. Those of the
+# trees whose files are declared are seconds; what the thousands of the trees
+# materialized whole take is not measured either. The hosted jobs of 2026-12-26 took
 # 689 to 932 seconds. Time `scripts/gate bazel-trees` on a build host and date it
 # here.
 {
@@ -78,9 +80,22 @@
               "sce/include/static/StaticExecutionEngine.h",
               "sce/src/parsing/scxml_content_model.json",
               "backends/kotlin/method-size/fixtures/**",
+              "backends/kotlin/tests/fixtures/jvm_long_text/**",
+              "backends/rust/browser-node/kit/machine/documents/**",
               "backends/rust/seam-conformance/documents/**",
-              "sce-specs/machines/**", "tests/forge/resources/**",
+              "examples/ai_loop/**", "integration_resources/**",
+              "resources/**", "sce-specs/machines/**",
+              "tests/forge/conformance/fixtures.json",
+              "tests/forge/conformance/bounded_collection/**",
+              "tests/forge/conformance/broadcast_log_context/**",
+              "tests/forge/conformance/codec_cbor_open_enum/**",
+              "tests/forge/resources/**", "tests/integration/*.scxml",
+              "tests/integration/observing/**",
+              "tests/integration/revoking/**",
+              "tests/integration/static_class/**",
               "tests/mesh/wss_loopback/**",
+              "tests/server/deployments/**", "tests/server/documents/**",
+              "tests/w3c/conformance/fixtures.json",
               "backends/rust/link-runtime/src/generated/**",
               "backends/rust/seam-conformance/c11/generated/**",
               "backends/rust/seam-conformance/src/generated/**",

@@ -3,10 +3,10 @@ name: Bazel Trees
 # The criterion of docs/adr/0237, step (b): the gate `bazel-trees`, which runs
 # `bazel test` of the holding of every committed tree the module declares
 # (`//:every_tree_is_the_committed_tree`), and builds every tree it declares
-# (`//:every_tree`). Bazel builds the generator from
-# the BUILD.bazel files beside its crates' manifests, runs one action per
-# generation of the tree, and compares every file an action writes with the
-# committed one (scripts/gates/bazel-trees.sh).
+# (`//:every_tree`). Bazel builds the generator from the BUILD.bazel files beside
+# its crates' manifests, runs one action per generation of a tree, or one for a
+# whole tree whose documents decide its files, and compares every file of a
+# committed tree with the committed one (scripts/gates/bazel-trees.sh).
 #
 # The job installs nothing: the gate runs in the host image
 # (tools/ci-images/host/Containerfile, docs/adr/0145), which holds the pinned
@@ -84,10 +84,26 @@ on:
       - 'sce/src/parsing/scxml_content_model.json'
       # The documents the trees are generated from, beside the standard library's:
       - 'backends/kotlin/method-size/fixtures/**'
+      - 'backends/kotlin/tests/fixtures/jvm_long_text/**'
+      - 'backends/rust/browser-node/kit/machine/documents/**'
       - 'backends/rust/seam-conformance/documents/**'
+      - 'examples/ai_loop/**'
+      - 'integration_resources/**'
+      - 'resources/**'
       - 'sce-specs/machines/**'
+      - 'tests/forge/conformance/fixtures.json'
+      - 'tests/forge/conformance/bounded_collection/**'
+      - 'tests/forge/conformance/broadcast_log_context/**'
+      - 'tests/forge/conformance/codec_cbor_open_enum/**'
       - 'tests/forge/resources/**'
+      - 'tests/integration/*.scxml'
+      - 'tests/integration/observing/**'
+      - 'tests/integration/revoking/**'
+      - 'tests/integration/static_class/**'
       - 'tests/mesh/wss_loopback/**'
+      - 'tests/server/deployments/**'
+      - 'tests/server/documents/**'
+      - 'tests/w3c/conformance/fixtures.json'
       # The committed trees the generations are held to:
       - 'backends/rust/link-runtime/src/generated/**'
       - 'backends/rust/seam-conformance/c11/generated/**'

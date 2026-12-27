@@ -5,7 +5,7 @@
 // without running Bazel. Each file of tools/bazel/trees declares one tree, and
 // `sce_trees` of tools/bazel/sce_tree.bzl turns each of its generations into one
 // action per document with declared outputs, writes its index and formats what the
-// tree formats. What the actions do is
+// tree formats, or materializes the tree whole in one action. What the actions do is
 // `bazel test //:every_tree_is_the_committed_tree`'s to judge; what is judged here
 // is that a declaration says what the tree's manifest and the generator say:
 //
@@ -19,6 +19,11 @@
 //   (`each_generation_writes_what_it_declares_and_reads_only_what_it_is_given`);
 // - each row of what the documents import is of a document a tree is generated from
 //   (`each_row_of_the_imports_is_of_a_document_a_tree_is_generated_from`);
+// - a tree declared as one directory, since its documents decide its files, is given
+//   every file its manifest lists, and the small ones are run from what they are
+//   given and are the checkout's
+//   (`a_materialized_tree_is_given_what_its_manifest_lists`,
+//   `a_materialized_tree_is_the_checkouts_from_what_it_is_given`);
 // - the root package declares every tree, and the lane of the gate runs where a
 //   file of one moves (`every_declared_tree_is_built_and_judged`);
 // - the module pins what the repository pins
@@ -37,9 +42,10 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread::available_parallelism;
 
 use sce_build::action::generation::{OUTPUT_PLACEHOLDER, READS_FLAG};
-use sce_build::action::tree::{tree, FormatTool, PlacedGeneration};
+use sce_build::action::tree::{tree, FormatTool, PlacedGeneration, MANIFEST_DIRECTORY};
 use sce_build::formatter::{CLANG_FORMAT, CLANG_FORMAT_MAJOR};
 use sce_build::generator_witness::{
     Library, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
@@ -105,6 +111,11 @@ struct Declaration {
     /// The packages below the root that hold the committed files.
     #[serde(default)]
     packages: Vec<String>,
+    /// What a tree is materialized from whole, by patterns: its files are then one
+    /// directory's, and nothing else of it is declared.
+    #[serde(default)]
+    given: Vec<String>,
+    #[serde(default)]
     generations: Vec<DeclaredGeneration>,
     #[serde(default)]
     indexes: Vec<DeclaredIndex>,
@@ -234,11 +245,22 @@ fn declarations() -> Vec<Declared> {
 }
 
 /// The files `pattern` matches from the root, as Bazel's `glob` matches the
-/// patterns a declaration writes: a path, or a path whose last component holds
-/// one `*`. Any other pattern is refused rather than matched in a way `glob`
+/// patterns a declaration writes: a path, a path whose last component holds one
+/// `*`, or every file below a directory (`<directory>/**`). Any other pattern is refused rather than matched in a way `glob`
 /// might not match it.
 fn matched(root: &Path, declared_in: &str, pattern: &str) -> Vec<String> {
     let (directory, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
+    if name == "**" && !directory.contains('*') {
+        let listed = root.join(directory);
+        assert!(
+            listed.is_dir(),
+            "{declared_in}: {pattern} names no directory"
+        );
+        return files_under(&listed)
+            .into_iter()
+            .map(|file| format!("{directory}/{file}"))
+            .collect();
+    }
     assert!(
         !directory.contains('*') && name.matches('*').count() <= 1,
         "{declared_in}: the pattern {pattern} is not one this test reads as glob does"
@@ -328,6 +350,34 @@ fn actions(root: &Path, declared: &Declared) -> Vec<Action> {
         }
     }
     actions
+}
+
+/// Every file a tree materialized whole is given (`_given` of
+/// tools/bazel/sce_tree.bzl): its manifest, and what each pattern of `given`
+/// names. Empty for a tree of declared generations.
+fn given_files(root: &Path, declared: &Declared) -> BTreeSet<String> {
+    let declaration = &declared.declaration;
+    if declaration.given.is_empty() {
+        return BTreeSet::new();
+    }
+    declaration
+        .given
+        .iter()
+        .flat_map(|pattern| matched(root, &declared.path, pattern))
+        .chain([format!("{MANIFEST_DIRECTORY}/{}.toml", declaration.tree)])
+        .collect()
+}
+
+/// A root that holds the files `given` of the checkout and no other, as the action
+/// of a tree materialized whole lays them out.
+fn laid_out(root: &Path, given: &BTreeSet<String>) -> tempfile::TempDir {
+    let laid = tempfile::tempdir().expect("a root for what is given");
+    for file in given {
+        let to = laid.path().join(file);
+        fs::create_dir_all(to.parent().expect("a file of a directory")).expect("its directory");
+        fs::copy(root.join(file), &to).unwrap_or_else(|e| panic!("copy {file}: {e}"));
+    }
+    laid
 }
 
 /// How a generation is told apart from another: what it runs and where its
@@ -425,6 +475,22 @@ fn each_tree_declares_what_its_manifest_declares() {
             "{path} and the manifest of {name} disagree on whether the checkout commits it"
         );
         let expanded = manifest.expand(&root).expect("the manifest expands");
+        if !declaration.given.is_empty() {
+            assert!(
+                !declaration.committed
+                    && declaration.packages.is_empty()
+                    && declaration.generations.is_empty()
+                    && declaration.indexes.is_empty()
+                    && declaration.formats.is_empty(),
+                "{path} declares {name} as one directory, whose content is `materialize`'s, \
+                 and says more of it than what it is given"
+            );
+            assert!(
+                expanded.formats.is_empty(),
+                "the manifest of {name} runs a formatter, which the action of {path} is given none of"
+            );
+            continue;
+        }
         let formats: Vec<DeclaredFormat> = expanded
             .formats
             .iter()
@@ -553,6 +619,177 @@ fn each_committed_tree_names_the_packages_that_export_it() {
         }
     }
     assert!(report.is_empty(), "{}", report.join("\n"));
+}
+
+/// The files of the checkout the text of `file` names from the directory it is in: the
+/// values of a document's attributes, or the words of a deployment.
+fn named_files(root: &Path, file: &str) -> Vec<String> {
+    let words = if file.ends_with(".scxml") {
+        r#"="([^"{}<>]+)""#
+    } else if file.ends_with(".yaml") {
+        r"([\w./-]+)"
+    } else {
+        return Vec::new();
+    };
+    let directory = file.rsplit_once('/').map_or("", |(directory, _)| directory);
+    regex::Regex::new(words)
+        .expect("a pattern")
+        .captures_iter(&read(file))
+        .filter_map(|found| {
+            let mut parts: Vec<&str> = directory
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .collect();
+            for part in found[1].split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        parts.pop()?;
+                    }
+                    name => parts.push(name),
+                }
+            }
+            Some(parts.join("/"))
+        })
+        .filter(|named| root.join(named).is_file())
+        .collect()
+}
+
+/// A tree materialized whole is given a root that holds nothing else. A directory the
+/// declaration leaves out is one the manifest then lists empty, so the tree would lack
+/// files and no run would be refused: the manifest expands there to what it expands to
+/// in the checkout. A document or an import left out is refused by the run, and is
+/// found here without one.
+#[test]
+fn a_materialized_tree_is_given_what_its_manifest_lists() {
+    let root = repo_root();
+    let mut report = Vec::new();
+    for declared in &declarations() {
+        let Declared {
+            path, declaration, ..
+        } = declared;
+        for pattern in declaration
+            .given
+            .iter()
+            .filter(|pattern| pattern.starts_with("sce-build/"))
+        {
+            let fixtures = pattern
+                .strip_prefix("sce-build/tests/fixtures/")
+                .and_then(|directory| directory.strip_suffix("/**"))
+                .is_some_and(|directory| !directory.contains('/'));
+            if !fixtures && pattern != "sce-build/kind-examples/**" {
+                report.push(format!(
+                    "{path} is given {pattern}, which {GENERATOR_BUILD} gives as no directory"
+                ));
+            }
+        }
+        let given = given_files(&root, declared);
+        if given.is_empty() {
+            continue;
+        }
+        let name = &declaration.tree;
+        let in_the_checkout = tree(&root, name)
+            .and_then(|manifest| manifest.expand(&root))
+            .unwrap_or_else(|e| panic!("{path}: {name} in the checkout: {e}"));
+        let laid = laid_out(&root, &given);
+        match tree(laid.path(), name).and_then(|manifest| manifest.expand(laid.path())) {
+            Err(e) => report.push(format!("{path}: {name} from what it is given: {e}")),
+            Ok(expanded) if expanded.generations != in_the_checkout.generations => {
+                report.push(format!(
+                    "{path}: {name} is {} generation(s) from what it is given and {} in the checkout",
+                    expanded.generations.len(),
+                    in_the_checkout.generations.len()
+                ));
+            }
+            Ok(_) => {}
+        }
+        let mut pending: Vec<String> = in_the_checkout
+            .generations
+            .iter()
+            .flat_map(|placed| &placed.generation.arguments)
+            .filter(|argument| root.join(argument).is_file())
+            .cloned()
+            .collect();
+        let mut seen = BTreeSet::new();
+        while let Some(file) = pending.pop() {
+            if !seen.insert(file.clone()) {
+                continue;
+            }
+            if !given.contains(&file) {
+                report.push(format!(
+                    "{path}: {name} reads {file}, which it is not given"
+                ));
+            }
+            pending.extend(named_files(&root, &file));
+        }
+    }
+    assert!(report.is_empty(), "{}", report.join("\n"));
+}
+
+/// The trees materialized whole that are a few generations each. A run of the others
+/// is minutes, and the gate's lane makes it.
+const SMALL_TREES: [&str; 4] = [
+    "browser-node-kit",
+    "rust-server-suite",
+    "swift-ecmascript",
+    "swift-statecharts",
+];
+
+/// The files `materialize` writes of `name` from the checkout at `root`, run on a cache
+/// of its own as the Bazel action runs it.
+fn materialized(root: &Path, name: &str) -> BTreeMap<String, Vec<u8>> {
+    let scratch = tempfile::tempdir().expect("a directory for the tree");
+    let into = scratch.path().join("tree");
+    let jobs = available_parallelism().map_or(1, usize::from);
+    let run = Command::new(sce_codegen_bin())
+        .args(["materialize", name, "--into"])
+        .arg(&into)
+        .args(["--jobs", &jobs.to_string()])
+        .current_dir(root)
+        .env("SCE_WORKSPACE_ROOT", root)
+        .env("SCE_ACTION_CACHE", scratch.path().join("cache"))
+        .env(VARIABLE, COMPILED_IN)
+        .output()
+        .expect("sce-codegen runs");
+    assert!(
+        run.status.success(),
+        "materialize {name} from {}:\n{}",
+        root.display(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    files_under(&into)
+        .into_iter()
+        .map(|file| {
+            let bytes = fs::read(into.join(&file)).expect("read a file of the tree");
+            (file, bytes)
+        })
+        .collect()
+}
+
+#[test]
+fn a_materialized_tree_is_the_checkouts_from_what_it_is_given() {
+    let root = repo_root();
+    let declarations = declarations();
+    for name in SMALL_TREES {
+        let declared = declarations
+            .iter()
+            .find(|declared| declared.declaration.tree == name)
+            .unwrap_or_else(|| panic!("{TREES} declares no {name}"));
+        let laid = laid_out(&root, &given_files(&root, declared));
+        let of_the_action = materialized(laid.path(), name);
+        assert!(!of_the_action.is_empty(), "{name} is a tree of no file");
+        let of_the_checkout = materialized(&root, name);
+        let differing: Vec<&String> = of_the_action
+            .keys()
+            .chain(of_the_checkout.keys())
+            .filter(|file| of_the_action.get(*file) != of_the_checkout.get(*file))
+            .collect();
+        assert!(
+            differing.is_empty(),
+            "{name} from what {} gives it is not the checkout's: {differing:?}",
+            declared.path
+        );
+    }
 }
 
 /// The formatter the file at `path` is kept in, by its name in the declaration.
@@ -899,10 +1136,13 @@ fn every_declared_tree_is_built_and_judged() {
         }
         let unwatched: Vec<String> = read
             .into_iter()
+            .chain(given_files(&root, declared))
             .filter(|file| {
-                let directory = Path::new(file).parent().and_then(Path::to_str);
+                let (directory, _) = file.rsplit_once('/').unwrap_or(("", file));
+                let extension = file.rsplit_once('.').map_or("", |(_, extension)| extension);
                 !lane.contains(&format!("- '{file}'\n"))
-                    && !directory.is_some_and(|directory| is_started_below(&lane, directory))
+                    && !lane.contains(&format!("- '{directory}/*.{extension}'\n"))
+                    && !is_started_below(&lane, directory)
             })
             .collect();
         if !unwatched.is_empty() {
