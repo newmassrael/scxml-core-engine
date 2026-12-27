@@ -1923,47 +1923,38 @@ fn linked_crates() -> BTreeSet<PathBuf> {
 }
 
 /// The directory of each in-repository crate the manifest of `package` depends
-/// on by path. A dependency entry is a line binding a NAME to a table carrying
-/// `path`; the bare `path =` lines belong to `[lib]`, `[[bin]]` and `[[test]]`
-/// targets and name a file, not a crate.
+/// on by path, in whichever of its tables of dependencies. A crate may bind
+/// none: the one that finds the tools stands below the rest of the generator.
 fn crates_bound_by(package: &Path) -> Vec<PathBuf> {
     let manifest_path = package.join("Cargo.toml");
-    let manifest = fs::read_to_string(&manifest_path)
-        .unwrap_or_else(|e| panic!("read {}: {}", manifest_path.display(), e));
+    let manifest: toml::Table = fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|e| panic!("read {}: {}", manifest_path.display(), e))
+        .parse()
+        .unwrap_or_else(|e| panic!("{} is no TOML: {}", manifest_path.display(), e));
 
+    let of_a_platform = manifest
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(|platforms| platforms.values().filter_map(toml::Value::as_table));
     let mut crates = Vec::new();
-    for line in manifest.lines() {
-        let t = line.trim();
-        if t.starts_with('#') {
-            continue;
+    for of in std::iter::once(&manifest).chain(of_a_platform) {
+        for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            let bound = of.get(kind).and_then(toml::Value::as_table);
+            for (name, entry) in bound.into_iter().flatten() {
+                let Some(raw) = entry.get("path").and_then(toml::Value::as_str) else {
+                    continue;
+                };
+                let crate_dir = package.join(raw);
+                assert!(
+                    crate_dir.join("Cargo.toml").is_file(),
+                    "`{name}` binds path {raw:?}, which holds no Cargo.toml — the \
+                     manifest is not being read the way cargo reads it"
+                );
+                crates.push(crate_dir);
+            }
         }
-        let Some((name, rest)) = t.split_once('=') else {
-            continue;
-        };
-        if name.trim().is_empty() || !rest.trim_start().starts_with('{') {
-            continue;
-        }
-        let Some(after) = rest.split_once("path").and_then(|(_, r)| r.split_once('"')) else {
-            continue;
-        };
-        let Some((raw, _)) = after.1.split_once('"') else {
-            continue;
-        };
-        let crate_dir = package.join(raw);
-        assert!(
-            crate_dir.join("Cargo.toml").is_file(),
-            "`{}` binds path {raw:?}, which holds no Cargo.toml — the manifest \
-             is not being read the way cargo reads it",
-            name.trim()
-        );
-        crates.push(crate_dir);
     }
-    assert!(
-        !crates.is_empty(),
-        "no path dependency was found in {}; the manifest scan is broken, not \
-         the manifest — a crate this target links would then go unexamined",
-        manifest_path.display()
-    );
     crates
 }
 

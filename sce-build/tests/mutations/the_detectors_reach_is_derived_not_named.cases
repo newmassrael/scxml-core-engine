@@ -121,9 +121,9 @@ PY
 # ── The library door: the population comes from the manifest ───────
 #
 # A crate the scan recognises and then does not collect is a library this
-# suite links and never examines. The equality against what the scan COUNTED
-# is what says so — a floor written as a number would have to be edited every
-# time the manifest grows, and would then be the thing that is stale.
+# suite links and never examines. The crate that only the generator's core
+# binds is what says so: it is reached through two manifests, and no crate is
+# held to bind one, since the crate that finds the tools binds none.
 #
 # The collection is put behind a branch that cannot be taken rather than
 # deleted: removing the only `push` leaves the accumulator's mutability
@@ -140,8 +140,8 @@ PY
 
 mutation_case "the manifest scan stops recognising a dependency table" <<'PY'
 edit("sce-build/tests/workflow_trigger_coverage.rs",
-     '''        if name.trim().is_empty() || !rest.trim_start().starts_with('{') {''',
-     '''        if name.trim().is_empty() || !rest.trim_start().starts_with('[') {''')
+     '''["dependencies", "dev-dependencies", "build-dependencies"]''',
+     '''["dev-dependencies", "build-dependencies"]''')
 PY
 
 # ── And the door itself, opened ────────────────────────────────────
