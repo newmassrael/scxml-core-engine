@@ -325,6 +325,10 @@ const REFUSED: &[(&str, &str)] = &[];
 /// entry of every type of the language (docs/adr/0101, Landing order step 4b),
 /// the map of every constructor (`codec_cbor_composed`) among them.
 const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
+    ("../stdlib/scim/scim_count_text.scxml", TEXT_CODEC),
+    ("../stdlib/scim/scim_filter_text.scxml", TEXT_CODEC),
+    ("../stdlib/scim/scim_names_text.scxml", TEXT_CODEC),
+    ("../stdlib/scim/scim_path_text.scxml", TEXT_CODEC),
     (
         "tests/fixtures/formal_properties/lift_release_text.scxml",
         TEXT_CODEC,

@@ -1722,6 +1722,10 @@ const REFUSED: &[(&str, &str)] = &[];
 /// either; and the text codecs a grammar reads
 /// ([`TEXT_CODEC`]), which only the lanes that print a grammar's reader serve.
 const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
+    ("../stdlib/scim/scim_count_text.scxml", TEXT_CODEC),
+    ("../stdlib/scim/scim_filter_text.scxml", TEXT_CODEC),
+    ("../stdlib/scim/scim_names_text.scxml", TEXT_CODEC),
+    ("../stdlib/scim/scim_path_text.scxml", TEXT_CODEC),
     (
         "../tests/forge/conformance/codec_cbor_composed/codec_cbor_composed.scxml",
         "CBOR entry 'small' holds `int8`, a type of the language whose int8 the printer does \

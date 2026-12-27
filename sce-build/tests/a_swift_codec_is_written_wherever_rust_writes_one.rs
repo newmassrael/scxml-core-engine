@@ -88,6 +88,22 @@ const REFUSED: &[(&str, &str)] = &[
          which a build without the feature leaves out, has no Swift lowering yet",
     ),
     (
+        "../stdlib/scim/scim_count_text.scxml",
+        "CodegenTextCodecNotServed",
+    ),
+    (
+        "../stdlib/scim/scim_filter_text.scxml",
+        "CodegenTextCodecNotServed",
+    ),
+    (
+        "../stdlib/scim/scim_names_text.scxml",
+        "CodegenTextCodecNotServed",
+    ),
+    (
+        "../stdlib/scim/scim_path_text.scxml",
+        "CodegenTextCodecNotServed",
+    ),
+    (
         "../tests/forge/conformance/codec_cbor_composed/codec_cbor_composed.scxml",
         "CBOR entry 'small' holds `int8`, a type of the language whose int8 the printer does not \
          lower in a CBOR codec yet",
