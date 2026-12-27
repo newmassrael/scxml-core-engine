@@ -30,6 +30,8 @@
 #  10. a directory of another key, and a .trash- an interrupted run left, are
 #      removed; the current key's answers stay
 #  11. where nothing can be kept, the verdicts are the ones a kept answer gives
+#  12. a staged deletion of the script a casefile regenerates with is refused,
+#      naming the casefile; an edit of that script reaches no casefile
 #
 # The casefiles are ctest-run, so `--check` reads their anchors and the oracle
 # they name and reports their selector as not checked: the repository has no
@@ -294,8 +296,29 @@ staged_gate || fail "11: with nothing kept, an edit that keeps the anchor was re
 rm -f "$KEPT/$current"
 back_to_head
 
+# 12: written by a commit of its own, so the answer read is one kept before.
+printf 'true\n' >scripts/write_tree.sh
+casefile written $'mutation_targets src/other.txt\nmutation_regen scripts/write_tree.sh' \
+    src/other.txt "answer = maybe"
+git add -A
+git commit -q -m "written regenerates with scripts/write_tree.sh"
+printf 'true again\n' >scripts/write_tree.sh
+git add scripts/write_tree.sh
+staged_gate || fail "12: an edit of a regeneration's script was refused: $out"
+[[ "$out" != *"casefile(s) that quote"* ]] \
+    || fail "12: a casefile was checked for an edit of the script it runs: $out"
+back_to_head
+git rm -q scripts/write_tree.sh
+if staged_gate; then
+    fail "12: a commit that deletes the script a casefile runs passed: $out"
+fi
+[[ "$out" == *"FAIL: sce-build/tests/mutations/written.cases"* \
+   && "$out" == *"names a file that does not exist: scripts/write_tree.sh"* ]] \
+    || fail "12: the refusal does not name the casefile and the script: $out"
+back_to_head
+
 if (( failures )); then
     printf '%d case(s) failed\n' "$failures" >&2
     exit 1
 fi
-echo "staged mutation anchors: 11 cases pass"
+echo "staged mutation anchors: 12 cases pass"

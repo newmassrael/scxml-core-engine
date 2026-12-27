@@ -19,9 +19,9 @@
 #     a text;
 #   the restore adds no variable the step adds.
 #
-# The plan reaches the tests only through the committed tree the regeneration
-# writes, so the generated machine is declared beside the build, and the command
-# is what carries a mutated build into it.
+# The plan reaches the tests through the machines `sce-rust-scenarios` compiles. Its
+# build script writes them with `sce-build` (tree `rust-static-datamodel`), so the
+# round's own build carries a mutated plan into them and no regeneration is declared.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
@@ -29,7 +29,6 @@
 mutation_tests -p sce-rust-tests --test a_saved_state_is_migrated_into_the_next_version
 mutation_targets sce-build/src/forge/saved_migration.rs
 mutation_targets backends/rust/runtime/src/saved_state.rs
-mutation_regen scripts/regen_static_datamodel_rust.sh
 mutation_oracles backends/rust/tests/tests/a_saved_state_is_migrated_into_the_next_version.rs sce-build/tests/fixtures/static_datamodel/static_migration_1.scxml sce-build/tests/fixtures/static_datamodel/static_migration_2.scxml sce-build/tests/fixtures/static_datamodel/shapes/static_migration_1.shape sce-build/tests/fixtures/static_datamodel/shapes/static_migration_2.shape
 
 # ── The build plans each rename ─────────────────────────────────────

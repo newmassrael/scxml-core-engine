@@ -26,7 +26,7 @@
 
   The Rust backend lowers it; every other backend refuses the union by its own
   name until it lowers one (section 7). Rust compile+run gate:
-  scripts/regen_static_datamodel_rust.sh commits the generated machine, and
+  the build of sce-rust-scenarios writes the generated machine, and
   backends/rust/tests/tests/a_union_payload_is_read_by_its_tag.rs drives it.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"

@@ -206,6 +206,9 @@ A casefile whose declaration cannot be read is one this stage cannot place."
             case "$key" in
                 casefile) current="$value" ;;
                 target) FRESH["$current"]+="$value"$'\n' ;;
+                # A file its regeneration names (`mutation_regen`), marked, since no
+                # case edits it: deleting it is what breaks the casefile.
+                regen) FRESH["$current"]+="regen"$'\t'"$value"$'\n' ;;
             esac
         done <"$declared_log"
         # Kept where the directory can be made and written; where it cannot
@@ -230,6 +233,11 @@ A casefile whose declaration cannot be read is one this stage cannot place."
         reached=""
         [[ -n "${STAGED[$casefile]:-}" ]] && reached="$casefile"
         while IFS= read -r target; do
+            if [[ "$target" == regen$'\t'* ]]; then
+                target="${target#*$'\t'}"
+                # Its bytes are the round's to judge; that it is there is asked here.
+                [[ ! -e "$target" ]] || continue
+            fi
             [[ -n "$target" && -n "${STAGED[$target]:-}" ]] || continue
             reached+="${reached:+ }$target"
         done <<<"${TARGETS[$casefile]:-}"
@@ -265,7 +273,7 @@ A casefile whose declaration cannot be read is one this stage cannot place."
     reads_a_tree() {
         local target
         while IFS= read -r target; do
-            [[ -n "$target" ]] || continue
+            [[ -n "$target" && "$target" != regen$'\t'* ]] || continue
             [[ -e "$target" || -n "${STAGED[$target]:-}" ]] || return 0
         done <<<"${TARGETS[$1]:-}"
         return 1

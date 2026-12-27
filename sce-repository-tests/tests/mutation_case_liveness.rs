@@ -710,6 +710,41 @@ fn a_cargo_casefile_that_declares_the_regeneration_is_accepted() {
     );
 }
 
+/// A regeneration that names a script or a tree that is not there is refused.
+///
+/// It fails under every case, so a round answers INCONCLUSIVE for each and judges
+/// nothing, and this mode passed such a casefile on every push: one named
+/// `scripts/regen_static_datamodel_rust.sh` for the six weeks after a commit
+/// deleted it.
+#[test]
+fn a_regeneration_that_cannot_be_started_is_refused() {
+    for (declared, said) in [
+        (
+            "mutation_regen scripts/no_such_script.sh a-tree",
+            "names a file that does not exist: scripts/no_such_script.sh",
+        ),
+        (
+            "mutation_regen scripts/materialize.sh rust-integration no-such-tree",
+            "names a file that does not exist: tools/codegen/trees/no-such-tree.toml",
+        ),
+        (
+            "mutation_regen no-such-program --at all",
+            "names a program that is not on PATH: no-such-program",
+        ),
+    ] {
+        let f = fixture(
+            "fn keep(x: u8) -> u8 {\n    x + 1\n}\n",
+            &format!(
+                "{declared}\n\n\
+                 mutation_case \"studies what it writes\" <<'PY'\n\
+                 edit(TARGET, \"x + 1\", \"x + 2\")\n\
+                 PY\n"
+            ),
+        );
+        assert_rejected(&f, said);
+    }
+}
+
 /// And a round whose binaries CONTAIN the templates needs no declaration.
 ///
 /// The third reading, and the one that decides whether the refusal above is

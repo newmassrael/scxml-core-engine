@@ -3832,6 +3832,47 @@ mutation_check_targets_exist() {
     (( missing == 0 ))
 }
 
+# The files each declared regeneration names, one per line: the program its command
+# starts, where that is a path, and for `scripts/materialize.sh` the manifest of every
+# tree it is handed. A program with no `/` is found on PATH and is not a file here.
+mutation_regen_files() {
+    local cmd word
+    local -a words
+    while IFS= read -r cmd; do
+        [[ -n "$cmd" ]] || continue
+        read -r -a words <<<"$cmd"
+        [[ "${words[0]}" != */* ]] || printf '%s\n' "${words[0]}"
+        [[ "${words[0]}" == scripts/materialize.sh ]] || continue
+        for word in "${words[@]:1}"; do
+            printf 'tools/codegen/trees/%s.toml\n' "$word"
+        done
+    done < <(printf '%s\n' ${MUTATION_REGEN_CMDS[@]+"${MUTATION_REGEN_CMDS[@]}"}) | mutation_unique
+}
+
+# Every declared regeneration can be started.
+#
+# One that cannot fails under every case, so a round of the casefile answers
+# INCONCLUSIVE for each and judges nothing, while `--check` read its anchors and
+# passed it on every push: a casefile that named a script a commit had deleted stood
+# that way from 2026-11-16 to 2026-12-27.
+mutation_check_regenerations_exist() {
+    local missing=0 f cmd
+    while IFS= read -r f; do
+        [[ -n "$f" ]] || continue
+        [[ -f "$f" ]] && continue
+        red "a declared mutation_regen names a file that does not exist: $f"
+        missing=$((missing + 1))
+    done < <(mutation_regen_files)
+    for cmd in ${MUTATION_REGEN_CMDS[@]+"${MUTATION_REGEN_CMDS[@]}"}; do
+        cmd="${cmd%%[[:space:]]*}"
+        [[ "$cmd" != */* ]] || continue
+        command -v "$cmd" >/dev/null 2>&1 && continue
+        red "a declared mutation_regen names a program that is not on PATH: $cmd"
+        missing=$((missing + 1))
+    done
+    (( missing == 0 ))
+}
+
 # A run-time target is a file the tests READ WHILE THEY RUN. A Rust source of a
 # `bin` directory (`src/bin`, or the one of a package whose manifest places its
 # binaries elsewhere) is not one: it is compiled into a binary, and for a cargo casefile
@@ -4396,6 +4437,11 @@ mutation_init() {
         while IFS= read -r _oracle; do
             [[ -n "$_oracle" ]] && printf 'oracle\t%s\n' "$_oracle"
         done < <(mutation_all_oracles)
+        # The files a declared regeneration names, for the caller that asks which
+        # casefiles a deleted file breaks. None when none is declared.
+        while IFS= read -r _regen; do
+            [[ -n "$_regen" ]] && printf 'regen\t%s\n' "$_regen"
+        done < <(mutation_regen_files)
         # What has to be RUNNING for the round to mean anything, on its own key
         # for the same reason the two path keys are separate: a caller acts on
         # this one differently. Targets and oracles are intersected against a
@@ -4448,6 +4494,7 @@ mutation_init() {
     # Before the snapshot, which reads every declared file and would other-
     # wise die on the missing one with `cp`'s message instead of this one.
     mutation_check_targets_exist || exit 2
+    mutation_check_regenerations_exist || exit 2
     mutation_check_runtime_targets_are_read_not_compiled || exit 2
     mutation_check_bin_targets_are_reachable || exit 2
     mutation_check_oracles || exit 2
