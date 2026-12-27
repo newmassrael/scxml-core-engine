@@ -9,11 +9,12 @@
 //!
 //! A text of a frame is most often a key or a name, ASCII and a few words long.
 //! `core`'s check reads by words only from an aligned place, and two of them at
-//! a time, so it reads such a text byte by byte. The check here asks first
-//! whether the bytes are ASCII, a word at a time from the first byte, whatever
-//! its alignment, and the last word over the end of the one before it; and it
-//! hands `core` only the bytes that are not. A text past ASCII is judged by
-//! `core` whole, so the characters of UTF-8 are read in no second place.
+//! a time, so it reads such a text byte by byte. The check here goes past the
+//! ASCII a text starts with, a word at a time from the first byte, whatever its
+//! alignment, and what is left of the last word by the byte, and hands `core` the
+//! text from there on, if any is left. So the characters of UTF-8 are read in no
+//! second place, and an image that holds `core`'s check holds two short loops
+//! beside it and no check of its own.
 
 use crate::codec::CodecError;
 
@@ -29,9 +30,10 @@ pub fn text_of(bytes: &[u8]) -> Result<&str, CodecError> {
         return Err(CodecError::InvalidUtf8);
     }
     // SAFETY: `bytes` are UTF-8, which is what this asks for. `is_utf8` answers
-    // true in two cases: where `is_ascii` found every byte below 0x80, each of
-    // which is the whole of one character's UTF-8, and where
-    // `core::str::from_utf8` took the bytes.
+    // true where every byte before the place `past_ascii` answers is below 0x80,
+    // each of which is the whole of one character's UTF-8, and the bytes from
+    // there on are none or were taken by `core::str::from_utf8`: characters
+    // whole, after characters whole.
     Ok(unsafe { core::str::from_utf8_unchecked(bytes) })
 }
 
@@ -39,51 +41,27 @@ pub fn text_of(bytes: &[u8]) -> Result<&str, CodecError> {
 /// call and one test, and the check itself stands once in an image.
 #[inline(never)]
 fn is_utf8(bytes: &[u8]) -> bool {
-    is_ascii(bytes) || core_takes(bytes)
+    let rest = past_ascii(bytes);
+    rest.is_empty() || core::str::from_utf8(rest).is_ok()
 }
 
-/// Whether `core` takes `bytes`, of which one at least is past ASCII. A body of
-/// its own, so that a text of ASCII pays nothing for the place `core` writes its
-/// answer to.
-#[cold]
-#[inline(never)]
-fn core_takes(bytes: &[u8]) -> bool {
-    core::str::from_utf8(bytes).is_ok()
-}
-
-/// Whether every byte of `bytes` is below 0x80.
+/// `bytes` from their first byte of 0x80 or more on: none where they are ASCII.
 #[inline]
-fn is_ascii(bytes: &[u8]) -> bool {
-    let Some(last) = bytes.last_chunk::<WORD>() else {
-        return is_ascii_within_a_word(bytes);
-    };
+fn past_ascii(bytes: &[u8]) -> &[u8] {
     let mut rest = bytes;
     while let Some((word, after)) = rest.split_first_chunk::<WORD>() {
-        if past_ascii(word) {
-            return false;
+        if usize::from_ne_bytes(*word) & usize::from_ne_bytes([0x80; WORD]) != 0 {
+            break;
         }
         rest = after;
     }
-    // What `rest` still holds is fewer bytes than a word, so the last word of
-    // `bytes` covers them.
-    !past_ascii(last)
-}
-
-/// [`is_ascii`] of fewer bytes than a word: four of them or more by the first
-/// four and the last four, which between them are all, and fewer by the byte.
-#[inline]
-fn is_ascii_within_a_word(bytes: &[u8]) -> bool {
-    if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
-        let both = u32::from_ne_bytes(*first) | u32::from_ne_bytes(*last);
-        return both & u32::from_ne_bytes([0x80; 4]) == 0;
+    while let [byte, after @ ..] = rest {
+        if !byte.is_ascii() {
+            break;
+        }
+        rest = after;
     }
-    bytes.iter().all(u8::is_ascii)
-}
-
-/// Whether a byte of `word` has its top bit set.
-#[inline]
-fn past_ascii(word: &[u8; WORD]) -> bool {
-    usize::from_ne_bytes(*word) & usize::from_ne_bytes([0x80; WORD]) != 0
+    rest
 }
 
 #[cfg(test)]
@@ -101,18 +79,20 @@ mod tests {
     struct Aligned([u8; LONGEST + 4 + 8]);
 
     /// Hold the check to `core`'s of `bytes`, read from a place of each
-    /// alignment: the same verdict and the same text, and ASCII found where
-    /// `core` finds it, which the verdict alone would not show, a text taken for
-    /// one past ASCII being judged by `core`. The answers are held before a
-    /// `str` is made by them, which would be none a failure could print where
-    /// one of them is wrong.
+    /// alignment: the same verdict and the same text, and the first byte past
+    /// ASCII found where it stands, which the verdict alone would not show, a
+    /// text of ASCII handed to `core` being taken by it. The answers are held
+    /// before a `str` is made by them, which would be none a failure could
+    /// print where one of them is wrong.
     fn judged_as_core_judges(bytes: &[u8]) {
         for start in 0..8 {
             let mut held = Aligned([0xFF; LONGEST + 4 + 8]);
             held.0[start..start + bytes.len()].copy_from_slice(bytes);
             let read = &held.0[start..start + bytes.len()];
             let core_says = core::str::from_utf8(bytes);
-            assert_eq!(is_ascii(read), bytes.is_ascii(), "{bytes:02x?} at {start}");
+            let first = bytes.iter().position(|&byte| byte >= 0x80);
+            let rest = &bytes[first.unwrap_or(bytes.len())..];
+            assert_eq!(past_ascii(read), rest, "{bytes:02x?} at {start}");
             assert_eq!(is_utf8(read), core_says.is_ok(), "{bytes:02x?} at {start}");
             assert_eq!(
                 text_of(read),
@@ -134,8 +114,8 @@ mod tests {
         }
     }
 
-    /// Turns red where a word, the last word or a short text's bytes are read
-    /// against another mask, or an empty text is refused.
+    /// Turns red where a word or a byte after the words is read against another
+    /// mask, or an empty text is refused.
     #[test]
     fn a_text_of_ascii_is_taken_at_every_length_and_alignment() {
         assert_eq!(text_of(&[]), Ok(""));
@@ -145,9 +125,9 @@ mod tests {
         });
     }
 
-    /// Turns red where any byte of a text is read by no word: the last word left
-    /// out, a text shorter than a word judged by its first four bytes, or the
-    /// walk of the words stopped one early.
+    /// Turns red where any byte of a text is read by neither a word nor itself:
+    /// a word gone past unread, or the bytes after the last whole word taken for
+    /// ASCII.
     #[test]
     fn a_byte_past_ascii_is_found_at_every_place() {
         of_each_ascii(|text| {

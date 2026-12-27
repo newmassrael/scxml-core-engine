@@ -190,14 +190,32 @@ of it ASCII. `core` reads by words only from an aligned place, two at a time, an
 text is read byte by byte whatever it holds.
 
 - **`codec::text_of(bytes)`** is the one place the runtime makes a `str` of a frame's bytes: the generated decode of a
-  text settles it, and the CBOR reader and the interpreter over a codec's table (ADR 0180) call it. It reads the bytes a
-  word at a time from the first, whatever its alignment, and the last word over the end of the one before it. Where no
-  byte has its top bit set, the text is ASCII and is taken; else `core::str::from_utf8` judges it whole.
+  text settles it, and the CBOR reader and the interpreter over a codec's table (ADR 0180) call it. It goes past the
+  ASCII the bytes start with, a word at a time from the first, whatever its alignment, and what is left after the last
+  whole word by the byte. Where nothing is left the text is ASCII and is taken; else `core::str::from_utf8` judges the
+  bytes from there on.
 - **What does not change.** The verdict of every byte string is `core`'s, a refusal is `InvalidUtf8`, and no bytes are
-  the empty text. A text past ASCII is read up to its first word past it, and then by `core` from its start.
+  the empty text. A byte below 0x80 is one whole character, so a text is UTF-8 exactly where what follows its ASCII is.
 - **The unsafe code.** One call of `from_utf8_unchecked`, after a check the same file holds. The words are read by safe
   code, from arrays the slice splits into. Its tests hold it to `core` at every length to forty bytes and at the eight
   alignments, with a byte past ASCII at every place and with characters of two, three and four bytes, whole and cut,
   over the edge of every word; the `forge-rust` gate runs them under Miri with the interpreter's.
+- **The bytes of it, amended 2026-12-27.** As first written the check asked whether the whole text is ASCII, its last
+  word read over the end of the one before it and a text of less than a word by its first and last four bytes, and
+  handed a text past ASCII to `core` from its start. The compiler held those forms in 251 bytes beside `core`'s 436,
+  and the consumer read them in the image it builds without a heap, where each byte is asked for. The two loops above
+  stand in their place. Measured of one image of that shape on x86_64 (`-O3`, one message with a text in it, whose
+  whole read is counted), in bytes over `core`'s check alone and in instructions by the length of the text:
+
+  | form | bytes | 5 | 8 | 12 | 17 | 32 | 40 |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | `core`'s check alone | 0 | 408 | 423 | 443 | 468 | 470 | 437 |
+  | as first written | 251 | 349 | 367 | 367 | 372 | 369 | 380 |
+  | words, then `core` for the rest | 29 | 410 | 358 | 412 | 380 | 376 | 382 |
+  | words, then bytes | 59 | 372 | 354 | 375 | 366 | 372 | 378 |
+  | one loop that asks for a word at each byte | 82 | 404 | 362 | 406 | 384 | 395 | 406 |
+
+  The fourth keeps what the check was written for at every length, for the bytes of one loop more than the third, which
+  gives it up where the length is no multiple of a word. No build is asked which it wants.
 - **Not taken: `<[u8]>::is_ascii` before `from_utf8`.** What it does with a text shorter than its widest step is each
   Rust release's own, and a build that pins an older one reads the rest of the text byte by byte again.
