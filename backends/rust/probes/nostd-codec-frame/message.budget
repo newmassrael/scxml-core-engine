@@ -38,9 +38,21 @@
 # the commit that ends a walk at a refusal without judging how its chain ended
 # (docs/adr/0225, D7, fourteenth amendment). The reads were 3628 and 5599 bytes
 # there, at the MCU's profile and at the consumer's, and the walk 976 and 1294,
-# with the loop of one chain held at its site. The commit that reads the last
-# entry of that chain in place instead (fifteenth amendment), whose chain knows
-# one identity where it knew two, moves both, and they are not measured yet.
+# with the loop of one chain held at its site.
+#
+# PINNED 2026-12-28: the reads and the walk, as the script measured them on the
+# commit that ends the repair of an image with no heap (docs/adr/0225, D4,
+# amendment of 2026-12-27). Reads and walk together are 4624 bytes at the MCU's
+# profile where they were 4604, and 6729 at the consumer's where they were
+# 6893. The site of the chain the build names holds no loop any more: it reads
+# the chain's one last entry in place (D7, fifteenth amendment), whose body the
+# one step every walk calls judges, and a frame of more entries takes the walk
+# the chains share. That a message whose chain holds that one entry makes no
+# call of the walk is what the 20 bytes at the MCU's profile bought. Two other
+# changes lie between the two measurements and are not told apart from it: a
+# chain's site is a number (sixteenth amendment), and that chain knows one
+# identity where it knew two. The judgement stood within its band, 496 and 771
+# bytes, and keeps its pins.
 
 # The toolchain the figures were measured with. Not enforced; the script prints
 # it beside its own on a red, so that a figure only the compiler moved says so.
@@ -52,11 +64,11 @@ MEASURED_WITH='rustc 1.100.0 (0ef1bc386 2026-11-09)'
 TOLERANCE_BYTES=32
 
 # thumbv7em-none-eabihf, opt-level s, lto.
-MESSAGE_READS_MCU=unmeasured
-MESSAGE_WALK_MCU=unmeasured
+MESSAGE_READS_MCU=3688
+MESSAGE_WALK_MCU=936
 MESSAGE_JUDGE_MCU=504
 
 # x86_64-unknown-linux-gnu, opt-level 3, fat lto.
-MESSAGE_READS_CONSUMER=unmeasured
-MESSAGE_WALK_CONSUMER=unmeasured
+MESSAGE_READS_CONSUMER=5362
+MESSAGE_WALK_CONSUMER=1367
 MESSAGE_JUDGE_CONSUMER=757
