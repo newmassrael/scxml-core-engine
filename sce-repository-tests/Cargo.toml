@@ -56,6 +56,9 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # The validator the wire schemas of `schemas/` are held by, with the 2020-12 draft they are of.
 jsonschema = { version = "0.18", default-features = false, features = ["draft202012"] }
 regex = "1"
+# The generator's sources and the tests read as Rust, for the `Language` sites a new backend must
+# be decided at (`a_backend_is_decided_at_every_site_and_listed_once`).
+syn = { version = "2", features = ["parsing", "full", "visit"] }
 # The writer and the reader of a test log, a trace and a saved state, whose output is held to the
 # schema of each.
 sce-rust-runtime = { path = "../backends/rust/runtime" }

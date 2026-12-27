@@ -706,23 +706,6 @@ impl Language {
     }
 }
 
-impl std::str::FromStr for Language {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "rust" => Ok(Language::Rust),
-            "cpp" | "c++" => Ok(Language::Cpp),
-            "kotlin" | "kt" => Ok(Language::Kotlin),
-            "go" | "golang" => Ok(Language::Go),
-            "python" | "py" => Ok(Language::Python),
-            "c11" | "c" => Ok(Language::C11),
-            "swift" => Ok(Language::Swift),
-            _ => Err(format!("Unknown language: {s}")),
-        }
-    }
-}
-
 /// Generated output — may contain multiple files (e.g., a C++ header and its saved unit)
 /// plus the canonical paths of every external file the compile consumed
 /// (`<xi:include>` targets, `<sce:use>` template fragments,

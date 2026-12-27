@@ -42,14 +42,22 @@
 // how a backend joins it; that is the shape this check exempts, and the only
 // one.
 
-mod common;
+use sce_repository_tests as common;
+
+// The languages as the generator's own file has them, which names nothing else
+// of it and is compiled by its build script the same way. What this asks of
+// them and the generator does not, and the other way round, is no dead code.
+#[allow(dead_code)]
+#[path = "../../sce-build/src/language.rs"]
+mod language;
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::generator_sources::rust_files_under;
-use sce_build::generator::Language;
+use common::generator_sources::{files, test_files};
+use common::repository::root;
+use language::Language;
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{Expr, ExprMatch, ImplItemFn, ItemFn, ItemImpl, Pat, Token};
@@ -61,14 +69,6 @@ const MIN_SOURCE_FILES: usize = 150;
 /// Lower bound on the test sources parsed, for the same reason.
 const MIN_TEST_FILES: usize = 300;
 
-fn crate_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn generator_sources() -> Vec<PathBuf> {
-    common::generator_sources::files(&common::repository::root())
-}
-
 fn parse(path: &Path) -> syn::File {
     let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     syn::parse_file(&text)
@@ -76,7 +76,7 @@ fn parse(path: &Path) -> syn::File {
 }
 
 fn relative(path: &Path) -> String {
-    path.strip_prefix(crate_root())
+    path.strip_prefix(root())
         .unwrap_or(path)
         .display()
         .to_string()
@@ -443,7 +443,7 @@ fn the_scanners_tell_a_decision_from_a_fall_through() {
 /// decides for every backend: no `_` or binding catches one it does not name.
 #[test]
 fn no_backend_falls_through_a_catch_all() {
-    let sources = generator_sources();
+    let sources = files(&root());
     assert!(
         sources.len() >= MIN_SOURCE_FILES,
         "found only {} source files of the generator, so this check is not reading it",
@@ -451,7 +451,7 @@ fn no_backend_falls_through_a_catch_all() {
     );
     // The tests too: a test that matches on the backend to say what it
     // expects would hand a new backend the catch-all's expectation.
-    let tests = rust_files_under(&crate_root().join("tests"));
+    let tests = test_files(&root());
     let (mut fall_throughs, _) = scan(&sources, true);
     fall_throughs.extend(scan(&tests, false).0);
     assert!(
@@ -469,14 +469,15 @@ fn no_backend_falls_through_a_catch_all() {
 /// from `Language::ALL`, or from it less a named exception.
 #[test]
 fn no_list_of_every_backend_is_written_by_hand() {
-    let tests = rust_files_under(&crate_root().join("tests"));
+    let tests = test_files(&root());
     assert!(
         tests.len() >= MIN_TEST_FILES,
-        "found only {} test files under sce-build/tests, so this check is not reading them",
+        "found only {} files of the generator's tests and the repository's, so this check is not \
+         reading them",
         tests.len()
     );
     let (_, mut hand_lists) = scan(&tests, false);
-    hand_lists.extend(scan(&generator_sources(), true).1);
+    hand_lists.extend(scan(&files(&root()), true).1);
     assert!(
         hand_lists.is_empty(),
         "{} list(s) name every backend, or every backend but one, by hand. A backend added to \

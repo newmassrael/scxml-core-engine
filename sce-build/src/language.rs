@@ -5,7 +5,10 @@
 //! tree are whose.
 //!
 //! The build script compiles this file too, by its path, for what it reads off
-//! the templates (`template_names`), so it names nothing else of the crate.
+//! the templates (`template_names`), and so does the test that holds a new
+//! backend to be decided at every site
+//! (`a_backend_is_decided_at_every_site_and_listed_once` of
+//! `sce-repository-tests`), so it names nothing else of the crate.
 //! What else the generator asks of a language is answered in `generator.rs`,
 //! which is where the rest of the crate reads `Language` from.
 
@@ -84,6 +87,23 @@ impl Language {
             Language::Python => "python",
             Language::C11 => "c11",
             Language::Swift => "swift",
+        }
+    }
+}
+
+impl std::str::FromStr for Language {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "rust" => Ok(Language::Rust),
+            "cpp" | "c++" => Ok(Language::Cpp),
+            "kotlin" | "kt" => Ok(Language::Kotlin),
+            "go" | "golang" => Ok(Language::Go),
+            "python" | "py" => Ok(Language::Python),
+            "c11" | "c" => Ok(Language::C11),
+            "swift" => Ok(Language::Swift),
+            _ => Err(format!("Unknown language: {s}")),
         }
     }
 }

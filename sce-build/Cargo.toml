@@ -85,9 +85,7 @@ object = { version = "0.36", default-features = false, features = [
     "std",
 ], optional = true }
 # The body of a seam, read as Rust and held to the forms an implementation may be written in
-# (`formal::allowlist`, docs/adr/0169, D13). The tests use the same `visit` to walk the
-# generator's own sources for the `Language` sites a new backend must be decided at
-# (a_backend_is_decided_at_every_site_and_listed_once).
+# (`formal::allowlist`, docs/adr/0169, D13).
 syn = { version = "2", features = ["parsing", "full", "visit", "visit-mut", "printing"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 # The fleet's action cache (ADR 0097, answer 3): a plain REAPI v2 client of a
