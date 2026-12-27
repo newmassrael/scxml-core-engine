@@ -4676,6 +4676,8 @@ where
                 values: &changelogs,
                 queue: &enqueues,
                 revoked: &revoked,
+                tables: &[],
+                bound: &[],
             };
             // docs/adr/0238, step 8, item 18: a write that would make nothing durable that is not
             // so already is left out, while this process may answer for the key without asking the

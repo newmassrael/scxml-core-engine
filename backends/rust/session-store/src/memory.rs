@@ -36,6 +36,7 @@ use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore,
 use crate::rules::{self, Holding};
 use crate::subscriptions::rules as subscription_rules;
 use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
+use crate::tables::{self, Loaded, TableChange, TableRow, TableRows, TableWrite};
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
     Address, CaughtUp, Changelog, Cursor, Edit, Generation, Owed, Owing, Published, Removed, Row,
@@ -121,6 +122,22 @@ enum Kept {
     Removed { removed_ms: u64 },
 }
 
+/// What names a table kept by its rows: its session and its name (module [`crate::tables`]).
+type TablePlace = (Session, String);
+
+/// The rows of a table by their keys, each its place and its value.
+type HeldRows = BTreeMap<Vec<u8>, (u64, Vec<u8>)>;
+
+/// The row of `key`, held as `row`.
+fn table_row(key: &[u8], row: &(u64, Vec<u8>)) -> TableRow {
+    let (place, value) = row;
+    TableRow {
+        key: key.to_vec(),
+        place: *place,
+        value: value.clone(),
+    }
+}
+
 /// A note an expiry wrote, with the session it is for.
 #[derive(Clone)]
 struct NoteRow {
@@ -185,6 +202,9 @@ struct Records {
     value_rows: BTreeMap<(u64, Vec<u8>), HeldRow>,
     value_versions: BTreeSet<(u64, u64, Vec<u8>)>,
     value_logs_last: u64,
+    /// The tables of sessions that are kept by their rows (module [`crate::tables`]), each that has
+    /// a row.
+    tables: BTreeMap<TablePlace, HeldRows>,
     /// The queues of store bindings (module [`crate::queue`]): each queue's head, and its rows by
     /// the queue and their positions.
     queue_heads: BTreeMap<QueueName, QueueHead>,
@@ -485,6 +505,7 @@ impl Records {
             .collect();
         value_rules::admit(matches!(write.change, Change::Remove), write.values, &held)
             .map_err(Failure::refused)?;
+        tables::admit(write).map_err(Failure::refused)?;
         // Before anything is changed, since a fact's or an envelope's bytes may fail to be made.
         // The observations take their positions first, the facts after them.
         let (observed, observed_entries) = self.observed_entries(write.observed, write.now_ms)?;
@@ -525,12 +546,14 @@ impl Records {
                 );
                 self.take_notes(&named, Some(write.notes_through));
                 self.keep_values(&named, write.values, version, write.now_ms);
+                self.keep_tables(&named, write.tables);
                 version
             }
             Change::Remove => {
                 self.sessions.remove(&named);
                 self.take_notes(&named, None);
                 self.drop_values_of(&named);
+                self.drop_tables_of(&named);
                 self.first_results
                     .retain(|(session, ..), _| !write.sessions.contains(&session.as_str()));
                 self.exchange_requests.retain(|kept, _| {
@@ -577,6 +600,7 @@ impl Records {
             appended,
             queued,
             observed,
+            bound: Vec::new(),
         })
     }
 
@@ -1076,6 +1100,53 @@ impl Records {
         }
     }
 
+    /// Write `tables`, admitted ([`tables::admit`]), to the rows of `session`.
+    fn keep_tables(&mut self, session: &Session, tables: &[TableWrite<'_>]) {
+        let row = |row: &TableRow| (row.key.clone(), (row.place, row.value.clone()));
+        for write in tables {
+            let place = (session.clone(), write.table.to_string());
+            let rows = match write.change {
+                TableChange::Moved { removed, put } => {
+                    let mut rows = self.tables.remove(&place).unwrap_or_default();
+                    for key in removed {
+                        rows.remove(key);
+                    }
+                    rows.extend(put.iter().map(row));
+                    rows
+                }
+                TableChange::Whole { rows } => rows.iter().map(row).collect(),
+                TableChange::Dropped => HeldRows::new(),
+            };
+            if rows.is_empty() {
+                self.tables.remove(&place);
+            } else {
+                self.tables.insert(place, rows);
+            }
+        }
+    }
+
+    /// Remove every row of the tables of `session`.
+    fn drop_tables_of(&mut self, session: &Session) {
+        let ended: Vec<TablePlace> = self
+            .tables_of(session)
+            .map(|(name, _)| (session.clone(), name.clone()))
+            .collect();
+        for place in ended {
+            self.tables.remove(&place);
+        }
+    }
+
+    /// The tables of `session` that have a row, in the order of their names.
+    fn tables_of<'a>(
+        &'a self,
+        session: &'a Session,
+    ) -> impl Iterator<Item = (&'a String, &'a HeldRows)> + 'a {
+        self.tables
+            .range((session.clone(), String::new())..)
+            .take_while(move |((held, _), _)| held == session)
+            .map(|((_, name), rows)| (name, rows))
+    }
+
     /// The head of `held`, as [`ValueStore::changelog`] answers it.
     fn changelog_of(&self, held: &LogHead) -> Changelog {
         Changelog {
@@ -1189,6 +1260,80 @@ impl SessionStore for MemoryStore {
 
     fn get(&self, key: &str) -> Result<Option<Stored>, Failure> {
         Ok(self.records().sessions.get(&self.session(key)).cloned())
+    }
+
+    fn load(&self, key: &str) -> Result<Option<Loaded>, Failure> {
+        let named = self.session(key);
+        let records = self.records();
+        let Some(stored) = records.sessions.get(&named) else {
+            return Ok(None);
+        };
+        let tables = records
+            .tables_of(&named)
+            .map(|(name, held)| {
+                let mut rows: Vec<TableRow> =
+                    held.iter().map(|(key, row)| table_row(key, row)).collect();
+                rows.sort_by_key(|row| row.place);
+                TableRows {
+                    table: name.clone(),
+                    rows,
+                }
+            })
+            .collect();
+        Ok(Some(Loaded {
+            tables,
+            ..Loaded::from(stored.clone())
+        }))
+    }
+
+    fn rows_of(
+        &self,
+        key: &str,
+        table: &str,
+        keys: &[Vec<u8>],
+    ) -> Result<Vec<Option<TableRow>>, Failure> {
+        let place = (self.session(key), table.to_string());
+        let records = self.records();
+        let held = records.tables.get(&place);
+        Ok(keys
+            .iter()
+            .map(|key| {
+                held.and_then(|rows| rows.get(key))
+                    .map(|row| table_row(key, row))
+            })
+            .collect())
+    }
+
+    fn rows_after(
+        &self,
+        key: &str,
+        after: Option<(&str, &[u8])>,
+        limit: usize,
+    ) -> Result<Vec<TableRows>, Failure> {
+        let named = self.session(key);
+        let records = self.records();
+        let mut left = limit;
+        let mut pages = Vec::new();
+        for (name, held) in records.tables_of(&named) {
+            let from = match after {
+                Some((table, _)) if name.as_str() < table => continue,
+                Some((table, key)) if name.as_str() == table => Bound::Excluded(key.to_vec()),
+                _ => Bound::Unbounded,
+            };
+            let rows: Vec<TableRow> = held
+                .range((from, Bound::Unbounded))
+                .take(left)
+                .map(|(key, row)| table_row(key, row))
+                .collect();
+            left -= rows.len();
+            if !rows.is_empty() {
+                pages.push(TableRows {
+                    table: name.clone(),
+                    rows,
+                });
+            }
+        }
+        Ok(pages)
     }
 
     fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {

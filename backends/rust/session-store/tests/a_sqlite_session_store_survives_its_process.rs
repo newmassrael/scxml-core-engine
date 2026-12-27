@@ -45,12 +45,14 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 23;
+const LAYOUT: i64 = 24;
 
 /// What each layout brought a file to, undone in a file this build made, the latest layout first:
 /// undoing every one after a layout leaves the file as a build of that layout left it
 /// ([`left_by_layout`]). A layout that is not here is undone with the one before it.
-const UNDONE: [(i64, &str); 17] = [
+const UNDONE: [(i64, &str); 18] = [
+    // The rows of the tables of sessions (ADR 0249, D3).
+    (24, "DROP TABLE session_rows; DROP TABLE session_tables;"),
     // The credential in the row of a member and of an offer (ADR 0113, D4, amended 2026-12-27).
     (
         23,
@@ -2783,6 +2785,95 @@ mod outbound_credentials {
                 )
                 .expect("a write over the generation before the refresh"),
             OutboundWritten::Moved(row)
+        );
+    }
+}
+
+/// The rows of the tables of a session (ADR 0249), which only this build's SQLite store keeps.
+mod tables {
+    use rusqlite::Connection;
+    use sce_rust_session_store::{
+        SessionStore, SqliteStore, TableChange, TableRow, TableRows, TableWrite, Write,
+    };
+
+    use super::{left_by_layout, LAYOUT};
+    use crate::common::Scratch;
+
+    /// The row of `key` at `place`, holding `value`.
+    fn row(key: &[u8], place: u64, value: &[u8]) -> TableRow {
+        TableRow {
+            key: key.to_vec(),
+            place,
+            value: value.to_vec(),
+        }
+    }
+
+    /// ADR 0249, D5: a file of layout 23 is brought to this build's layout when it is opened, and no
+    /// session of it is written: each stands whole, at its version, until a write of its own gives
+    /// its tables by their rows, which are there when the file is opened again. Red if the upgrade
+    /// writes a session, or if the rows do not outlive the handle that wrote them.
+    #[test]
+    fn the_rows_of_a_session_are_there_when_the_file_is_opened_again() {
+        let scratch = Scratch::new("tables-layout-23");
+        let (fence, whole) = {
+            let store = SqliteStore::open(scratch.database()).expect("making the store");
+            let lease = store.acquire("k", "a", 1_000, 0).expect("a lease");
+            let version = store
+                .put("k", b"of layout 23", Some(7), 0, lease.fence)
+                .expect("a session kept whole");
+            (lease.fence, version)
+        };
+        left_by_layout(&scratch, 23);
+        let version = {
+            let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 23");
+            let layout: i64 = Connection::open(scratch.database())
+                .expect("a second connection")
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .expect("its layout");
+            assert_eq!(
+                layout, LAYOUT,
+                "the file was brought to this build's layout"
+            );
+            let loaded = store.load("k").expect("a read").expect("the session");
+            assert_eq!(
+                (
+                    loaded.stored.version,
+                    loaded.stored.state.as_slice(),
+                    loaded.stored.earliest_due
+                ),
+                (whole, &b"of layout 23"[..], Some(7)),
+                "the upgrade wrote the session"
+            );
+            assert_eq!(loaded.tables, [], "a session kept whole has no rows");
+            store
+                .write(
+                    "k",
+                    &Write {
+                        tables: &[TableWrite {
+                            table: "accounts",
+                            rows: 2,
+                            change: TableChange::Whole {
+                                rows: &[row(b"b", 1, b"first"), row(b"a", 2, b"second")],
+                            },
+                        }],
+                        ..Write::put(b"by rows", None, whole, fence)
+                    },
+                )
+                .expect("its first write by rows")
+                .version
+        };
+        let store = SqliteStore::open(scratch.database()).expect("opening the file again");
+        let loaded = store.load("k").expect("a read").expect("the session");
+        assert_eq!(
+            (loaded.stored.version, loaded.stored.state.as_slice()),
+            (version, &b"by rows"[..])
+        );
+        assert_eq!(
+            loaded.tables,
+            [TableRows {
+                table: "accounts".to_string(),
+                rows: vec![row(b"b", 1, b"first"), row(b"a", 2, b"second")],
+            }]
         );
     }
 }

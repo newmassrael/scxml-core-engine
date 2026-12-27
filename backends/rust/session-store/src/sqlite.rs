@@ -43,6 +43,7 @@ use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore,
 use crate::rules::{self, Holding};
 use crate::subscriptions::rules as subscription_rules;
 use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
+use crate::tables::{self, Loaded, TableChange, TableRow, TableRows, TableWrite};
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
     Address, CaughtUp, Changelog, Cursor, Edit, Generation, Owed, Owing, Published, Removed, Row,
@@ -65,7 +66,7 @@ use turns::{Asks, Turn, Turns};
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 23;
+const LAYOUT_VERSION: i64 = 24;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -579,6 +580,28 @@ const LAYOUT_23: &str = "
     ALTER TABLE member_offers ADD COLUMN credential TEXT;
 ";
 
+/// What layout 24 adds to layout 23: the rows of the tables of sessions that are kept by their
+/// rows (ADR 0249, D3; module [`crate::tables`]). A table is a row by its session (the machine and
+/// the key) and its name, numbered by its row id; a row of it is found by that number and the
+/// entry's key, and holds the entry's place and its value. A session of layout 23 is kept whole and
+/// has none, and is not written here: it changes its form at its own next write.
+const LAYOUT_24: &str = "
+    CREATE TABLE session_tables (
+        number INTEGER PRIMARY KEY NOT NULL,
+        machine TEXT NOT NULL,
+        session TEXT NOT NULL,
+        name TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX session_tables_by_name ON session_tables (machine, session, name);
+    CREATE TABLE session_rows (
+        number INTEGER NOT NULL,
+        key BLOB NOT NULL,
+        place INTEGER NOT NULL,
+        value BLOB NOT NULL,
+        PRIMARY KEY (number, key)
+    );
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -758,8 +781,9 @@ struct Writing<'a> {
 
 /// One read of a [`SqliteStore`], however many statements it makes: a transaction on the connection
 /// that only reads, which sees the last commit made before its first statement and no later one. It
-/// ends as this is dropped, and is open for no longer than a page or a row takes: while it is, the
-/// log cannot be started again from its beginning.
+/// ends as this is dropped, and is open for no longer than a page or a row takes, or, when a session
+/// is restored, the rows of its tables ([`SessionStore::load`]): while it is, the log cannot be
+/// started again from its beginning.
 struct ReadTransaction<'a>(MutexGuard<'a, Connection>);
 
 impl Deref for ReadTransaction<'_> {
@@ -792,10 +816,10 @@ fn end_read(connection: &Connection) -> rusqlite::Result<()> {
 /// the database is waited for `within` at most.
 fn lay_out(file: &mut SharedFile, within: Duration) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 23] = [
+    const ADDITIONS: [&str; 24] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
-        LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22, LAYOUT_23,
+        LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22, LAYOUT_23, LAYOUT_24,
     ];
     let transaction = file.begin(within)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -912,21 +936,75 @@ impl SessionStore for SqliteStore {
     }
 
     fn get(&self, key: &str) -> Result<Option<Stored>, Failure> {
+        Ok(stored_of(&self.reading()?, &self.machine, key)?)
+    }
+
+    fn load(&self, key: &str) -> Result<Option<Loaded>, Failure> {
         let connection = self.reading()?;
-        let stored = connection
-            .prepare_cached(
-                "SELECT state, version, earliest_due FROM sessions \
-                 WHERE machine = ?1 AND session = ?2",
-            )?
-            .query_row((self.machine.as_str(), key), |row| {
-                Ok(Stored {
-                    state: row.get(0)?,
-                    version: row.get(1)?,
-                    earliest_due: row.get(2)?,
-                })
+        let Some(stored) = stored_of(&connection, &self.machine, key)? else {
+            return Ok(None);
+        };
+        let mut tables = Vec::new();
+        for (number, table) in tables_of(&connection, &self.machine, key)? {
+            let mut rows = rows_from(&connection, number, None, usize::MAX)?;
+            if rows.is_empty() {
+                continue;
+            }
+            rows.sort_by_key(|row| row.place);
+            tables.push(TableRows { table, rows });
+        }
+        Ok(Some(Loaded {
+            tables,
+            ..Loaded::from(stored)
+        }))
+    }
+
+    fn rows_of(
+        &self,
+        key: &str,
+        table: &str,
+        keys: &[Vec<u8>],
+    ) -> Result<Vec<Option<TableRow>>, Failure> {
+        let connection = self.reading()?;
+        let Some(number) = table_of(&connection, &self.machine, key, table)? else {
+            return Ok(vec![None; keys.len()]);
+        };
+        let mut statement = connection.prepare_cached(
+            "SELECT key, place, value FROM session_rows WHERE number = ?1 AND key = ?2",
+        )?;
+        let rows = keys
+            .iter()
+            .map(|key| {
+                statement
+                    .query_row((number, key.as_slice()), table_row)
+                    .optional()
             })
-            .optional()?;
-        Ok(stored)
+            .collect::<rusqlite::Result<Vec<Option<TableRow>>>>()?;
+        Ok(rows)
+    }
+
+    fn rows_after(
+        &self,
+        key: &str,
+        after: Option<(&str, &[u8])>,
+        limit: usize,
+    ) -> Result<Vec<TableRows>, Failure> {
+        let connection = self.reading()?;
+        let mut left = limit;
+        let mut pages = Vec::new();
+        for (number, table) in tables_of(&connection, &self.machine, key)? {
+            let from = match after {
+                Some((last, _)) if table.as_str() < last => continue,
+                Some((last, key)) if table == last => Some(key),
+                _ => None,
+            };
+            let rows = rows_from(&connection, number, from, left)?;
+            left -= rows.len();
+            if !rows.is_empty() {
+                pages.push(TableRows { table, rows });
+            }
+        }
+        Ok(pages)
     }
 
     fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
@@ -1286,6 +1364,7 @@ fn write_in(
         .collect::<Result<Vec<bool>, Failure>>()?;
     value_rules::admit(matches!(write.change, Change::Remove), write.values, &held)
         .map_err(Failure::refused)?;
+    tables::admit(write).map_err(Failure::refused)?;
     let version = match write.change {
         Change::Keep {
             state,
@@ -1312,6 +1391,7 @@ fn write_in(
                 version,
                 write.now_ms,
             )?;
+            tables_in(connection, machine, key, write.tables)?;
             version
         }
         Change::Remove => {
@@ -1322,6 +1402,7 @@ fn write_in(
                 .prepare_cached("DELETE FROM outbox_notes WHERE machine = ?1 AND session = ?2")?
                 .execute((machine, key))?;
             drop_values_of(connection, machine, key)?;
+            drop_tables_of(connection, machine, key)?;
             for &session in write.sessions {
                 connection
                     .prepare_cached("DELETE FROM kv_first_results WHERE session = ?1")?
@@ -1375,6 +1456,7 @@ fn write_in(
         appended,
         queued,
         observed,
+        bound: Vec::new(),
     })
 }
 
@@ -4338,6 +4420,191 @@ fn drop_values_of(connection: &Connection, machine: &str, key: &str) -> rusqlite
         .prepare_cached("DELETE FROM value_logs WHERE machine = ?1 AND session = ?2")?
         .execute((machine, key))?;
     Ok(())
+}
+
+/// The session of `machine` that `key` names, in the transaction `connection` holds.
+fn stored_of(
+    connection: &Connection,
+    machine: &str,
+    key: &str,
+) -> rusqlite::Result<Option<Stored>> {
+    connection
+        .prepare_cached(
+            "SELECT state, version, earliest_due FROM sessions \
+             WHERE machine = ?1 AND session = ?2",
+        )?
+        .query_row((machine, key), |row| {
+            Ok(Stored {
+                state: row.get(0)?,
+                version: row.get(1)?,
+                earliest_due: row.get(2)?,
+            })
+        })
+        .optional()
+}
+
+/// Write `tables`, admitted ([`tables::admit`]), to the rows of the session of `machine` that
+/// `key` names, in the transaction (or the savepoint of one) `connection` holds.
+fn tables_in(
+    connection: &Connection,
+    machine: &str,
+    key: &str,
+    tables: &[TableWrite<'_>],
+) -> rusqlite::Result<()> {
+    for write in tables {
+        let held = table_of(connection, machine, key, write.table)?;
+        let put = match write.change {
+            TableChange::Moved { removed, put } => {
+                if let Some(number) = held {
+                    let mut statement = connection.prepare_cached(
+                        "DELETE FROM session_rows WHERE number = ?1 AND key = ?2",
+                    )?;
+                    for key in removed {
+                        statement.execute((number, key.as_slice()))?;
+                    }
+                }
+                put
+            }
+            TableChange::Whole { rows } => {
+                if let Some(number) = held {
+                    drop_rows(connection, number)?;
+                }
+                rows
+            }
+            TableChange::Dropped => {
+                if let Some(number) = held {
+                    drop_rows(connection, number)?;
+                    connection
+                        .prepare_cached("DELETE FROM session_tables WHERE number = ?1")?
+                        .execute((number,))?;
+                }
+                continue;
+            }
+        };
+        // A table is numbered by the first write that puts a row in it.
+        if put.is_empty() {
+            continue;
+        }
+        let number = match held {
+            Some(number) => number,
+            None => number_table(connection, machine, key, write.table)?,
+        };
+        put_rows(connection, number, put)?;
+    }
+    Ok(())
+}
+
+/// Give the table `name` of the session of `machine` that `key` names a number, and answer it.
+fn number_table(
+    connection: &Connection,
+    machine: &str,
+    key: &str,
+    name: &str,
+) -> rusqlite::Result<i64> {
+    connection
+        .prepare_cached("INSERT INTO session_tables (machine, session, name) VALUES (?1, ?2, ?3)")?
+        .execute((machine, key, name))?;
+    Ok(connection.last_insert_rowid())
+}
+
+/// Put `rows` in the table `number`, each in place of the row of its key.
+fn put_rows(connection: &Connection, number: i64, rows: &[TableRow]) -> rusqlite::Result<()> {
+    let mut statement = connection.prepare_cached(
+        "INSERT OR REPLACE INTO session_rows (number, key, place, value) \
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for row in rows {
+        statement.execute((number, row.key.as_slice(), row.place, row.value.as_slice()))?;
+    }
+    Ok(())
+}
+
+/// Delete every row of the table `number`.
+fn drop_rows(connection: &Connection, number: i64) -> rusqlite::Result<()> {
+    connection
+        .prepare_cached("DELETE FROM session_rows WHERE number = ?1")?
+        .execute((number,))?;
+    Ok(())
+}
+
+/// Delete every row of every table of the session of `machine` that `key` names.
+fn drop_tables_of(connection: &Connection, machine: &str, key: &str) -> rusqlite::Result<()> {
+    for (number, _) in tables_of(connection, machine, key)? {
+        drop_rows(connection, number)?;
+    }
+    connection
+        .prepare_cached("DELETE FROM session_tables WHERE machine = ?1 AND session = ?2")?
+        .execute((machine, key))?;
+    Ok(())
+}
+
+/// The number of the table `name` of the session of `machine` that `key` names, if the store
+/// holds one.
+fn table_of(
+    connection: &Connection,
+    machine: &str,
+    key: &str,
+    name: &str,
+) -> rusqlite::Result<Option<i64>> {
+    connection
+        .prepare_cached(
+            "SELECT number FROM session_tables \
+             WHERE machine = ?1 AND session = ?2 AND name = ?3",
+        )?
+        .query_row((machine, key, name), |row| row.get(0))
+        .optional()
+}
+
+/// The tables the store holds of the session of `machine` that `key` names, each its number and its
+/// name, in the order of the names' bytes. One whose rows were all removed is among them.
+fn tables_of(
+    connection: &Connection,
+    machine: &str,
+    key: &str,
+) -> rusqlite::Result<Vec<(i64, String)>> {
+    connection
+        .prepare_cached(
+            "SELECT number, name FROM session_tables \
+             WHERE machine = ?1 AND session = ?2 ORDER BY name",
+        )?
+        .query_map((machine, key), |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
+/// At most `limit` rows of the table `number`, in the order of their keys' bytes, each after
+/// `after` when it is given.
+fn rows_from(
+    connection: &Connection,
+    number: i64,
+    after: Option<&[u8]>,
+    limit: usize,
+) -> rusqlite::Result<Vec<TableRow>> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    match after {
+        Some(after) => connection
+            .prepare_cached(
+                "SELECT key, place, value FROM session_rows \
+                 WHERE number = ?1 AND key > ?2 ORDER BY key LIMIT ?3",
+            )?
+            .query_map((number, after, limit), table_row)?
+            .collect(),
+        None => connection
+            .prepare_cached(
+                "SELECT key, place, value FROM session_rows \
+                 WHERE number = ?1 ORDER BY key LIMIT ?2",
+            )?
+            .query_map((number, limit), table_row)?
+            .collect(),
+    }
+}
+
+/// A row of `session_rows` read as its key, its place and its value.
+fn table_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TableRow> {
+    Ok(TableRow {
+        key: row.get(0)?,
+        place: row.get(1)?,
+        value: row.get(2)?,
+    })
 }
 
 /// The addresses of the blobs the row `key` of the changelog `log` names, in the order its write

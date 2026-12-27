@@ -35,6 +35,7 @@ use crate::exchanges::KeptIdentity;
 use crate::journal::{Journal, Observation, Observed};
 use crate::membership::{PersonKey, Under};
 use crate::queue::{Enqueue, Queued};
+use crate::tables::TableWrite;
 use crate::values::ValueWrite;
 
 /// One envelope a write appends to a client's outbox.
@@ -208,10 +209,22 @@ pub struct Write<'a> {
     /// A store that keeps no members refuses a write that names one, as
     /// [`NoMembership`](crate::NoMembership).
     pub revoked: &'a [PersonKey<'a>],
+    /// What the write does to the tables of the session that are kept by their rows (ADR 0249, D3;
+    /// module [`crate::tables`]), one for each table that moved: every change since the last write
+    /// of the session known to be kept. A removal gives none, and removes every row of the session.
+    /// A store that keeps no rows refuses a write that gives any, as
+    /// [`NoTables`](crate::NoTables).
+    pub tables: &'a [TableWrite<'a>],
+    /// What the store last said the rows of the session's tables are bound by, at the load or the
+    /// write the session's version is of ([`Loaded::bound`](crate::Loaded::bound),
+    /// [`Written::bound`]), given back as it was with every write of the session, those that move no
+    /// row among them; empty for a session kept whole.
+    pub bound: &'a [u8],
 }
 
 impl<'a> Write<'a> {
-    /// A write that keeps `state` and does nothing else.
+    /// A write that keeps `state` and does nothing else: of a session kept whole, since one whose
+    /// tables are kept by rows gives what binds them ([`Self::bound`]).
     pub fn put(
         state: &'a [u8],
         earliest_due: Option<u64>,
@@ -237,6 +250,8 @@ impl<'a> Write<'a> {
             values: &[],
             queue: &[],
             revoked: &[],
+            tables: &[],
+            bound: &[],
         }
     }
 
@@ -258,14 +273,16 @@ impl<'a> Write<'a> {
             values: &[],
             queue: &[],
             revoked: &[],
+            tables: &[],
+            bound: &[],
         }
     }
 
     /// Whether the write keeps the session's state and nothing beside it: no append, no change of a
-    /// value, no entry left, no operation the session is done with, no incarnation the store is to
-    /// judge and no person it ends the delegations of. A write that is one, of the
-    /// state the store holds already, would make nothing durable that was not (ADR 0238, step 8),
-    /// so its writer may leave it out. The notes it takes are the writer's to know: it names the
+    /// value, no row of a table, no entry left, no operation the session is done with, no
+    /// incarnation the store is to judge and no person it ends the delegations of. A write that is
+    /// one, of the state the store holds already, would make nothing durable that was not (ADR
+    /// 0238, step 8), so its writer may leave it out. The notes it takes are the writer's to know: it names the
     /// last one told, and not whether an earlier write took it.
     pub fn keeps_the_state_alone(&self) -> bool {
         // Every field is named, so that one added is judged here before it can be left out.
@@ -285,6 +302,8 @@ impl<'a> Write<'a> {
             values,
             queue,
             revoked,
+            tables,
+            bound: _,
         } = self;
         matches!(change, Change::Keep { .. })
             && outbox.is_empty()
@@ -297,19 +316,25 @@ impl<'a> Write<'a> {
             && values.is_empty()
             && queue.is_empty()
             && revoked.is_empty()
+            && tables.is_empty()
     }
 }
 
 /// What a write answered: the session's new version (`0` once removed), where each of its appends
 /// to an outbox was kept (`None` for one kept nowhere, since it was written for an incarnation of its
 /// client that had ended, [`Append::under`]), where each of its envelopes was queued (ADR 0182, D2) and what each of
-/// its observations did (ADR 0243, D2), each in their order.
+/// its observations did (ADR 0243, D2), each in their order; and what the rows of its tables are
+/// bound by now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
     pub version: u64,
     pub appended: Vec<Option<Appended>>,
     pub queued: Vec<Queued>,
     pub observed: Vec<Observation>,
+    /// What binds the rows of the session's tables once the write is kept, for the next write of
+    /// the session ([`Write::bound`]); empty from a store that binds nothing, for a session none of
+    /// whose tables has a row, and once the session is removed.
+    pub bound: Vec<u8>,
 }
 
 /// The refusal of a store that keeps no outbox: it serves no durable `https` binding. The store
@@ -332,6 +357,7 @@ impl Error for NoOutbox {}
 mod tests {
     use super::*;
     use crate::journal::{Fact, FactData};
+    use crate::tables::TableChange;
     use crate::values::{Edit, Published};
 
     /// ADR 0238, step 8: a write its session may leave out says nothing beside the state. Red if a
@@ -344,6 +370,7 @@ mod tests {
         let taking = Write {
             notes_through: 4,
             now_ms: 9,
+            bound: b"what the store said",
             journal: Some(Journal {
                 machine: "rooms",
                 facts: &[],
@@ -402,6 +429,14 @@ mod tests {
             incarnation: None,
             invoke: "work".to_string(),
             start: 1,
+        }];
+        let tables = [TableWrite {
+            table: "accounts",
+            rows: 2,
+            change: TableChange::Moved {
+                removed: &[],
+                put: &[],
+            },
         }];
         for (said, write) in [
             ("a removal", Write::delete(3, 1)),
@@ -475,6 +510,13 @@ mod tests {
                 "a person revoked",
                 Write {
                     revoked: &revoked,
+                    ..alone
+                },
+            ),
+            (
+                "a row of a table",
+                Write {
+                    tables: &tables,
                     ..alone
                 },
             ),

@@ -797,8 +797,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
 - **Many saves and many leases at a stop** (ADR 0248, D6). `Pool::stop` saves up to 250 sessions in one transaction and
   gives their leases back in the next (`SessionStore::release_many`), each lease judged alone. Section 4.1 says when it
   ends.
-- **Its layout.** The database's `user_version` names the layout, `23` today. A file of layout `1` to `22` is brought to
-  `23` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+- **Its layout.** The database's `user_version` names the layout, `24` today. A file of layout `1` to `23` is brought to
+  `24` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
   earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of; layout 13
   keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said for nobody;
@@ -815,10 +815,20 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   each by its name with its generation (ADR 0150, D5), and an earlier file holds none; layout 22 keeps the request each
   call a follower made for the entry of a journal sent, under that entry (ADR 0243, D6), and an earlier file keeps none;
   layout 23 keeps the credential an instance's name is held by in the row of its offer and of its membership (ADR 0113,
-  D4), and one of an earlier file is held by the pin its first exchange wrote until its next exchange is taken in.
+  D4), and one of an earlier file is held by the pin its first exchange wrote until its next exchange is taken in;
+  layout 24 keeps the tables of a session by their rows, beside its state (ADR 0249, D6), and a session of an earlier
+  file has its tables in its state until its machine writes them by rows.
   A file of a layout this build does not know, or one that holds tables the store did not make, is refused. A later
-  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 23 refuses
+  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 24 refuses
   a file this one opened.
+- **The tables of a session** (ADR 0249, D3, D4 and D6). A session may keep a table, a `map` or a `set` its document
+  declares, by its rows beside its state, so that a write costs what it moved and not what the session holds. What a
+  write moves (`Write::tables`), the rows removed and the rows put, or the table whole, is kept by the transaction that
+  writes the session's state and what it says beside it, so either all of it is durable or none; a write refused for its
+  version or its lease moves no row, and the write that removes the session removes every row of it. A row is an entry of
+  the table: its key, its place in the table's order and its value, each of the first and the last as bytes the store
+  reads nothing of. `SessionStore::load` reads the state and every row in one read transaction, so what a restore is
+  given is one version.
 - **The outboxes** (ADR 0109, D10). Under `receipt: durable` what a session sends a client is appended to the
   client's outbox by the same transaction that writes the session's checkpoint (`SessionStore::write`), so either
   both are durable or neither; an acknowledgement deletes what it covers, and an expiry what is older than
@@ -907,6 +917,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | 21, the credentials outbound exchanges present (ADR 0150, D5) | `outbound_credentials` (`name`, `secrets`, `expires_ms`, `claimed_until_ms`, `generation`), a credential's secrets by its name, when the access token they hold expires, until when a refresh of it is claimed, and the generation a conditional write is made over; none for an earlier file | `name` an entry, `secrets` a record bound to it; `expires_ms`, `claimed_until_ms` and `generation` in the clear, as a conditional write compares them |
 | 22, the request a call made for the entry of a journal keeps (ADR 0243, D6) | `fact_requests` (`store`, `position`, `machine`, `seam`, `operation`, `request`, `kept_ms`), the request the first attempt of a follower's call for the entry at `position` was about to send and the moment of the host's clock it was kept at, by the store's identity, the entry, the follower's `machine` and the operation called; deleted by the write of the follower's session that takes a later entry of the journal, or removes the session; none for an earlier file | `request` a record bound to the identity; the identity and `kept_ms` in the clear, names the deployment gives and a position |
 | 23, the credential an instance's name is held by (ADR 0113, D4) | `members` and `member_offers` gain `credential`: the thumbprint of the key, or the digest of the installation secret, the instance's join brought, kept for as long as the row is; null where the name is proved by something else, and in a row of an earlier file | `credential` an entry |
+| 24, the tables a session keeps by their rows (ADR 0249, D6) | `session_tables` (`number`, `machine`, `session`, `name`), the number a table of a session is given while it has a row; `session_rows` (`number`, `key`, `place`, `value`), the rows of a table by its number, each an entry's key, its place in the table's order and its value; none for an earlier file | no row: a sealed store refuses a write that gives tables (`NoTables`), so none is kept, sealed or in the clear |
 
 Every moment is milliseconds since the Unix epoch.
 

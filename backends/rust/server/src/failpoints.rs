@@ -29,9 +29,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use sce_rust_session_store::{
     AcquireError, Admission, Append, Appended, AsOf, AsOfCursor, AsOfError, Batched, Change,
     Committed, Conflict, Decided, Due, Ended, Exchange, Expiry, Fact, Failure, HeldLease, Join,
-    Joined, JournalPage, JournalStore, Lease, LeaseError, Membership, MembershipStore, Note,
-    Observation, Outbox, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation,
-    RevokedMember, SessionStore, Stored, Stream, Terms, Write, WriteError, Written,
+    Joined, JournalPage, JournalStore, Lease, LeaseError, Loaded, Membership, MembershipStore,
+    Note, Observation, Outbox, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal,
+    Revocation, RevokedMember, SessionStore, Stored, Stream, TableRow, TableRows, Terms, Write,
+    WriteError, Written,
 };
 
 use crate::exit::{self, Refusal};
@@ -579,6 +580,31 @@ impl SessionStore for Watched {
         let store = self.reach();
         self.points.reached(&self.points.counts.loads, Stage::Load);
         store.get(key)
+    }
+
+    /// A load of the session with its rows is a load as [`Self::get`] is.
+    fn load(&self, key: &str) -> Result<Option<Loaded>, Failure> {
+        let store = self.reach();
+        self.points.reached(&self.points.counts.loads, Stage::Load);
+        store.load(key)
+    }
+
+    fn rows_of(
+        &self,
+        key: &str,
+        table: &str,
+        keys: &[Vec<u8>],
+    ) -> Result<Vec<Option<TableRow>>, Failure> {
+        self.reach().rows_of(key, table, keys)
+    }
+
+    fn rows_after(
+        &self,
+        key: &str,
+        after: Option<(&str, &[u8])>,
+        limit: usize,
+    ) -> Result<Vec<TableRows>, Failure> {
+        self.reach().rows_after(key, after, limit)
     }
 
     /// A checkpoint (a write that keeps the session) is reported and may halt; a removal is

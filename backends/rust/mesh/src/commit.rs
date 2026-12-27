@@ -44,7 +44,8 @@ use sce_rust_metrics::{Histogram, Metrics};
 use sce_rust_session_store::{
     ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Enqueue, Fact, FactData,
     Failure, FailureKind, Generation, Journal, KeptIdentity, Markers, Observed, PersonKey,
-    Published, Read, Row, SessionStore, Under, ValueWrite, Write, WriteError, Written,
+    Published, Read, Row, SessionStore, TableChange, TableRow, TableWrite, Under, ValueWrite,
+    Write, WriteError, Written,
 };
 
 /// The committer of one store. See the module documentation.
@@ -128,6 +129,61 @@ pub(crate) struct HeldWrite {
     /// The persons whose delegations it ends (docs/adr/0238, step 8), each by its issuer and its
     /// subject.
     revoked: Vec<(String, String)>,
+    /// What it does to the tables the session keeps by their rows (docs/adr/0249, D3).
+    tables: Vec<HeldTable>,
+    /// What the store said binds those rows, at the session's write before.
+    bound: Vec<u8>,
+}
+
+/// A [`TableWrite`] as the committer holds it (docs/adr/0249, D3).
+struct HeldTable {
+    table: String,
+    rows: u64,
+    change: HeldTableChange,
+}
+
+/// A [`TableChange`] as the committer holds it.
+enum HeldTableChange {
+    Moved {
+        removed: Vec<Vec<u8>>,
+        put: Vec<TableRow>,
+    },
+    Whole {
+        rows: Vec<TableRow>,
+    },
+    Dropped,
+}
+
+impl HeldTable {
+    fn of(write: &TableWrite<'_>) -> Self {
+        HeldTable {
+            table: write.table.to_string(),
+            rows: write.rows,
+            change: match write.change {
+                TableChange::Moved { removed, put } => HeldTableChange::Moved {
+                    removed: removed.to_vec(),
+                    put: put.to_vec(),
+                },
+                TableChange::Whole { rows } => HeldTableChange::Whole {
+                    rows: rows.to_vec(),
+                },
+                TableChange::Dropped => HeldTableChange::Dropped,
+            },
+        }
+    }
+
+    /// What the write does to the table, as a [`Write`] names it.
+    fn table(&self) -> TableWrite<'_> {
+        TableWrite {
+            table: &self.table,
+            rows: self.rows,
+            change: match &self.change {
+                HeldTableChange::Moved { removed, put } => TableChange::Moved { removed, put },
+                HeldTableChange::Whole { rows } => TableChange::Whole { rows },
+                HeldTableChange::Dropped => TableChange::Dropped,
+            },
+        }
+    }
 }
 
 /// An [`Enqueue`] as the committer holds it.
@@ -326,8 +382,8 @@ impl HeldObserved {
 
 /// What a [`HeldWrite`] gives the store in place of what it holds, each made by it
 /// ([`HeldWrite::appends`], [`HeldWrite::facts`], [`HeldWrite::observed`], [`HeldWrite::ended`],
-/// [`HeldWrite::unders`], [`HeldWrite::values`], [`HeldWrite::enqueued`] and
-/// [`HeldWrite::revoked`]) and held while the store is given it.
+/// [`HeldWrite::unders`], [`HeldWrite::values`], [`HeldWrite::enqueued`],
+/// [`HeldWrite::revoked`] and [`HeldWrite::tables`]) and held while the store is given it.
 #[derive(Clone, Copy)]
 struct Given<'a> {
     appends: &'a [Append<'a>],
@@ -338,6 +394,7 @@ struct Given<'a> {
     values: &'a [ValueWrite<'a>],
     queue: &'a [Enqueue<'a>],
     revoked: &'a [PersonKey<'a>],
+    tables: &'a [TableWrite<'a>],
 }
 
 /// An [`Append`] as the committer holds it.
@@ -401,6 +458,8 @@ impl HeldWrite {
                 .iter()
                 .map(|person| (person.issuer.to_string(), person.subject.to_string()))
                 .collect(),
+            tables: write.tables.iter().map(HeldTable::of).collect(),
+            bound: write.bound.to_vec(),
         })
     }
 
@@ -466,6 +525,11 @@ impl HeldWrite {
             .iter()
             .map(|(issuer, subject)| PersonKey { issuer, subject })
             .collect()
+    }
+
+    /// What it does to the session's tables, as a [`Write`] names it.
+    fn tables(&self) -> Vec<TableWrite<'_>> {
+        self.tables.iter().map(HeldTable::table).collect()
     }
 
     /// The rows each of its values keeps, as a [`ValueWrite`] names them, in the order of its values.
@@ -550,6 +614,8 @@ impl HeldWrite {
             values: given.values,
             queue: given.queue,
             revoked: given.revoked,
+            tables: given.tables,
+            bound: &self.bound,
         }
     }
 }
@@ -826,6 +892,13 @@ impl Committer {
                 Item::Acknowledge { .. } => Vec::new(),
             })
             .collect();
+        let tables: Vec<Vec<TableWrite<'_>>> = batch
+            .iter()
+            .map(|(_, item)| match item {
+                Item::Write { write, .. } => write.tables(),
+                Item::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
         let given: Vec<Batched<'_>> = batch
             .iter()
             .enumerate()
@@ -841,6 +914,7 @@ impl Committer {
                         values: &values[at],
                         queue: &queues[at],
                         revoked: &revoked[at],
+                        tables: &tables[at],
                     }),
                 },
                 Item::Acknowledge {
@@ -1393,6 +1467,90 @@ mod tests {
             .expect("a write that keeps the first one's end");
         assert_eq!(store.kept_request(&made(1)).expect("a read"), None);
         assert!(store.kept_request(&made(2)).expect("a read").is_some());
+    }
+
+    /// docs/adr/0249, D3: what a write does to the tables of its session reaches the store through
+    /// the batch that commits it, each of the three things it may do. Red if the committer drops
+    /// one, which keeps a state whose rows are of another version.
+    #[test]
+    fn a_write_handed_to_the_committer_moves_the_rows_it_moved() {
+        let store = MemoryStore::new();
+        let gated = Arc::new(Gated::over(store.clone()));
+        gated.open();
+        let committer = committer(&gated, Duration::ZERO);
+        let k = lease(&store, "k");
+        let row = |key: &str, place| TableRow {
+            key: key.as_bytes().to_vec(),
+            place,
+            value: b"held".to_vec(),
+        };
+        let kept = |version, tables: &[TableWrite<'_>]| {
+            committer
+                .write(
+                    "k",
+                    &Write {
+                        tables,
+                        ..Write::put(b"k", None, version, k.fence)
+                    },
+                )
+                .expect("a write the store keeps")
+                .version
+        };
+        let held = || -> Vec<(String, Vec<TableRow>)> {
+            store
+                .load("k")
+                .expect("a read")
+                .expect("a session")
+                .tables
+                .into_iter()
+                .map(|table| (table.table, table.rows))
+                .collect()
+        };
+        let (first, second) = ([row("a", 1), row("b", 2)], [row("c", 1)]);
+        let whole = |table, rows| TableWrite {
+            table,
+            rows: 1,
+            change: TableChange::Whole { rows },
+        };
+        let version = kept(
+            0,
+            &[
+                TableWrite {
+                    rows: 2,
+                    ..whole("accounts", &first)
+                },
+                whole("names", &second),
+            ],
+        );
+        assert_eq!(
+            held(),
+            [
+                ("accounts".to_string(), first.to_vec()),
+                ("names".to_string(), second.to_vec()),
+            ]
+        );
+        kept(
+            version,
+            &[
+                TableWrite {
+                    table: "accounts",
+                    rows: 2,
+                    change: TableChange::Moved {
+                        removed: &[b"a".to_vec()],
+                        put: &[row("c", 3)],
+                    },
+                },
+                TableWrite {
+                    table: "names",
+                    rows: 0,
+                    change: TableChange::Dropped,
+                },
+            ],
+        );
+        assert_eq!(
+            held(),
+            [("accounts".to_string(), [row("b", 2), row("c", 3)].to_vec())]
+        );
     }
 
     /// docs/adr/0243, D2: the observations a write gives the committer are appended with it, as it

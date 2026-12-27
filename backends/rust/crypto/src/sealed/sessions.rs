@@ -11,13 +11,15 @@
 //! `membership` keeps them, and so are the persons whose delegations it ends (ADR 0238, step 8). A
 //! write that gives the values of a session's changelogs (ADR 0152, D2) is refused, as a store that
 //! keeps none refuses it (`NoValues`): no record of this store seals a changelog's row, and the
-//! wrapped store is never handed one in the clear.
+//! wrapped store is never handed one in the clear. One that gives the rows of a session's tables
+//! (ADR 0249, D3) is refused likewise (`NoTables`).
 
 use sce_forge_runtime::cbor::{read_bytes, read_text, write_array_head, write_bytes, write_text};
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Enqueue, Expiry,
-    Fact, Failure, FailureKind, HeldLease, Journal, KeptIdentity, Lease, LeaseError, NoValues,
-    Note, Observed, Outbox, PersonKey, SessionStore, Stored, Under, Write, WriteError, Written,
+    Fact, Failure, FailureKind, HeldLease, Journal, KeptIdentity, Lease, LeaseError, NoTables,
+    NoValues, Note, Observed, Outbox, PersonKey, SessionStore, Stored, Under, Write, WriteError,
+    Written,
 };
 use zeroize::Zeroizing;
 
@@ -220,6 +222,9 @@ impl<S: SessionStore> Sealed<S> {
         if !write.values.is_empty() {
             return Err(Failure::refused(NoValues));
         }
+        if !write.tables.is_empty() {
+            return Err(Failure::refused(NoTables));
+        }
         let entry = self.digest_of(key);
         let record = match write.change {
             Change::Keep { state, .. } => Some(self.seal(
@@ -420,6 +425,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             appended: Self::named(written.appended, write.outbox),
             queued: Self::named_queued(written.queued, write.queue),
             observed: written.observed,
+            bound: written.bound,
         })
     }
 
@@ -539,6 +545,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                         appended: Self::named(written.appended, write.outbox),
                         queued: Self::named_queued(written.queued, write.queue),
                         observed: written.observed,
+                        bound: written.bound,
                     }))
                 }
                 (decided, _) => decided,

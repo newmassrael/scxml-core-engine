@@ -125,6 +125,11 @@
 //! [`MemoryStore`] in memory, and `SqliteStore` in the same file (from layout 17), held to
 //! [`subscription_conformance`].
 //!
+//! The tables of a session that its deployment keeps by their rows (ADR 0249; module [`tables`])
+//! are rows beside the session's state, moved by the write that keeps it ([`Write::tables`]) and
+//! read with it at one version ([`SessionStore::load`]). [`MemoryStore`] in memory, and
+//! `SqliteStore` in the same file (from layout 24), held to [`table_conformance`].
+//!
 //! # Building the SQLite store
 //!
 //! The reference store links the system's SQLite (3.14 or later), found through `pkg-config`, or
@@ -177,6 +182,8 @@ mod rules;
 mod sqlite;
 pub mod subscription_conformance;
 pub mod subscriptions;
+pub mod table_conformance;
+pub mod tables;
 pub mod tenure;
 pub mod value_conformance;
 pub mod values;
@@ -215,6 +222,7 @@ pub use queue::{Enqueue, NoQueue, Queue, QueueEntry, QueueName, QueuePage, Queue
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteStore;
 pub use subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
+pub use tables::{Loaded, NoTables, TableChange, TableRow, TableRows, TableWrite, TablesRefused};
 pub use tenure::{Operation, Tenure};
 pub use values::{
     Address, CaughtUp, Changelog, Cursor, Edit, Generation, Markers, NoValues, Owed, Owing,
@@ -259,8 +267,53 @@ pub trait SessionStore: Send + Sync {
         ""
     }
 
-    /// The session `key` names, or `None` if it holds none.
+    /// The session `key` names, or `None` if it holds none. Of a session whose tables are kept by
+    /// their rows, this is the state without them ([`Self::load`]).
     fn get(&self, key: &str) -> Result<Option<Stored>, Failure>;
+
+    /// The session `key` names with every row of its tables (ADR 0249, D4; module [`tables`]), or
+    /// `None` if it holds none: read in one transaction, so that the state and the rows are of one
+    /// version whatever another process writes meanwhile. It is what a session is restored from.
+    ///
+    /// Refused ([`FailureKind::Refused`]) when the store binds the rows to the state and they are
+    /// not the ones it was kept with.
+    ///
+    /// As it stands, the session with no table: right for a store that keeps no rows, since it
+    /// keeps no write that gives any ([`NoTables`]). A store that wraps another passes this on, as
+    /// it does the write; one that forgets it answers a state whose tables are missing, and the
+    /// state says how many rows each has, so nothing is restored from it.
+    fn load(&self, key: &str) -> Result<Option<Loaded>, Failure> {
+        Ok(self.get(key)?.map(Loaded::from))
+    }
+
+    /// The rows the table `table` of the session `key` names has for each of `keys`, in their
+    /// order, `None` for a key that has none. What a store that seals what it keeps reads of the
+    /// one it wraps, to bind the rows a write replaces or removes no more (ADR 0249, D7).
+    fn rows_of(
+        &self,
+        key: &str,
+        table: &str,
+        keys: &[Vec<u8>],
+    ) -> Result<Vec<Option<TableRow>>, Failure> {
+        let _ = (key, table, keys);
+        Err(Failure::refused(NoTables))
+    }
+
+    /// At most `limit` rows of the tables of the session `key` names, in the order of the tables'
+    /// names by their UTF-8 bytes and, in one table, in an order of the keys that is the store's own
+    /// and the same at every read; after the row of the key and the table `after` names, when it is
+    /// given, whether the store holds that row or not. A pass over every row (the re-seal of ADR
+    /// 0109, D8) reads them a page at a time, each page after the last row of the one before, until
+    /// one holds no row.
+    fn rows_after(
+        &self,
+        key: &str,
+        after: Option<(&str, &[u8])>,
+        limit: usize,
+    ) -> Result<Vec<TableRows>, Failure> {
+        let _ = (key, after, limit);
+        Err(Failure::refused(NoTables))
+    }
 
     /// The contract's one write of a session, in one transaction: keep or remove the session
     /// `key` names ([`Write::change`]), append each of [`Write::outbox`] to its client's outbox
@@ -315,6 +368,13 @@ pub trait SessionStore: Send + Sync {
     /// sending key `key` and its moment [`Write::now_ms`]. A store that keeps no queue fails a
     /// write that appends to one with [`NoQueue`], writing nothing; every store of this crate
     /// keeps them ([`QueueStore`]), held to [`queue_conformance`].
+    ///
+    /// Each of [`Write::tables`] moves, replaces or drops the rows of one table of the session
+    /// (module [`tables`]), and the write answers what binds the rows now ([`Written::bound`]).
+    /// Refused, writing nothing, for what [`tables::admit`] refuses ([`TablesRefused`]); a removal
+    /// removes every row of the session. A store that keeps no rows fails a write that gives a
+    /// table with [`NoTables`], writing nothing; every store of this crate keeps them, held to
+    /// [`table_conformance`].
     fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError>;
 
     /// Write `batch` in one transaction, durable as a whole when this returns, and decided item by

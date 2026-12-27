@@ -32,9 +32,10 @@ use sce_rust_session_store::outbound_credential_conformance::{self, OutboundCred
 use sce_rust_session_store::outbox_conformance;
 use sce_rust_session_store::queue_conformance::{self, QueueHarness};
 use sce_rust_session_store::{
-    Admission, Append, Conflict, CredentialStore, KeyRow, KeyState, KeyStore, KeyUse,
+    Admission, Append, Conflict, CredentialStore, FailureKind, KeyRow, KeyState, KeyStore, KeyUse,
     MembershipStore, MemoryCredentials, MemoryKeys, MemoryStore, PinStore, SessionStore,
-    SqliteStore, Terms, TokenRow, TokenStore, Under, Write, WriteError, LATEST_MOMENT,
+    SqliteStore, TableChange, TableWrite, Terms, TokenRow, TokenStore, Under, Write, WriteError,
+    LATEST_MOMENT,
 };
 use serde_json::Value;
 
@@ -3121,4 +3122,31 @@ fn a_write_the_sealing_store_refuses_leaves_the_others_of_its_batch() {
         ]
     );
     assert_eq!(version("refused"), None);
+}
+
+/// ADR 0249, D3: a write that gives the rows of a session's tables is refused, and nothing of it is
+/// written: no record of this store seals a row, and the medium is never handed one in the clear.
+#[test]
+fn a_write_that_gives_tables_is_refused() {
+    let sealed = Sealed::new(MemoryStore::new(), first_keys());
+    let lease = sealed
+        .acquire("k", "a", LATEST_MOMENT, 0)
+        .expect("a lease on the key");
+    let answer = sealed.write(
+        "k",
+        &Write {
+            tables: &[TableWrite {
+                table: "accounts",
+                rows: 0,
+                change: TableChange::Whole { rows: &[] },
+            }],
+            ..Write::put(b"state", None, 0, lease.fence)
+        },
+    );
+    assert!(
+        matches!(&answer, Err(WriteError::Failed(failure))
+            if failure.kind() == FailureKind::Refused),
+        "{answer:?}"
+    );
+    assert_eq!(SessionStore::get(&sealed, "k").expect("a read"), None);
 }
