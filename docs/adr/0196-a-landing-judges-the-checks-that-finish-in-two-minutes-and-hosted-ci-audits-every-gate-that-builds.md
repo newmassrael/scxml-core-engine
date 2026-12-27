@@ -783,3 +783,61 @@ them, before it looked at what a commit changes. 3 of the 57 changed a module, w
 for. Since then a range is read by three processes, however many commits it has, and a configuration for a commit that
 changes a module. The gate and the judge each end with a line of the seconds of their parts. Which part the 359 s were
 is not known: the first landing with those lines says it.
+
+## Amendment, 2026-12-28: what a line of commits owes is read of its change
+
+A session checked its commits by a list it kept by hand, and handed them on as judged. In one night six unit tests of
+`sce-gen-formal` were red that no run had started, and two crates held lints that no run had read. The list was wrong
+in the one way nobody can see from it.
+
+**`scripts/lib/owed_checks.py <base>..<head>` names the checks and starts none.** It reads the change: the packages,
+the modules whose source moved, the test files, and the tests that name a file that moved. Beside each check it says
+which run of bx answers it for this content, or that none does. Its head says what a run has to show to be an answer: a
+run of an edited tree, a filter that matched nothing and a program that never ended are none.
+
+**What it would have asked, and what that costs.** Ten branches, their heads of 2026-12-28, by the processor seconds
+runs of the same programs took. What the branches had spent by then on runs of their own, those of earlier heads
+included, is 23,757 s in 82 runs.
+
+| Branch | Commits | Files | Tests owed, in programs | Seconds | Spent by hand |
+|---|---|---|---|---|---|
+| `harness-line-on-1340` | 35 | 202 | 101 | 8,804 | 2,645 |
+| `suite-includes` | 4 | 37 | 58 | 4,413 | 2,869 |
+| `one-read-per-shape` | 7 | 42 | 23 | 3,267 | 3,058 |
+| `one-run-every-lint` | 2 | 24 | 12 | 2,444 | 0 |
+| `bazel-materialized-trees` | 3 | 27 | 6 | 909 | 3,649 |
+| `history-overlaps-by-bisection` | 1 | 7 | 4 | 788 | 2,250 |
+| `one-compile-command` | 1 | 5 | 6 | 580 | 4,191 |
+| `kit-answers-nobody` | 1 | 1 | 1 | 474 | 474 |
+| `filter-rows-held-once` | 1 | 1 | 1 | 30 | 4,621 |
+| `kit-sends-as-it-joins` | 1 | 2 | 0 | 0 | 0 |
+| together | 56 | 348 | 212 | 21,709 | 23,757 |
+
+The number of filters is not the price. The unit tests of a package are one program, and 294 of them ran in 2.4 s: the
+rest of such a run is the compile and the link. So the price is counted by the program.
+
+**Which reason found the red ones.** The red runs since 2026-12-26 that bx kept, 68 commits: for each
+red test and each crate that was refused or did not compile, the nearest reason that has it asked for. A check that two
+reasons ask for stands in the seconds of both.
+
+| Reason a check is owed | Seconds for the ten | Red found | In commits | A run is owed |
+|---|---|---|---|---|
+| a test file that changed | 5,855 | 58 tests | 28 | yes |
+| a module that changed | 6,971 | 12 tests | 5 | yes |
+| a file that a test names | 11,351 | 5 tests | 5 | yes |
+| a module that test files share | 553 | none | 0 | no: named only |
+| a package that changed: its lint | 2,836 | 32 crates | 31 | at the stack |
+| no reason of these | | 27 tests | 7 | |
+
+- *What the table does not say.* A red run is recorded only where somebody chose to run it, and what was chosen was
+  mostly the file just written. So the first row is flattered, and the third is held down: those are the checks the
+  lists by hand left out.
+- *The lints are owed once*, by the line that is submitted (`--stack`), because one lint of the workspace covers every
+  branch in it. A branch is told which packages it will read. That lint has to name the features of its gate: without
+  them it reads no code behind `ffi`, `remote-cache`, `wss` and `alloc`.
+- *What no reason finds.* Of the 27, 21 are tests of what the generator writes, red by a change of the generator that
+  they name nowhere; five judge every file of the repository and one every document. No text joins such a test to such a
+  change. The run of the whole suite in hosted CI is what finds them, and this program does not replace it.
+
+**What holds it**: the program's own cases, which `a_line_of_commits_names_the_checks_it_owes` runs. A reason that paid
+nothing is `UNPAID` there, and the table is made again before another joins or leaves it.

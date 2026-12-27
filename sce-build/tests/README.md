@@ -16,6 +16,16 @@ cargo test -p sce-build --test <group> -- <file>::<test>     # one test
 `cargo test --test <file>` ends in "no test target named", except for the files that have a target of their own.
 `scripts/mutate` and the casefiles in `mutations/` name the file itself.
 
+## Name every check a line of commits owes
+
+```
+python3 scripts/lib/owed_checks.py origin/main..HEAD
+```
+
+It reads the change and prints the lint of each package, the unit tests of each module and the test files the change
+owes, as commands, and beside each the run that answered it for the same content, or that none did. It starts nothing.
+The head of the file says what is owed, and what a run has to show to be an answer.
+
 ## Add a file
 
 1. Write `<file>.rs` here. What it shares with the others is `use crate::common;`, and a directory to write in is
