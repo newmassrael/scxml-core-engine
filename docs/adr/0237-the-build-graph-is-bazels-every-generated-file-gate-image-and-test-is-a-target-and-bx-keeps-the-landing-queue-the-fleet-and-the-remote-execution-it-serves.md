@@ -281,7 +281,7 @@ test target of the same name, the counts match on each platform, the CMake consu
 aspects; each `build.rs` that generates replaced by a dependency on the generation's target. *Accepted when*: the test
 names `cargo test --workspace` runs and those `bazel test` runs are the same set with the same results, the clippy
 aspect finds what `cargo clippy --workspace --all-targets -- -D warnings` finds, and the parity test of D6 holds. Cargo
-stays for consumers and for `cargo publish`.
+stays for consumers and for `cargo publish`. *It waits:* the amendment of 2026-12-28 on this step says for what.
 
 **(e) Go and Python.** rules_go with Gazelle and `go_deps`; rules_python with `pip.parse`. *Accepted when*: the test
 counts match `go test` and pytest, and the parity tests of D6 hold.
@@ -623,11 +623,11 @@ Python, Rust and Swift, the W3C suites of Rust and Kotlin, `rust-server-suite`, 
    documents as a target of its own, so an edit of one moves only the trees that are given its directory. This lifts
    item 4 of the amendment above.
 
-## Amendment of 2026-12-28 (proposed): step (d), the Rust workspace, is not begun
+## Amendment of 2026-12-28: step (d), the Rust workspace, waits for eight cores
 
-Proposed for the owner to decide, who accepted the order of work. Until then no rule of step (d) is written. What is
-measured says so, and what is computed from it (5); the rest is read off the sources (rules_rust 0.75.0, the build
-scripts, the compile gate, bx's records).
+Accepted by the owner on 2026-12-28, the day it was proposed. Point 7 is the decision: the order, and the two figures
+that open step (d) again. It says nothing of the other steps. What is before it is why: measured, computed from what
+was measured (5), or read off the sources (rules_rust 0.75.0, the build scripts, the compile gate, bx's records).
 
 The unit it is about is `workspace-compiles`: `cargo check` of every target with warnings refused (ADR 0196). Clippy is
 judged after the landing, by hosted CI.
@@ -756,35 +756,40 @@ Where Bazel's columns are weakest is the price: at three times it, the eight cor
   turns it on. Whether this site has was not read. In the reading above bx sent no compile away, as the run had no
   image to send it for.
 
-**7. Conclusion: cores first, and step (d) is not begun.** In this order, each read before the next:
+**7. Decided: cores first, and step (d) waits for them.** The owner accepted this order on 2026-12-28:
 
-1. **The unit gets the eight cores it asks for.** It is worth 914 of 1,176 s after a line of the emitter, and nothing
-   has to be written here. The two readings above were given one core, of a machine whose ledger had none free. At the
-   end of the first the ledger had 8 GB free while the machine had 79 GB available, so memory was promised and not
-   used. Were the machines truly full, actions would find no cores on them either, since they pass the same ledgers.
-2. **One command in place of three.** They were parted for a peak of 15.8 GB, when the generator was one crate. The
-   model has the one command at 10 GB on eight cores, under the 13 the unit asks for, and 57 to 97 s shorter. It takes
-   every small compile for 300 MB, so the peak is to be read on eight cores before the script changes.
-3. **The compile cache answers in time.** 156 s become 80 where the generator is left alone.
-4. **If no machine can give eight cores, calls of `rustc` as actions (RFC 0045),** which take no second description of
-   the workspace. Cargo's early start on a library's metadata is lost to an action, and is lost today: a crate waited
-   for the whole of the one before it in both readings, as far as is known by the compile cache's wrapper.
+1. **The unit gets the eight cores it asks for.** By the model it is worth 914 of 1,176 s after a line of the emitter,
+   and nothing has to be written here. The two readings above were given one core, of a machine whose ledger had none
+   free. At the end of the first the ledger had 8 GB free while the machine had 79 GB available, so memory was promised
+   and not used. Were the machines truly full, actions would find no cores on them either, since they pass the same
+   ledgers. How a unit gets what it asks for is bx's to answer.
+2. **The gate is read on eight cores that it really has,** with `scripts/measure_compile_peaks.py` and in landings. The
+   model is held to that reading, and not the reading to the model.
+3. **The Rust workspace goes to Bazel only if that does not do.** Until then no rule of step (d) is written.
+
+**What opens step (d) again.** Either of two, and no other figure of this page:
+
+- **`workspace-compiles` stays above ten minutes with eight cores really given.** The length is that of the unit's
+  command, without its wait for a place, and the cores are those bx says at the end of the run that it gave.
+- **Landings that leave the generator alone become the majority,** counted over the last 100 as in point 2 above: more
+  than 50, where it is 18 today and would be 24 once ADR 0245 has parted the judges.
+
+The first is not far. From an empty directory the model has 439 s on eight cores, and what the readings waited beside
+it makes that about eleven minutes; after a line of the emitter about six and a half. So a landing that finds neither
+its directory nor its cache can pass the ten, and one alone does not say that the gate stays there.
+
+**8. What shortens the gate beside the order.** None of it is decided here, and none needs Bazel:
+
+- **One command in place of three,** 57 to 97 s of the model. They were parted for a peak of 15.8 GB, when the build of
+  the generator was one compile of 9.9 GB. It is 3.6 now. What stands together at the most are the four largest checks
+  with their unit tests, 10.3 GB, and those are in one command in either form. To be read on eight cores.
+- **A compile cache that answers in time.** 156 s become 80 where the generator is left alone.
+- **Calls of `rustc` as actions (RFC 0045),** if no machine can give eight cores. They take no second description of the
+  workspace. Cargo's early start on a library's metadata is lost to an action, and is lost today: a crate waited for
+  the whole of the one before it in both readings, as far as is known by the compile cache's wrapper.
 
 What the module holds is kept for its other user: ADR 0238 builds the generator and the verdict of a deployment's seams
 with it. No landing is judged by the trees themselves.
-
-**8. What would make the step pay.** All of these together, read before a rule is written:
-
-- Points 1 to 3 above are done, and the length of the gate still matters.
-- **Most landings leave alone what a generation is keyed by.** After ADR 0245 parts the judges it would be 24 of these
-  100 and not 18. A program for each language would not bring it to half: up to 73 of them changed the core.
-- The way costs an action well under the half second taken here, read at the site.
-
-Or one alone: **a landing has to judge the lint.** An action keeps the lint of what did not change. bx sends no clippy
-call as an action (RFC 0045, 4.2), and whether the compile cache keeps one was not read.
-
-An earlier text of this amendment, never accepted, asked only whether the longest chain is under half of what the unit
-takes. It is. That was the wrong question, since cargo reaches the same chain with the same cores.
 
 ## References
 
