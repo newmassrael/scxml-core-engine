@@ -1711,7 +1711,9 @@ fn http_fetch_operation() -> String {
 /// record above the bound of one streamed, is refused on the `<invoke>`, by
 /// name, with the `--limit` that repairs it, and so is a streamed body's bound
 /// moved past the largest blob; the same build with the transport's bound
-/// moved too is taken.
+/// moved too is taken. C++ holds a text in place (docs/adr/0086, section 16.12),
+/// so a body of 70 MB is refused there by the bytes it comes to on one stack, and
+/// by no relation of the bounds.
 #[test]
 fn a_build_that_breaks_a_relation_of_the_http_bounds_is_refused_by_name() {
     let doc = http_fetch_operation();
@@ -1738,16 +1740,16 @@ fn a_build_that_breaks_a_relation_of_the_http_bounds_is_refused_by_name() {
             format!("--limit http_response_body={ceiling} or less"),
         ),
     ];
-    let taken: [Vec<String>; 3] = [
+    let taken: [Vec<String>; 2] = [
         vec![
             "http_response_headers=70000".into(),
             "http_response_head=70000".into(),
         ],
-        vec![
-            "http_response_body=70000000".into(),
-            "http_stream_body=70000000".into(),
-        ],
         vec!["http_response_headers=1024".into()],
+    ];
+    let past_a_stack: Vec<String> = vec![
+        "http_response_body=70000000".into(),
+        "http_stream_body=70000000".into(),
     ];
     let args = |limits: &[String], language: &'static str| -> Vec<String> {
         let mut args: Vec<String> = Vec::new();
@@ -1780,6 +1782,19 @@ fn a_build_that_breaks_a_relation_of_the_http_bounds_is_refused_by_name() {
             assert!(ok, "{language} refused {limits:?}: {text}");
         }
     }
+    let given = args(&past_a_stack, "rust");
+    let given: Vec<&str> = given.iter().map(String::as_str).collect();
+    let (ok, text) = run(&given, &doc, &[]);
+    assert!(ok, "rust refused {past_a_stack:?}: {text}");
+    let given = args(&past_a_stack, "cpp");
+    let given: Vec<&str> = given.iter().map(String::as_str).collect();
+    let (ok, text) = run(&given, &doc, &[]);
+    assert!(
+        !ok && text.contains("codegen/inline-value-over-stack-budget")
+            && text.contains("http_response_body=70000000")
+            && !text.contains("codegen/standard-host-bound-relation"),
+        "cpp {past_a_stack:?}: {text}"
+    );
 }
 
 /// `sce-codegen [--limit L]... generate -l rust <document>`, `document` a path
