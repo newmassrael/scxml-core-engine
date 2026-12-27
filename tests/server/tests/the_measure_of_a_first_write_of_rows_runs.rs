@@ -67,9 +67,9 @@ fn each_store_has_its_row_and_no_save_beside_fails() {
     assert_eq!(stores, expected, "{said}");
     assert!(rows.iter().all(|row| row.len() == 14), "{said}");
     // The median of a piece and the longest, the write that names them, and a save alone.
-    let taken = |row: &Vec<&str>| [5, 6, 7, 10].map(|column| row[column]);
     assert!(
-        rows.iter().all(|row| !taken(row).contains(&"0.000")),
+        rows.iter()
+            .all(|row| [5, 6, 7, 10].iter().all(|&column| row[column] != "0.000")),
         "{said}"
     );
 }
