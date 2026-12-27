@@ -244,7 +244,7 @@ pub const VERSIONED_BIN_DIRS: &[(&str, &str, &str)] = &[
 /// becomes `_`:
 ///
 /// ```
-/// use sce_build::toolchain::override_var_for;
+/// use sce_gen_toolchain::toolchain::override_var_for;
 /// assert_eq!(override_var_for("clang"), "SCE_TOOL_CLANG");
 /// assert_eq!(override_var_for("g++"), "SCE_TOOL_GXX");
 /// assert_eq!(override_var_for("arm-none-eabi-gcc"), "SCE_TOOL_ARM_NONE_EABI_GCC");
