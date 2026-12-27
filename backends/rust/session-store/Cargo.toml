@@ -30,7 +30,8 @@ default = ["sqlite"]
 sqlite = ["dep:rusqlite"]
 
 [dependencies]
-rusqlite = { version = "0.37", optional = true }
+# `hooks`: how long the log is after a commit, which the store writes back itself (docs/adr/0248, D8).
+rusqlite = { version = "0.37", optional = true, features = ["hooks"] }
 
 [[test]]
 name = "a_sqlite_session_store_survives_its_process"

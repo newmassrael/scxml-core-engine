@@ -14,13 +14,17 @@
 //! everywhere. Both are locks of the operating system, which lets go of what a process held however
 //! it ended.
 
+use std::cell::Cell;
 use std::error::Error;
+use std::ffi::c_int;
 use std::fs::{self, OpenOptions};
 use std::io;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rusqlite::hooks::Wal;
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 
 use crate::Failure;
@@ -35,12 +39,21 @@ const TURNS: &str = "-turns";
 /// least often, and find the turn taken again each time it did.
 const BETWEEN_LOOKS: Duration = Duration::from_millis(1);
 
+/// How many pages the log has when it is written back into the database, and by how many it grew when
+/// that is tried again after a reader kept it from being whole: what SQLite takes for a log it writes
+/// back by itself, 4 MB with the pages of a store.
+pub(super) const WRITTEN_BACK_AT: u32 = 1_000;
+
 /// The file of a store as its processes write it: the connection this one writes by, and the file
 /// beside the database that they take turns by.
 pub(super) struct SharedFile {
     pub(super) database: Connection,
     /// Nothing is written to its file: a transaction on it is a lock, and is rolled back.
     turns: Connection,
+    /// What the log is written back by, while a transaction of `database` holds the write lock
+    /// ([`Self::write_back`]). It commits nothing.
+    pub(super) writes_back: Connection,
+    pub(super) log: Log,
     /// Whether the commits of `database` sync the log (`synchronous=FULL`). They do but while an
     /// [`Unsynced`] stands.
     synced: bool,
@@ -75,9 +88,16 @@ impl SharedFile {
                 beside.display()
             ))
         })?;
+        // The log is written back in one place, under the write lock, and by no connection itself:
+        // SQLite's own would come after the commit, when another process may already write.
+        database.wal_hook(Some(note_the_log));
+        // A connection of its own, since SQLite writes no log back on one that has a transaction.
+        let writes_back = reading_only(&named)?;
         Ok(Self {
             database,
             turns,
+            writes_back,
+            log: Log::default(),
             synced: true,
         })
     }
@@ -120,13 +140,16 @@ impl SharedFile {
     /// The turn is waited for half of `within` at most, and the database is then asked for without
     /// it: a process that was stopped while it had the turn, and has it still, keeps nobody from a
     /// database that is free.
-    pub(super) fn begin(&mut self, within: Duration) -> rusqlite::Result<Transaction<'_>> {
+    ///
+    /// A log that is due is written back first ([`Self::write_back`]), which `within` does not count:
+    /// it is no wait for another.
+    pub(super) fn begin(&mut self, within: Duration) -> rusqlite::Result<WriteTransaction<'_>> {
         self.sync_again()?;
         self.begin_as_it_is(within)
     }
 
     /// [`Self::begin`], its commit syncing the log or not as the connection is set.
-    fn begin_as_it_is(&mut self, within: Duration) -> rusqlite::Result<Transaction<'_>> {
+    fn begin_as_it_is(&mut self, within: Duration) -> rusqlite::Result<WriteTransaction<'_>> {
         let asked = Instant::now();
         // Let go of as this returns, whether the database was had or not.
         let _turn = match locked(&self.turns, asked + within / 2) {
@@ -134,7 +157,152 @@ impl SharedFile {
             Err(error) if is_held(&error) => None,
             Err(error) => return Err(error),
         };
-        locked(&self.database, asked + within)
+        let mut transaction = locked(&self.database, asked + within)?;
+        let mut copied_whole = None;
+        if self.log.is_due() {
+            let began = Instant::now();
+            copied_whole = self.write_back(&transaction);
+            if copied_whole.is_some() {
+                // This transaction reads the log, as every one does that began before all of it was
+                // in the database, and only one that does not starts it again from its beginning.
+                transaction.rollback()?;
+                transaction = locked(&self.database, asked + within + began.elapsed())?;
+            }
+        }
+        Ok(WriteTransaction {
+            transaction,
+            log: &self.log,
+            copied_whole,
+        })
+    }
+
+    /// Write the log back into the database while `_held` has the write lock (docs/adr/0248, D8), and
+    /// how many pages it had, if all of them were copied: a reader keeps those it does not see yet
+    /// from being. One that failed left the log as it was, and is made again as one a reader stopped.
+    ///
+    /// Nobody starts the log again meanwhile, which takes the write lock. SQLite before 3.51.3 loses
+    /// a commit where another connection does so at the moment a pass begins.
+    fn write_back(&self, _held: &Transaction<'_>) -> Option<u32> {
+        // It answers whether another connection was at it, the pages of the log, and how many of
+        // them are copied: less than none where it could not ask.
+        let told = self
+            .writes_back
+            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+                Ok((row.get(1)?, row.get(2)?))
+            });
+        let (pages, copied): (i64, i64) = told.unwrap_or((-1, -1));
+        let pages = u32::try_from(pages).ok();
+        let copied_whole = pages.filter(|pages| i64::from(*pages) == copied);
+        self.log.written_back(pages, copied_whole.is_some());
+        copied_whole
+    }
+}
+
+/// The log as this process knows it, by its own commits: when it is to be written back.
+/// `docs/formal/LogWriteBack.tla` is the model of it.
+pub(super) struct Log {
+    /// How many pages it had at the last commit, or when it was last written back; none once all of
+    /// them were copied, after which it starts again.
+    pub(super) pages: Cell<u32>,
+    /// How many it has when it is to be written back.
+    pub(super) due: Cell<u32>,
+}
+
+impl Default for Log {
+    fn default() -> Self {
+        Self {
+            pages: Cell::new(0),
+            due: Cell::new(WRITTEN_BACK_AT),
+        }
+    }
+}
+
+impl Log {
+    fn is_due(&self) -> bool {
+        self.pages.get() >= self.due.get()
+    }
+
+    /// It was written back, all of it or not, when it had `pages`, if that is known.
+    fn written_back(&self, pages: Option<u32>, whole: bool) {
+        if whole {
+            self.pages.set(0);
+            self.due.set(WRITTEN_BACK_AT);
+        } else {
+            let pages = pages.unwrap_or(self.pages.get());
+            self.pages.set(pages);
+            self.due.set(pages.saturating_add(WRITTEN_BACK_AT));
+        }
+    }
+
+    /// A commit left it with `pages`; `copied_whole` is how many it had when it was written back for
+    /// that commit's transaction, if it was, and all of it.
+    fn committed(&self, pages: u32, copied_whole: Option<u32>) {
+        if copied_whole.is_some_and(|had| pages > had) {
+            // A reader is in it still, so it did not start again though all of it was copied, and
+            // to write back the few pages of each commit would not let it either.
+            self.due.set(pages.saturating_add(WRITTEN_BACK_AT));
+        } else if pages <= self.pages.get() {
+            // A commit adds a page at least, so the log started again since.
+            self.due.set(WRITTEN_BACK_AT);
+        }
+        self.pages.set(pages);
+    }
+}
+
+thread_local! {
+    /// How many pages the last commit of this thread left in its log, which SQLite tells while it
+    /// makes the commit; 0 for one that wrote none.
+    static LOGGED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// What SQLite calls with the pages of the log as a commit is made. It takes a function and no
+/// closure, so what it was told is read back by the thread that commits.
+fn note_the_log(_: &Wal, pages: c_int) -> rusqlite::Result<()> {
+    LOGGED.set(u32::try_from(pages).unwrap_or(0));
+    Ok(())
+}
+
+/// A connection to the database `named` that writes no page of its own and no log back by itself.
+pub(super) fn reading_only(named: &Path) -> rusqlite::Result<Connection> {
+    let connection = Connection::open(named)?;
+    connection.pragma_update(None, "query_only", "ON")?;
+    connection.pragma_update_and_check(None, "wal_autocheckpoint", 0, |_| Ok(()))?;
+    Ok(connection)
+}
+
+/// A transaction that holds the database's write lock from its start ([`SharedFile::begin`]). It is
+/// rolled back where it is dropped.
+pub(super) struct WriteTransaction<'a> {
+    transaction: Transaction<'a>,
+    log: &'a Log,
+    /// How many pages the log had when all of it was written back for this transaction, if it was.
+    copied_whole: Option<u32>,
+}
+
+impl WriteTransaction<'_> {
+    /// Keep what was written, and note what the log has become.
+    pub(super) fn commit(self) -> rusqlite::Result<()> {
+        LOGGED.set(0);
+        self.transaction.commit()?;
+        let pages = LOGGED.get();
+        if pages > 0 {
+            self.log.committed(pages, self.copied_whole);
+        }
+        Ok(())
+    }
+}
+
+impl<'a> Deref for WriteTransaction<'a> {
+    type Target = Transaction<'a>;
+
+    fn deref(&self) -> &Transaction<'a> {
+        &self.transaction
+    }
+}
+
+impl<'a> DerefMut for WriteTransaction<'a> {
+    fn deref_mut(&mut self) -> &mut Transaction<'a> {
+        &mut self.transaction
     }
 }
 
@@ -147,7 +315,7 @@ pub(super) struct Unsynced<'a> {
 
 impl Unsynced<'_> {
     /// [`SharedFile::begin`], its commit not synced.
-    pub(super) fn begin(&mut self, within: Duration) -> rusqlite::Result<Transaction<'_>> {
+    pub(super) fn begin(&mut self, within: Duration) -> rusqlite::Result<WriteTransaction<'_>> {
         self.file.begin_as_it_is(within)
     }
 }

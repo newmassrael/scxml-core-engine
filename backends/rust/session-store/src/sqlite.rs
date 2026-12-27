@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Transaction};
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::audit::{
     rules as audit_rules, AuditAppend, AuditCheckpoint, AuditHead, AuditRow, AuditStore, Chain,
@@ -61,7 +61,7 @@ mod turns;
 #[cfg(test)]
 mod tests;
 
-use processes::SharedFile;
+use processes::{reading_only, SharedFile, WriteTransaction};
 use turns::{Asks, Turn, Turns};
 
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
@@ -618,8 +618,8 @@ const LAYOUT_24: &str = "
 /// returned survives a power loss, which is what lets the host core release a reply only once the
 /// checkpoint that produced it is written (ADR 0107, D5).
 ///
-/// A handle is two connections: one that writes, and one that only reads, so that no read waits for
-/// a write, of this process or of another (docs/adr/0248, D1). A write answers after its commit, and
+/// A handle is one connection that writes, and one that only reads, so that no read waits for a write,
+/// of this process or of another (docs/adr/0248, D1). A write answers after its commit, and
 /// a read begun after that sees it. A read is one transaction however many statements it makes, so
 /// what it answers is of one commit; what a write reads to decide by, it reads in its own. Several
 /// handles may be open on one file, in one process or in several, which is how two server processes
@@ -644,6 +644,11 @@ const LAYOUT_24: &str = "
 /// The processes that write one file take turns at it as well (docs/adr/0248, D7), by a lock on an
 /// empty file beside it, `<file>-turns`: a process that writes on and on, as one under load does,
 /// does not pass another that waits.
+///
+/// The log is written back into the database by a write that finds it a thousand pages long, before
+/// its own transaction and while it holds the write lock (docs/adr/0248, D8), by a third connection of
+/// the handle. No connection does so by itself. SQLite before 3.51.3 may lose a commit where one
+/// process writes the log back as another starts it again, and nobody starts it without that lock.
 pub struct SqliteStore {
     /// The connection every read goes through and no write: SQLite refuses it one.
     reading: Arc<Mutex<Connection>>,
@@ -707,9 +712,8 @@ impl SqliteStore {
         // Opened once the file is in WAL mode, where a read sees the last commit made before it and
         // waits for no write. It has the bound too: SQLite answers a reader that the database is
         // busy while a log is recovered, or while the last other connection closes.
-        let reading = Connection::open(path)?;
+        let reading = reading_only(path)?;
         reading.busy_timeout(busy_timeout)?;
-        reading.pragma_update(None, "query_only", "ON")?;
         Ok(Self {
             reading: Arc::new(Mutex::new(reading)),
             writer: Arc::new(Writer {
@@ -958,7 +962,7 @@ fn lay_out(file: &mut SharedFile, within: Duration) -> Result<(), Failure> {
 
 /// A transaction that holds the write lock from its start (see [`SqliteStore`]). It is waited for no
 /// longer than what is left of the call's bound.
-fn begin<'a>(writing: &'a mut Writing<'_>) -> rusqlite::Result<Transaction<'a>> {
+fn begin<'a>(writing: &'a mut Writing<'_>) -> rusqlite::Result<WriteTransaction<'a>> {
     let left = writing.turn.left();
     writing.file.begin(left)
 }

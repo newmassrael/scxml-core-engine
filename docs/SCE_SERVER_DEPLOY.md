@@ -767,11 +767,12 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
 - **The system's SQLite.** The store links SQLite 3.14 or later, found through `pkg-config`, or `vcpkg` on Windows
   with MSVC, and compiles no copy of its own (the crate documentation of `sce-rust-session-store` says how to build
   where none is installed). Its security fixes are the system's.
-  - Where two processes share a store, as section 6 deploys them, link SQLite 3.51.3 or later, or 3.50.7 or 3.44.6 of
-    the earlier ones, or a package of an older one that its maker says has the repair of the "WAL-reset bug"
-    (<https://sqlite.org/wal.html>, section 11). Without it, a process that begins to write the log back at the moment
-    another starts the log again can leave a commit out of the database file for good. SQLite's makers call it rare.
-    One process that opened its store once writes the log back in the turn of a write, and does not meet it.
+  - The store does not meet the "WAL-reset bug" of SQLite before 3.51.3 (<https://sqlite.org/wal.html>, section 11), by
+    which a commit is lost where one connection writes the log back as another starts it again: its processes write it
+    back only while they hold the write lock (ADR 0248, D8). A program beside them that writes to the file or writes
+    its log back is not held to that: a backup tool, a person's `sqlite3` on the live file, and a server of a build
+    before this one while an upgrade runs beside it. For such a deployment link SQLite 3.51.3 or later, or 3.50.7 or
+    3.44.6 of the earlier ones, or a package whose maker says that it has the repair, and give the program the same.
 - **Durable on return.** The database is in WAL mode with `synchronous=FULL`: a write that returned survives a power
   loss. The store refuses to open a file it cannot put in WAL mode, or that does not take `synchronous=FULL`.
 - **A local file system.** WAL keeps an index in shared memory beside the database, so the file lives on a local file
@@ -804,8 +805,13 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   session it tried last when it is called again. So a pass over all of a pool's sessions waits for a locked store once,
   an exchange waits for it once whatever it carries, and a session that can never be saved holds up no other. A store
   written for a program says `Failure::refused` for what concerns the one session.
-- **Reads wait for no write** (ADR 0248, D1). A store holds two connections to its file, one that writes and one that
-  only reads. A read is answered from the last commit while a write waits or is made.
+- **Reads wait for no write** (ADR 0248, D1). A store holds a connection to its file that writes and one that only
+  reads. A read is answered from the last commit while a write waits or is made.
+- **The log is written back by a write** (ADR 0248, D8). Once `<file>-wal` holds a thousand pages, 4 MB, the next write
+  copies them into the database before its own, by a third connection, and the log starts again from its beginning. The
+  writes of every process wait for that, on a disk under load as long as it takes to sync the file. A reader that stands
+  for long, a copy made in one read transaction for instance, keeps the log from starting again: it grows by what is
+  written meanwhile, and needs the room.
 - **Many writes, one sync** (ADR 0109, D15). The pool writes the checkpoints of its sessions, and the acknowledgements
   of its durable clients, in batches (`SessionStore::write_many`): one `IMMEDIATE` transaction, one savepoint per write,
   one sync of the log at the commit. A write refused for its version or its fence, or one the database refuses part
@@ -1110,8 +1116,9 @@ What carries over, and what follows for a server:
 - **The callers of the others wait for one piece or for the write that names them**, 0.13 to 0.33 s in memory. On the
   disk the longest wait was 0.5 to 3.9 s, and it is the disk's: a save with nothing written beside it took up to 3.6 s
   there, and of the pieces, whose median is some milliseconds, the longest took seconds: by the code one whose commit
-  found a thousand pages in the log, wrote them back to the file and synced both. The store bounds how long a save
-  waits for its turn, 5 s, and fails it then. It does not bound a sync, and nothing does. A disk whose syncs take
+  found a thousand pages in the log, wrote them back to the file and synced both. The write that finds them does so
+  since, before its own (ADR 0248, D8), and the others wait for it as they did for the commit. The store bounds how long
+  a save waits for its turn, 5 s, and fails it then. It does not bound a sync, and nothing does. A disk whose syncs take
   seconds is too slow for a server, with or without tables.
 - **A piece is 4,096 rows and 1 MiB.** Its size makes no difference that stands out from that of the disk's load, and a
   larger one is let go of sooner. Its median is short beside the period leases are renewed in, which is looked at

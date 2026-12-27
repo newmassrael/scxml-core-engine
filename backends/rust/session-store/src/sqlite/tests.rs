@@ -8,8 +8,9 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use rusqlite::{ErrorCode, TransactionBehavior};
+use rusqlite::{ErrorCode, Transaction, TransactionBehavior};
 
+use super::processes::WRITTEN_BACK_AT;
 use super::*;
 use crate::tables::TableWrite;
 
@@ -205,9 +206,9 @@ fn pages_logged(scratch: &Scratch, store: &SqliteStore, fence: u64, rows: &[Tabl
         .file
         .lock()
         .expect("the connection that writes")
-        .database
-        .pragma_update_and_check(None, "wal_autocheckpoint", 0, |_| Ok(()))
-        .expect("a log that is not written back");
+        .log
+        .due
+        .set(u32::MAX);
     let log = scratch.path().join("sessions.db-wal");
     let length = || std::fs::metadata(&log).expect("the log").len();
     let before = length();
@@ -262,6 +263,111 @@ fn a_table_is_staged_by_its_keys_with_less_than_half_the_pages() {
         pages[0],
         pages[1]
     );
+}
+
+/// Write the session `k` once more: some hundred pages, of which few are the database's for the first
+/// time.
+fn write_a_hundred_pages(store: &SqliteStore, version: u64, fence: u64) -> Result<u64, WriteError> {
+    SessionStore::put(store, "k", &[7; 400_000], None, version, fence)
+}
+
+/// How many pages the log of `store` had at its last commit, and how many it has when it is to be
+/// written back.
+fn log_of(store: &SqliteStore) -> (u32, u32) {
+    let file = store
+        .writer
+        .file
+        .lock()
+        .expect("the connection that writes");
+    (file.log.pages.get(), file.log.due.get())
+}
+
+/// The log is written back by a write that has the database's write lock and by nothing else
+/// (docs/adr/0248, D8): not by a commit, which has let go of it, nor by a write that waits for it, nor
+/// by a connection on its own account. SQLite before 3.51.3 loses a commit where a log is written back
+/// beside the write of another process. Red if a connection is left the setting it is opened with.
+#[test]
+fn the_log_is_written_back_by_a_write_that_has_the_database_and_by_nothing_else() {
+    const BOUND: Duration = Duration::from_millis(300);
+    let scratch = Scratch::new("written-back");
+    let store = SqliteStore::open_with_busy_timeout(scratch.database(), BOUND).expect("the store");
+    let lease = store.acquire("k", "a", 1_000, 0).expect("a lease");
+    {
+        let file = store
+            .writer
+            .file
+            .lock()
+            .expect("the connection that writes");
+        let reading = store.reading.lock().expect("the connection that reads");
+        for connection in [&file.database, &file.writes_back, &reading] {
+            let pages: u32 = connection
+                .pragma_query_value(None, "wal_autocheckpoint", |row| row.get(0))
+                .expect("the setting");
+            assert_eq!(pages, 0, "a connection that writes the log back by itself");
+        }
+    }
+    let database = || {
+        let held = std::fs::metadata(scratch.database()).expect("the database");
+        held.len()
+    };
+    let before = database();
+    let mut version = 0;
+    while log_of(&store).0 < WRITTEN_BACK_AT {
+        version = write_a_hundred_pages(&store, version, lease.fence).expect("a write");
+        assert_eq!(database(), before, "a commit wrote the log back");
+    }
+    let mut other = Connection::open(scratch.database()).expect("another process's connection");
+    let held = holding(&mut other);
+    write_a_hundred_pages(&store, version, lease.fence).expect_err("a write without the database");
+    assert_eq!(database(), before, "a write that waited wrote the log back");
+    held.rollback().expect("the database let go of");
+
+    write_a_hundred_pages(&store, version, lease.fence).expect("the write that writes it back");
+    assert!(database() > before, "the log was not written back");
+    let (pages, due) = log_of(&store);
+    assert!(
+        pages < WRITTEN_BACK_AT / 2 && due == WRITTEN_BACK_AT,
+        "the log did not start again: {pages} pages, due at {due}"
+    );
+    let kept = store.load("k").expect("a read").expect("the session");
+    assert_eq!(kept.stored.state, [7; 400_000]);
+}
+
+/// A reader that stands keeps the log from starting again, so it grows; and the writes meanwhile try to
+/// write it back once for as many pages as it grew by, and not each of them. Once the reader is gone
+/// it starts again within as many (docs/adr/0248, D8). Red if a log that was not written back whole is
+/// due at the next write.
+#[test]
+fn a_log_a_reader_stands_in_is_tried_again_once_it_grew_as_much() {
+    let scratch = Scratch::new("a-reader-stands");
+    let (store, mut version, lease) = holding_one(&scratch);
+    let reader = Connection::open(scratch.database()).expect("a reader");
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM leases;")
+        .expect("a read that stands");
+    let mut tried = vec![log_of(&store).1];
+    while log_of(&store).0 < 3 * WRITTEN_BACK_AT {
+        version = write_a_hundred_pages(&store, version, lease.fence).expect("a write");
+        let due = log_of(&store).1;
+        if tried.last() != Some(&due) {
+            tried.push(due);
+        }
+    }
+    assert!(tried.len() >= 3, "{tried:?}");
+    assert!(
+        tried
+            .windows(2)
+            .all(|two| two[1] >= two[0] + WRITTEN_BACK_AT),
+        "due at {tried:?}"
+    );
+
+    reader.execute_batch("ROLLBACK").expect("the reader's end");
+    let grown = log_of(&store).0 + 2 * WRITTEN_BACK_AT;
+    while log_of(&store).0 >= WRITTEN_BACK_AT {
+        version = write_a_hundred_pages(&store, version, lease.fence).expect("a write");
+        assert!(log_of(&store).0 < grown, "the log did not start again");
+    }
+    assert_eq!(log_of(&store).1, WRITTEN_BACK_AT);
 }
 
 /// Leave the file of `store` room for `more` pages past those it has.
