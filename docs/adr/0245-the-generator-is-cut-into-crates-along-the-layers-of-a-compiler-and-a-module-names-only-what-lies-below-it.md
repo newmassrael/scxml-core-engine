@@ -907,3 +907,43 @@ alone, with each crate above only those it names, and this count puts the crates
 **What reopens it.** Either of two: the build that stops where an answer is unchanged (Bazel, ADR 0237) becomes what
 most of CI's compile time is spent in, or the seconds a mean commit would save are measured on compiled crates, and not
 computed as here, and are several times the 15 and the 65.
+
+## Amendment (2026-12-28): a build script links what generates, and no judge
+
+The next step after the cut that has landed, decided here and not yet built.
+
+**What a line of the Rust runtime costs.** The line was added to `backends/rust/runtime/src/lib.rs` and the workspace
+checked as a commit checks it, after the first cut and before the second (2026-12-27, one core given, processor
+seconds): 1,419 s, against 1,472 s for a line of the generator's own `parser.rs` and 2,071 s from nothing. The core is
+neither built nor checked again for it, as D5 has it. What goes again and is no user of the runtime:
+
+| What | Seconds | Why |
+|---|---|---|
+| The build scripts of the crates that hold generated code | 409 | they link `sce-build`, which links the judges |
+| The core's unit tests, listed and checked | 113 | a dev-dependency, for two modules of tests |
+
+The judges are what reaches the runtime: `sce-gen-formal` reads the bounds of its queues and the form of a payload,
+`sce-gen-ttcn3` runs its macrostep and its reader of a trace. A build script asks for none of it. It is the generator
+itself, by `cli::main`, and that module holds every command, those of the judges among them. The 178 actions the tree
+manifests declare run four commands, `generate`, `orchestrate`, `generate-w3c` and `generate-conformance`.
+
+**Decision.**
+
+- **The commands are parted by what they need.** A crate below `sce-build`, on the core and the emitter, holds the
+  commands that write code, the action layer and what a build script calls. It links neither `sce-gen-formal` nor
+  `sce-gen-ttcn3`, so the boundary is held by the compiler: a generation that asked a judge would not build.
+  `sce-build` stays the package of the program, with every command, the judges' beside those.
+- **A generation is named by the crate that writes it.** The digest an action states covers the sources of that crate
+  and of those it links. The program and a build script state the same one, so either finds what the other recorded.
+  The digest of the whole program stays for `verify-generator` and for the records a judge writes.
+- **The unit tests of the core that call the runtime** (`forge::payload_schema`, `forge::payload_record`) become
+  modules of a group of `sce-build`'s tests, which link the runtime already, and the core loses the dev-dependency.
+- **What the emitter and the core read of a runtime stays**: `policy.rs`, for the names in it, and the harness of the
+  W3C suite. A line of either is a change of what is generated.
+
+**What it is worth.** Of the 1,419 s, some 520 to 550: a sum of the parts above, not a measurement. The rest is the
+runtime's own users, which a change of it has to compile again. A generation recorded before a change of the runtime or
+of a judge answers after it too, in a build and in the actions the landing queue derives with.
+
+**What it does not change.** The features and the profile of the generator stay in the name an action gives it, since
+the core and the emitter are what they change. A line of the core or of the emitter runs every build script as before.
