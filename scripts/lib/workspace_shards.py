@@ -174,7 +174,9 @@ PACKAGE_UNMEASURED_SECONDS: dict[str, float] = {"sce-rust-tests": 7}
 # spent resolving the generator: a job of regen-reproduces copies the generator
 # its dependency built into the worktree it regenerates, where resolving it is
 # one check of the binary's witness. A step the table does not hold is given
-# the median of the table.
+# the median of the table. The forge goldens' figure is of a test that compiled
+# what it wrote as well, which it has not done since 2026-12-28; no run has read
+# the step since, and most of it is the compile of the generator's library.
 REGEN_SECONDS: dict[str, float] = {
     "runtime-rust": 0,
     "runtime-kotlin": 0,

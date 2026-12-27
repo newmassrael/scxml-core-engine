@@ -4121,6 +4121,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sce-forge-goldens"
+version = "0.1.0"
+dependencies = [
+ "sce-build",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "sce-forge-runtime"
 version = "0.1.0"
 dependencies = [

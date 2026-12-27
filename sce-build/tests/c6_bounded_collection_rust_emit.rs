@@ -12,7 +12,7 @@
 //! slot whose generation would reach `SlotIndex::RETIRED` is retired.
 //!
 //! Test strategy follows the existing `rust_golden_syn_gate`
-//! precedent in `forge_conformance.rs`: parse the emitted Rust
+//! precedent in `forge_goldens`: parse the emitted Rust
 //! through `syn::parse_file` to confirm syntactic validity, then
 //! grep for emit-shape invariants. This is cheaper than standing
 //! up rustc and catches the template-layer regressions that matter

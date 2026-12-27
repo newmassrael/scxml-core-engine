@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-// The generator names no path of the machine that built it. Two gates hold the
-// program to that with one function of the gate library
-// (`sce_gate_generator_names_no_machine`, scripts/gates/lib.sh):
-// `codegen-build`, of the program `cargo build` leaves, and `forge-goldens`, of
-// the one `cargo test` builds beside its test. What the second rests on is held
-// here, by a program built the same way:
-//   * `cargo test` leaves the generator in the place the gates look for it;
+// The generator names no path of the machine that built it. The gate
+// `codegen-build` holds the program `cargo build` leaves to that with a function
+// of the gate library (`sce_gate_generator_names_no_machine`, scripts/gates/lib.sh),
+// and scripts/build_codegen_product.sh holds the one a landing makes to it with the
+// same reader. What the function rests on is held here, by the program `cargo test`
+// builds beside this test:
+//   * `cargo test` leaves the generator in the place the gate looks for it;
 //   * that program passes the check of the checkout in the profile `test`, whose
 //     optimisation is not the one of `cargo build`;
 //   * the check refuses what it is there to refuse, and calls a file it cannot

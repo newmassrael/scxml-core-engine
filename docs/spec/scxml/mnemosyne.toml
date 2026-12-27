@@ -346,6 +346,10 @@ scan_exclusions = [
     # `sce-build/tests/` until 2026-12-27. Measured then over its 98 Rust sources: three cite
     # this workspace, and each section of theirs is cited in a tree `paths` reads.
     "sce-repository-tests/",
+    # The test that compares the generator's output with its goldens, which stood in
+    # `sce-build/tests/` until 2026-12-28. Measured then over its one Rust source: it cites
+    # the synthesis ledger and nothing here.
+    "sce-forge-goldens/",
     "tests/",
     # The example of a test manager (`sce-example-test-manager`, ADR 0247), which knows of no
     # statechart. Measured 2026-12-27 over its 11 Rust sources: not one carries a `§` citation, so

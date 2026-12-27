@@ -79,6 +79,7 @@ scan_exclusions = [
     "backends/",
     "sce-build/",
     "sce-build-wasm/",
+    "sce-forge-goldens/",
     "sce-repository-tests/",
     "sce-revision/",
     "sce-specs/",

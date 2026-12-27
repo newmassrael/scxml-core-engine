@@ -1035,11 +1035,12 @@ sce_gate_codegen_built() {
 # ELF only: `objcopy --strip-debug` is what separates the two readings, and the
 # generator a cache keeps is built on Linux.
 #
-# The last check of the two gates whose cargo command builds the program:
-# `codegen-build`, of the one `cargo build` leaves, and `forge-goldens`, of the
-# one `cargo test` builds beside its test, in the same place. The second is what
-# judges it in a landing that runs `codegen-build` for no gate (`judged_by` in
-# that gate's entry).
+# The last check of `codegen-build`, of the program `cargo build` leaves. A
+# landing makes the program once, for every unit that runs it, by a script that is
+# no gate's (scripts/build_codegen_product.sh). That one looks for the same paths,
+# with the same reader (`sce_paths_named_in`), before it hands the program out, and
+# so judges this where a landing runs `codegen-build` for no gate or gives it the
+# program (`judged_by` in that gate's entry).
 #
 # Usage: sce_gate_generator_names_no_machine [generator], by default the one
 # cargo left in this checkout (`sce_codegen_built`). It ends the gate where the

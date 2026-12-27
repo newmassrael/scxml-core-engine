@@ -16,9 +16,9 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test forge_conformance
+mutation_tests -p sce-forge-goldens -p sce-gen-core --lib --test forge_goldens
 mutation_targets sce-build/src/forge/expr.rs
-mutation_oracles sce-build/src/forge/expr.rs sce-build/tests/forge_conformance.rs
+mutation_oracles sce-build/src/forge/expr.rs sce-forge-goldens/tests/forge_goldens.rs
 
 mutation_case "an index converts from the type it is inferred to" <<'PY'
 edit("sce-build/src/forge/expr.rs",

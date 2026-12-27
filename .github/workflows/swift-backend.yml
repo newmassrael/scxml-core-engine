@@ -56,6 +56,7 @@ on:
       - 'sce-build/tests/the_emitted_transition_table_equals_the_export.rs'
       - 'sce-build/tests/the_emitted_transition_function_equals_the_producer.rs'
       - 'sce-build/tests/common/**'
+      - 'sce-forge-goldens/Cargo.toml'
       - 'sce-repository-tests/Cargo.toml'
       - 'sce-repository-tests/src/**'
       - 'sce-build/tests/fixtures/static_datamodel/**'

@@ -672,3 +672,45 @@ rests on the run of 2026-11-26, which built four at once and ended green. No com
 more units since. So a gate says at the end of each build what its processes held at most, with the jobs and the
 memory of the machine (`sce_gate_build`). Above three quarters of the machine, the rule has to take memory into
 account. The figure leaves out the files the kernel keeps in memory while there is room, which `memory.peak` counts.
+
+## Amendment, 2026-12-28: a landing compares the goldens, and hosted CI compiles what is generated
+
+`forge_conformance` asked two things of each document: that the generator writes the golden of tests/forge/expected,
+and that what it writes compiles, keeps its lints and runs. The gate `forge-goldens` ran all of it. By the figures of
+the amendment on the profile of the goldens, the compilers the cases start took 410 s of processor time and the
+generator's own process, which writes and compares, 44. The first question is what this gate is for: a golden the
+generator no longer writes lands red on main, and every landing after it is judged on a red base. The second is what
+hosted CI judges of everything else that is built, and a follow-up commit repays it.
+
+**The comparing cases are a package of their own**, `sce-forge-goldens`, with `sce-build`, under the features of its
+command line, and `syn` as all it is built with. It has one test for each golden, 1,180 of them, and one for each of the
+two files a tree of goldens shares. The gate and the action `regen-forge-goldens` run it, in the profile `dev`:
+`cargo test --profile dev -p sce-forge-goldens --test forge_goldens`. It starts no compiler, so the unit asks a machine
+for no JDK, Go, Kotlin or nightly, and nothing in it can be skipped. Its inputs name the generator's sources and the
+documents, and no longer the runtimes or the tests of `sce-build`: an edit of one of those moves no golden and starts
+neither the gate nor the action.
+
+**What stays in `forge_conformance`** are the 319 cases that compile, run or lint what is generated, or hold a text to
+something other than a golden. `workspace-tests` runs them on hosted CI. So does the author: whoever moves a golden runs
+`cargo test -p sce-build --features cli --test forge_conformance` before handing the change over, since no landing will.
+
+**How late a golden that does not compile is seen.** `forge_conformance` is in the first of the four shards of
+rust-workspace-tests.yml. In the runs 52081463848 and 52098983555 of 2026-12-27 it ended 38 and 35 minutes after its
+shard began, and the shard 43 and 39 minutes after. The shards began 122 and 104 minutes after the push, for a runner
+or for the run before, so the answer was there two and a half hours after it. A push that supersedes a waiting run
+cancels it, and then the next run answers.
+
+**What holds it.** That every golden is still compared: `every_golden_of_the_directory_is_compared_once` holds the
+names of the rows to the files of the directory, both ways, so a golden no row names and a row with no golden each fail
+the gate. That the action writes what the gate reads: `a-gate-judges-the-oracles-an-action-writes`, as before, and
+`a_moved_golden_names_the_command_that_writes_it`, which moved with the goldens.
+
+**What the gate no longer builds is the program.** `cargo test` built it beside a test of `sce-build`, and
+`codegen-build` stood aside in a landing because of that: `forge-goldens` judged that the program links and that it
+names no path of a machine. A landing makes the program once, by `[actions.sce-codegen]` of bx.toml, before the judge
+starts; its script links it with that command line and looks for the same paths with the same reader before it hands the
+program out. So the action judges both now, and `a-prerequisite-says-what-judges-it` counts a check an action's script
+makes by its reader (`CHECK_MADE_WITH`). Beside the action stands `forge-goldens`, which compiles the library.
+
+**Not measured yet**: the unit in a landing. It was 490.4 s on 2026-12-25; its entry holds an estimate of 240 until the
+first landing has run it.

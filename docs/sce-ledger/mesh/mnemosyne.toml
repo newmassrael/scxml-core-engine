@@ -236,6 +236,10 @@ scan_exclusions = [
     # which stood under `sce-build/` until 2026-12-27. Measured then over its 98 Rust sources:
     # one cites this workspace, §mesh-9.6.3, which the engine's headers cite too.
     "sce-repository-tests/",
+    # The test that compares the generator's output with its goldens (`sce-forge-goldens/`),
+    # which stood under `sce-build/` until 2026-12-28. Measured then over its one Rust source:
+    # it cites the synthesis ledger and nothing here.
+    "sce-forge-goldens/",
     # The judgment of a revision of a requirement list (`sce-revision/`): no Mesh code and,
     # measured 2026-10-09 over its 4 Rust sources, no `§` citation of any ledger.
     "sce-revision/",

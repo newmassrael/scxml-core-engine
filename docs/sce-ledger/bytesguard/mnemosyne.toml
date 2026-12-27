@@ -68,6 +68,9 @@ paths = [
     # The tests that read the tree and link nothing of the generator, which stood in
     # `sce-build/tests` until 2026-12-27.
     "sce-repository-tests",
+    # The test that compares the generator's output with its goldens, which stood in
+    # `sce-build/tests` until 2026-12-28.
+    "sce-forge-goldens",
     "backends/rust/runtime/src",
     "backends/c/forge-runtime",
     # Source subdirs only: the parent holds a gitignored `build/` whose artifacts

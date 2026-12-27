@@ -42,6 +42,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'sce-build-wasm/Cargo.toml'
+      - 'sce-forge-goldens/Cargo.toml'
       - 'sce-repository-tests/Cargo.toml'
       - 'sce-revision/Cargo.toml'
       - 'sce-specs/Cargo.toml'

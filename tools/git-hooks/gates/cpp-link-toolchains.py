@@ -32,7 +32,8 @@
     # finds them, and the image whose toolchains it runs on. The workflow's
     # `paths:` lists every one, which `ci-only-coverage` holds.
     "extra": ["sce-build/tests/a_cpp_machine_runs_its_links_as_the_c11_machine_does.rs",
-              "sce-build/tests/common/**", "sce-repository-tests/Cargo.toml",
+              "sce-build/tests/common/**", "sce-forge-goldens/Cargo.toml",
+              "sce-repository-tests/Cargo.toml",
               "sce-repository-tests/src/**", "tests/link_cpp/**",
               "tests/forge/conformance/link_events/**", "sce/**",
               "backends/cpp/forge-runtime/include/**",

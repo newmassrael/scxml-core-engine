@@ -13,15 +13,16 @@
 #
 # The oracle is `sce-build/tests/forge_conformance.rs`: a text of 255 bytes and a
 # payload of 300 read by the lent form at `Inline`, by a growing profile and by a
-# deployment of four, the refusals of each form that cannot hold them, and the
-# goldens' largest frame of every codec that embeds a body.
+# deployment of four, the refusals of each form that cannot hold them, and in
+# `sce-forge-goldens/tests/forge_goldens.rs` the largest frame of every codec that
+# embeds a body.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --test forge_conformance
+mutation_tests -p sce-build -p sce-forge-goldens --features cli --test forge_conformance --test forge_goldens
 mutation_targets sce-build/src/forge/model.rs sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/codec_size.rs
-mutation_oracles sce-build/tests/forge_conformance.rs
+mutation_oracles sce-build/tests/forge_conformance.rs sce-forge-goldens/tests/forge_goldens.rs
 
 # A bound read off the document alone calls a text whose length a `u8` carries
 # unbounded. Killed by `a_byte_string_with_no_bound_reads_what_its_frame_holds`

@@ -24,13 +24,12 @@
     # leaves: no unit of a landing is without one, so this gate's own command is
     # run by none.
     "judged_by": {
-        "forge-goldens": "that the generator compiles and links with its "
-                         "command line, and that the program names no path of "
-                         "the machine that built it: its cargo test builds "
-                         "the program in the profile `test`, with the features "
-                         "the dev-dependencies add",
-        "sce-codegen": "that it compiles with the features its own manifest "
-                       "asks for, before the judge starts",
+        "forge-goldens": "that the generator's library compiles with the "
+                         "features of its command line, in the profile `dev`, "
+                         "and writes the goldens",
+        "sce-codegen": "that the generator compiles and links with its command "
+                       "line, before the judge starts, and that the program "
+                       "names no path of the machine that built it",
         "nl-ir-closure": "the same after the landing, by the command of this "
                          "gate's own script",
     },

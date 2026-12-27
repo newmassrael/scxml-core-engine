@@ -187,10 +187,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/tests/forge_conformance.rs",
-          "kind": "references"
-        },
-        {
           "file": "schemas/sce-forge-ext.xsd",
           "kind": "references"
         },
@@ -395,6 +391,10 @@
         {
           "file": "sce-build/src/forge/call_target.rs",
           "symbol": "COLLECTION_MUTATING_METHODS",
+          "kind": "references"
+        },
+        {
+          "file": "sce-forge-goldens/tests/forge_goldens.rs",
           "kind": "references"
         }
       ]
@@ -1244,11 +1244,6 @@
         },
         {
           "file": "sce-build/tests/forge_conformance.rs",
-          "symbol": "assert_sidecar_forge_lang",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/tests/forge_conformance.rs",
           "symbol": "rustc_compile_codec_set",
           "kind": "references"
         },
@@ -1663,6 +1658,10 @@
           "file": "sce-build/crates/emit/src/forge/generator.rs",
           "symbol": "varint_encode_block",
           "kind": "implements"
+        },
+        {
+          "file": "sce-forge-goldens/tests/forge_goldens.rs",
+          "kind": "references"
         }
       ]
     },
@@ -2870,6 +2869,10 @@
           "file": "sce-build/crates/emit/src/forge/generator.rs",
           "symbol": "lower_algorithm_consts",
           "kind": "implements"
+        },
+        {
+          "file": "sce-forge-goldens/tests/forge_goldens.rs",
+          "kind": "references"
         }
       ]
     },
@@ -3614,10 +3617,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/tests/forge_conformance.rs",
-          "kind": "references"
-        },
-        {
           "file": "schemas/sce-forge-ext.xsd",
           "kind": "references"
         },
@@ -3695,6 +3694,10 @@
           "file": "sce-build/crates/emit/src/conformance.rs",
           "symbol": "lang_supports_fixture",
           "kind": "implements"
+        },
+        {
+          "file": "sce-forge-goldens/tests/forge_goldens.rs",
+          "kind": "references"
         }
       ]
     },
@@ -3750,10 +3753,6 @@
           "file": "sce-build/src/forge/parser.rs",
           "symbol": "parse_algorithm",
           "kind": "implements"
-        },
-        {
-          "file": "sce-build/tests/forge_conformance.rs",
-          "kind": "references"
         },
         {
           "file": "tools/codegen/templates/forge/c/algorithm.h.jinja2",
@@ -3847,6 +3846,10 @@
           "file": "sce-build/crates/emit/src/forge/generator.rs",
           "symbol": "of",
           "kind": "implements"
+        },
+        {
+          "file": "sce-forge-goldens/tests/forge_goldens.rs",
+          "kind": "references"
         }
       ]
     },
@@ -6465,10 +6468,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/tests/forge_conformance.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/platform_class.rs",
           "kind": "references"
         },
@@ -6484,6 +6483,10 @@
         },
         {
           "file": "sce-build/crates/emit/src/mesh/deploy.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-forge-goldens/tests/forge_goldens.rs",
           "kind": "references"
         }
       ],
@@ -10705,6 +10708,36 @@
       "target_kind": "section",
       "target_id": "synth-5-A",
       "reason": "the generator's printers and what stands on them are the crate sce-gen-emit, and a symbol moved with its file (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-A",
+      "reason": "the comparing cases that cite it are sce-forge-goldens since 2026-12-28"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-J-4",
+      "reason": "the comparing cases that cite it are sce-forge-goldens since 2026-12-28"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-J-5",
+      "reason": "the comparing cases that cite it are sce-forge-goldens since 2026-12-28"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-7",
+      "reason": "the comparing cases that cite it are sce-forge-goldens since 2026-12-28"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "the comparing cases became rows of sce-forge-goldens and the function is gone"
     }
   ],
   "frames": {},

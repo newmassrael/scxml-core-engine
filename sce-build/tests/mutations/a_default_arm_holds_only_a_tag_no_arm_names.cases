@@ -8,16 +8,16 @@
 # (docs/adr/0065 §6 R3), so its encode has no tag to refuse. Each case widens
 # what the type admits: the tags the arms name, or the values past the tag's
 # bits, which the encode would then write into a bit-range that does not hold
-# them. The Rust goldens of `forge_conformance`, which hold the generated text
+# them. The Rust goldens (`forge_goldens`), which hold the generated text
 # of every codec with a default arm, refuse both.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --test forge_conformance
+mutation_tests -p sce-forge-goldens --test forge_goldens
 mutation_targets sce-build/src/forge/codec_totality.rs
 mutation_runtime_targets tools/codegen/templates/forge/rust/codec.rs.jinja2
-mutation_oracles sce-build/tests/forge_conformance.rs
+mutation_oracles sce-forge-goldens/tests/forge_goldens.rs
 
 mutation_case "a default arm may hold a tag an arm names" <<'PY'
 edit("tools/codegen/templates/forge/rust/codec.rs.jinja2",

@@ -79,6 +79,9 @@ paths = [
     # The tests that read the tree and link nothing of the generator, which stood in
     # `sce-build/tests` until 2026-12-27.
     "sce-repository-tests",
+    # The test that compares the generator's output with its goldens, which stood in
+    # `sce-build/tests/forge_conformance.rs` until 2026-12-28 and brought its cites.
+    "sce-forge-goldens",
     # Generator identity is resolved at build time, so `build.rs` is part of
     # the authored cite-bearing surface even though it sits beside `src/`
     # rather than inside it.

@@ -123,6 +123,7 @@ crate.from_cargo(
         "//sce-build/src:Cargo.toml",
         "//:sce-build-wasm/Cargo.toml",
         "//sce-codegen-build:Cargo.toml",
+        "//:sce-forge-goldens/Cargo.toml",
         "//:sce-repository-tests/Cargo.toml",
         "//:sce-revision/Cargo.toml",
         "//:sce-specs/Cargo.toml",

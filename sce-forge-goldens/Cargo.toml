@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# sce-forge-goldens -- the text the generator writes for each forge document, held to the one
+# committed under tests/forge/expected/ (docs/adr/0196, the amendment on the goldens).
+#
+# A landing runs this and compiles nothing the generator writes. It is a package of its own because
+# a test of `sce-build` links the library built with that package's dev-dependencies, whose
+# features the build of the generator's program has not, so the gate compiled the generator a second
+# time. Here the generator is a dependency like any other, with the features the build of the
+# program gives it (`cargo build -p sce-build --features cli`), and Cargo compiles it once for both.
+
+[package]
+name = "sce-forge-goldens"
+version.workspace = true
+edition.workspace = true
+# The generator's number: a package builds with no Rust older than a dependency asks.
+rust-version = "1.88"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The goldens the SCE forge generator's text is held to"
+publish = false
+# Named below with its path, so that a build of any package of the workspace loads this one by its
+# manifest alone: cargo looks for the targets of a package that names none.
+autotests = false
+
+[[test]]
+name = "forge_goldens"
+path = "tests/forge_goldens.rs"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# `cli` for the reason above: nothing here starts the program.
+sce-build = { path = "../sce-build", features = ["cli"] }
+# The goldens of Rust codecs, read as syntax for what each names of the ones beside it. The
+# features are among those `sce-build` asks, so they change none of its build.
+syn = { version = "2", features = ["parsing", "full", "visit"] }

@@ -19,7 +19,7 @@
 //! What a document without the attribute renders is held by the committed
 //! goldens of every codec under `tests/forge/expected/`, which this change
 //! leaves as they were; the six `codec_zenoh_request` cases of
-//! `forge_conformance.rs` (`forge_codec_zenoh_request_rust`,
+//! `forge_goldens` (`forge_codec_zenoh_request_rust`,
 //! `forge_c11_codec_zenoh_request`, `forge_codec_zenoh_request_cpp` and the
 //! three others) hold the request below without its features.
 //!

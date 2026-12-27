@@ -310,7 +310,7 @@ PUSH_BUDGET_S = 120
 # self-test holds the first three.
 #
 # Two gates today. `forge-goldens` judges the goldens of tests/forge/expected,
-# the oracles of `forge_conformance`, which the landing queue neither writes
+# the oracles of `forge_goldens`, which the landing queue neither writes
 # (bx.toml `[land]`) nor, until this gate, read: a golden the generator no
 # longer writes could land, and only hosted CI's run of the workspace suite
 # after landing would find it (docs/adr/0196, the amendment of 2026-12-23).
@@ -641,8 +641,6 @@ COST_MEASURED: dict[str, str] = {
     # 641s, one run of the gate's unit through bx on eight cores, in a target
     # directory of its own and with its reads followed (see its entry).
     "workspace-compiles": "2026-12-25",
-    # 490.4s, its unit in the landing of that day (see its entry).
-    "forge-goldens": "2026-12-25",
 }
 
 # Exactly how many slugs are absent from COST_MEASURED. Not an upper bound
@@ -769,7 +767,11 @@ COST_MEASURED: dict[str, str] = {
 # 55 -> 56 on 2026-12-28, the same direction: `cpp-rule-set` arrived, which holds
 # the generated corpus to the rest of the rule set, priced by the parts it is
 # made of and with no run of it anywhere. Its first run reads it.
-UNMEASURED_COST_CEILING = 56
+# 56 -> 57 on 2026-12-28, the same direction: `forge-goldens` runs another command
+# since the comparing cases became a package of their own (docs/adr/0196), so the
+# reading of 2026-12-25 is of a gate that compiled what it generated. Its first run
+# reads it.
+UNMEASURED_COST_CEILING = 57
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
@@ -4039,7 +4041,8 @@ def select(repo_root: Path, changed: list[str], given=None) -> tuple[list[str], 
 #     command is run by none of them.
 # So a prerequisite names at least one of the first kind, a hosted one beside an
 # action, and between them its judges run every cargo command its script runs and
-# call every check of the gate library it calls
+# make every check of the gate library it calls: a gate by calling it, an action's
+# script by the reader the check is made with (`CHECK_MADE_WITH`)
 # (`prerequisite_failures`). That is held over the scripts' text: that an action
 # reaches the line that compiles is not.
 #
@@ -8388,17 +8391,12 @@ GO_GATES = {
     "w3c-go": "runs `go test` over the generated W3C suite and the Go modules",
     "workspace-tests": "runs the sce-build tests and the C ABI suites that "
                        "build, vet and run Go (`forge_conformance` among them)",
-    "forge-goldens": "runs `forge_conformance`, which builds and vets the Go "
-                     "it writes",
     "mutation-rounds": "scripts/mutate builds a Go casefile's tests with "
                        "`go test -c`",
-    "regen-reproduces": "runs every regeneration step, `forge-goldens` "
-                        "among them",
 }
 # The actions of bx.toml whose run starts go, each with how.
 GO_ACTIONS = {
     "capture-cbor-pin": "`go run` of the Go CBOR driver",
-    "regen-forge-goldens": "`forge_conformance` builds and vets the Go it writes",
 }
 # The named commands of bx.toml whose run starts go, each with how. Such a
 # command chooses the release on its own line (`sce_go_select`), which is what
@@ -8457,10 +8455,6 @@ RUN_TOOLS: dict[str, dict[str, dict[str, str]]] = {
         "swift": {
             "capture-cbor-pin": "`capture_swift` builds the Swift capture package "
                                 "with the toolchain the table installs",
-        },
-        "rust-nightly": {
-            "regen-forge-goldens": "`forge_conformance` compiles the chain sets "
-                                   "under the nightly's next trait solver",
         },
     },
     "commands": {"go": GO_COMMANDS},
@@ -9298,7 +9292,7 @@ def generator_bootstrap_failures(action, critical) -> list[str]:
 # through another gate, or says in its entry why it compiles its own
 # (`compiles_generator_apart`). The generator is the longest compile a landing
 # has: in the one of 2026-12-25 `codegen-build` took 228.7 s and
-# `forge-goldens`, whose test compiles it again, 490.4 s, and nothing asked why.
+# `forge-goldens`, whose test compiled it again, 490.4 s, and nothing asked why.
 #
 # A dependency is the answer where cargo takes what the build left, which it does
 # for a crate whose profile, features and dependencies are the same. Where it
@@ -9368,6 +9362,10 @@ GATE_FUNCTION = re.compile(r"\bsce_gate_[a-z0-9_]+")
 GATE_JUDGES_NOTHING = {"sce_gate_tested", "sce_gate_fail", "sce_gate_uses",
                        "sce_gate_cannot_run", "sce_gate_judged", "sce_gate_part",
                        "sce_gate_parts", "sce_gate_parts_passed"}
+# A check of the gate library that a script which is no gate's makes as well, and
+# the function of scripts/lib it makes it with: the script of an action does not
+# source the gate library, and calls the reader the check itself calls.
+CHECK_MADE_WITH = {"sce_gate_generator_names_no_machine": "sce_paths_named_in"}
 
 
 def reached_beside(repo_root: Path, globs, by) -> list[str]:
@@ -9482,6 +9480,9 @@ def prerequisite_failures(repo_root: Path, table=None, script_of=None,
                 for script in named_files_in(actions[judge]["run"], tracked):
                     ran |= commands_in(
                         (repo_root / script).read_text(encoding="utf-8"))
+                    words = set(re.findall(r"\w+", script_code(repo_root / script)))
+                    checked |= {check for check, reader in CHECK_MADE_WITH.items()
+                                if reader in words}
             else:
                 failures.append(f"{slug}: is judged by {judge}, which is neither a "
                                 f"gate nor an action of bx.toml")
@@ -9497,8 +9498,8 @@ def prerequisite_failures(repo_root: Path, table=None, script_of=None,
                             f"{' '.join(command[1] or ('the workspace',))} is run "
                             f"by none of what judges it in a landing")
         for check in sorted(checks_in(slug) - checked):
-            failures.append(f"{slug}: its script calls {check}, and no gate that "
-                            f"judges it in a landing does")
+            failures.append(f"{slug}: its script calls {check}, and nothing that "
+                            f"judges it in a landing makes that check")
     return failures
 
 
@@ -15344,6 +15345,12 @@ def self_test(repo_root: Path) -> int:
         failures.append(f"a-prerequisite-says-what-judges-it: beside a manifest new "
                         f"in sce-build, its manifests were read to reach {beside}, "
                         f"not the one it has")
+    library = script_code(gates_dir / "lib.sh")
+    for check, reader in CHECK_MADE_WITH.items():
+        if check not in shell_functions_reaching(library, {reader}):
+            failures.append(f"a-prerequisite-says-what-judges-it: CHECK_MADE_WITH says "
+                            f"{check} is made with {reader}, and scripts/gates/lib.sh "
+                            f"does not call it there")
     build_line = "cargo build --bin sce-codegen --features cli -p sce-build"
     judge_scripts = {
         "made": f"if sce_gate_uses act; then\n"
@@ -15437,9 +15444,12 @@ def self_test(repo_root: Path) -> int:
             ("an action alone after the landing's gate", ("judge", "act"), {}, {},
              ["no `ci_only` gate is named for what that leaves"]),
             ("no gate a landing judges", ("act", "after"), {}, {},
-             ["no gate a landing judges is among", "calls sce_gate_generator_names"]),
-            ("a judge that skips its check", ("blind", "act", "after"), {}, {},
-             ["calls sce_gate_generator_names_no_machine, and no gate"])):
+             ["no gate a landing judges is among"]),
+            ("a gate that skips the check the action's script makes",
+             ("blind", "act", "after"), {}, {}, []),
+            ("a check none of its judges makes", ("blind", "act-other", "after"), {}, {},
+             ["cargo build of sce-build is run by none",
+              "calls sce_gate_generator_names_no_machine, and nothing"])):
         found = prerequisite_failures(
             repo_root,
             table={**(table or others),
@@ -19209,11 +19219,11 @@ def self_test(repo_root: Path) -> int:
              {"runs": rt_as_the_gate}, "[actions.regen-trees] has the words of 'formal-models'"),
             ("with a step named as the gate formal-models that no action runs",
              {"steps": [*rt_steps, "formal-models"]}, "the step 'formal-models'"),
-            ("with no reason for the Go of the forge goldens",
+            ("with no reason for the Go of the CBOR pin",
              {"reasons": rt_reasons("go", {
                  name: how for name, how in GO_ACTIONS.items()
-                 if name != "regen-forge-goldens"})},
-             "[actions.regen-forge-goldens] has the words of"),
+                 if name != "capture-cbor-pin"})},
+             "[actions.capture-cbor-pin] has the words of"),
             ("with a reason for a tool no word names",
              {"reasons": rt_reasons("tlc", {"regen-trees": "it does not"})},
              "names it, so bx may give the run to a machine without tlc"),
@@ -19961,18 +19971,6 @@ def self_test(repo_root: Path) -> int:
         failures.append(
             "a-gate-judges-the-oracles-an-action-writes: a gate that judges an "
             "action bx.toml does not declare was not given the whole tree")
-    goldens_listed = trigger_globs.oracle_listings(
-        repo_root, "regen-forge-goldens")
-    unlisted = [p for p in ("backends/go/forge-runtime/codec/",
-                            "backends/go/forge-runtime/optional/")
-                if p not in goldens_listed
-                or p not in (reads_of_inputs["forge-goldens"] or [])]
-    if unlisted or trigger_globs.oracle_listings(repo_root, "no-such-action"):
-        failures.append(
-            f"a-gate-judges-the-oracles-an-action-writes: the key of "
-            f"forge-goldens holds no listing of {unlisted}, a Go package its "
-            f"test builds (`oracle_listings`), so a run in a copy of its "
-            f"inputs reads outside them and is no verdict")
     if GATES.get("forge-goldens", {}).get("oracles_written_by") \
             != "regen-forge-goldens":
         failures.append(

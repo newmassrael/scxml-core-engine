@@ -59,6 +59,7 @@ on:
     paths:
       - 'sce-build/**'
       - 'sce-build-wasm/**'
+      - 'sce-forge-goldens/**'
       - 'sce-repository-tests/**'
       # The validator of a suite's TTCN-3 export, its own tests and those of
       # sce-build that hold every export the fixtures make to it.
@@ -429,6 +430,7 @@ on:
     paths:
       - 'sce-build/**'
       - 'sce-build-wasm/**'
+      - 'sce-forge-goldens/**'
       - 'sce-repository-tests/**'
       # The validator of a suite's TTCN-3 export, its own tests and those of
       # sce-build that hold every export the fixtures make to it.

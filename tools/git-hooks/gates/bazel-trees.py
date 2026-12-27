@@ -48,7 +48,7 @@
               "BUILD.bazel", "**/BUILD.bazel", "**/*.bzl", "tools/bazel/**",
               "scripts/lib/bazel_pins.sh",
               "Cargo.toml", "Cargo.lock", "sce-build-wasm/Cargo.toml",
-              "sce-repository-tests/Cargo.toml",
+              "sce-forge-goldens/Cargo.toml", "sce-repository-tests/Cargo.toml",
               "sce-revision/Cargo.toml", "sce-specs/Cargo.toml",
               "sce-ttcn3-validator/Cargo.toml",
               "backends/rust/**/Cargo.toml", "tests/server/Cargo.toml",

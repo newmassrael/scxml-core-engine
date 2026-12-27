@@ -101,6 +101,9 @@ members = [
     # The tests that judge this repository and not its generator (docs/adr/0245, D7), which link
     # nothing of it, and what they share with the generator's own.
     "sce-repository-tests",
+    # The text the generator writes for each forge document, held to its golden: what a landing
+    # judges of the forge (docs/adr/0196).
+    "sce-forge-goldens",
     "sce-revision",
     "sce-specs",
     "sce-ttcn3-validator",

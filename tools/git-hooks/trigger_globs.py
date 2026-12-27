@@ -2056,7 +2056,7 @@ def module_source_globs(repo_root: Path, directory: str) -> list[str]:
 #     compiled, so what they name is not read (`crate_named_files` with
 #     `tests`). Measured 2026-12-23: for `forge_conformance` of sce-build the
 #     reading of every target named 4426 files, 1220 of them outside what the
-#     action `regen-forge-goldens` declares for the same test (the formal
+#     action that ran the same test then declared (the formal
 #     models of docs/formal, the W3C documents of resources/, which other
 #     tests and the library's unit tests open), and the reading by target 256;
 #   * a command with `--workspace` is that command on every member the root
@@ -2120,7 +2120,7 @@ _CARGO_TOOL_ARGS = re.compile(r"\s--(?=\s|$)")
 _CARGO_PACKAGE_ARG = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)(\S+)")
 # Every member of the workspace (`--all` is its older spelling).
 _CARGO_WORKSPACE_ARG = re.compile(r"(?:^|\s)--(?:workspace|all)(?=\s|$)")
-# An integration test target a command names (`--test forge_conformance`).
+# An integration test target a command names (`--test forge_goldens`).
 _CARGO_TEST_ARG = re.compile(r"(?:^|\s)--test(?:\s+|=)([A-Za-z0-9_-]+)(?=\s|$)")
 _CARGO_MANIFEST_ARG = re.compile(r"(?:^|\s)--manifest-path(?:\s+|=)(\S+)")
 _CARGO_FEATURES_ARG = re.compile(
@@ -2789,7 +2789,7 @@ def image_context(containerfile: str) -> str:
 # ── The oracles an action writes, judged by a gate ────────────────
 #
 # A bx action of bx.toml that writes the oracles a test judges by (the goldens of
-# tests/forge/expected, which `forge_conformance` compares the generator's output
+# tests/forge/expected, which `forge_goldens` compares the generator's output
 # with) is no step of the landing queue's derive: an oracle is written by the
 # author of the change that moves it and read in review (docs/adr/0097, the
 # amendment of 2026-12-17). The test that writes it under `UPDATE_GOLDEN` judges
@@ -2871,26 +2871,6 @@ def oracle_globs(repo_root: Path, action: str) -> list[str]:
     if not table or not table["inputs"]:
         return ["**"]
     return list(dict.fromkeys(table["inputs"] + table["outputs"]))
-
-
-def oracle_listings(repo_root: Path, action: str) -> list[str]:
-    """The directories a run of the test `action` runs lists, which its inputs
-    name no pattern for: `go` lists the directory of every package it builds,
-    beside reading the package's files, so each directory that holds a Go file
-    the inputs name is one listing (`dir/`: the key holds the names in it and
-    not their contents, bx RFC 0020, 4.2). Read off the tree on every call, so a
-    package added to a runtime is in the key on the same commit. It is the
-    gate's key alone and no trigger: a file new in such a directory is selected
-    by the pattern that names it. Measured 2026-12-24 on the landing queue: the
-    unit `forge-goldens` listed four package directories of the Go forge runtime
-    its key left out, so its run of 747 s in a copy was no verdict and it ran
-    again in the whole tree."""
-    table = bx_action_tables(repo_root).get(action) or {"inputs": []}
-    packages = [f":(glob){p}" for p in table["inputs"] if p.endswith(".go")]
-    if not packages:
-        return []
-    return sorted({f"{posixpath.dirname(path)}/"
-                   for path in tracked_paths(repo_root, *packages)})
 
 
 def triggers_of(repo_root: Path, spec: dict, changed=None) -> list[str]:
@@ -2976,10 +2956,9 @@ def reads_of(repo_root: Path, spec: dict):
     `reads_declared_by` reads (`declared_reads`, "What a gate's program says
     it reads"), what cargo reads for the commands of the script it names
     in `cargo_run_by` beside what changes their answers (`cargo_run_reads`,
-    "What a gate's cargo commands read"), and the directories the test of the
-    action it names in `oracles_written_by` lists (`oracle_listings`). A gate
-    keyed on its triggers is keyed on these too, and a gate keyed on its reads
-    is keyed on these and not on its triggers (`gate_inputs` in gate_table.py).
+    "What a gate's cargo commands read"). A gate keyed on its triggers is keyed
+    on these too, and a gate keyed on its reads is keyed on these and not on
+    its triggers (`gate_inputs` in gate_table.py).
 
     `None` when the entry names a script or a program whose reads cannot be
     derived: what the gate reads is then not known, and its key is the whole
@@ -3001,5 +2980,4 @@ READS_DERIVED_FROM = {
     "searched_by": searched_reads,
     "reads_declared_by": declared_reads,
     "cargo_run_by": cargo_run_reads,
-    "oracles_written_by": oracle_listings,
 }

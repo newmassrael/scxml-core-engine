@@ -17,6 +17,7 @@ pub mod composed_lowering;
 pub mod corpus;
 pub mod cpp_engine;
 pub mod directory_above;
+pub mod forge_documents;
 pub mod generic_documents;
 pub mod hostile_document;
 pub mod integration_channels;

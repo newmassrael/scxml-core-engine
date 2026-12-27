@@ -15,9 +15,9 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --test forge_conformance
+mutation_tests -p sce-build -p sce-forge-goldens --features cli --test forge_conformance --test forge_goldens
 mutation_targets sce-build/src/forge/codec_totality.rs sce-build/src/forge/codec_roles.rs sce-build/crates/emit/src/forge/generator/rust_source.rs
-mutation_oracles sce-build/tests/forge_conformance.rs
+mutation_oracles sce-build/tests/forge_conformance.rs sce-forge-goldens/tests/forge_goldens.rs
 
 mutation_case "a chain closed by an entry flag has no fewest entries" <<'PY'
 edit("sce-build/src/forge/codec_totality.rs",

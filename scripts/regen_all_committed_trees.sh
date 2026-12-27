@@ -88,20 +88,6 @@ write_tree() {
         --jobs "$(sce_build_jobs_in_memory 128 256)"
 }
 
-# The Go the step that starts go runs on (`forge-goldens` runs the
-# conformance test that builds and vets the Go it writes): the release the Go modules declare, first on PATH with
-# GOTOOLCHAIN=local where it is installed, else the go on PATH, said either way
-# (scripts/lib/go_toolchain.sh). Chosen once, by the first such step.
-GO_CHOSEN=""
-require_go() {
-    if [[ -z "$GO_CHOSEN" ]]; then
-        # shellcheck source=lib/go_toolchain.sh
-        source "$REPO_ROOT/scripts/lib/go_toolchain.sh"
-        sce_go_select regen || true
-        GO_CHOSEN=1
-    fi
-}
-
 # ── runtime-rust: the standard engine documents of the Rust runtime ─────
 #
 # A declared tree (tools/codegen/trees/runtime-rust.toml): every document of
@@ -292,27 +278,25 @@ step_python_integration() {
 # made hours earlier.
 #
 # Regenerating them here is what makes this script's stated aim true for the
-# whole tree rather than for the parts it happened to enumerate. The
-# conformance test is the generator: with UPDATE_GOLDEN set it writes the
-# expectation instead of asserting against it. It reads no tree another step
-# writes: the runtimes it compiles against are written by hand, and of the Go
-# forge runtime it imports packages, never `round_trip/generated`, which no
-# step writes. In the profile `dev`, as the gate `forge-goldens` runs it
-# (docs/adr/0196, the amendment on the profile of the goldens).
+# whole tree rather than for the parts it happened to enumerate. The test that
+# compares them is the generator: with UPDATE_GOLDEN set it writes the
+# expectation instead of asserting against it. It is a package of its own,
+# sce-forge-goldens, which compiles none of what it writes, so this step needs
+# no compiler of a target language; that the goldens compile is judged by
+# `cargo test -p sce-build --features cli --test forge_conformance`. It reads no
+# tree another step writes. In the profile `dev`, as the gate `forge-goldens`
+# runs it (docs/adr/0196, the amendment on the profile of the goldens).
 #
 # The landing queue does not run this step (bx.toml `[land]`): the goldens are
 # the test's oracles, and an author writes them with the change that moves
 # them, reviewed (docs/adr/0097, section 8 and the amendment of 2026-12-17).
 #
-# ⚠ It writes only the goldens a test still reads. Those two files are gone:
-# `c8d25c2f920` replaced the inline-kind goldens with a comparison against the
-# standalone document path, after which nothing read or wrote them, and the
-# sixteen `inline_*` files were deleted on 2026-09-28. A golden no test names
-# is not refreshed by this step, so it goes stale without failing anything.
+# A golden no row of the test names is written by nothing here and would go
+# stale. The test counts the directory against its rows, so a file left behind
+# fails it (`every_golden_of_the_directory_is_compared_once`).
 step_forge_goldens() {
-    require_go
-    stage "Regenerating the forge conformance goldens"
-    UPDATE_GOLDEN=1 cargo test --profile dev -p sce-build --features cli --test forge_conformance --quiet
+    stage "Regenerating the forge goldens"
+    UPDATE_GOLDEN=1 cargo test --profile dev -p sce-forge-goldens --test forge_goldens --quiet
 }
 
 # ── embed-manifest: embed/MANIFEST.json and its stamp ──────────────────

@@ -1744,7 +1744,7 @@ fn every_tree_go_generate_writes_is_a_build_output_of_its_package() {
 }
 
 /// The oracles an action of bx.toml can write, each a file of its set: the
-/// goldens `forge_conformance` judges the generator by, the conformance cases
+/// goldens `forge_goldens` judges the generator by, the conformance cases
 /// the independent Python models answer (`gen_cases.py`), the CBOR pin, and
 /// the two corpora the C++ HTTPS core is held to the Rust core by.
 const ORACLES: [&str; 8] = [

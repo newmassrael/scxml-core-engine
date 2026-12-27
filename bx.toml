@@ -300,10 +300,9 @@ install_inputs = ["scripts/install_rust.sh"]
 # the queue runtime (`forge-rust`, and the mutation casefiles that declare it, which `mutation-rounds`
 # runs), the standard library rebuilt from rust-src with atomics for the threaded emscripten tree
 # (`w3c-wasm`, `cpp-suite-wasm`), and the next trait solver, under which one case of
-# `forge_conformance` compiles a set (`forge-goldens`, which the action that writes the goldens is
-# named by too, and `workspace-tests`). A nightly's cargo prints its own version and the date of its
-# commit, not the date of the channel, so `check` asks only that it is a nightly; the version is held
-# by the store's key.
+# `forge_conformance` compiles a set (`workspace-tests`). A nightly's cargo prints its own version and
+# the date of its commit, not the date of the channel, so `check` asks only that it is a nightly; the
+# version is held by the store's key.
 [platform.linux.tools.rust-nightly]
 version_file = "scripts/lib/rust_toolchains.sh"
 version_pattern = '^SCE_RUST_NIGHTLY="(nightly-[0-9-]+)"'
@@ -312,7 +311,7 @@ check = "nightly"
 prefix_link = "~/.local/rust/{version}"
 install = "RUSTUP_HOME={scratch}/rh CARGO_HOME={scratch}/ch bash scripts/install_rust.sh {version} {prefix} -c miri -c rust-src -t wasm32-unknown-emscripten"
 install_inputs = ["scripts/install_rust.sh"]
-needed_by = ["forge-rust", "mutation-rounds", "w3c-wasm", "cpp-suite-wasm", "forge-goldens", "workspace-tests"]
+needed_by = ["forge-rust", "mutation-rounds", "w3c-wasm", "cpp-suite-wasm", "workspace-tests"]
 
 # THE RELEASE EACH PACKAGE DECLARES: `rust-version` builds every workspace package with exactly the
 # release its `rust-version` names, the oldest one it admits (`1.87` is 1.87.0). The versions are
@@ -983,7 +982,7 @@ check = "go version go{version} linux"
 prefix_link = "~/.local/share/go/{version}"
 install = "GO_ROOT={prefix} bash scripts/install_go.sh {version}"
 install_inputs = ["scripts/install_go.sh"]
-needed_by = ["forge-go", "w3c-go", "workspace-tests", "forge-goldens", "mutation-rounds", "regen-reproduces", "scripts/capture_cbor_pin.sh", "scripts/regen_all_committed_trees.sh forge-goldens", "sce_go_select"]
+needed_by = ["forge-go", "w3c-go", "workspace-tests", "mutation-rounds", "scripts/capture_cbor_pin.sh", "sce_go_select"]
 
 # THE ARM CROSS COMPILER `c11-mcu` BUILDS ITS IMAGES WITH (docs/adr/0110, D4). The gate compiles each
 # C11 machine of its set for a Cortex-M4, links it with no C library, weighs it against
@@ -1150,10 +1149,6 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #   docs/formal.
 #
 # WHAT LOOKS LIKE A READ-AFTER-WRITE AND IS NOT ONE:
-#   - The forge goldens (`UPDATE_GOLDEN=1 cargo test --test forge_conformance`) compile against the
-#     hand-written runtimes. Of the Go forge runtime they import packages, never round_trip/generated,
-#     which the forge-go lane writes and nothing commits; their inputs name the runtime's Go files
-#     (`*/*.go`).
 #   - sce-codegen compiles in hand-written files that sit inside the language test trees
 #     (sce-build/crates/emit/src/w3c_suite.rs: the Rust harness, the Go harness and go.sum, the Python conftest;
 #     the Kotlin harness is a module of its own, backends/kotlin/test-harness, inside no output of
@@ -1176,13 +1171,11 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     The tree is the generator's bootstrap, committed (ADR 0097, amendment of 2026-11-17); a traced
 #     run reports the read, and that read is the bootstrap, not an input left out. The action that
 #     makes the generator is the one that runs in a copy of its inputs alone (`[actions.sce-codegen]`).
-#   - The forge goldens compile C11 drivers against the C runtime's public headers, beside which
-#     `runtime-c` writes sce/generated, and link its POSIX clock, whose seam's header it writes
-#     in seams/generated. Their inputs name the hand-written headers (`sce/*.h`, `sce/test/**`),
-#     the hand-written files of seams/ and the runtime's other directories one by one, and leave
-#     those two directories out: their bytes are a function of what the action reads already (the
-#     standard library, sce-build, the templates), as the Rust runtime's generated directory is for
-#     every action that builds the generator.
+#   - The forge goldens read of sce-build what the generator is compiled from and one module of its
+#     tests, and no runtime a generated file includes: the test that writes them compares text and
+#     compiles none of it (sce-forge-goldens; docs/adr/0196, the amendment of 2026-12-28). So their
+#     inputs name the generator's sources one directory at a time, and an edit of another test of
+#     sce-build moves neither the action nor the gate that is keyed on its inputs.
 #   - The generator compiles in a hand-written file of the Python runtime (sce_runtime/policy.py),
 #     whose package also holds sce_runtime/generated, which `runtime-python` writes. So the
 #     inputs name the runtime's hand-written parts (its pyproject, the package's own modules and its
@@ -1289,9 +1282,9 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #   - `runtime-c`: the C11 runtime's engine tree (tools/codegen/trees/runtime-c.toml), under the
 #     runtime's public include directory, and the headers of the standard seams its proved bodies
 #     implement, under backends/c/runtime/seams/generated (docs/adr/0170, the amendment of order step
-#     4). `regen-forge-goldens` and `capture-cbor-pin` read the C runtime and name its hand-written
-#     headers (`sce/*.h`, `sce/test/**`) rather than `backends/c/**`, so that they read none of this
-#     output (ADR 0097, amendment of 2026-11-17, "The C11 engine's tree").
+#     4). `capture-cbor-pin` reads the C runtime and names its hand-written headers (`sce/*.h`,
+#     `sce/test/**`) rather than `backends/c/**`, so that it reads none of this output (ADR 0097,
+#     amendment of 2026-11-17, "The C11 engine's tree").
 #   - `link-runtime`: the Link runtime's transmit seam tree (tools/codegen/trees/link-runtime.toml),
 #     under the crate's `src`. The only other action that compiles the crate, capture-cbor-pin, names
 #     its hand-written sources (`src/*.rs`) rather than the whole crate.
@@ -1364,6 +1357,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-forge-goldens/Cargo.toml",
     "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
@@ -1631,6 +1625,7 @@ inputs = [
     "sce-build-wasm/Cargo.toml",
     "sce-build-wasm/src/lib.rs",
     "sce-codegen-build/Cargo.toml",
+    "sce-forge-goldens/Cargo.toml",
     "sce-repository-tests/Cargo.toml",
     "sce-repository-tests/src/lib.rs",
     "sce-revision/Cargo.toml",
@@ -1828,6 +1823,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-forge-goldens/Cargo.toml",
     "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
@@ -1939,6 +1935,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-forge-goldens/Cargo.toml",
     "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
@@ -2050,6 +2047,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-forge-goldens/Cargo.toml",
     "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
@@ -2160,24 +2158,49 @@ outputs = [
 [actions.regen-forge-goldens]
 run = 'scripts/regen_all_committed_trees.sh forge-goldens'
 inputs = [
+    # the workspace cargo loads
     ".cargo/**",
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
     "backends/rust/*/Cargo.toml",
+    "backends/rust/browser-node/kit/machine/Cargo.toml",
+    "sce-build/Cargo.toml",
+    "sce-build/build.rs",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-forge-goldens/Cargo.toml",
     "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
     "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
+    "tests/server/Cargo.toml",
+    "examples/test_manager/Cargo.toml",
+    "tests/test_manager/Cargo.toml",
+    # the crates the generator is compiled from
+    "sce-build/src/**",
+    "sce-build/crates/**",
     "sce-codegen-build/src/**",
-    "tools/codegen/**",
+    "backends/rust/contract-observer/src/**",
+    "backends/rust/crypto/src/**",
+    "backends/rust/decimal/src/**",
+    "backends/rust/forge-runtime/src/**",
+    "backends/rust/json-text/src/**",
+    "backends/rust/portable-bytes/src/**",
+    "backends/rust/regexp/src/**",
+    "backends/rust/runtime/src/**",
+    "backends/rust/runtime-digest/build.rs",
+    "backends/rust/runtime-digest/src/**",
+    "backends/rust/session-store/src/**",
+    "backends/rust/tensor-graph-reference/src/**",
+    "backends/rust/view-reference/src/**",
+    # what it compiles in beside them (sce-build/src/generator_witness.rs), as
+    # `[actions.sce-codegen]` names it
+    "tools/codegen/templates/**",
+    "tools/codegen/default.clang-format",
     "stdlib/**",
     "schemas/**",
-    "apis/**",
-    "kind-examples/**",
+    "apis/forge-ast.v1.schema.json",
     "docs/SCE_ACCEPTED_SUBSET.md",
     "SCE_ERROR_CONTRACT.md",
     "SCE_MESH.md",
@@ -2215,100 +2238,61 @@ inputs = [
     "docs/formal/ReceiptService.tla",
     "docs/formal/Values.tla",
     "docs/formal/View.tla",
-    "docs/formal/sim_schedule_inbox_service.json",
-    "tools/formal/**",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/rust/crypto/src/**",
-    "backends/rust/session-store/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-    "tests/forge/conformance/**",
-    "backends/c/forge-runtime/**",
-    "backends/c/host-features/**",
-    "backends/c/runtime/CMakeLists.txt",
-    "backends/c/runtime/base/**",
-    "backends/c/runtime/include/sce/*.h",
-    "backends/c/runtime/include/sce/test/**",
-    "backends/c/runtime/posix/**",
-    "backends/c/runtime/seams/*.c",
-    "backends/c/runtime/seams/*.h",
-    "backends/c/runtime/scripting/**",
-    "backends/c/tests/**",
-    "backends/cpp/forge-runtime/**",
-    "backends/go/forge-runtime/go.mod",
-    "backends/go/forge-runtime/*/*.go",
-    "backends/kotlin/forge-runtime/**",
-    "backends/python/forge-runtime/**",
-    "backends/rust/forge-runtime/**",
-    "backends/rust/lua/**",
-    "backends/rust/portable-bytes/**",
-    "backends/rust/decimal/**",
-    "backends/rust/regexp/**",
-    "backends/rust/json-text/**",
-    "backends/rust/contract-observer/**",
-    "backends/rust/runtime-digest/**",
-    # What `cargo test -p sce-build --features cli --test forge_conformance`
-    # reads beside the list above, as the registry derives it ("What a gate's
-    # cargo commands read" in tools/git-hooks/trigger_globs.py): the manifests
-    # of the workspace members deeper than the patterns above, which cargo
-    # reads to load the workspace, the dev-dependencies the test compiles, the
-    # files sce-build's build script and library read (its generator witness),
-    # and the Go projects the test writes into. The gate `forge-goldens` is
-    # keyed on this list (`oracles_written_by`), and its self-test refuses the
-    # key when the derivation finds a read the list leaves out.
-    "backends/rust/browser-node/kit/machine/Cargo.toml",
-    "tests/server/Cargo.toml",
-    "examples/test_manager/Cargo.toml",
-    "tests/test_manager/Cargo.toml",
-    "sce-repository-tests/src/**",
-    "sce-ttcn3-validator/src/**",
-    "backends/go/forge-runtime/conformance/**",
-    "backends/go/forge-runtime/round_trip/generate.sh",
-    # The configuration `clippy-driver` finds from sce-build's directory up, in
-    # the test that lints a generated algorithm
-    # (`a_rust_algorithm_is_clean_under_the_panic_free_lints`).
-    "clippy.toml",
-    # The JVM target the Kotlin cases compile for, which both runtimes' builds
-    # declare (`jvm_target` in sce-repository-tests/src/kotlin.rs).
-    "backends/kotlin/runtime/build.gradle.kts",
-    "backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift",
     "docs/formal/executors.json",
     "docs/formal/grandfathered.json",
+    "docs/formal/sim_schedule_inbox_service.json",
+    "tools/formal/**",
+    "sce-build/kind-examples/**",
+    "sce-build/tests/fixtures/scenario_sets/**",
+    "sce-build/tests/fixtures/host_processor/host_invoke_deadline_values.json",
+    "sce-build/tests/fixtures/host_processor/host_request_cases.json",
+    "sce-build/tests/fixtures/host_processor/reserved_type_cases.json",
+    "sce-build/tests/fixtures/host_processor/statechart_host_mesh_request.scxml",
+    "sce-build/tests/fixtures/host_processor/statechart_static_answers_an_instance.scxml",
+    "sce/include/parsing/ParseError.h",
+    "sce/include/parsing/PositionMap.h",
+    "sce/include/parsing/SemanticError.h",
+    "sce/include/parsing/TemplateConstants.h",
+    "sce/include/parsing/TemplateError.h",
+    "sce/include/parsing/XIncludeError.h",
+    "sce/include/parsing/XIncludeExpander.h",
+    "sce/include/scripting/ecma_semantics.lua",
+    "sce/include/scripting/json_builtins.lua",
+    "sce/include/static/StaticExecutionEngine.h",
+    "sce/src/parsing/scxml_content_model.json",
+    "backends/c/forge-runtime/include/sce/c/forge/bounded_list.h",
+    "backends/c/forge-runtime/include/sce/c/forge/codec.h",
+    "backends/c/forge-runtime/include/sce/c/forge/limits.h",
+    "backends/c/forge-runtime/include/sce/c/forge/map.h",
+    "backends/c/forge-runtime/include/sce/c/forge/optional.h",
+    "backends/c/runtime/include/sce/event_payload.h",
+    "backends/c/runtime/include/sce/host_processor.h",
+    "backends/c/runtime/include/sce/request_field.h",
+    "backends/c/runtime/include/sce/types.h",
+    "backends/cpp/forge-runtime/include/sce/forge/codec.h",
+    "backends/go/forge-runtime/codec/cbor.go",
+    "backends/go/forge-runtime/codec/codec.go",
+    "backends/go/forge-runtime/codec/content_line.go",
+    "backends/go/tests/go.sum",
+    "backends/go/tests/harness/harness.go",
+    "backends/kotlin/forge-runtime/src/commonMain/kotlin/com/sce/forge/runtime/Codec.kt",
+    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
+    "backends/kotlin/test-harness/src/main/**",
+    "backends/python/forge-runtime/sce_forge_runtime/cbor.py",
+    "backends/python/forge-runtime/sce_forge_runtime/codec.py",
+    "backends/python/forge-runtime/sce_forge_runtime/content_line.py",
+    "backends/python/runtime/sce_runtime/policy.py",
+    "backends/python/tests/conftest.py",
+    "backends/rust/tests/src/harness.rs",
+    "backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift",
+    "tests/mesh/mesh_target_cases.json",
+    # the test, the documents it generates from and the script that runs it
+    "sce-forge-goldens/tests/**",
+    "sce-build/tests/common/forge_documents.rs",
+    "tests/forge/resources/**",
+    "tests/forge/conformance/deploy.yaml",
+    "scripts/lib/**",
+    "scripts/regen_all_committed_trees.sh",
 ]
 # Every golden, at any depth: the Rust views sit in tests/forge/expected/views/,
 # which `*` alone, stopping at a `/`, left out of what the action writes.
@@ -2358,6 +2342,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-forge-goldens/Cargo.toml",
     "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
@@ -2513,6 +2498,7 @@ inputs = [
     "backends/rust/*/Cargo.toml",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-forge-goldens/Cargo.toml",
     "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",
@@ -2713,12 +2699,12 @@ fail_fast = true
 #
 # It leaves out `regen-forge-goldens` too (docs/adr/0097, the amendment of
 # 2026-12-17): the goldens of tests/forge/expected are the oracles
-# `forge_conformance` judges the generator by (section 8), so a change that
+# `forge_goldens` judges the generator by (section 8), so a change that
 # moves one carries the new golden, read in review, and the test fails on every
 # golden the generator no longer writes. A golden the queue wrote would be one
 # no review read, and the action took 374 seconds of every landing that reached
 # the generator. An author refreshes them with `UPDATE_GOLDEN=1 cargo test
-# --profile dev -p sce-build --features cli --test forge_conformance`, or
+# --profile dev -p sce-forge-goldens --test forge_goldens`, or
 # through a build machine with `bx --action regen-forge-goldens`, which runs the
 # same test.
 # The queue judges them all the same: the gate `forge-goldens` runs that test
@@ -2823,6 +2809,7 @@ inputs = [
     "backends/rust/contract-observer/**",
     "sce-build-wasm/Cargo.toml",
     "sce-codegen-build/Cargo.toml",
+    "sce-forge-goldens/Cargo.toml",
     "sce-repository-tests/Cargo.toml",
     "sce-revision/Cargo.toml",
     "sce-specs/Cargo.toml",

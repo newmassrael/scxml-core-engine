@@ -116,7 +116,7 @@ sce_gate_provide_mnemosyne_pin
 # where that test runs: a hosted runner installs the toolchain where it is
 # asked for, which a shard without the test has no use of.
 source "$SCE_REPO_ROOT/scripts/lib/rust_toolchains.sh"
-provide_the_nightly_of_the_goldens() {
+provide_the_nightly_of_forge_conformance() {
     sce_gate_require_rust "$SCE_RUST_NIGHTLY"
 }
 
@@ -194,11 +194,11 @@ if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
         || sce_gate_cannot_run "scripts/lib/workspace_shards.py could not name shard $SCE_WORKSPACE_SHARD"
     selection=()
     core=0
-    goldens=0
+    conformance=0
     while IFS= read -r unit; do
         case "$unit" in
             core) core=1 ;;
-            "test forge_conformance") goldens=1; selection+=(--test forge_conformance) ;;
+            "test forge_conformance") conformance=1; selection+=(--test forge_conformance) ;;
             "test "*) selection+=(--test "${unit#test }") ;;
             "") ;;
             *) sce_gate_cannot_run "scripts/lib/workspace_shards.py named a unit it does not define: $unit" ;;
@@ -210,8 +210,8 @@ if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
         told="$told, and the core"
     fi
     sce_gate_step "$told"
-    if (( goldens )); then
-        provide_the_nightly_of_the_goldens
+    if (( conformance )); then
+        provide_the_nightly_of_forge_conformance
     fi
     if (( ${#selection[@]} )); then
         sce_gate_parts shard_targets
@@ -222,6 +222,6 @@ if [[ -n "${SCE_WORKSPACE_SHARD:-}" ]]; then
     sce_gate_judged "shard $SCE_WORKSPACE_SHARD ran and passed"
 fi
 
-provide_the_nightly_of_the_goldens
+provide_the_nightly_of_forge_conformance
 
 sce_gate_parts suite product_line_sets

@@ -45,15 +45,16 @@ PACKAGE = ("-p", "--package")
 def members(root):
     """The test files a target's root compiles as modules, as {name: path}.
 
-    A module below a directory of its own (tests/common/mod.rs) is what the
-    files share and is no test file."""
+    A module of a directory `common`, the file that names the directory's modules
+    or one of them, is what tests share and is no test file."""
     try:
         text = Path(root).read_text(encoding="utf-8")
     except OSError:
         return {}
     found = {}
     for relative, name in MEMBER.findall(text):
-        if os.path.basename(relative) == f"{name}.rs":
+        if (os.path.basename(relative) == f"{name}.rs"
+                and os.path.basename(os.path.dirname(relative)) != "common"):
             found[name] = os.path.normpath(os.path.join(os.path.dirname(root), relative))
     return found
 
@@ -160,7 +161,9 @@ def self_test():
                         '#[path = "../depth.rs"]\nmod depth;\n'
                         '#[path = "../order.rs"]\nmod order;\n', encoding="utf-8")
         alone = tests / "alone.rs"
-        alone.write_text("#[test]\nfn holds() {}\n", encoding="utf-8")
+        # Beside its tests it compiles one module the files of a group share.
+        alone.write_text('#[path = "common/documents.rs"]\nmod documents;\n\n'
+                         "#[test]\nfn holds() {}\n", encoding="utf-8")
 
         def test(name, path, features=()):
             return {"name": name, "kind": ["test"], "src_path": str(path),

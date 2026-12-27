@@ -1777,6 +1777,19 @@ machines.
 
 *Rollback*: revert. The tree is generated and compiled by both crates again.
 
+## Amendment (2026-12-28): the goldens are compared by a package of their own
+
+The goldens of `tests/forge/expected` are oracles as section 8 decides, and what compares them is `forge_goldens` of the
+package `sce-forge-goldens`, where it was `forge_conformance` of `sce-build` (docs/adr/0196, the amendment of the same
+day, has the reasons and the figures). An author writes them with `UPDATE_GOLDEN=1 cargo test --profile dev -p
+sce-forge-goldens --test forge_goldens`, or on a build machine with `bx --action regen-forge-goldens`, whose step runs
+that. The action's inputs are what the generator is compiled from, the documents and the test: it reads no runtime, so
+the `backends/c` directories the amendment of 2026-11-17 named one by one for it are out of its list.
+
+A golden no row of the test names was refreshed by nothing and failed nothing; it fails the test now.
+
+*Rollback*: revert. The goldens are compared by `forge_conformance` again, beside the cases that compile them.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and
