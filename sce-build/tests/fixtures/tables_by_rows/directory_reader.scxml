@@ -4,10 +4,15 @@
 <!--
   A machine that follows the stream a directory is told in and holds who is a
   member of which group: one entry of the stream puts one row in its table or
-  takes one away (docs/adr/0249).
+  takes one away (docs/adr/0249). The stream is followed whole, so the machine
+  imports the schema of each event of it, and has nothing to do at the others.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="reading" datamodel="sce-static" name="directory_reader">
+  <sce:import kind="event-schema" src="sce:std/directory/person_changed.scxml" as="PersonChanged"/>
+  <sce:import kind="event-schema" src="sce:std/directory/person_removed.scxml" as="PersonRemoved"/>
+  <sce:import kind="event-schema" src="sce:std/directory/group_changed.scxml" as="GroupChanged"/>
+  <sce:import kind="event-schema" src="sce:std/directory/group_removed.scxml" as="GroupRemoved"/>
   <sce:import kind="event-schema" src="sce:std/directory/member_added.scxml" as="MemberAdded"/>
   <sce:import kind="event-schema" src="sce:std/directory/member_removed.scxml" as="MemberRemoved"/>
   <sce:import kind="event-schema" src="membership_key.scxml" as="MembershipKey"/>
