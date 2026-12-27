@@ -37,7 +37,9 @@
 # kernel saw of it, which counts the files it has mapped too. Of each build script
 # its processor time and that of the runs it started and waited for. After each
 # command it reads the page cargo writes for `--timings`: when every unit started
-# and ended, and whose end let it start.
+# and ended, and whose end let it start. At the end it says what the processor time
+# of all of them went into, by crate and by what was made of it, and which crate was
+# compiled in one form more than once.
 #
 # It ends 3, before any compile, where it cannot read the cgroup it is in: Linux
 # with cgroup v2 only.
@@ -63,6 +65,8 @@ GENERATOR = "sce-build/"
 # The page `cargo --timings` writes, below its target directory.
 TIMINGS = "cargo-timings/cargo-timing.html"
 EVERY_S = 0.5
+# How many of what the processor time went into are named.
+TOLD = 25
 MB = 1024 * 1024
 
 
@@ -112,6 +116,12 @@ def compile_of(argv: list[str], checkout: str):
     if "--test" in argv:
         how += " with its tests"
     return f"{given['--crate-name']}, {how}", source
+
+
+def features_of(argv: list[str]) -> frozenset[str]:
+    """The features the compiler called by `argv` compiles its crate with."""
+    return frozenset(after for word, after in zip(argv, argv[1:])
+                     if word == "--cfg" and after.startswith("feature="))
 
 
 def script_of(argv: list[str]):
@@ -213,7 +223,8 @@ class Sampler:
                 call = text_of(self.proc / pid / "cmdline").split("\0")[:-1]
                 what = compile_of(call, self.checkout)
                 self.compilers[key] = what and {
-                    "what": what[0], "source": what[1], "first": now, "anonymous": 0, "resident": 0}
+                    "what": what[0], "source": what[1], "features": features_of(call), "first": now,
+                    "anonymous": 0, "resident": 0}
             if program.startswith(("build-script", "build_script")):
                 if key not in self.scripts:
                     package = script_of(text_of(self.proc / pid / "cmdline").split("\0")[:-1])
@@ -294,6 +305,40 @@ def report(label: str, command: list[str], sampler: Sampler, status: int, wall: 
     return "\n".join(lines)
 
 
+def spent(samplers: list[Sampler], cpu: float) -> str:
+    """What the processor time `cpu` of the commands `samplers` sampled went into,
+    the largest of it: the compiles of a crate in one form together, and the runs
+    of a build script. A crate compiled more than once in one form is compiled
+    under several sets of features, or as a host's crate beside the target's, or
+    again: how many times and under how many sets is said beside it."""
+    into: dict[str, dict] = {}
+    for sampler in samplers:
+        for one in filter(None, sampler.compilers.values()):
+            held = into.setdefault(f"{one['what']} ({one['source']})",
+                                   {"cpu": 0.0, "times": 0, "features": set()})
+            held["cpu"] += one["cpu"]
+            held["times"] += 1
+            held["features"].add(one["features"])
+        for one in filter(None, sampler.scripts.values()):
+            held = into.setdefault(f"{one['package']}, its build script with what it started",
+                                   {"cpu": 0.0, "times": 0, "features": set()})
+            held["cpu"] += one["cpu"]
+            held["times"] += 1
+    ranked = sorted(into.items(), key=lambda entry: (-entry[1]["cpu"], entry[0]))
+    lines = [f"what {cpu:.0f} s of processor time went into, the {min(TOLD, len(ranked))} largest "
+             f"of {len(ranked)}:"]
+    for what, held in ranked[:TOLD]:
+        sets = len(held["features"])
+        lines.append(f"  {held['cpu']:6.0f} s  {what}"
+                     + (f", {held['times']} times" if held["times"] > 1 else "")
+                     + (f" under {sets} sets of features" if sets > 1 else ""))
+    seen = sum(held["cpu"] for held in into.values())
+    lines += [f"  {seen - sum(held['cpu'] for _, held in ranked[:TOLD]):6.0f} s  the others",
+              f"  {max(0.0, cpu - seen):6.0f} s  in no sample: cargo, the compile cache and what ended "
+              f"within {EVERY_S:g} s"]
+    return "\n".join(lines)
+
+
 def own_cgroup() -> tuple[str, Path]:
     """The cgroup this run is in, by name and by directory."""
     line = next((l for l in text_of(Path("/proc/self/cgroup")).splitlines()
@@ -325,7 +370,7 @@ def measure(root: Path) -> int:
     place = root / environment.get("CARGO_TARGET_DIR", "target")
     place.mkdir(parents=True, exist_ok=True)
     target = tempfile.mkdtemp(prefix="compile-peaks-", dir=place)
-    told, status = [], 0
+    told, samplers, status, began = [], [], 0, cpu()
     child: subprocess.Popen | None = None
 
     def ended(number, _frame):
@@ -339,6 +384,7 @@ def measure(root: Path) -> int:
             label = "abcdefgh"[at]
             print(f"compile peaks: ({label}) starts", flush=True)
             sampler, before, started = Sampler(name, cgroup, str(root)), cpu(), time.monotonic()
+            samplers.append(sampler)
             # Not closed: a jobserver may be handed on by its descriptors.
             child = subprocess.Popen([*command, "--timings", "--target-dir", target], cwd=root,
                                      env=environment, close_fds=False)
@@ -357,6 +403,7 @@ def measure(root: Path) -> int:
             if status:
                 told.append("  it failed, so no command after it was run")
                 break
+        told.append(spent(samplers, cpu() - began))
     finally:
         shutil.rmtree(target, ignore_errors=True)
     print("\n" + "\n".join(told), flush=True)
@@ -521,6 +568,19 @@ def self_test(root: Path) -> int:
               "    from     4 to    60 s  b (check)\n    from    60 to   100 s  d (check)\n" in said, said)
         check("from     3 to     9 s, CPU    30 s with what it started  sce-specs" in said
               and said.count("sce-specs") == 1, said)
+        # What it all went into: one form of a crate is one line whatever the
+        # features it is compiled with, and what no sample saw is said apart.
+        for pid, features in ((30, "a"), (31, "b")):
+            process(pid, "rustc", 40, [*checked, "--cfg", f'feature="{features}"', "--cfg", "test"])
+        other = Sampler("/run", cgroup, "/w", proc)
+        other.sample(1.0)
+        said = spent([other], 100.0)
+        check(" s  sce_build, checked (sce-build/src/lib.rs), 2 times under 2 sets of features\n" in said,
+              said)
+        check("\n      30 s  sce-specs, its build script with what it started\n" in said, said)
+        check(re.search(r"^ +\d+ s  in no sample: ", said, re.M) is not None, said)
+        check(features_of(["rustc", "--cfg", 'feature="std"', "--cfg", "test"])
+              == {'feature="std"'}, "a cfg that is no feature")
         check("cargo left no page of its timings" in report("c", ["cargo"], sampler, 0, 1.0, 1.0,
                                                             False, ""), "no page was read")
     print(f"measure_compile_peaks self-test: {checks} checks passed")
