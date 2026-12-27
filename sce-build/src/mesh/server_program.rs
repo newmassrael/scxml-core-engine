@@ -2085,7 +2085,7 @@ topology:
                 with(r#"destinations: [{ url: "https://a.example/path" }]"#),
                 "destinations",
                 None,
-                "no part of a destination",
+                "no part of a server's name",
             ),
             (
                 with(r#"destinations: [{ url: "https://a.example", reaching: [10.0.0.0/33] }]"#),
