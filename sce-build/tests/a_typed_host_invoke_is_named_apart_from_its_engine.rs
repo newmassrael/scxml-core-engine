@@ -344,6 +344,25 @@ fn found(pattern: &str, text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Every function `defs`, C source of file-scope definitions, defines, whatever
+/// stands before its name: the section macro of its machine, `static` and any
+/// type it returns. A list of the qualifiers a function may have read no function
+/// at all once each was given one more, so each definition's end is counted too:
+/// a function that is not read here is a red and not an absent name.
+fn c_functions_defined(defs: &str) -> Vec<String> {
+    let defined = found(
+        r"(?m)^[A-Za-z_][^;(){}\n]*?\b([A-Za-z_][A-Za-z0-9_]*)\(",
+        defs,
+    );
+    let ends = defs.lines().filter(|line| *line == "}").count();
+    assert_eq!(
+        defined.len(),
+        ends,
+        "{ends} function(s) end in the machine's source and these are read: {defined:?}\n{defs}"
+    );
+    defined
+}
+
 /// Rust: the typed completion is a function of the engine, through the trait
 /// `<Machine>HostInvokers` the engine implements, and the engine's own function
 /// of the same name is the one a call by method syntax reaches. Turns red where
@@ -468,10 +487,7 @@ fn a_c11_machine_holds_every_name_of_its_typed_interface_once() {
         panic!("the C11 interface is written");
     };
     let types = found(r"(?m)^\} ([A-Za-z_][A-Za-z0-9_]*);", &interface.decls);
-    let defined = found(
-        r"(?m)^(?:static )?(?:bool|void) ([A-Za-z_][A-Za-z0-9_]*)\(",
-        &interface.defs,
-    );
+    let defined = c_functions_defined(&interface.defs);
     let type_set: BTreeSet<&String> = types.iter().collect();
     let defined_set: BTreeSet<&String> = defined.iter().collect();
     assert_eq!(
@@ -644,10 +660,7 @@ fn a_c11_machine_holds_the_names_built_from_an_invokes_type_apart() {
             r"(?m)^typedef struct ([A-Za-z_][A-Za-z0-9_]*) \{",
             &interface.decls,
         ))
-        .chain(found(
-            r"(?m)^(?:static )?(?:bool|void) ([A-Za-z_][A-Za-z0-9_]*)\(",
-            &interface.defs,
-        ));
+        .chain(c_functions_defined(&interface.defs));
     let mut every: BTreeMap<String, usize> = BTreeMap::new();
     for name in declared {
         *every.entry(name).or_default() += 1;
