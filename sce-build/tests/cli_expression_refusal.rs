@@ -746,10 +746,13 @@ fn every_authored_document_is_free_of_refused_expressions() {
 /// `provider.scxml` orders its directory through a standard algorithm that
 /// reads a text byte by byte, which the lanes of
 /// `ALGORITHM_TEXT_BYTE_READ_BACKENDS` serve. With no backend named the run
-/// succeeds and each lane answers for itself; with one that does not serve
-/// it, the refusal is that lane's and names the standard document by the
-/// library's name of it, which `records` opens. Red if the refusal is an
-/// `expression/*` one, which stops the whole check at the first such lane.
+/// succeeds and each lane answers for itself. With one that does not serve it
+/// named, the refusal is that lane's and names the standard document by the
+/// library's name of it, which `records` opens: asked of an algorithm that
+/// calls it and holds nothing else a lane refuses, since the server's machine
+/// also writes a journal, which C++ refuses in the machine itself and first.
+/// Red if the refusal is an `expression/*` one, which stops the whole check at
+/// the first such lane.
 #[test]
 fn a_facility_of_one_lane_is_that_lanes_verdict_and_not_the_documents() {
     const DOCUMENT: &str = "stdlib/scim/provider.scxml";
@@ -777,7 +780,35 @@ fn a_facility_of_one_lane_is_that_lanes_verdict_and_not_the_documents() {
         }
     }
 
-    let named = run(&["check", DOCUMENT, "-l", "cpp", "--error-format=json"]);
+    let dir = ScratchDir::new("text-facility");
+    let caller = dir.path().join("name_before.scxml");
+    std::fs::write(
+        &caller,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="name_before" version="1.0">
+  <sce:import kind="algorithm" src="sce:std/text/text_before.scxml" as="TextBefore">
+    <sce:bound-arg name="N" bound="8"/>
+  </sce:import>
+  <sce:signature>
+    <sce:param name="a" type="string[8]"/>
+    <sce:param name="b" type="string[8]"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="TextBefore(a, b)"/>
+  </sce:body>
+</scxml>
+"#,
+    )
+    .expect("write the calling algorithm");
+    let named = run(&[
+        "check",
+        caller.to_str().unwrap(),
+        "-l",
+        "cpp",
+        "--error-format=json",
+    ]);
     assert_eq!(named.exit, Some(7), "stderr:\n{}", named.stderr);
     let refused = records(&named.stderr);
     let record = refused
