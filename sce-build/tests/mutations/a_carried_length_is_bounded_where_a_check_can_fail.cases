@@ -1,0 +1,35 @@
+# Mutation cases for "a carried length is bounded where a check can fail".
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_carried_length_is_bounded_where_a_check_can_fail.cases`.
+#
+# A decode checks the carried value of a length before it applies
+# `sce:length-arith` to it (docs/adr/0077 §2). Under `-1` a carried zero says a
+# length of -1, which C++, C11, Go, Kotlin and Python would compute unchecked
+# from a value the check let through. The range is one function of the model
+# (`LengthBound::carried_range`), and its unit test holds both of its ends.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build -p sce-gen-core --features cli --lib a_carried_length_is_bounded_where_a_check_can_fail
+mutation_targets sce-build/src/forge/model.rs
+mutation_oracles sce-build/src/forge/model.rs
+
+mutation_case "a carried zero under length-arith -1 is not refused" <<'PY'
+edit("sce-build/src/forge/model.rs",
+     r'''        let lo = (self.arith < 0).then(|| u64::from(self.arith.unsigned_abs()));''',
+     r'''        let lo: Option<u64> = None;''')
+PY
+
+mutation_case "the offset is added to the bound where it is taken off" <<'PY'
+edit("sce-build/src/forge/model.rs",
+     r'''            let hi = max.checked_add_signed(-i64::from(self.arith))?;''',
+     r'''            let hi = max.checked_add_signed(i64::from(self.arith))?;''')
+PY
+
+mutation_case "a bound the carrier cannot pass is compared all the same" <<'PY'
+edit("sce-build/src/forge/model.rs",
+     r'''                Some(largest) if hi >= largest => None,''',
+     r'''                Some(largest) if hi > largest => None,''')
+PY

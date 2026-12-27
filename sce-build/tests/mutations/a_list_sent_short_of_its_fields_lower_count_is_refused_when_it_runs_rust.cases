@@ -4,9 +4,10 @@
 # element, which must be refused whole with `error.execution` (`refusals` 1, no delivery), and then
 # with one element, which must arrive (`counted_deliveries` 1, `counted_sum` 7).
 #
-# Each case takes the run-time half away: the param that holds the count is no longer one that can
-# fail, so the `<send>` evaluates it where no failure is read; or the runtime's check passes a short
-# list. The machine reaches the lane through the test crate's build script, which generates the
+# The case takes the run-time half away: the short list is left out as a pair that failed and the rest
+# of the event is sent. The runtime's check itself is held by the runtime's own test
+# (`a_list_holds_no_more_entries_than_its_bound.cases`), and a param said not to fail, whose
+# expression ends in `?`, is refused by the compiler of the generated machine. The machine reaches the lane through the test crate's build script, which generates the
 # tree `rust-static-datamodel` into OUT_DIR and reruns when the generator does (docs/adr/0097), so
 # a mutated generator reaches the machine with nothing declared between them.
 #
@@ -17,23 +18,11 @@
 # anchor quoted, never as a pass.
 
 mutation_tests -p sce-rust-tests --test a_composed_value_is_sent_by_its_name
-mutation_targets sce-build/src/forge/static_lowering.rs backends/rust/forge-runtime/src/algorithm.rs
+mutation_targets sce-build/src/forge/static_lowering.rs
 mutation_oracles backends/rust/tests/tests/a_composed_value_is_sent_by_its_name.rs
-
-mutation_case "the param that holds the count is written as one that cannot fail" <<'PY'
-edit("sce-build/src/forge/static_lowering.rs",
-     "            (counted, !target.composed_param_writes())",
-     "            (counted, false)")
-PY
 
 mutation_case "a short list is left out as a pair and the rest of the event sent, refused twice" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
      "                param.native_send_least = value.send_least;",
      "                param.native_send_least = None;")
-PY
-
-mutation_case "the runtime passes a list short of its field's lower count" <<'PY'
-edit("backends/rust/forge-runtime/src/algorithm.rs",
-     "    if (held as u64) < u64::from(least) {",
-     "    if (held as u64) < u64::from(least) && false {")
 PY

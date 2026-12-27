@@ -7062,6 +7062,38 @@ mod tests {
         .expect("a content-line text with no bound reads what its component holds");
 }
 
+/// A decode counts the lines of a repeated property only where the count is
+/// judged: past a bound the protocol states, or none where the property is
+/// required. Of a list that is neither, no count is kept, since nothing reads it.
+#[test]
+fn a_content_line_list_counts_its_lines_only_where_the_count_is_judged() {
+    use sce_build::generator::Language;
+    const BOUND: &str = r#"sce:max-count="3" "#;
+    assert!(OPEN_LINE.contains(BOUND));
+    let keeps_a_count = |document: &str| {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        std::fs::write(dir.path().join("codec_open_line.scxml"), document).expect("write");
+        let files = generate_files_for_codec_set_with(
+            dir.path(),
+            &["codec_open_line.scxml"],
+            Language::Rust,
+            golden_options(Language::Rust),
+        )
+        .expect("a content-line codec generates");
+        let holds = |what: &str| files.iter().any(|(_, text)| text.contains(what));
+        assert!(
+            holds("attendee_count"),
+            "the required attendees are counted"
+        );
+        holds("resources_count")
+    };
+    assert!(keeps_a_count(OPEN_LINE), "the resources have a bound");
+    assert!(
+        !keeps_a_count(&OPEN_LINE.replace(BOUND, "")),
+        "a list with no bound that may be empty is not counted"
+    );
+}
+
 /// What cannot hold a content-line text or list the protocol states no bound
 /// of says so, naming it (docs/adr/0077 §7): C11, which holds each in an array
 /// of its bound, and a deployment that gives it no capacity. A capacity that
@@ -15462,6 +15494,16 @@ const BOUND_SET: &[&str] = &[
     "codec_repeat_basic.scxml",
 ];
 
+/// [`BOUND_SET`] and a codec the Go template encodes, whose list a slice holds:
+/// a parent that hands its entries a flag is not printed from its plan.
+const BOUND_GO_SET: &[&str] = &[
+    "codec_length_ref.scxml",
+    "codec_repeat_elem.scxml",
+    "codec_repeat_basic.scxml",
+    "codec_chain_flag_entry.scxml",
+    "codec_repeat_flag_carrier.scxml",
+];
+
 fn bound_python_program() -> String {
     r#"from bound_pkg.codec_length_ref import CodecLengthRef
 from bound_pkg.codec_repeat_basic import CodecRepeatBasic
@@ -15495,9 +15537,11 @@ import (
 	"testing"
 
 	"github.com/newmassrael/sce-forge-runtime/codec"
+	flagentry "{GOLDEN_GO_MODULE_PREFIX}/codec_chain_flag_entry"
 	lengthref "{GOLDEN_GO_MODULE_PREFIX}/codec_length_ref"
 	repeat "{GOLDEN_GO_MODULE_PREFIX}/codec_repeat_basic"
 	elem "{GOLDEN_GO_MODULE_PREFIX}/codec_repeat_elem"
+	carrier "{GOLDEN_GO_MODULE_PREFIX}/codec_repeat_flag_carrier"
 )
 
 func TestAValuePastItsBoundIsRefusedBeforeItsFirstByte(t *testing.T) {{
@@ -15536,6 +15580,23 @@ func TestAValuePastItsBoundIsRefusedBeforeItsFirstByte(t *testing.T) {{
 	full := repeat.MakeCodecRepeatBasic(frags)
 	if got := full.EncodeToBytes(); len(got) != 1+32*2 || got[0] != 32 {{
 		t.Fatalf("32 entries at the bound encode, their count derived: %v", got)
+	}}
+}}
+
+// A codec on the template's encode holds its list in a slice any length fits,
+// so its encode is what refuses one past the bound of 4, before the head and
+// the count are written.
+func TestASlicePastItsBoundIsRefusedBeforeItsFirstByte(t *testing.T) {{
+	past := carrier.CodecRepeatFlagCarrier{{Count: 5, Entries: make([]flagentry.CodecChainFlagEntry, 5)}}
+	written := []byte{{}}
+	if err := past.Encode(codec.NewBytesSink(&written)); !errors.Is(err, codec.ErrTooManyElements) || len(written) != 0 {{
+		t.Fatalf("5 entries past a bound of 4: error %v after %d byte(s), want codec.ErrTooManyElements after none", err, len(written))
+	}}
+	// A zero entry presents the wide arm, a header and two bytes, as the head says.
+	at := carrier.CodecRepeatFlagCarrier{{Head: 1, Count: 4, Entries: make([]flagentry.CodecChainFlagEntry, 4)}}
+	got, err := at.EncodeToBytes()
+	if err != nil || !bytes.Equal(got, append([]byte{{1, 4}}, make([]byte, 4*3)...)) {{
+		t.Fatalf("4 entries at the bound encode: %v, error %v", got, err)
 	}}
 }}
 "#
@@ -15607,7 +15668,7 @@ fn a_value_past_its_bound_is_refused_before_its_first_byte_on_every_runnable_bac
     if let Err(e) = run_python_program(&dir, BOUND_SET, "bound_pkg", bound_python_program()) {
         failures.push(format!("Python:\n{e}"));
     }
-    if let Err(e) = run_go_program(&dir, BOUND_SET, "bound_exec", bound_go_program()) {
+    if let Err(e) = run_go_program(&dir, BOUND_GO_SET, "bound_exec", bound_go_program()) {
         failures.push(format!("Go:\n{e}"));
     }
     let cpp = NativeMarkerBackend {

@@ -3,12 +3,13 @@
 # Run with
 # `scripts/mutate sce-build/tests/mutations/a_value_past_its_bound_is_refused_before_its_first_byte.cases`.
 #
-# C++, Go, Kotlin and Python hold a byte string and a list in a container any
-# length fits, so their encode refuses a value outside the field's bound before
-# its first byte, with the error a decode of that frame gives, and their
-# convenience facade answers no frame (docs/adr/0077 §3). Each case takes one
-# piece of that away; the program each runnable backend runs over
-# `codec_length_ref` and `codec_repeat_basic` refuses each.
+# Kotlin, Swift and a Go codec on the template's encode hold a byte string and a
+# list in a container any length fits, so their encode refuses a value outside
+# the field's bound before its first byte, with the error a decode of that frame
+# gives, and their convenience facade answers no frame (docs/adr/0077 §3). A
+# codec printed from its plan holds the bound in its types. Each case takes one
+# piece of the encode's check away; the Go program over
+# `codec_repeat_flag_carrier`, which the template encodes, refuses each.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.

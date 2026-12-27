@@ -10247,12 +10247,20 @@ mod tests {
         let unit = "orset_union_T1_En6_uint64B13_merge_entries1024";
         let mut renamed = union.clone();
         renamed.name = "orset_union_uint64".to_string();
-        assert!(check_instance_fixture_name(&renamed, unit).is_err());
+        let refusal = check_instance_fixture_name(&renamed, unit).expect_err("another name");
+        assert!(
+            refusal.contains("the unit's name in snake case"),
+            "{refusal}"
+        );
         let mut called = union.clone();
         if let FixtureSpec::Algorithm { function, .. } = &mut called.spec {
             *function = "orset_union".to_string();
         }
-        assert!(check_instance_fixture_name(&called, unit).is_err());
+        let refusal = check_instance_fixture_name(&called, unit).expect_err("another function");
+        assert!(
+            refusal.contains("an instance's function is the fixture's name"),
+            "{refusal}"
+        );
     }
 
     /// The Rust lane compiles each instance fixture of the catalog into the

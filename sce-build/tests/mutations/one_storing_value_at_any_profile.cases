@@ -11,14 +11,15 @@
 # noted at all; the third has a value past its capacity stop the frame, so a
 # frame malformed after it reports `CapacityExceeded`; the fourth has a stored
 # list keep the entries of a failed fill; the fifth lets a stored list stay past
-# its bound.
+# its bound. The round trip judges what a decode answers, and the runtime's own
+# tests what its reader and its lists answer to a caller that is no codec.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-forge-conformance --features alloc --test forge_view_round_trip
+mutation_tests -p sce-forge-conformance -p sce-forge-runtime --features alloc --lib --test forge_view_round_trip
 mutation_targets backends/rust/forge-runtime/src/reader.rs backends/rust/forge-runtime/src/bounded.rs
-mutation_oracles backends/rust/forge-conformance/tests/forge_view_round_trip.rs
+mutation_oracles backends/rust/forge-conformance/tests/forge_view_round_trip.rs backends/rust/forge-runtime/src/reader.rs backends/rust/forge-runtime/src/bounded.rs
 
 mutation_case "a decode read past a capacity answers as one that held the frame" <<'PY'
 edit("backends/rust/forge-runtime/src/reader.rs",

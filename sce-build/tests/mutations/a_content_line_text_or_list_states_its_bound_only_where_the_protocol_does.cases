@@ -82,9 +82,8 @@ edit("sce-build/src/forge/codec_totality.rs",
      r'''            let required_list = e.max_count.is_some() && e.is_required();''')
 PY
 
-# A decode counts the lines of a list whose count nothing judges, and the
-# generated code does not build under `-D warnings`. Killed by
-# `a_content_line_text_and_list_with_no_bound_read_what_the_component_holds`.
+# A decode counts the lines of a list whose count nothing judges. Killed by
+# `a_content_line_list_counts_its_lines_only_where_the_count_is_judged`.
 mutation_case "every repeated property counts its lines" <<'PY'
 edit("sce-build/crates/emit/src/forge/content_line_unit.rs",
      r'''        entry["counts_lines"] = (e.repeated && (e.max_count.is_some() || e.is_required())).into();''',

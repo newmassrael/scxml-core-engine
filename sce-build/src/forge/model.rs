@@ -13764,6 +13764,24 @@ mod tests {
         }
     }
 
+    /// The carried values a decode accepts are bounded only where a check can
+    /// fail: from below where `sce:length-arith` is `-1`, whose zero says a
+    /// length of -1, and from above where the carrier says more than the bound.
+    /// Every backend but Rust applies the offset unchecked to what the check
+    /// let through, so without the lower end the length would wrap there.
+    #[test]
+    fn a_carried_length_is_bounded_where_a_check_can_fail() {
+        let range = |arith: i32, declared: Option<u64>| {
+            LengthBound::of(Some(LengthCarrier { bits: 8 }), arith, declared).carried_range()
+        };
+        assert_eq!(range(0, None), (None, None));
+        assert_eq!(range(0, Some(4)), (None, Some(4)));
+        assert_eq!(range(1, Some(4)), (None, Some(3)));
+        assert_eq!(range(-1, Some(4)), (Some(1), Some(5)));
+        assert_eq!(range(-1, None), (Some(1), None));
+        assert_eq!(range(0, Some(255)), (None, None));
+    }
+
     /// Two bounds of one type order exactly, including where `f64` cannot
     /// tell them apart.
     #[test]

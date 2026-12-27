@@ -8,14 +8,17 @@
 # without counting again (docs/adr/0065 §6 R2). The encode no longer refuses a
 # list, so these types are the only place the bound is kept. Each case lets a
 # list past its bound in, or lets a walk disagree with its count unnoticed. The
-# runtime's `bounded` tests refuse each.
+# runtime's `bounded` tests refuse each. A list a machine sends short of the
+# lower count its field states is held to that count by the runtime too
+# (`holds_at_least`, docs/adr/0086, section 15.6), and the last case takes that
+# check away.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-forge-runtime --features alloc --lib
-mutation_targets backends/rust/forge-runtime/src/bounded.rs
-mutation_oracles backends/rust/forge-runtime/src/bounded.rs
+mutation_targets backends/rust/forge-runtime/src/bounded.rs backends/rust/forge-runtime/src/algorithm.rs
+mutation_oracles backends/rust/forge-runtime/src/bounded.rs backends/rust/forge-runtime/src/algorithm.rs
 
 mutation_case "a list one past its bound is held" <<'PY'
 edit("backends/rust/forge-runtime/src/bounded.rs",
@@ -53,4 +56,10 @@ mutation_case "a counted walk shorter than its count is written" <<'PY'
 edit("backends/rust/forge-runtime/src/bounded.rs",
      r'''            None => entries_changed(),''',
      r'''            None => None,''')
+PY
+
+mutation_case "a list short of its field's lower count is passed" <<'PY'
+edit("backends/rust/forge-runtime/src/algorithm.rs",
+     r'''    if (held as u64) < u64::from(least) {''',
+     r'''    if (held as u64) < u64::from(least) && held > usize::MAX - 1 {''')
 PY

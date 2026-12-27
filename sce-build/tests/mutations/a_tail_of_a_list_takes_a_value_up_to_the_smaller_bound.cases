@@ -1,0 +1,29 @@
+# Mutation cases for "the tail of a list takes a value up to the smaller bound"
+# (docs/adr/0210, D8).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_tail_of_a_list_takes_a_value_up_to_the_smaller_bound.cases`.
+#
+# A callee writes its text or its byte string into the room a list has left, of
+# no more than the bound of the callee's return and no more than what the list
+# has room for. The generated code asks for the room; the runtime holds it, and
+# its unit test tries each bound in each storage.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-portable-bytes --features alloc --lib a_tail_takes_a_value_after_what_the_list_holds_up_to_the_smaller_bound
+mutation_targets backends/rust/portable-bytes/src/lib.rs
+mutation_oracles backends/rust/portable-bytes/src/lib.rs
+
+mutation_case "the room past what a list holds is not held to the bound it is asked for" <<'PY'
+edit("backends/rust/portable-bytes/src/lib.rs",
+     r'''        let limit = base.saturating_add(bound).min(N);''',
+     r'''        let limit = base.saturating_add(bound).max(N).min(N);''')
+PY
+
+mutation_case "the room is held to the bound alone" <<'PY'
+edit("backends/rust/portable-bytes/src/lib.rs",
+     r'''        let limit = base.saturating_add(bound).min(N);''',
+     r'''        let limit = base.saturating_add(bound);''')
+PY

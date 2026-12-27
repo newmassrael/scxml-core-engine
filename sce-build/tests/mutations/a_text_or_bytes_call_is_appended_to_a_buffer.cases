@@ -23,7 +23,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test an_algorithm_appends_the_text_or_bytes_another_algorithm_returns
-mutation_targets sce-build/src/forge/buffer_call.rs sce-build/src/forge/check_once.rs sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/type_ctx.rs sce-build/crates/emit/src/lib.rs backends/rust/portable-bytes/src/lib.rs
+mutation_targets sce-build/src/forge/buffer_call.rs sce-build/src/forge/check_once.rs sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/type_ctx.rs sce-build/crates/emit/src/lib.rs
 mutation_oracles sce-build/tests/an_algorithm_appends_the_text_or_bytes_another_algorithm_returns.rs
 
 mutation_case "a call below the whole of an expression is not looked for" <<'PY'
@@ -111,12 +111,6 @@ mutation_case "the room a callee is handed is not held to the bound of its retur
 edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    lowered.push(format!("&mut {local}.{room}({})", call.returned.bound));''',
      r'''    lowered.push(format!("&mut {local}.{room}({})", u32::MAX));''')
-PY
-
-mutation_case "the room past what a list holds is not held to the bound it is asked for" <<'PY'
-edit("backends/rust/portable-bytes/src/lib.rs",
-     r'''        let limit = base.saturating_add(bound).min(N);''',
-     r'''        let limit = base.saturating_add(bound).max(N).min(N);''')
 PY
 
 mutation_case "a document that is no algorithm calls on Rust an algorithm that writes into a destination" <<'PY'

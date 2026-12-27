@@ -19,7 +19,7 @@ mutation_targets sce-build/src/forge/model.rs sce-build/crates/emit/src/forge/ge
 # The forge runtime is no dependency of sce-build: the suite compiles it into
 # the crates it generates and spawns, so its sources are read at run time and
 # the test binary is byte-identical whichever of them a case edits.
-mutation_runtime_targets tools/codegen/templates/forge/rust/codec.rs.jinja2 backends/rust/forge-runtime/src/storage.rs backends/rust/forge-runtime/src/codec.rs backends/rust/portable-bytes/src/lib.rs
+mutation_runtime_targets tools/codegen/templates/forge/rust/codec.rs.jinja2 backends/rust/forge-runtime/src/storage.rs backends/rust/forge-runtime/src/reader.rs backends/rust/portable-bytes/src/lib.rs
 mutation_oracles sce-build/tests/forge_conformance.rs
 
 mutation_case "a list holds its bound whatever the deployment says" <<'PY'
@@ -42,21 +42,13 @@ PY
 # inside one list never reaches this rule; only a value after the one past
 # its capacity does.
 mutation_case "a frame is called too big to hold before it is judged whole" <<'PY'
-edit("backends/rust/forge-runtime/src/codec.rs",
-     r'''    match result {
-        Err(CodecError::CapacityExceeded) => {
-            *over = true;
-            Ok(())
-        }
-        other => other,
-    }''',
-     r'''    match result {
-        Err(CodecError::CapacityExceeded) => {
-            *over = true;
-            Err(CodecError::CapacityExceeded)
-        }
-        other => other,
-    }''')
+edit("backends/rust/forge-runtime/src/reader.rs",
+     r'''        match self.fault {
+            Some(refused) => Err(refused),
+            None if self.over => Err(CodecError::CapacityExceeded),''',
+     r'''        match self.fault {
+            _ if self.over => Err(CodecError::CapacityExceeded),
+            Some(refused) => Err(refused),''')
 PY
 
 mutation_case "a capacity past the bound is taken" <<'PY'
