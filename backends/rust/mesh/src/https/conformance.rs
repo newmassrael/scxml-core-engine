@@ -473,7 +473,8 @@ impl ClientSide {
                     | LinkEvent::Fenced(..)
                     | LinkEvent::Notified(..)
                     | LinkEvent::Unsubscribed(..)
-                    | LinkEvent::ValuesHeld(..) => {}
+                    | LinkEvent::ValuesHeld(..)
+                    | LinkEvent::Person(..) => {}
                 }
                 deliver(&mut self.endpoint, event);
             }

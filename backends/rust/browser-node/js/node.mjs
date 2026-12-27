@@ -761,7 +761,7 @@ class BrowserNode {
     if (this.#closed) return;
     this.leading = true;
     this.#client = this.#makeClient(restored);
-    for (const lane of LANES) this.#lanes.set(lane, { timer: null, abort: null, over: false });
+    for (const lane of LANES) this.#lanes.set(lane, { timer: null, abort: null, within: null, over: false });
     this.#emit({ tell: "leading" });
     this.#step(() => this.#client.started());
     // D11: the machine the node hosts starts as this page speaks, its state this page's.
@@ -888,6 +888,8 @@ class BrowserNode {
         return this.#sign(effect.lane, effect.base);
       case "carry":
         return this.#carry(lane, effect);
+      case "within":
+        return lane.within?.(effect.ms);
       case "wake":
         return this.#wake(lane, effect);
       case "stop":
@@ -1242,25 +1244,41 @@ class BrowserNode {
     );
   }
 
-  #carry(lane, { lane: name, url, headers, body, timeout_ms }) {
+  #carry(lane, { lane: name, method, url, headers, body, timeout_ms }) {
     const abort = new AbortController();
     lane.abort = abort;
     // A node that stops carries nothing more: an exchange its core began while it stopped ends
     // at once, and the core then ends the lane.
     if (this.#stopping) abort.abort(new DOMException("closed", "AbortError"));
     let timedOut = false;
-    const timer = this.#platform.setTimeout(() => {
+    const over = () => {
       timedOut = true;
       abort.abort(new DOMException("the exchange took longer than its bound", "TimeoutError"));
-    }, timeout_ms);
+    };
+    let timer = this.#platform.setTimeout(over, timeout_ms);
+    const ends = this.#platform.now() + timeout_ms;
+    // The core may shorten the bound of an exchange under way (`within`), and never lengthens it.
+    lane.within = (ms) => {
+      if (this.#platform.now() + ms >= ends) return;
+      this.#platform.clearTimeout(timer);
+      timer = this.#platform.setTimeout(over, ms);
+    };
+    const ended = () => {
+      this.#platform.clearTimeout(timer);
+      lane.abort = null;
+      lane.within = null;
+    };
     const init = {
       ...this.#platform.fetchInit,
-      method: "POST",
+      method,
       headers,
-      body: fromBase64(body),
       signal: abort.signal,
       redirect: "error",
     };
+    // A leave carries nothing and is to outlive the page (docs/adr/0117, point 9 of the amendment
+    // of 2026-12-27).
+    if (method === "DELETE") init.keepalive = true;
+    else init.body = fromBase64(body);
     this.#platform
       .fetch(url, init)
       .then(async (response) => {
@@ -1269,15 +1287,13 @@ class BrowserNode {
       })
       .then(
         (response) => {
-          this.#platform.clearTimeout(timer);
-          lane.abort = null;
+          ended();
           this.#step(() =>
             this.#client.answered(name, response.status, JSON.stringify(response.headers), response.body),
           );
         },
         (error) => {
-          this.#platform.clearTimeout(timer);
-          lane.abort = null;
+          ended();
           const kind = timedOut ? "timeout" : "other";
           this.#step(() => this.#client.failed(name, kind, `fetch failed: ${error?.message ?? error}`));
         },
@@ -1286,6 +1302,8 @@ class BrowserNode {
 
   #wake(lane, { lane: name, ms, until_ms }) {
     const delay = ms !== undefined ? ms : Math.max(0, until_ms - this.#platform.now());
+    // A wait asked of a lane that still waits takes the place of that wait.
+    if (lane.timer !== null) this.#platform.clearTimeout(lane.timer);
     lane.timer = this.#platform.setTimeout(() => {
       lane.timer = null;
       this.#step(() => this.#client.woken(name));

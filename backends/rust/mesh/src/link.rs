@@ -74,7 +74,9 @@ pub enum LinkEvent {
     /// incarnation having ended, and with it what `peer` kept for this machine. These are the
     /// envelopes the link held that `peer` had not acknowledged: whether each took effect is not
     /// known, and none is sent again. Each request waiting on `peer` that left ends with that
-    /// outcome, raised as SCE_MESH.md section 16.7 row 20, and the link joins anew.
+    /// outcome, raised as SCE_MESH.md section 16.7 row 20, and the link joins anew. An instance that
+    /// acted for a person, or that its host has leave, does not join by itself
+    /// ([`Self::Person`]).
     Fenced(String, Vec<Vec<u8>>),
     /// A value `peer` publishes, which this machine subscribed to over the binding, changed
     /// (docs/adr/0152, D6): the value's name and the whole value, as the JSON data of the event
@@ -91,6 +93,49 @@ pub enum LinkEvent {
     /// machine did with the values, so that a link started again from a restore names the
     /// cursors the machine held and is owed only the change since them.
     ValuesHeld(String, crate::values::holding::Holding),
+    /// What becomes of the person this machine, an instance of an open machine that dials `peer`,
+    /// acts for (docs/adr/0117, the amendment of 2026-12-27). It is the host's, which brings the
+    /// proof of a person and shows what is theirs; the machine's endpoint takes nothing of it.
+    Person(String, PersonEvent),
+}
+
+/// What the client of an instance tells its host of the person behind it (docs/adr/0117, point 6 of
+/// the amendment of 2026-12-27). Each incarnation is the one the event is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PersonEvent {
+    /// The instance can do nothing before its host brings it a person: it holds no incarnation, and
+    /// its server takes none that acts for nobody.
+    Needed,
+    /// The server offered the incarnation to the join of `nonce` that said a proof follows. The proof
+    /// is to be made for `challenge`, the text of [`crate::https::principal::Challenge`].
+    Offered {
+        nonce: String,
+        incarnation: u64,
+        challenge: String,
+    },
+    /// The server holds the person of the incarnation: it took their proof, or, of a client that
+    /// started under it, the first exchange.
+    SignedIn { incarnation: u64 },
+    /// The server refused the proof, and the offer stands for another.
+    ProofRefused { incarnation: u64 },
+    /// The proof was good, and of an older authentication than was asked for; the offer stands.
+    NotFresh { incarnation: u64 },
+    /// The server cannot have the proof judged now, and is asked again. Told once.
+    ProviderAway,
+    /// The offer the proof was made for is over: another is to be asked for.
+    OfferEnded { incarnation: u64 },
+    /// The person's incarnation is over. What the server had not acknowledged of what was sent
+    /// under it was told just before, as [`LinkEvent::Fenced`].
+    Ended { by: EndedBy },
+}
+
+/// Who ended a person's incarnation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndedBy {
+    /// The server: their time was over, the host took them out, or the lease ran out.
+    Server,
+    /// The confirmation of the next person on this instance.
+    Confirmation,
 }
 
 /// Hand a link's event to the endpoint it concerns.
@@ -125,6 +170,7 @@ pub fn deliver<T: Transport, E: Environment>(endpoint: &mut Endpoint<T, E>, even
             endpoint.peer_unsubscribed(&peer, &value, &why);
         }
         LinkEvent::ValuesHeld(peer, held) => endpoint.peer_values_held(&peer, held),
+        LinkEvent::Person(..) => {}
     }
 }
 

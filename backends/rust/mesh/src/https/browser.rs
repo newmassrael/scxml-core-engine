@@ -20,6 +20,12 @@
 //!   "peer", "envelopes"}`, `{"tell": "notified", "peer", "value", "data"}` (the value as JSON
 //!   text, read under the record its settings give it) and `{"tell": "unsubscribed", "peer",
 //!   "value", "words"}`: a [`LinkEvent`], each envelope in standard base64.
+//! * `{"tell": "person_needed" | "provider_away", "peer"}`, `{"tell": "offered", "peer", "nonce",
+//!   "incarnation", "challenge"}`, `{"tell": "signed_in" | "proof_refused" | "not_fresh" |
+//!   "offer_ended", "peer", "incarnation"}` and `{"tell": "person_ended", "peer", "by"}`: a
+//!   [`PersonEvent`] (docs/adr/0117, the amendment of 2026-12-27), each incarnation the text of its
+//!   digits. The page keeps the trip of an offer in its store and brings the proof
+//!   ([`BrowserClient::prove`]).
 //! * `{"tell": "held", "peer", "held"}`: what the client holds of its subscriptions now, as text
 //!   (docs/adr/0152, D7), which the page keeps under the incarnation in one write with the values
 //!   told before it, and gives back as the settings' `values` when it starts the client again.
@@ -29,22 +35,27 @@
 //!   node's Ed25519 key, then [`BrowserClient::signed`] with the 64 bytes of the signature. The
 //!   base is RFC 9421's, made here by the profile's own code (`signature::RequestKey`), so the
 //!   key never leaves the platform and nothing of the profile is written in the script.
-//! * `{"ask": "carry", "lane", "url", "headers", "body", "timeout_ms"}`: post `body` (standard
-//!   base64) to `url` with `headers` (pairs of a name and a value), then
+//! * `{"ask": "carry", "lane", "method", "url", "headers", "body", "timeout_ms"}`: send `body`
+//!   (standard base64) to `url` by `method` with `headers` (pairs of a name and a value), then
 //!   [`BrowserClient::answered`] with what the server answered, or [`BrowserClient::failed`]
-//!   when no response came within `timeout_ms`.
+//!   when no response came within `timeout_ms`. One of `DELETE` is a leave, which is to outlive the
+//!   page.
+//! * `{"ask": "within", "lane", "ms"}`: the exchange the lane carries takes no longer than that from
+//!   now, unless its own bound comes first.
 //! * `{"ask": "wake", "lane", "ms"}` or `{"ask": "wake", "lane", "until_ms"}`: wait that long, or
-//!   until that moment since the Unix epoch, then [`BrowserClient::woken`].
+//!   until that moment since the Unix epoch, then [`BrowserClient::woken`]; in place of a wait the
+//!   lane still has.
 //! * `{"ask": "stop", "lane"}`: the lane is over; a wait it has is not waited out.
 //! * `{"ask": "keep", "lane", "keep": "nonce", "nonce"}`, `{"ask": "keep", "lane", "keep":
-//!   "offer", "incarnation", "nonce"}` and `{"ask": "keep", "lane", "keep": "fenced",
+//!   "offer", "incarnation", "nonce"}` and `{"ask": "keep", "lane", "keep": "fenced" | "confirmed",
 //!   "incarnation"}`: change the instance's membership in one transaction of the store
 //!   (docs/adr/0117, D5), each incarnation the text of its digits: keep the nonce of a join where
 //!   the store holds neither an incarnation nor a nonce; keep the incarnation the join of the
 //!   nonce was offered where the store holds none and waits on that nonce, what was accepted
 //!   while it held none then accepted under it; let go of the incarnation its server fenced where
-//!   the store holds it, deleting in the same transaction what was kept under it (D6). Then
-//!   [`BrowserClient::kept`] with what the store holds after it.
+//!   the store holds it, deleting in the same transaction what was kept under it (D6); keep the
+//!   incarnation a proof of a person confirmed where the store's trip is of it, in place of the one
+//!   before and of what was kept under that one. Then [`BrowserClient::kept`] with what the store holds after it.
 //!
 //! What the script owes the core is what the native shell owes it (`client_core`): one input at a
 //! time, each lane's tasks one at a time in the order asked, and the input each names.
@@ -76,13 +87,16 @@ use sce_rust_crypto::random::RandomSource;
 
 use super::client::{base_is_allowed, exchange_url, ClientSettings};
 use super::client_core::{
-    ClientCore, CoreSettings, Drawn, Effect, Input, Keep, Kept, Lane, Received, Subscribable, Task,
-    Transmission, Wait,
+    ClientCore, CoreSettings, Drawn, Effect, Input, Keep, Kept, Lane, PersonSettings, Received,
+    Subscribable, Task, Transmission, Wait,
 };
+use super::principal::PersonProof;
 use super::signature::{
     draw_nonce, normalize_target_uri, RequestKey, UnsignedRequest, NONCE_BYTES,
 };
-use super::{is_path_segment, Credential, HttpsFailure, HttpsResponse, LinkEvent, RequestMethod};
+use super::{
+    is_path_segment, Credential, EndedBy, HttpsFailure, HttpsResponse, LinkEvent, PersonEvent,
+};
 use crate::frame;
 use crate::generated::envelope::Envelope;
 use crate::inbound::sequenced;
@@ -188,8 +202,12 @@ impl BrowserClient {
     /// * optionally `instance`, the instance id the page gives when the node is an instance of
     ///   the open machine `own` (docs/adr/0113, D1), which posts under the pair and joins, and
     ///   then `kept`, an object of `incarnation` (the text of its digits) and `nonce`, each
-    ///   `null` for none: what the page's store held of the membership when the page took the
+    ///   `null` for none, and of `person`, whether a proof of a person confirmed the incarnation,
+    ///   `false` when absent: what the page's store held of the membership when the page took the
     ///   node's lock (docs/adr/0117, D5);
+    /// * optionally, of an instance, `person`, `"required"` where every instance of its machine acts
+    ///   for a person and `"accepted"` where one may act for nobody (the deployment's
+    ///   `members.person.proof`); `null` or absent for a machine whose server keeps no people;
     /// * optionally, of an instance, `subscribed`, the values of the server it may subscribe to,
     ///   each an object of `value` and `record`, the description of the record of
     ///   `field.notify.<value>` its data is read under; and `values`, the text of the last
@@ -252,11 +270,7 @@ impl BrowserClient {
         moment_ms: f64,
     ) -> Result<String, BrowserError> {
         let lane = lane_of(lane)?;
-        let moment = if moment_ms.is_finite() && moment_ms > 0.0 {
-            Duration::from_millis(moment_ms as u64)
-        } else {
-            Duration::ZERO
-        };
+        let moment = moment_of(moment_ms);
         let drawn = draw_nonce(&mut Given(random)).map(|nonce| Drawn { nonce, moment });
         Ok(self.run(Input::Drawn(lane, drawn)))
     }
@@ -338,6 +352,68 @@ impl BrowserClient {
         }))
     }
 
+    /// The page asks for an offer a proof of a person is made for, by the join of `nonce`, which its
+    /// store keeps, that asks for a new authentication where `fresh` (docs/adr/0117, points 1 and 9
+    /// of the amendment of 2026-12-27).
+    pub fn sign_in(&mut self, nonce: &str, fresh: bool) -> Result<String, BrowserError> {
+        self.acts_for_people()?;
+        Ok(self.run(Input::SignIn {
+            nonce: Some(nonce.to_string()),
+            fresh,
+        }))
+    }
+
+    /// The page gives `proof`, the bytes made for the offer of `incarnation` (the text of its
+    /// digits), at `moment_ms` since the Unix epoch (point 5): a JSON object, as the server reads
+    /// one.
+    pub fn prove(
+        &mut self,
+        incarnation: &str,
+        proof: &[u8],
+        moment_ms: f64,
+    ) -> Result<String, BrowserError> {
+        self.acts_for_people()?;
+        let incarnation = digits_of(incarnation).map_err(BrowserError::Input)?;
+        Ok(self.run(Input::Prove {
+            incarnation,
+            proof: proof.to_vec(),
+            moment: moment_of(moment_ms),
+        }))
+    }
+
+    /// The person's time is over by the page's clock (point 7).
+    pub fn lapsed(&mut self) -> String {
+        self.run(Input::Lapsed)
+    }
+
+    /// The page's store let go of `incarnations`, a JSON array of the text of each one's digits:
+    /// the node gives each up at its server (point 9).
+    pub fn leave(&mut self, incarnations: &str) -> Result<String, BrowserError> {
+        let value: Value = serde_json::from_str(incarnations)
+            .map_err(|error| BrowserError::Input(error.to_string()))?;
+        let incarnations = value
+            .as_array()
+            .ok_or_else(|| BrowserError::Input("the incarnations are not an array".to_string()))?
+            .iter()
+            .map(|entry| digits_of(entry.as_str().unwrap_or_default()))
+            .collect::<Result<Vec<u64>, String>>()
+            .map_err(BrowserError::Input)?;
+        Ok(self.run(Input::Leave(incarnations)))
+    }
+
+    /// Whether the settings say that the instance may act for a person; otherwise why nobody signs
+    /// in at it.
+    fn acts_for_people(&self) -> Result<(), BrowserError> {
+        if self.core.has_people() {
+            return Ok(());
+        }
+        Err(BrowserError::Input(alloc::format!(
+            "the instances of {} act for nobody at {}",
+            self.own,
+            self.server
+        )))
+    }
+
     /// The moment `lane` waited for has come.
     pub fn woken(&mut self, lane: &str) -> Result<String, BrowserError> {
         let lane = lane_of(lane)?;
@@ -410,14 +486,12 @@ impl BrowserClient {
             Effect::Ask(
                 lane,
                 Task::Sign {
+                    method,
                     target_uri,
                     headers,
                     created,
                 },
-            ) => match self
-                .key
-                .prepare(RequestMethod::Post, &target_uri, &headers, created)
-            {
+            ) => match self.key.prepare(method, &target_uri, &headers, created) {
                 Some(unsigned) => {
                     effects.push(json!({
                         "ask": "sign",
@@ -437,12 +511,18 @@ impl BrowserClient {
                 effects.push(json!({
                     "ask": "carry",
                     "lane": lane_name(lane),
+                    "method": request.method.name(),
                     "url": request.url,
                     "headers": headers,
                     "body": STANDARD.encode(&request.body),
                     "timeout_ms": millis(request.timeout),
                 }));
             }
+            Effect::Ask(lane, Task::Within(bound)) => effects.push(json!({
+                "ask": "within",
+                "lane": lane_name(lane),
+                "ms": millis(bound),
+            })),
             Effect::Ask(lane, Task::Wake(wait)) => {
                 let mut asked = json!({ "ask": "wake", "lane": lane_name(lane) });
                 match wait {
@@ -469,6 +549,10 @@ impl BrowserClient {
                     }
                     Keep::Fenced(incarnation) => {
                         asked["keep"] = json!("fenced");
+                        asked["incarnation"] = json!(incarnation.to_string());
+                    }
+                    Keep::Confirmed(incarnation) => {
+                        asked["keep"] = json!("confirmed");
                         asked["incarnation"] = json!(incarnation.to_string());
                     }
                 }
@@ -575,6 +659,22 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey, String), Brows
             Some(read_kept(kept).map_err(BrowserError::Settings)?)
         }
     };
+    // docs/adr/0117, point 1 of the amendment of 2026-12-27: what the deployment asks of the people
+    // behind the instances.
+    let proof = match value.get("person") {
+        None | Some(Value::Null) => None,
+        Some(_) if instance.is_none() => return Err(BrowserError::Settings(
+            "a node acts for a person as an instance of an open machine: `person` needs `instance`"
+                .to_string(),
+        )),
+        Some(Value::String(word)) if word == "required" => Some(PersonProof::Required),
+        Some(Value::String(word)) if word == "accepted" => Some(PersonProof::Accepted),
+        Some(_) => {
+            return Err(BrowserError::Settings(
+                "`person` is neither \"required\" nor \"accepted\"".to_string(),
+            ))
+        }
+    };
     // docs/adr/0152, D9: an audience lists the instances of open machines, so a node subscribes
     // as an instance; D7: it starts from what its store kept of its subscriptions.
     let subscribed = match value.get("subscribed") {
@@ -612,6 +712,7 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey, String), Brows
         None | Some(Value::Null) => None,
         Some(keys) => Some(read_trust(keys)?),
     };
+    let key = RequestKey::new(&public_key);
     let settings = CoreSettings {
         server: defaults.server,
         url,
@@ -634,8 +735,12 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey, String), Brows
         subscribed,
         values,
         kept,
+        person: proof.map(|proof| PersonSettings {
+            proof,
+            key: key.key_id().to_string(),
+        }),
     };
-    Ok((settings, RequestKey::new(&public_key), own))
+    Ok((settings, key, own))
 }
 
 /// The values of the server a node may subscribe to (docs/adr/0152, D6): an array of objects of
@@ -661,19 +766,13 @@ fn read_subscribed(listed: &Value) -> Result<Vec<Subscribable>, BrowserError> {
 }
 
 /// What a store holds of an instance's membership (docs/adr/0117, D5): an object of
-/// `incarnation`, the text of its digits, and `nonce`, each `null` for none; or why `value` is
-/// none.
+/// `incarnation`, the text of its digits, and `nonce`, each `null` for none, and of `person`,
+/// `false` when absent; or why `value` is none.
 fn read_kept(value: &Value) -> Result<Kept, String> {
     let incarnation = match value.get("incarnation") {
         Some(Value::Null) => None,
-        Some(Value::String(digits))
-            if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) =>
-        {
-            Some(
-                digits
-                    .parse::<u64>()
-                    .map_err(|_| "`kept.incarnation` is past 64 bits".to_string())?,
-            )
+        Some(Value::String(digits)) => {
+            Some(digits_of(digits).map_err(|why| alloc::format!("`kept.incarnation`: {why}"))?)
         }
         _ => return Err("`kept.incarnation` is neither null nor the text of digits".to_string()),
     };
@@ -682,7 +781,34 @@ fn read_kept(value: &Value) -> Result<Kept, String> {
         Some(Value::String(nonce)) => Some(nonce.clone()),
         _ => return Err("`kept.nonce` is neither null nor a text".to_string()),
     };
-    Ok(Kept { incarnation, nonce })
+    let person = match value.get("person") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(person)) => *person,
+        Some(_) => return Err("`kept.person` is neither true nor false".to_string()),
+    };
+    Ok(Kept {
+        incarnation,
+        nonce,
+        person,
+    })
+}
+
+/// The incarnation `text` spells in digits, or why it spells none.
+fn digits_of(text: &str) -> Result<u64, String> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(alloc::format!("{text:?} is not the text of digits"));
+    }
+    text.parse::<u64>()
+        .map_err(|_| alloc::format!("{text} is past 64 bits"))
+}
+
+/// A moment the page read, in milliseconds since the Unix epoch; the epoch for what is none.
+fn moment_of(moment_ms: f64) -> Duration {
+    if moment_ms.is_finite() && moment_ms > 0.0 {
+        Duration::from_millis(moment_ms as u64)
+    } else {
+        Duration::ZERO
+    }
 }
 
 /// A backoff object, each field absent taken from `defaults`.
@@ -857,12 +983,45 @@ fn told(event: LinkEvent) -> Value {
         LinkEvent::ValuesHeld(peer, held) => {
             json!({ "tell": "held", "peer": peer, "held": held.saved() })
         }
+        LinkEvent::Person(peer, event) => told_of_person(&peer, event),
+    }
+}
+
+/// A [`PersonEvent`] as the page is told it.
+fn told_of_person(peer: &str, event: PersonEvent) -> Value {
+    let about = |tell: &str, incarnation: u64| json!({ "tell": tell, "peer": peer, "incarnation": incarnation.to_string() });
+    match event {
+        PersonEvent::Needed => json!({ "tell": "person_needed", "peer": peer }),
+        PersonEvent::Offered {
+            nonce,
+            incarnation,
+            challenge,
+        } => {
+            let mut told = about("offered", incarnation);
+            told["nonce"] = json!(nonce);
+            told["challenge"] = json!(challenge);
+            told
+        }
+        PersonEvent::SignedIn { incarnation } => about("signed_in", incarnation),
+        PersonEvent::ProofRefused { incarnation } => about("proof_refused", incarnation),
+        PersonEvent::NotFresh { incarnation } => about("not_fresh", incarnation),
+        PersonEvent::ProviderAway => json!({ "tell": "provider_away", "peer": peer }),
+        PersonEvent::OfferEnded { incarnation } => about("offer_ended", incarnation),
+        PersonEvent::Ended { by } => json!({
+            "tell": "person_ended",
+            "peer": peer,
+            "by": match by {
+                EndedBy::Server => "server",
+                EndedBy::Confirmation => "confirmation",
+            },
+        }),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::signature::{field_value, RequestSignature, RequestSigner};
+    use super::super::RequestMethod;
     use super::*;
     use sce_rust_crypto::ed25519::KeyPair;
 
@@ -1225,6 +1384,149 @@ mod tests {
             refused(json!({ "instance": "a b", "kept": { "incarnation": null, "nonce": null } })),
             Some(BrowserError::NotAnInstanceId("a b".to_string()))
         );
+    }
+
+    /// docs/adr/0117, points 1 and 5 of the amendment of 2026-12-27: a page whose store holds no
+    /// incarnation, where a proof is required, is told that it needs a person and carries nothing;
+    /// the offer it asked for is told with the challenge of this node's own key; the proof goes as
+    /// it was given; the store is asked to keep what it confirmed; and an incarnation the store let
+    /// go of is given up by a `DELETE`. Red if the module reads the settings' word, the store's or a
+    /// proof as another, or signs a leave as an exchange.
+    #[test]
+    fn a_page_brings_the_proof_of_a_person_and_gives_the_incarnation_up() {
+        use super::super::principal::{Challenge, Offering};
+
+        let mut settings = settings_with(json!({
+            "instance": "a1",
+            "kept": { "incarnation": null, "nonce": null, "person": false },
+            "person": "required",
+        }));
+        let mut client =
+            BrowserClient::start(&settings, &[1u8; 32]).expect("the settings are taken");
+        assert_eq!(
+            effects(client.started()),
+            json!([{ "tell": "person_needed", "peer": "list" }])
+        );
+        let wakes = json!([{ "ask": "wake", "lane": "send", "ms": 0 }]);
+        assert_eq!(
+            effects(client.sign_in("s1", true).expect("a page of people")),
+            wakes
+        );
+        client.woken("send").expect("a lane");
+        let joining = signed_request(&mut client, "send");
+        assert_eq!(joining["method"], "POST");
+        assert_eq!(
+            field_value(&headers_of(&joining), super::super::JOINING_HEADER).as_deref(),
+            Some("fresh-proof")
+        );
+        let offer = json!([[super::super::ETAG_HEADER, super::super::entity_tag(7)]]).to_string();
+        let challenge = Challenge::of(&Offering {
+            server: "list",
+            machine: "phone",
+            instance: "a1",
+            key: &client.key_id(),
+            incarnation: 7,
+        });
+        assert_eq!(
+            effects(client.answered("send", 200, &offer, &[]).expect("a lane")),
+            json!([
+                { "count": "200" },
+                {
+                    "tell": "offered",
+                    "peer": "list",
+                    "nonce": "s1",
+                    "incarnation": "7",
+                    "challenge": challenge.text(),
+                },
+            ])
+        );
+        let proof = br#"{"code":"c1"}"#;
+        assert_eq!(
+            effects(client.prove("7", proof, NOW_MS).expect("a page of people")),
+            wakes
+        );
+        client.woken("send").expect("a lane");
+        let proving = signed_request(&mut client, "send");
+        assert_eq!(proving["body"], STANDARD.encode(proof));
+        assert_eq!(
+            effects(client.answered("send", 200, "[]", &[]).expect("a lane")),
+            json!([
+                { "count": "200" },
+                { "ask": "keep", "lane": "send", "keep": "confirmed", "incarnation": "7" },
+            ])
+        );
+        assert_eq!(
+            effects(
+                client
+                    .kept(
+                        "send",
+                        r#"{"incarnation": "7", "nonce": null, "person": true}"#
+                    )
+                    .expect("a lane")
+            ),
+            json!([
+                { "tell": "signed_in", "peer": "list", "incarnation": "7" },
+                { "ask": "wake", "lane": "poll", "ms": 0 },
+            ])
+        );
+        assert_eq!(client.lapsed(), "[]");
+        assert_eq!(
+            effects(client.leave(r#"["7"]"#).expect("incarnations")),
+            json!([
+                { "tell": "fenced", "peer": "list", "envelopes": [] },
+                { "ask": "wake", "lane": "send", "ms": 0 },
+            ])
+        );
+        client.woken("send").expect("a lane");
+        let leaving = signed_request(&mut client, "send");
+        assert_eq!(leaving["method"], "DELETE");
+        let field = |name: &str| field_value(&headers_of(&leaving), name);
+        assert_eq!(
+            RequestSignature::read(&field)
+                .expect("a signature of the profile")
+                .verify(
+                    &key().public_key(),
+                    RequestMethod::Delete,
+                    &alloc::format!("{TARGET}/a1"),
+                    &field,
+                    NOW_S,
+                    300
+                ),
+            Ok(())
+        );
+        assert!(matches!(
+            client.leave(r#"[7]"#),
+            Err(BrowserError::Input(_))
+        ));
+
+        settings = instance_settings(json!({ "incarnation": null, "nonce": null }));
+        let mut nobodys =
+            BrowserClient::start(&settings, &[1u8; 32]).expect("the settings are taken");
+        assert!(matches!(
+            nobodys.sign_in("s1", false),
+            Err(BrowserError::Input(_))
+        ));
+        assert!(matches!(
+            nobodys.prove("7", proof, NOW_MS),
+            Err(BrowserError::Input(_))
+        ));
+        for changes in [
+            json!({ "person": "required" }),
+            json!({
+                "instance": "a1",
+                "kept": { "incarnation": null, "nonce": null },
+                "person": "asked",
+            }),
+            json!({
+                "instance": "a1",
+                "kept": { "incarnation": null, "nonce": null, "person": "yes" },
+            }),
+        ] {
+            assert!(matches!(
+                BrowserClient::start(&settings_with(changes), &[1u8; 32]).err(),
+                Some(BrowserError::Settings(_))
+            ));
+        }
     }
 
     /// The record of the value `board`: one unsigned integer `id`.

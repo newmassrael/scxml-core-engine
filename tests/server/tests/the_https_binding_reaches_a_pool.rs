@@ -169,7 +169,8 @@ impl ServerHost for PoolHost {
                 | LinkEvent::Fenced(..)
                 | LinkEvent::Notified(..)
                 | LinkEvent::Unsubscribed(..)
-                | LinkEvent::ValuesHeld(..) => Vec::new(),
+                | LinkEvent::ValuesHeld(..)
+                | LinkEvent::Person(..) => Vec::new(),
             };
             for key in run {
                 pool.run(&key);
@@ -526,7 +527,8 @@ impl Client {
                     | LinkEvent::Fenced(..)
                     | LinkEvent::Notified(..)
                     | LinkEvent::Unsubscribed(..)
-                    | LinkEvent::ValuesHeld(..) => {}
+                    | LinkEvent::ValuesHeld(..)
+                    | LinkEvent::Person(..) => {}
                 }
                 self.hand_on(event);
             }

@@ -47,12 +47,11 @@ use sce_rust_metrics::{Counter, Metrics};
 
 pub use super::client_core::Received;
 use super::client_core::{
-    ClientCore, CoreSettings, Drawn, Effect, Input, Lane, Task, Transmission, Wait,
+    ClientCore, CoreSettings, Drawn, Effect, Input, Lane, PersonSettings, Task, Transmission, Wait,
 };
+use super::principal::PersonProof;
 use super::signature::{draw_nonce, normalize_target_uri, RequestSigner};
-use super::{
-    is_path_segment, until, Credential, HttpsTransport, LinkEvent, RequestMethod, PATH_PREFIX,
-};
+use super::{is_path_segment, until, Credential, HttpsTransport, LinkEvent, PATH_PREFIX};
 use crate::endpoint::{Sending, Transport, TransportFailure, ValueAsk};
 use crate::frame;
 use crate::key::key_in;
@@ -114,6 +113,12 @@ pub struct ClientSettings {
     /// first request, and tells each move of them as [`LinkEvent::ValuesHeld`], which the endpoint
     /// keeps for the next checkpoint. Empty for a client that holds none.
     pub values: Holding,
+    /// What the deployment asks of the people behind the instances of this machine
+    /// (docs/adr/0116; `members.person.proof`): an instance of one that requires a proof joins only
+    /// when its host brings a person ([`HttpsClient::sign_in`]), and is told so as
+    /// [`PersonEvent::Needed`](super::PersonEvent). It acts for people under the `key` authenticator
+    /// alone. `None` for a machine whose server keeps none.
+    pub person: Option<PersonProof>,
 }
 
 impl ClientSettings {
@@ -138,6 +143,7 @@ impl ClientSettings {
             instance: None,
             subscribed: Vec::new(),
             values: Holding::new(),
+            person: None,
         }
     }
 
@@ -196,6 +202,9 @@ pub enum ClientError {
     BadBase(String),
     /// The instance id is not 1 to 64 characters of `A-Z a-z 0-9 . _ -` (docs/adr/0113, D1).
     NotAnInstanceId(String),
+    /// The settings ask for a person, and the client is no instance that signs its requests: the
+    /// challenge of a proof is made of an instance and its key (docs/adr/0116, D2).
+    NoOneToActFor,
 }
 
 /// What the two threads share.
@@ -463,6 +472,14 @@ impl HttpsClient {
             return Err(ClientError::BadBase(settings.base));
         };
         let signer = settings.credential.request_signer().cloned();
+        let person = match (settings.person, &settings.instance, &signer) {
+            (None, _, _) => None,
+            (Some(proof), Some(_), Some(signer)) => Some(PersonSettings {
+                proof,
+                key: signer.key_id().to_string(),
+            }),
+            (Some(_), _, _) => return Err(ClientError::NoOneToActFor),
+        };
         let core = ClientCore::new(CoreSettings {
             server: settings.server.clone(),
             url,
@@ -481,6 +498,7 @@ impl HttpsClient {
             subscribed: settings.subscribed.iter().map(Into::into).collect(),
             values: settings.values,
             kept: None,
+            person,
         });
         let shared = Arc::new(Shared {
             server: settings.server,
@@ -535,6 +553,38 @@ impl HttpsClient {
     /// durable this does nothing.
     pub fn held(&self, received: &Received) {
         self.shared.give(Input::Held(received.clone()));
+    }
+
+    /// Ask the server for an offer a proof of a person is made for (docs/adr/0117, the amendment of
+    /// 2026-12-27): the host is told its challenge as
+    /// [`PersonEvent::Offered`](super::PersonEvent), has the proof made for it, and gives it to
+    /// [`Self::prove`]. With `fresh` the server takes only an authentication made since the offer.
+    /// Whoever stands goes on until the proof is taken. A client whose settings ask for no person
+    /// does nothing, and one that holds a proof the server has not answered first learns that answer.
+    pub fn sign_in(&self, fresh: bool) {
+        self.shared.give(Input::SignIn { nonce: None, fresh });
+    }
+
+    /// Send `proof`, the bytes the server's port reads, a JSON object, for the offer of
+    /// `incarnation`: again until the server says what became of it, which the host is told as a
+    /// [`PersonEvent`](super::PersonEvent). What waits is carried first, under the incarnation that
+    /// stands, unless the server does not take it.
+    pub fn prove(&self, incarnation: u64, proof: Vec<u8>) {
+        self.shared.give(Input::Prove {
+            incarnation,
+            proof,
+            moment: since_epoch(),
+        });
+    }
+
+    /// Leave the server (docs/adr/0117, point 9 of the amendment of 2026-12-27): the instance holds
+    /// no incarnation from now on, its host is told what its server had not acknowledged
+    /// ([`LinkEvent::Fenced`]), and the incarnation is given up by one exchange, which a client
+    /// stopped after this still makes. The instance joins again only as [`Self::sign_in`] has it.
+    pub fn leave(&self) {
+        let mut state = self.shared.lock();
+        let incarnations = state.core.incarnations();
+        self.shared.step(&mut state, Input::Leave(incarnations));
     }
 
     /// Stop the client: no exchange is begun after this, what waits in the outbox is handed back
@@ -622,6 +672,7 @@ fn run(shared: &Shared, lane: Lane) {
             ),
             // §mesh-22.9: the key of the `key` authenticator is held here, and signs at once.
             Task::Sign {
+                method,
                 target_uri,
                 headers,
                 created,
@@ -630,12 +681,13 @@ fn run(shared: &Shared, lane: Lane) {
                 shared
                     .signer
                     .as_ref()
-                    .and_then(|signer| {
-                        signer.sign(RequestMethod::Post, &target_uri, &headers, created)
-                    })
+                    .and_then(|signer| signer.sign(method, &target_uri, &headers, created))
                     .map(Vec::from),
             ),
             Task::Carry(request) => Input::Answered(lane, shared.port.exchange(request)),
+            // The port carries an exchange to its end, and this thread with it: one under way when
+            // this was asked is over by now.
+            Task::Within(_) => continue,
             Task::Wake(wait) => {
                 if !shared.wait_out(lane, length_of(wait)) {
                     continue;
@@ -1008,6 +1060,107 @@ mod tests {
             header_of(&asked[1], super::super::MARK_HEADER).as_deref(),
             Some("1")
         );
+    }
+
+    /// docs/adr/0117, the amendment of 2026-12-27: the native shell carries a person's trip as the
+    /// core has it. An instance whose machine requires a proof tells its host that it needs a
+    /// person; its host asks for an offer and is told the challenge of the client's own key; the
+    /// proof is the body of the exchange that names the offer; and an instance that leaves gives its
+    /// incarnation up, also as its client stops at once after. A client that is no instance, or
+    /// signs nothing, is refused a person. Red if `start` passes the core no word of the people, or
+    /// `leave` is lost with the client.
+    #[test]
+    fn an_instance_brings_the_proof_of_a_person_and_leaves_as_its_client_stops() {
+        use super::super::principal::{Challenge, Offering};
+        use super::super::{EndedBy, PersonEvent, RequestMethod};
+
+        let signer = RequestSigner::new(sce_rust_crypto::ed25519::KeyPair::from_seed(&[5u8; 32]));
+        let key = signer.key_id().to_string();
+        let acting = ClientSettings {
+            instance: Some("a1".to_string()),
+            person: Some(PersonProof::Required),
+            credential: Credential::Key(signer),
+            ..settings()
+        };
+        for refused in [
+            ClientSettings {
+                instance: None,
+                ..acting.clone()
+            },
+            ClientSettings {
+                credential: Credential::Mtls,
+                ..acting.clone()
+            },
+        ] {
+            assert!(matches!(
+                HttpsClient::start(refused, Arc::new(Scripted::default()), |_| {}),
+                Err(ClientError::NoOneToActFor)
+            ));
+        }
+
+        let port = Arc::new(Scripted::default());
+        port.polls.lock().unwrap().push_back(Ok(status(
+            200,
+            &[(
+                super::super::ETAG_HEADER,
+                super::super::entity_tag(7).as_str(),
+            )],
+        )));
+        let (tx, rx) = mpsc::channel();
+        let client = HttpsClient::start(
+            acting,
+            Arc::clone(&port) as Arc<dyn HttpsTransport>,
+            move |event| {
+                let _ = tx.send(event);
+            },
+        )
+        .expect("a client of an instance");
+        let of_person = |event| LinkEvent::Person("cloud".to_string(), event);
+        assert_eq!(next(&rx), of_person(PersonEvent::Needed));
+        assert!(
+            port.asked.lock().unwrap().is_empty(),
+            "nobody is joined for"
+        );
+        client.sign_in(false);
+        let LinkEvent::Person(_, PersonEvent::Offered { challenge, .. }) = next(&rx) else {
+            panic!("an offer");
+        };
+        let offering = Offering {
+            server: "cloud",
+            machine: "phone",
+            instance: "a1",
+            key: &key,
+            incarnation: 7,
+        };
+        assert_eq!(challenge, Challenge::of(&offering).text());
+        client.prove(7, br#"{"code":"c1"}"#.to_vec());
+        assert_eq!(
+            next(&rx),
+            of_person(PersonEvent::SignedIn { incarnation: 7 })
+        );
+        client.leave();
+        client.stop();
+        let mut told = Vec::new();
+        while let Ok(event) = rx.recv_timeout(Duration::from_millis(100)) {
+            told.push(event);
+        }
+        assert!(told.contains(&LinkEvent::Fenced("cloud".to_string(), Vec::new())));
+        assert!(
+            !told.contains(&of_person(PersonEvent::Ended {
+                by: EndedBy::Server
+            })),
+            "the host ended it"
+        );
+        let asked = port.asked.lock().unwrap();
+        assert!(asked
+            .iter()
+            .any(|request| request.body == br#"{"code":"c1"}"#));
+        let left: Vec<_> = asked
+            .iter()
+            .filter(|request| request.method == RequestMethod::Delete)
+            .map(|request| header_of(request, super::super::IF_MATCH_HEADER))
+            .collect();
+        assert_eq!(left, [Some(super::super::entity_tag(7))]);
     }
 
     fn next(rx: &mpsc::Receiver<LinkEvent>) -> LinkEvent {

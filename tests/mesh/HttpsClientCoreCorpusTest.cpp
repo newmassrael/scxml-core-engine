@@ -52,13 +52,22 @@ using Https::Task;
 using Https::Wait;
 using Json = nlohmann::json;
 
+constexpr const char *kNoPeople =
+    "a person behind an instance: a C++ instance that has to prove one is refused when it is generated "
+    "(docs/adr/0117, point 11 of the amendment of 2026-12-27)";
 /// The scenarios whose runs the C++ core does not serve, and why.
-constexpr std::array<std::pair<const char *, const char *>, 3> kUnserved = {{
+constexpr std::array<std::pair<const char *, const char *>, 9> kUnserved = {{
     {"a_durable_client_acknowledges_only_what_a_checkpoint_holds",
      "a durable receipt: the C++ client takes transport receipt only (docs/adr/0181, D2)"},
     {"a_client_that_is_not_durable_acknowledges_what_it_handed_on",
      "a Held input, the host's report of a durable checkpoint, which the C++ core has no input for (D2)"},
     {"the_same_inputs_give_the_same_effects", "a Held input among the inputs it replays twice (D2)"},
+    {"an_instance_that_needs_a_person_joins_when_its_host_asks", kNoPeople},
+    {"each_answer_to_a_proof_is_told_and_only_the_server_says_what_became_of_it", kNoPeople},
+    {"a_confirmation_over_a_person_ends_them_after_what_waited_was_carried", kNoPeople},
+    {"a_lane_that_is_broken_holds_no_proof_up", kNoPeople},
+    {"an_instance_whose_person_is_over_joins_for_nobody_by_itself", kNoPeople},
+    {"a_leave_gives_up_each_incarnation_once_and_outlives_a_stop", kNoPeople},
 }};
 
 bool unserved(const std::string &name) {

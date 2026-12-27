@@ -110,6 +110,35 @@ impl Client {
         self.inner.kept(lane, kept).map_err(refused)
     }
 
+    /// Ask for an offer a proof of a person is made for, by the join of `nonce` (docs/adr/0117, the
+    /// amendment of 2026-12-27).
+    #[wasm_bindgen(js_name = signIn)]
+    pub fn sign_in(&mut self, nonce: &str, fresh: bool) -> Result<String, JsError> {
+        self.inner.sign_in(nonce, fresh).map_err(refused)
+    }
+
+    /// Give the proof made for the offer of `incarnation`.
+    pub fn prove(
+        &mut self,
+        incarnation: &str,
+        proof: &[u8],
+        moment_ms: f64,
+    ) -> Result<String, JsError> {
+        self.inner
+            .prove(incarnation, proof, moment_ms)
+            .map_err(refused)
+    }
+
+    /// The person's time is over by the page's clock.
+    pub fn lapsed(&mut self) -> String {
+        self.inner.lapsed()
+    }
+
+    /// Give up `incarnations`, which the page's store let go of, at the server.
+    pub fn leave(&mut self, incarnations: &str) -> Result<String, JsError> {
+        self.inner.leave(incarnations).map_err(refused)
+    }
+
     pub fn subscribe(
         &mut self,
         value: &str,

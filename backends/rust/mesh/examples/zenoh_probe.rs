@@ -154,7 +154,8 @@ fn peer_of(event: &LinkEvent) -> &str {
         | LinkEvent::Fenced(p, _)
         | LinkEvent::Notified(p, _, _)
         | LinkEvent::Unsubscribed(p, _, _)
-        | LinkEvent::ValuesHeld(p, _) => p,
+        | LinkEvent::ValuesHeld(p, _)
+        | LinkEvent::Person(p, _) => p,
     }
 }
 

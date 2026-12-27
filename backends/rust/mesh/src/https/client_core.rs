@@ -14,8 +14,9 @@
 //! **What the shell owes the core.** It gives one input at a time. It tells its host the
 //! [`Effect`]s of a step in their order, and those of one step before those of the next. It does
 //! what a lane is asked ([`Effect::Ask`]) one task at a time in the order asked, and gives back the
-//! input each [`Task`] names. A [`Task::Stop`] ends a [`Task::Wake`] still being waited out; nothing
-//! else is asked of a lane that has a task unanswered.
+//! input each [`Task`] names. A [`Task::Stop`] ends a [`Task::Wake`] still being waited out, another
+//! [`Task::Wake`] takes its place, and a [`Task::Within`] shortens a [`Task::Carry`]; nothing else
+//! is asked of a lane that has a task unanswered.
 //!
 //! **The freshness step** (docs/adr/0117, D4). A client of the `key` authenticator signs, with
 //! each request, the last value of the freshness step its server gave it (`Sce-Mesh-Fresh`), and
@@ -52,6 +53,10 @@
 //! join it answers, so that a page that did not notice does not bring back an incarnation that
 //! ended; a fence lets go of the incarnation only where the store still holds it. The core goes on
 //! under what the store answered, which may be another page's.
+//!
+//! **The person behind an instance** (docs/adr/0117, the amendment of 2026-12-27;
+//! docs/formal/BrowserPerson.tla) is the module `trip`'s: the join that announces a proof and the
+//! proof itself, on the lane that carries, what the server answers them, and the leave.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -66,6 +71,7 @@ use sce_rust_metrics::ExchangeOutcome;
 use super::client_mailbox::{Mailbox, Mark, Numbering};
 use super::fresh_step::Held;
 use super::freshness::{step_of, FRESH_HEADER};
+use super::principal::PersonProof;
 use super::signature::{
     content_digest, field_value, verify_refusal, verify_response, Answered, Refusal,
     CONTENT_DIGEST_HEADER, NONCE_HEADER,
@@ -74,10 +80,11 @@ use super::{
     entity_tag, incarnation_of, is_epoch, join_sequence, read_retry_after, split_sequence,
     HttpsFailure, HttpsRequest, HttpsResponse, LinkEvent, RequestMethod, RetryAfter, ACK_HEADER,
     CONTENT_TYPE, EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER,
-    MARK_HEADER,
+    JOINING_FRESH_PROOF, JOINING_HEADER, JOINING_PROOF, MARK_HEADER,
 };
 use crate::frame::{self, LinkVersion, Unframed};
 use crate::generated::envelope::Envelope;
+use crate::link::{EndedBy, PersonEvent};
 use crate::outbound::Attempts;
 use crate::reconnect::Backoff;
 use crate::values::holding::{Holding, Taken};
@@ -85,6 +92,11 @@ use crate::values::wire::{read_envelope, Cursor, Value, WireError};
 use crate::values::ONE_ROW;
 use sce_forge_runtime::codec::SceCursor;
 use sce_rust_runtime::record_cbor;
+
+mod trip;
+
+pub(super) use trip::PersonSettings;
+use trip::Trip;
 
 /// Headers, in order, each a name and its value.
 pub(super) type Fields = Vec<(String, String)>;
@@ -133,6 +145,9 @@ pub(super) struct CoreSettings {
     /// native instance does; `Some` in the shell's store, which the pages of one browser share,
     /// with what the store held when the shell started. Read only of an instance.
     pub(super) kept: Option<Kept>,
+    /// What an instance that may act for a person is held to (docs/adr/0117, the amendment of
+    /// 2026-12-27); `None` for a client that knows of no people. Read only of an instance.
+    pub(super) person: Option<PersonSettings>,
 }
 
 /// A value of the server the client may subscribe to (docs/adr/0152, D1 and D6): the id of the
@@ -156,7 +171,8 @@ impl From<&crate::peers::Subscribed> for Subscribable {
 
 /// What the shell's store holds of an instance's membership (docs/adr/0117, D5;
 /// docs/formal/BrowserNode.tla, the variables `sinc` and `sjn`): the incarnation it took, and the
-/// nonce of the join it waits on while it holds none.
+/// nonce of the join it waits on while it holds none, and whether the incarnation was confirmed by
+/// a proof of a person (docs/formal/BrowserPerson.tla, `sfor`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(
     not(feature = "browser"),
@@ -168,6 +184,7 @@ impl From<&crate::peers::Subscribed> for Subscribable {
 pub(super) struct Kept {
     pub(super) incarnation: Option<u64>,
     pub(super) nonce: Option<String>,
+    pub(super) person: bool,
 }
 
 /// A change of an instance's membership that the shell makes in one transaction of its store
@@ -191,6 +208,10 @@ pub(super) enum Keep {
     /// Let go of `incarnation`, which its server fenced, where the store holds it, and delete in
     /// the same transaction what was kept under it (`PFenced`; docs/adr/0117, D6).
     Fenced(u64),
+    /// Keep the incarnation a proof of a person confirmed, where the store's trip is of it, in
+    /// place of the one before, and delete in the same transaction what was kept under that one
+    /// (docs/formal/BrowserPerson.tla, `PConfirmed`).
+    Confirmed(u64),
 }
 
 /// One of the client's two lines of exchanges, each with at most one in flight.
@@ -236,6 +257,28 @@ pub(super) enum Input {
         session_key: Option<String>,
         ends: bool,
     },
+    /// The host asks for an offer a proof of a person is made for, by a join of `nonce`, or of one
+    /// drawn for it, that asks for a new authentication where `fresh` (docs/adr/0117, points 1 and
+    /// 9 of the amendment of 2026-12-27).
+    SignIn { nonce: Option<String>, fresh: bool },
+    /// The host gives the proof made for the offer of `incarnation`, at `moment` since the Unix
+    /// epoch: it is sent until the server says what became of it.
+    Prove {
+        incarnation: u64,
+        proof: Vec<u8>,
+        moment: Duration,
+    },
+    /// The person's time is over by the host's clock (point 7).
+    #[cfg_attr(
+        not(feature = "browser"),
+        allow(
+            dead_code,
+            reason = "only the browser shell shows a person's values, and so keeps their time"
+        )
+    )]
+    Lapsed,
+    /// The instance leaves, and each of these incarnations is given up at the server (point 9).
+    Leave(Vec<u64>),
     /// The client stops.
     Stop,
 }
@@ -341,17 +384,23 @@ pub(super) enum Task {
     /// Draw a nonce and read the moment, for a request that is verified against or signed:
     /// [`Input::Drawn`].
     Draw,
-    /// Make the fields that sign the request of these `headers` to `target_uri`, as made at
-    /// `created` (seconds since the Unix epoch): [`Input::Signed`].
+    /// Make the fields that sign the request of `method` and of these `headers` to `target_uri`, as
+    /// made at `created` (seconds since the Unix epoch): [`Input::Signed`].
     Sign {
+        method: RequestMethod,
         target_uri: String,
         headers: Fields,
         created: i64,
     },
     /// Carry this exchange: [`Input::Answered`].
     Carry(HttpsRequest),
+    /// The exchange the lane carries takes no longer than this from now, unless its own bound comes
+    /// first; it then ended as any exchange past its bound did. A shell that cannot shorten an
+    /// exchange under way leaves it its own bound. Nothing answers this.
+    Within(Duration),
     /// Wait: [`Input::Woken`]. A wait of no time lets what the host is doing go on first, so that
-    /// what it transmits together is carried together.
+    /// what it transmits together is carried together. One asked of a lane that still waits takes the
+    /// place of that wait.
     Wake(Wait),
     /// Make this change of the membership in one transaction of the store: [`Input::Kept`].
     Keep(Keep),
@@ -408,6 +457,32 @@ enum Asked {
     Join,
     /// To be taken in under this incarnation.
     Under(u64),
+    /// To be offered an incarnation a proof of a person confirms, of a new authentication where
+    /// `fresh`: a join that says so (docs/adr/0117, point 5 of the amendment of 2026-12-27).
+    Announced { fresh: bool },
+    /// To be taken in for a person, under this incarnation, by the proof the request is.
+    Proof(u64),
+    /// To end this incarnation; `again` when a refusal of its freshness had it asked once more.
+    Leave { incarnation: u64, again: bool },
+}
+
+impl Asked {
+    /// Whether a request that asks this is a join, whose nonce its offer is kept for.
+    fn joins(self) -> bool {
+        match self {
+            Asked::Join | Asked::Announced { .. } => true,
+            Asked::Nothing | Asked::Under(_) | Asked::Proof(_) | Asked::Leave { .. } => false,
+        }
+    }
+
+    /// Whether a request that asks this carries what waits, acknowledges what arrived and names the
+    /// subscriptions: one that is about the membership alone does none of it.
+    fn exchanges(self) -> bool {
+        match self {
+            Asked::Nothing | Asked::Under(_) => true,
+            Asked::Join | Asked::Announced { .. } | Asked::Proof(_) | Asked::Leave { .. } => false,
+        }
+    }
 }
 
 /// What an instance of an open machine holds of its membership of its server (docs/adr/0113, D4
@@ -429,6 +504,16 @@ struct Membership {
     /// One past the highest number an exchange carried, 1 before any: the low-water mark while
     /// nothing is uncovered or waits to be carried.
     next: u64,
+    /// Whether the incarnation was confirmed by a proof of a person.
+    person: bool,
+    /// Whether the server took an exchange under the incarnation since the client started, or since
+    /// the person's time was over by the host's clock.
+    answered: bool,
+    /// Whether the instance joins for nobody while it holds no incarnation.
+    joins: bool,
+    /// Whether an incarnation ended here otherwise than an instance that acts for nobody is fenced:
+    /// an answer under it that comes later is somebody else's.
+    parted: bool,
 }
 
 /// The number a sender gave the envelope `message` carries in its stream (`sequence_no`), when
@@ -530,6 +615,9 @@ enum Keeping {
     Join(Box<Joining>),
     /// Go on under what the store holds, after an offer or a fence.
     Resume,
+    /// The proof of this incarnation was taken: go on under what the store holds, the person's
+    /// where it kept it.
+    Confirmed(u64),
 }
 
 /// A join that waits for the store's nonce: the join `request` of `exchange`, its moment drawn
@@ -544,6 +632,8 @@ struct LaneState {
     phase: Phase,
     /// The exchanges since the lane's last `200` that ended otherwise, which its backoff grows by.
     failures: u32,
+    /// Whether the wait the lane is in is one its server asked for (`Retry-After`).
+    asked_to_wait: bool,
 }
 
 impl LaneState {
@@ -551,6 +641,7 @@ impl LaneState {
         LaneState {
             phase: Phase::Idle,
             failures: 0,
+            asked_to_wait: false,
         }
     }
 }
@@ -562,8 +653,8 @@ enum Then {
     /// Wait at least this long first: the server asked (`Retry-After`) or the exchange failed.
     Wait(Wait),
     /// Wait for the store's answer to a change of the membership the step asked
-    /// ([`Task::Keep`]), and then go on under what it holds.
-    Keep,
+    /// ([`Task::Keep`]), and then go on under what it holds, as this says.
+    Keep(Keeping),
     /// Make no exchange any more: the client stopped.
     Stop,
 }
@@ -588,6 +679,10 @@ pub(super) struct ClientCore {
     send: LaneState,
     /// What the client holds of its membership, when it is an instance of an open machine.
     membership: Option<Membership>,
+    /// Where the client is on the way to its next person, and the incarnations it gives up at its
+    /// server, each with whether it was asked before (docs/adr/0117, the amendment of 2026-12-27).
+    trip: Option<Trip>,
+    leaving: VecDeque<(u64, bool)>,
     /// What the client holds of the values it subscribes to (docs/adr/0152, D3 and D7), and
     /// whether a subscription was made or ended since a request last named them.
     values: Holding,
@@ -610,6 +705,12 @@ impl ClientCore {
                 nonce: kept.as_ref().and_then(|kept| kept.nonce.clone()),
                 kept: kept.is_some(),
                 next: 1,
+                person: kept.as_ref().is_some_and(|kept| kept.person),
+                // Where every instance acts for a person, none joins for nobody.
+                joins: !matches!(
+                    settings.person.as_ref().map(|person| person.proof),
+                    Some(PersonProof::Required)
+                ),
                 ..Membership::default()
             }
         });
@@ -628,6 +729,8 @@ impl ClientCore {
             poll: LaneState::new(),
             send: LaneState::new(),
             membership,
+            trip: None,
+            leaving: VecDeque::new(),
             values,
             values_moved: false,
             #[cfg(test)]
@@ -667,6 +770,14 @@ impl ClientCore {
                 session_key,
                 ends,
             } => self.subscribe(&value, session_key.as_deref(), ends, &mut effects),
+            Input::SignIn { nonce, fresh } => self.sign_in(nonce, fresh, &mut effects),
+            Input::Prove {
+                incarnation,
+                proof,
+                moment,
+            } => self.prove(incarnation, proof, moment, &mut effects),
+            Input::Lapsed => self.lapse(),
+            Input::Leave(incarnations) => self.leave_server(&incarnations, &mut effects),
             Input::Stop => self.stop(&mut effects),
         }
         #[cfg(test)]
@@ -676,9 +787,12 @@ impl ClientCore {
         effects
     }
 
-    /// The first poll is made at once.
+    /// The first poll is made at once, unless the client can do nothing before its host brings it a
+    /// person, which the host is told.
     fn start(&mut self, effects: &mut Vec<Effect>) {
-        if matches!(self.poll.phase, Phase::Idle) {
+        if self.needs_a_person() {
+            self.tell_of_person(PersonEvent::Needed, effects);
+        } else if matches!(self.poll.phase, Phase::Idle) {
             self.wait(Lane::Poll, Wait::For(Duration::ZERO), effects);
         }
     }
@@ -776,7 +890,9 @@ impl ClientCore {
     }
 
     /// No exchange is begun after this, what waits in the outbox is handed back as not sent, and
-    /// the server is lost. A lane with an exchange begun is over once that exchange ended.
+    /// the server is lost. A lane with an exchange begun is over once that exchange ended; but an
+    /// instance that leaves is not kept from it by its host's end, and the lane that carries ends
+    /// after it.
     fn stop(&mut self, effects: &mut Vec<Effect>) {
         if self.stopped {
             return;
@@ -792,7 +908,17 @@ impl ClientCore {
             "the HTTPS client stopped".to_string(),
         )));
         for lane in [Lane::Poll, Lane::Send] {
-            if matches!(self.lane(lane).phase, Phase::Idle | Phase::Waiting) {
+            let leaves = lane == Lane::Send && !self.leaving.is_empty() && !self.send.asked_to_wait;
+            let over = match self.lane(lane).phase {
+                Phase::Idle => true,
+                Phase::Waiting => !leaves,
+                Phase::Drawing(..)
+                | Phase::Signing(..)
+                | Phase::InFlight(_)
+                | Phase::Keeping(_)
+                | Phase::Stopped => false,
+            };
+            if over {
                 self.end(lane, effects);
             }
         }
@@ -806,31 +932,38 @@ impl ClientCore {
     /// incarnation the poll lane's exchange is a join, which names none, carries nothing and asks
     /// for no hold, and the send lane waits. Every other exchange names the incarnation in
     /// `If-Match` and carries the instance's low-water mark ([`Self::carrying`]).
+    ///
+    /// One that has a person, or is to have one, does on the send lane what is about them first
+    /// ([`Self::next_of_person`]), and joins for nobody only where it may
+    /// ([`Self::joins_for_nobody`]).
     fn begin(&mut self, lane: Lane, effects: &mut Vec<Effect>) {
-        let incarnation = self
-            .membership
-            .as_ref()
-            .map(|membership| membership.incarnation);
-        let (carried, hold, asked) = match (lane, incarnation) {
-            (Lane::Poll, Some(None)) => (Vec::new(), Duration::ZERO, Asked::Join),
-            (Lane::Send, Some(None)) => {
-                self.send.phase = Phase::Idle;
-                return;
+        self.lane(lane).asked_to_wait = false;
+        let Some(asked) = self.next_asked(lane) else {
+            if self.stopped {
+                self.end(lane, effects);
+            } else {
+                self.lane(lane).phase = Phase::Idle;
             }
-            (Lane::Send, _) if self.outbox.is_empty() && !self.values_moved => {
-                self.send.phase = Phase::Idle;
-                return;
-            }
-            (Lane::Poll, Some(Some(under))) => {
-                (Vec::new(), self.settings.hold, Asked::Under(under))
-            }
-            (Lane::Send, Some(Some(under))) => {
-                (self.take_outbox(), Duration::ZERO, Asked::Under(under))
-            }
-            (Lane::Poll, None) => (Vec::new(), self.settings.hold, Asked::Nothing),
-            (Lane::Send, None) => (self.take_outbox(), Duration::ZERO, Asked::Nothing),
+            return;
         };
-        let mark = self.mailbox.acknowledging();
+        let carried = if lane == Lane::Send && asked.exchanges() {
+            self.take_outbox()
+        } else {
+            Vec::new()
+        };
+        let hold = if lane == Lane::Poll && asked.exchanges() {
+            self.settings.hold
+        } else {
+            Duration::ZERO
+        };
+        let mark = match asked {
+            Asked::Nothing | Asked::Join | Asked::Under(_) => self.mailbox.acknowledging(),
+            // What is about another incarnation acknowledges nothing of this one's mailbox.
+            Asked::Announced { .. } | Asked::Proof(_) | Asked::Leave { .. } => Mark {
+                ack: 0,
+                epoch: None,
+            },
+        };
         // §mesh-22.1: what every request carries besides its body, the media type of the
         // §mesh-22.2 framing, the acknowledgement and the incarnation it counts in (none before
         // the first `200`), the hold, and the credential.
@@ -853,10 +986,27 @@ impl ClientCore {
         }
         // docs/adr/0113, D4 and D5: an exchange under an incarnation names it, and carries the
         // lowest number whose answer the instance has not; a join names none.
-        if let Asked::Under(under) = asked {
-            let low_water = self.carrying(&carried);
+        let under = match asked {
+            Asked::Nothing | Asked::Join | Asked::Announced { .. } => None,
+            Asked::Under(under) => Some((under, self.carrying(&carried))),
+            // Nothing was carried under an incarnation that is to be confirmed, and nothing of one
+            // that is given up is asked again.
+            Asked::Proof(under)
+            | Asked::Leave {
+                incarnation: under, ..
+            } => Some((under, 1)),
+        };
+        if let Some((under, low_water)) = under {
             headers.push((IF_MATCH_HEADER.to_string(), entity_tag(under)));
             headers.push((MARK_HEADER.to_string(), low_water.to_string()));
+        }
+        if let Asked::Announced { fresh } = asked {
+            let joining = if fresh {
+                JOINING_FRESH_PROOF
+            } else {
+                JOINING_PROOF
+            };
+            headers.push((JOINING_HEADER.to_string(), joining.to_string()));
         }
         if let Some(authorization) = &self.settings.authorization {
             headers.push(("Authorization".to_string(), authorization.clone()));
@@ -866,9 +1016,13 @@ impl ClientCore {
                 .iter()
                 .map(|transmission| transmission.message.as_slice()),
         );
-        // docs/adr/0152, D3 and D4: every request but a join, which carries nothing, names each
-        // subscription with the cursor the client holds of it, after what it carries.
-        let named = if asked == Asked::Join {
+        if let Asked::Proof(_) = asked {
+            body = self.proof();
+        }
+        // docs/adr/0152, D3 and D4: every request but one about the membership alone, which carries
+        // nothing, names each subscription with the cursor the client holds of it, after what it
+        // carries.
+        let named = if !asked.exchanges() {
             Vec::new()
         } else {
             self.values_moved = false;
@@ -879,8 +1033,16 @@ impl ClientCore {
             }
             self.values.named()
         };
+        let method = match asked {
+            Asked::Leave { .. } => RequestMethod::Delete,
+            Asked::Nothing
+            | Asked::Join
+            | Asked::Under(_)
+            | Asked::Announced { .. }
+            | Asked::Proof(_) => RequestMethod::Post,
+        };
         let request = HttpsRequest {
-            method: RequestMethod::Post,
+            method,
             url: self.settings.url.clone(),
             headers,
             body,
@@ -902,12 +1064,41 @@ impl ClientCore {
         // other; a client of the `key` authenticator signs the request over its body's digest.
         // A join carries a nonce whatever the binding, which its offer is kept for (docs/adr/0113,
         // D4).
-        if self.settings.verify.is_some() || self.settings.signs || asked == Asked::Join {
+        if self.settings.verify.is_some() || self.settings.signs || asked.joins() {
             self.lane(lane).phase = Phase::Drawing(exchange, request);
             effects.push(Effect::Ask(lane, Task::Draw));
         } else {
             self.carry(lane, exchange, request, effects);
         }
+    }
+
+    /// What the next exchange of `lane` asks, or `None` while it has none to make. A client that
+    /// stopped makes none but its leaves.
+    fn next_asked(&mut self, lane: Lane) -> Option<Asked> {
+        if self.stopped {
+            return (lane == Lane::Send)
+                .then(|| self.leaving.pop_front())
+                .flatten()
+                .map(|(incarnation, again)| Asked::Leave { incarnation, again });
+        }
+        if lane == Lane::Send {
+            if let Some(asked) = self.next_of_person() {
+                return Some(asked);
+            }
+        }
+        let under = match &self.membership {
+            None => Asked::Nothing,
+            Some(membership) => match (lane, membership.incarnation) {
+                (_, Some(incarnation)) => Asked::Under(incarnation),
+                (Lane::Poll, None) => return self.joins_for_nobody().then_some(Asked::Join),
+                (Lane::Send, None) => return None,
+            },
+        };
+        let goes = match lane {
+            Lane::Poll => true,
+            Lane::Send => !self.outbox.is_empty() || self.values_moved,
+        };
+        goes.then_some(under)
     }
 
     /// `value` as a request carries it: an envelope from the machine the client speaks as, in a
@@ -953,7 +1144,7 @@ impl ClientCore {
     /// The nonce and the moment the lane's request needs. A request they could not be drawn for
     /// ends as a failure at the transport.
     fn take_drawn(&mut self, lane: Lane, drawn: Option<Drawn>, effects: &mut Vec<Effect>) {
-        let (exchange, request) = match self.leave(lane) {
+        let (exchange, mut request) = match self.leave(lane) {
             Phase::Drawing(exchange, request) => (exchange, request),
             other => {
                 self.lane(lane).phase = other;
@@ -965,9 +1156,25 @@ impl ClientCore {
             self.settle(lane, exchange, Err(failure), effects);
             return;
         };
+        // docs/adr/0117, point 8 of the amendment of 2026-12-27: what waits is carried before a proof
+        // is sent, but only for so long.
+        if lane == Lane::Send && matches!(exchange.sent.asked, Asked::Under(_)) {
+            match self.before_the_proof(moment) {
+                Some(Some(left)) => request.timeout = request.timeout.min(left),
+                Some(None) => {
+                    for transmission in exchange.carried.into_iter().rev() {
+                        self.outbox.push_front(transmission);
+                    }
+                    self.begin(lane, effects);
+                    return;
+                }
+                None => {}
+            }
+        }
         // docs/adr/0113, D4: a join repeated carries the nonce of the first, so that an answer lost
         // and asked for again is the same offer.
         let nonce = match (exchange.sent.asked, self.membership.as_mut()) {
+            (Asked::Announced { .. }, _) => self.nonce_announced(nonce),
             // docs/adr/0117, D5: the nonce of a join is the store's, drawn by whichever page wrote
             // it first; the store is asked to keep this one, and the join waits for its answer.
             (Asked::Join, Some(membership)) if membership.kept => {
@@ -996,7 +1203,7 @@ impl ClientCore {
         moment: Duration,
         effects: &mut Vec<Effect>,
     ) {
-        if exchange.sent.asked == Asked::Join {
+        if exchange.sent.asked.joins() {
             exchange.sent.nonce = Some(nonce.clone());
         }
         request
@@ -1025,6 +1232,7 @@ impl ClientCore {
         effects.push(Effect::Ask(
             lane,
             Task::Sign {
+                method: request.method,
                 target_uri: self.settings.target_uri.clone(),
                 headers: request.headers.clone(),
                 created: i64::try_from(moment.as_secs()).unwrap_or(i64::MAX),
@@ -1073,10 +1281,12 @@ impl ClientCore {
         outcome: Result<HttpsResponse, HttpsFailure>,
         effects: &mut Vec<Effect>,
     ) {
-        match self.take_outcome(lane, exchange, outcome, effects) {
+        let asked = exchange.sent.asked;
+        let then = self.take_outcome(lane, exchange, outcome, effects);
+        match self.hurried(lane, asked, then) {
             Then::Continue => self.begin(lane, effects),
             Then::Wait(wait) => self.wait(lane, wait, effects),
-            Then::Keep => self.lane(lane).phase = Phase::Keeping(Keeping::Resume),
+            Then::Keep(keeping) => self.lane(lane).phase = Phase::Keeping(keeping),
             Then::Stop => self.end(lane, effects),
         }
     }
@@ -1097,6 +1307,9 @@ impl ClientCore {
             Ok(response) => ExchangeOutcome::of_status(response.status),
             Err(_) => ExchangeOutcome::NoResponse,
         }));
+        if let Asked::Leave { incarnation, again } = sent.asked {
+            return self.take_left((incarnation, again), &sent, outcome.as_ref().ok());
+        }
         // docs/adr/0113, D4: what an exchange under an incarnation the instance has left carried
         // was reported by the fence that ended it, and is the core's no more.
         let carried = if self.left(sent.asked) {
@@ -1109,7 +1322,17 @@ impl ClientCore {
             // is lost, and takes nothing more in. What the mailbox sent stays there,
             // unacknowledged.
             self.hand_back(carried, effects);
-            return Then::Stop;
+            // A leave that waits goes out all the same.
+            return if lane == Lane::Send && !self.leaving.is_empty() {
+                Then::Continue
+            } else {
+                Then::Stop
+            };
+        }
+        // docs/adr/0117, points 8 and 9 of the amendment of 2026-12-27: an exchange that is about
+        // whoever was here before, or about a trip that is over, tells whoever is here nothing.
+        if self.superseded(&sent) {
+            return Then::Continue;
         }
         let response = match outcome {
             Ok(response) => response,
@@ -1133,7 +1356,13 @@ impl ClientCore {
         // docs/adr/0181, D13: what the server answered, by the class of its status. A status
         // other than a `200` leaves the client as ready as it was, since the server is there
         // (§mesh-22.4).
+        if let Asked::Proof(incarnation) = sent.asked {
+            return self.take_proof_answer(lane, incarnation, &sent, &response, effects);
+        }
         match class_of(response.status) {
+            StatusClass::Taken if matches!(sent.asked, Asked::Announced { .. }) => {
+                self.take_announced(lane, &sent, &response, effects)
+            }
             // docs/adr/0113, D4: the answer to a join.
             StatusClass::Taken if sent.asked == Asked::Join => {
                 self.take_offer(lane, &sent, &response, effects)
@@ -1145,6 +1374,11 @@ impl ClientCore {
                 if self.settings.signs && response.header(FRESH_HEADER).is_some() =>
             {
                 self.take_refusal(lane, carried, &sent, &response, effects)
+            }
+            StatusClass::Credential
+                if sent.asked == Asked::Join && self.is_told_a_proof_is_required(&response) =>
+            {
+                self.take_proof_required(lane, effects)
             }
             StatusClass::Credential => {
                 self.take_credential_refusal(lane, carried, response.status, effects)
@@ -1207,6 +1441,7 @@ impl ClientCore {
         if self.settings.signs {
             self.take_fresh(response);
         }
+        self.take_standing(lane, sent, effects);
         if !self.ready {
             self.ready = true;
             effects.push(Effect::Tell(LinkEvent::Ready(self.settings.server.clone())));
@@ -1308,6 +1543,7 @@ impl ClientCore {
                 RetryAfter::Delay(delay) => Wait::For(delay),
                 RetryAfter::Date(moment) => Wait::Until(moment),
             });
+        self.lane(lane).asked_to_wait = asked.is_some();
         Then::Wait(asked.unwrap_or(backed_off))
     }
 
@@ -1572,7 +1808,7 @@ impl ClientCore {
                             nonce,
                         }),
                     ));
-                    return Then::Keep;
+                    return Then::Keep(Keeping::Resume);
                 }
                 (None, false) => {
                     membership.incarnation = Some(offered);
@@ -1605,26 +1841,18 @@ impl ClientCore {
                 return;
             }
         };
-        if let Some(membership) = self.membership.as_mut() {
-            // docs/formal/BrowserNode.tla, `PTake`: the store numbers the requests of each
-            // incarnation from one, so the low-water mark of one the core did not hold starts
-            // there too.
-            if kept.incarnation.is_some() && kept.incarnation != membership.incarnation {
-                membership.next = 1;
-            }
-            membership.incarnation = kept.incarnation;
-            membership.nonce = kept.nonce.clone();
-        }
         if self.stopped {
-            self.end(lane, effects);
+            self.begin(lane, effects);
             return;
         }
+        self.hold_kept(kept.clone(), effects);
         match (keeping, kept) {
             (
                 Keeping::Join(joining),
                 Kept {
                     incarnation: None,
                     nonce: Some(nonce),
+                    ..
                 },
             ) => {
                 let Joining {
@@ -1639,6 +1867,7 @@ impl ClientCore {
                 Kept {
                     incarnation: None,
                     nonce: None,
+                    ..
                 },
             ) => {
                 let Joining { exchange, .. } = *joining;
@@ -1647,6 +1876,10 @@ impl ClientCore {
                 self.settle(lane, exchange, Err(failure), effects);
             }
             (Keeping::Join(..), Kept { .. }) => self.begin(lane, effects),
+            (Keeping::Confirmed(incarnation), _) => {
+                self.take_confirmed(lane, incarnation, effects);
+                self.begin(lane, effects);
+            }
             (Keeping::Resume, _) => {
                 if lane == Lane::Poll {
                     self.wake_send(effects);
@@ -1688,23 +1921,27 @@ impl ClientCore {
             return Then::Continue;
         };
         let kept = membership.kept;
-        membership.incarnation = None;
-        membership.nonce = None;
-        let mut unknown = mem::take(&mut membership.uncovered);
-        for envelope in messages(carried).chain(self.outbox.drain(..).map(|left| left.message)) {
-            if !unknown.contains(&envelope) {
-                unknown.push(envelope);
-            }
+        let person = membership.person;
+        if person {
+            membership.joins = false;
         }
+        let unknown = self.let_go(carried);
         self.lane(lane).failures = 0;
         effects.push(Effect::Tell(LinkEvent::Fenced(
             self.settings.server.clone(),
             told_back(unknown),
         )));
+        // docs/adr/0117, point 8 of the amendment of 2026-12-27: the person's time is over, and the
+        // instance goes on for nobody in their place only where its host starts it again.
+        if person {
+            let by = EndedBy::Server;
+            self.tell_of_person(PersonEvent::Ended { by }, effects);
+            self.part(effects);
+        }
         match (kept, holds) {
             (true, Some(fenced)) => {
                 effects.push(Effect::Ask(lane, Task::Keep(Keep::Fenced(fenced))));
-                Then::Keep
+                Then::Keep(Keeping::Resume)
             }
             _ => Then::Continue,
         }
@@ -1800,6 +2037,9 @@ mod tests {
     use super::*;
     use sce_rust_crypto::ed25519::KeyPair;
 
+    /// The person behind an instance (docs/adr/0117, the amendment of 2026-12-27).
+    mod person;
+
     /// The incarnation the server's mailbox numbers in, and one it numbered in before it started
     /// again.
     const EPOCH: &str = "0123456789abcdef0123456789abcdef";
@@ -1834,6 +2074,7 @@ mod tests {
             subscribed: Vec::new(),
             values: Holding::new(),
             kept: None,
+            person: None,
         }
     }
 
@@ -3465,6 +3706,7 @@ mod tests {
             Kept {
                 incarnation,
                 nonce: nonce.map(str::to_string),
+                person: false,
             },
         )
     }
@@ -3551,6 +3793,7 @@ mod tests {
         let mut core = ClientCore::new(kept_instance(Kept {
             incarnation: Some(7),
             nonce: None,
+            person: false,
         }));
         core.step(Input::Started);
         assert_eq!(
@@ -3578,6 +3821,7 @@ mod tests {
                 Kept {
                     incarnation: Some(8),
                     nonce: None,
+                    person: false,
                 }
             )),
             NOTHING,
@@ -3682,7 +3926,7 @@ mod tests {
     /// The tests above that drive the core by its steps alone, each a scenario of the trace corpus
     /// (docs/adr/0181, D7). One that reads what the core holds between steps
     /// (`take`, `at`) drives no step and is none of them.
-    const SCENARIOS: [(&str, fn()); 26] = [
+    const SCENARIOS: [(&str, fn()); 32] = [
         (
             "a_poll_is_held_and_the_next_acknowledges_what_it_brought",
             a_poll_is_held_and_the_next_acknowledges_what_it_brought,
@@ -3786,6 +4030,30 @@ mod tests {
         (
             "a_refused_credential_goes_again_once_counted_and_then_is_refused",
             a_refused_credential_goes_again_once_counted_and_then_is_refused,
+        ),
+        (
+            "an_instance_that_needs_a_person_joins_when_its_host_asks",
+            person::an_instance_that_needs_a_person_joins_when_its_host_asks,
+        ),
+        (
+            "each_answer_to_a_proof_is_told_and_only_the_server_says_what_became_of_it",
+            person::each_answer_to_a_proof_is_told_and_only_the_server_says_what_became_of_it,
+        ),
+        (
+            "a_confirmation_over_a_person_ends_them_after_what_waited_was_carried",
+            person::a_confirmation_over_a_person_ends_them_after_what_waited_was_carried,
+        ),
+        (
+            "a_lane_that_is_broken_holds_no_proof_up",
+            person::a_lane_that_is_broken_holds_no_proof_up,
+        ),
+        (
+            "an_instance_whose_person_is_over_joins_for_nobody_by_itself",
+            person::an_instance_whose_person_is_over_joins_for_nobody_by_itself,
+        ),
+        (
+            "a_leave_gives_up_each_incarnation_once_and_outlives_a_stop",
+            person::a_leave_gives_up_each_incarnation_once_and_outlives_a_stop,
         ),
     ];
 

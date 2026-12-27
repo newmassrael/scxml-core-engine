@@ -18,7 +18,8 @@
 //! envelopes it carries: the frame of an envelope that names no member is the rule of the link's
 //! version (SCE_MESH.md sections 18.2 and 22.2), not a decision of the core, and the C++ client's
 //! link is of the version before frames (docs/adr/0181, D1). A link event is recorded without its
-//! peer, which is the binding's server in every one.
+//! peer, which is the binding's server in every one. A proof of a person is recorded as the bytes it
+//! is, and a request of another method than `POST` names it.
 
 use core::cell::RefCell;
 use core::time::Duration;
@@ -27,8 +28,10 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use super::client_core::{CoreSettings, Drawn, Effect, Input, Keep, Kept, Lane, Task, Wait};
-use super::{split_sequence, HttpsFailure, HttpsRequest, HttpsResponse, LinkEvent};
+use super::principal::PersonProof;
+use super::{split_sequence, HttpsFailure, HttpsRequest, HttpsResponse, LinkEvent, RequestMethod};
 use crate::frame::envelope_of;
+use crate::link::{EndedBy, PersonEvent};
 use crate::outbound::Attempts;
 
 /// What the file says of itself.
@@ -187,7 +190,7 @@ fn settings_of(settings: &CoreSettings) -> Value {
             .map(|key| json!({ "id": key.id, "public_key": hex(&key.public_key) }))
             .collect::<Vec<Value>>()
     });
-    json!({
+    let mut written = json!({
         "server": settings.server,
         "url": settings.url,
         "target_uri": settings.target_uri,
@@ -205,7 +208,19 @@ fn settings_of(settings: &CoreSettings) -> Value {
         },
         "durable": settings.durable,
         "instance": settings.instance,
-    })
+    });
+    if let Some(person) = &settings.person {
+        written["person"] = json!({
+            "proof": match person.proof {
+                PersonProof::Required => "required",
+                PersonProof::Accepted => "accepted",
+            },
+            "key": person.key,
+            "own": settings.own,
+            "own_instance": settings.own_instance,
+        });
+    }
+    written
 }
 
 /// The attempts made to send an envelope before, which the core carries and hands back with it.
@@ -282,17 +297,44 @@ fn input_of(input: &Input) -> Value {
             "session_key": session_key,
             "ends": ends,
         }),
+        Input::SignIn { nonce, fresh } => json!({
+            "kind": "sign_in",
+            "nonce": nonce,
+            "fresh": fresh,
+        }),
+        Input::Prove {
+            incarnation,
+            proof,
+            moment,
+        } => json!({
+            "kind": "prove",
+            "incarnation": incarnation,
+            "proof": hex(proof),
+            "moment_ms": ms(*moment),
+        }),
+        Input::Lapsed => json!({ "kind": "lapsed" }),
+        Input::Leave(incarnations) => json!({ "kind": "leave", "incarnations": incarnations }),
         Input::Stop => json!({ "kind": "stop" }),
     }
 }
 
+/// A request, with its method where it is not `POST`, and the body of one that is a proof of a
+/// person, a JSON object, as the bytes it is.
 fn request_of(request: &HttpsRequest) -> Value {
-    json!({
+    let mut written = json!({
         "url": request.url,
         "headers": fields_of(&request.headers),
-        "body": body_of(&request.body),
         "timeout_ms": ms(request.timeout),
-    })
+    });
+    if request.body.first() == Some(&b'{') {
+        written["proof"] = json!(hex(&request.body));
+    } else {
+        written["body"] = body_of(&request.body);
+    }
+    if request.method != RequestMethod::Post {
+        written["method"] = json!(request.method.name());
+    }
+    written
 }
 
 fn wait_of(wait: &Wait) -> Value {
@@ -307,16 +349,24 @@ fn task_of(task: &Task) -> Value {
     match task {
         Task::Draw => json!({ "kind": "draw" }),
         Task::Sign {
+            method,
             target_uri,
             headers,
             created,
-        } => json!({
-            "kind": "sign",
-            "target_uri": target_uri,
-            "headers": fields_of(headers),
-            "created": created,
-        }),
+        } => {
+            let mut written = json!({
+                "kind": "sign",
+                "target_uri": target_uri,
+                "headers": fields_of(headers),
+                "created": created,
+            });
+            if *method != RequestMethod::Post {
+                written["method"] = json!(method.name());
+            }
+            written
+        }
         Task::Carry(request) => json!({ "kind": "carry", "request": request_of(request) }),
+        Task::Within(bound) => json!({ "kind": "within", "ms": ms(*bound) }),
         Task::Wake(wait) => json!({ "kind": "wake", "wait": wait_of(wait) }),
         Task::Keep(keep) => json!({ "kind": "keep", "keep": keep_of(keep) }),
         Task::Stop => json!({ "kind": "stop" }),
@@ -325,7 +375,7 @@ fn task_of(task: &Task) -> Value {
 
 /// What the store holds of an instance's membership (docs/adr/0117, D5).
 fn kept_of(kept: &Kept) -> Value {
-    json!({ "incarnation": kept.incarnation, "nonce": kept.nonce })
+    json!({ "incarnation": kept.incarnation, "nonce": kept.nonce, "person": kept.person })
 }
 
 /// A change of an instance's membership the store is asked to make (docs/adr/0117, D5).
@@ -336,6 +386,46 @@ fn keep_of(keep: &Keep) -> Value {
             json!({ "kind": "offer", "incarnation": incarnation, "nonce": nonce })
         }
         Keep::Fenced(incarnation) => json!({ "kind": "fenced", "incarnation": incarnation }),
+        Keep::Confirmed(incarnation) => {
+            json!({ "kind": "confirmed", "incarnation": incarnation })
+        }
+    }
+}
+
+/// What a client tells of the person behind its instance.
+fn person_of(event: &PersonEvent) -> Value {
+    match event {
+        PersonEvent::Needed => json!({ "kind": "person_needed" }),
+        PersonEvent::Offered {
+            nonce,
+            incarnation,
+            challenge,
+        } => json!({
+            "kind": "offered",
+            "nonce": nonce,
+            "incarnation": incarnation,
+            "challenge": challenge,
+        }),
+        PersonEvent::SignedIn { incarnation } => {
+            json!({ "kind": "signed_in", "incarnation": incarnation })
+        }
+        PersonEvent::ProofRefused { incarnation } => {
+            json!({ "kind": "proof_refused", "incarnation": incarnation })
+        }
+        PersonEvent::NotFresh { incarnation } => {
+            json!({ "kind": "not_fresh", "incarnation": incarnation })
+        }
+        PersonEvent::ProviderAway => json!({ "kind": "provider_away" }),
+        PersonEvent::OfferEnded { incarnation } => {
+            json!({ "kind": "offer_ended", "incarnation": incarnation })
+        }
+        PersonEvent::Ended { by } => json!({
+            "kind": "person_ended",
+            "by": match by {
+                EndedBy::Server => "server",
+                EndedBy::Confirmation => "confirmation",
+            },
+        }),
     }
 }
 
@@ -380,6 +470,7 @@ fn event_of(event: &LinkEvent) -> Value {
             json!({ "kind": "unsubscribed", "value": value, "words": why })
         }
         LinkEvent::ValuesHeld(_, held) => json!({ "kind": "held", "held": held.saved() }),
+        LinkEvent::Person(_, event) => person_of(event),
     }
 }
 

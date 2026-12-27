@@ -241,7 +241,8 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
                 | LinkEvent::Fenced(..)
                 | LinkEvent::Notified(..)
                 | LinkEvent::Unsubscribed(..)
-                | LinkEvent::ValuesHeld(..) => Vec::new(),
+                | LinkEvent::ValuesHeld(..)
+                | LinkEvent::Person(..) => Vec::new(),
             };
             match store {
                 Ran::Done => store = self.run_here(keys),

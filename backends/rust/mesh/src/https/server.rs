@@ -97,7 +97,8 @@ use super::{
     decode_install_secret, draw_epoch, entity_tag, incarnation_of, install_digest, is_epoch,
     is_path_segment, split_sequence, LinkEvent, RequestMethod, ACK_HEADER, BEARER_SCHEME,
     CONTENT_TYPE, EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER,
-    INSTALL_SCHEME, JOINING_FRESH_PROOF, JOINING_PROOF, LOGIN_PATH, PATH_ROOT,
+    INSTALL_SCHEME, INVALID_PROOF, JOINING_FRESH_PROOF, JOINING_PROOF, LOGIN_PATH, NOT_FRESH,
+    PATH_ROOT, PROOF_REQUIRED,
 };
 use crate::endpoint::{Sending, Transport, TransportFailure};
 use crate::frame::{self, LinkVersion};
@@ -1794,16 +1795,6 @@ fn offered(shared: &Shared, incarnation: u64, answered: Option<&Answered>) -> An
         signed_empty(shared, 200, fields, answered),
     )
 }
-
-/// An exchange that names an offer waiting for a proof of a person carried none, or one the port
-/// refused: nobody was bound, and the offer stands, until it runs out, for a good one.
-const INVALID_PROOF: &str = "invalid_proof";
-/// The proof the exchange carried is good, and of an authentication from before the one its offer,
-/// or the oldest age taken, asks for (docs/adr/0117, point 9 of the amendment of 2026-12-27):
-/// nobody was bound, and the offer stands for a new one.
-const NOT_FRESH: &str = "not_fresh";
-/// A join announced no proof of a person where every instance acts for one: nothing was offered.
-const PROOF_REQUIRED: &str = "proof_required";
 
 /// The answer to an exchange refused for want of a proof of a person (docs/adr/0116, D2 and D8):
 /// `401` with the `key` authenticator's scheme and `error`, reported as a failed authentication.

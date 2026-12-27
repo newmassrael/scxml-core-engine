@@ -65,7 +65,7 @@ use sce_forge_runtime::cbor;
 use sce_forge_runtime::codec::SceCursor;
 use sha2::{Digest, Sha256};
 
-pub use crate::link::{deliver, is_path_segment, LinkEvent};
+pub use crate::link::{deliver, is_path_segment, EndedBy, LinkEvent, PersonEvent};
 
 /// The path segment before the version and the client's name (section 22.1).
 pub const PATH_ROOT: &str = "/sce-mesh/";
@@ -124,6 +124,18 @@ pub const JOINING_PROOF: &str = "proof";
 /// (docs/adr/0117, point 9 of the amendment of 2026-12-27): one from before the offer is refused as
 /// `not_fresh`.
 pub const JOINING_FRESH_PROOF: &str = "fresh-proof";
+
+/// The error of a `401` to an exchange that names an offer waiting for a proof of a person, and
+/// carried none or one the port refused: nobody was bound, and the offer stands, until it runs out,
+/// for a good one.
+pub(crate) const INVALID_PROOF: &str = "invalid_proof";
+/// The error of a `401` to an exchange whose proof is good, and of an authentication from before
+/// the one its offer, or the oldest age taken, asks for (docs/adr/0117, point 9 of the amendment of
+/// 2026-12-27): nobody was bound, and the offer stands for a new one.
+pub(crate) const NOT_FRESH: &str = "not_fresh";
+/// The error of a `401` to a join that announced no proof of a person where every instance acts for
+/// one: nothing was offered.
+pub(crate) const PROOF_REQUIRED: &str = "proof_required";
 
 /// The request header naming an instance's low-water mark (docs/adr/0113, D5): the lowest number
 /// of its incarnation whose answer it has not, in decimal. Carried with `If-Match`.
