@@ -1124,7 +1124,7 @@ impl SessionStore for SqliteStore {
     }
 
     /// The commit does not sync the log: that of the write that names the rows does
-    /// ([`SharedFile::unsynced`]).
+    /// (`SharedFile::unsynced`).
     fn stage(&self, key: &str, stage: &Stage<'_>) -> Result<Staged, WriteError> {
         let staged = self.stage_piece(key, stage);
         if let Err(error) = &staged {
