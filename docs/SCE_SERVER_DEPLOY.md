@@ -846,6 +846,20 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   the table: its key, its place in the table's order and its value, each of the first and the last as bytes the store
   reads nothing of. `SessionStore::load` reads the state and every row in one read transaction, so what a restore is
   given is one version.
+- **A table too large for one transaction** (ADR 0249, D10). Every other write waits for one, at most 5 s. So a write
+  moves at most `tables::IN_ONE_WRITE`, 16,384 rows and 4 MiB of them, and a table that moves more is given whole and
+  put in the store beforehand, `tables::PIECE`, 1,024 rows and 256 KiB, to a transaction: the first write by rows of a
+  large session, and a change that moves that much. Section 3.1 says how long it takes.
+  - The callers of that session wait until it is written, and the others for one piece. Its lease is renewed meanwhile.
+    A run that lost it, a store that is away and a stop whose deadline passes end it, and leave the session as it was;
+    the next save begins again. A file that has no room left does too: the caller is answered as for a store that is
+    away, the log says that the database or disk is full, and the rows staged so far are let go of.
+  - The file holds the rows the session had before beside the new ones, and those of a write that ended early, until
+    they are let go of (`Pool::let_rows_go`). A generated server deletes a piece in each tenth of a second. Give the
+    disk room for two copies of the largest session, and for the log beside the file as long. SQLite uses the room again
+    and does not give it back to the file system.
+  - The commit of a piece does not wait for the disk; the write that names the rows does, and makes every piece before
+    it durable. No other write is made so.
 - **The outboxes** (ADR 0109, D10). Under `receipt: durable` what a session sends a client is appended to the
   client's outbox by the same transaction that writes the session's checkpoint (`SessionStore::write`), so either
   both are durable or neither; an acknowledgement deletes what it covers, and an expiry what is older than
@@ -937,7 +951,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | 21, the credentials outbound exchanges present (ADR 0150, D5) | `outbound_credentials` (`name`, `secrets`, `expires_ms`, `claimed_until_ms`, `generation`), a credential's secrets by its name, when the access token they hold expires, until when a refresh of it is claimed, and the generation a conditional write is made over; none for an earlier file | `name` an entry, `secrets` a record bound to it; `expires_ms`, `claimed_until_ms` and `generation` in the clear, as a conditional write compares them |
 | 22, the request a call made for the entry of a journal keeps (ADR 0243, D6) | `fact_requests` (`store`, `position`, `machine`, `seam`, `operation`, `request`, `kept_ms`), the request the first attempt of a follower's call for the entry at `position` was about to send and the moment of the host's clock it was kept at, by the store's identity, the entry, the follower's `machine` and the operation called; deleted by the write of the follower's session that takes a later entry of the journal, or removes the session; none for an earlier file | `request` a record bound to the identity; the identity and `kept_ms` in the clear, names the deployment gives and a position |
 | 23, the credential an instance's name is held by (ADR 0113, D4) | `members` and `member_offers` gain `credential`: the thumbprint of the key, or the digest of the installation secret, the instance's join brought, kept for as long as the row is; null where the name is proved by something else, and in a row of an earlier file | `credential` an entry |
-| 24, the tables a session keeps by their rows (ADR 0249, D6) | `session_tables` (`number`, `machine`, `session`, `name`), the number a table of a session is given while it has a row; `session_rows` (`number`, `key`, `place`, `value`), the rows of a table by its number, each an entry's key, its place in the table's order and its value; none for an earlier file | `session` and `key` entries, `value` a record; `machine`, a table's `name` and `place` in the clear; the rows are bound to the session's record (`docs/SCE_SEALED_RECORD.md` section 5) |
+| 24, the tables a session keeps by their rows (ADR 0249, D6) | `session_tables` (`number`, `machine`, `session`, `name`, `standing`, `fence`), the number a table of a session is given by the write that puts it whole, never given again; `standing` 0 where the session finds the table by it, 1 while rows are staged under it and 2 once nobody has them and they are to be deleted, and `fence` that of the lease it was given under; `session_rows` (`number`, `key`, `place`, `value`), the rows of a table by its number, each an entry's key, its place in the table's order and its value; none for an earlier file | `session` and `key` entries, `value` a record; `machine`, a table's `name` and `place` in the clear; the rows are bound to the session's record (`docs/SCE_SEALED_RECORD.md` section 5) |
 
 Every moment is milliseconds since the Unix epoch.
 
@@ -1043,20 +1057,23 @@ the leases renewed in a second are what the others leave of the file. The table 
 both other processes write all the time. With the file to itself a pool renews a thousand leases in some 10 ms. Section
 6 says how many sessions that is, and how to choose the lease by it.
 
-**Measuring the first write of a table by its rows** (ADR 0249). A session that is given `tables: rows` writes its tables
-whole once, in one transaction, and every other write of the store waits for it. How long that is depends on the tables
-and on the disk. The suite has a program that says it:
+**Measuring the first write of a table by its rows** (ADR 0249, D10). A session that is given `tables: rows` writes its
+tables whole once, those of more than 16,384 rows or 4 MiB in pieces, and its callers wait for all of it, those of the
+others for one piece at most. How long either is depends on the tables and on the disk. The suite has a program that
+says it:
 
 ```sh
 cargo run --release -p sce-server-suite --bin measure_first_write_of_rows
 ```
 
 It makes a directory of 16,384 accounts, 4,096 groups and 262,144 memberships, which are 319,488 rows, and prints a row
-for a store in memory and for one on the disk, the system's temporary directory (`TMPDIR`), each in the clear and
-sealed: the write of the session kept whole, the first write by rows with the longest a save of another session waited
-beside it, the write of one more membership, and the read of all of it, which a restore begins with. `--accounts`,
-`--groups`, `--memberships`, `--times` and `--places` ask for others, and a wrong argument is answered with what each
-means.
+for a store in memory and for one on the disk, beside the program or in the directory `--at` names, each in the clear
+and sealed. It refuses to begin where the file system has less room than its stores need. A row has the write of the
+session kept whole, the first write by rows, the median of one piece of it, the longest a save of another session waited
+beside it and how many of those saves failed, the write of one more membership, the read of all of it, which a restore
+begins with, and how long its rows take to delete once it is removed. `--pieces` gives other sizes of a piece, one after
+another, and `--in-one-write` another bound of the write that names them; `--accounts`, `--groups`, `--memberships`,
+`--times` and `--places` ask for other directories and places. A wrong argument is answered with what each means.
 
 ### 3.2 The key ring and its key-encryption key
 

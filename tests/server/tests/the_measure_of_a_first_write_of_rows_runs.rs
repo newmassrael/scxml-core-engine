@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The program that measures the first write of a session by its rows
-//! (`src/bin/measure_first_write_of_rows.rs`, docs/adr/0249, "Accepted when", 6), run small and in
-//! memory, for what holds on any machine: it reads back every row it wrote and the one it added, in
-//! the clear and sealed, and has a row for each. None of its times is read.
+//! (`src/bin/measure_first_write_of_rows.rs`, docs/adr/0249, "Accepted when", 6), run small, for what
+//! holds on any machine: it reads back every row it wrote and the one it added, in memory and on the
+//! disk, in the clear and sealed, in pieces of each size and in none, and no save beside it fails.
+//! Its times are not read, but for whether there were pieces.
 
 use std::process::{Command, Output};
 
@@ -28,7 +29,13 @@ fn each_store_has_its_row_and_no_save_beside_fails() {
         "--times",
         "2",
         "--places",
-        "memory",
+        "memory,disk",
+        // The accounts and the memberships have more rows than the write has room for, and are
+        // staged; the last piece is larger than either.
+        "--in-one-write",
+        "30",
+        "--pieces",
+        "7,100",
     ]);
     let said = String::from_utf8(output.stdout).expect("what it prints is text");
     assert!(
@@ -46,10 +53,19 @@ fn each_store_has_its_row_and_no_save_beside_fails() {
     let rows: Vec<Vec<&str>> = said
         .lines()
         .map(|line| line.split_whitespace().collect())
-        .filter(|words: &Vec<&str>| words.first() == Some(&"memory"))
+        .filter(|words: &Vec<&str>| matches!(words.first(), Some(&"memory" | &"disk")))
         .collect();
-    let stores: Vec<_> = rows.iter().map(|row| (row[1], row[5])).collect();
-    assert_eq!(stores, [("clear", "0"), ("sealed", "0")], "{said}");
+    let stores: Vec<_> = rows
+        .iter()
+        .map(|row| (row[0], row[1], row[2], row[7]))
+        .collect();
+    let expected: Vec<_> = ["memory", "disk"]
+        .into_iter()
+        .flat_map(|place| ["clear", "sealed"].map(|store| (place, store)))
+        .flat_map(|(place, store)| ["7", "100"].map(|piece| (place, store, piece, "0")))
+        .collect();
+    assert_eq!(stores, expected, "{said}");
+    assert!(rows.iter().all(|row| row[5] != "0.000"), "{said}");
 }
 
 #[test]

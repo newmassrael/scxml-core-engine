@@ -70,6 +70,12 @@ impl Scratch {
         Self::under_temporary(name, "the scenario asked for it")
     }
 
+    /// A directory under `place`, which the caller chose: for a measurement whose stores are larger
+    /// than a temporary directory has room for.
+    pub fn at(place: &Path, name: &str) -> io::Result<Self> {
+        Self::made(place, name)
+    }
+
     /// A directory under the system's temporary directory, taken for what `why` says.
     fn under_temporary(name: &str, why: &str) -> Self {
         static SAID: Once = Once::new();

@@ -17,28 +17,58 @@
 //!
 //! * the write of the session kept whole, which a session without `tables: rows` pays for every
 //!   change;
-//! * the first write by rows, which gives every table whole and is one transaction, and the longest
-//!   a save of another session waited for it in the same process;
+//! * the first write by rows, which gives every table whole: as a pool makes it (D10), the tables one
+//!   write has no room for put in the store in pieces, and the rest with the write that names them;
+//!   the median of a piece, and the longest a save of another session waited meanwhile in the same
+//!   process;
 //! * the write of one more membership, which puts two rows;
-//! * the read of the session with its rows, which a restore begins with.
+//! * the read of the session with its rows, which a restore begins with;
+//! * letting go of every row once the session is removed, in pieces of as many rows.
+//!
+//! The stores on the disk are kept beside this program, where a build has its files, or where
+//! `--at` says: a temporary directory may be small. The program looks at the room there first, and
+//! refuses with what it needs.
+//!
+//! Each is measured for every size of piece it is given, so the one a pool uses
+//! (`sce_rust_session_store::tables::PIECE`) can be read off for a disk.
 
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use sce_rust_crypto::sealed::{Sealed, SealingKey, SealingKeys};
-use sce_rust_session_store::{SessionStore, SqliteStore, TableChange, TableRow, TableWrite, Write};
+use sce_rust_session_store::tables::{IN_ONE_WRITE, PIECE};
+use sce_rust_session_store::{
+    Extent, SessionStore, SqliteStore, Stage, Staged, TableChange, TableRow, TableWrite, Write,
+    WriteError, Written,
+};
 use sce_server_suite::clock::wall_ms;
 use sce_server_suite::scratch::Scratch;
 
 const USAGE: &str = "usage: measure_first_write_of_rows [--accounts COUNT] [--groups COUNT] \
-                     [--memberships COUNT] [--times COUNT] [--places memory,disk]
+                     [--memberships COUNT] [--times COUNT] [--places memory,disk] \
+                     [--at DIRECTORY] [--pieces ROWS,...] [--in-one-write ROWS]
   --accounts     the accounts of the directory (16384)
   --groups       its groups (4096)
   --memberships  its memberships, each account in one group and then in the next (262144)
   --times        how often each is measured, each time over a session of its own (3)
-  --places       where the stores are kept (memory,disk)";
+  --places       where the stores are kept (memory,disk)
+  --at           the directory of those on the disk (the one this program is in)
+  --pieces       the most rows of a piece, each measured (a pool's: 1024), and of 256 bytes a row
+  --in-one-write the most rows the write that names them puts (a pool's: 16384), and of 256 bytes a row";
+
+/// The bytes a piece or a write has room for beside each row it does, as a pool's have.
+const BYTES_A_ROW: usize = 256;
+
+/// The extent of `rows` rows.
+fn extent(rows: usize) -> Extent {
+    Extent {
+        rows,
+        bytes: rows * BYTES_A_ROW,
+    }
+}
 
 /// How long a lease of the measure lasts: longer than any run, so that none is lost.
 const TERM_MS: u64 = 24 * 60 * 60 * 1_000;
@@ -54,6 +84,10 @@ const STATE_BYTES: usize = 4_096;
 /// How long the saver beside the first write rests between two saves.
 const BETWEEN_SAVES: Duration = Duration::from_millis(5);
 
+/// What a row takes of the file beside its key and its value, in bytes and rounded up: its place, the
+/// index it is found by, and, sealed, the header, the nonce and the tag of its record.
+const BESIDE_A_ROW: usize = 256;
+
 /// Where a store is kept.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -62,10 +96,11 @@ enum Place {
 }
 
 impl Place {
-    fn scratch(self, name: &str) -> Scratch {
+    /// A directory of its own for a store; on the disk it is under `disk`.
+    fn scratch(self, disk: &Path) -> Scratch {
         match self {
-            Self::Memory => Scratch::new(name),
-            Self::Disk => Scratch::on_disk(name),
+            Self::Memory => Scratch::new("first-write"),
+            Self::Disk => Scratch::at(disk, "first-write").expect("a directory for the store"),
         }
     }
 
@@ -84,6 +119,9 @@ struct Asked {
     memberships: usize,
     times: usize,
     places: Vec<Place>,
+    at: Option<PathBuf>,
+    pieces: Vec<usize>,
+    in_one_write: usize,
 }
 
 impl Asked {
@@ -95,6 +133,9 @@ impl Asked {
             memberships: 262_144,
             times: 3,
             places: vec![Place::Memory, Place::Disk],
+            at: None,
+            pieces: vec![PIECE.rows],
+            in_one_write: IN_ONE_WRITE.rows,
         };
         for named in arguments.chunks(2) {
             let [name, value] = named else {
@@ -105,6 +146,11 @@ impl Asked {
                 "--groups" => asked.groups = count(value)?,
                 "--memberships" => asked.memberships = count(value)?,
                 "--times" => asked.times = count(value)?,
+                "--at" => asked.at = Some(PathBuf::from(value)),
+                "--in-one-write" => asked.in_one_write = count(value)?,
+                "--pieces" => {
+                    asked.pieces = value.split(',').map(count).collect::<Result<_, _>>()?;
+                }
                 "--places" => {
                     asked.places = value
                         .split(',')
@@ -127,6 +173,42 @@ impl Asked {
         }
         Ok(asked)
     }
+}
+
+/// The directory this program is in: a build's own, on the disk it builds on.
+fn beside_the_program() -> PathBuf {
+    let program = std::env::current_exe().expect("the path of this program");
+    program
+        .parent()
+        .expect("the directory of this program")
+        .to_path_buf()
+}
+
+/// What a store of the measure needs at most, in bytes, for `rows` rows whose keys and values are of
+/// `bytes`: what it held before beside what it is given, and a log as long as the two.
+fn needed(rows: usize, bytes: usize) -> u64 {
+    4 * (bytes + rows * BESIDE_A_ROW) as u64
+}
+
+/// The bytes free for this user where `directory` is, as `df` says (POSIX, `-P`), or why they are
+/// not known.
+fn free(directory: &Path) -> Result<u64, String> {
+    let said = Command::new("df")
+        .arg("-Pk")
+        .arg(directory)
+        .output()
+        .map_err(|error| format!("df: {error}"))?;
+    let said = String::from_utf8_lossy(&said.stdout).into_owned();
+    // The device, the blocks, those used, those free, the share used and where it is mounted.
+    let words: Vec<&str> = said.lines().last().unwrap_or("").split(' ').collect();
+    let words: Vec<&str> = words.into_iter().filter(|word| !word.is_empty()).collect();
+    words
+        .iter()
+        .position(|word| word.ends_with('%'))
+        .and_then(|share| words[..share].last())
+        .and_then(|free| free.parse::<u64>().ok())
+        .map(|free| free * 1024)
+        .ok_or_else(|| format!("df answered {said:?}"))
 }
 
 /// The count `text` names, which is one or more.
@@ -231,35 +313,70 @@ fn main() -> ExitCode {
         asked.memberships,
         bytes as f64 / 1e6
     );
+    let disk = asked.at.clone().unwrap_or_else(beside_the_program);
+    let needed = needed(rows, bytes);
+    for &place in &asked.places {
+        let scratch = place.scratch(&disk);
+        match free(scratch.path()) {
+            Ok(free) if free < needed => {
+                eprintln!(
+                    "{} has {:.0} MB free, and a store of this measure needs {:.0} MB: name another \
+                     directory with --at, or fewer rows",
+                    scratch.path().display(),
+                    free as f64 / 1e6,
+                    needed as f64 / 1e6
+                );
+                return ExitCode::FAILURE;
+            }
+            Ok(_) => {}
+            Err(why) => eprintln!("the room for the stores is not known: {why}"),
+        }
+    }
     println!(
         "in ms, the median of {}; a save beside: the longest, and the saves that failed",
         asked.times
     );
     println!(
-        "{:<6}  {:<6}  {:>9}  {:>11}  {:>11}  {:>6}  {:>9}  {:>9}",
-        "place", "store", "whole", "first write", "save beside", "failed", "two rows", "read"
+        "{:<6}  {:<6}  {:>6}  {:>9}  {:>11}  {:>9}  {:>11}  {:>6}  {:>9}  {:>9}  {:>9}",
+        "place",
+        "store",
+        "rows",
+        "whole",
+        "first write",
+        "a piece",
+        "save beside",
+        "failed",
+        "two rows",
+        "read",
+        "let go"
     );
     for &place in &asked.places {
         for sealed in [false, true] {
-            let scratch = place.scratch("first-write");
-            let file = SqliteStore::open(scratch.store()).expect("the reference store");
-            let store: Box<dyn SessionStore> = if sealed {
-                Box::new(Sealed::new(file, keys()))
-            } else {
-                Box::new(file)
-            };
-            let measured = measure(store.as_ref(), &asked, &tables, bytes);
-            println!(
-                "{:<6}  {:<6}  {:>9.3}  {:>11.3}  {:>11.3}  {:>6}  {:>9.3}  {:>9.3}",
-                place.name(),
-                if sealed { "sealed" } else { "clear" },
-                measured.whole,
-                measured.first,
-                measured.beside,
-                measured.failed,
-                measured.two_rows,
-                measured.read
-            );
+            for &piece in &asked.pieces {
+                let scratch = place.scratch(&disk);
+                let file = SqliteStore::open(scratch.store()).expect("the reference store");
+                let store: Box<dyn SessionStore> = if sealed {
+                    Box::new(Sealed::new(file, keys()))
+                } else {
+                    Box::new(file)
+                };
+                let measured = measure(store.as_ref(), &asked, extent(piece), &tables, bytes);
+                println!(
+                    "{:<6}  {:<6}  {:>6}  {:>9.3}  {:>11.3}  {:>9.3}  {:>11.3}  {:>6}  {:>9.3}  \
+                     {:>9.3}  {:>9.3}",
+                    place.name(),
+                    if sealed { "sealed" } else { "clear" },
+                    piece,
+                    measured.whole,
+                    measured.first,
+                    measured.piece,
+                    measured.beside,
+                    measured.failed,
+                    measured.two_rows,
+                    measured.read,
+                    measured.let_go
+                );
+            }
         }
     }
     ExitCode::SUCCESS
@@ -281,29 +398,96 @@ fn keys() -> SealingKeys {
 struct Measured {
     whole: f64,
     first: f64,
+    piece: f64,
     beside: f64,
     failed: usize,
     two_rows: f64,
     read: f64,
+    let_go: f64,
 }
 
-/// Measure `store`, which holds nothing, with the directory `tables` are, whose rows are of `bytes`.
+/// A session as the process that runs it holds it: its key, the fence of its lease, the version of
+/// its last write and what binds its rows.
+struct Held<'a> {
+    key: &'a str,
+    fence: u64,
+    version: u64,
+    bound: &'a [u8],
+}
+
+/// The first write of `session` by its rows, as a pool makes it: `state`, and every row of
+/// `tables`, those of a table `in_one_write` has no room left for in pieces of `piece`. What it was
+/// answered, and how long each piece took.
+fn first_write(
+    store: &dyn SessionStore,
+    session: &Held<'_>,
+    state: &[u8],
+    tables: &[(&'static str, Vec<TableRow>)],
+    in_one_write: Extent,
+    piece: Extent,
+) -> Result<(Written, Vec<Duration>), WriteError> {
+    let (mut room, mut took) = (in_one_write, Vec::new());
+    let mut staged: Vec<Option<Staged>> = Vec::with_capacity(tables.len());
+    for (table, rows) in tables {
+        let mut last: Option<Staged> = None;
+        match room.less(Extent::of(rows)) {
+            Some(less) => room = less,
+            None => {
+                for rows in piece.pieces(rows) {
+                    let started = Instant::now();
+                    last = Some(store.stage(
+                        session.key,
+                        &Stage {
+                            fence: session.fence,
+                            table,
+                            number: last.as_ref().map(|last| last.number),
+                            rows,
+                            bound: last.as_ref().map_or(&[], |last| &last.bound),
+                        },
+                    )?);
+                    took.push(started.elapsed());
+                }
+            }
+        }
+        staged.push(last);
+    }
+    let named: Vec<TableWrite<'_>> = tables
+        .iter()
+        .zip(&staged)
+        .map(|((table, rows), staged)| TableWrite {
+            table,
+            rows: rows.len() as u64,
+            change: match staged {
+                Some(staged) => TableChange::Staged {
+                    number: staged.number,
+                    bound: &staged.bound,
+                },
+                None => TableChange::Whole { rows },
+            },
+        })
+        .collect();
+    let written = store.write(
+        session.key,
+        &Write {
+            tables: &named,
+            bound: session.bound,
+            ..Write::put(state, None, session.version, session.fence)
+        },
+    )?;
+    Ok((written, took))
+}
+
+/// Measure `store`, which holds nothing, with the directory `tables` are, whose rows are of `bytes`,
+/// in pieces of `piece`.
 fn measure(
     store: &dyn SessionStore,
     asked: &Asked,
+    piece: Extent,
     tables: &[(&'static str, Vec<TableRow>)],
     bytes: usize,
 ) -> Measured {
     let everything = filled(0, STATE_BYTES + bytes);
     let state = filled(0, STATE_BYTES);
-    let whole: Vec<TableWrite<'_>> = tables
-        .iter()
-        .map(|(table, rows)| TableWrite {
-            table,
-            rows: rows.len() as u64,
-            change: TableChange::Whole { rows },
-        })
-        .collect();
     let group = [row(0, id(2, 0), filled(1, GROUP_BYTES))];
     let member = [row(
         asked.memberships,
@@ -329,8 +513,8 @@ fn measure(
         },
     ];
 
-    let (mut wholes, mut firsts, mut seconds, mut reads) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut wholes, mut firsts, mut pieces) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut seconds, mut reads, mut lets_go) = (Vec::new(), Vec::new(), Vec::new());
     let (mut longest, mut failed) = (Duration::ZERO, 0);
     for time in 0..asked.times {
         // The session as it was before its deployment was given the key, and the change of its form.
@@ -349,18 +533,20 @@ fn measure(
         let (first, saves) = thread::scope(|scope| {
             let saver = scope.spawn(|| save_beside(store, &format!("beside-{time}"), &ended));
             let started = Instant::now();
-            let written = store.write(
-                &key,
-                &Write {
-                    tables: &whole,
-                    ..Write::put(&state, None, kept.version, fence)
-                },
-            );
+            let session = Held {
+                key: &key,
+                fence,
+                version: kept.version,
+                bound: &kept.bound,
+            };
+            let in_one_write = extent(asked.in_one_write);
+            let written = first_write(store, &session, &state, tables, in_one_write, piece);
             firsts.push(started.elapsed());
             ended.store(true, Ordering::SeqCst);
             (written, saver.join().expect("the saver"))
         });
-        let first = first.expect("the first write by rows");
+        let (first, took) = first.expect("the first write by rows");
+        pieces.extend(took);
         longest = longest.max(saves.longest);
         failed += saves.failed;
 
@@ -387,15 +573,27 @@ fn measure(
         let held: usize = loaded.tables.iter().map(|table| table.rows.len()).sum();
         let kept: usize = tables.iter().map(|(_, rows)| rows.len()).sum();
         assert_eq!(held, kept + 1, "every row is read back, and the one added");
+
+        store
+            .write(&key, &Write::delete(second.version, fence))
+            .expect("the session removed");
+        let started = Instant::now();
+        while store
+            .let_go(wall_ms(), piece.rows)
+            .expect("a piece of its rows deleted")
+        {}
+        lets_go.push(started.elapsed());
         store.release(&key, fence).expect("the lease given back");
     }
     Measured {
         whole: median(&mut wholes),
         first: median(&mut firsts),
+        piece: median(&mut pieces),
         beside: milliseconds(longest),
         failed,
         two_rows: median(&mut seconds),
         read: median(&mut reads),
+        let_go: median(&mut lets_go),
     }
 }
 
@@ -437,8 +635,9 @@ fn milliseconds(took: Duration) -> f64 {
     took.as_secs_f64() * 1_000.0
 }
 
-/// The median of `took`, which it sorts, in milliseconds.
+/// The median of `took`, which it sorts, in milliseconds; zero where nothing was made in pieces.
 fn median(took: &mut [Duration]) -> f64 {
     took.sort_unstable();
-    milliseconds(took[took.len().saturating_sub(1) / 2])
+    took.get(took.len().saturating_sub(1) / 2)
+        .map_or(0.0, |took| milliseconds(*took))
 }
