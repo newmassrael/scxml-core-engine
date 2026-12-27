@@ -621,7 +621,8 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     that does not know a subject has always read past it.
 27. **No object is of the type `everyone`.** The build refuses a relation of such objects, in every document, since a
     tuple's subject of that type would mean two things.
-28. **The model refuses a relation that admits everyone by its name**, until `docs/formal/View.tla` states the principal.
+28. **The model refuses a relation that admits everyone by its name**, until `docs/formal/View.tla` states the principal
+    (item 36).
 29. **The plan says how everyone's rows are kept** (`QueryPlan::everyone`): `once`, or `per-viewer` from the operator that
     reads several rows of one viewer together on, a group, a left join or a cut, with the most rows that is of for each
     viewer kept. This is the report of A3: it is in the plan's data beside the parts of the state, each a term of the

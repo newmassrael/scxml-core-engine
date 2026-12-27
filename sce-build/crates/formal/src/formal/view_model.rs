@@ -26,9 +26,9 @@
 //! after each removal that leaves that as it is.
 //!
 //! What has no translation is refused by name, never written in part: a table
-//! that declares `at`, a relation that admits everyone, a floating value, a
-//! parameter of a type whose values the model names no one of, and a shift, a ring operation, a floating
-//! conversion and a bitwise operation of an expression.
+//! that declares `at`, a floating value, a parameter of a type whose values the
+//! model names no one of, and a shift, a ring operation, a floating conversion
+//! and a bitwise operation of an expression.
 
 use std::collections::BTreeMap;
 
@@ -807,17 +807,6 @@ impl Writer<'_> {
         path: &[String],
         name: &str,
     ) -> Result<(), String> {
-        if let Some(rule) = relations
-            .rules
-            .iter()
-            .find(|rule| admits_everyone(&rule.rewrite))
-        {
-            return Err(format!(
-                "the relation {}#{} admits everyone (docs/adr/0194, the amendment of \
-                 2026-12-27, A3), a principal no translation writes",
-                rule.id.object, rule.id.name
-            ));
-        }
         let (variable, held) = self.bound(path, &relations.tuples)?;
         let Held::Set { key, .. } = &held else {
             return Err(format!(
@@ -1026,15 +1015,6 @@ fn filtered(
     }
 }
 
-/// Whether a direct term of `rewrite`, at any depth, admits everyone.
-fn admits_everyone(rewrite: &Rewrite) -> bool {
-    rewrite.terms.iter().any(|term| match term {
-        Term::Direct { everyone, .. } => *everyone,
-        Term::All(inner) => admits_everyone(inner),
-        Term::Computed { .. } | Term::Through { .. } => false,
-    }) || rewrite.excluded.as_deref().is_some_and(admits_everyone)
-}
-
 /// The TLA+ of a rewrite of the relations of objects whose type is the text
 /// value `object`, over the tuples `ts` and the relations derived so far `r`.
 fn rewrite(rewrite: &Rewrite, object: &str) -> String {
@@ -1054,17 +1034,22 @@ fn rewrite(rewrite: &Rewrite, object: &str) -> String {
 
 fn term(term: &Term, object: &str) -> String {
     match term {
-        // A rule that admits everyone is refused where the rules are written
-        // ([`admits_everyone`]), so this one's subjects are principals and sets.
-        Term::Direct { subjects, .. } => {
+        Term::Direct { subjects, everyone } => {
             let subjects: Vec<String> = subjects
                 .iter()
                 .map(|s| format!("<<{}, {}>>", text_value(&s.object), text_value(&s.name)))
                 .collect();
-            format!(
+            let direct = format!(
                 "VwDirect(ts, r, {object}, k[2], {{{}}})",
                 subjects.join(", ")
-            )
+            );
+            // docs/adr/0194, the amendment of 2026-12-27, A3: a fact of everyone,
+            // where the rule admits it.
+            if *everyone {
+                format!("({direct} \\cup VwOpen(ts, {object}, k[2]))")
+            } else {
+                direct
+            }
         }
         Term::Computed { relation } => {
             format!("VwComputed(r, {object}, {})", text_value(relation))

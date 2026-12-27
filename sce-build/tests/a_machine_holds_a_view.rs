@@ -513,12 +513,12 @@ fn the_formal_model_refuses_a_view_held() {
     );
 }
 
-/// docs/adr/0194, the amendment of 2026-12-27, A3: `docs/formal/View.tla` states no
-/// principal that is everyone, so a machine whose view reads a relation that admits
-/// it is refused by the relation's name, and the same machine without it is
-/// written. Red if the model writes the relation's rule as one of principals alone.
+/// docs/adr/0194, the amendment of 2026-12-27, A3: a relation that admits everyone
+/// is written with the facts of everyone beside those of its principals, and one
+/// that does not, without. Red if the model writes the relation's rule as one of
+/// principals alone, or reads a tuple of everyone where no rule admits it.
 #[test]
-fn the_formal_model_refuses_a_relation_that_admits_everyone() {
+fn the_formal_model_holds_a_fact_of_everyone_where_a_rule_admits_it() {
     let from = repo_root().join("sce-build/tests/fixtures/formal_properties");
     let dir = tempdir().expect("tempdir");
     let modelled = |admitted: bool| {
@@ -552,12 +552,19 @@ fn the_formal_model_refuses_a_relation_that_admits_everyone() {
         };
         let written = document_model::write(&model, "view_desk.scxml", options)
             .unwrap_or_else(|e| panic!("the machine is written: {e:?}"));
-        self_composed::write(&written, "view_desk.scxml").map_err(|refused| refused.to_string())
+        self_composed::write(&written, "view_desk.scxml")
+            .unwrap_or_else(|e| panic!("the machine is composed with itself: {e}"))
+            .text
     };
-    modelled(false).expect("the view of the desk is written");
-    let refused = modelled(true).expect_err("everyone has no translation");
+    let points: Vec<String> = "project".bytes().map(|b| b.to_string()).collect();
+    let open = format!(
+        "\\cup VwOpen(ts, VwText(<< {} >>), k[2])",
+        points.join(", ")
+    );
+    assert!(!modelled(false).contains("VwOpen("));
+    let admitted = modelled(true);
     assert!(
-        refused.contains("project#viewer admits everyone"),
-        "the model names the relation:\n{refused}"
+        admitted.contains(&open),
+        "the rule holds everyone's facts:\n{admitted}"
     );
 }

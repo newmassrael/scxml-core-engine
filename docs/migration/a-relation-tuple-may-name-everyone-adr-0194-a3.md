@@ -19,5 +19,5 @@ the attribute mean what they meant; the generated circuit of a view with a viewe
 - Expect a view read by pages with no group and no left join to keep the rows of everyone, and those of a table declared
   `public="true"`, once however many viewers are held; every other view keeps them for each viewer held, from the
   operator its plan names. The first is refused as a table of another view: read its tables.
-- Rust is the lane. The formal model refuses a machine whose view reads such a relation, by the relation's name.
+- Rust is the lane. The formal model holds a fact of everyone as one of each viewer.
 - A host that builds `vm::RewriteTerm::Direct` by hand gives it `everyone`, `false` for what it meant before.

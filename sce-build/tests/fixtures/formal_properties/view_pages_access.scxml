@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- The relations of the desk of docs/adr/0194, D9: who may view a project, and
-     who may name it when it reads a list, are who the tuples name. -->
+     who may name it when it reads a list, are who the tuples name, everyone among
+     them (the amendment of 2026-12-27, A3). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0"
        sce:kind="view"
        name="view_pages_access">
   <sce:import kind="event-schema" src="view_desk_tuple.scxml" as="Tuple"/>
-  <sce:table name="tuples" type="set&lt;record:Tuple&gt;[pages_tuples=3]"/>
+  <sce:table name="tuples" type="set&lt;record:Tuple&gt;[pages_tuples=4]"/>
   <sce:relation name="viewer" object="project">
-    <sce:direct/>
+    <sce:direct everyone="true"/>
   </sce:relation>
   <sce:relation name="seat" object="project">
-    <sce:direct/>
+    <sce:direct everyone="true"/>
   </sce:relation>
 </scxml>

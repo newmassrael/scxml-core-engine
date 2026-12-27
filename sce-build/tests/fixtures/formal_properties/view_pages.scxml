@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0194, D9: a desk that holds the view view_pages_tasks for each person,
      which it reads by pages. setup writes two tasks of the project 1 and one of the
-     project 2. Person 1 views the first project and has a seat at it; person 2
-     views the second and has none, so no page shows it a task it may view. The
+     project 2. Person 1 views the first project and everyone the second; everyone
+     has a seat at the first and person 2 at the second. So person 1 is shown no
+     task of the second, which it views and may not name, and person 2 the one of
+     the second and none of the first, which it may name and does not view. The
      self-composition changes what a person may not read in one copy, and finds
      every page the person reads the same. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -13,7 +15,7 @@
   <sce:import kind="view" src="view_pages_tasks.scxml" as="Pages"/>
   <datamodel>
     <data id="tasks" sce:type="map&lt;uint8, record:Task&gt;[pages_tasks=3]"/>
-    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[pages_tuples=3]"/>
+    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[pages_tuples=4]"/>
     <data id="ours" sce:type="record:Task">
       <sce:set name="project" expr="1"/>
     </data>
@@ -28,20 +30,28 @@
       <sce:set name="subject_id" expr="1"/>
       <sce:set name="subject_relation" expr="''"/>
     </data>
-    <data id="second" sce:type="record:Tuple">
+    <data id="open" sce:type="record:Tuple">
       <sce:set name="object_type" expr="'project'"/>
       <sce:set name="object_id" expr="2"/>
       <sce:set name="relation" expr="'viewer'"/>
-      <sce:set name="subject_type" expr="'person'"/>
-      <sce:set name="subject_id" expr="2"/>
+      <sce:set name="subject_type" expr="'everyone'"/>
+      <sce:set name="subject_id" expr="0"/>
       <sce:set name="subject_relation" expr="''"/>
     </data>
     <data id="seat" sce:type="record:Tuple">
       <sce:set name="object_type" expr="'project'"/>
       <sce:set name="object_id" expr="1"/>
       <sce:set name="relation" expr="'seat'"/>
+      <sce:set name="subject_type" expr="'everyone'"/>
+      <sce:set name="subject_id" expr="0"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="other" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="2"/>
+      <sce:set name="relation" expr="'seat'"/>
       <sce:set name="subject_type" expr="'person'"/>
-      <sce:set name="subject_id" expr="1"/>
+      <sce:set name="subject_id" expr="2"/>
       <sce:set name="subject_relation" expr="''"/>
     </data>
     <data id="pages" sce:view="Pages">
@@ -52,8 +62,9 @@
   <state id="open">
     <transition event="setup" type="internal">
       <sce:put target="tuples" key="first"/>
-      <sce:put target="tuples" key="second"/>
+      <sce:put target="tuples" key="open"/>
       <sce:put target="tuples" key="seat"/>
+      <sce:put target="tuples" key="other"/>
       <sce:put target="tasks" key="1" expr="ours"/>
       <sce:put target="tasks" key="2" expr="theirs"/>
       <sce:put target="tasks" key="3" expr="ours"/>
