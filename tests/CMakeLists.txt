@@ -1176,6 +1176,29 @@ foreach(_TTCN3_EXPORT_DOCUMENT orders_configuration orders_case orders_suite
     )
 endforeach()
 
+# bench_suite, the suite a test manager asks a person the values of (docs/adr/0247, D12),
+# for its program below. The port type and the feature model write no file.
+foreach(_BENCH_DOCUMENT device_mode mode_request mode_report wake_request mode_asked mode_asked_again
+                        mode_is wake_for_no_answer)
+    sce_add_algorithm(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/test_profile/bench/${_BENCH_DOCUMENT}.scxml
+    )
+endforeach()
+foreach(_BENCH_COMPONENT answer_tester retry_tester)
+    sce_add_state_machine(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/test_profile/bench/${_BENCH_COMPONENT}.scxml
+    )
+endforeach()
+foreach(_BENCH_DOCUMENT answering_configuration retrying_configuration answers_in_time retries_once
+                        bench_suite)
+    sce_add_algorithm(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/test_profile/bench/${_BENCH_DOCUMENT}.scxml
+    )
+endforeach()
+
 # ASystemAdapterIsToldOfItsPortsAndTheirValuesTest's (docs/SCE_TEST_PROFILE.md §11.3,
 # §11.6, §12.4): link_suite, whose two system ports are of one type and whose maps hand
 # each adapter values of every type, some of the suite's module parameters and some the
@@ -1309,43 +1332,33 @@ target_link_libraries(static_datamodel_trace_port_cpp_test
 apply_sce_test_policies(static_datamodel_trace_port_cpp_test)
 add_test(NAME static_datamodel_trace_port_cpp COMMAND static_datamodel_trace_port_cpp_test)
 
-# The runner program of the generated runtime_suite (docs/SCE_TTCN3_LANE.md §4, §10.5):
-# the suite's header declares its `main`, and this one-line program calls it, as a
+# The runner program of a generated suite (docs/SCE_TTCN3_LANE.md §4, §10.5):
+# the suite's header declares its `main`, and a one-line program calls it, as a
 # build that holds a generated suite does. Its headers are the ones generated for
 # static_datamodel_generated_cpp_test above, so it is built after that target, from
 # the same directory.
-add_executable(runtime_suite_runner integration/runtime_suite_runner.cpp)
-target_include_directories(runtime_suite_runner
-    PRIVATE
-        ${CMAKE_SOURCE_DIR}
-        ${CMAKE_SOURCE_DIR}/sce/include
-        ${CMAKE_CURRENT_BINARY_DIR}/generated
-)
-target_link_libraries(runtime_suite_runner
-    PRIVATE
-        sce_runtime
-        pthread
-)
-add_dependencies(runtime_suite_runner static_datamodel_generated_cpp_test)
-apply_sce_test_policies(runtime_suite_runner)
+function(sce_add_suite_runner suite)
+    add_executable(${suite}_runner integration/${suite}_runner.cpp)
+    target_include_directories(${suite}_runner
+        PRIVATE
+            ${CMAKE_SOURCE_DIR}
+            ${CMAKE_SOURCE_DIR}/sce/include
+            ${CMAKE_CURRENT_BINARY_DIR}/generated
+    )
+    target_link_libraries(${suite}_runner
+        PRIVATE
+            sce_runtime
+            pthread
+    )
+    add_dependencies(${suite}_runner static_datamodel_generated_cpp_test)
+    apply_sce_test_policies(${suite}_runner)
+endfunction()
 
-# The runner program of the corpus's boundary_suite (docs/SCE_TTCN3_LANE.md §4, §12.1),
-# which the downstream's lane runs as a process, built as runtime_suite_runner is; the
-# suite's traces are replayed in the process by ACorpusSuiteReplaysToItsExpectedLogsTest.
-add_executable(boundary_suite_runner integration/boundary_suite_runner.cpp)
-target_include_directories(boundary_suite_runner
-    PRIVATE
-        ${CMAKE_SOURCE_DIR}
-        ${CMAKE_SOURCE_DIR}/sce/include
-        ${CMAKE_CURRENT_BINARY_DIR}/generated
-)
-target_link_libraries(boundary_suite_runner
-    PRIVATE
-        sce_runtime
-        pthread
-)
-add_dependencies(boundary_suite_runner static_datamodel_generated_cpp_test)
-apply_sce_test_policies(boundary_suite_runner)
+# runtime_suite's, and that of the corpus's boundary_suite (§12.1), which the
+# downstream's lane runs as a process; the traces of the second are replayed in the
+# process by ACorpusSuiteReplaysToItsExpectedLogsTest.
+sce_add_suite_runner(runtime_suite)
+sce_add_suite_runner(boundary_suite)
 
 # The runner program run as a process, against the committed traces of the suite
 # (ARunnerProgramWritesTheLogOfEachTraceTest.cpp, the twin of the Rust
@@ -1373,6 +1386,43 @@ if(NOT EMSCRIPTEN)
     add_dependencies(runtime_suite_runner_test runtime_suite_runner)
     apply_sce_test_policies(runtime_suite_runner_test)
     add_test(NAME runtime_suite_runner COMMAND runtime_suite_runner_test)
+endif()
+
+# The programs of the suites as a test manager runs them (docs/adr/0247), held to the
+# exchanges every backend is held to by the driver every backend is held by, which the
+# Rust twin runs too
+# (backends/rust/suite-runners/tests/a_suites_program_holds_the_exchanges_of_a_test_manager.rs).
+# On a system that is no POSIX one, and in a module of Emscripten, a program refuses a
+# test manager (D11).
+if(UNIX AND NOT EMSCRIPTEN)
+    foreach(_MANAGED_SUITE bench_suite job_suite keepalive_suite)
+        sce_add_suite_runner(${_MANAGED_SUITE})
+    endforeach()
+    set(_MANAGED_PROGRAMS "")
+    foreach(_MANAGED_SUITE bench_suite boundary_suite job_suite keepalive_suite runtime_suite)
+        list(APPEND _MANAGED_PROGRAMS --program "${_MANAGED_SUITE}=$<TARGET_FILE:${_MANAGED_SUITE}_runner>")
+    endforeach()
+    # What C++ does not hold yet. The driver refuses a name here that is none of its
+    # items. First what needs a program with a system adapter; last the one over octets
+    # no codec reads, which needs the codec door of a mapped message type
+    # (docs/adr/0102).
+    set(_MANAGED_OWED "")
+    foreach(_MANAGED_ITEM
+            cannot_open_the_test_link cannot_send_in_the_middle_of_a_run does_not_reach_the_upper_tester
+            fails_in_its_adapter is_not_read_fast_enough is_stopped_by_a_request
+            is_stopped_by_the_end_of_its_input is_written_a_line_that_is_no_stop loses_its_recorder
+            loses_the_upper_tester loses_what_it_was_to_observe meets_a_fault_of_its_own
+            prints_and_starts_a_child hears_an_answer_on_a_thread is_refused_in_the_middle_of_a_run
+            sends_to_a_link_its_peer_has_closed is_refused_before_the_test_case outlives_its_manager
+            steps_over_octets_no_codec_reads)
+        list(APPEND _MANAGED_OWED --owed ${_MANAGED_ITEM})
+    endforeach()
+    find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME suite_programs_hold_the_exchanges_of_a_test_manager
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tools/test-run/hold_exchanges.py"
+                --backend cpp ${_MANAGED_PROGRAMS} ${_MANAGED_OWED}
+    )
+    set_tests_properties(suite_programs_hold_the_exchanges_of_a_test_manager PROPERTIES TIMEOUT 300)
 endif()
 
 # docs/adr/0233, D4 to D6: a C++ machine that imports a link, held to what the

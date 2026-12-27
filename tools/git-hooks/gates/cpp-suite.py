@@ -69,6 +69,11 @@
               "schemas/sce-test-trace.v1.schema.json",
               "schemas/sce-test-run-frame.v1.schema.json",
               "schemas/sce-test-run-request.v1.schema.json",
+              # The driver that holds the suites' programs to the exchanges of a
+              # test manager (docs/adr/0247), and the exchanges, which it reads at
+              # run time.
+              "tools/test-run/hold_exchanges.py",
+              "sce-build/tests/fixtures/test_run_exchanges/**",
               # The statecharts that call a seam and the seams they import,
               # which the build generates for AStatechartCallsASeamTest, with
               # the C runtimes the seams' C11 headers and their bodies are

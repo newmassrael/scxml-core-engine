@@ -27,6 +27,9 @@
 //!   ended; `exit`, the status the process ends with or the signal that ends it;
 //!   `refused_lines`, the lines, counted from 1, the schemas refuse; and
 //!   `concludes`, what the manager concludes.
+//!
+//! The exchanges a suite's program writes are played against the programs of
+//! each backend by `tools/test-run/hold_exchanges.py`.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
