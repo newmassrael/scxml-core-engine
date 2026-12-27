@@ -831,24 +831,35 @@ the file, and D1 and D6 say what they mean by it.
    lock is not written back (`skip_cargo_lockfile_overwrite`), and crate_universe then takes it as it stands. What the
    file adds is what a build needs besides: the features and links of each crate on each platform, and its archive's
    address.
-2. **One action writes it, and the landing queue runs that action.** `regen-bazel-crates` has the pinned Bazel fetch the
-   hub with `CARGO_BAZEL_REPIN` set. Its inputs are what the file is made of: `MODULE.bazel`, `Cargo.lock`, the manifests
-   the module names and the release of Bazel. A landing that moves none of them does not run it: of the 100 before
-   this day, 36 moved one. It runs beside the build of the generator and waits for no action. The registry's
-   self-test refuses an input too few, one too many and one that would have it wait
+2. **One action writes it, the landing queue runs that action, and no Bazel runs in it.** A Bazel asks its registry for
+   the index at every run that has no `MODULE.bazel.lock` (item 6), so a landing would stop wherever that does not
+   answer, and it would unpack the rules (67 MB) and a second copy of the Rust release (176 MB) in each checkout. What
+   resolves is crate_universe's own program, `cargo-bazel`, to which Bazel gives two files of settings.
+   `regen-bazel-crates` runs that program itself, at the release and the digest rules_rust has it by
+   (`scripts/install_cargo_bazel.sh`, installed once for a machine), with the installed cargo and rustc of the channel
+   and with cargo offline. `tools/bazel/crate_universe_inputs.py` writes the two files out of `MODULE.bazel`, and
+   refuses a setting it does not know, since one passed over gives a file Bazel calls stale however often it is
+   written. The network is asked for a crate of `Cargo.lock` that no cargo of the account has taken yet, and for nothing
+   else.
+   The action's inputs are what the file is made of: `MODULE.bazel`, `Cargo.lock`, the manifests the module names, the
+   two releases and what runs them. A landing that moves none of them does not run it: of the 100 before this day, 36
+   moved one. It runs beside the build of the generator and waits for no action. The registry's self-test refuses an
+   input too few, one too many, one that would have it wait, and a Bazel in its script
    (`the-bazel-crates-are-resolved-beside-the-generator`).
 3. **Two judges hold it.** `sce-repository-tests/tests/the_bazel_crates_are_the_crates_cargo_builds.rs` holds each external
    crate of it to `Cargo.lock` by version and digest, and each member of the workspace with what its manifest names to
    it, with no Bazel, so a landing's tests judge it. The gate `bazel-trees` has crate_universe compare the digest it
    keeps of the settings, the manifests, the releases of cargo, rustc and its own program, and the file itself; it does
    not read `Cargo.lock`, which is why the test does. A stale file is named as stale, with the command that writes it.
+   That gate also holds the settings the action writes to the ones Bazel writes: they are what the digest is taken of,
+   so where the two writers part, Bazel refuses the file.
 4. **What a build script or a target cargo finds by its place adds is written with the next change.** crate_universe
    records the targets of a member as well, and cargo finds a `build.rs` that no manifest names. The digest does not
    cover that, so the action is not asked for it, and no build reads it: the members are built from their BUILD files.
 5. **The hub is called `sce_crates`,** and `@crates` in this module's own files. Two modules of one build may not each
    make a hub of one name, and `crates` is the name the documentation of crate_universe gives a consumer's.
 6. **`MODULE.bazel.lock` stays out** (the amendment of 2026-12-17, item 7). Bazel reads that file of the root module
-   alone, so it serves no build that takes this one.
+   alone, so it serves no build that takes this one, and with item 2 no landing waits for what it would hold.
 
 ## References
 

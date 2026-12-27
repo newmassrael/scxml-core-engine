@@ -837,9 +837,9 @@ fn the_overlap_rule_is_the_one_bx_applies() {
 /// through, and those tests compile the trees two steps write, so the action
 /// is ordered after those steps by its `deps`
 /// ([`no_regen_action_reads_or_writes_what_another_writes`]). The resolution of
-/// the Bazel crates (docs/adr/0237, D6) is what the pinned Bazel writes of
-/// Cargo.lock and the manifests, with no generator and no order: the self-test
-/// of tools/git-hooks/gate_registry.py holds its inputs to those files.
+/// the Bazel crates (docs/adr/0237, D6) is what crate_universe's program writes
+/// of Cargo.lock and the manifests, with no generator and no order: the self-test
+/// of tools/git-hooks/gate_registry.py holds its inputs to what it is made of.
 const ACTIONS_BESIDE_THE_STEPS: [(&str, &str); 3] = [
     ("capture-cbor-pin", "scripts/capture_cbor_pin.sh"),
     ("regen-bazel-crates", "scripts/regen_bazel_crates.sh"),

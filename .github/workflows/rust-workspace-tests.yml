@@ -445,6 +445,10 @@ on:
       # `the_seam_tools_repository_is_made_by_the_one_installer` finds by the
       # label the rule names it by (docs/adr/0238, order step 3).
       - 'scripts/install_rust.sh'
+      # The installer of the program that resolves the module's crates, whose digests
+      # `the_bazel_crates_are_the_crates_cargo_builds` holds to the release of the
+      # rules.
+      - 'scripts/install_cargo_bazel.sh'
       # The deployment whose build holds a verdict, whose actions
       # `a_deployments_verdict_is_given_what_its_units_name` holds to the units of
       # the judge (docs/adr/0238, order step 4).
@@ -848,6 +852,10 @@ on:
       # `the_seam_tools_repository_is_made_by_the_one_installer` finds by the
       # label the rule names it by (docs/adr/0238, order step 3).
       - 'scripts/install_rust.sh'
+      # The installer of the program that resolves the module's crates, whose digests
+      # `the_bazel_crates_are_the_crates_cargo_builds` holds to the release of the
+      # rules.
+      - 'scripts/install_cargo_bazel.sh'
       # The deployment whose build holds a verdict, whose actions
       # `a_deployments_verdict_is_given_what_its_units_name` holds to the units of
       # the judge (docs/adr/0238, order step 4).

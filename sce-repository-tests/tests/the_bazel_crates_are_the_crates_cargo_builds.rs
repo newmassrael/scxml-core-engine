@@ -23,15 +23,21 @@
 //
 // The external crates are written a second time as well, in cargo-bazel-lock.json:
 // what crate_universe resolves of Cargo.lock, which the module commits so that a
-// module that takes it resolves nothing. No hand writes it, and the action
-// `regen-bazel-crates` that does needs a Bazel. That it is not stale is held here
-// without one:
+// module that takes it resolves nothing. No hand writes it: the action
+// `regen-bazel-crates` runs crate_universe's own program over the settings
+// tools/bazel/crate_universe_inputs.py writes out of MODULE.bazel. Held here:
 //
 // - each external crate it names is one of Cargo.lock, by its version and the
 //   digest of its archive (`each_crate_of_the_resolution_is_one_cargo_lock_holds`);
 // - each member of the workspace is in it, with every external crate its manifest
 //   names and does not make optional, at the version Cargo.lock gives that member
-//   (`the_resolution_holds_what_each_member_depends_on`).
+//   (`the_resolution_holds_what_each_member_depends_on`);
+// - what the program is given is what MODULE.bazel says
+//   (`the_program_is_given_the_manifests_of_the_module`), and a module that says
+//   what the writer does not read is refused
+//   (`a_module_whose_settings_are_not_read_is_refused`);
+// - the program of the rules' release has a digest to be installed by
+//   (`the_program_that_resolves_is_the_one_of_the_rules_release`).
 //
 // crate_universe holds the whole of it to its inputs by a digest, which the gate
 // `bazel-trees` has it do.
@@ -47,6 +53,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The package of the generator, and the features its build is asked for
 /// (`--features cli`), whose resolution every BUILD file of the trial states.
@@ -1459,6 +1466,11 @@ fn each_glob_gives_a_file_or_says_that_it_may_give_none() {
 const RESOLUTION: &str = "cargo-bazel-lock.json";
 const WRITES_THE_RESOLUTION: &str = "bx --action regen-bazel-crates";
 
+/// What writes the settings the program that resolves is given, and what installs
+/// that program.
+const SETTINGS_WRITER: &str = "tools/bazel/crate_universe_inputs.py";
+const PROGRAM_INSTALLER: &str = "scripts/install_cargo_bazel.sh";
+
 /// A package by its name and version.
 type Id = (String, String);
 
@@ -1658,6 +1670,157 @@ fn the_resolution_holds_what_each_member_depends_on() {
         findings.len(),
         findings.join("\n")
     );
+}
+
+/// Runs the writer of the settings over the MODULE.bazel at `module`, into
+/// `directory`: whether it wrote them, and what it said.
+fn write_settings(module: &Path, directory: &Path) -> (bool, String) {
+    let out = Command::new("python3")
+        .arg("-I")
+        .arg(repo_root().join(SETTINGS_WRITER))
+        .args([module, directory])
+        .output()
+        .expect("python3 runs the writer of the settings");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn the_program_is_given_the_manifests_of_the_module() {
+    let written = tempfile::tempdir().expect("a directory for the settings");
+    let (wrote, said) = write_settings(&repo_root().join("MODULE.bazel"), written.path());
+    assert!(wrote, "{said}");
+    let read_back = |name: &str| -> serde_json::Value {
+        let text = fs::read_to_string(written.path().join(name)).expect("the file is written");
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name} is no JSON: {e}"))
+    };
+
+    let given = read_back("splicing_manifest.json");
+    let mut files = BTreeSet::new();
+    for (path, label) in given["manifests"].as_object().expect("the manifests") {
+        let label = label.as_str().expect("a manifest has a label");
+        let named = label
+            .strip_prefix("@@//")
+            .unwrap_or_else(|| panic!("{label} is no label of the root module"))
+            .replace(':', "/");
+        let named = named.trim_start_matches('/');
+        assert_eq!(Path::new(path), repo_root().join(named), "{label}");
+        files.insert(named.to_string());
+    }
+    let (workspace, _) = workspace();
+    let members: BTreeSet<String> = workspace["workspace"]["members"]
+        .as_array()
+        .expect("the workspace lists its members")
+        .iter()
+        .map(|member| {
+            format!(
+                "{}/Cargo.toml",
+                member.as_str().expect("a member is a path")
+            )
+        })
+        .chain(["Cargo.toml".to_string()])
+        .collect();
+    assert_eq!(files, members, "the manifests are the workspace's");
+
+    let config = read_back("config.json");
+    let rendering = &config["rendering"];
+    assert_eq!(rendering["repository_name"], "sce_crates");
+    assert_eq!(rendering["regen_command"], "bazel mod show_repo 'sce'");
+    assert_eq!(
+        rendering["build_file_template"],
+        "@sce_crates//sce_crates:BUILD.{name}-{version}.bazel"
+    );
+    assert_eq!(
+        config["supported_platform_triples"],
+        serde_json::json!(["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"])
+    );
+}
+
+/// Each thing MODULE.bazel may say of crate_universe that the writer does not
+/// read is part of what Bazel's digest is taken of, so a module that says it is
+/// refused, and not written without it.
+#[test]
+fn a_module_whose_settings_are_not_read_is_refused() {
+    let module = read("MODULE.bazel");
+    let changed = |from: &str, to: &str| {
+        assert_eq!(module.matches(from).count(), 1, "MODULE.bazel says {from}");
+        module.replace(from, to)
+    };
+    let hub = "    name = \"sce_crates\",\n";
+    let hub_is_used = "use_repo(crate, crates = \"sce_crates\")\n";
+    let refused = [
+        (
+            changed(
+                hub_is_used,
+                &format!(
+                    "crate.annotation(crate = \"libc\", gen_build_script = \"off\")\n{hub_is_used}"
+                ),
+            ),
+            "its tags of crate_universe are",
+        ),
+        (
+            changed(hub, &format!("{hub}    generate_binaries = True,\n")),
+            "gives ['generate_binaries'] besides",
+        ),
+        (changed(hub, ""), "leaves out ['name']"),
+        (
+            changed(hub, "    name = HUB,\n"),
+            "is given a `name` that is no literal",
+        ),
+        (
+            changed(
+                "    skip_cargo_lockfile_overwrite = True,\n",
+                "    skip_cargo_lockfile_overwrite = False,\n",
+            ),
+            "has Cargo.lock written back",
+        ),
+        (
+            changed("module(name = \"sce\")", ""),
+            "does not say its module's name",
+        ),
+    ];
+    for (text, why) in refused {
+        let directory = tempfile::tempdir().expect("a directory for the module");
+        let path = directory.path().join("MODULE.bazel");
+        fs::write(&path, text).expect("the module is written");
+        let (wrote, said) = write_settings(&path, directory.path());
+        assert!(
+            !wrote && said.contains(why),
+            "not refused by {why:?}: {said}"
+        );
+        assert!(!directory.path().join("config.json").exists(), "{why}");
+    }
+}
+
+/// The installer of the program has the digests of the release of rules_rust the
+/// module depends on, for each host a build machine is, so a move of the one that
+/// leaves the other is found here and not on a machine that has to install it.
+#[test]
+fn the_program_that_resolves_is_the_one_of_the_rules_release() {
+    let module = read("MODULE.bazel");
+    let release = module
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("bazel_dep(name = \"rules_rust\", version = \"")?
+                .strip_suffix("\")")
+        })
+        .expect("MODULE.bazel depends on rules_rust on a line of its own");
+    let installer = read(PROGRAM_INSTALLER);
+    for host in ["x86_64", "aarch64"] {
+        let named = format!("    \"{release} cargo-bazel-{host}-unknown-linux-gnu ");
+        let digest = installer
+            .lines()
+            .find_map(|line| line.strip_prefix(&named)?.strip_suffix('"'))
+            .unwrap_or_else(|| {
+                panic!("{PROGRAM_INSTALLER} has no digest for {host} of rules_rust {release}")
+            });
+        assert!(
+            digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+            "{digest} is no SHA-256"
+        );
+    }
 }
 
 /// The reader of the resolution over one of its own, since the committed one is

@@ -7,42 +7,84 @@
 # 5). Declared as the bx action `regen-bazel-crates`, which the landing queue derives;
 # run it on a build machine with `bx --action regen-bazel-crates`.
 #
-# crate_universe writes the file itself while Bazel resolves its hub, when the
-# environment asks it to resolve again (CARGO_BAZEL_REPIN), so this fetches the hub and
-# builds nothing. The versions are Cargo.lock's: the module says that lock is not
-# written back, and crate_universe then takes it as it stands and updates nothing.
+# NO BAZEL RUNS. What resolves is crate_universe's own program, `cargo-bazel`: Bazel
+# writes it two files of settings and runs its two commands, `splice` and `generate`.
+# Here tools/bazel/crate_universe_inputs.py writes the two files and this script runs the
+# commands, with the arguments rules_rust gives them (crate_universe/extensions.bzl). So
+# a landing asks no registry of Bazel's for its index, unpacks no rules, and fetches no
+# second copy of the Rust release: cargo and rustc are the installed ones of
+# rust-toolchain.toml's channel. The digest in the file names their versions and not
+# their places, so the file is the one Bazel would write; the gate `bazel-trees` has
+# Bazel compare it.
 #
-# The registry it reads is the account's (CARGO_BAZEL_ISOLATED=false), as every cargo
-# of this repository does, and not a copy of its own for the run, which would fetch
-# each crate of Cargo.lock again every time. Bazel, the rules, the Rust release and
-# crate_universe's program are the ones MODULE.bazel and scripts/lib/bazel_pins.sh pin.
+# The versions are Cargo.lock's: with `--skip-cargo-lockfile-overwrite` the program takes
+# that lock as it stands and does not write it back.
 #
-# The heap of the Bazel server is bounded, and the server ends with the run: the
-# default is a quarter of the machine's memory, and the action is given 2 GB
-# (bx.toml, `[actions.regen-bazel-crates]`).
+# THE NETWORK IS ASKED FOR ONE THING, a crate Cargo.lock names that no cargo of the
+# account has taken yet, by the `cargo fetch` every build of that lock begins with. The
+# commands after it run with cargo offline.
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
-source scripts/lib/bazel_pins.sh
-sce_bazel_select
+source scripts/lib/rust_toolchains.sh
 
-command -v bazel >/dev/null 2>&1 || {
-    echo "regen_bazel_crates.sh: no Bazel on this machine (bx installs the pinned one as [platform.linux.tools.bazel] of bx.toml)" >&2
+cannot_run() {
+    echo "regen_bazel_crates.sh: $1" >&2
     exit 3
 }
 
-HEAP="--host_jvm_args=-Xmx768m"
-trap 'bazel "$HEAP" shutdown >/dev/null 2>&1 || true' EXIT
+# The digest in the file names what cargo and rustc say of themselves, so another
+# release here would write a file Bazel calls stale.
+toolchain="$(sce_rust_toolchain_bin "$SCE_RUST_RELEASE")" \
+    || cannot_run "no Rust $SCE_RUST_RELEASE, the channel of rust-toolchain.toml, at $(sce_rust_toolchain_dir "$SCE_RUST_RELEASE") (scripts/install_rust.sh --declared $SCE_RUST_RELEASE installs it)"
+for program in cargo rustc; do
+    said="$("$toolchain/$program" --version)"
+    [[ "$said" == "$program $SCE_RUST_RELEASE "* ]] \
+        || cannot_run "$toolchain/$program is '$said', and the channel of rust-toolchain.toml is $SCE_RUST_RELEASE"
+done
+export CARGO="$toolchain/cargo" RUSTC="$toolchain/rustc"
 
-# No MODULE.bazel.lock is read or written (docs/adr/0237, the amendment of 2026-12-17,
-# item 7).
-CARGO_BAZEL_ISOLATED=false CARGO_BAZEL_REPIN=1 \
-    bazel "$HEAP" fetch --lockfile_mode=off --repo=@crates
+cargo_bazel="$(bash scripts/install_cargo_bazel.sh --where)" \
+    || cannot_run "no cargo-bazel to resolve with"
 
-[[ -s cargo-bazel-lock.json ]] || {
-    echo "regen_bazel_crates.sh: Bazel resolved the crates and wrote no cargo-bazel-lock.json" >&2
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+python3 -I tools/bazel/crate_universe_inputs.py MODULE.bazel "$work"
+
+"$CARGO" fetch --locked
+export CARGO_NET_OFFLINE=true
+
+"$cargo_bazel" splice \
+    --output-dir "$work/spliced" \
+    --splicing-manifest "$work/splicing_manifest.json" \
+    --config "$work/config.json" \
+    --repository-name sce_crates \
+    --nonhermetic-root-bazel-workspace-dir "$REPO_ROOT" \
+    --cargo-lockfile "$REPO_ROOT/Cargo.lock" \
+    --skip-cargo-lockfile-overwrite
+
+# It writes the hub's BUILD files as well, which Bazel writes for itself.
+mkdir "$work/hub"
+"$cargo_bazel" generate \
+    --repin \
+    --metadata "$work/spliced/metadata.json" \
+    --cargo-lockfile "$REPO_ROOT/Cargo.lock" \
+    --skip-cargo-lockfile-overwrite \
+    --config "$work/config.json" \
+    --splicing-manifest "$work/splicing_manifest.json" \
+    --repository-dir "$work/hub" \
+    --nonhermetic-root-bazel-workspace-dir "$REPO_ROOT" \
+    --paths-to-track "$work/paths_to_track.json" \
+    --warnings-output-path "$work/warnings.json" \
+    --hub-packages-output-path "$work/hub_packages.json" \
+    --lockfile "$work/cargo-bazel-lock.json"
+
+[[ -s "$work/cargo-bazel-lock.json" ]] || {
+    echo "regen_bazel_crates.sh: cargo-bazel resolved the crates and wrote no lock file" >&2
     exit 1
 }
+[[ "$(<"$work/warnings.json")" == "[]" ]] || cat "$work/warnings.json"
+cp "$work/cargo-bazel-lock.json" cargo-bazel-lock.json
 echo "wrote cargo-bazel-lock.json: $(wc -c <cargo-bazel-lock.json) bytes"

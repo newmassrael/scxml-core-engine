@@ -8496,11 +8496,15 @@ def bx_action_runs(repo_root: Path, kind: str = "actions") -> dict[str, str]:
 # is refused as well, or a list of reasons outlives what it excused.
 RUN_TOOLS: dict[str, dict[str, dict[str, str]]] = {
     "actions": {
-        "bazel": {
-            "regen-bazel-crates": "`regen_bazel_crates.sh` has it resolve the crates of "
-                                  "MODULE.bazel, whose file crate_universe then writes",
+        "cargo-bazel": {
+            "regen-bazel-crates": "`regen_bazel_crates.sh` has it resolve the crates "
+                                  "MODULE.bazel gives crate_universe",
         },
         "go": GO_ACTIONS,
+        "rust": {
+            "regen-bazel-crates": "`regen_bazel_crates.sh` gives cargo-bazel the cargo "
+                                  "and the rustc of the release by their places",
+        },
         "swift": {
             "capture-cbor-pin": "`capture_swift` builds the Swift capture package "
                                 "with the toolchain the table installs",
@@ -8585,15 +8589,26 @@ def run_tool_failures(repo_root: Path, tables=None, runs=None, steps=None,
 # waits for in any case, and so costs it nothing while it is the shorter. That holds
 # while it waits for no other action: it names no product, declares no `deps` and
 # reads nothing an action writes.
+#
+# A landing waits for it, so it runs no Bazel: that asks its registry for the index at
+# every run, and a landing would stop where the registry does not answer.
+# crate_universe's own program resolves, with settings a script writes out
+# (`BAZEL_CRATES_MADE_BY`, what it runs with beside the module's files).
 BAZEL_CRATES_ACTION = "regen-bazel-crates"
+BAZEL_CRATES_MADE_BY = {"MODULE.bazel", "Cargo.lock", "rust-toolchain.toml",
+                        "scripts/install_cargo_bazel.sh",
+                        "scripts/lib/rust_toolchains.sh",
+                        "tools/bazel/crate_universe_inputs.py"}
+# A Bazel command in a script's code.
+BAZEL_COMMAND = re.compile(r"(?:^|[\s;&|(])(?:bazel|bazelisk|sce_bazel_select)(?:\s|$)", re.M)
 
 
 def bazel_crates_failures(repo_root: Path, module=None, tables=None,
-                          derive=None) -> list[str]:
+                          derive=None, code=None) -> list[str]:
     """What `the-bazel-crates-are-resolved-beside-the-generator` refuses, as
     sentences. `module` is MODULE.bazel's text, `tables` bx.toml's actions
-    (`bx_action_tables`) and `derive` the list of its `[land]`, each the tree's
-    unless given."""
+    (`bx_action_tables`), `derive` the list of its `[land]` and `code` that of the
+    script the action runs, each the tree's unless given."""
     if module is None:
         module = (repo_root / "MODULE.bazel").read_text(encoding="utf-8")
     tables = bx_action_tables(repo_root) if tables is None else tables
@@ -8620,6 +8635,11 @@ def bazel_crates_failures(repo_root: Path, module=None, tables=None,
     if BAZEL_CRATES_ACTION not in derive:
         failures.append(f"[land] derive does not name {BAZEL_CRATES_ACTION}, so a "
                         f"landing that moves Cargo.lock leaves its resolution stale")
+    code = script_code(repo_root / action["run"]) if code is None else code
+    if BAZEL_COMMAND.search(code):
+        failures.append(f"{action['run']} runs a Bazel, which asks its registry for the "
+                        f"index at every run, so a landing stops where that does not "
+                        f"answer")
     if action["deps"]:
         failures.append(f"{name} waits for {action['deps']}: it runs beside the build "
                         f"of the generator, and reads nothing of what an action writes")
@@ -8629,8 +8649,7 @@ def bazel_crates_failures(repo_root: Path, module=None, tables=None,
                 failures.append(f"{name} is given {product}, so it waits for "
                                 f"[actions.{other}] to make it")
     needs = {file_of(label) for label in re.findall(r'"(//[^"]+)"', listed.group(1))}
-    needs |= {"MODULE.bazel", "Cargo.lock", "scripts/lib/bazel_pins.sh",
-              action["run"]}
+    needs |= {*BAZEL_CRATES_MADE_BY, action["run"]}
     given = paths_given_by(sorted({*tracked_paths(repo_root), *needs}),
                            action["inputs"])
     if needs - given:
@@ -19429,6 +19448,7 @@ def self_test(repo_root: Path) -> int:
     bc_module = (repo_root / "MODULE.bazel").read_text(encoding="utf-8")
     bc_tables = bx_action_tables(repo_root)
     bc_action = bc_tables.get(BAZEL_CRATES_ACTION, {})
+    bc_code = script_code(repo_root / bc_action.get("run", "bx.toml"))
 
     def bc_with(**fields) -> dict:
         return {"tables": {**bc_tables, BAZEL_CRATES_ACTION: {**bc_action, **fields}}}
@@ -19443,6 +19463,8 @@ def self_test(repo_root: Path) -> int:
              "MODULE.bazel reads other.json"),
             ("whose queue does not derive it", {"derive": ["regen-trees"]},
              "[land] derive does not name"),
+            ("whose script fetches with Bazel",
+             {"code": bc_code + "\nbazel fetch --repo=@crates\n"}, "runs a Bazel"),
             ("where it waits for an action", bc_with(deps=["regen-trees"]),
              "waits for ['regen-trees']"),
             ("where it is given the generator",

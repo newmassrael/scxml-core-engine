@@ -251,11 +251,11 @@ prefix_file = "bin/mnemosyne-cli"
 # <release> <gate>`) from `SCE_RUST_RELEASE` in scripts/lib/rust_toolchains.sh, which reads it from
 # `channel` in rust-toolchain.toml, as this table does: that file is where it is moved, and the one
 # rustup reads for every other cargo run in the checkout, so a gate unit runs the release the rest of
-# the tree builds with. `needed_by` is that command, so every unit of the push's set asks for it and
-# nothing else does. Every component and target rust-toolchain.toml lists is on this install line
-# too, which the registry's self-test holds. Its components: clippy and rustfmt for the lint and
-# format gates, llvm-tools for the size reader and disassembler of `nostd-mcu` where binutils for ARM
-# is absent. Its targets are every one a gate builds for: thumbv7em-none-eabihf and
+# the tree builds with. `needed_by` is that command, so every unit of the push's set asks for it, and
+# the one action that runs its cargo by its place, `regen-bazel-crates`. Every component and target
+# rust-toolchain.toml lists is on this install line too, which the registry's self-test holds. Its
+# components: clippy and rustfmt for the lint and format gates, llvm-tools for the size reader and
+# disassembler of `nostd-mcu` where binutils for ARM is absent. Its targets are every one a gate builds for: thumbv7em-none-eabihf and
 # thumbv6m-none-eabi (`nostd-mcu` and the codec frame probe it runs), wasm32-unknown-unknown
 # (`wasm32-scenarios`, and the visualizer's wasm-pack build), wasm32-unknown-emscripten (the
 # ECMAScript frontend of both emscripten trees) and x86_64-unknown-linux-musl (`tls-musl`, the TLS
@@ -270,7 +270,7 @@ check = "cargo {version}"
 prefix_link = "~/.local/rust/{version}"
 install = "RUSTUP_HOME={scratch}/rh CARGO_HOME={scratch}/ch bash scripts/install_rust.sh {version} {prefix} -c clippy -c rustfmt -c llvm-tools -t thumbv7em-none-eabihf -t thumbv6m-none-eabi -t wasm32-unknown-unknown -t wasm32-unknown-emscripten -t x86_64-unknown-linux-musl"
 install_inputs = ["scripts/install_rust.sh"]
-needed_by = ["scripts/gate --rust"]
+needed_by = ["scripts/gate --rust", "regen-bazel-crates"]
 
 # THE SAME RELEASE WHERE RUSTUP'S PROXY FINDS IT. A cargo a run starts outside a gate unit (Gradle's
 # `:buildSceCodegen`, a `bx -- cargo ...`) is the run account's rustup proxy, which reads
@@ -823,9 +823,8 @@ needed_by = ["wasm32-scenarios"]
 # `scripts/lib/bazel_pins.sh`), the release binary checked against its published SHA-256 by
 # `scripts/install_bazel.sh`. The hosted lane takes bazelisk from the runner image; no build machine
 # had a Bazel, so `embed-vendor` could not judge its Bazel half on the fleet (2026-11-20). The smoke
-# and `bazel-trees`, the criterion of docs/adr/0237 step (b), find it through `sce_bazel_select`, and
-# so does the action `regen-bazel-crates`. `check` is the default, the version: the binary prints
-# `bazel 9.3.1`.
+# and `bazel-trees`, the criterion of docs/adr/0237 step (b), find it through `sce_bazel_select`.
+# `check` is the default, the version: the binary prints `bazel 9.3.1`.
 [platform.linux.tools.bazel]
 version_file = "scripts/lib/bazel_pins.sh"
 version_pattern = '^SCE_BAZEL_VERSION="([0-9.]+)"'
@@ -833,7 +832,23 @@ path = "~/.local/share/bazel/{version}/bin/bazel"
 install = "BAZEL_ROOT={prefix} bash scripts/install_bazel.sh {version}"
 install_inputs = ["scripts/install_bazel.sh"]
 prefix_file = "bin/bazel"
-needed_by = ["bazel-trees", "embed-vendor", "regen-bazel-crates"]
+needed_by = ["bazel-trees", "embed-vendor"]
+
+# cargo-bazel, the program crate_universe resolves the crates of a Cargo.lock with, of the release of
+# rules_rust MODULE.bazel depends on, checked against the SHA-256 that release checks it by
+# (`scripts/install_cargo_bazel.sh`). Bazel downloads it into the output base of each checkout; the
+# action `regen-bazel-crates` runs it with no Bazel, in a landing, so it is installed here once per
+# machine. The version it prints is its own and not the rules', so `check` writes it out: it moves with
+# the digest in the script.
+[platform.linux.tools.cargo-bazel]
+version_file = "MODULE.bazel"
+version_pattern = '^bazel_dep\(name = "rules_rust", version = "([0-9.]+)"\)'
+path = "~/.local/share/cargo-bazel/{version}/bin/cargo-bazel"
+check = "cargo-bazel 0.18.0"
+install = "CARGO_BAZEL_ROOT={prefix} bash scripts/install_cargo_bazel.sh {version}"
+install_inputs = ["scripts/install_cargo_bazel.sh"]
+prefix_file = "bin/cargo-bazel"
+needed_by = ["regen-bazel-crates"]
 
 # cosign at the release `scripts/install_cosign.sh` pins, the release binary checked against the
 # SHA-256 its release lists. The runner checks the image a gate runs in with it before anything runs
@@ -2806,20 +2821,29 @@ derive_message = """chore: Regenerate the committed trees from their inputs
 # writes, and it declares no `deps`: in a landing it runs beside the build of the generator, and adds
 # nothing while it is the shorter of the two.
 #
-# ITS INPUTS ARE WHAT THE FILE IS MADE OF: the settings of MODULE.bazel, Cargo.lock, the manifest of
-# every member, and the release of Bazel that runs it. Of the 100 landings before 2026-12-28, 36 moved
-# one of them (20 moved Cargo.lock, 16 a manifest alone).
+# IT RUNS NO BAZEL, which would ask its registry for the index at every run, and a landing would stop
+# where that does not answer. crate_universe's own program resolves, with the installed Rust, both given
+# it by the tables above. The network is asked for a crate of Cargo.lock no cargo of the account has
+# taken yet, and for nothing else.
 #
-# ITS MEMORY IS SAID, as that of `regen-trees` is: a Bazel server whose heap the script bounds at
-# 768 MB, and cargo beside it. It compiles nothing.
+# ITS INPUTS ARE WHAT THE FILE IS MADE OF: the settings of MODULE.bazel and what writes them out,
+# Cargo.lock, the manifest of every member, and the releases of the Rust and of the program that
+# resolve. Of the 100 landings before 2026-12-28, 36 moved MODULE.bazel, Cargo.lock or a manifest (20
+# moved Cargo.lock, 16 a manifest alone).
 #
-# The registry's self-test holds all three (`the-bazel-crates-are-resolved-beside-the-generator`).
+# ITS MEMORY IS SAID, as that of `regen-trees` is: four `cargo tree` at once, one for each host and
+# target, and the program over their answers. It compiles nothing.
+#
+# The registry's self-test holds all four (`the-bazel-crates-are-resolved-beside-the-generator`).
 [actions.regen-bazel-crates]
 run = 'scripts/regen_bazel_crates.sh'
-memory = { floor_mb = 2048, want_mb = 2048 }
+memory = { floor_mb = 1024, want_mb = 1024 }
 inputs = [
     "scripts/regen_bazel_crates.sh",
-    "scripts/lib/bazel_pins.sh",
+    "scripts/install_cargo_bazel.sh",
+    "scripts/lib/rust_toolchains.sh",
+    "rust-toolchain.toml",
+    "tools/bazel/crate_universe_inputs.py",
     "MODULE.bazel",
     "Cargo.lock",
     # the manifests MODULE.bazel gives crate_universe

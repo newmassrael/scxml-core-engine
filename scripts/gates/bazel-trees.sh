@@ -17,8 +17,10 @@
 # First of all, that the crates the module builds are the ones Cargo.lock holds: Bazel
 # reads what crate_universe resolved of that lock, which the repository commits
 # (cargo-bazel-lock.json; docs/adr/0237, D6), and crate_universe holds the file to its
-# inputs by a digest. A stale one is said to be stale here, with what writes it again,
-# since crate_universe's own words name neither.
+# inputs by a digest. The file is written with no Bazel (scripts/regen_bazel_crates.sh),
+# so this is also where the settings that script gives crate_universe's program are held
+# to the ones Bazel gives it. A stale one is said to be stale here, with what writes it
+# again, since crate_universe's own words name neither.
 #
 # Then the module as another repository takes it (docs/adr/0238, D5 and order step 5):
 # scripts/smoke_bazel_consumer.sh rust, a consumer of its own whose build takes this
@@ -61,7 +63,7 @@ sce_gate_on_exit "rm -f '$resolving'"
 bazel fetch --lockfile_mode=off --repo=@crates >"$resolving" 2>&1 || {
     cat "$resolving"
     if grep -qF "is out of date for 'sce_crates'" "$resolving"; then
-        sce_gate_fail "cargo-bazel-lock.json is stale: it is not what crate_universe resolves of Cargo.lock and the manifests of MODULE.bazel. The landing queue writes it (bx.toml, [land] derive); by itself: bx --action regen-bazel-crates"
+        sce_gate_fail "cargo-bazel-lock.json is stale: it is not what crate_universe resolves of Cargo.lock and the manifests of MODULE.bazel. The landing queue writes it (bx.toml, [land] derive); by itself: bx --action regen-bazel-crates. Where that writes the file as it is, tools/bazel/crate_universe_inputs.py no longer writes the settings rules_rust does"
     fi
 }
 
