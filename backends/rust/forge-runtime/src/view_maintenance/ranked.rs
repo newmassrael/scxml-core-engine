@@ -327,12 +327,21 @@ fn lift_right<T>(mut node: Box<Node<T>>) -> Box<Node<T>> {
         up.left = Some(counted(node));
         return counted(up);
     }
+    #[cfg(verus_only)]
+    proof! {
+        lemma_sound_below(up);
+    }
     let Some(mut middle) = up.left.take() else {
         node.right = Some(up);
         return counted(node);
     };
     #[cfg(verus_only)]
     proof! {
+        lemma_sound_below(middle);
+        lemma_lifted_twice(
+            items_of(node.left).len() as int, items_of(middle.left).len() as int,
+            items_of(middle.right).len() as int, items_of(up.right).len() as int,
+        );
         lemma_joined_twice(
             items_of(node.left), node.item, items_of(middle.left), middle.item,
             items_of(middle.right), up.item, items_of(up.right),
@@ -373,12 +382,21 @@ fn lift_left<T>(mut node: Box<Node<T>>) -> Box<Node<T>> {
         up.right = Some(counted(node));
         return counted(up);
     }
+    #[cfg(verus_only)]
+    proof! {
+        lemma_sound_below(up);
+    }
     let Some(mut middle) = up.right.take() else {
         node.left = Some(up);
         return counted(node);
     };
     #[cfg(verus_only)]
     proof! {
+        lemma_sound_below(middle);
+        lemma_lifted_twice(
+            items_of(node.right).len() as int, items_of(middle.right).len() as int,
+            items_of(middle.left).len() as int, items_of(up.left).len() as int,
+        );
         lemma_joined_twice(
             items_of(up.left), up.item, items_of(middle.left), middle.item,
             items_of(middle.right), node.item, items_of(node.right),
@@ -681,7 +699,7 @@ pub open spec fn up_to(place: usize, held: nat) -> int {
 
 /// `goes_before` may be asked of each of `items`.
 pub open spec fn asks_of_each<T, F: Fn(&T) -> bool>(goes_before: F, items: Seq<T>) -> bool {
-    forall|i: int| 0 <= i < items.len() ==> goes_before.requires((&#[trigger] items[i],))
+    forall|i: int| #![trigger items[i]] 0 <= i < items.len() ==> goes_before.requires((&items[i],))
 }
 
 /// `goes_before` answered that the item before `point` goes before, and that the
@@ -701,6 +719,41 @@ spec fn pushed<'t, T>(before: Seq<&'t T>, after: Seq<&'t T>, items: Seq<T>, from
     &&& forall|i: int| 0 <= i < before.len() ==> #[trigger] after[i] == before[i]
     &&& forall|i: int| before.len() <= i < after.len()
         ==> *#[trigger] after[i] == items[first + i - before.len()]
+}
+
+/// What the soundness of a subtree says of its root: that of both its halves,
+/// their balance, its count and its items.
+proof fn lemma_sound_below<T>(node: Box<Node<T>>)
+    requires
+        sound(Some(node)),
+    ensures
+        sound(node.left),
+        sound(node.right),
+        balanced(items_of(node.left).len() as int, items_of(node.right).len() as int),
+        node.held == items_of(Some(node)).len(),
+        items_of(Some(node)) == around(node),
+{
+}
+
+/// Two rotations balance the three nodes they move: `l` the lighter sibling's
+/// count, `e` and `f` those of the inner subtree's halves, `e` the one that
+/// comes to stand beside `l`, and `o` that of the outer subtree.
+proof fn lemma_lifted_twice(l: int, e: int, f: int, o: int)
+    requires
+        0 <= l,
+        0 <= e,
+        0 <= f,
+        0 <= o,
+        nearly_balanced(l, e + 1 + f + 1 + o),
+        3 * (l + 1) < e + 1 + f + 1 + o + 1,
+        balanced(e + 1 + f, o),
+        balanced(e, f),
+        e + 1 + f + 1 >= 2 * (o + 1),
+    ensures
+        balanced(l, e),
+        balanced(f, o),
+        balanced(l + 1 + e, f + 1 + o),
+{
 }
 
 /// One rotation keeps the order.
@@ -737,10 +790,10 @@ proof fn lemma_asked_of_each_part<T, F: Fn(&T) -> bool>(goes_before: F, l: Seq<T
 {
     let all = l + seq![x] + r;
     assert(all[l.len() as int] == x);
-    assert forall|i: int| 0 <= i < l.len() implies goes_before.requires((&#[trigger] l[i],)) by {
+    assert forall|i: int| #![trigger l[i]] 0 <= i < l.len() implies goes_before.requires((&l[i],)) by {
         assert(all[i] == l[i]);
     }
-    assert forall|i: int| 0 <= i < r.len() implies goes_before.requires((&#[trigger] r[i],)) by {
+    assert forall|i: int| #![trigger r[i]] 0 <= i < r.len() implies goes_before.requires((&r[i],)) by {
         assert(all[l.len() + 1 + i] == r[i]);
     }
 }

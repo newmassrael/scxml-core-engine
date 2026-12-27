@@ -701,7 +701,7 @@
       "file": "backends/rust/forge-runtime/src/view_maintenance/ranked.rs",
       "compiled_by": "backends/rust/forge-runtime/src/view_maintenance.rs",
       "decision": "docs/adr/0194",
-      "verified": 40,
+      "verified": 36,
       "mutants": [
         {
           "breaks": "a put leaves the siblings of its path out of balance",
