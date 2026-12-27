@@ -412,6 +412,13 @@ MUTATION_FAILURE_DETAIL="$WORK/failure-detail.txt"
 # runners execute inside a command substitution, so anything they set in a
 # shell variable dies with the subshell that set it.
 MUTATION_UNREADABLE="$WORK/unreadable.txt"
+# Where a runner says what ended a run before all of its tests had been judged,
+# one sentence per line, empty otherwise. A mutant that ends the process the
+# tests run in is noticed as surely as one that turns a test red, and what the
+# run counted by then is no answer to whether the case changed which tests
+# exist, so the case loop does not ask it. The sentence is in the failing list
+# too, which is how the verdict says by what the mutant was caught.
+MUTATION_CUT_SHORT="$WORK/cut-short.txt"
 # Wall-clock cap on one test binary, so a mutant that does not TERMINATE is a
 # verdict rather than a hung round.
 #
@@ -1549,7 +1556,11 @@ mutation_restore_quiet() {
 
 mutation_resolve_artifacts() { "mutation_${MUTATION_RUNNER}_resolve"; }
 mutation_build_and_hash() { "mutation_${MUTATION_RUNNER}_build_and_hash"; }
-mutation_run_artifacts() { : > "$MUTATION_UNREADABLE"; "mutation_${MUTATION_RUNNER}_run"; }
+mutation_run_artifacts() {
+    : > "$MUTATION_UNREADABLE"
+    : > "$MUTATION_CUT_SHORT"
+    "mutation_${MUTATION_RUNNER}_run"
+}
 
 # Run every declared bridge, in declaration order, from the repository root.
 #
@@ -1997,6 +2008,30 @@ mutation_miri_run() {
     printf '%s %s %s\n' "${run:-0}" "${failed:-0}" "$timed_out"
 }
 
+# A process that ran tests ended with `status` before it reported a result.
+# `label` is what the run is called in a sentence. True where that is a verdict
+# about the mutant, which the caller then counts as at least one red test.
+#
+# Red, the way a run that never finishes is: the baseline ran the same tests to
+# completion and the mutant did not. Except when something OUTSIDE the run ended
+# it (SIGKILL from an out-of-memory killer, SIGTERM from a supervisor): that
+# says nothing about the mutation, so it is a run with no reading. One rule for
+# every runner, since what ends a process is the same whatever language its
+# tests are in.
+mutation_run_died() {
+    local label="$1" status="$2"
+    case "$status" in
+        137|143)
+            printf '%s was %s, which says nothing about the code it ran\n' \
+                "$label" "$(mutation_exit_account "$status")" >> "$MUTATION_UNREADABLE"
+            return 1
+            ;;
+    esac
+    printf '%s (%s before it reported a result)\n' \
+        "$label" "$(mutation_exit_account "$status")" |
+        tee -a "$MUTATION_FAILING" >> "$MUTATION_CUT_SHORT"
+}
+
 # What one run of a cargo suite printed and how it ended, read into "<run>
 # <failed>" on stdout, with the names of the failing tests and the detail of the
 # failures appended to the files the verdict is rendered from. Shared by the
@@ -2027,27 +2062,11 @@ mutation_cargo_judge_output() {
     # `SURVIVED (0/2 red)` and held the mutation-rounds lane red, when the
     # models had caught them in the strongest way a test can.
     #
-    # Red, the way a binary that never finishes is: the baseline ran this
-    # executable to completion and the mutant did not. Except when
-    # something OUTSIDE the run ended it (SIGKILL from an out-of-memory
-    # killer, SIGTERM from a supervisor): that says nothing about the
-    # mutation, so it is reported as a run with no reading rather than as
-    # a verdict either way.
-    if [[ "$rc" != "0" && "${failed:-0}" == "0" ]]; then
-        case "$rc" in
-            137|143)
-                printf '%s was %s, which says nothing about the code it ran\n' \
-                    "$label" "$(mutation_exit_account "$rc")" \
-                    >> "$MUTATION_UNREADABLE"
-                ;;
-            *)
-                printf '%s (%s before it reported a result)\n' \
-                    "$label" "$(mutation_exit_account "$rc")" \
-                    >> "$MUTATION_FAILING"
-                printf '%s\n' "$out" | tail -n 40 >> "$MUTATION_FAILURE_DETAIL"
-                failed=1
-                ;;
-        esac
+    # And one that dies before it prints that header counts no test at all, so
+    # the guard is not asked about a run that was cut short (`mutation_run_died`).
+    if [[ "$rc" != "0" && "${failed:-0}" == "0" ]] && mutation_run_died "$label" "$rc"; then
+        printf '%s\n' "$out" | tail -n 40 >> "$MUTATION_FAILURE_DETAIL"
+        failed=1
     fi
     printf '%s %s\n' "${run:-0}" "${failed:-0}"
 }
@@ -2736,6 +2755,11 @@ mutation_ctest_keep_artifacts() {
 # zero. The counts are attributes of a machine-readable document instead, and
 # skipped cases are subtracted because a case that did not run is not one
 # this harness can claim anything about.
+#
+# Except one: a test ctest did not start because a fixture it needs had failed.
+# The baseline ran it and the mutant kept it from running, so it is run and
+# failed, and is named with what it waited for. Subtracted, it made a mutant
+# that breaks a fixture read as one that changed which tests exist.
 mutation_ctest_run() {
     local report="$WORK/ctest-junit.xml" console="$WORK/ctest-console.txt"
     rm -f "$report"
@@ -2772,14 +2796,33 @@ mutation_ctest_run() {
         printf '0 0 0\n'
         return
     fi
-    python3 - "$report" "$MUTATION_FAILING" <<'PY'
+    python3 - "$report" "$MUTATION_FAILING" "$MUTATION_FAILURE_DETAIL" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 
-root = ET.parse(sys.argv[1]).getroot()
+report, names, detail = sys.argv[1:]
+named_by_gtest = bool(open(names, encoding="utf-8", errors="replace").read().strip())
+
+# The lines of a program's own output that go with its name. Its last ones are
+# what it said before it ended.
+KEPT_LINES = 40
+
+
+def said_by_gtest(output):
+    """Whether `output` is of a program that named its own failures.
+
+    The report holds the head of an output past ctest's own size limit, so a
+    failure named after the cut is on the console alone, which was read first.
+    """
+    cut = "The rest of the test output was removed" in output
+    return "[  FAILED  ]" in output or (cut and named_by_gtest)
+
+
+root = ET.parse(report).getroot()
 suites = [root] if root.tag == "testsuite" else root.iter("testsuite")
 run = failed = 0
 red = []
+account = []
 for suite in suites:
     total = int(suite.get("tests", 0))
     skipped = int(suite.get("skipped", 0))
@@ -2787,17 +2830,32 @@ for suite in suites:
     run += total - skipped - disabled
     failed += int(suite.get("failures", 0)) + int(suite.get("errors", 0))
     for case in suite.iter("testcase"):
-        if case.find("failure") is not None or case.find("error") is not None:
-            red.append(case.get("name", "?"))
+        name = case.get("name", "?")
+        output = case.findtext("system-out") or ""
+        unstarted = case.find("skipped")
+        if unstarted is not None and unstarted.get("message") == "Fixture dependency failed":
+            run += 1
+            failed += 1
+            red.append(f"{name} (not started: a fixture it needs failed)")
+            account.append(f"---- {name} ----")
+            account += output.strip().splitlines()[-KEPT_LINES:]
+            continue
+        reports = case.findall("failure") + case.findall("error")
+        # A program that names its own failures has said something more useful
+        # than ctest can, above. Any other is named here, whatever else is red
+        # beside it, and with its own last words: ctest knows no more of it than
+        # how it ended.
+        if not reports or said_by_gtest(output):
+            continue
+        red.append(name)
+        account.append(f"---- {name} ----")
+        account += [m for m in ((r.get("message") or "").strip() for r in reports) if m]
+        account += output.strip().splitlines()[-KEPT_LINES:]
 
-# The ctest-level names are the fallback, not the answer: they are what a
-# non-gtest runner leaves behind. A binary that named its own failures above
-# has already said something more useful, so this only writes when that came
-# back empty.
-names = sys.argv[2]
-if red and not open(names).read().strip():
-    with open(names, "w") as fh:
-        fh.write("\n".join(red) + "\n")
+with open(names, "a", encoding="utf-8") as fh:
+    fh.writelines(line + "\n" for line in red)
+with open(detail, "a", encoding="utf-8") as fh:
+    fh.writelines(line + "\n" for line in account)
 # Third field: whether a mutant failed to TERMINATE. Zero here always — every
 # ctest entry carries its own `TIMEOUT` property, so a mutant that never ends
 # comes back as an ordinary red rather than a hung round. The cargo runner has
@@ -2949,7 +3007,14 @@ mutation_go_run() {
         # one that changed which tests exist, and read INCONCLUSIVE where the tests
         # are as red as they can be. Each test the binary lists and never started is
         # counted as run and failed, and named.
-        if [[ "$rc" != "0" ]] && grep -qE '^(panic: |fatal error: )' <<<"$out"; then
+        # One that ends it without a word, a call to `os.Exit` or a signal, is read
+        # as such a death is of every runner.
+        if [[ "$rc" != "0" ]] && ! grep -qE '^(panic: |fatal error: |FAIL$)' <<<"$out"; then
+            if mutation_run_died "$pkg" "$rc"; then
+                printf '%s\n' "$out" | tail -n 40 >> "$MUTATION_FAILURE_DETAIL"
+                failed=1
+            fi
+        elif [[ "$rc" != "0" ]] && grep -qE '^(panic: |fatal error: )' <<<"$out"; then
             local listed started unreached n
             listed="$(cd "$dir/${pkg#./}" 2>/dev/null || cd "$dir"; "$binary" -test.list '.*' 2>/dev/null)"
             started="$(printf '%s\n' "$out" | sed -n 's/^=== RUN   \([^/]*\)$/\1/p')"
@@ -3168,14 +3233,16 @@ mutation_swift_build_and_hash() {
 # per-argument lines of a parameterized test are left out, so a test is one count.
 #
 # A process that dies (a trap in the runtime, a fatal error) ends the whole run and
-# the tests after it print nothing. They exist and they did not pass, so counting only
-# the verdict lines would make a mutation that crashes the suite look like one that
-# changed which tests exist, and read INCONCLUSIVE where the tests are as red as they
-# can be. When the run ends nonzero with no summary line, every test the package lists
-# that did not report a pass counts as run and failed, and the line that says so is
-# named.
+# the tests after it print nothing, not even the summary. That is a run the mutant cut
+# short (`mutation_run_died`), whatever was counted before it. Until 2026-12-27 the
+# tests it had not reached were counted from `swift test list`, which takes no filter:
+# a casefile that names one suite was told of every test of the package, and six cases
+# whose mutants had trapped read "ran 80 tests, baseline ran 2".
+#
+# SwiftPM waits for the process and exits with a status of its own, and says the signal
+# in a line, so the signal is read there.
 mutation_swift_run() {
-    local dir out rc=0 run failed passed listed unreached
+    local dir out rc=0 run failed passed signal
     dir="$(mutation_swift_package_dir)"
     : > "$MUTATION_FAILING"
     : > "$MUTATION_FAILURE_DETAIL"
@@ -3194,13 +3261,11 @@ mutation_swift_run() {
     printf '%s\n' "$out" | mutation_failures_from_swift >> "$MUTATION_FAILING"
     printf '%s\n' "$out" | mutation_detail_from_swift >> "$MUTATION_FAILURE_DETAIL"
     if [[ "$rc" != "0" ]] && ! grep -qE '^[✔✘] Test run with ' <<<"$out"; then
-        listed="$(cd "$dir" && swift test list --skip-build "${MUTATION_RUNNER_ARGS[@]:1}" 2>/dev/null | grep -c . || true)"
-        unreached=$(( ${listed:-0} - ${passed:-0} - ${failed:-0} ))
-        if (( unreached > 0 )); then
-            printf '%s tests not reached: the process died before the run finished\n' "$unreached" \
-                >> "$MUTATION_FAILING"
-            run=$(( run + unreached ))
-            failed=$(( failed + unreached ))
+        signal="$(printf '%s\n' "$out" | sed -n 's/.*unexpected signal code \([0-9][0-9]*\).*/\1/p' | tail -n 1)"
+        [[ -z "$signal" ]] || rc=$(( 128 + signal ))
+        if mutation_run_died "swift test" "$rc"; then
+            printf '%s\n' "$out" | tail -n 40 >> "$MUTATION_FAILURE_DETAIL"
+            failed=$(( ${failed:-0} + 1 ))
         fi
     fi
     printf '%s %s %s\n' "$run" "$failed" 0
@@ -3335,6 +3400,14 @@ mutation_pytest_run() {
         # — a collection error, which is what a mutation upstream of an import
         # looks like. Reported as zero-run rather than zero-failed so the
         # run-count rule catches it instead of it reading as a green sweep.
+        #
+        # Pytest says that with a status of its own, 1 to 5. With any other it
+        # was the interpreter that ended, under a test that was running.
+        if (( rc > 5 )) && mutation_run_died "pytest" "$rc"; then
+            tail -n 40 "$console" >> "$MUTATION_FAILURE_DETAIL"
+            printf '0 1 0\n'
+            return
+        fi
         printf '0 0 0\n'
         return
     fi
@@ -3585,7 +3658,19 @@ mutation_gradle_run() {
         return
     fi
 
-    mutation_gradle_report
+    # The JVM that runs the tests is a process of Gradle's, and a test that ends
+    # it (a halt, an abort of native code, a `StackOverflowError` of the VM's
+    # own) ends the task: Gradle says the status it left with, and the report
+    # holds what had been judged by then, or is not there.
+    local run failed timed_out status
+    read -r run failed timed_out <<<"$(mutation_gradle_report)"
+    status="$(sed -n "s/.*Process 'Gradle Test Executor [0-9]*' finished with non-zero exit value \([0-9][0-9]*\).*/\1/p" "$log" |
+        head -n 1)"
+    if [[ -n "$status" ]] && mutation_run_died "the test JVM" "$status"; then
+        tail -n 40 "$log" >> "$MUTATION_FAILURE_DETAIL"
+        failed=$(( ${failed:-0} + 1 ))
+    fi
+    printf '%s %s %s\n' "${run:-0}" "${failed:-0}" "${timed_out:-0}"
 }
 
 # The JUnit XML the run left, read once for every answer it holds.
@@ -4879,7 +4964,9 @@ what this reading is about" \
         return
     fi
 
-    if [[ "$run" != "$BASELINE_RUN" ]]; then
+    # The count is asked only of a run that came to its end. One the mutant cut
+    # short has judged fewer tests, and that is the mutant's doing.
+    if [[ "$run" != "$BASELINE_RUN" && ! -s "$MUTATION_CUT_SHORT" ]]; then
         mutation_verdict INCONCLUSIVE "$label" \
             "ran $run tests, baseline ran $BASELINE_RUN — the case
 changed which tests exist, so the verdict is not comparable"
@@ -4888,7 +4975,9 @@ changed which tests exist, so the verdict is not comparable"
     fi
 
     if [[ "$failed" -gt 0 ]]; then
-        mutation_verdict CAUGHT "$label" "$failed/$run red" "$MUTATION_FAILING"
+        local caught="$failed/$run red"
+        [[ ! -s "$MUTATION_CUT_SHORT" ]] || caught="it ended the test run"
+        mutation_verdict CAUGHT "$label" "$caught" "$MUTATION_FAILING"
         mutation_name_failures
     else
         mutation_verdict SURVIVED "$label" "0/$run red"
