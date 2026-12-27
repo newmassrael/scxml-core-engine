@@ -28,7 +28,7 @@
 # `JSON.parse` case that closes the file. Written as a count rather than as
 # "the last two cases below", which is what this sentence said until
 # 2026-08-26. That phrasing was true when it landed and stopped being true the
-# same day, when the two `sce-build/src/filters.rs` chunker cases were appended
+# same day, when the two `sce-build/crates/emit/src/filters.rs` chunker cases were appended
 # after it — a header that points at cases by POSITION goes stale the next time
 # somebody adds one, and nothing in the harness reads prose.
 #
@@ -36,7 +36,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-rust-lua --test event_payload_is_data_not_code -p sce-rust-tests --test event_data_arrives_as_sent -p sce-rust-tests --test send_param_payload -p sce-build --features cli --test author_literal_boundaries -p sce-build --features cli --test shared_json_reader_is_a_parser
-mutation_targets backends/rust/lua/src/lib.rs backends/rust/runtime/src/helpers/event_data.rs sce/include/scripting/json_builtins.lua sce-build/src/filters.rs
+mutation_targets backends/rust/lua/src/lib.rs backends/rust/runtime/src/helpers/event_data.rs sce/include/scripting/json_builtins.lua sce-build/crates/emit/src/filters.rs
 mutation_runtime_targets tools/codegen/templates/rust/actions/send.rs.jinja2
 mutation_oracles backends/rust/lua/tests/event_payload_is_data_not_code.rs backends/rust/tests/tests/event_data_arrives_as_sent.rs backends/rust/tests/tests/send_param_payload.rs sce-build/tests/author_literal_boundaries.rs sce-build/tests/shared_json_reader_is_a_parser.rs
 
@@ -136,7 +136,7 @@ PY
 # two runs. The depth guard makes the hazard structural, so removing the guard
 # is the mutation that restores it.
 mutation_case "the c11 chunker splits inside a function body again" <<'PY'
-edit("sce-build/src/filters.rs",
+edit("sce-build/crates/emit/src/filters.rs",
      """        if depth == 0 && !current.is_empty() && current.len() + paragraph.len() > MAX_CHUNK {""",
      """        if !current.is_empty() && current.len() + paragraph.len() > MAX_CHUNK {""")
 PY
@@ -146,7 +146,7 @@ PY
 # inside a function for the rest of the file — measured, by the depth-balance
 # test, which is the only reason the guard is not silently inert.
 mutation_case "the depth counter mistakes a one-line function for an open body" <<'PY'
-edit("sce-build/src/filters.rs",
+edit("sce-build/crates/emit/src/filters.rs",
      """            if !line.ends_with(" end") {
                 depth += 1;
             }""",

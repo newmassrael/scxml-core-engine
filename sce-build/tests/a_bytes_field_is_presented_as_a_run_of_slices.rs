@@ -15,7 +15,7 @@
 
 use std::path::PathBuf;
 
-use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
+use sce_build::forge::body_reads::InlineDecode;
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
@@ -141,7 +141,7 @@ fn rust_by_table(document: &str, name: &str) -> String {
         .join(format!("{document}.scxml"))
         .display()
         .to_string();
-    let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
+    let sites = sce_build::forge::body_reads::of_documents(&[document], &[], |_| true);
     let none_hot = sites
         .hot_codecs(core::iter::empty::<&str>())
         .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
@@ -235,7 +235,7 @@ fn a_cold_codec_that_is_no_table_writes_a_run_one_slice_at_a_time() {
         .join("codec_zenoh_request.scxml")
         .display()
         .to_string();
-    let sites = BodyReadSites::of_documents(&[document], &[], |_| false);
+    let sites = sce_build::forge::body_reads::of_documents(&[document], &[], |_| false);
     let hot = sites
         .hot_codecs(["codec_zenoh_msg_put"])
         .unwrap_or_else(|e| panic!("codec_zenoh_msg_put is a codec of the set: {e}"));

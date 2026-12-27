@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // sce-gen-diagram — the print diagram of a document (docs/adr/0245). It stands
-// on the core, whose names its root brings in, so a path `crate::forge::x` of
-// the diagram names what it names in the core. The library `sce-build` gives it
-// on as `sce_build::diagram`.
+// on the emitter, whose names and the core's its root brings in, so a path
+// `crate::forge::x` of the diagram names what it names there. The library `sce-build`
+// gives it on as `sce_build::diagram`.
 
 // This is an internal crate of the generator, and its documentation is built with
 // `--document-private-items`: a link to a private item is navigation its
@@ -13,7 +13,7 @@
 // the crate can say so.
 #![allow(rustdoc::private_intra_doc_links)]
 
-use sce_gen_core::*;
+use sce_gen_emit::*;
 
 // The print diagram's figure model: how a statechart splits into figures
 // by hierarchy and where each transition is described. Renderers draw

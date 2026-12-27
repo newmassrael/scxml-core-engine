@@ -14,7 +14,8 @@
 // typed context — that would re-introduce the architectural debt this
 // refactor is removing.
 
-use crate::forge::generator::ImportContext;
+use crate::forge::import_context::ImportContext;
+
 use crate::forge::model::*;
 use crate::forge::quantity::{NumericBaseType, Quantity};
 use crate::forge::types::{
@@ -39,7 +40,7 @@ fn insert_fields<'a>(ctx: &mut TypeCtx<'a>, fields: &'a [ForgeField]) {
 
 /// Map a `ForgeField` to its `InferredType`, wrapping in `Quantity`
 /// when the field carries an `sce:quantity=…` annotation.
-pub(crate) fn forge_field_type(f: &ForgeField) -> InferredType {
+pub fn forge_field_type(f: &ForgeField) -> InferredType {
     quantified_type(&f.sce_type, f.quantity)
 }
 
@@ -212,7 +213,7 @@ pub struct StaticCallee {
     /// document, with what of it the backend refuses. A statechart that calls the
     /// callee is refused for that backend by the same reason, rather than
     /// generated beside a callee whose own generation is refused.
-    pub unlowered_by: Vec<(crate::generator::Language, String)>,
+    pub unlowered_by: Vec<(crate::language::Language, String)>,
 }
 
 impl StaticCallee {
@@ -339,9 +340,9 @@ pub enum CalleeKind {
     /// an algorithm's, a transform's for its one output, a condition's, a lookup's
     /// or an interpolation's, named as a forge kind that imports the document names
     /// it.
-    Function(crate::forge::generator::StatelessFunction),
+    Function(crate::forge::stateless_function::StatelessFunction),
     /// A validator that keeps nothing from one check to the next, built for the call
-    /// and asked once ([`crate::forge::generator::validator_check_call`]); its
+    /// and asked once ([`crate::forge::unit_names::validator_check_call`]); its
     /// validity is the value ([`crate::forge::types::CallReading::Validity`]).
     Validator,
 }
@@ -360,7 +361,7 @@ impl CalleeKind {
     pub fn is_algorithm(&self) -> bool {
         matches!(
             self,
-            Self::Function(crate::forge::generator::StatelessFunction::Algorithm { .. })
+            Self::Function(crate::forge::stateless_function::StatelessFunction::Algorithm { .. })
         )
     }
 }
@@ -780,7 +781,7 @@ pub fn link_inbound<'a>(
     imports: &'a [ImportContext],
 ) -> TypeCtx<'a> {
     let mut ctx = TypeCtx::new();
-    ctx.insert_record(crate::forge::generator::LINK_DECODED, RecordShape::Closed);
+    ctx.insert_record(crate::forge::payload_names::DECODED, RecordShape::Closed);
     for (path, ty) in decoded_fields {
         ctx.insert_var(path.as_str(), InferredType::from_sce_type(ty));
     }
@@ -2831,7 +2832,7 @@ impl StaticScope {
         // signature declares (`&str` in Rust) of the text the machine holds, lent as
         // a function of another kind is lent one: called by its alias, or through
         // its adapter by the name each rewrite of a call gives it, whose parameter
-        // is the same view ([`crate::forge::generator::algorithm_scalar_param_type`]).
+        // is the same view ([`crate::forge::payload_fields::algorithm_scalar_param_type`]).
         // A byte string parameter is lent the same way, as the `&[u8]` view of
         // the machine's byte string (docs/adr/0184, D2).
         //

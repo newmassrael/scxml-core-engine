@@ -585,8 +585,10 @@ class Crate:
                     and path[i] in held.imports and path[i] not in held.children and path[i] not in held.items):
                 through.append((at, path[i]))
             if found is None:
-                # A name the build makes (`include!` of a generated file) is one of the module that includes it.
-                return ((at, path[i]) if rooted else None), []
+                # A name the build makes (`include!` of a generated file) is one of the module that includes it. One the
+                # module imports from another crate is that crate's, and so is one of a module that gives another on whole.
+                here = rooted and path[i] not in (held.imports if held else ()) and not self._gives_on(at)
+                return ((at, path[i]) if here else None), []
             if found[1] is not None:
                 return found, path[i + 1:]
             at, i, rooted = found[0], i + 1, True
@@ -609,6 +611,17 @@ class Crate:
                 if found is not None:
                     return found
         return None
+
+    def _gives_on(self, module, seen=frozenset()):
+        """Whether the module imports all of another crate's names by glob, or all of a module that does."""
+        held = self.modules.get(module)
+        if held is None or module in seen:
+            return False
+        for path in held.globs:
+            found = self.resolve(module, path)
+            if found is None or (found[1] is None and self._gives_on(found[0], seen | {module})):
+                return True
+        return False
 
     def references(self):
         """Each reference of the crate as (source, reference, (module, item or None)), names of other crates left out."""

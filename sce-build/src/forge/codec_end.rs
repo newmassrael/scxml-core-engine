@@ -301,7 +301,7 @@ mod tests {
 {elements}
                  </datamodel></scxml>"#
         );
-        let label = crate::DocumentLabel {
+        let label = crate::document_source::DocumentLabel {
             identifier: "t",
             diagnostic_label: ".scxml-fixture",
         };

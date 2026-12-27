@@ -17,7 +17,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test a_c11_machine_reads_a_composed_payload_at_any_depth
-mutation_targets sce-build/src/forge/composed_lowering/c11.rs sce-build/src/forge/generator.rs sce-build/src/forge/static_lowering.rs sce-build/src/forge/expr.rs tools/codegen/templates/c/state_machine.c.jinja2
+mutation_targets sce-build/src/forge/composed_lowering/c11.rs sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/static_lowering.rs sce-build/src/forge/expr.rs tools/codegen/templates/c/state_machine.c.jinja2
 mutation_oracles sce-build/tests/a_c11_machine_reads_a_composed_payload_at_any_depth.rs
 
 # A list is read with no bound: one element past it is kept (section 4.1).
@@ -59,7 +59,7 @@ PY
 # machine's own storage exists to keep off it (section 8.5 (d); docs/adr/0175,
 # D11, lifts every payload where the machine holds it).
 mutation_case "a composed payload is lifted into a copy" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''memset(&sm->pending_payload.as.{member}, 0, sizeof(sm->pending_payload.as.{member}));\n        \
 if (!{sm}_lift_{member}(sm, evt->data, &sm->pending_payload.as.{member}, _message,\n                \
 SCE_SCRATCH_CAP(message))) {{\n            \

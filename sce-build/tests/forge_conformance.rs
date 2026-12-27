@@ -233,7 +233,7 @@ fn rust_golden_body_reads() -> &'static sce_build::forge::body_reads::BodyReadSi
             .iter()
             .map(|document| resource_dir().join(document).display().to_string())
             .collect();
-        sce_build::forge::body_reads::BodyReadSites::of_documents(&documents, &[], |identity| {
+        sce_build::forge::body_reads::of_documents(&documents, &[], |identity| {
             rust_goldens_with_views().contains(std::path::Path::new(identity))
         })
     })
@@ -3963,7 +3963,7 @@ fn rust_view_golden_body_reads() -> &'static sce_build::forge::body_reads::BodyR
             .iter()
             .map(|document| resource_dir().join(document).display().to_string())
             .collect();
-        sce_build::forge::body_reads::BodyReadSites::of_documents(&documents, &[], |_| true)
+        sce_build::forge::body_reads::of_documents(&documents, &[], |_| true)
     })
 }
 
@@ -5153,8 +5153,7 @@ fn inline_decode_marks_the_body_reads_and_changes_nothing_else() {
         .collect();
     let mut off_opts = golden_options(rust);
     let views = off_opts.views;
-    off_opts.body_reads =
-        sce_build::forge::body_reads::BodyReadSites::of_documents(&documents, &[], |_| views);
+    off_opts.body_reads = sce_build::forge::body_reads::of_documents(&documents, &[], |_| views);
     let off = generate_files_for_codec_set_with(&dir, CHAIN_HAS_SET, rust, off_opts.clone())
         .expect("generate with the option off");
     let mut on_opts = off_opts;
@@ -5321,13 +5320,13 @@ fn hot_set_options(
     named: &[&str],
     chains: &[&str],
 ) -> sce_build::ForgeCompileOptions {
-    use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
+    use sce_build::forge::body_reads::InlineDecode;
     let documents: Vec<String> = case
         .set
         .iter()
         .map(|document| resource_dir().join(document).display().to_string())
         .collect();
-    let sites = BodyReadSites::of_documents(&documents, &[], |_| case.views);
+    let sites = sce_build::forge::body_reads::of_documents(&documents, &[], |_| case.views);
     let mut opts = golden_options(sce_build::generator::Language::Rust);
     opts.views = case.views;
     if !named.is_empty() {
@@ -5915,7 +5914,7 @@ mod tests {
     }
 }
 "#;
-    use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
+    use sce_build::forge::body_reads::InlineDecode;
     let dir = std::env::temp_dir().join(format!("sce_cold_disjunction_rt_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory for the set");
     let names = ["codec_cold_root.scxml", "codec_cold_disjunction.scxml"];
@@ -5926,7 +5925,7 @@ mod tests {
         .iter()
         .map(|name| dir.join(name).display().to_string())
         .collect();
-    let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
+    let sites = sce_build::forge::body_reads::of_documents(&documents, &[], |_| false);
     let hot = sites
         .hot_codecs(["codec_cold_root"])
         .unwrap_or_else(|e| panic!("codec_cold_root is a codec of the set: {e}"));
@@ -6105,7 +6104,7 @@ mod tests {
     }
 }
 "#;
-    use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
+    use sce_build::forge::body_reads::InlineDecode;
     let dir = std::env::temp_dir().join(format!("sce_cold_table_rt_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory for the set");
     let names = [
@@ -6121,7 +6120,7 @@ mod tests {
         .iter()
         .map(|name| dir.join(name).display().to_string())
         .collect();
-    let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
+    let sites = sce_build::forge::body_reads::of_documents(&documents, &[], |_| false);
     let hot = sites
         .build_lists(["codec_table_root"], ["codec_table_holder"])
         .unwrap_or_else(|e| panic!("the build's lists name codecs of the set: {e}"));
@@ -6404,7 +6403,7 @@ mod tests {
     }
 }
 "#;
-    use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
+    use sce_build::forge::body_reads::InlineDecode;
     let dir = std::env::temp_dir().join(format!("sce_cold_variant_rt_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory for the set");
     let names = [
@@ -6420,7 +6419,7 @@ mod tests {
         .iter()
         .map(|name| dir.join(name).display().to_string())
         .collect();
-    let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
+    let sites = sce_build::forge::body_reads::of_documents(&documents, &[], |_| false);
     let hot = sites
         .hot_codecs(["codec_cold_root"])
         .unwrap_or_else(|e| panic!("codec_cold_root is a codec of the set: {e}"));
@@ -6532,7 +6531,7 @@ mod tests {
     }
 }
 "#;
-    use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
+    use sce_build::forge::body_reads::{ColdCodecs, InlineDecode};
     use sce_build::generator::Language;
     let dir = tempfile::tempdir().expect("a scratch directory");
     let names = ["codec_walked_root.scxml", "codec_walked_run.scxml"];
@@ -6550,7 +6549,7 @@ mod tests {
     ] {
         let mut opts = golden_options(Language::Rust);
         if let Some(cold) = cold {
-            let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
+            let sites = sce_build::forge::body_reads::of_documents(&documents, &[], |_| false);
             let hot = sites
                 .hot_codecs(["codec_walked_root"])
                 .unwrap_or_else(|e| panic!("codec_walked_root is a codec of the set: {e}"));
@@ -6697,12 +6696,12 @@ mod tests {
     }
 }
 "#;
-    use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
+    use sce_build::forge::body_reads::InlineDecode;
     let documents: Vec<String> = BODIES
         .iter()
         .map(|name| resource_dir().join(name).display().to_string())
         .collect();
-    let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
+    let sites = sce_build::forge::body_reads::of_documents(&documents, &[], |_| false);
     let hot = sites
         .hot_codecs(["codec_zenoh_undecl_kexpr"])
         .unwrap_or_else(|e| panic!("codec_zenoh_undecl_kexpr is a codec of the set: {e}"));

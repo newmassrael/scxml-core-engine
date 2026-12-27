@@ -31,10 +31,11 @@
 // should reach for a custom helper — out of scope until a real consumer
 // surfaces.
 
-use crate::filters;
+use crate::letter_case;
+
 use crate::forge::model::SceType;
 use crate::forge::quantity::Quantity;
-use crate::generator::Language;
+use crate::language::Language;
 use serde_json::Value;
 
 /// Build the per-field `quantity_accessor` payload that the template
@@ -61,7 +62,7 @@ use serde_json::Value;
 /// language's own `to_snake_case` / `to_camel_case` filter where
 /// applicable; we only emit the conversion expressions and the
 /// physical-type token here.
-pub(crate) fn build_accessor_payload(
+pub fn build_accessor_payload(
     quantity: Quantity,
     base_type: &SceType,
     raw_member_ref: &str,
@@ -116,8 +117,8 @@ pub(crate) fn build_accessor_payload(
 /// `<snake>_phys` / `set_<snake>_phys`; Kotlin and Go switch to their
 /// idiomatic case conventions.
 fn accessor_names(field_id: &str, lang: Language) -> (String, String) {
-    let snake = filters::to_snake_case(field_id.to_owned());
-    let pascal = filters::to_pascal_case(field_id.to_owned());
+    let snake = letter_case::to_snake_case(field_id.to_owned());
+    let pascal = letter_case::to_pascal_case(field_id.to_owned());
     let camel = pascal_to_camel(&pascal);
     match lang {
         Language::Rust | Language::Cpp | Language::C11 | Language::Python => {

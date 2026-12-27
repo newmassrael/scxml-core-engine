@@ -285,11 +285,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/lib.rs",
-          "symbol": "typed_entry_exposes_structured_validation_error",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/scxml_semantic.rs",
           "symbol": "cpp_scxml_semantic_subtypes_match_rust_diagnostic_codes",
           "kind": "references"
@@ -359,18 +354,23 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/analyzer.rs",
-          "symbol": "can_generate_static",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/lib.rs",
-          "symbol": "guard_static_generatable",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/crates/facade/cli/mod.rs",
           "symbol": "cmd_generate",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/analyzer.rs",
+          "symbol": "can_generate_static_with",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/lib.rs",
+          "symbol": "typed_entry_exposes_structured_validation_error",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/lib.rs",
+          "symbol": "guard_static_generatable",
           "kind": "implements"
         }
       ]
@@ -397,6 +397,36 @@
       "target_kind": "section",
       "target_id": "wire-W5",
       "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "wire-W5",
+      "reason": "The text that cites it moved to another module"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "wire-W5",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "wire-W5",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "wire-W5",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "wire-W5",
+      "reason": "No comment of the file cites the section"
     }
   ],
   "frames": {},

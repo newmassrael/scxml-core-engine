@@ -25,7 +25,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test an_acceptance_impact_names_what_a_change_touches
-mutation_targets sce-build/crates/facade/cli/mod.rs sce-build/src/acceptance_record.rs
+mutation_targets sce-build/crates/facade/cli/mod.rs sce-build/crates/emit/src/acceptance_record.rs
 # The oracle is the test that runs the binary. The two source files above are what
 # is MUTATED, not what judges, and `sce_codegen.rs` carries other suites' fixture
 # guard in its text, which would make this round look as if it needed the W3C
@@ -43,7 +43,7 @@ PY
 # ── What a lapse is on the way out ──────────────────────────────────
 
 mutation_case "a lapse loses its kind" <<'PY'
-edit("sce-build/src/acceptance_record.rs",
+edit("sce-build/crates/emit/src/acceptance_record.rs",
      "#[serde(tag = \"kind\", rename_all = \"kebab-case\")]\npub enum Lapse {",
      "#[serde(rename_all = \"kebab-case\")]\npub enum Lapse {")
 PY

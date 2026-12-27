@@ -9,8 +9,8 @@
 #
 # This package is the generator as a consumer takes it: its command line, its
 # action store, its C interface (crates/facade) and the name of all the rest.
-# The rest is the package `sce-gen-core`, whose manifest is src/Cargo.toml
-# (docs/adr/0245).
+# The rest is the packages of crates and, below them all, `sce-gen-core`, whose
+# manifest is src/Cargo.toml (docs/adr/0245).
 
 [package]
 name = "sce-build"
@@ -34,12 +34,12 @@ description = "SCXML code generator for sce-rust-runtime (build.rs helper)"
 document-private-items = true
 
 [dependencies]
-# What the rest of the generator stands on (docs/adr/0245): the readers, the checks, the lowerings
-# and the printers. This library re-exports what it offers, so a path `sce_build::a::b` names what
-# it always named. Its features are forwarded to it by the table below, and its defaults with them,
-# so a consumer that takes this package with `default-features = false` takes the core without them
-# too.
-sce-gen-core = { path = "src", default-features = false }
+# What the generator prints of a document, and by it the core that reads one, holds it to its rules
+# and lowers it (docs/adr/0245). This library re-exports what both offer, so a path
+# `sce_build::a::b` names what it always named. Their features are forwarded by the table below, and
+# their defaults with them, so a consumer that takes this package with `default-features = false`
+# takes the core without them too.
+sce-gen-emit = { path = "crates/emit", default-features = false }
 # The print diagram of a document, given on as `sce_build::diagram` in the same way.
 sce-gen-diagram = { path = "crates/diagram", default-features = false }
 # The formal judges, given on as `sce_build::formal`.
@@ -132,15 +132,15 @@ sha2 = { workspace = true }
 default = [
     "xsd",
     "swift-reader",
-    "sce-gen-core/default",
     "sce-gen-diagram/default",
+    "sce-gen-emit/default",
     "sce-gen-formal/default",
     "sce-gen-ttcn3/default",
 ]
-xsd = ["sce-gen-core/xsd"]
+xsd = ["sce-gen-emit/xsd"]
 cli = ["clap", "object", "sce-codegen-build", "sce-gen-formal/cli"]
 # The Swift output for every build of a product line (ADR 0057 §10).
-swift-reader = ["sce-gen-core/swift-reader"]
+swift-reader = ["sce-gen-emit/swift-reader"]
 # The client of the fleet's REAPI action cache (`action::store::RemoteStore`)
 # and the commands that read it (`sce-codegen fleet-compare`).
 remote-cache = ["tonic", "tokio", "tokio-stream", "http"]

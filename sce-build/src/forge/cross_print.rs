@@ -860,14 +860,14 @@ struct Entry {
 
 /// The printed lowering of a program in Rust: a function per routine.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RustRoutines {
-    text: String,
+pub struct RustRoutines {
+    pub text: String,
     entries: BTreeMap<usize, Entry>,
 }
 
 impl RustRoutines {
     /// The functions of `program`'s routines, each named `cross_<codec>`.
-    pub(crate) fn of(program: &Program) -> Result<Self, Malformed> {
+    pub fn of(program: &Program) -> Result<Self, Malformed> {
         let routines = Routines::of(program)?;
         let (arity, exports) = routines.interfaces();
         let mut slots = BTreeMap::new();
@@ -882,7 +882,7 @@ impl RustRoutines {
             );
             let name = format!(
                 "cross_{}",
-                crate::filters::to_snake_case(routine.codec.clone())
+                crate::letter_case::to_snake_case(routine.codec.clone())
             );
             if !names.insert(name.clone()) {
                 return Err(Malformed(format!(
@@ -912,14 +912,14 @@ impl RustRoutines {
     }
 
     /// The functions, one after the other.
-    pub(crate) fn text(&self) -> &str {
+    pub fn text(&self) -> &str {
         &self.text
     }
 
     /// The body `cross::hold` reads a frame of the routine at `at` by: the
     /// function where it takes nothing and answers nothing, a closure that
     /// calls it otherwise.
-    pub(crate) fn body(&self, at: usize) -> Option<String> {
+    pub fn body(&self, at: usize) -> Option<String> {
         let entry = self.entries.get(&at)?;
         Some(if entry.params == 0 && entry.exports.is_empty() {
             entry.name.clone()

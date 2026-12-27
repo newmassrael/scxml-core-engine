@@ -45,7 +45,7 @@ mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test host_pro
 # from it, and which switched the reach check off entirely, because
 # `mutation_compiled_targets` skips run-time files.
 mutation_targets sce-build/src/host_processor_analyzer.rs \
-    sce-build/src/generator.rs \
+    sce-build/crates/emit/src/generator.rs \
     sce-build/crates/facade/cli/mod.rs
 # The templates are the genuine run-time entries: codegen opens them while
 # generating, so they are read fresh on every run and no binary carries them.

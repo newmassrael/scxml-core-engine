@@ -29,7 +29,8 @@
 //! dependency runs the other way: a backend spells a name of one of these
 //! kinds as written or by one of the three folds, with or without something
 //! added, and the tests that call
-//! `assert_no_spelling_joins_what_the_folds_keep_apart` hold each spelling the
+//! `assert_no_spelling_joins_what_the_folds_keep_apart`
+//! (`sce-build/tests/common/folds.rs`) hold each spelling the
 //! generator has to that.
 //!
 //! **A kind and a scope, not a document.** Two names meet only where the
@@ -407,71 +408,6 @@ pub fn folded_code_identifier_message(
     }
 }
 
-/// Every code identifier of up to four characters over a lower-case letter, a
-/// capital, an underscore and a digit: each shape a fold tells apart or does
-/// not, short enough to ask every pair.
-#[cfg(test)]
-pub(crate) fn short_names() -> Vec<String> {
-    let mut names = vec![String::new()];
-    let mut all = Vec::new();
-    for _ in 0..4 {
-        names = names
-            .iter()
-            .flat_map(|name| ['a', 'b', 'B', '_', '1'].map(|c| format!("{name}{c}")))
-            .collect();
-        all.extend(
-            names
-                .iter()
-                .filter(|name| is_code_identifier(name))
-                .cloned(),
-        );
-    }
-    all
-}
-
-/// Hold one spelling the generator gives a name of a kind this rule holds
-/// to the rule: of the names the rule takes on their own, `spell` gives none
-/// an empty spelling or one that begins with a digit, and gives two the same
-/// spelling only where the rule refuses the second beside the first. `spell`
-/// answers `None` for a name it writes nothing for.
-#[cfg(test)]
-pub(crate) fn assert_no_spelling_joins_what_the_folds_keep_apart(
-    what: &str,
-    spell: impl Fn(&str) -> Option<String>,
-) {
-    let mut spelled_as: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for name in short_names() {
-        if Apart::default().take(&name).is_some() {
-            continue;
-        }
-        let Some(spelled) = spell(&name) else {
-            continue;
-        };
-        assert!(
-            !spelled.is_empty() && !spelled.starts_with(|c: char| c.is_ascii_digit()),
-            "{what} spells `{name}` as `{spelled}`, which is no name"
-        );
-        spelled_as.entry(spelled).or_default().push(name);
-    }
-    assert!(
-        spelled_as.len() > 1,
-        "{what} spells the names it is asked: {spelled_as:?}"
-    );
-    for (spelled, names) in &spelled_as {
-        for (at, later) in names.iter().enumerate() {
-            for earlier in &names[..at] {
-                let mut apart = Apart::default();
-                assert_eq!(apart.take(earlier), None);
-                assert!(
-                    apart.take(later).is_some(),
-                    "{what} spells `{earlier}` and `{later}` alike (`{spelled}`), and \
-                     the rule of docs/adr/0213, D9 takes both"
-                );
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,7 +562,7 @@ mod tests {
              name begins with a letter once its leading underscores are dropped, so rename it"
         );
         assert_eq!(line, Some(4));
-        for id in crate::name_folds::short_names() {
+        for id in crate::test_folds::short_names() {
             if crate::scxml_identifier::is_variable_identifier(&id) {
                 assert_eq!(folded(&[], &id), None, "`{id}`");
             }

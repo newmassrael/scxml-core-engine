@@ -4,7 +4,7 @@
 //! Which nodes of a forge document can claim a requirement — NL→IR
 //! closure ledger row G3.
 //!
-//! [`crate::transition_table`] is the review artefact of the statechart
+//! `transition_table` is the review artefact of the statechart
 //! family: one row per node the shared walk yields, with the
 //! requirement ids in the first column. Every other kind family had no
 //! such artefact, and could not have had one: `sce:req` was refused on
@@ -49,7 +49,7 @@
 //!
 //! ## ⚠ No second walk
 //!
-//! The statechart arm delegates to [`crate::requirements_report::walk_nodes`]
+//! The statechart arm delegates to [`crate::requirement_tree::walk_nodes`]
 //! rather than traversing `SCXMLModel` again. The transition table's own
 //! header states why that matters — the classification and the table are
 //! two readings of one walk, so a requirement's verdict and its row are
@@ -65,7 +65,7 @@ pub const ROOT_NODE_PATH: &str = "document";
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ForgeReqNode {
     /// Hierarchical path identifying the node, stable across re-parses
-    /// — the spelling [`crate::requirements_report::RequirementRecord`]
+    /// — the spelling [`crate::requirement_tree::RequirementRecord`]
     /// uses, so a reader that already knows one form knows this one.
     pub node_path: String,
     /// Lowercase short tag for routing — `document`, `entry`, `state`, ...
@@ -97,7 +97,7 @@ pub fn requirement_nodes(parsed: &ParsedForge) -> Vec<ForgeReqNode> {
     match doc {
         // Delegated, not re-walked. See the module header. The
         // statechart's own walk reads its root among its nodes.
-        ForgeDocument::Statechart(model) => crate::requirements_report::walk_nodes(model)
+        ForgeDocument::Statechart(model) => crate::requirement_tree::walk_nodes(model)
             .into_iter()
             .map(|node| ForgeReqNode {
                 node_path: node.record.node_path.clone(),
@@ -201,12 +201,12 @@ mod tests {
             .parse_string(src, "delegation_probe")
             .expect("the probe document parses");
 
-        let expected: Vec<(String, &'static str)> = crate::requirements_report::walk_nodes(&model)
+        let expected: Vec<(String, &'static str)> = crate::requirement_tree::walk_nodes(&model)
             .into_iter()
             .map(|n| (n.record.node_path.clone(), n.record.node_type))
             .collect();
 
-        let parsed = crate::forge::ast_export::statechart_parsed_forge(model);
+        let parsed = crate::forge::model::statechart_parsed_forge(model);
         let actual: Vec<(String, &'static str)> = requirement_nodes(&parsed)
             .iter()
             .map(|r| (r.node_path.clone(), r.node_type))
@@ -238,7 +238,7 @@ mod tests {
         );
         crate::forge::parser::parse_forge_with_imports(
             &src,
-            crate::DocumentLabel {
+            crate::document_source::DocumentLabel {
                 identifier: "probe_condition",
                 diagnostic_label: "probe_condition.scxml",
             },

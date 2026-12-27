@@ -38,7 +38,7 @@ use std::fmt;
 
 /// A Rust expression the emitter writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RustExpr {
+pub enum RustExpr {
     /// Text written as it is that stands as one operand: a literal, a path, a
     /// name, or a fragment its writer made one ([`super::ExprKind::Raw`]).
     Atom(String),
@@ -101,14 +101,14 @@ pub(crate) enum RustExpr {
 
 /// One arm of a [`RustExpr::Match`]: `pattern => body`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RustArm {
-    pub(crate) pattern: String,
-    pub(crate) body: RustExpr,
+pub struct RustArm {
+    pub pattern: String,
+    pub body: RustExpr,
 }
 
 /// One statement of a [`RustExpr::Block`] before its tail.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RustStmt {
+pub enum RustStmt {
     /// `let pattern = init;`
     Let { pattern: String, init: RustExpr },
     /// `value;`
@@ -121,7 +121,7 @@ pub(crate) enum RustStmt {
 
 /// The prefix operators the emitter writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RustUnOp {
+pub enum RustUnOp {
     /// `-`
     Neg,
     /// `!`, the logical and the bitwise complement alike.
@@ -145,7 +145,7 @@ impl RustUnOp {
 
 /// The binary operators the emitter writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RustBinOp {
+pub enum RustBinOp {
     Mul,
     Div,
     Rem,
@@ -263,7 +263,7 @@ impl RustExpr {
 
     /// A call of `callee` with `args`. A field read called is a method call,
     /// as `a.f(x)` reads in Rust.
-    pub(crate) fn call(callee: RustExpr, args: Vec<RustExpr>) -> Self {
+    pub fn call(callee: RustExpr, args: Vec<RustExpr>) -> Self {
         match callee {
             Self::Field { base, member } => Self::MethodCall {
                 receiver: base,
@@ -300,7 +300,7 @@ impl RustExpr {
     }
 
     /// The field `member` of this value.
-    pub(crate) fn field(self, member: impl Into<String>) -> Self {
+    pub fn field(self, member: impl Into<String>) -> Self {
         Self::Field {
             base: Box::new(self),
             member: member.into(),
@@ -474,7 +474,7 @@ impl RustExpr {
     }
 
     /// `{ statements tail }`.
-    pub(crate) fn block(statements: Vec<RustStmt>, tail: RustExpr) -> Self {
+    pub fn block(statements: Vec<RustStmt>, tail: RustExpr) -> Self {
         Self::Block {
             statements,
             tail: Box::new(tail),

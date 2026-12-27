@@ -31,6 +31,7 @@ members = [
     "sce-build",
     "sce-build/src",
     "sce-build/crates/diagram",
+    "sce-build/crates/emit",
     "sce-build/crates/formal",
     "sce-build/crates/toolchain",
     "sce-build/crates/ttcn3",
@@ -213,6 +214,9 @@ debug = false
 debug = false
 
 [profile.dev.package.sce-gen-diagram]
+debug = false
+
+[profile.dev.package.sce-gen-emit]
 debug = false
 
 [profile.dev.package.sce-gen-formal]

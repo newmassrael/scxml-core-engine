@@ -9092,7 +9092,7 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
     # `machines.parent.bindings["#worker"].transport` entry the Session F
     # wire-14/20 dispatch has no target device, so
     # `validate_scxml_invoke_transport` rejects at deploy time. The
-    # Rust-level unit suite in sce-build/src/lib.rs covers all three
+    # Rust-level unit suite in sce-build/crates/emit/src/lib.rs covers all three
     # failure variants (MissingBinding / TransportIncapable /
     # TransportUnwired); this ctest lifts the simplest variant to the
     # CLI + NDJSON layer so a future regression that silently disables

@@ -133,7 +133,7 @@ fn holds(code: &str, lines: &[&str]) {
 /// Pinned by `KotlinComposed::record_type`, `KotlinComposed::list_type`,
 /// `KotlinComposed::optional_type`, `KotlinComposed::text_type` and
 /// `KotlinComposed::bytes_type` (`sce-build/src/forge/composed_lowering/kotlin.rs`),
-/// by `kotlin_composed_payload` (`sce-build/src/forge/generator.rs`), and by the
+/// by `kotlin_composed_payload` (`sce-build/crates/emit/src/forge/generator.rs`), and by the
 /// declaration of each record a payload names (`declare_composed_payload`,
 /// `sce-build/src/forge/static_lowering.rs`).
 #[test]
@@ -161,7 +161,7 @@ fn the_payload_is_held_in_the_machine_types_each_record_declared_once() {
 /// Pinned by `KotlinComposed::field_checks` and `kotlin_init_block`
 /// (`sce-build/src/forge/composed_lowering/kotlin.rs`), the `class_body`
 /// `kotlin_composed_payload` gives the payload class
-/// (`sce-build/src/forge/generator.rs`) and the checks `declare_composed`
+/// (`sce-build/crates/emit/src/forge/generator.rs`) and the checks `declare_composed`
 /// hands each record (`sce-build/src/forge/static_lowering.rs`): a value a
 /// host makes, the payload it hands the inject seam and each record it builds
 /// for it, is refused in its class's `init`, where it is made, at the first

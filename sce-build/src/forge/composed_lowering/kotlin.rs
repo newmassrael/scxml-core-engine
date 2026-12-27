@@ -37,7 +37,7 @@ fn kotlin_each(elem: &str) -> KotlinLambda {
 /// the tag's enum its case is for, whatever key the tag is written under
 /// (docs/adr/0092, section 7, the Kotlin row; the unit's interface names it so
 /// too).
-pub(crate) const KOTLIN_UNION_KIND: &str = "kind";
+pub const KOTLIN_UNION_KIND: &str = "kind";
 
 /// The read of the record of the case `variant` where a test proved it, on a
 /// machine's union: a function of the interface, as the unit's is
@@ -45,7 +45,7 @@ pub(crate) const KOTLIN_UNION_KIND: &str = "kind";
 fn kotlin_case_read(variant: &str) -> String {
     format!(
         "proven{}",
-        crate::filters::to_pascal_case(variant.to_string())
+        crate::letter_case::to_pascal_case(variant.to_string())
     )
 }
 
@@ -54,7 +54,7 @@ fn kotlin_case_read(variant: &str) -> String {
 fn kotlin_shared_read(field: &str) -> String {
     format!(
         "provenField{}",
-        crate::filters::to_pascal_case(field.to_string())
+        crate::letter_case::to_pascal_case(field.to_string())
     )
 }
 
@@ -63,7 +63,7 @@ fn kotlin_shared_read(field: &str) -> String {
 /// [`union_member_of`] reads it: the tag's property; the field of the one case
 /// left, through that case's proven read; or the accessor of a field several
 /// cases share. `Err` as [`union_member_of`]'s.
-pub(crate) fn kotlin_union_member(
+pub fn kotlin_union_member(
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
@@ -86,21 +86,21 @@ pub(crate) fn kotlin_union_member(
 /// each case's record apart, whose `else` the narrowing proved is never taken.
 /// The `when` tests `holder` itself, a parameter or a local the body never
 /// writes, so each arm reads the case it tested. A case is the class the unit
-/// nests in the interface ([`crate::forge::generator::kotlin_case_ident`]), and
+/// nests in the interface ([`crate::forge::local_spelling::kotlin_case_ident`]), and
 /// its record is the payload class its event schema's unit declares, whose
 /// fields are named as the schema writes them
-/// ([`crate::forge::generator::event_schema_field_ident`]). `Err` as
+/// ([`crate::forge::local_spelling::event_schema_field_ident`]). `Err` as
 /// [`unit_union_member_of`]'s.
-pub(crate) fn kotlin_unit_union_read(
+pub fn kotlin_unit_union_read(
     holder: &str,
     ty: &str,
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
 ) -> Result<String, String> {
-    let field = crate::forge::generator::event_schema_field_ident(
+    let field = crate::forge::local_spelling::event_schema_field_ident(
         member,
-        crate::generator::Language::Kotlin,
+        crate::language::Language::Kotlin,
     );
     let held = || KotlinExpr::atom(holder);
     let read = match unit_union_member_of(union, left, member)? {
@@ -114,7 +114,7 @@ pub(crate) fn kotlin_unit_union_read(
                 .map(|case| KotlinWhenArm {
                     condition: format!(
                         "is {ty}.{}",
-                        crate::forge::generator::kotlin_case_ident(&case.variant.name)
+                        crate::forge::local_spelling::kotlin_case_ident(&case.variant.name)
                     ),
                     body: held().field("value").field(field.as_str()),
                 })
@@ -126,7 +126,7 @@ pub(crate) fn kotlin_unit_union_read(
                     condition: "else".to_string(),
                     body: KotlinExpr::atom(format!(
                         "throw IllegalStateException(\"{}\")",
-                        crate::filters::escape_kotlin(unit_union_other_case(union, left))
+                        crate::literal_escape::escape_kotlin(unit_union_other_case(union, left))
                     )),
                 });
             }
@@ -140,7 +140,10 @@ pub(crate) fn kotlin_unit_union_read(
 
 /// A Kotlin string literal of `text`.
 fn kotlin_literal(text: &str) -> String {
-    format!("\"{}\"", crate::filters::escape_kotlin(text.to_string()))
+    format!(
+        "\"{}\"",
+        crate::literal_escape::escape_kotlin(text.to_string())
+    )
 }
 
 /// The Kotlin spellings of the walks, for the machine `machine` (section 7.1,
@@ -268,7 +271,7 @@ fn kotlin_init(checks: &[String]) -> Option<String> {
 
 /// The body a Kotlin data class takes for `checks`: an `init` that runs each
 /// where a value is made, or nothing where there is none.
-pub(crate) fn kotlin_init_block(checks: &[String]) -> String {
+pub fn kotlin_init_block(checks: &[String]) -> String {
     kotlin_init(checks).map_or_else(String::new, |init| format!(" {{\n{init}}}"))
 }
 
@@ -312,7 +315,7 @@ fn kotlin_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<Strin
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Kotlin,
+                crate::language::Language::Kotlin,
             ))
         }
         // docs/adr/0108, D10: no Kotlin machine holds a map yet.
@@ -327,7 +330,7 @@ fn kotlin_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<Strin
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Kotlin,
+                crate::language::Language::Kotlin,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -424,7 +427,7 @@ impl KotlinSavedReader<'_, '_> {
             ValueType::Decimal(_) => {
                 return Err(crate::forge::value_type::decimal_unserved_on(
                     &ty.to_string(),
-                    crate::generator::Language::Kotlin,
+                    crate::language::Language::Kotlin,
                 ))
             }
             // docs/adr/0108, D10: no Kotlin machine holds a map yet.
@@ -439,7 +442,7 @@ impl KotlinSavedReader<'_, '_> {
             ValueType::JsonObject(_) => {
                 return Err(crate::forge::value_type::json_object_unserved_on(
                     &ty.to_string(),
-                    crate::generator::Language::Kotlin,
+                    crate::language::Language::Kotlin,
                 ))
             }
             // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -455,7 +458,7 @@ impl KotlinSavedReader<'_, '_> {
 
 impl ComposedSpelling for KotlinComposed<'_> {
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::kotlin_type(ty).to_string()
+        crate::forge::type_spelling::kotlin_type(ty).to_string()
     }
     // No Kotlin type has a constant parameter a bound could be (section 7.4):
     // the reader holds a value to its bound where it is read.
@@ -478,7 +481,7 @@ impl ComposedSpelling for KotlinComposed<'_> {
         format!(
             "{}{}Record",
             self.machine,
-            crate::filters::to_pascal_case(alias.to_string())
+            crate::letter_case::to_pascal_case(alias.to_string())
         )
     }
     // Immutable and compared whole, as a record of entries is; each member
@@ -531,7 +534,7 @@ impl ComposedSpelling for KotlinComposed<'_> {
         let mut writes = Vec::with_capacity(held.schema.fields.len());
         let mut reads = Vec::with_capacity(held.schema.fields.len());
         for field in &held.schema.fields {
-            let key = crate::filters::escape_kotlin(field.id.clone());
+            let key = crate::literal_escape::escape_kotlin(field.id.clone());
             let refused =
                 |why: String| format!("the field `{}` of `{}`: {why}", field.id, held.schema.name);
             let written = kotlin_saved_write(&field.sce_type, &format!("this.{}", field.id), 0)
@@ -570,7 +573,7 @@ impl ComposedSpelling for KotlinComposed<'_> {
         records: &dyn RecordEnv,
     ) -> Result<Option<String>, String> {
         let tag = kotlin_literal(&records.union_of_key(key)?.union.tag);
-        let name = crate::filters::escape_kotlin(def.name.clone());
+        let name = crate::literal_escape::escape_kotlin(def.name.clone());
         let ty = &def.ty;
         let mut writes = String::new();
         let mut reads = String::new();
@@ -612,7 +615,10 @@ impl ComposedSpelling for KotlinComposed<'_> {
             .filter_map(|(id, ty)| {
                 kotlin_bound_check(
                     ty,
-                    &format!("\"{}\"", crate::filters::escape_kotlin(id.to_string())),
+                    &format!(
+                        "\"{}\"",
+                        crate::literal_escape::escape_kotlin(id.to_string())
+                    ),
                     id,
                     0,
                 )
@@ -654,7 +660,7 @@ impl ComposedSpelling for KotlinComposed<'_> {
             .map(|(declared, ident)| {
                 format!(
                     "\"{}\" -> {}.{ident}; ",
-                    crate::filters::escape_kotlin(declared.clone()),
+                    crate::literal_escape::escape_kotlin(declared.clone()),
                     held.ty
                 )
             })
@@ -662,7 +668,7 @@ impl ComposedSpelling for KotlinComposed<'_> {
         format!(
             "when (val sceName = {value}.name()) {{ {arms}else -> throw \
              {value}.unknownVariant(sceName, \"{}\") }}",
-            crate::filters::escape_kotlin(held.alias.clone())
+            crate::literal_escape::escape_kotlin(held.alias.clone())
         )
     }
     fn read_text(&self, max: u32, value: &str) -> String {
@@ -697,7 +703,12 @@ impl ComposedSpelling for KotlinComposed<'_> {
     ) -> String {
         let defaults = defaults.map_or_else(
             || "null".to_string(),
-            |json| format!("\"{}\"", crate::filters::escape_kotlin(json.to_string())),
+            |json| {
+                format!(
+                    "\"{}\"",
+                    crate::literal_escape::escape_kotlin(json.to_string())
+                )
+            },
         );
         let members: Vec<String> = fields
             .iter()
@@ -869,7 +880,7 @@ impl ComposedSpelling for KotlinComposed<'_> {
     }
 
     // A record's unit names its fields as the schema does
-    // ([`crate::forge::generator::event_schema_field_ident`]), and holds a
+    // ([`crate::forge::local_spelling::event_schema_field_ident`]), and holds a
     // number, a `Boolean`, a text, a byte string, and a list or an optional
     // value of them, in the Kotlin types the machine holds them in, every one
     // immutable, so the walk holds each as it is read (`copy_whole`).
@@ -877,9 +888,9 @@ impl ComposedSpelling for KotlinComposed<'_> {
         Some(format!(
             "{}.{}",
             held.text,
-            crate::forge::generator::event_schema_field_ident(
+            crate::forge::local_spelling::event_schema_field_ident(
                 field,
-                crate::generator::Language::Kotlin
+                crate::language::Language::Kotlin
             )
         ))
     }
@@ -920,12 +931,12 @@ impl ComposedSpelling for KotlinComposed<'_> {
         union: &ScopedUnion,
         arms: &[UnitUnionArm],
     ) -> Option<String> {
-        use crate::generator::Language;
-        let unit = crate::forge::generator::union_unit_type(&union.name, Language::Kotlin);
+        use crate::language::Language;
+        let unit = crate::forge::unit_names::union_unit_type(&union.name, Language::Kotlin);
         let arms: Vec<String> = arms
             .iter()
             .map(|arm| {
-                let case = crate::forge::generator::algorithm_union_case(
+                let case = crate::forge::algorithm_types::algorithm_union_case(
                     Language::Kotlin,
                     &unit,
                     &arm.variant,
@@ -952,14 +963,14 @@ impl ComposedSpelling for KotlinComposed<'_> {
         format!(
             "{}{}Union",
             self.machine,
-            crate::filters::to_pascal_case(name.to_string())
+            crate::letter_case::to_pascal_case(name.to_string())
         )
     }
     // The variant as the machine's enum class names its constant (section 7
     // item 1), so a case is spelled by no name the enum's spelling has not
     // already proven safe, and none is the companion's.
     fn union_case_ident(&self, variant: &str) -> String {
-        crate::forge::enum_naming::variant_ident(crate::generator::Language::Kotlin, "", variant)
+        crate::forge::enum_naming::variant_ident(crate::language::Language::Kotlin, "", variant)
     }
     // The tag is read by the one property every union of a Kotlin unit and of
     // a Kotlin machine answers it by, whatever key it is written under.
@@ -983,12 +994,12 @@ impl ComposedSpelling for KotlinComposed<'_> {
     // `fromSaved` ([`Self::saved_union_ext`]), declared on every union as a
     // record's is.
     fn union_def(&self, def: &UnionDef) -> String {
-        let name = crate::filters::escape_kotlin(def.name.clone());
+        let name = crate::literal_escape::escape_kotlin(def.name.clone());
         let ty = &def.ty;
         let thrown = |read: &str| {
             format!(
                 "throw IllegalStateException(\"a value of {name} read as {} is in another case\")",
-                crate::filters::escape_kotlin(read.to_string())
+                crate::literal_escape::escape_kotlin(read.to_string())
             )
         };
         let mut cases = String::new();
@@ -1006,13 +1017,13 @@ impl ComposedSpelling for KotlinComposed<'_> {
                     cases.push_str(&format!(
                         "\n    /** The case `{variant}`, holding its record. */\n    data class \
                          {ident}(val value: {record}) : {ty} {{\n{kind}    }}\n",
-                        variant = crate::filters::escape_kotlin(case.variant.clone()),
+                        variant = crate::literal_escape::escape_kotlin(case.variant.clone()),
                     ));
                     proven.push_str(&format!(
                         "\n    /** The record of the case `{variant}`, read where a test of the \
                          tag proved the value is in it. */\n    fun {read}(): {record} =\n        \
                          (this as? {ident})?.value ?: {thrown}\n",
-                        variant = crate::filters::escape_kotlin(case.variant.clone()),
+                        variant = crate::literal_escape::escape_kotlin(case.variant.clone()),
                         read = case.proven,
                         thrown = thrown(&case.variant),
                     ));
@@ -1020,7 +1031,7 @@ impl ComposedSpelling for KotlinComposed<'_> {
                 None => cases.push_str(&format!(
                     "\n    /** The case `{variant}`, its tag alone. */\n    data object {ident} : \
                      {ty} {{\n{kind}    }}\n",
-                    variant = crate::filters::escape_kotlin(case.variant.clone()),
+                    variant = crate::literal_escape::escape_kotlin(case.variant.clone()),
                 )),
             }
         }
@@ -1059,7 +1070,7 @@ impl ComposedSpelling for KotlinComposed<'_> {
                      the field `{id}` of its case replaced by [sceValue], where a test of the tag \
                      proved the value is in a case that declares it. */\n    fun {place}(sceValue: \
                      {fty}): {ty} = when (this) {{\n{writes}{else_write}    }}\n",
-                    id = crate::filters::escape_kotlin(field.field.clone()),
+                    id = crate::literal_escape::escape_kotlin(field.field.clone()),
                     read = field.accessor,
                     place = self.union_place_of(&field.accessor),
                     fty = field.ty,
@@ -1293,7 +1304,7 @@ mod tests {
     fn the_kotlin_row_lowers_every_composed_position() {
         use crate::forge::event_schema_check::ComposedLowering;
         assert_eq!(
-            ComposedLowering::of(crate::generator::Language::Kotlin),
+            ComposedLowering::of(crate::language::Language::Kotlin),
             ComposedLowering {
                 name: "kotlin",
                 reads: true,

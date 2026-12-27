@@ -71,7 +71,7 @@ fn template_dir() -> std::path::PathBuf {
 /// `code` without the block comment the generator writes before an entry of a
 /// machine's tables, which names what the entry stands for (docs/adr/0234). The
 /// names are held by the generator's own tests (`rust_tables` in
-/// `src/generator.rs`); the tests here hold the numbers the entries are.
+/// `crates/emit/src/generator.rs`); the tests here hold the numbers the entries are.
 fn without_entry_names(code: &str) -> String {
     let mut kept = String::with_capacity(code.len());
     let mut rest = code;

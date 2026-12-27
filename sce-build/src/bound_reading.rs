@@ -17,13 +17,13 @@ use crate::forge::value_type::TypeScope;
 use crate::model::{Action, SCXMLModel, Transition};
 
 /// The states of a document, as which can be in one configuration together.
-pub(crate) struct Tree<'m> {
+pub struct Tree<'m> {
     model: &'m SCXMLModel,
 }
 
 impl<'m> Tree<'m> {
     /// The states of `model`.
-    pub(crate) fn of(model: &'m SCXMLModel) -> Self {
+    pub fn of(model: &'m SCXMLModel) -> Self {
         Self { model }
     }
 
@@ -50,7 +50,7 @@ impl<'m> Tree<'m> {
     /// Whether `a` and `b` can be in one configuration: one is the other or
     /// above it, or the nearest state above both is a `<parallel>`, whose
     /// regions are all active at once.
-    pub(crate) fn coexist(&self, a: &str, b: &str) -> bool {
+    pub fn coexist(&self, a: &str, b: &str) -> bool {
         let above_a = self.up_from(a);
         if above_a.contains(&b) {
             return true;
@@ -119,7 +119,7 @@ impl<'m> Tree<'m> {
     /// what the microstep exits and does not enter is not among them. It is
     /// the one answer to which states a microstep can enter, for every bound
     /// that asks.
-    pub(crate) fn entered(&self, domain: Option<&str>, targets: &[String]) -> Vec<&'m str> {
+    pub fn entered(&self, domain: Option<&str>, targets: &[String]) -> Vec<&'m str> {
         let model = self.model;
         let mut entered: Vec<&'m str> = Vec::new();
         let mut subtrees: Vec<&'m str> = Vec::new();
@@ -158,7 +158,7 @@ impl<'m> Tree<'m> {
     /// Every state strictly below `domain`, or every state of the document
     /// when `domain` is `None`, the `<scxml>` element: what a microstep
     /// whose transition domain is `domain` can exit or enter.
-    pub(crate) fn below(&self, domain: Option<&str>) -> Vec<&'m str> {
+    pub fn below(&self, domain: Option<&str>) -> Vec<&'m str> {
         let model = self.model;
         model
             .states
@@ -234,7 +234,7 @@ impl BlockPlaces {
     }
 
     /// Hold `place` under `name`, a `<foreach>`'s item in its body.
-    pub(crate) fn hold(&mut self, name: &str, place: Place) {
+    pub fn hold(&mut self, name: &str, place: Place) {
         self.places.push((name.trim().to_string(), place));
     }
 

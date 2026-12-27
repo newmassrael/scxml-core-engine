@@ -76,7 +76,7 @@ mutation_case "an unknown variant name is not refused" <<'PY'
 edit("sce-build/src/forge/composed_lowering/rust.rs",
      r'''            "{value}.name().and_then(|name| match name {{ {arms}other => \
              Err({value}.unknown_variant(other, \"{}\")) }})",
-            crate::filters::escape_rust(held.alias.clone())''',
+            crate::literal_escape::escape_rust(held.alias.clone())''',
      r'''            "{value}.name().and_then(|name| match name {{ {arms}_ => Ok({}::{}) }})",
             held.ty, held.variants[0].1''')
 PY

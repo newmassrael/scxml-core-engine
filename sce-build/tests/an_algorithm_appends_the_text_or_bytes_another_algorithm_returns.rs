@@ -477,7 +477,7 @@ fn rust_said(name: &str, text: &str) -> Diagnostic {
 /// most the bound of the callee's return: a byte string and a text into the
 /// buffer of their own kind through `tail`, and a text into a byte buffer
 /// through `text_tail`, the room read as a text. Turns red where
-/// `lower_buffer_call` (`sce-build/src/forge/generator.rs`) is not reached
+/// `lower_buffer_call` (`sce-build/crates/emit/src/forge/generator.rs`) is not reached
 /// from the append, or hands another room.
 #[test]
 fn rust_hands_the_callees_body_the_room_the_buffer_has_left() {
@@ -567,7 +567,7 @@ fn call_of(modules: &[(String, String)], module: &str) -> String {
 /// left (`BoundedList::tail`, `sce-portable-bytes`), where the callee is
 /// handed the whole buffer and empties it, or where a body whose appends are
 /// proven of its whole bound reads an append into a smaller room as proven
-/// (`rust_appended`, `sce-build/src/forge/generator.rs`): the program stops
+/// (`rust_appended`, `sce-build/crates/emit/src/forge/generator.rs`): the program stops
 /// there instead of answering the failure.
 #[test]
 fn the_rust_of_a_frame_built_of_its_parts_compiles_and_runs() {
@@ -1476,8 +1476,8 @@ fn a_document_that_is_no_algorithm_cannot_call_one_on_c11() {
 /// bound (docs/adr/0184, D1), and a document that is no algorithm receives no
 /// failure: the call of one from a transform, a condition or a validator is
 /// refused by the return, on each lane by its name. Turns red where the call is
-/// generated (`destination_only`, `sce-build/src/lib.rs`), whose value is a
-/// result, a pair, or a call that raises, and no text.
+/// generated (`destination_only`, `sce-build/crates/emit/src/lib.rs`), whose
+/// value is a result, a pair, or a call that raises, and no text.
 #[test]
 fn a_document_that_is_no_algorithm_takes_no_text_of_one() {
     for language in [

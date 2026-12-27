@@ -52,7 +52,7 @@ mutation_tests -p sce-build --features cli --test workflow_trigger_coverage
 mutation_targets sce-build/tests/workflow_trigger_coverage.rs
 # Read at run time: the manifest is the declaration the library sweep derives
 # its population from, and lib.rs is one of the files it examines.
-mutation_runtime_targets sce-build/Cargo.toml sce-build/src/lib.rs
+mutation_runtime_targets sce-build/Cargo.toml sce-build/crates/emit/src/lib.rs
 
 # ── The roots are what the tests declare ───────────────────────────
 #
@@ -153,7 +153,7 @@ PY
 # compiles under `-D warnings` and the red is the gate's.
 
 mutation_case "a library this suite links reads the workflow tree outside any function" <<'PY'
-edit("sce-build/src/lib.rs",
+edit("sce-build/crates/emit/src/lib.rs",
      "pub mod forge;\n",
      "pub mod forge;\n"
      "const _LANES: &str = \".github/workflows\";\n")

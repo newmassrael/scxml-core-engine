@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# The core of the generator (docs/adr/0245): the readers, the checks, the
-# lowerings and the printers of every language. The features are the ones cargo
-# resolves for this package in
+# The core of the generator (docs/adr/0245): the readers, the checks and the
+# lowerings. The features are the ones cargo resolves for this package in
 # `cargo build --bin sce-codegen --features cli -p sce-build`, and an external
 # dependency is taken from crate_universe's reading of Cargo.lock.
 
@@ -36,16 +35,16 @@ exports_files(
     ],
     visibility = [
         "//sce-build:__pkg__",
+        "//sce-build/crates/emit:__pkg__",
         "//sce-build/crates/formal:__pkg__",
     ],
 )
 
-# The build script compiles in the templates, the schemas, the standard library,
-# the kind examples and the files `checkout_file!` names, each from the copy it
-# is given here, and reads off the templates and the runtimes the names they
-# write. `CARGO_MANIFEST_DIR` is this package in the directory those
-# files are laid out in, so the script finds them where it finds them in a
-# checkout.
+# The build script compiles in the schemas, the standard library, the kind
+# examples and the files `checkout_file!` names, each from the copy it is given
+# here, and reads off the templates and the runtimes the names they write.
+# `CARGO_MANIFEST_DIR` is this package in the directory those files are laid out
+# in, so the script finds them where it finds them in a checkout.
 cargo_build_script(
     name = "build_script",
     srcs = [
@@ -100,12 +99,7 @@ rust_library(
     crate_root = "lib.rs",
     edition = "2021",
     version = "0.1.0",
-    visibility = [
-        "//sce-build:__pkg__",
-        "//sce-build/crates/diagram:__pkg__",
-        "//sce-build/crates/formal:__pkg__",
-        "//sce-build/crates/ttcn3:__pkg__",
-    ],
+    visibility = ["//sce-build/crates/emit:__pkg__"],
     deps = [
         ":build_script",
         "//backends/rust/decimal:sce_decimal",
@@ -117,7 +111,6 @@ rust_library(
     ] + crate_deps([
         "libxml",
         "minijinja",
-        "minijinja-contrib",
         "proc-macro2",
         "quote",
         "regex",
@@ -130,6 +123,5 @@ rust_library(
         "thiserror",
         "tree-sitter",
         "tree-sitter-swift",
-        "yaml-rust2",
     ]),
 )

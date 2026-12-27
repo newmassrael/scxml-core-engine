@@ -104,7 +104,7 @@ pub fn cpp_ranged_type(input: &Variable) -> Option<String> {
     let (_, _, bits, signed) = integer_bounds(held)?;
     Some(format!(
         "::SCE::Forge::Ranged<{}, {}, {}>",
-        crate::forge::generator::cpp_type(held),
+        crate::forge::type_spelling::cpp_type(held),
         c_family_bound(range.min, bits, signed),
         c_family_bound(range.max, bits, signed)
     ))
@@ -140,8 +140,8 @@ pub fn c11_ranged(input: &Variable, symbol: &str) -> Option<RangedInputType> {
     let range = input.input_range?;
     let held = input.value_type.as_ref()?.scalar()?;
     let (type_min, type_max, bits, signed) = integer_bounds(held)?;
-    let base = crate::forge::generator::c_type(held);
-    let id = crate::filters::to_snake_case(input.id.clone());
+    let base = crate::forge::type_spelling::c_type(held);
+    let id = crate::letter_case::to_snake_case(input.id.clone());
     let stem = format!("{symbol}_input_{id}");
     let ty = format!("{stem}_t");
     let upper = stem.to_ascii_uppercase();
@@ -198,7 +198,7 @@ pub fn c11_ranged(input: &Variable, symbol: &str) -> Option<RangedInputType> {
 fn own_ranged_type_name(input: &Variable, machine: &str) -> String {
     format!(
         "{machine}Input{}",
-        crate::filters::to_pascal_case(input.id.clone())
+        crate::letter_case::to_pascal_case(input.id.clone())
     )
 }
 
@@ -214,7 +214,7 @@ pub fn go_ranged(input: &Variable, machine: &str) -> Option<RangedInputType> {
     let held = input.value_type.as_ref()?.scalar()?;
     // A range is declared of a fixed-width integer alone.
     integer_bounds(held)?;
-    let base = crate::forge::generator::go_type(held);
+    let base = crate::forge::type_spelling::go_type(held);
     let ty = own_ranged_type_name(input, machine);
     let def = format!(
         "// {ty} is the input `{input_id}` as its host hands it, a {base} within\n\
@@ -252,7 +252,7 @@ pub fn go_ranged(input: &Variable, machine: &str) -> Option<RangedInputType> {
 fn kotlin_bound(value: i128, held: &crate::forge::model::SceType) -> Option<String> {
     use crate::forge::model::SceType;
     let (type_min, type_max, _, signed) = integer_bounds(held)?;
-    let name = crate::forge::generator::kotlin_type(held);
+    let name = crate::forge::type_spelling::kotlin_type(held);
     Some(if value == type_min {
         format!("{name}.MIN_VALUE")
     } else if value == type_max {
@@ -275,7 +275,7 @@ pub fn kotlin_ranged(input: &Variable, machine: &str) -> Option<RangedInputType>
     let range = input.input_range?;
     let held = input.value_type.as_ref()?.scalar()?;
     let (type_min, type_max, _, _) = integer_bounds(held)?;
-    let base = crate::forge::generator::kotlin_type(held);
+    let base = crate::forge::type_spelling::kotlin_type(held);
     let ty = own_ranged_type_name(input, machine);
     let (min, max) = (
         kotlin_bound(range.min, held)?,
@@ -346,7 +346,7 @@ pub fn python_ranged(input: &Variable, machine: &str) -> Option<RangedInputType>
 /// parentheses, since `...-1` would be read as an operator `...-`.
 fn swift_bound(value: i128, held: &crate::forge::model::SceType) -> Option<String> {
     let (type_min, type_max, _, _) = integer_bounds(held)?;
-    let name = crate::forge::generator::swift_type(held);
+    let name = crate::forge::type_spelling::swift_type(held);
     Some(if value == type_min {
         format!("{name}.min")
     } else if value == type_max {
@@ -366,7 +366,7 @@ fn swift_bound(value: i128, held: &crate::forge::model::SceType) -> Option<Strin
 pub fn swift_ranged(input: &Variable, machine: &str) -> Option<RangedInputType> {
     let range = input.input_range?;
     let held = input.value_type.as_ref()?.scalar()?;
-    let base = crate::forge::generator::swift_type(held);
+    let base = crate::forge::type_spelling::swift_type(held);
     let ty = own_ranged_type_name(input, machine);
     let (min, max) = (swift_bound(range.min, held)?, swift_bound(range.max, held)?);
     let def = format!(

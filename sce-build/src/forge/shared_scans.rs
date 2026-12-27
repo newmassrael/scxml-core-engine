@@ -116,7 +116,7 @@ impl SetScans {
                 else {
                     continue;
                 };
-                if let Some(scan) = crate::forge::generator::chain_shared_scan(
+                if let Some(scan) = crate::forge::chain_scan::chain_shared_scan(
                     field,
                     &entry.codec.fields,
                     entry.codec.flag_inputs.len(),

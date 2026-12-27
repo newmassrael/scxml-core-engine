@@ -34,18 +34,18 @@ use crate::forge::narrowing::{subject, Writes};
 /// A search of the map or set `map` for the key `key`, a name or a field of
 /// one as the narrowing names a subject (`zid`, `peer.zid`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Search {
-    pub(crate) map: String,
-    pub(crate) key: String,
+pub struct Search {
+    pub map: String,
+    pub key: String,
 }
 
 /// A search made once, before the statement that first makes it: the local that
 /// holds what it found, and whether a put goes through it, which writes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Opened {
-    pub(crate) search: Search,
-    pub(crate) local: String,
-    pub(crate) put_through: bool,
+pub struct Opened {
+    pub search: Search,
+    pub local: String,
+    pub put_through: bool,
 }
 
 /// Which searches of a body are made once, and where each is read
@@ -55,14 +55,14 @@ pub(crate) struct Opened {
 /// ([`Self::of`]): the lowering walks that same body, which nothing moves
 /// between the two.
 #[derive(Debug, Default)]
-pub(crate) struct SearchPlan {
+pub struct SearchPlan {
     opened: HashMap<usize, Vec<Opened>>,
-    through: HashMap<usize, BTreeMap<Search, String>>,
+    pub through: HashMap<usize, BTreeMap<Search, String>>,
 }
 
 impl SearchPlan {
     /// The plan of `body`, whose maps and sets are the names `keyed` holds.
-    pub(crate) fn of(body: &[AlgorithmStmt], keyed: &dyn Fn(&str) -> bool) -> Self {
+    pub fn of(body: &[AlgorithmStmt], keyed: &dyn Fn(&str) -> bool) -> Self {
         let mut planner = Planner {
             keyed,
             plan: Self::default(),
@@ -79,7 +79,7 @@ impl SearchPlan {
     }
 
     /// The searches made once before `statement`.
-    pub(crate) fn opened_before(&self, statement: &AlgorithmStmt) -> &[Opened] {
+    pub fn opened_before(&self, statement: &AlgorithmStmt) -> &[Opened] {
         self.opened
             .get(&address(statement))
             .map_or(&[], Vec::as_slice)
@@ -87,14 +87,14 @@ impl SearchPlan {
 
     /// The searches `statement`'s own expressions and its put read through a
     /// search made before, each to the local that holds what it found.
-    pub(crate) fn through(&self, statement: &AlgorithmStmt) -> Option<&BTreeMap<Search, String>> {
+    pub fn through(&self, statement: &AlgorithmStmt) -> Option<&BTreeMap<Search, String>> {
         self.through
             .get(&address(statement))
             .filter(|through| !through.is_empty())
     }
 
     /// Whether no search of the body is made once.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.opened.is_empty()
     }
 }
@@ -396,10 +396,7 @@ fn made_in(
 }
 
 /// The search a `<sce:put>` makes of the map it writes, at its key.
-pub(crate) fn put_search(
-    statement: &AlgorithmStmt,
-    keyed: &dyn Fn(&str) -> bool,
-) -> Option<Search> {
+pub fn put_search(statement: &AlgorithmStmt, keyed: &dyn Fn(&str) -> bool) -> Option<Search> {
     let AlgorithmStmt::Put { target, key, .. } = statement else {
         return None;
     };
@@ -517,7 +514,7 @@ mod tests {
         );
         let parsed = crate::forge::parser::parse_forge_with_imports(
             &source,
-            crate::DocumentLabel::symmetric("probe.scxml"),
+            crate::document_source::DocumentLabel::symmetric("probe.scxml"),
         )
         .expect("the probe parses")
         .expect("the probe is a forge document");

@@ -2545,7 +2545,7 @@ fn library_name(crate_dir: &Path) -> String {
 
 /// The name a caller here names what the crate at `crate_dir` holds by: this
 /// library's for each crate of the generator, which it offers whole under its
-/// own name (`pub use sce_gen_core::*`, docs/adr/0245), and the crate's own for
+/// own name (`pub use sce_gen_emit::*`, docs/adr/0245), and the crate's own for
 /// any other. Keyed by the core's name, a reader of the core would be named by
 /// no path the facade writes from `crate`, and lost with every function there
 /// that calls it.

@@ -27,6 +27,7 @@ use crate::common;
 
 use common::generator_sources::test_sources;
 use common::workflow::{gate_slugs_invoked, job_text, split_workflow, workflow_texts};
+use sce_build::generator::LanguageTemplates;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;

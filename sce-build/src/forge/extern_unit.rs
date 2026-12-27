@@ -4,7 +4,7 @@
 //! Where an imported document's unit lives, when a build names it (docs/adr/0174).
 //!
 //! `generate --extern <document>=<path>` (repeatable), the `[extern]` table of a tree's
-//! manifest and [`crate::ForgeCompileOptions::externs`] each name, for a document some
+//! manifest and [`crate::compile_options::ForgeCompileOptions::externs`] each name, for a document some
 //! generated document imports, the place its generated unit already lives in the language
 //! being generated: a Rust module (`what_am_i=::codecs::what_am_i`), the header a C or C++
 //! unit includes (`what_am_i=codecs/what_am_i.h`), a Go package's import path
@@ -13,7 +13,7 @@
 //! (`what_am_i=com.sce.generated.what_am_i`, the one a Kotlin unit of it declares) or the
 //! Swift module the unit is compiled into (`what_am_i=Kinds`). The unit's declarations keep
 //! their generated names. The import identity
-//! (`crate::forge::generator::forge_import_identity`) is the one reader: every import line of
+//! (`crate::forge::import_identity::forge_import_identity`) is the one reader: every import line of
 //! that document names the path in place of the sibling the build would otherwise write, and
 //! no copy of the unit is written.
 //!
@@ -41,8 +41,8 @@ use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, GenerateError, Located};
 use crate::forge::model::{ForgeImport, ForgeKind};
-use crate::generator::Language;
 use crate::import_closure::{Role, Unit, UnitKind};
+use crate::language::Language;
 
 /// The record every refusal of this module names.
 pub const RECORD: &str = "docs/adr/0174";
@@ -66,7 +66,8 @@ pub fn parse_flag(text: &str) -> Result<(String, String), String> {
 /// Whether `a` and `b` name one document: a document is named by its name as its own
 /// generation names its unit, in snake case, so `WhatAmI` and `what_am_i` are one.
 fn same_document(a: &str, b: &str) -> bool {
-    crate::filters::to_snake_case(a.to_string()) == crate::filters::to_snake_case(b.to_string())
+    crate::letter_case::to_snake_case(a.to_string())
+        == crate::letter_case::to_snake_case(b.to_string())
 }
 
 /// The path `externs` names for the document `document`, if it names one.
@@ -105,7 +106,7 @@ pub const TEST_PROFILE_LANES: [Language; 1] = [Language::Rust];
 
 /// The lanes whose importers name an imported codec's unit by its path (the amendment of
 /// 2026-12-22): Rust, whose codec prints every item of a codec it imports through the
-/// module of the import identity ([`crate::forge::generator::ImportContext::module`]). On
+/// module of the import identity ([`crate::forge::import_context::ImportContext::module`]). On
 /// every other lane a codec's printers name the sibling they generate beside it.
 pub const CODEC_LANES: [Language; 1] = [Language::Rust];
 
@@ -335,7 +336,7 @@ pub fn guarded(
         Language::Python => {
             let held = format!(
                 "_sce_document_digest_{}",
-                crate::filters::to_snake_case(document.to_string())
+                crate::letter_case::to_snake_case(document.to_string())
             );
             beside(format!(
                 "{statement}\n\
@@ -459,16 +460,16 @@ impl ExternUnits {
     }
 
     /// The options the import identity of `document` is resolved with
-    /// (`crate::forge::generator::forge_import_identity`): the path the build names for it,
+    /// (`crate::forge::import_identity::forge_import_identity`): the path the build names for it,
     /// where it names one, and no other. The one resolution of a unit's path for every
     /// generation that is handed the units rather than the mapping: a statechart's lowering
     /// on each lane of [`STATECHART_LANES`].
-    pub fn options_for(&self, document: &str) -> crate::ForgeCompileOptions {
+    pub fn options_for(&self, document: &str) -> crate::compile_options::ForgeCompileOptions {
         let externs = self
             .of(document)
             .map(|unit| BTreeMap::from([(document.to_string(), unit.path.clone())]))
             .unwrap_or_default();
-        crate::ForgeCompileOptions {
+        crate::compile_options::ForgeCompileOptions {
             externs,
             ..Default::default()
         }
@@ -582,10 +583,10 @@ fn reached_units(
             continue;
         }
         let label = path.to_string_lossy().into_owned();
-        let loaded = crate::load_forge_source(&path, include_dirs)?;
+        let loaded = crate::document_source::load_forge_source(&path, include_dirs)?;
         let Some(parsed) = super::parser::parse_forge_with_imports(
             loaded.text(),
-            crate::DocumentLabel::for_input_path(&label),
+            crate::document_source::DocumentLabel::for_input_path(&label),
         )?
         else {
             continue;
@@ -641,9 +642,9 @@ fn path_fault(lang: Language, document: &str, path: &str) -> Option<String> {
 /// since an importer cannot know a package another build chose. The mapping names that
 /// package, and says the unit there is not written again.
 fn kotlin_package_fault(document: &str, path: &str) -> Option<String> {
-    let package = super::generator::kotlin_forge_package(&crate::filters::to_snake_case(
-        document.to_string(),
-    ));
+    let package = crate::forge::unit_names::kotlin_forge_package(
+        &crate::letter_case::to_snake_case(document.to_string()),
+    );
     (path != package).then(|| {
         format!(
             "a Kotlin unit of {document} is generated in the package {package}, whatever the \

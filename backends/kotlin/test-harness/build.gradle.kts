@@ -11,7 +11,7 @@
 // package names did not move with it, so neither did any import.
 //
 // `sce-codegen generate-w3c --output-dir` copies these files into a suite that
-// stands on its own (`sce-build/src/w3c_suite.rs` reads them from here).
+// stands on its own (`sce-build/crates/emit/src/w3c_suite.rs` reads them from here).
 //
 // Its own tests hold the harness to what the conformance lane says about
 // itself: `ScriptEngineSelectionTest` (the suite runs the engine it was asked

@@ -315,7 +315,7 @@ fn the_rust_of_a_list_lent_and_taken_compiles_and_runs() {
 /// Every other backend that generates algorithms refuses the caller by name:
 /// its record holds a list, which no algorithm of it holds yet, named with the
 /// field and the backend that does. Pinned by `listed_record_unlowered` and its
-/// gate on `ALGORITHM_LISTED_RECORD_BACKENDS` (`sce-build/src/lib.rs`).
+/// gate on `ALGORITHM_LISTED_RECORD_BACKENDS` (`sce-build/crates/emit/src/lib.rs`).
 #[test]
 fn every_other_backend_refuses_a_record_that_holds_a_list_by_name() {
     let reader = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -412,7 +412,7 @@ fn a_line_holds(text: &str, pieces: &[&str]) -> bool {
 /// local the list one returns, each in its own spelling. Pinned by
 /// `ALGORITHM_LIST_CALL_BACKENDS` (`sce-build/src/forge/codegen_matrix.rs`),
 /// whose absence of a backend refuses the call as one a host alone makes;
-/// `lower_whole_list_call` (`sce-build/src/forge/generator.rs`), each lane's
+/// `lower_whole_list_call` (`sce-build/crates/emit/src/forge/generator.rs`), each lane's
 /// arm of it; and `TypeCtx::lent_lists`, which Kotlin and C11 lend a list local
 /// through (a Kotlin buffer lent as itself, or a C11 list as its struct, names
 /// no parameter's type).
@@ -465,7 +465,7 @@ fn every_backend_lends_a_list_and_takes_one_whole() {
 
 /// The Interpreter's lowering takes whole into a list local the array the call
 /// answers, and lends a list local by its name. Pinned by the list-call arm of
-/// `Body::statement` (`sce-build/src/forge/static_js_algorithm.rs`) and by the
+/// `Body::statement` (`sce-build/crates/emit/src/forge/static_js_algorithm.rs`) and by the
 /// Interpreter's imports being read on a backend in
 /// `ALGORITHM_LIST_CALL_BACKENDS`.
 #[test]
@@ -606,7 +606,7 @@ fn what_is_no_list_of_the_parameters_type_is_refused() {
 /// `lower_whole_list_call` (the bound and the failure), the list-return arm of
 /// `algorithm_call_target` (the statement) and the host-only signature a
 /// list-returning callee is registered under in `AlgorithmTypes::type_ctx`
-/// (anywhere else), each in `sce-build/src/forge/generator.rs`.
+/// (anywhere else), each in `sce-build/crates/emit/src/forge/generator.rs`.
 #[test]
 fn a_returned_list_is_taken_whole_into_a_local_it_fits_and_nowhere_else() {
     // A local of a smaller bound.
@@ -672,7 +672,7 @@ fn a_returned_list_is_taken_whole_into_a_local_it_fits_and_nowhere_else() {
 
 /// A record that holds a list is a parameter alone: an algorithm that returns
 /// one is refused by name, naming the field. Pinned by the list check of
-/// `resolve_record` (`sce-build/src/forge/generator.rs`), which every place
+/// `resolve_record` (`sce-build/crates/emit/src/forge/generator.rs`), which every place
 /// but a parameter resolves its record through.
 #[test]
 fn a_record_that_holds_a_list_is_refused_anywhere_but_a_parameter() {

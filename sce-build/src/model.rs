@@ -16,7 +16,7 @@
 //!   spuriously succeeds on `undefined` (minijinja's lax semantics), so
 //!   skipping serialization would emit the guarded block unconditionally.
 //!   Canonical examples: [`DoneDataParam::expr`] / [`DoneDataParam::location`],
-//!   [`crate::mesh::topology::MeshRpcInvokeSite::deadline_ms`], and
+//!   `mesh::topology::MeshRpcInvokeSite::deadline_ms`, and
 //!   [`MeshRpcInvokeInfo::deadline_ms`].
 //!
 //! - Guarded by truthy (`{% if x %}`), subfield access
@@ -771,7 +771,7 @@ pub struct Action {
     pub native_loop_first: String,
     /// Codegen-internal: the event data of a `<send>` carrying a literal
     /// `<content>` in a `sce-static` document, as the wire text
-    /// ([`crate::filters::static_content_wire`]) — the JSON string the text
+    /// ([`crate::inline_content::static_content_wire`]) — the JSON string the text
     /// spells, or the XML as written. When set, the backend's `<send>` template
     /// hands it to the event as it stands, with no script engine to evaluate
     /// the text. Transient and outside the AST contract, as
@@ -2368,7 +2368,7 @@ pub struct DoneData {
     pub content_text_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
     /// Codegen-internal: the done event's data when a `sce-static` document's
     /// `<donedata>` carries inline `<content>`, as the wire text
-    /// ([`crate::filters::static_content_wire`]) — the JSON string the text
+    /// ([`crate::inline_content::static_content_wire`]) — the JSON string the text
     /// spells, or the XML as written. When set, the backend's `<final>` template
     /// hands it to the event as it stands, with no script engine to evaluate the
     /// text. Transient and outside the AST contract, as
@@ -2454,7 +2454,7 @@ impl DoneData {
 /// - [`DoneDataContent::InlineText`] — `<content>text</content>`
 ///   (`{"kind":"inline_text","text":"..."}`), read by the one reading inline
 ///   content has under its document's data model
-///   (`filters::inline_content_reading`). Under the Null data model, which has
+///   (`inline_content::inline_content_reading`). Under the Null data model, which has
 ///   no expressions, that is the XML as written or the space-normalized
 ///   string, and no script engine is asked for it.
 ///
@@ -3252,7 +3252,7 @@ pub struct InvokeSessionCommon {
     /// children's reads included (docs/adr/0116, "Amendment of 2026-12-25");
     /// `false` for one the build could not read. The entries a session takes in
     /// are its root's, so a machine a deployment names is refused with such a
-    /// child ([`crate::mesh::topology::check_position`]). Derived beside
+    /// child (`mesh::topology::check_position`). Derived beside
     /// [`Self::child_says_facts`]; not part of the IR.
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
@@ -3681,7 +3681,7 @@ pub struct ScxmlInvokeInfo {
     /// no transport binding to that peer. `None` for local W3C invokes (inline
     /// `<content>` or file-relative `src`) and for non-mesh builds — those
     /// flow through the existing local-invoke path unchanged. Populated
-    /// by [`crate::inject_partition_context_for`] from the deploy topology.
+    /// by `inject_partition_context_for` from the deploy topology.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_mesh_target: Option<String>,
     /// SCE_MESH.md §9.6 cross-device transport — the author-declared
@@ -3727,7 +3727,7 @@ fn namelist_params<'a>(
 /// The machine name of the statechart whose document's file stem is `stem`
 /// (SCE_ACCEPTED_SUBSET.md §2.1): the stem written as an identifier by the
 /// spelling every forge document's artifacts take
-/// ([`crate::filters::to_snake_case`]), so `job-tester.scxml` is the machine
+/// ([`crate::letter_case::to_snake_case`]), so `job-tester.scxml` is the machine
 /// `job_tester` as `bounded-collection.scxml` is the unit `bounded_collection`.
 ///
 /// Every name a backend writes for the machine derives from this one: its
@@ -3739,7 +3739,7 @@ fn namelist_params<'a>(
 /// [`ScxmlInvokeInfo::child_file_name`], and a diagnostic names the path the
 /// caller gave.
 pub fn statechart_machine_name(stem: &str) -> String {
-    crate::filters::to_snake_case(stem.to_string())
+    crate::letter_case::to_snake_case(stem.to_string())
 }
 
 /// The stem of the document an `<invoke src>` names as a file, as written: the
@@ -5305,8 +5305,10 @@ impl CarriedOrigin {
     /// The invoke path, spelled as [`SCXMLModel::inline_invoke_path`] holds
     /// it; `None` for a machine whose document is a file of its own.
     pub fn invoke_path(&self) -> Option<String> {
-        (!self.invoke_path.is_empty())
-            .then(|| self.invoke_path.join(crate::INLINE_INVOKE_PATH_SEPARATOR))
+        (!self.invoke_path.is_empty()).then(|| {
+            self.invoke_path
+                .join(crate::inline_child::INLINE_INVOKE_PATH_SEPARATOR)
+        })
     }
 
     /// The provenance the machine's generated files carry (`// From:`): the
@@ -5314,7 +5316,7 @@ impl CarriedOrigin {
     /// (`crate::inline_child_provenance`).
     pub fn provenance(&self) -> String {
         match self.invoke_path() {
-            Some(path) => crate::inline_child_provenance(&self.document, &path),
+            Some(path) => crate::inline_child::inline_child_provenance(&self.document, &path),
             None => self.document.clone(),
         }
     }
@@ -5515,7 +5517,7 @@ pub struct EmittedTransitionTable {
 /// nothing else, so a generated function cannot disagree with the table, and
 /// two backends cannot disagree with each other. A program that reads the
 /// function as data gets the same value from
-/// [`crate::transition_function_from_string`].
+/// `transition_function_from_string`.
 ///
 /// A fact of the document alone. The digest a generated file carries beside
 /// it belongs to the run that wrote the file, so it is
@@ -5554,7 +5556,7 @@ pub struct TransitionFunction {
 /// The digest is the run's, not the document's: a program that reads the
 /// function as data from the library runs no generation and has none. So it
 /// is added here, where a run that knows it builds the value
-/// ([`crate::bind_run_digest`]). Flattened, so a template reads
+/// (`bind_run_digest`). Flattened, so a template reads
 /// `tf.source_hash` and `tf.states` from the one value it is handed.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct EmittedTransitionFunction {
@@ -6033,7 +6035,7 @@ pub struct SCXMLModel {
     /// with no deployment. Not serialized, as [`Self::principal_proved`] is not.
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
-    pub platform_class: Option<crate::mesh::deploy::PlatformClass>,
+    pub platform_class: Option<crate::platform_class::PlatformClass>,
 
     /// The key the deployment this model is generated for places the machine
     /// under (`DeployConfig::machine_key_for`), which a refusal that asks for a
@@ -6252,7 +6254,7 @@ pub struct SCXMLModel {
     ///
     /// Empty when the document declares no roles (the common case
     /// for non-session-FSM SCXML). Non-empty: drives the orchestrator's
-    /// cross-doc listener-pair join — [`crate::resolve_listener_links`]
+    /// cross-doc listener-pair join — `resolve_listener_links`
     /// reads this set to pair `role: listener` deploy links with
     /// machines declaring the matching session role.
     ///
@@ -6291,7 +6293,7 @@ pub struct SCXMLModel {
     pub link_fields: std::collections::BTreeMap<String, Vec<(String, usize)>>,
     /// Section attribute payload
     /// for the C11 backend's `SCE_SM_FN` macro emission. Set by
-    /// [`crate::compile_scxml_lang_typed_with_section`] when
+    /// `compile_scxml_lang_typed_with_section` when
     /// `deploy.yaml`'s `platform.c11_section_attribute.class` is
     /// present; `None` everywhere else (the parser never touches this
     /// field, the SCXML document does not encode the section choice).
@@ -6320,7 +6322,7 @@ pub struct SCXMLModel {
     /// SCE_MESH.md §9.6 — codegen-shape seam. `true` when the machine
     /// must emit the non-templated child shape (no `ParentStateMachine`
     /// template param, no `parent_` pointer field, `#_parent` routed
-    /// through `performMeshSend`). Derived by [`crate::analyzer::analyze`]
+    /// through `performMeshSend`). Derived by `analyzer::analyze`
     /// as `has_parent_communication && !is_remote_invoke_target`. The
     /// two shapes converge once §9.6 adopts a mesh-callback shim for
     /// local invokes; until then this flag keeps W3C local-invoke tests
@@ -6432,7 +6434,7 @@ pub struct SCXMLModel {
     /// Built by the generator after the document was accepted, for the
     /// reason [`Self::emitted_transition_table`] is: the function holds the
     /// digest of the source set the run read, which the model does not know.
-    /// `None`, the default, emits nothing. Set by [`crate::bind_run_digest`]
+    /// `None`, the default, emits nothing. Set by `bind_run_digest`
     /// and read by the template that writes the function beside the machine.
     ///
     /// Not part of the AST export's schema, for the table's reason: the
@@ -6770,7 +6772,7 @@ pub struct SCXMLModel {
     /// SCE_MESH.md §14 rule 12: per-`<parallel>` role assignment for
     /// the partition currently being codegen'd, keyed by `<parallel>`
     /// element id. Populated by
-    /// [`crate::inject_partition_context_flag`] **only** when a
+    /// `inject_partition_context_flag` **only** when a
     /// `--partition <name>` argument is supplied — a partitioned
     /// machine built without a partition argument keeps this map
     /// empty, and the `mesh/cpp/parallel_final.jinja2` template falls
@@ -6799,7 +6801,7 @@ pub struct SCXMLModel {
     /// of NonRoot partitions whose region-final entries forward
     /// `ParallelRegionDone` envelopes here (this partition Roots one
     /// or more parallels they host). Codegen materializes one inbound
-    /// shm channel per source for [`crate::inject_partition_context_for`]
+    /// shm channel per source for `inject_partition_context_for`
     /// to thread through. Empty when this partition Roots no
     /// distributed `<parallel>`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -6847,8 +6849,8 @@ pub struct SCXMLModel {
     /// `<invoke type="scxml" src="#<this>">` target for at least one
     /// sibling machine in the deploy.yaml topology (equivalently, when
     /// [`Self::scxml_remote_inbound_peers`] is non-empty). Derived in
-    /// [`crate::collect_scxml_remote_peers`] and consumed by
-    /// [`crate::analyzer::analyze`] to compute
+    /// `collect_scxml_remote_peers` and consumed by
+    /// `analyzer::analyze` to compute
     /// [`Self::needs_parent_template`] and by `actions/send.jinja2` to
     /// route `<send target="#_parent">` through
     /// `StaticExecutionEngine::performMeshSend` instead of the
@@ -6866,7 +6868,7 @@ pub struct SCXMLModel {
     /// present ⇒ the generated Root SM installs `TimerHooks` on the
     /// matching `ParallelCompletionTracker`.
     ///
-    /// Populated by [`crate::inject_partition_context_for`] whenever
+    /// Populated by `inject_partition_context_for` whenever
     /// the selected partition declares `barrier_timeout_ms:` AND
     /// claims at least one root here. NonRoot partitions never see an
     /// entry (they hold no tracker). Empty in every non-partitioned
@@ -6877,7 +6879,7 @@ pub struct SCXMLModel {
     /// SCE_MESH.md §16.4 / §16.7 liveness opt-in. `true` when the deploy
     /// declares a `liveliness:` block on the machine being codegen'd,
     /// regardless of whether this is a partition binary. Populated by
-    /// [`crate::inject_partition_context_for`] from `deploy.yaml`.
+    /// `inject_partition_context_for` from `deploy.yaml`.
     ///
     /// The flag drives only the codegen-side observability gate
     /// `crate::generator::reject_liveliness_without_handler`
@@ -7511,7 +7513,7 @@ impl SCXMLModel {
     ///
     /// Under every data model such a machine's done data was finished at
     /// build time or computed natively: inline text that is no expression of
-    /// the document ([`crate::filters::inline_content_reading`], which costs no
+    /// the document ([`crate::inline_content::inline_content_reading`], which costs no
     /// engine, [`crate::script_engine_analyzer`]), or under `sce-static` the
     /// pairs and values the lowering wrote ([`DoneData::native_content`]). The
     /// C11 backend writes it into a buffer the machine holds, which a compound
@@ -9186,7 +9188,7 @@ mod child_duties {
 #[cfg(test)]
 mod invoke_identifiers {
     use super::{invoke_candidate_identifier, invoke_identifier, invoke_type_identifier};
-    use crate::filters;
+    use crate::{letter_case, member_spelling};
 
     /// Ids that the trimming, the case filters or both used to make one:
     /// `_x`/`x`/`x_`/`X`, `a_b`/`aB`/`a-b`/`a.b`/`a__b`, `a_0`/`a0`, the
@@ -9275,11 +9277,11 @@ mod invoke_identifiers {
     /// Every case a backend writes a name built from an identifier in.
     const SPELLINGS: [Spelling; 6] = [
         ("as derived", as_derived),
-        ("snake", filters::to_snake_case),
-        ("upper snake", filters::to_upper_snake_case),
-        ("Pascal", filters::to_pascal_case),
-        ("camel", filters::to_camel_case),
-        ("Python constant", filters::to_python_const),
+        ("snake", letter_case::to_snake_case),
+        ("upper snake", letter_case::to_upper_snake_case),
+        ("Pascal", letter_case::to_pascal_case),
+        ("camel", letter_case::to_camel_case),
+        ("Python constant", member_spelling::to_python_const),
     ];
 
     fn as_derived(name: String) -> String {

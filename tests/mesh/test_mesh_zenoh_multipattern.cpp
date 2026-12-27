@@ -59,7 +59,7 @@ int main() {
 
     // Pattern resolution table — each event the SCXML emits must map to
     // the PatternKind dictated by reserved-prefix detection in
-    // sce-build/src/mesh/pattern.rs.
+    // sce-build/crates/emit/src/mesh/pattern.rs.
     CHECK(RouterT::resolvePattern("service.fire_forget.activate") == PK::FireForget,
           "service.fire_forget.* must resolve to FireForget");
     CHECK(RouterT::resolvePattern("service.request.compute_force") == PK::RpcRequest,

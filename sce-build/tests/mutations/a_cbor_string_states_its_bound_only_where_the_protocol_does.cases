@@ -24,7 +24,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test forge_conformance --test a_c11_codec_holds_what_may_be_absent_in_the_optional_type
-mutation_targets sce-build/src/forge/cbor_codec.rs sce-build/src/forge/model.rs sce-build/src/forge/generator.rs sce-build/src/forge/value_type.rs tools/codegen/templates/forge/c/codec_cbor.h.jinja2
+mutation_targets sce-build/crates/emit/src/forge/cbor_unit.rs sce-build/src/forge/model.rs sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/value_type.rs tools/codegen/templates/forge/c/codec_cbor.h.jinja2
 mutation_oracles sce-build/tests/forge_conformance.rs sce-build/tests/a_c11_codec_holds_what_may_be_absent_in_the_optional_type.rs
 
 # A CBOR text that states no bound is let through at a bound of one byte, so the
@@ -53,7 +53,7 @@ PY
 # malformed frame. Killed by
 # `a_c11_codec_holds_what_may_be_absent_in_the_optional_type` (`64U, 64`).
 mutation_case "a C11 read takes no bound apart from its capacity" <<'PY'
-edit("sce-build/src/forge/cbor_codec.rs",
+edit("sce-build/crates/emit/src/forge/cbor_unit.rs",
      r'''                .map_or_else(|| "SIZE_MAX".to_string(), |max| format!("{max}U"))''',
      r'''                .map_or_else(|| "SIZE_MAX".to_string(), |_| "SIZE_MAX".to_string())''')
 PY
@@ -73,7 +73,7 @@ PY
 # no allocator, and the tree does not compile there. Killed by
 # `what_has_no_bound_compiles_on_the_heap_free_tier`.
 mutation_case "every codec has a default profile" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''            codec_inline_holds(m, imports).into(),''',
      r'''            true.into(),''')
 PY

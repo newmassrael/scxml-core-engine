@@ -114,7 +114,7 @@ pub fn findings(model: &SCXMLModel, source: &str) -> Vec<Located<ForgeError>> {
 ///
 /// The two passes are one call for a library consumer and two entry points
 /// for the CLI, because only one of them is a lint. See
-/// [`crate::unhandled_declaration_findings`] for why a declaration's truth
+/// `unhandled_declaration_findings` for why a declaration's truth
 /// is not design advice. The CLI runs this stage before the lints and
 /// refuses on any record it yields, so when [`findings`] runs after it,
 /// pass 1 there is empty and no declaration is reported twice.

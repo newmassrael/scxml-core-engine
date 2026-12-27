@@ -31,7 +31,7 @@ mutation_tests -p sce-build --features cli --test cli_documented_catalog_paths
 # the FILE and false of the SITE: this test does read
 # `W3C_REGISTRY_RELATIVE_PATH` from the library, but the cases here mutate a
 # format string and a version check that only the CLI carries.
-mutation_targets sce-build/src/w3c_registry.rs \
+mutation_targets sce-build/crates/emit/src/w3c_registry.rs \
                  sce-build/tests/cli_documented_catalog_paths.rs \
                  sce-build/crates/facade/cli/mod.rs
 
@@ -64,13 +64,13 @@ edit("sce-build/crates/facade/cli/mod.rs",
 PY
 
 mutation_case "the refusal drops where the registry lives" <<'PY'
-edit("sce-build/src/w3c_registry.rs",
+edit("sce-build/crates/emit/src/w3c_registry.rs",
      "{W3C_REGISTRY_RELATIVE_PATH} under the project root)",
      "the location this build reads)")
 PY
 
 mutation_case "the catalog the help names stops loading" <<'PY'
-edit("sce-build/src/w3c_registry.rs",
+edit("sce-build/crates/emit/src/w3c_registry.rs",
      "if self.version != 1 {",
      "if self.version != 2 {")
 PY

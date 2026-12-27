@@ -23,7 +23,7 @@
 //! The sets are tables, not patterns. A unit joins one by being added to
 //! [`GO_PACKAGES`] or [`CPP_HEADERS`]; every template that asks reads the same
 //! answer, through the one door that renders a template
-//! (`forge::generator::LangCtx::render`).
+//! (`lang_ctx::LangCtx::render`).
 
 /// The Go standard packages generated expression code reaches for, in the order
 /// a Go import block lists them.
@@ -44,7 +44,7 @@ pub(crate) const GO_FORGE_RUNTIME_PATH: &str = "github.com/newmassrael/sce-forge
 /// (docs/adr/0055, section 5), bound by its own name. A machine lists it among
 /// its imports where it holds an optional value, and keeps it where its text
 /// names the package ([`go_imports_named_in`]).
-pub(crate) const GO_FORGE_OPTIONAL_PATH: &str = "github.com/newmassrael/sce-forge-runtime/optional";
+pub const GO_FORGE_OPTIONAL_PATH: &str = "github.com/newmassrael/sce-forge-runtime/optional";
 
 /// The import path of the Go forge runtime's `codec` package, bound by its own
 /// name: a codec's file always imports it, and a procedure, a validator or an
@@ -61,21 +61,21 @@ pub(crate) const GO_FORGE_CODEC_NAME: &str = "codec";
 /// template's unit counts a text's characters through and what a test
 /// component's machine reaches its run through. One path for both, so the two
 /// cannot import two copies of the runtime.
-pub(crate) const GO_TEST_RUNTIME_PATH: &str = "github.com/newmassrael/sce-go-runtime/testprofile";
+pub const GO_TEST_RUNTIME_PATH: &str = "github.com/newmassrael/sce-go-runtime/testprofile";
 
 /// The module of the test profile's Python runtime
 /// (`backends/python/runtime/sce_runtime/testprofile/`, docs/SCE_TEST_PROFILE.md
 /// §12.2): what a template's unit counts a text's characters through and what a
 /// test component's machine reaches its run through. One path for both, as Go's
 /// [`GO_TEST_RUNTIME_PATH`] is.
-pub(crate) const PYTHON_TEST_RUNTIME_PATH: &str = "sce_runtime.testprofile";
+pub const PYTHON_TEST_RUNTIME_PATH: &str = "sce_runtime.testprofile";
 
 /// The module of the test profile's Swift runtime, the library `SceTestProfile`
 /// of the runtime package (`backends/swift/runtime/Sources/SceTestProfile/`,
 /// docs/SCE_TEST_PROFILE.md §12.2): what a template's unit counts a text's
 /// characters through and what a test component's machine reaches its run
 /// through. One name for both, as Go's [`GO_TEST_RUNTIME_PATH`] is.
-pub(crate) const SWIFT_TEST_RUNTIME_MODULE: &str = "SceTestProfile";
+pub const SWIFT_TEST_RUNTIME_MODULE: &str = "SceTestProfile";
 
 /// The C++ standard names generated expression code reaches for that are not
 /// already decided from the model, each with the header that declares it, in
@@ -124,7 +124,7 @@ pub fn go_uses_forge_runtime(source: &str) -> bool {
 
 /// The name the Go forge runtime's `optional` package is bound by, its own:
 /// `optional.Of[T]`, `optional.None[T]()` (docs/adr/0055).
-pub(crate) const GO_FORGE_OPTIONAL_NAME: &str = "optional";
+pub const GO_FORGE_OPTIONAL_NAME: &str = "optional";
 
 /// Whether `source` names the Go forge runtime's `optional` package
 /// ([`GO_FORGE_OPTIONAL_PATH`]), read from the program text as

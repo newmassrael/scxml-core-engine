@@ -1,7 +1,7 @@
 # SCE Mesh §14 rule 7 — partition spans more than one device.
 #
 # Expected diagnostic: mesh/deploy-partition-multi-device
-# Fires from: sce-build/src/mesh/deploy.rs
+# Fires from: sce-build/crates/emit/src/mesh/deploy.rs
 #             validate_partitions_schema line 1204
 #
 # A partition is one process on one device. `cross_part` lists

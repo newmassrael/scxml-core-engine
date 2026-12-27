@@ -448,7 +448,7 @@ fn untyped_rule(datamodel: &str, field: &str, mark: Sensitivity) -> String {
 mod tests {
     use super::*;
     use crate::forge::value_type::{Bound, ScopedCase, ScopedRecord, ScopedUnion, ScopedVariant};
-    use crate::generator::Language;
+    use crate::language::Language;
 
     fn text(max: u32) -> ValueType {
         ValueType::Text {

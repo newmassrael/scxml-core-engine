@@ -36,7 +36,7 @@ use crate::forge::import_source;
 use crate::forge::model::{EventSchemaModel, ForgeDocument, ForgeKind, SceType};
 use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::{fits, Bound, ScopedRecord, TypeIdentity, TypeScope, ValueType};
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::{ContentBlock, ContentSite, HeldView, SCXMLModel};
 
 /// A record the build derives, by its alias: its schema and its scoped
@@ -52,7 +52,10 @@ pub const TOTAL: &str = "total";
 /// The alias of the record the build derives for the value of the view a
 /// statechart imports under `view`: `<View>Value`.
 pub fn value_alias(view: &str) -> String {
-    format!("{}Value", crate::filters::to_pascal_case(view.to_string()))
+    format!(
+        "{}Value",
+        crate::letter_case::to_pascal_case(view.to_string())
+    )
 }
 
 /// A view a machine holds, as the build resolved it against the imports
@@ -292,7 +295,10 @@ fn resolve_one(
     }
     let record = crate::forge::seam_call::record(
         &value,
-        format!("view_{}", crate::filters::to_snake_case(held.view.clone())),
+        format!(
+            "view_{}",
+            crate::letter_case::to_snake_case(held.view.clone())
+        ),
         format!("sce.view.{}", held.view),
         format!("sce:view#{value}"),
         vec![

@@ -26,7 +26,7 @@ Deferred to Atomic β / γ:
 - `<raise>` internal events from action payloads
 - Microstep / macrostep refinement (currently single-source dispatch)
 
-`reject_python_unsupported_features` in `sce-build/src/generator.rs` fails
+`reject_python_unsupported_features` in `sce-build/crates/emit/src/generator.rs` fails
 codegen loudly on any of the deferred surface — Atomic α never silently
 degrades, it stops.
 

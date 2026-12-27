@@ -15,7 +15,7 @@
 //! An allowlist whose fallthrough is *accept* is not an allowlist. This
 //! module supplies the missing half: the names that are known to be
 //! standard and known not to be implemented, so the frontend can refuse
-//! them and [`crate::ecmascript_acceptance`] can report the refusal
+//! them and `ecmascript_acceptance` can report the refusal
 //! against the element that wrote it.
 //!
 //! # Why a name, and not a type

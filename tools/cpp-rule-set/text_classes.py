@@ -16,8 +16,8 @@ gate registry asks it of the whole tree. The headers are:
 * those of `sce/include/` and `backends/cpp/forge-runtime/include/` that a
   generated C++ file can include, directly or through another. No generated
   statechart is tracked, so they are read from what prints one: every header a
-  template or a printer of the generator (`sce-build/src/forge/`) names in quotes
-  or angle brackets, and what those include, whatever conditional the include
+  template or a printer of the generator (`PRINTERS`) names in quotes or angle
+  brackets, and what those include, whatever conditional the include
   stands under. That is at least what a compiler reaches in any one generated
   file.
 * the C++ goldens of the forge kinds, `tests/forge/expected/*.h`.
@@ -52,7 +52,8 @@ import rule_set_classes as classes  # noqa: E402  (beside this file, whoever loa
 ROOT = HERE.parents[1]
 INCLUDE_ROOTS = ("sce/include/", "backends/cpp/forge-runtime/include/")
 TEMPLATES = "tools/codegen/templates/"
-PRINTERS = (TEMPLATES, "sce-build/src/forge/")
+# The printers of the generator, and what of the core beside them names a header.
+PRINTERS = (TEMPLATES, "sce-build/src/forge/", "sce-build/crates/emit/src/forge/")
 GOLDENS = "tests/forge/expected/"
 # Where a header stands that no generated C++ file includes, though a printer
 # names one of its name: the C11 runtime with its seams, the sources of others,

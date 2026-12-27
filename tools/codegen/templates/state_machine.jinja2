@@ -1314,7 +1314,7 @@ struct {{ model.name }}Policy {
 
     {# docs/adr/0064, decision 8; docs/adr/0242, order step 1: the document as
        the one engine reads it, the rows of `sce/engine/tables.h` written from
-       `engine` (`cpp_engine_tables`, sce-build/src/generator.rs), which the C11
+       `engine` (`cpp_engine_tables`, sce-build/crates/emit/src/generator.rs), which the C11
        machine of the same document writes in the same text
        (`c/engine_tables.jinja2`). A state's enumerator is its id in them, a
        <history>'s its id and an event's its number, so the answers below about
@@ -1413,7 +1413,7 @@ struct {{ model.name }}Policy {
     // document's class allows it, and otherwise the general walk, with the
     // procedures of a <history> and of a <parallel> where the document has one,
     // the choice the C11 machine of the same document makes (`engine_tables`,
-    // sce-build/src/generator.rs).
+    // sce-build/crates/emit/src/generator.rs).
     static constexpr sce_document_tables_t ENGINE_TABLES = {
         ENGINE_STATES.data(),
         {{ 'ENGINE_HISTORIES.data()' if engine.histories else 'nullptr' }},

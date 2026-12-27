@@ -23,7 +23,8 @@
 //! place whose three bounds it fits.
 
 use super::*;
-use crate::filters::ecmascript_string_literal;
+use crate::literal_escape::ecmascript_string_literal;
+
 use crate::forge::value_type::ValueType;
 use sce_json_text::object::{member, HeapRoom, Refusal as NotRead};
 

@@ -259,20 +259,20 @@ pub fn kinds_sent_over(model: &SCXMLModel) -> BTreeSet<usize> {
 pub(crate) fn c11_send_fn(machine: &str, alias: &str, event: &str) -> String {
     format!(
         "{machine}_link_send_{}_{}",
-        crate::filters::to_c11_lower_ident(alias.into()),
-        crate::filters::to_snake_case(event.to_string())
+        crate::member_spelling::to_c11_lower_ident(alias.into()),
+        crate::letter_case::to_snake_case(event.to_string())
     )
 }
 
 /// What a C11 machine names the document `document` by, which a link it
 /// imports names and it does not import itself: the sibling convention every
 /// import uses (`#include "<document>.h"`, `<document>_t`).
-fn c11_sibling(document: &str) -> crate::forge::generator::ImportIdentity {
-    crate::forge::generator::forge_import_identity(
+fn c11_sibling(document: &str) -> crate::forge::import_identity::ImportIdentity {
+    crate::forge::import_identity::forge_import_identity(
         document,
-        &crate::generator::Language::C11,
+        &crate::language::Language::C11,
         false,
-        &crate::ForgeCompileOptions::default(),
+        &crate::compile_options::ForgeCompileOptions::default(),
     )
 }
 
@@ -349,7 +349,7 @@ pub fn c11_senders(
         let Some(kind) = model.link_kinds.get(index) else {
             continue;
         };
-        let link = crate::filters::to_snake_case(kind.link.clone());
+        let link = crate::letter_case::to_snake_case(kind.link.clone());
         let link_upper = link.to_uppercase();
         let mut rows = Vec::with_capacity(events.len());
         for row in kind
@@ -374,19 +374,19 @@ pub fn c11_senders(
                      import one of the links under another alias (docs/adr/0111, D3)"
                 )));
             }
-            let constant = crate::forge::generator::c11_link_event_constant(&row.event);
+            let constant = crate::forge::payload_names::c11_event_constant(&row.event);
             rows.push(C11LinkSentRow {
                 event: row.event.clone(),
                 send,
                 outbound: format!("{link_upper}_OUTBOUND_{constant}"),
-                member: crate::forge::generator::c11_link_value_member(&constant),
+                member: crate::forge::payload_names::c11_value_member(&constant),
                 value: c11_value_type(&value.codec),
                 construct: statement,
             });
         }
         senders.push(C11LinkSender {
             alias: kind.alias.clone(),
-            name: crate::filters::to_c11_lower_ident(kind.alias.as_str().into()),
+            name: crate::member_spelling::to_c11_lower_ident(kind.alias.as_str().into()),
             capacity: kind.capacity,
             include: c11_sibling(&kind.link).include_stmt,
             sent: format!("{link}_sent_t"),

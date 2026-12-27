@@ -26,12 +26,13 @@
 //! `world.<alias>.world.<field>` ([`belows`]). A cycle of seams is refused as
 //! `validation/seam-below-cycle` before any of them is read.
 
+use crate::forge::import_context::ImportContext;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::forge::contract::{self, Form, Place, RESULT};
 use crate::forge::error::{ForgeError, GenerateError, ImportError, Located, ValidationError};
-use crate::forge::generator::ImportContext;
+
 use crate::forge::model::{
     ContractClause, EnumModel, EnumRef, EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind,
     ParsedForge, SceType, SeamCall, SeamField, SeamFrame, SeamInit, SeamLiteral, SeamModel,
@@ -338,7 +339,7 @@ pub fn enumerations(parsed: &ParsedForge, base_dir: &Path) -> BTreeMap<String, E
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultRecord {
     /// The document's `<scxml name>`.
-    pub(crate) document: String,
+    pub document: String,
     /// Each field, by its id, and its type.
     pub fields: Vec<(String, ValueType)>,
     /// The marks the document declares on its fields (`sce:sensitivity`,
@@ -347,18 +348,18 @@ pub struct ResultRecord {
     /// ([`crate::forge::seam_call::resolve`]), so that a value a seam answers
     /// in a marked field is a marked value where a statechart reads it. Empty
     /// for a record no document was read for ([`Self::of_types`]).
-    pub(crate) marks: crate::forge::sensitivity::FieldMarks,
+    pub marks: crate::forge::sensitivity::FieldMarks,
     /// The event the document declares, the id an entry of the journal names
     /// its schema by (docs/adr/0114, D1): what a change of the page of a pull
     /// that holds the record is appended as (docs/adr/0243, D2). Empty for a
     /// record no document was read for.
-    pub(crate) event_name: String,
+    pub event_name: String,
     /// The document's revision, which writes an entry of the record.
-    pub(crate) revision: u32,
+    pub revision: u32,
     /// The field the document marks its valid time (`sce:valid-time="from"`),
     /// which an entry of the record holds from (docs/adr/0243, D4); `None` for
     /// a record whose document marks none.
-    pub(crate) valid_time: Option<String>,
+    pub valid_time: Option<String>,
 }
 
 impl ResultRecord {
@@ -850,9 +851,9 @@ pub fn belows(
 /// A seam an import names, read and held to every rule its own check holds it
 /// to: its document, the directory its own imports resolve against, the label
 /// its refusals name it by, and the seams below it.
-pub(crate) struct ReadSeam {
-    pub(crate) parsed: ParsedForge,
-    pub(crate) base_dir: PathBuf,
+pub struct ReadSeam {
+    pub parsed: ParsedForge,
+    pub base_dir: PathBuf,
     #[cfg_attr(
         target_arch = "wasm32",
         expect(
@@ -860,13 +861,13 @@ pub(crate) struct ReadSeam {
             reason = "read where a seam harness is generated, which wasm32 does not build"
         )
     )]
-    pub(crate) label: String,
-    pub(crate) below: Vec<Below>,
+    pub label: String,
+    pub below: Vec<Below>,
 }
 
 impl ReadSeam {
     /// The seam's document.
-    pub(crate) fn model(&self) -> &SeamModel {
+    pub fn model(&self) -> &SeamModel {
         match &self.parsed.document {
             ForgeDocument::Seam(model) => model,
             _ => unreachable!("read_import reads a seam alone"),
@@ -926,7 +927,7 @@ pub struct Below {
     /// The alias of the import, `<alias>` of `world.<alias>`.
     pub alias: String,
     /// The seam below, and the seams below it.
-    pub(crate) seam: ReadSeam,
+    pub seam: ReadSeam,
     /// The enumerations the seam below imports, by its aliases.
     pub enums: BTreeMap<String, Enumeration>,
     /// Each enumeration a field of the seam below is of, by its alias there,
@@ -942,7 +943,7 @@ pub struct Below {
             reason = "filled and read by the seam harness, which wasm32 does not build"
         )
     )]
-    pub(crate) imports: Vec<ImportContext>,
+    pub imports: Vec<ImportContext>,
 }
 
 impl Below {

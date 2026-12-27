@@ -26,6 +26,7 @@
 //! read and judged as a generic is ([`check`]). Each form keeps every node of
 //! the generic on its row, so a refusal of a form names the generic's line.
 
+use crate::document_source::DocumentLabel;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -48,7 +49,6 @@ use crate::forge::type_param::{
 };
 use crate::forge::value_type::{is_parameter_name, Bound, TypeOf, WrittenType};
 use crate::read_ledger;
-use crate::DocumentLabel;
 
 // ── The reading of a form ───────────────────────────────────────────────────
 
@@ -1125,7 +1125,7 @@ fn overlap(
 /// writes the type, and each bound variable's number in this build.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Bindings {
-    pub(crate) types: BTreeMap<String, WrittenType>,
+    pub types: BTreeMap<String, WrittenType>,
     pub(crate) bounds: BTreeMap<String, u32>,
 }
 

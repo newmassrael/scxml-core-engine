@@ -36,10 +36,11 @@
 //! counting what follows, generates no path for a lost boundary
 //! ([`FrameLength::loses_boundary`]).
 
+use crate::forge::import_context::ImportContext;
 use std::path::Path;
 
 use crate::forge::error::{ForgeError, ValidationError};
-use crate::forge::generator::ImportContext;
+
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, Endian, ForgeImport, ForgeKind, FramerLength,
     LengthCounts, LinkModel, SceType,

@@ -4,6 +4,8 @@
 """Holds the modules of the generator's core to the crates docs/adr/0245 cuts it into.
 
 `layers.toml` beside this file says which crate each module goes to and at which step of the order each crate stands.
+A crate that was cut out and is to be cut again has a map of its own beside it, `layers-<name>.toml`, whose `root` names
+it; each map is read alike and holds its own crate.
 A module may name its own crate and the crates of a lower step. Every other reference is a back reference: it has to be
 gone before the two sides can be two crates, since cargo takes no cycle.
 
@@ -20,8 +22,8 @@ PACKAGE_DIR of the root alone reads it, and a test that names that constant find
 A file outside the package is compiled in from the copy its build script makes and never from its place in the checkout.
 cargo writes down the absolute path of such a file, so a copy of the checkout at another path compiles the crate again.
 
-These last two are asked of the crates already cut out as well: every member of the workspace beside the core. What such
-a crate may name, cargo holds, so the layers say nothing of it.
+These last two are asked of the crates already cut out as well: every member of the workspace that has no map. What such
+a crate may name, cargo holds, so no layers say anything of it.
 
     crate_layers.py                     the check
     crate_layers.py --report            the size of each crate and what is left in the way
@@ -35,6 +37,7 @@ a crate may name, cargo holds, so the layers say nothing of it.
 
 import argparse
 import gc
+import glob
 import os
 import subprocess
 import sys
@@ -66,11 +69,11 @@ def spelled(path, item=None):
 
 
 class Layers:
-    """What a layers file declares, held to a crate."""
+    """What a layers file declares, held to a crate. `name` is the file's."""
 
-    def __init__(self, text):
+    def __init__(self, text, name="layers.toml"):
         declared = tomllib.loads(text)
-        self.root = declared["root"]
+        self.root, self.name = declared["root"], name
         self.step, self.closed, self.place, self.links = {}, set(), {}, {}
         self.placed, self.files = {}, {}
         for crate in declared["crate"]:
@@ -178,7 +181,7 @@ def link_faults(crate, layers):
             said = (f"{source.path}:{source.line(reference.at)}: {spelled(reference.module, reference.item)} ({below}) "
                     f"names {'::'.join(path)}")
             if path[0] not in layers.links:
-                yield (f"{said}, a crate layers.toml does not declare: add a `[[linked]]` entry that says which crates "
+                yield (f"{said}, a crate {layers.name} does not declare: add a `[[linked]]` entry that says which crates "
                        "may link it")
             elif layers.links[path[0]] is not None and below not in layers.links[path[0]]:
                 yield (f"{said}, which only {' and '.join(f'`{by}`' for by in layers.links[path[0]])} may link: a "
@@ -227,14 +230,14 @@ def read_manifest(at):
         return tomllib.load(file)
 
 
-def cut_out(core, manifest):
-    """The root files of the crates of the generator beside the core: of each member of the workspace that stands in
-    the generator's directory, the file its manifest names."""
+def cut_out(mapped, manifest):
+    """The root files of the crates of the generator beside those of `mapped`, which a map holds: of each member of the
+    workspace that stands in the generator's directory, the file its manifest names."""
     for member in manifest(".")["workspace"]["members"]:
         if member.split("/")[0] != GENERATOR:
             continue
         root = os.path.normpath(os.path.join(member, manifest(member).get("lib", {}).get("path", "src/lib.rs")))
-        if root != core:
+        if root not in mapped:
             yield root
 
 
@@ -404,11 +407,20 @@ def dependencies(manifest):
     return {name for table in tables for kind in ("dependencies", "dev-dependencies") for name in table.get(kind, {})}
 
 
-def crates_named(layers, names):
-    unknown = [n for n in names if n not in layers.step]
-    if unknown:
-        sys.exit(f"no crate is named {', '.join(unknown)}; the file declares {', '.join(layers.step)}")
-    return set(names)
+def maps():
+    """Every map beside this file: the core's, and that of each crate cut out of it that is to be cut again."""
+    for path in sorted(glob.glob(os.path.join(HERE, "layers*.toml"))):
+        with open(path, encoding="utf-8") as text:
+            yield Layers(text.read(), os.path.basename(path))
+
+
+def the_map_of(declared, names):
+    """The one map that declares every crate of `names`."""
+    found = [layers for layers in declared if all(name in layers.step for name in names)]
+    if len(found) != 1:
+        said = "; ".join(f"{layers.name}: {', '.join(layers.step)}" for layers in found or declared)
+        sys.exit(f"{'more than one map declares' if found else 'no map declares'} {', '.join(names)}. {said}")
+    return found[0]
 
 
 CASES = {
@@ -417,6 +429,7 @@ CASES = {
         pub mod low;
         pub mod high;
         pub mod beside;
+        pub mod given;
         #[path = "elsewhere/placed.rs"]
         mod placed;
         pub use high::Door as Way;
@@ -444,6 +457,7 @@ CASES = {
         fn by_root() { crate::Way::open(); }
         fn by_macro() { println!("{}", crate::high::IN_MACRO); }
         fn by_range() { let _ = 0..crate::high::by_path(); Kept { shut: 0, ..crate::high::Renamed::new() } }
+        fn by_given() { crate::given::Beyond::new(); crate::high::deep::Lent::new(); crate::given::Held::new(); }
         fn links() { sce_far::called(Vec::<u8>::new() as ::sce_far::Rooted); }
         #[cfg(test)]
         mod tests { use crate::high::Tested; fn uses() { sce_far::tested(); } }
@@ -465,8 +479,10 @@ CASES = {
         #[cfg(test)]
         mod tests { fn uses() { crate::low::probe(); } }
     """,
-    "high/deep.rs": "pub struct Grouped; pub fn by_super() {} pub fn through() {}",
+    "high/deep.rs": "pub use sce_far::Lent; pub struct Grouped; pub fn by_super() {} pub fn through() {}",
     "beside.rs": "use crate::high::*; fn by_glob() -> Door { Door::open() } fn root() { crate::root_fn() }",
+    # It gives another crate on whole, so a name it does not hold is no name of this one.
+    "given.rs": "pub use sce_far::*; pub struct Held;",
     "elsewhere/placed.rs": "fn far() { crate::high::Door::open(); }",
 }
 # Who may read the directory of the manifest: the constant, by itself or through a function, and nothing else.
@@ -501,7 +517,7 @@ modules = ["low", "placed"]
 name = "high"
 step = 2
 closed = true
-modules = ["high"]
+modules = ["high", "given"]
 [[crate]]
 name = "beside"
 step = 2
@@ -532,6 +548,7 @@ def self_test():
             ("by_import", "crate::high::deep::through", False),
             ("by_root", "crate::high::Door", False),
             ("by_macro", "crate::high::IN_MACRO", False),
+            ("by_given", "crate::given::Held", False),
             ("by_range", "crate::high::by_path", False),
             ("by_range", "crate::high::Renamed", False),
             (None, "crate::high::Tested", True),
@@ -557,7 +574,7 @@ def self_test():
         assert said == ["crate::low::links (low) names sce_far::Rooted",
                         "crate::low::links (low) names sce_far::called"], said
         said = " ".join(link_faults(crate, Layers(CASE_LAYERS.replace("sce_far", "sce_gone"))))
-        assert said.count("does not declare") == 3 and "`sce_gone` is named by no source" in said, said
+        assert said.count("does not declare") == 5 and "`sce_gone` is named by no source" in said, said
         # The directory of the manifest is read by the constant of the root alone.
         own = os.path.join(at, "own.rs")
         with open(own, "w", encoding="utf-8") as file:
@@ -574,17 +591,29 @@ def self_test():
             file.write(CASE_PLACES)
         said = [fault.removeprefix(f"{placed}:").split(":")[0] for fault in place_faults(Crate(placed))]
         assert said == ["6", "7", "8"], said
-        # The crates cut out are the members of the workspace in the generator's directory, but for the core.
+        # The crates cut out are the members of the workspace in the generator's directory, but for those of a map.
         members = {".": {"workspace": {"members": ["sce-build", "sce-build-far", "sce-build/src", "sce-build/crates/a"]}},
                    "sce-build": {"lib": {"path": "crates/top/lib.rs"}}, "sce-build/src": {"lib": {"path": "lib.rs"}},
                    "sce-build/crates/a": {"package": {}}}
-        said = list(cut_out("sce-build/src/lib.rs", members.__getitem__))
+        said = list(cut_out({"sce-build/src/lib.rs"}, members.__getitem__))
         assert said == ["sce-build/crates/top/lib.rs", "sce-build/crates/a/src/lib.rs"], said
+        said = list(cut_out({"sce-build/src/lib.rs", "sce-build/crates/a/src/lib.rs"}, members.__getitem__))
+        assert said == ["sce-build/crates/top/lib.rs"], said
+        # A command of some crates is of the one map that declares them all, and two maps may name a crate alike.
+        near = Layers(CASE_LAYERS)
+        far = Layers(CASE_LAYERS.replace('name = "beside"', 'name = "aside"'), "layers-x.toml")
+        assert the_map_of([near, far], ["aside", "high"]) is far and the_map_of([near, far], ["beside"]) is near
+        for names in (["beside", "aside"], ["high"], ["gone"]):
+            try:
+                the_map_of([near, far], names)
+                raise AssertionError(f"{names} is declared by no one map and was found in one")
+            except SystemExit as why:
+                assert ", ".join(names) in str(why), why
         # An entry of a module that is gone, and a module no entry places.
         said = " ".join(Layers(CASE_LAYERS.replace('"low", "placed"', '"low", "gone"')).faults(crate))
         assert "`gone` is placed" in said and "`placed` is placed in no crate" in said, said
         # An item placed apart from its module goes where its own entry says.
-        apart = Layers(CASE_LAYERS.replace('modules = ["high"]', 'modules = ["high", "low::Shut"]'))
+        apart = Layers(CASE_LAYERS.replace('modules = ["high", ', 'modules = ["high", "low::Shut", '))
         assert apart.of(("low",), "Shut") == "high" and apart.of(("low",), "Kept") == "low"
         # What a cut has to open: an item, a method, a field, a function of a type, an import and a module that are not
         # public, and no public one; no member the crate above does not see today, and none it asks for as what it is
@@ -617,22 +646,26 @@ def main():
         return self_test()
     # What is read stays to the end, and the collector, which looks for what does not, walks all of it again and again.
     gc.disable()
-    with open(os.path.join(HERE, "layers.toml"), encoding="utf-8") as text:
-        layers = Layers(text.read())
+    declared = list(maps())
     os.chdir(REPO)
-    crate = Crate(layers.root)
     if asked.report:
-        return report(crate, layers, sys.stdout)
+        for layers in declared:
+            print(f"{layers.root}, by {layers.name}")
+            report(Crate(layers.root), layers, sys.stdout)
+        return None
+    named = asked.into or asked.cut or asked.moves
+    if named:
+        layers = the_map_of(declared, named)
+        crate, named = Crate(layers.root), set(named)
     if asked.into:
-        named = crates_named(layers, asked.into)
         for site in back_references(crate, layers):
             if site.above in named:
                 print(site)
         return None
     if asked.cut:
-        return cut(crate, layers, crates_named(layers, asked.cut), sys.stdout)
+        return cut(crate, layers, named, sys.stdout)
     if asked.moves:
-        moves = cut_moves.Moves(crate, layers, crates_named(layers, asked.moves), tracked(), read_text)
+        moves = cut_moves.Moves(crate, layers, named, tracked(), read_text)
         if asked.apply is None:
             manifest = os.path.join(package_of(layers.root), "Cargo.toml")
             return cut_moves.show(moves, dependencies(manifest), sys.stdout)
@@ -641,16 +674,21 @@ def main():
         moved, changed = cut_moves.apply(moves, asked.apply)
         print(f"{moved} files moved and {changed} texts rewritten in {asked.apply}")
         return None
-    faults, remain = check(crate, layers)
-    beside = [Crate(root) for root in cut_out(layers.root, read_manifest)]
+    faults, held = [], []
+    for layers in declared:
+        crate = Crate(layers.root)
+        said, remain = check(crate, layers)
+        faults += said
+        code = sum(not s.test for s in remain)
+        held.append(f"{layers.name}: {len(crate.sources)} files in {len(layers.step)} crates, {len(layers.closed)} of "
+                    f"them closed; {code} back references remain, and {len(remain) - code} in tests")
+    beside = [Crate(root) for root in cut_out({layers.root for layers in declared}, read_manifest)]
     for each in beside:
         faults += [*manifest_faults(each), *place_faults(each)]
     if faults:
         sys.exit("\n".join(faults))
-    code = sum(not s.test for s in remain)
-    print(f"{len(crate.sources)} files in {len(layers.step)} crates, {len(layers.closed)} of them closed; "
-          f"{code} back references remain, and {len(remain) - code} in tests; {len(beside)} crates cut out, with "
-          f"{sum(len(each.sources) for each in beside)} files")
+    print("\n".join(held))
+    print(f"{len(beside)} crates cut out, with {sum(len(each.sources) for each in beside)} files")
     return None
 
 

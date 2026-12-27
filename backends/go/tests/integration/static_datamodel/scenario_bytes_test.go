@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 // A replay scenario as the Go replays read it (docs/SCE_ACCEPTED_SUBSET.md §2.18,
-// "A replay scenario"; sce-build/src/scenario_replay.rs). A byte string is
+// "A replay scenario"; sce-build/crates/emit/src/scenario_replay.rs). A byte string is
 // written `{"hex": "<digits>"}`, two hexadecimal digits a byte, either case, and
 // a machine's wire writes one as the text of its bytes, each byte the character
 // of that code point: a scenario is read into that spelling as it is read, every

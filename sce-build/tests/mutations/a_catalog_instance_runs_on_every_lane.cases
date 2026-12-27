@@ -31,9 +31,9 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build -p sce-gen-core --features cli --lib catalog_instance
-mutation_targets sce-build/crates/facade/action/tree.rs sce-build/src/conformance.rs
-mutation_oracles sce-build/crates/facade/action/tree.rs sce-build/src/conformance.rs
+mutation_tests -p sce-build -p sce-gen-emit --features cli --lib catalog_instance
+mutation_targets sce-build/crates/facade/action/tree.rs sce-build/crates/emit/src/conformance.rs
+mutation_oracles sce-build/crates/facade/action/tree.rs sce-build/crates/emit/src/conformance.rs
 
 # Two instances of one generic become one member, the generic given nothing.
 mutation_case "a catalog member drops the flags of its fixture's arguments" <<'PY'
@@ -58,21 +58,21 @@ PY
 
 # The harness derives what it builds from the generic, `$E` and all.
 mutation_case "a reader of an instance fixture's document reads the generic" <<'PY'
-edit("sce-build/src/conformance.rs",
+edit("sce-build/crates/emit/src/conformance.rs",
      "            Some(instance) => Ok(instance.text),\n            None => read_document(&self.path)\n",
      "            Some(_) | None => read_document(&self.path)\n")
 PY
 
 # A harness spells a name no lane wrote a unit under.
 mutation_case "a fixture named otherwise than its unit is let through" <<'PY'
-edit("sce-build/src/conformance.rs",
+edit("sce-build/crates/emit/src/conformance.rs",
      "    if fixture.name != snake {\n",
      "    if false && fixture.name != snake {\n")
 PY
 
 # A harness calls a function the unit does not define.
 mutation_case "a function named otherwise than its unit is let through" <<'PY'
-edit("sce-build/src/conformance.rs",
+edit("sce-build/crates/emit/src/conformance.rs",
      "            .find(|language| called(*language) != unit_symbol(*language))\n",
      "            .find(|_| false)\n")
 PY
@@ -88,7 +88,7 @@ PY
 # The entry's instance is named for the fixture and written under a file the
 # Rust harness does not include.
 mutation_case "an instance is compiled under its fixture's name" <<'PY'
-edit("sce-build/src/conformance.rs",
+edit("sce-build/crates/emit/src/conformance.rs",
      "        if self.arguments.is_empty() {\n            return Ok(crate::DocumentLabel::symmetric(fixture_name));\n",
      "        if true || self.arguments.is_empty() {\n            return Ok(crate::DocumentLabel::symmetric(fixture_name));\n")
 PY

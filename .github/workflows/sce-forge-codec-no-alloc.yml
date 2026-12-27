@@ -48,8 +48,8 @@ on:
       - 'tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2'
       - 'tools/codegen/templates/_macros/forge_rust_storage.jinja2'
       - 'tools/codegen/templates/_macros/forge_rust_table.jinja2'
-      - 'sce-build/src/forge/generator.rs'
-      - 'sce-build/src/forge/generator/**'
+      - 'sce-build/crates/emit/src/forge/generator.rs'
+      - 'sce-build/crates/emit/src/forge/generator/**'
       - 'tests/forge/expected/codec_*.rs'
       - 'tests/forge/expected/views/*.rs'
       # What cargo reads of the generator crate to build it, and the fixtures
@@ -88,8 +88,8 @@ on:
       - 'tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2'
       - 'tools/codegen/templates/_macros/forge_rust_storage.jinja2'
       - 'tools/codegen/templates/_macros/forge_rust_table.jinja2'
-      - 'sce-build/src/forge/generator.rs'
-      - 'sce-build/src/forge/generator/**'
+      - 'sce-build/crates/emit/src/forge/generator.rs'
+      - 'sce-build/crates/emit/src/forge/generator/**'
       - 'tests/forge/expected/codec_*.rs'
       - 'tests/forge/expected/views/*.rs'
       # What cargo reads of the generator crate to build it, and the fixtures

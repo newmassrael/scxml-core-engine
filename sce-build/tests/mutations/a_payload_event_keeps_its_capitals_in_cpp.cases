@@ -15,11 +15,11 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test a_payload_event_keeps_its_capitals_in_cpp
-mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
 mutation_oracles sce-build/tests/a_payload_event_keeps_its_capitals_in_cpp.rs
 
 mutation_case "the payload lift lowers the rest of the event name" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    filters::to_cpp_event_variant(std::borrow::Cow::Borrowed(event))
 }''',
      r'''    let token = event.replace(['.', '-'], "_");

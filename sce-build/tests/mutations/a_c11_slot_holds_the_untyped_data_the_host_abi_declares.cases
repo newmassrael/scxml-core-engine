@@ -24,29 +24,29 @@
 # it a second time with every test it holds.
 
 mutation_tests -p sce-build --features cli --test a_c11_machine_sizes_its_event_data_slot untyped
-mutation_targets sce-build/src/forge/generator.rs sce-build/src/generator.rs sce-build/src/forge/c11_reasons.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs sce-build/crates/emit/src/generator.rs sce-build/src/forge/c11_reasons.rs
 mutation_oracles sce-build/tests/a_c11_machine_sizes_its_event_data_slot.rs
 
 mutation_case "a static machine holds no untyped data" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "    } else {\n        crate::forge::c11_reasons::UNTYPED_EVENT_DATA.max_len\n    };\n",
      "    } else {\n        0\n    };\n")
 PY
 
 mutation_case "a script machine relies on the untyped bound" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "    let untyped = if model.needs_script_engine {\n",
      "    let untyped = if false {\n")
 PY
 
 mutation_case "the machine checks no untyped bound" <<'PY'
-edit("sce-build/src/generator.rs",
+edit("sce-build/crates/emit/src/generator.rs",
      "    if data_slot.untyped > 0 {\n        crate::forge::c11_reasons::hold_bound(",
      "    if data_slot.untyped == u64::MAX {\n        crate::forge::c11_reasons::hold_bound(")
 PY
 
 mutation_case "the slot leaves the untyped data out" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "            .max(self.untyped)\n            .max(self.seam_breaches);\n",
      "            .max(0)\n            .max(self.seam_breaches);\n")
 PY

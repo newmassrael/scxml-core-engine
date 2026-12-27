@@ -11,10 +11,10 @@
 //!
 //! The orders are the ones the machine's template numbers by, read from the
 //! same lists: the rows of [`DocumentTables::of`] for the states, and
-//! [`crate::generator::rust_numbered_events`] for the events, each written as
+//! [`crate::analyzer::rust_numbered_events`] for the events, each written as
 //! the machine's `get_event_name` writes it. Both are read from the model the
 //! Rust machine is generated from, with its mesh routes lowered, as
-//! [`crate::generator::generate_rust_within`] reads it.
+//! `generator::generate_rust_within` reads it.
 
 use crate::document_tables::{DocumentTables, TablesError};
 use crate::model::SCXMLModel;
@@ -44,13 +44,13 @@ impl NameTable {
     /// The table of the Rust machine generated from `model`.
     pub fn of_rust(model: &SCXMLModel) -> Result<Self, TablesError> {
         let lowered =
-            crate::host_processor_analyzer::lower_mesh(model, crate::generator::Language::Rust);
+            crate::host_processor_analyzer::lower_mesh(model, crate::language::Language::Rust);
         let model = lowered.as_ref();
         let tables = DocumentTables::of(model)?;
         let states = tables.states.iter().map(|row| row.id.clone()).collect();
-        let mut events: Vec<String> = crate::generator::rust_numbered_events(model)
+        let mut events: Vec<String> = crate::analyzer::rust_numbered_events(model)
             .into_iter()
-            .map(|name| crate::filters::event_wire_name(name.to_string()))
+            .map(|name| crate::analyzer::event_wire_name(name.to_string()))
             .collect();
         events.push(String::new());
         Ok(NameTable {

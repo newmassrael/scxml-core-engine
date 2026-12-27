@@ -27,18 +27,18 @@ publish = false
 document-private-items = true
 
 [dependencies]
-# The documents drawn, and what the core says of each. Its defaults are forwarded by the
-# table below.
-sce-gen-core = { path = "../../src", default-features = false }
+# The records of a design a figure quotes, and by it the documents drawn and what the core says
+# of each. Its defaults are forwarded by the table below.
+sce-gen-emit = { path = "../emit", default-features = false }
 # The figures as one JSON document. `float_roundtrip` as the core asks for it, whose manifest
 # says why.
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [features]
-# The core's own defaults and none of this crate's, so that a build of either package with its
-# defaults compiles one core. The package `sce-build` forwards it.
-default = ["sce-gen-core/default"]
+# The defaults of what this crate stands on and none of its own, so that a build of any package
+# with its defaults compiles one core. The package `sce-build` forwards it.
+default = ["sce-gen-emit/default"]
 
 [dev-dependencies]
 # Holds the JSON document to its published schema (`schemas/sce-diagram.v1.schema.json`).

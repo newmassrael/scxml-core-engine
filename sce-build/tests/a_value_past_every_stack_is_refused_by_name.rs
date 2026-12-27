@@ -172,7 +172,7 @@ fn builds_in_place(code: &str) -> bool {
 /// slot. Turns red when the template writes `new`, `new_with_session_id`,
 /// `new_with_identity` or `Default` for it again, or drops
 /// `new_with_identity_in_place` (`built_only_in_place` in `render_rust`,
-/// `sce-build/src/generator.rs`, or `by_value` in
+/// `sce-build/crates/emit/src/generator.rs`, or `by_value` in
 /// `tools/codegen/templates/rust/state_machine.rs.jinja2`), or when the
 /// measure stops multiplying a list's bound (`reserved` in
 /// `sce-build/src/forge/inline_size.rs`).
@@ -312,8 +312,8 @@ fn placed_as_reader(platform: &str) -> String {
 /// The refusal of a machine nothing places offers its `platform` as the repair,
 /// a program can read it, and it names the machine by the key its deployment
 /// gives it. Turns red when `unplaced` (`render_rust`,
-/// `sce-build/src/generator.rs`) is `None` for it, or when
-/// `apply_deploy_model_mutations` (`sce-build/src/lib.rs`) stops saying the key.
+/// `sce-build/crates/emit/src/generator.rs`) is `None` for it, or when
+/// `apply_deploy_model_mutations` (`sce-build/crates/emit/src/lib.rs`) stops saying the key.
 #[test]
 fn a_machine_nothing_places_is_offered_its_platform() {
     let offer = |machine: &str| {
@@ -338,7 +338,7 @@ fn a_machine_nothing_places_is_offered_its_platform() {
 /// A machine whose platform is stated is not offered one, on a microcontroller
 /// by the build or by the deployment, nor on a hosted system whose stack is too
 /// small. Turns red when `unplaced` (`render_rust`,
-/// `sce-build/src/generator.rs`) names a machine whose class is stated.
+/// `sce-build/crates/emit/src/generator.rs`) names a machine whose class is stated.
 #[test]
 fn a_machine_whose_platform_is_stated_is_offered_no_other() {
     assert_eq!(
@@ -360,7 +360,7 @@ fn a_machine_whose_platform_is_stated_is_offered_no_other() {
 /// A machine nothing places is offered no platform where the heap would not hold
 /// the payload either: its numbers alone are past the stack, 64 records of 64
 /// records of 64 numbers. Turns red when `unplaced` (`render_rust`,
-/// `sce-build/src/generator.rs`) stops asking whether the payload fits there.
+/// `sce-build/crates/emit/src/generator.rs`) stops asking whether the payload fits there.
 #[test]
 fn a_payload_no_heap_would_hold_is_offered_no_platform() {
     let schema = |name: &str, import: &str, fields: &str| {
@@ -481,7 +481,7 @@ fn placed(document: &str, platform: &str) -> Result<String, String> {
 /// of 64 KiB, which fits the default, is past a stack of 32 KiB and is built
 /// only in place there, and keeps its by-value constructors on a stack of
 /// 128 KiB. Turns red when the deployment's `platform.stack_budget` stops
-/// reaching the model (`apply_deploy_model_mutations`, `sce-build/src/lib.rs`).
+/// reaching the model (`apply_deploy_model_mutations`, `sce-build/crates/emit/src/lib.rs`).
 #[test]
 fn a_deployment_states_the_stack_its_threads_are_given() {
     let small_stack = deployed(&frames(16), 32_768);
@@ -528,7 +528,7 @@ fn built_by_script(document: &str, target_os: &str) -> Result<String, String> {
 /// constructor; on a target with no system it keeps them in itself, and the
 /// machine past the stack is built only in place, while one that fits keeps
 /// its by-value constructors. Turns red when `compile_scxml_configured`
-/// (`sce-build/src/lib.rs`) stops reading `CARGO_CFG_TARGET_OS`, or
+/// (`sce-build/crates/emit/src/lib.rs`) stops reading `CARGO_CFG_TARGET_OS`, or
 /// `PlatformClass::of_target_os` reads `linux` as a microcontroller.
 #[test]
 fn a_build_script_builds_for_the_class_of_its_target() {

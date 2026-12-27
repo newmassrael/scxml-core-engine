@@ -30,6 +30,7 @@ use crate::filters;
 use crate::forge::body_reads::{BodyReadSites, ColdCodecs, HotCodecs, InlineDecode};
 use crate::forge::diagnostic::{Diagnostic, ToDiagnostics};
 use crate::forge::error::{ForgeError, Located, RelatedRole};
+use crate::generator::LanguageTemplates;
 use crate::manifest::{
     ArtifactEntry, DeployInfo, LanguageVerdict, Manifest, ManifestKind, RejectedInfo,
 };
@@ -1884,7 +1885,7 @@ fn build_manifest<'a>(
 /// default standing and keeps such a run byte-identical to one from before
 /// the flag existed.
 ///
-/// The refusal follows the mesh-rpc shape in `sce-build/src/generator.rs`:
+/// The refusal follows the mesh-rpc shape in `sce-build/crates/emit/src/generator.rs`:
 /// name what was asked, name what this backend can do, and name what would
 /// lift the refusal — never emit a best effort. A backend half-migrated
 /// across the seam would otherwise produce an artifact that hands ONE engine
@@ -9409,7 +9410,7 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
     // codecs the build names hot are codecs of that set, each, or the run is
     // refused before any document of it is generated (docs/adr/0139).
     let documents: Vec<String> = units.iter().map(|unit| unit.document.clone()).collect();
-    let sites = BodyReadSites::of_documents(&documents, &include_dirs, |_| args.views);
+    let sites = crate::forge::body_reads::of_documents(&documents, &include_dirs, |_| args.views);
     // A build that gives its list of hot roots declares its lists, one that
     // names no codec among them (docs/adr/0180, D1), and the chains it walks
     // in place (docs/adr/0225, D7); an empty name is what
@@ -17412,7 +17413,7 @@ fn cmd_deployment(args: DeploymentArgs, error_format: ErrorFormat) {
         Some(roots) => {
             let units = reach_named_documents(&scxml_paths, &include_dirs, None, error_format);
             let set: Vec<String> = units.iter().map(|unit| unit.document.clone()).collect();
-            let sites = BodyReadSites::of_documents(&set, &include_dirs, |_| false);
+            let sites = crate::forge::body_reads::of_documents(&set, &include_dirs, |_| false);
             let named = |names: &[String]| -> Vec<String> {
                 names
                     .iter()

@@ -50,8 +50,8 @@ use crate::forge::error::{ForgeError, GenerateError, Located};
 use crate::forge::payload_record::describe;
 use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::ValueType;
-use crate::generator::Language;
 use crate::host_processor_analyzer::{visit_actions_mut, walk_model_actions};
+use crate::language::Language;
 use crate::model::{Action, ContentSite, Datamodel, SCXMLModel};
 use crate::scxml_semantic::ScxmlSemanticError;
 
@@ -171,7 +171,7 @@ impl Refused {
     }
 
     /// The refusal of the send as a whole, which reads its type.
-    pub(crate) fn whole(rule: impl Into<String>) -> Self {
+    pub fn whole(rule: impl Into<String>) -> Self {
         Self {
             rule: rule.into(),
             attr: None,
@@ -1028,8 +1028,8 @@ pub fn derive_reads(model: &mut SCXMLModel, diag_label: &str) -> Result<(), Loca
         }) else {
             continue;
         };
-        let suffix = crate::filters::to_pascal_case(info.base.field_suffix.clone());
-        let snake = crate::filters::to_snake_case(info.base.field_suffix.clone());
+        let suffix = crate::letter_case::to_pascal_case(info.base.field_suffix.clone());
+        let snake = crate::letter_case::to_snake_case(info.base.field_suffix.clone());
         let entry_alias = format!("JournalEntryOf{suffix}");
         let result_alias = format!("{}Of{suffix}", info.result_schema);
         for alias in [&entry_alias, &result_alias] {

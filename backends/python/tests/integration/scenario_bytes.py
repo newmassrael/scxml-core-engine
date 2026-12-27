@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 """A replay scenario as the Python replays read it (docs/SCE_ACCEPTED_SUBSET.md
-§2.18, "A replay scenario"; sce-build/src/scenario_replay.rs).
+§2.18, "A replay scenario"; sce-build/crates/emit/src/scenario_replay.rs).
 
 A byte string is written ``{"hex": "<digits>"}``, two hexadecimal digits a
 byte, either case, and a machine's wire writes one as the text of its bytes,

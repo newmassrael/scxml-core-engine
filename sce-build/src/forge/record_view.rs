@@ -81,7 +81,7 @@ pub type Derived = (String, EventSchemaModel, ScopedRecord);
 
 /// The fields of a record view, each with its type, and the scope they name
 /// the records of their types in.
-pub(crate) type ViewFields = (Vec<(String, ValueType)>, TypeScope);
+pub type ViewFields = (Vec<(String, ValueType)>, TypeScope);
 
 /// The field of a message type's record view that holds its codec's variant.
 pub const ARM_FIELD: &str = "arm";
@@ -96,7 +96,10 @@ const OTHER_ARM_RECORD: &str = "other-arm";
 /// The alias of the record a link derives for the record view of the codec
 /// named `codec` (docs/adr/0111, D1): `<Codec>View`.
 pub fn view_alias(codec: &str) -> String {
-    format!("{}View", crate::filters::to_pascal_case(codec.to_string()))
+    format!(
+        "{}View",
+        crate::letter_case::to_pascal_case(codec.to_string())
+    )
 }
 
 /// What follows `#` in the identity of the record view of a message type
@@ -143,11 +146,11 @@ pub(crate) enum Reach {
 
 /// A codec as the record view reads it: its model, its imports, the directory
 /// they resolve against, and the identity of its document.
-pub(crate) struct ReadCodec {
-    pub(crate) model: CodecModel,
-    pub(crate) imports: Vec<ForgeImport>,
-    pub(crate) dir: PathBuf,
-    pub(crate) identity: String,
+pub struct ReadCodec {
+    pub model: CodecModel,
+    pub imports: Vec<ForgeImport>,
+    pub dir: PathBuf,
+    pub identity: String,
 }
 
 /// The codec `alias` names among `imports`, which resolve against `dir`, read;
@@ -180,7 +183,7 @@ fn read_import(dir: &Path, import: &ForgeImport) -> Option<ReadCodec> {
 
 /// Why the record view of a codec is not derived.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Refused {
+pub enum Refused {
     /// A codec the view holds could not be read, in these words.
     Unread(String),
     /// The record view has no form for what the value holds.
@@ -272,7 +275,7 @@ pub fn message_view(dir: &Path, import: &ForgeImport) -> Result<MessageView, For
 pub fn named_messages(
     parsed: &ParsedForge,
     dir: &Path,
-    language: crate::generator::Language,
+    language: crate::language::Language,
 ) -> Result<Vec<MessageView>, (ForgeError, Option<u32>)> {
     let names = matches!(
         parsed.document,
@@ -435,7 +438,7 @@ pub fn hold_message_enums(model: &mut crate::model::SCXMLModel, base_dir: &Path)
         .filter(|import| import.kind == ForgeKind::Codec)
         .filter_map(|import| message_view(base_dir, import).ok())
         .collect();
-    let spelled = |name: &str| crate::filters::to_pascal_case(name.to_string());
+    let spelled = |name: &str| crate::letter_case::to_pascal_case(name.to_string());
     for view in views {
         let mut tags: Vec<ScopedEnum> = Vec::new();
         for (_, _, scoped) in &view.made {
@@ -536,7 +539,7 @@ impl Views {
     /// order, and none the encoding derives (a count, a length, a flag a gated
     /// field is announced by). A nested codec's view is made a record of its
     /// own ([`Self::record`]).
-    pub(crate) fn fields(&mut self, codec: &ReadCodec) -> Result<ViewFields, Refused> {
+    pub fn fields(&mut self, codec: &ReadCodec) -> Result<ViewFields, Refused> {
         self.fields_written(codec, &[])
     }
 
@@ -576,8 +579,11 @@ impl Views {
         let mut scope = TypeScope::default();
         match self.reach {
             Reach::Link => {
-                let roles =
-                    crate::codec_roles_of_document(&codec.model, &codec.imports, &codec.dir);
+                let roles = crate::forge::imported_codec::codec_roles_of_document(
+                    &codec.model,
+                    &codec.imports,
+                    &codec.dir,
+                );
                 for field in &codec.model.fields {
                     if matches!(
                         roles.role_of(&ElementId::Field(field.id.clone())),
@@ -1046,7 +1052,7 @@ impl Views {
     /// its record's name and the event it travels under. A message type's view
     /// is told apart by its identity ([`MESSAGE_VIEW`]), which names the
     /// native unit it is generated as ([`record_unit`]).
-    pub(crate) fn view(&mut self, codec: &ReadCodec) -> Result<(String, ScopedRecord), Refused> {
+    pub fn view(&mut self, codec: &ReadCodec) -> Result<(String, ScopedRecord), Refused> {
         self.view_written(codec, &[])
     }
 
@@ -1061,7 +1067,7 @@ impl Views {
         let (alias, record, event, made) = match self.reach {
             Reach::Link => {
                 let alias = view_alias(&codec.model.name);
-                let record = crate::filters::to_snake_case(alias.clone());
+                let record = crate::letter_case::to_snake_case(alias.clone());
                 (
                     alias,
                     record,
@@ -1154,7 +1160,7 @@ impl Views {
 
 /// A field of a codec as a message type's record view holds it
 /// ([`held_fields`]).
-pub(crate) enum Held<'a> {
+pub enum Held<'a> {
     /// The field whole, under its own id.
     Whole(&'a CodecField),
     /// A carrier of flags some of which the encoding derives or the codec's
@@ -1203,12 +1209,12 @@ impl FlagPart {
 }
 
 /// The narrowest unsigned integer that holds `width` bits.
-pub(crate) fn bits_type(width: u32) -> SceType {
+pub fn bits_type(width: u32) -> SceType {
     narrowest_unsigned(i128::from(bits_mask(width)))
 }
 
 /// `width` bits, all set.
-pub(crate) fn bits_mask(width: u32) -> u64 {
+pub fn bits_mask(width: u32) -> u64 {
     flag_bits(0, width)
 }
 
@@ -1229,7 +1235,11 @@ pub(crate) fn held_fields<'a>(
     codec: &'a ReadCodec,
     written: &[ElementId],
 ) -> Result<Vec<Held<'a>>, Refused> {
-    let roles = crate::codec_roles_of_document(&codec.model, &codec.imports, &codec.dir);
+    let roles = crate::forge::imported_codec::codec_roles_of_document(
+        &codec.model,
+        &codec.imports,
+        &codec.dir,
+    );
     let derived = |id: ElementId| {
         written.contains(&id) || matches!(roles.role_of(&id), Some(Role::Derived(_)))
     };
@@ -1300,7 +1310,7 @@ pub(crate) fn held_fields<'a>(
 /// The field of a view that holds the flag `flag` of the carrier `carrier`:
 /// `<carrier>_<flag>` in snake case.
 fn part_id(carrier: &str, flag: &str) -> String {
-    crate::filters::to_snake_case(format!("{carrier}_{flag}"))
+    crate::letter_case::to_snake_case(format!("{carrier}_{flag}"))
 }
 
 /// Why the record `record` holds no field `field`, where it is the record view
@@ -1335,7 +1345,11 @@ pub fn left_out(record: &ScopedRecord, field: &str) -> Option<String> {
 /// [`left_out`] of the codec `codec`, whose holder writes the flags `written`
 /// of it.
 fn element_left_out(codec: &ReadCodec, written: &[ElementId], field: &str) -> Option<String> {
-    let roles = crate::codec_roles_of_document(&codec.model, &codec.imports, &codec.dir);
+    let roles = crate::forge::imported_codec::codec_roles_of_document(
+        &codec.model,
+        &codec.imports,
+        &codec.dir,
+    );
     let derived_from = |id: &ElementId| match roles.role_of(id) {
         Some(Role::Derived(by)) => Some(
             by.iter()
@@ -1458,7 +1472,7 @@ pub(crate) fn peek_written(
 pub(crate) fn other_tag(codec: &CodecModel, variant: &CodecVariant) -> Option<(String, SceType)> {
     let part = |flag: &crate::forge::model::FlagDef| {
         (
-            crate::filters::to_snake_case(flag.name.clone()),
+            crate::letter_case::to_snake_case(flag.name.clone()),
             bits_type(flag.width),
         )
     };

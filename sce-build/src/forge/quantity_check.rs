@@ -52,7 +52,7 @@ pub fn check(
     // InferredType through type_ctx, which the walker sees just like
     // any local field). Pass an empty slice so the per-kind builders
     // populate only the local field types.
-    let imports: &[crate::forge::generator::ImportContext] = &[];
+    let imports: &[crate::forge::import_context::ImportContext] = &[];
 
     match &parsed.document {
         ForgeDocument::Transform(m) => {
@@ -75,7 +75,7 @@ pub fn check(
 
 fn check_transform(
     m: &TransformModel,
-    imports: &[crate::forge::generator::ImportContext],
+    imports: &[crate::forge::import_context::ImportContext],
     label: &str,
 ) -> Result<(), Located<crate::forge::error::ForgeError>> {
     // A cell carries its field's quantity, so `previous(celsius) + kelvin`
@@ -95,7 +95,7 @@ fn check_transform(
 
 fn check_condition(
     m: &ConditionModel,
-    imports: &[crate::forge::generator::ImportContext],
+    imports: &[crate::forge::import_context::ImportContext],
     label: &str,
 ) -> Result<(), Located<crate::forge::error::ForgeError>> {
     let ctx = type_ctx::condition(m, imports);
@@ -109,7 +109,7 @@ fn check_condition(
 
 fn check_validator(
     m: &ValidatorModel,
-    imports: &[crate::forge::generator::ImportContext],
+    imports: &[crate::forge::import_context::ImportContext],
     label: &str,
 ) -> Result<(), Located<crate::forge::error::ForgeError>> {
     let ctx = type_ctx::validator(m, imports);

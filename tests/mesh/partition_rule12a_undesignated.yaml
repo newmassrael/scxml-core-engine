@@ -1,7 +1,7 @@
 # SCE Mesh §14 rule 12 — distributed parallel with no root claimant.
 #
 # Expected diagnostic: mesh/partition-parallel-root-undesignated
-# Fires from: sce-build/src/mesh/partitions.rs
+# Fires from: sce-build/crates/emit/src/mesh/partitions.rs
 #             validate_parallel_root_designation — Pass 2b
 #
 # <parallel id="root">'s regions `left` and `right` live in two

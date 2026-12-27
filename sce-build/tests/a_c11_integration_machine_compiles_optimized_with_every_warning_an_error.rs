@@ -106,7 +106,7 @@ fn compiler(test: &str) -> Option<PathBuf> {
 /// address, and the call may fail and write nothing: the local is zeroed where
 /// it is declared, so it holds a value on every path the optimizer follows.
 /// Red if the local a call writes is declared with no value
-/// (`c11_local_a_call_writes`, `sce-build/src/forge/generator.rs`):
+/// (`c11_local_a_call_writes`, `sce-build/crates/emit/src/forge/generator.rs`):
 /// `applied.fault` and the number read from it, `v`, may be used
 /// uninitialized.
 #[test]

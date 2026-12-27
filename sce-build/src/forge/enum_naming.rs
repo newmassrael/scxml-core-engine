@@ -38,13 +38,14 @@
 //! spelling a reference differently from its declaration — which is the
 //! only way this pair can break.
 
-use crate::filters;
-use crate::generator::Language;
+use crate::letter_case;
+
+use crate::language::Language;
 
 /// `InterConfigFuelType` → `INTER_CONFIG_FUEL_TYPE`. Private so the two
 /// public functions stay the only way a caller learns a spelling.
 fn to_upper_snake(s: &str) -> String {
-    filters::to_snake_case(s.to_string()).to_uppercase()
+    letter_case::to_snake_case(s.to_string()).to_uppercase()
 }
 
 /// The identifier a backend emits for `variant` IN THE ENUM'S OWN
@@ -55,7 +56,7 @@ pub fn variant_ident(lang: Language, enum_name: &str, variant: &str) -> String {
     match lang {
         // C++ / Rust scope members under the type, so the member itself
         // is a plain PascalCase identifier.
-        Language::Cpp | Language::Rust => filters::to_pascal_case(variant.to_string()),
+        Language::Cpp | Language::Rust => letter_case::to_pascal_case(variant.to_string()),
         // Kotlin / Python also scope members under the type; their
         // convention for a constant member is SCREAMING_SNAKE.
         Language::Kotlin | Language::Python => to_upper_snake(variant),
@@ -65,13 +66,13 @@ pub fn variant_ident(lang: Language, enum_name: &str, variant: &str) -> String {
         // `case internal` is rejected, and `case init` is read as the
         // initializer where a leading dot or a `switch` names it
         // (`reader_names::is_reserved_word`).
-        Language::Swift => filters::to_camel_case(variant.to_string()),
+        Language::Swift => letter_case::to_camel_case(variant.to_string()),
         // Go has no member scoping: an exported constant is a
         // package-level PascalCase identifier, prefixed by its type.
         Language::Go => format!(
             "{}{}",
-            filters::to_pascal_case(enum_name.to_string()),
-            filters::to_pascal_case(variant.to_string())
+            letter_case::to_pascal_case(enum_name.to_string()),
+            letter_case::to_pascal_case(variant.to_string())
         ),
         // C has no namespace mechanism at all — members land in the
         // global scope, so the type name is part of the identifier.
@@ -85,7 +86,7 @@ pub fn variant_ident(lang: Language, enum_name: &str, variant: &str) -> String {
 /// variant spelling so the declaration and every caller of its functions — the
 /// conformance fragment among them — derive it once.
 pub fn c11_function_prefix(enum_name: &str) -> String {
-    filters::to_snake_case(enum_name.to_string())
+    letter_case::to_snake_case(enum_name.to_string())
 }
 
 /// How an expression in ANOTHER document refers to that variant.
@@ -127,7 +128,7 @@ pub fn variant_ref(lang: Language, qualified_type: &str, enum_name: &str, varian
             Some((pkg, _)) => format!("{pkg}.{ident}"),
             None => format!(
                 "{qualified_type}{}",
-                filters::to_pascal_case(variant.to_string())
+                letter_case::to_pascal_case(variant.to_string())
             ),
         },
         // C11: the identifier is already globally unique by construction
@@ -294,7 +295,7 @@ mod tests {
     #[test]
     fn no_backend_spells_two_variants_the_folds_keep_apart_as_one_enumerator() {
         for &lang in Language::ALL {
-            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+            crate::test_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
                 &format!("{lang:?}: the enumerator of a variant"),
                 |variant| Some(variant_ident(lang, "pair_kind", variant)),
             );

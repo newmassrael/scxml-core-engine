@@ -58,6 +58,7 @@
 //! for ever, and one that takes an instance by its identity
 //! ([`InstanceOf::added`]) meets each once.
 
+use crate::document_source::DocumentLabel;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -81,7 +82,6 @@ use crate::forge::type_param::{
 };
 use crate::forge::value_type::{Bound, MapOrder, TypeOf, TypeScope, WrittenType};
 use crate::parser::escape_xml_attribute;
-use crate::DocumentLabel;
 
 mod expansion;
 

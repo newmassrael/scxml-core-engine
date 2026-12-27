@@ -29,8 +29,8 @@
 
 mutation_tests -p sce-build --features cli --test a_value_constraint_is_refused_by_decode_and_encode
 mutation_targets tools/codegen/templates/forge/c/codec.h.jinja2
-mutation_targets sce-build/src/forge/generator.rs
-mutation_targets sce-build/src/forge/generator/c11_source.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/c11_source.rs
 # Read at run time: the C compiler the test runs reads the header off this tree,
 # and no Rust binary of the round compiles it in.
 mutation_runtime_targets backends/c/forge-runtime/include/sce/c/forge/codec.h
@@ -54,7 +54,7 @@ PY
 # A range of both ends holds a value past both ends alone, which none is.
 # Killed by the frames of header 0 and 0x80 and of port 0 and 0xFFF1.
 mutation_case "a C11 range of both ends refuses no value" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    let either = if lang == Language::Python { "or" } else { "||" };''',
      r'''    let either = if lang == Language::Python { "or" } else { "&&" };''')
 PY
@@ -62,14 +62,14 @@ PY
 # Killed by the frame that holds the least end of each range, count 1 among
 # them.
 mutation_case "a C11 range with no most end refuses its least end" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        (Some(least), None) => Some(format!("{value} < {}", literal(least))),''',
      r'''        (Some(least), None) => Some(format!("{value} <= {}", literal(least))),''')
 PY
 
 # Killed by the text of the decode, which compares level with 100.
 mutation_case "a C11 range with no least end refuses its most end" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        (None, Some(most)) => Some(format!("{value} > {}", literal(most))),''',
      r'''        (None, Some(most)) => Some(format!("{value} >= {}", literal(most))),''')
 PY
@@ -77,7 +77,7 @@ PY
 # The decode holds the bytes it read without judging them. Killed by the frames
 # of a key and a token of zeros, and empty.
 mutation_case "a C11 decode holds a byte string of zeros" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        "{}{}",
         c11_bytes_rule_check(field, src, indent),''',
      r'''        "{}{}",
@@ -89,7 +89,7 @@ PY
 # that prints none leaves unwritten and the generator then refuses itself. Killed
 # by the values the driver encodes, each of which breaks one rule.
 mutation_case "the C11 encode writes a value that breaks a rule" <<'PY'
-edit("sce-build/src/forge/generator/c11_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/c11_source.rs",
      r'''        out.push_str(&refuse_if(
             &where_written(field, check.guard, broken),''',
      r'''        String::new().push_str(&refuse_if(
@@ -108,7 +108,7 @@ PY
 # printed from its plan, testing an optional as its value. Killed by
 # `a_c11_codec_refuses_a_rule_of_a_gated_element_by_name`.
 mutation_case "a C11 rule of an element a gate decides is printed" <<'PY'
-edit("sce-build/src/forge/generator/c11_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/c11_source.rs",
      r'''        if plan.presence(field) != Presence::Always || plan.roles.group_of(&field.id).is_some() {''',
      r'''        if false {''')
 PY
@@ -120,7 +120,7 @@ PY
 # called from one place, and a mutant that drops the call leaves it dead code,
 # which does not compile under `-D warnings`.
 mutation_case "a C11 codec on the template's encode keeps its rule" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    let construct = own_value_constraint_refusal(lang, m)?;''',
      r'''    let construct = own_value_constraint_refusal(lang, m).filter(|_| false)?;''')
 PY

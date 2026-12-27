@@ -7,7 +7,7 @@
 // runtime fixture, Stage D). This TU is the always-on static gate that
 // the codegen renders the §16.7 SOMEIP row-8 wire shape correctly for
 // BOTH machines — without it, a regression in the machine-liveness
-// emit branch (sce-build/src/mesh/transport/someip.rs::
+// emit branch (sce-build/crates/emit/src/mesh/transport/someip.rs::
 // assign_machine_liveness_service_ids or the jinja2 template's
 // `someip_machine_liveness_service_id_self_hex` block) would only
 // surface in the runtime test, which is skipped in fresh checkouts and

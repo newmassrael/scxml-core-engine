@@ -285,7 +285,7 @@ fn rust_takes_the_read_and_another_backend_refuses_it_by_name() {
 }
 
 /// Pinned by the call of `composed_uses_unlowered` in `render_rust`
-/// (`sce-build/src/generator.rs`), which asks `ComposedLowering::of` on every
+/// (`sce-build/crates/emit/src/generator.rs`), which asks `ComposedLowering::of` on every
 /// profile, and by `RustComposed::list_type` (docs/adr/0086, section 7.4): a
 /// machine built without an allocator reads a composed payload as one built
 /// with one does, every list held inline in a `BoundedList` whose bound is its

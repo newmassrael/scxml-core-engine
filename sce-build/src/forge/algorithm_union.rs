@@ -25,14 +25,15 @@
 use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::error::{ExprError, ForgeError, ValidationError};
 use crate::forge::expression_site::{ExpressionSite, WrittenAt};
-use crate::forge::generator::{import_type_scope, ImportContext};
+use crate::forge::import_context::{import_type_scope, ImportContext};
+
 use crate::forge::model::{AlgorithmModel, AlgorithmStmt, RecordFieldInit};
 use crate::forge::narrowing::Statement;
 use crate::forge::value_path::{case_of_tag_literal, case_record_alias, tag_enum_alias};
 use crate::forge::value_type::{ScopedCase, ScopedUnion, TypeScope};
 
 /// The unions an algorithm holds, and the scope its imports name them in.
-pub(crate) struct AlgorithmUnions<'a> {
+pub struct AlgorithmUnions<'a> {
     /// The scope the algorithm's imports name enums, records and unions in
     /// ([`import_type_scope`]).
     pub scope: &'a TypeScope,
@@ -45,7 +46,7 @@ pub(crate) struct AlgorithmUnions<'a> {
 /// the case its tag names, the alias the algorithm imports that case's record
 /// by (`None` for an empty case), and the `<sce:set>` of each field of the
 /// record, in the order the record declares them. The tag's is not among them.
-pub(crate) struct BuiltCase<'u, 'f> {
+pub struct BuiltCase<'u, 'f> {
     pub case: &'u ScopedCase,
     pub record: Option<String>,
     pub fields: Vec<&'f RecordFieldInit>,
@@ -80,7 +81,7 @@ impl<'a> AlgorithmUnions<'a> {
     /// build must know the case to know which fields follow), where the
     /// algorithm does not import the case's record, which a backend names where
     /// it builds the case, and where the fields are not exactly the record's
-    /// ([`crate::forge::generator::order_record_fields`]).
+    /// ([`crate::forge::algorithm_types::order_record_fields`]).
     pub fn built<'f>(
         &self,
         name: &str,
@@ -147,7 +148,7 @@ impl<'a> AlgorithmUnions<'a> {
         if let Some(record) = record.as_deref().and_then(|r| self.scope.records.get(r)) {
             declared.extend(record.fields.iter().map(|(id, _)| id.as_str()));
         }
-        let ordered = crate::forge::generator::order_record_fields(
+        let ordered = crate::forge::algorithm_types::order_record_fields(
             fields,
             &declared,
             &format!("union:{alias} in its case `{}`", case.variant.name),
@@ -170,7 +171,7 @@ impl<'a> AlgorithmUnions<'a> {
 /// ([`crate::forge::import_use`]). Read from the union's cases in `imports`, the
 /// algorithm's own, enriched; a local whose case the build cannot tell names
 /// none, and is refused where the body is judged ([`AlgorithmUnions::built`]).
-pub(crate) fn built_case_records(m: &AlgorithmModel, imports: &[ImportContext]) -> Vec<String> {
+pub fn built_case_records(m: &AlgorithmModel, imports: &[ImportContext]) -> Vec<String> {
     fn union_locals<'s>(stmts: &'s [AlgorithmStmt], out: &mut Vec<&'s AlgorithmStmt>) {
         for statement in stmts {
             if matches!(statement, AlgorithmStmt::UnionVar { .. }) {

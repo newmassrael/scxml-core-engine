@@ -40,7 +40,7 @@ use crate::scxml_semantic::ScxmlSemanticError;
 /// internal queue — both the session itself. That holds only through the
 /// SCXML Event I/O Processor, written or defaulted; a `type` or `typeexpr`
 /// hands the event to another processor, which decides where it goes.
-pub(crate) fn sends_to_itself(action: &Action) -> bool {
+pub fn sends_to_itself(action: &Action) -> bool {
     action.targetexpr.is_empty()
         && action.typeexpr.is_empty()
         && (action.target.is_empty() || action.target == "#_internal")
@@ -71,7 +71,7 @@ pub(crate) fn sends_to_internal_queue(action: &Action) -> bool {
 /// when it arrives is a runtime fact, so any autoforwarding invoke in the
 /// document is enough. `#_internal` goes to the internal queue, which is
 /// never forwarded.
-pub(crate) fn is_discarded(model: &SCXMLModel, action: &Action) -> bool {
+pub fn is_discarded(model: &SCXMLModel, action: &Action) -> bool {
     if action.action_type != "send"
         || !action.eventexpr.is_empty()
         || action.event.is_empty()

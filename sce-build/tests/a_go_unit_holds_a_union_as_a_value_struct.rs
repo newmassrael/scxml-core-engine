@@ -80,7 +80,7 @@ const KIND: &str = "sce_shape_kind.ShapeKind";
 const RADIUS: &str = "sce_shape_radius_minimal.ShapeRadiusMinimalPayload";
 const RECT: &str = "sce_shape_rect_minimal.ShapeRectMinimalPayload";
 
-/// Pinned by `render_union_go` (`sce-build/src/forge/generator.rs`) and
+/// Pinned by `render_union_go` (`sce-build/crates/emit/src/forge/generator.rs`) and
 /// `tools/codegen/templates/forge/go/union.go.jinja2`, over the spellings a Go
 /// machine's union is written by (`composed_lowering::go`).
 #[test]
@@ -147,7 +147,7 @@ fn a_union_unit_names_its_revision_its_largest_text_and_its_schema() {
     assert!(!text.contains("No JSONSchema"), "{text}");
 }
 
-/// Pinned by `SchemaUnitNames::union` (`sce-build/src/forge/generator.rs`)
+/// Pinned by `SchemaUnitNames::union` (`sce-build/crates/emit/src/forge/generator.rs`)
 /// and the Go arm of `schema_unit_type::unit_type`.
 #[test]
 fn a_payload_names_the_value_struct_at_every_depth() {

@@ -183,7 +183,7 @@ fn holds(code: &str, lines: &[&str]) {
 /// Pinned by `SwiftComposed::record_type`, `SwiftComposed::list_type`,
 /// `SwiftComposed::optional_type`, `SwiftComposed::record_def` and
 /// `SwiftComposed::zero_of` (`sce-build/src/forge/composed_lowering/swift.rs`),
-/// by `swift_composed_payload` (`sce-build/src/forge/generator.rs`), and by the
+/// by `swift_composed_payload` (`sce-build/crates/emit/src/forge/generator.rs`), and by the
 /// declaration of each record a payload names (`declare_composed_payload`,
 /// `sce-build/src/forge/static_lowering.rs`).
 #[test]
@@ -246,7 +246,7 @@ fn a_machine_of_no_variable_imports_the_runtime_its_records_name() {
 /// `SwiftComposed::read_text`, `SwiftComposed::read_optional` and
 /// `SwiftComposed::read_scalar` (`sce-build/src/forge/composed_lowering/swift.rs`),
 /// the lift's statements `swift_composed_payload` writes
-/// (`sce-build/src/forge/generator.rs`), and `composed_defaults_wire`
+/// (`sce-build/crates/emit/src/forge/generator.rs`), and `composed_defaults_wire`
 /// (`sce-build/src/forge/schema_revision.rs`): each field read by one runtime
 /// call per constructor into a local of its own and the payload built whole from
 /// them, a text held to its bound at the top level too, a list the second
@@ -306,7 +306,7 @@ fn the_lift_reads_each_field_by_its_type_at_every_depth() {
 /// `SwiftComposed::write_optional`
 /// (`sce-build/src/forge/composed_lowering/swift.rs`), and by the prelude and
 /// the `throws` `swift_composed_payload` gives the inject seam
-/// (`sce-build/src/forge/generator.rs`): the seam holds what a host hands it to
+/// (`sce-build/crates/emit/src/forge/generator.rs`): the seam holds what a host hands it to
 /// every bound its type declares, at any depth, before it builds anything
 /// (docs/adr/0086, section 5.4), throws the refusal, and writes the payload it
 /// builds as the JSON a lift reads back.

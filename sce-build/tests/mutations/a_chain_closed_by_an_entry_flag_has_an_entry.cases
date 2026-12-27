@@ -21,11 +21,11 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-forge-conformance --features alloc --test forge_source_round_trip
-mutation_targets sce-build/src/forge/generator.rs backends/rust/forge-runtime/src/bounded.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs backends/rust/forge-runtime/src/bounded.rs
 mutation_oracles backends/rust/forge-conformance/tests/forge_source_round_trip.rs
 
 mutation_case "a chain closed by an entry flag stops where the frame ends" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Some(_) => Vec::new(),''',
      r'''        Some(_) => vec![stop.to_string()],''')
 edit("backends/rust/forge-runtime/src/bounded.rs",

@@ -41,7 +41,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test broadcast_log_kind
-mutation_targets sce-build/src/forge/generator.rs sce-build/src/forge/model.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/model.rs
 
 # --- The row table and what the template is told of it ---
 
@@ -50,7 +50,7 @@ mutation_targets sce-build/src/forge/generator.rs sce-build/src/forge/model.rs
 # `rust_carries_flags_past_a_64_bit_word_into_the_next_context_word`, which holds
 # `pub const CONTEXT_WORDS: usize = 3;`.
 mutation_case "the 64-bit row lays its context out for 32-bit words" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''RustBroadcastLogRow::Wide => ("broadcast_log", "u64", 64, 8, "eight"),''',
      r'''RustBroadcastLogRow::Wide => ("broadcast_log", "u64", 32, 8, "eight"),''')
 PY
@@ -62,7 +62,7 @@ PY
 # it holds `const _: () = assert!(MAX_ENCODED_BYTES <= u32::MAX as usize);` and the
 # narrow `compile_error!` cfg, which the mutant does not print.
 mutation_case "only the ownership row is given the narrow template" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        narrow => row != RustBroadcastLogRow::Wide,''',
      r'''        narrow => row == (RustBroadcastLogRow::Narrow { ownership_only: true }),''')
 PY
@@ -73,7 +73,7 @@ PY
 # "The publisher is `log.publisher()`, taken once by an 8-bit swap, or" and gets the text of
 # the other row.
 mutation_case "every narrow row is given the ownership-only publisher" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        narrow => row != RustBroadcastLogRow::Wide,
         ownership_only => row == (RustBroadcastLogRow::Narrow { ownership_only: true }),''',
      r'''        narrow => row != RustBroadcastLogRow::Wide,
@@ -87,7 +87,7 @@ PY
 # `a_deploy_states_the_target_and_the_pause_and_the_set_generates_the_narrow_row`
 # (`begins at most 2147483632 publishes`).
 mutation_case "the pause the module states counts one slot more than the log keeps" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        context => broadcast_log_context_value(&inputs.element, word_bits, true),
         wrap_bound_ops => crate::forge::model::broadcast_log_longest_pause_ops(
             crate::forge::model::BROADCAST_LOG_NARROW_STAMP_BITS,
@@ -109,7 +109,7 @@ PY
 # come) and `a_64_bit_target_or_a_deploy_that_says_nothing_keeps_the_64_bit_row` (a log that
 # states no pause is refused).
 mutation_case "the 64-bit row is judged against the stamp and the narrow row is not" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    if row != RustBroadcastLogRow::Wide {
         judge_broadcast_log_stamp(''',
      r'''    if row == RustBroadcastLogRow::Wide {
@@ -125,7 +125,7 @@ PY
 # passed `None` outright left it unread and the tree failed to compile under
 # `-D warnings` (`dead_code`), which the round reports as INCONCLUSIVE.
 mutation_case "the narrow row is judged without the pause the deploy states" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''            inputs.min_wrap_ops,
         )?;''',
      r'''            inputs.min_wrap_ops.filter(|_| false),
@@ -138,7 +138,7 @@ PY
 # and `a_narrow_row_whose_slot_count_does_not_divide_the_stamp_space_is_refused`, which expect
 # the refusals.
 mutation_case "the narrow row is judged at the width of the 64-bit stamp" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''            crate::forge::model::BROADCAST_LOG_NARROW_STAMP_BITS,
             inputs.min_wrap_ops,''',
      r'''            crate::forge::model::BROADCAST_LOG_FULL_STAMP_BITS,
@@ -153,7 +153,7 @@ PY
 # `a_width_that_contradicts_the_target_is_refused_and_an_unknown_target_needs_a_width`: the
 # 64-bit width beside `thumbv7em-none-eabihf` must be refused naming `atomic is 32 bits`.
 mutation_case "a width that agrees with the target is the one refused" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    let width = match (stated, known) {
         (Some(stated), Some(known)) if stated != known => {''',
      r'''    let width = match (stated, known) {
@@ -165,7 +165,7 @@ PY
 # generated. Killed by `a_narrow_row_needs_the_pause_the_design_relies_on_stated_and_covered`,
 # whose deploy states 32 and names no target, and expects the narrow row's refusals.
 mutation_case "a stated width is read as what the target's triple says" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        (Some(stated), _) => Some(stated),
         (None, Some(known)) => Some(known),
         (None, None) if triple.is_some() => {''',
@@ -180,7 +180,7 @@ PY
 # `a_64_bit_target_or_a_deploy_that_says_nothing_keeps_the_64_bit_row`, whose first
 # `generate(None, None)` is refused instead of generated.
 mutation_case "a deploy that says nothing about the atomics gets the narrow row" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        None | Some(64) => Ok(RustBroadcastLogRow::Wide),''',
      r'''        Some(64) => Ok(RustBroadcastLogRow::Wide),
         None => Ok(RustBroadcastLogRow::Narrow {
@@ -192,7 +192,7 @@ PY
 # the ownership-only row, the module says its publisher is `split()` alone. Killed by
 # `a_target_with_32_bit_atomics_is_generated_over_the_narrow_row` (the swap sentence).
 mutation_case "a width of 32 gets the ownership-only publisher" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Some(32) => Ok(RustBroadcastLogRow::Narrow {
             ownership_only: false,
         }),''',
@@ -206,7 +206,7 @@ PY
 # `a_target_with_loads_and_stores_only_is_generated_with_an_ownership_publisher`, for both
 # its statements of the width (0 stated, and `thumbv6m-none-eabi`).
 mutation_case "a width of 0 gets a publisher taken by a swap" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Some(0) => Ok(RustBroadcastLogRow::Narrow {
             ownership_only: true,
         }),''',
@@ -222,7 +222,7 @@ PY
 # says for something else. Killed by `a_literal_retention_is_the_documents_whatever_the_resolution_says`
 # (`pub const RETENTION: usize = 7;`, which the mutant prints as 99).
 mutation_case "a literal retention is overridden by the resolved one" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    let retention = match (&m.retention, resolution.retention) {
         (CapacitySource::CompileConst { value }, _) => *value,
 ''',
@@ -237,7 +237,7 @@ PY
 # by `a_retention_that_resolves_to_nothing_is_refused`, which expects the refusal and
 # `the_row_is_chosen_after_the_refusals_every_language_shares`.
 mutation_case "a retention of nothing is generated" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    if retention == 0 {''',
      r'''    if retention == u32::MAX {''')
 PY
@@ -249,7 +249,7 @@ PY
 # hold `<sce:element-type>event_record<`): no element is left that the Rust template
 # refuses, so the Swift render is the one that reaches the shared refusal.
 mutation_case "the refusal of an element is placed on the retention row" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''            template = broadcast_log_template_label(language),
         )))
         .at_line(m.element_type_line));''',
@@ -266,7 +266,7 @@ PY
 # refuses it for 6 slots. (The renderer never asks the 64-bit row, so no render test reaches
 # this line.)
 mutation_case "a stamp of 64 bits is asked for its pause" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    if stamp_bits >= BROADCAST_LOG_FULL_STAMP_BITS {''',
      r'''    if stamp_bits > BROADCAST_LOG_FULL_STAMP_BITS {''')
 PY
@@ -278,7 +278,7 @@ PY
 # and `a_narrow_stamp_needs_the_delay_the_design_relies_on_and_a_bound_that_covers_it`
 # (retention 7 is refused).
 mutation_case "a slot count that divides the stamp space is the one refused" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    if !broadcast_log_slots_divide_the_stamp_space(retention) {''',
      r'''    if broadcast_log_slots_divide_the_stamp_space(retention) {''')
 PY
@@ -289,7 +289,7 @@ PY
 # (`Some(bound)` must be `Ok`) and `a_narrow_row_needs_the_pause_the_design_relies_on_stated_and_covered`
 # (`at(Some(EVENT_RING_PAUSE))`).
 mutation_case "a pause equal to the bound is refused" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Some(min_wrap_ops) if min_wrap_ops > bound => Err(ForgeError::from(''',
      r'''        Some(min_wrap_ops) if min_wrap_ops >= bound => Err(ForgeError::from(''')
 PY
@@ -300,7 +300,7 @@ PY
 # `Some(bound + 1)` must be `BroadcastLogWrapBoundBelowDeployMinimum`, and the `bound` the
 # refusal carries is `2^31 - 8`.
 mutation_case "the bound a pause is judged against ignores the slots" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    let bound = broadcast_log_longest_pause_ops(stamp_bits, retention);''',
      r'''    let bound = broadcast_log_longest_pause_ops(stamp_bits, 0);''')
 PY

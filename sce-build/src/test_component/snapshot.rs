@@ -35,7 +35,7 @@ use super::{
     TEST_PORT_PROCESSOR,
 };
 use crate::forge::error::GenerateError;
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::{Action, SCXMLModel};
 
 /// The prefix of the event a done branch names: `done.invoke.<id>`, `<id>`

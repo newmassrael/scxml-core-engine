@@ -211,7 +211,7 @@ The side that keeps the mailboxes, the server, carries `listen`; the side that p
 `url`. A binding with both or neither is refused, and so is a key of the other side (`mesh/topology-invalid-binding-field`).
 Both sides carry `authenticator`, and a binding without one is refused as `mesh/topology-binding-without-authenticator`.
 The keys and their defaults are SCE_MESH.md section 22's table; the defaults are applied once, by the deploy parser
-(`HTTPS_DEFAULT_*` in `sce-build/src/mesh/topology.rs`), and the same numbers are the `DEFAULT_*` constants of
+(`HTTPS_DEFAULT_*` in `sce-build/crates/emit/src/mesh/topology.rs`), and the same numbers are the `DEFAULT_*` constants of
 `sce_rust_mesh::https`.
 
 | Side | Key | Meaning | Default | Accepted values |

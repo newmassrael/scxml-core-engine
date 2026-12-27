@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://sce.dev/schemas/w3c-conformance-fixtures.v1.schema.json",
   "title": "W3C SCXML statechart conformance fixture catalog",
-  "description": "Editor/IDE aid only. Runtime validation is hand-rolled in sce-build/src/w3c_registry.rs, and `w3c_registry_matches_the_schema_file` keeps the two descriptions of the shape in lockstep so this file cannot drift into fiction. Not a wire surface — it is a repository input, not a produced record, so it carries no x-sce-schema-status. It is registered in SCE_WIRE_CONTRACTS.md as a spec-bearing surface with status `registered`, as is tests/forge/conformance/fixtures.schema.json.",
+  "description": "Editor/IDE aid only. Runtime validation is hand-rolled in sce-build/crates/emit/src/w3c_registry.rs, and `w3c_registry_matches_the_schema_file` keeps the two descriptions of the shape in lockstep so this file cannot drift into fiction. Not a wire surface — it is a repository input, not a produced record, so it carries no x-sce-schema-status. It is registered in SCE_WIRE_CONTRACTS.md as a spec-bearing surface with status `registered`, as is tests/forge/conformance/fixtures.schema.json.",
   "type": "object",
   "required": ["version", "harnesses", "fixtures"],
   "additionalProperties": false,

@@ -7,7 +7,7 @@
 //! core's `lib.rs`).
 //!
 //! The script stands with the judges and not with the core, so an edited module
-//! compiles this crate again and not the one below it (docs/adr/0245, D7).
+//! compiles this crate again and not those below it (docs/adr/0245, D7).
 
 use std::path::PathBuf;
 
@@ -24,13 +24,10 @@ mod build_support {
 }
 
 use build_support::{copy_checkout_files, keep_instructions, package_root};
-use generator_witness::{compiled_in_by_the_judges, compiled_in_files};
+use generator_witness::Library;
 
 fn main() {
-    copy_checkout_files(
-        &workspace_root(),
-        compiled_in_files().filter(|file| compiled_in_by_the_judges(file)),
-    );
+    copy_checkout_files(&workspace_root(), Library::Judges.files());
     keep_instructions();
 }
 

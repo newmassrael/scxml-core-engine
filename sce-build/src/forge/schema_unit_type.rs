@@ -58,10 +58,10 @@ use crate::forge::composed_lowering::{
 };
 use crate::forge::model::SceType;
 use crate::forge::value_type::{ScopedEnum, ScopedRecord, ScopedUnion, TypeScope, ValueType};
-use crate::generator::Language;
+use crate::language::Language;
 
 /// What a unit's type names from outside it, as the unit's language spells it.
-pub(crate) trait UnitNames {
+pub trait UnitNames {
     /// The type a value of the scalar `ty` (a number, `bool`, or a value of an
     /// enum the unit imports) is held in.
     fn scalar(&self, ty: &SceType) -> String;
@@ -88,12 +88,12 @@ pub(crate) trait UnitNames {
 /// that bound shares), and each composition's type, once, an inner one before
 /// the outer one that names it.
 #[derive(Debug, Default)]
-pub(crate) struct C11Declarations {
+pub struct C11Declarations {
     /// The bound of each text a composition holds.
-    pub(crate) texts: BTreeSet<u32>,
+    pub texts: BTreeSet<u32>,
     /// Each composition's declaration, under its guard, in the order they are
     /// written.
-    pub(crate) defs: Vec<String>,
+    pub defs: Vec<String>,
     declared: BTreeSet<String>,
 }
 
@@ -113,7 +113,7 @@ impl C11Declarations {
 /// The type a unit of `lang` holds a value of `ty` in, at any depth, and on C11
 /// the declarations it names gathered in `c11`. Refused, with the sentence, when
 /// the type names a record no import of the unit resolves.
-pub(crate) fn unit_type(
+pub fn unit_type(
     lang: Language,
     ty: &ValueType,
     names: &dyn UnitNames,
@@ -396,7 +396,7 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
 /// storage, `<SceStorage: ListStorage>` in Rust and `template <typename
 /// SceStorage>` in C++, and every type that names it names the storage too. A map
 /// or a set is held by no unit yet (docs/adr/0108, D13 item 2).
-pub(crate) fn holds_storage(ty: &ValueType, scope: &TypeScope) -> bool {
+pub fn holds_storage(ty: &ValueType, scope: &TypeScope) -> bool {
     match ty {
         ValueType::Text { .. }
         | ValueType::Regexp { .. }
@@ -422,7 +422,7 @@ pub(crate) fn holds_storage(ty: &ValueType, scope: &TypeScope) -> bool {
 
 /// Whether the payload struct of the record `record` is generic over the
 /// storage of what it holds ([`holds_storage`]).
-pub(crate) fn record_holds_storage(record: &ScopedRecord) -> bool {
+pub fn record_holds_storage(record: &ScopedRecord) -> bool {
     record
         .fields
         .iter()
@@ -431,7 +431,7 @@ pub(crate) fn record_holds_storage(record: &ScopedRecord) -> bool {
 
 /// Whether the enum of the union `union` is generic over the storage of what
 /// it holds: a case's record that is ([`record_holds_storage`]).
-pub(crate) fn union_holds_storage(union: &ScopedUnion) -> bool {
+pub fn union_holds_storage(union: &ScopedUnion) -> bool {
     union.cases.iter().any(|case| {
         case.record.as_ref().is_some_and(|alias| {
             union
@@ -446,7 +446,7 @@ pub(crate) fn union_holds_storage(union: &ScopedUnion) -> bool {
 /// Whether the payload struct of a schema whose every field is one entry holds
 /// a text or a byte string its schema bounds, present or optional, which it
 /// holds in the bounded type of the storage its holder chose.
-pub(crate) fn entries_hold_storage<'f>(
+pub fn entries_hold_storage<'f>(
     fields: impl IntoIterator<Item = &'f crate::forge::model::EntryField>,
 ) -> bool {
     fields.into_iter().any(|f| {
@@ -460,7 +460,7 @@ pub(crate) fn entries_hold_storage<'f>(
 /// one that holds no collection. Spelled with the turbofish, which a type, an
 /// expression and a pattern all read, so one name of the record serves its
 /// type, its struct literal and a match of its cases alike.
-pub(crate) fn rust_storage_arguments(holds: bool) -> String {
+pub fn rust_storage_arguments(holds: bool) -> String {
     if holds {
         format!("::<{RUST_STORAGE}>")
     } else {
@@ -473,7 +473,7 @@ pub(crate) fn rust_storage_arguments(holds: bool) -> String {
 /// in Rust (docs/adr/0086, section 16.3), the value itself in C++ (section
 /// 16.12), and none in a language whose lists, texts and byte strings name no
 /// storage.
-pub(crate) fn algorithm_storage_arguments(lang: Language, holds: bool) -> String {
+pub fn algorithm_storage_arguments(lang: Language, holds: bool) -> String {
     match lang {
         Language::Rust => rust_storage_arguments(holds),
         Language::Cpp => cpp_storage_arguments(holds, CPP_ALGORITHM_STORAGE),
@@ -487,7 +487,7 @@ pub(crate) fn algorithm_storage_arguments(lang: Language, holds: bool) -> String
 /// value of it is held in `storage` (docs/adr/0086, section 16.12): `<S>` for
 /// one declared over its storage, none for one that holds no collection, which
 /// is a plain struct.
-pub(crate) fn cpp_storage_arguments(holds: bool, storage: &str) -> String {
+pub fn cpp_storage_arguments(holds: bool, storage: &str) -> String {
     if holds {
         format!("<{storage}>")
     } else {
@@ -500,7 +500,7 @@ pub(crate) fn cpp_storage_arguments(holds: bool, storage: &str) -> String {
 /// bounds: what a record or a union generic over its storage converts each
 /// field by (docs/adr/0086, section 16.3, item 3). A field that holds no
 /// collection is taken as it is.
-pub(crate) fn rust_storage_conversion(ty: &ValueType, scope: &TypeScope, value: &str) -> String {
+pub fn rust_storage_conversion(ty: &ValueType, scope: &TypeScope, value: &str) -> String {
     if !holds_storage(ty, scope) {
         return value.to_string();
     }
@@ -542,10 +542,14 @@ pub(crate) fn rust_storage_conversion(ty: &ValueType, scope: &TypeScope, value: 
 }
 
 /// The module the Rust unit of the document `name` is, as an import of it names
-/// it ([`crate::forge::generator::forge_import_identity`]): the path a unit names
+/// it ([`crate::forge::import_identity::forge_import_identity`]): the path a unit names
 /// a type another document declares by, at any depth, whatever it imports.
-pub(crate) fn rust_unit_module(name: &str, options: &crate::ForgeCompileOptions) -> String {
-    crate::forge::generator::forge_import_identity(name, &Language::Rust, false, options).module
+pub fn rust_unit_module(
+    name: &str,
+    options: &crate::compile_options::ForgeCompileOptions,
+) -> String {
+    crate::forge::import_identity::forge_import_identity(name, &Language::Rust, false, options)
+        .module
 }
 
 /// The payload struct of `record`, through the module of the unit it is
@@ -553,21 +557,21 @@ pub(crate) fn rust_unit_module(name: &str, options: &crate::ForgeCompileOptions)
 /// named: what a value of it is written with.
 pub(crate) fn rust_payload_path(
     record: &ScopedRecord,
-    options: &crate::ForgeCompileOptions,
+    options: &crate::compile_options::ForgeCompileOptions,
 ) -> String {
     let unit = crate::forge::record_view::record_unit(record);
     format!(
         "{}::{}Payload",
         rust_unit_module(&unit, options),
-        crate::filters::to_pascal_case(unit)
+        crate::letter_case::to_pascal_case(unit)
     )
 }
 
 /// The type of `record`'s payload, through its document's module, in the
 /// storage of its holder where it holds a collection.
-pub(crate) fn rust_record_type(
+pub fn rust_record_type(
     record: &ScopedRecord,
-    options: &crate::ForgeCompileOptions,
+    options: &crate::compile_options::ForgeCompileOptions,
 ) -> String {
     format!(
         "{}{}",
@@ -577,30 +581,36 @@ pub(crate) fn rust_record_type(
 }
 
 /// The type of the enum `declared`, through its document's module.
-pub(crate) fn rust_enum_type(
+pub fn rust_enum_type(
     declared: &ScopedEnum,
-    options: &crate::ForgeCompileOptions,
+    options: &crate::compile_options::ForgeCompileOptions,
 ) -> String {
     format!(
         "{}::{}",
         rust_unit_module(&declared.name, options),
-        crate::filters::to_pascal_case(declared.name.clone())
+        crate::letter_case::to_pascal_case(declared.name.clone())
     )
 }
 
 /// The sum type of `union`, through its document's module, with no storage
 /// named: what a case of it is written and matched with.
-pub(crate) fn rust_union_path(union: &ScopedUnion, options: &crate::ForgeCompileOptions) -> String {
+pub(crate) fn rust_union_path(
+    union: &ScopedUnion,
+    options: &crate::compile_options::ForgeCompileOptions,
+) -> String {
     format!(
         "{}::{}",
         rust_unit_module(&union.name, options),
-        crate::filters::to_pascal_case(union.name.clone())
+        crate::letter_case::to_pascal_case(union.name.clone())
     )
 }
 
 /// The type of `union`, through its document's module, in the storage of its
 /// holder where a case's record holds a collection.
-pub(crate) fn rust_union_type(union: &ScopedUnion, options: &crate::ForgeCompileOptions) -> String {
+pub fn rust_union_type(
+    union: &ScopedUnion,
+    options: &crate::compile_options::ForgeCompileOptions,
+) -> String {
     format!(
         "{}{}",
         rust_union_path(union, options),
@@ -612,9 +622,9 @@ pub(crate) fn rust_union_type(union: &ScopedUnion, options: &crate::ForgeCompile
 /// own document ([`rust_unit_module`]), so a unit names a type at any depth
 /// with no `use` of its own: what a view's unit and a text codec's unit spell
 /// the values they hold in ([`rust_scope_type`]).
-pub(crate) struct RustScopeNames<'s> {
-    pub(crate) scope: &'s TypeScope,
-    pub(crate) options: &'s crate::ForgeCompileOptions,
+pub struct RustScopeNames<'s> {
+    pub scope: &'s TypeScope,
+    pub options: &'s crate::compile_options::ForgeCompileOptions,
 }
 
 impl UnitNames for RustScopeNames<'_> {
@@ -624,7 +634,7 @@ impl UnitNames for RustScopeNames<'_> {
                 || reference.alias.clone(),
                 |e| rust_enum_type(e, self.options),
             ),
-            other => crate::forge::generator::rust_type(other).to_string(),
+            other => crate::forge::type_spelling::rust_type(other).to_string(),
         }
     }
     fn record(&self, alias: &str) -> Option<String> {
@@ -650,7 +660,7 @@ impl UnitNames for RustScopeNames<'_> {
 pub(crate) fn rust_scope_type(
     ty: &ValueType,
     scope: &TypeScope,
-    options: &crate::ForgeCompileOptions,
+    options: &crate::compile_options::ForgeCompileOptions,
 ) -> Result<String, String> {
     unit_type(
         Language::Rust,

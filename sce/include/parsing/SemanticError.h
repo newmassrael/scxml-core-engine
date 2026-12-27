@@ -526,7 +526,7 @@ private:
 // that does not need one. `validation/wrong-pipeline` is the Rust
 // authority's own code for a pipeline refusing a document that
 // belongs to the other one; the inverse arm (Forge refusing a
-// statechart) already emits it from `sce-build/src/lib.rs`.
+// statechart) already emits it from `sce-build/crates/emit/src/lib.rs`.
 class SemanticWrongPipeline : public SemanticError {
 public:
     explicit SemanticWrongPipeline(std::string kind)

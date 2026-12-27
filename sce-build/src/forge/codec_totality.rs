@@ -32,6 +32,7 @@
 //! frame a body encodes to is no longer than its codec's largest
 //! ([`Imports::codec_largest_encoded_bytes`], docs/adr/0065 §6 R9).
 
+use crate::forge::import_context::ImportContext;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -44,7 +45,7 @@ use crate::forge::codec_roles::{
 use crate::forge::codec_size::{self, Unbounded};
 use crate::forge::encode_plan::{CborItem, CborRecord, CborShape};
 use crate::forge::error::{ForgeError, ValidationError};
-use crate::forge::generator::ImportContext;
+
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, ContentLineEntry,
     ContentLineModel, LengthBound, SceType, QUIC_VARINT_MAX,
@@ -307,7 +308,7 @@ impl Imports for Resolved<'_> {
     }
 
     fn type_scope(&mut self) -> TypeScope {
-        crate::forge::generator::import_type_scope(self.0)
+        crate::forge::import_context::import_type_scope(self.0)
     }
 }
 
@@ -329,7 +330,7 @@ pub fn check(m: &CodecModel, imports: &[ImportContext]) -> Result<(), ForgeError
     // bindings before its refusals are counted, which a grammar refused has
     // none of.
     if m.encoding == CodecEncoding::Grammar {
-        crate::forge::grammar::plan(m, &crate::forge::generator::import_type_scope(imports))?;
+        crate::forge::grammar::plan(m, &crate::forge::import_context::import_type_scope(imports))?;
     }
     let totality = analyse(m, &mut Resolved(imports));
     match (m.encode_may_fail, totality.refusals().first()) {
@@ -570,7 +571,7 @@ pub fn list_least(field: &CodecField) -> u64 {
 /// docs/adr/0065 §6 R4c). It holds no other gated list, whose absence is the
 /// default, and the chain a group refines by its memberships is held as each
 /// arm says and not as the list alone. `fields` and `groups` are the codec's.
-pub(crate) fn held_by_its_first_entry(
+pub fn held_by_its_first_entry(
     field: &CodecField,
     fields: &[CodecField],
     groups: &[codec_roles::GateGroup],
@@ -605,7 +606,7 @@ fn unsigned_bits(ty: &SceType) -> Option<u32> {
 /// integer field `field` carries: the bits a frame holds of it
 /// (`CodecField::held_bits`), less the sign of a signed one. `None` for a
 /// field of another type.
-pub(crate) fn magnitude_bits(field: &CodecField) -> Option<u32> {
+pub fn magnitude_bits(field: &CodecField) -> Option<u32> {
     let held = field.held_bits()?;
     Some(held.saturating_sub(u32::from(field.sce_type.is_signed())))
 }
@@ -672,7 +673,7 @@ pub fn tag_type(m: &CodecModel) -> SceType {
 
 /// [`tag_type`] of the variant `variant` of a codec whose fields are `fields`:
 /// of an imported codec too, which its importer holds as those two.
-pub(crate) fn variant_tag_type(variant: &CodecVariant, fields: &[CodecField]) -> SceType {
+pub fn variant_tag_type(variant: &CodecVariant, fields: &[CodecField]) -> SceType {
     match tag_flag(variant, fields) {
         Some(def) => match def.width.max(1) {
             0..=8 => SceType::Uint8,
@@ -1043,13 +1044,15 @@ fn positional(m: &CodecModel, imports: &mut dyn Imports, out: &mut Vec<Refusal>)
         let Some(shape) = child_alias(field).and_then(|alias| imports.entry_shape(alias)) else {
             continue;
         };
-        let Some((_, kept)) =
-            crate::forge::generator::kept_in_fields(field, &shape.fields, shape.variant.as_ref())
-        else {
+        let Some((_, kept)) = crate::forge::chain_admission::kept_in_fields(
+            field,
+            &shape.fields,
+            shape.variant.as_ref(),
+        ) else {
             continue;
         };
         let says_bound = kept.iter().find_map(|kept| {
-            let crate::forge::generator::IdentityArm::Selected(tag) = kept.arm else {
+            let crate::forge::chain_admission::IdentityArm::Selected(tag) = kept.arm else {
                 return None;
             };
             if kept.known.body.is_some() {
@@ -1374,7 +1377,7 @@ fn cbor(items: &[CborItem<'_>], out: &mut Vec<Refusal>) {
 /// a byte string a record's field holds past its bound, `field` saying the
 /// shape is a record's own field. The one reading every printer's checks make
 /// of a shape, so they check exactly where the totality names a refusal.
-pub(crate) fn cbor_value_refuses(shape: &CborShape, field: bool) -> bool {
+pub fn cbor_value_refuses(shape: &CborShape, field: bool) -> bool {
     out_of_range(shape, "", field).is_some()
 }
 
@@ -1520,7 +1523,7 @@ mod tests {
     }
 
     fn model(xml: &str) -> CodecModel {
-        let label = crate::DocumentLabel {
+        let label = crate::document_source::DocumentLabel {
             identifier: "t",
             diagnostic_label: ".scxml-fixture",
         };

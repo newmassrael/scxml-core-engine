@@ -22,7 +22,7 @@
 //     same failure from outside;
 //   - the runtimes, whose declarations the test above holds to it.
 
-use crate::generator::Language;
+use crate::language::Language;
 
 /// What a field's bound counts, which names the failure a value outside it is
 /// refused with ([`CodecFailure::over_bound`]).
@@ -285,20 +285,24 @@ impl CodecFailure {
     /// raises it or not. A kind docs/adr/0100 §8 adds is declared by a runtime
     /// with the lowering that raises it, so that no runtime holds an error
     /// nothing returns: a fixed value's where the backend prints one
-    /// ([`crate::forge::generator::prints_fixed_value`]), a byte string of no
+    /// ([`crate::forge::codec_support::prints_fixed_value`]), a byte string of no
     /// byte that is not zero where it prints a value constraint
-    /// ([`crate::forge::generator::prints_value_constraint`]), a refused tag's
+    /// ([`crate::forge::codec_support::prints_value_constraint`]), a refused tag's
     /// where it prints a variant's refusals
-    /// ([`crate::forge::generator::prints_variant_refusal`]) and an unmatched
+    /// ([`crate::forge::codec_support::prints_variant_refusal`]) and an unmatched
     /// tag's where it prints a list that ends before one
-    /// ([`crate::forge::generator::prints_until_unmatched`]), the answer the
+    /// ([`crate::forge::codec_support::prints_until_unmatched`]), the answer the
     /// generator's refusal and the conformance schedule read.
     pub fn declared_on(self, lang: Language) -> bool {
         match self {
-            CodecFailure::FixedValueMismatch => crate::forge::generator::prints_fixed_value(lang),
-            CodecFailure::BytesAllZero => crate::forge::generator::prints_value_constraint(lang),
-            CodecFailure::TagRefused => crate::forge::generator::prints_variant_refusal(lang),
-            CodecFailure::TagUnmatched => crate::forge::generator::prints_until_unmatched(lang),
+            CodecFailure::FixedValueMismatch => {
+                crate::forge::codec_support::prints_fixed_value(lang)
+            }
+            CodecFailure::BytesAllZero => {
+                crate::forge::codec_support::prints_value_constraint(lang)
+            }
+            CodecFailure::TagRefused => crate::forge::codec_support::prints_variant_refusal(lang),
+            CodecFailure::TagUnmatched => crate::forge::codec_support::prints_until_unmatched(lang),
             _ => true,
         }
     }
@@ -754,7 +758,7 @@ mod tests {
         for &lang in Language::ALL {
             assert_eq!(
                 fixed.declared_on(lang),
-                crate::forge::generator::prints_fixed_value(lang),
+                crate::forge::codec_support::prints_fixed_value(lang),
                 "{lang:?}"
             );
         }
@@ -782,12 +786,12 @@ mod tests {
         for &lang in Language::ALL {
             assert_eq!(
                 refused.declared_on(lang),
-                crate::forge::generator::prints_variant_refusal(lang),
+                crate::forge::codec_support::prints_variant_refusal(lang),
                 "{lang:?}"
             );
             assert_eq!(
                 unmatched.declared_on(lang),
-                crate::forge::generator::prints_until_unmatched(lang),
+                crate::forge::codec_support::prints_until_unmatched(lang),
                 "{lang:?}"
             );
         }
@@ -824,7 +828,7 @@ mod tests {
             assert!(range.declared_on(lang), "{lang:?}");
             assert_eq!(
                 zero.declared_on(lang),
-                crate::forge::generator::prints_value_constraint(lang),
+                crate::forge::codec_support::prints_value_constraint(lang),
                 "{lang:?}"
             );
         }

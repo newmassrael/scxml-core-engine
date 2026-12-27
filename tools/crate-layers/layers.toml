@@ -16,10 +16,13 @@ root = "sce-build/src/lib.rs"
 name = "text"
 step = 1
 modules = [
+    "PACKAGE_DIR",
     "attribute_spelling",
     "cli_language",
     "comment_text",
+    "communication_pattern",
     "confine",
+    "crate",
     "ecmascript",
     "event_descriptor",
     "feature_model",
@@ -28,6 +31,8 @@ modules = [
     "forge::bound_spelling",
     "forge::buffer_pool_fsm",
     "forge::c11_reasons",
+    "forge::c11_results",
+    "forge::codec_support",
     "forge::codegen_markers",
     "forge::codegen_matrix",
     "forge::document_digest",
@@ -35,7 +40,9 @@ modules = [
     "forge::exemption",
     "forge::expression_site",
     "forge::intrinsic_registry",
+    "forge::js_names",
     "forge::limits",
+    "forge::local_spelling",
     "forge::namespace",
     "forge::normal_form",
     "forge::ownership_contract",
@@ -43,19 +50,30 @@ modules = [
     "forge::present_if",
     "forge::quantity",
     "forge::ring_ops",
+    "forge::rust_canonical",
     "forge::stdlib",
     "forge::target_plugin",
     "forge::term",
+    "forge::unit_names",
+    "forge::use_lines",
     "generator_witness",
     "go_file_name",
     "history_common",
+    "inline_child",
+    "kotlin_event_tree",
     "language",
+    "language_words",
+    "letter_case",
     "limits",
+    "literal_escape",
     "literal_text",
+    "machine_unit",
+    "mesh_route",
     "name_folds",
     "near_miss",
     "nesting",
-    "PACKAGE_DIR",
+    "pipeline",
+    "platform_class",
     "position_map",
     "presence_condition",
     "provenance",
@@ -66,6 +84,7 @@ modules = [
     "rust_derive_policy",
     "rust_lint_policy",
     "sce_attr",
+    "script_engine_language",
     "send_id_bound",
     "source_literal",
     "source_tree",
@@ -75,9 +94,12 @@ modules = [
     "target_atomics",
     "template_lexing",
     "template_names",
+    "template_tree",
     "test_build_instructions",
     "test_directory",
     "test_executable",
+    "test_folds",
+    "test_records",
     "timings",
 ]
 
@@ -88,8 +110,10 @@ step = 2
 modules = [
     "cli_error",
     "forge::diagnostic",
+    "forge::diagnostic_records",
     "forge::error",
     "forge::kind_basis",
+    "profile_refusal",
     "scxml_attributes",
     "scxml_content_model",
     "scxml_identifier",
@@ -101,6 +125,7 @@ modules = [
 name = "model"
 step = 3
 modules = [
+    "forge::ast_export",
     "forge::bit_layout",
     "forge::budget",
     "forge::chain_site",
@@ -110,6 +135,7 @@ modules = [
     "forge::decimal_lanes",
     "forge::decimal_result",
     "forge::delay_count",
+    "forge::enum_declaration",
     "forge::graph",
     "forge::host_handle",
     "forge::inductive",
@@ -119,6 +145,7 @@ modules = [
     "forge::limit_term",
     "forge::model",
     "forge::open_value_lanes",
+    "forge::payload_names",
     "forge::pool_registry",
     "forge::previous_value",
     "forge::print",
@@ -131,12 +158,18 @@ modules = [
     "forge::tensor_graph",
     "forge::test_profile",
     "forge::type_param",
+    "forge::type_spelling",
     "forge::types",
+    "forge::value_spelling",
     "forge::value_type",
     "forge::view::plan",
     "forge::view::relations",
+    "inline_content",
     "member_names",
+    "member_spelling",
     "model",
+    "queryable_leg",
+    "requirement_tree",
     "transition_records",
 ]
 
@@ -145,6 +178,8 @@ modules = [
 name = "read"
 step = 4
 modules = [
+    "document_source",
+    "driver_headers",
     "forge::cycle_expand",
     "forge::field_walk",
     "forge::grammar",
@@ -205,6 +240,7 @@ modules = [
     "forge::grammar_walk",
     "forge::held_kinds",
     "forge::host_invoker_interface",
+    "forge::imported_codec",
     "forge::inline_size",
     "forge::int_ranges",
     "forge::journal",
@@ -230,7 +266,6 @@ modules = [
     "forge::payload_schema",
     "forge::principal",
     "forge::quantity_check",
-    "forge::queryables",
     "forge::record_map",
     "forge::record_view",
     "forge::regexp_value",
@@ -241,9 +276,12 @@ modules = [
     "forge::schema_revision",
     "forge::seam_call",
     "forge::sensitivity",
+    "forge::stateless_function",
     "forge::static_datamodel",
     "forge::static_enum",
     "forge::static_imports",
+    "forge::swift_codec_unlowered",
+    "forge::swift_unlowered",
     "forge::test_profile_assembly",
     "forge::test_template_check",
     "forge::text_bound",
@@ -256,14 +294,13 @@ modules = [
     "forge::union_check",
     "forge::validate",
     "forge::value_path",
-    "forge::variant_default_overlay",
     "forge::view",
+    "forge::view::reference",
     "host_processor_analyzer",
     "inbox_history",
     "internal_queue_bound",
     "macrostep_cost",
     "microstep_bounds",
-    "page_surface",
     "parent_send_analyzer",
     "reader_names",
     "scheduler_bound",
@@ -286,9 +323,17 @@ modules = [
 name = "lower"
 step = 6
 modules = [
+    "compile_options",
     "effect_plan",
+    "forge::algorithm_judgement",
+    "forge::algorithm_types",
     "forge::body_reads",
+    "forge::built_in_place",
+    "forge::c11_scratch",
+    "forge::call_target",
     "forge::cbor_codec",
+    "forge::chain_admission",
+    "forge::chain_scan",
     "forge::chain_tables",
     "forge::codec_failure",
     "forge::composed_lowering",
@@ -302,12 +347,19 @@ modules = [
     "forge::extern_emit",
     "forge::extern_unit",
     "forge::grammar_codec",
+    "forge::import_context",
+    "forge::import_identity",
+    "forge::lang_ctx",
     "forge::link_cpp",
+    "forge::parent_tag",
+    "forge::payload_fields",
+    "forge::printed_form",
     "forge::quantity_codegen",
     "forge::rust_algorithm_map",
     "forge::rust_codec_call",
     "forge::rust_optional",
     "forge::schema_unit_type",
+    "forge::seam_names",
     "forge::shared_admissions",
     "forge::shared_bodies",
     "forge::shared_chain_bodies",
@@ -317,173 +369,13 @@ modules = [
     "forge::size_model",
     "forge::sourcemap",
     "forge::stack_sum",
-    "forge::static_js",
-    "forge::static_js_algorithm",
     "forge::static_lowering",
+    "forge::storage_fields",
     "forge::tensor_graph::lowering",
     "lift_validation",
     "name_table",
     "variant_dialect",
     "variant_merge",
-]
-
-# What every language's printer uses: the template environment, the walks, the notation.
-[[crate]]
-name = "print"
-step = 7
-modules = [
-    "filters",
-    "forge::generator::admission_plan",
-    "forge::generator::arm_dispatch",
-    "forge::generator::length_guard",
-    "forge::generator::printed_codec",
-    "forge::generator::source_notation",
-    "forge::generator::test_tables",
-    "forge::generator::test_template_walk",
-    "template_registry",
-]
-
-# The printer of each target language. None of them names another.
-[[crate]]
-name = "print-rust"
-step = 8
-modules = [
-    "forge::generator::rust_codec_door",
-    "forge::generator::rust_source",
-    "forge::generator::rust_table",
-    "forge::generator::rust_test_tables",
-    "forge::generator::rust_test_template",
-    "forge::generator::rust_view",
-]
-
-[[crate]]
-name = "print-cpp"
-step = 8
-modules = [
-    "forge::generator::cpp_admission",
-    "forge::generator::cpp_source",
-    "forge::generator::cpp_test_tables",
-    "forge::generator::cpp_test_template",
-]
-
-[[crate]]
-name = "print-c11"
-step = 8
-modules = [
-    "forge::c11_scratch",
-    "forge::generator::c11_admission",
-    "forge::generator::c11_scenario_table",
-    "forge::generator::c11_source",
-    "forge::generator::c11_test_tables",
-    "forge::generator::c11_test_template",
-]
-
-[[crate]]
-name = "print-go"
-step = 8
-modules = [
-    "forge::generator::go_admission",
-    "forge::generator::go_source",
-    "forge::generator::go_test_tables",
-    "forge::generator::go_test_template",
-]
-
-[[crate]]
-name = "print-kotlin"
-step = 8
-modules = [
-    "forge::generator::kotlin_admission",
-    "forge::generator::kotlin_source",
-    "forge::generator::kotlin_test_tables",
-    "forge::generator::kotlin_test_template",
-    "kotlin",
-]
-
-[[crate]]
-name = "print-python"
-step = 8
-modules = [
-    "forge::generator::python_admission",
-    "forge::generator::python_source",
-    "forge::generator::python_test_tables",
-    "forge::generator::python_test_template",
-]
-
-[[crate]]
-name = "print-swift"
-step = 8
-modules = [
-    "forge::generator::swift_admission",
-    "forge::generator::swift_codec",
-    "forge::generator::swift_test_tables",
-    "forge::generator::swift_test_template",
-]
-
-# A deployment: its topology, its checks and its transports.
-[[crate]]
-name = "mesh"
-step = 8
-modules = [
-    "mesh",
-]
-
-# What is kept beside a document: requirements, traces, scenarios, reports, tables.
-[[crate]]
-name = "records"
-step = 9
-modules = [
-    "acceptance_record",
-    "acceptance_report",
-    "annotation_overlay",
-    "authoring_profile",
-    "broadcast_history",
-    "design_set",
-    "design_surface",
-    "ecmascript_acceptance",
-    "forge::ast_export",
-    "forge::view::reference",
-    "gui_structure",
-    "manifest",
-    "observed_run",
-    "open_matters",
-    "output_reads",
-    "queue_history",
-    "requirement_manifest",
-    "requirement_set",
-    "requirement_sidecar",
-    "requirements_report",
-    "run_trace",
-    "scenario_closure",
-    "scenario_judge",
-    "scenario_replay",
-    "scenario_set",
-    "source_hash",
-    "transition_table",
-    "w3c_dist_manifest",
-    "w3c_registry",
-    "w3c_suite",
-]
-
-# One generation, from a document and its options to the files, in whichever language.
-[[crate]]
-name = "emit"
-step = 10
-modules = [
-    "crate",
-    "forge::generator",
-    "forge::named_units",
-    "formatter",
-    "generator",
-    "tests",
-    "unreachable_statements",
-]
-
-# The conformance suites the generator writes.
-[[crate]]
-name = "conformance"
-step = 11
-modules = [
-    "conformance",
 ]
 
 # The other crates of this repository the sources name. `by` says which crates may link one: those that need it for what

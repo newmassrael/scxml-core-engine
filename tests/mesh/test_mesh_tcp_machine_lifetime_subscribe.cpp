@@ -6,7 +6,7 @@
 // SCE Mesh §13 machine-lifetime subscription over custom_tcp, end to end.
 //
 // This is the fixture the `supports_machine_lifetime_subscribe` flag in
-// sce-build/src/mesh/transport/mod.rs waited on. The subscribe mechanism
+// sce-build/crates/emit/src/mesh/transport/mod.rs waited on. The subscribe mechanism
 // itself is transport-generic — `init()` builds an `EventSubscribe`
 // envelope and hands it to the same `route_send` an SCXML `<send>` uses —
 // but "transport-generic" is a structural argument, and the flag's

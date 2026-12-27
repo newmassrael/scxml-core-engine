@@ -106,7 +106,7 @@ pub struct SourceSymbol {
     /// [`Self::scxml_state_path`] and [`Self::scxml_xpath`] describe. The
     /// generated files of that machine spell the same child
     /// `<document>#<this path>` in their `// From:` line
-    /// ([`crate::inline_child_provenance`]). Absent for a symbol of a document
+    /// ([`crate::inline_child::inline_child_provenance`]). Absent for a symbol of a document
     /// that is a file of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scxml_invoke_path: Option<String>,

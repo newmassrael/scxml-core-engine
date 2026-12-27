@@ -29,7 +29,7 @@
 
 use crate::forge::error::GenerateError;
 use crate::forge::model::{ForgeKind, QueueAlgorithm, QueueProgress};
-use crate::generator::Language;
+use crate::language::Language;
 
 /// Class of a kind per RFC §synth-5-J-4. Drives which `(kind, language)`
 /// pairs are reachable; combined with `template_ships` it determines
@@ -511,7 +511,7 @@ pub const UNION_BACKENDS: &[Language] = &[
 /// [`crate::forge::value_type::decimal_unserved`]), naming the place, the type
 /// and the lanes listed here; so do the Interpreter and the TTCN-3 export, which
 /// are no [`Language`]. The conformance kit runs a decimal fixture exactly where
-/// this list says it generates ([`crate::conformance`]).
+/// this list says it generates (`conformance`).
 ///
 /// A lane listed here lowers a decimal place by place, as that record's order
 /// of work lands each; a place it does not lower yet refuses a decimal by name,
@@ -1075,10 +1075,10 @@ pub const fn awaits_runtime(kind: ForgeKind, lang: Language) -> bool {
 /// `ecmascript` ones whose only uses of the Lua engine are `<data>` initialisers and
 /// guards (`generator::reject_swift_unsupported_features` names each construct it does
 /// not yet), its algorithm a body of scalars
-/// (`forge::generator::swift_algorithm_unlowered` names each construct past
+/// (`swift_unlowered::swift_algorithm_unlowered` names each construct past
 /// those), and its event schema a struct of scalar fields
 /// (`forge::generator::swift_event_schema_unlowered` names each field past those), and
-/// its enum a closed one (`forge::generator::swift_enum_unlowered` names an open enum
+/// its enum a closed one (`swift_unlowered::swift_enum_unlowered` names an open enum
 /// and a variant named for a reserved word), and its observer one whose events are cases Swift can spell
 /// (`forge::generator::swift_observer_unlowered`), and its procedure one whose imports are the
 /// functions of stateless kinds (`forge::generator::swift_procedure_unlowered`), and its broadcast
@@ -1274,7 +1274,7 @@ pub fn emit_missing(kind: ForgeKind, lang: Language) -> GenerateError {
 ///
 /// The arms are replaced by real ones as the Swift emitters land, one construct
 /// at a time.
-pub(crate) fn no_swift_emitter(site: &str) -> ! {
+pub fn no_swift_emitter(site: &str) -> ! {
     unreachable!(
         "{site}: swift has no lowering here, and codegen_matrix::check or the kind's \
          in-part refusal names what reaches it before a renderer runs"

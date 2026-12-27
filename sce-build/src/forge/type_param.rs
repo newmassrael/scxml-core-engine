@@ -208,7 +208,7 @@ pub struct Parameters {
     /// beside the document's own.
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
-    pub(crate) forms: Vec<ParsedForge>,
+    pub forms: Vec<ParsedForge>,
 }
 
 impl Parameters {
@@ -1291,7 +1291,7 @@ pub(crate) fn root_arguments_text() -> String {
 
 /// `arguments` written out field by field, each argument's line and a bound's
 /// limit name included, so two texts are equal exactly when the arguments are.
-pub(crate) fn arguments_text(arguments: &Arguments) -> String {
+pub fn arguments_text(arguments: &Arguments) -> String {
     format!("{arguments:?}")
 }
 

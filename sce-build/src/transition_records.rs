@@ -13,10 +13,10 @@
 //! The annotation is carried as the `sce:req` tokens, uninterpreted. Nothing
 //! here reads their shape: a token such as `12` is the consumer's to parse.
 
+use crate::requirement_tree::{walk_nodes, NodeSubject};
 use std::collections::BTreeMap;
 
 use crate::model::{EmittedTransition, EmittedTransitionTable, SCXMLModel, Transition};
-use crate::requirements_report::{walk_nodes, NodeSubject};
 
 /// One `<transition>` of a machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +45,7 @@ impl TransitionRecord {
     /// The record of one transition. `requirement_ids` is what the shared
     /// walk read from the node, so the annotation is the walk's and not a
     /// second parse of the attribute.
-    pub(crate) fn of(
+    pub fn of(
         state_id: &str,
         index: usize,
         transition: &Transition,
@@ -132,12 +132,20 @@ fn is_literal_event(descriptor: &str) -> bool {
 
 /// The records of `model` keyed by `node_path`, for a reading that walks the
 /// whole node list and needs the record of the transition it is standing on.
-pub(crate) fn transition_records_by_path(model: &SCXMLModel) -> BTreeMap<String, TransitionRecord> {
+pub fn transition_records_by_path(model: &SCXMLModel) -> BTreeMap<String, TransitionRecord> {
     transition_records(model)
         .into_iter()
         .map(|record| (record.node_path.clone(), record))
         .collect()
 }
+
+/// The literal printed in `source` for a node claiming no requirement.
+///
+/// A word rather than an empty cell, because the whole value of the
+/// column is that these rows COLLECT: an empty string sorts with
+/// whatever else is empty and reads as a rendering slip, while
+/// `(none)` sorts as one block and reads as a finding.
+pub const NO_SOURCE: &str = "(none)";
 
 #[cfg(test)]
 mod tests {

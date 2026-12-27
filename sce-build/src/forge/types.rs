@@ -200,7 +200,7 @@ pub struct RecordId(u16);
 impl RecordId {
     /// The id of the schema whose document identity is `identity` and whose
     /// document declares `name` — the name its payload struct is spelled
-    /// from on every backend (`generator::event_schema_payload_type`).
+    /// from on every backend (`payload_names::event_schema_payload_type`).
     pub fn intern(identity: &str, name: &str) -> Self {
         Self::intern_as(identity, name, RecordSource::EventSchema)
     }
@@ -1791,7 +1791,7 @@ pub struct TypeCtx<'a> {
     /// build and keeps the form it has in a body that declares no failure,
     /// and only one it does not prove is checked when it runs (SCE_FORGE.md
     /// §3.4.1).
-    pub(crate) proven_in_body: crate::forge::int_ranges::ProvenInBody,
+    pub proven_in_body: crate::forge::int_ranges::ProvenInBody,
     /// The locals of the body of an algorithm the Rust backend renders that
     /// hold the length of a sequence parameter and are never written again,
     /// each to the parameter whose length it holds (`<sce:var name="n"
@@ -1799,7 +1799,7 @@ pub struct TypeCtx<'a> {
     /// else. A comparison Rust writes in `usize` reads such a local as the
     /// length itself (docs/adr/0219, D7), the comparison the bounds test of a
     /// read of the sequence makes.
-    pub(crate) length_locals: std::collections::BTreeMap<String, String>,
+    pub length_locals: std::collections::BTreeMap<String, String>,
     /// Whether `len(x)` is a `uint32` here rather than an untyped integer that
     /// takes the width of what it meets. Set for a `sce-static` statechart,
     /// whose accepted subset says a length is a `uint32` (docs/SCE_ACCEPTED_SUBSET.md
@@ -1811,7 +1811,7 @@ pub struct TypeCtx<'a> {
     /// Whether an integer expression of this context may be a value an
     /// ECMAScript Number cannot hold — the body of an algorithm lowered for the
     /// Interpreter, where it is computed exactly as a BigInt
-    /// ([`crate::forge::static_js_algorithm`]). `false` everywhere else, and
+    /// (`forge::static_js_algorithm`). `false` everywhere else, and
     /// there a 64-bit integer expression leaves through the library's `out`,
     /// which refuses a value the Interpreter's data model would lose without a
     /// word. Read by the ECMAScript emitter only.
@@ -2009,7 +2009,7 @@ pub struct TypeCtx<'a> {
     /// what it found: a read of `has(m, k)`, `m[k]` or `m[k].field` that is
     /// one of them reads through that local instead of searching again. Empty
     /// wherever no lane keeps a search, so every read searches as it did.
-    pub(crate) found: std::collections::BTreeMap<crate::forge::map_searches::Search, String>,
+    pub found: std::collections::BTreeMap<crate::forge::map_searches::Search, String>,
     /// Each name that holds a value of the one value type (docs/adr/0086,
     /// section 6.2) — a `sce-static` statechart's variable, the payload of the
     /// event a transition is on (`_event.data`), the item of a `<foreach>` — with
@@ -2516,7 +2516,7 @@ impl<'a> TypeCtx<'a> {
 
     /// This context with `found` the searches made once before the statement
     /// an expression of it is read in ([`TypeCtx::found`]).
-    pub(crate) fn finding(
+    pub fn finding(
         &self,
         found: std::collections::BTreeMap<crate::forge::map_searches::Search, String>,
     ) -> TypeCtx<'a> {

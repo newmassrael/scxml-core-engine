@@ -31,7 +31,7 @@
 #   `sce-build/tests/broadcast_history_format.rs`, which put the checker behind the command
 #   on hand-built histories and on the fixtures under
 #   `sce-build/tests/fixtures/broadcast_histories/`;
-# - the unit tests of `sce-build/src/broadcast_history/specialised.rs`, among them
+# - the unit tests of `sce-build/crates/emit/src/broadcast_history/specialised.rs`, among them
 #   `the_closed_forms_are_the_sequential_log_at_every_head`, which holds each closed form
 #   equal to the sequential log at every head, for small numbers and at the edge of `u64`.
 #
@@ -50,9 +50,9 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test broadcast_history_differential --test broadcast_history_format
-mutation_targets sce-build/src/broadcast_history/specialised.rs sce-build/src/broadcast_history.rs
-mutation_oracles sce-build/src/broadcast_history/specialised.rs sce-build/tests/broadcast_history_differential.rs sce-build/tests/broadcast_history_format.rs
+mutation_tests -p sce-build -p sce-gen-emit --features cli --lib --test broadcast_history_differential --test broadcast_history_format
+mutation_targets sce-build/crates/emit/src/broadcast_history/specialised.rs sce-build/crates/emit/src/broadcast_history.rs
+mutation_oracles sce-build/crates/emit/src/broadcast_history/specialised.rs sce-build/tests/broadcast_history_differential.rs sce-build/tests/broadcast_history_format.rs
 
 # --- Condition (I): the window an observer leaves for the number of entries published ---
 
@@ -65,7 +65,7 @@ mutation_oracles sce-build/src/broadcast_history/specialised.rs sce-build/tests/
 # publish at [3, 4), whose open at [1, 2) has the window [0, 0], so that the mutant finds the
 # history linearizable).
 mutation_case "the lower end of a window ignores the publishes that returned before the observer began" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''let lower = from.max(at_least);''',
      r'''let lower = from;''')
 PY
@@ -78,7 +78,7 @@ PY
 # Killed by `every_fixture_is_judged_alike_by_both_checkers` and
 # `every_fixture_is_judged_as_its_name_says`.
 mutation_case "the upper end of a window ignores the publishes that began before the observer returned" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''let upper = to.min(at_most);''',
      r'''let upper = to;''')
 PY
@@ -87,7 +87,7 @@ PY
 # `touching_intervals_are_ordered_and_overlapping_ones_are_not`, whose second history (a head
 # of 0 at [2, 4) beside a publish at [1, 3)) has the window [0, 0] and must be linearizable.
 mutation_case "a window of a single number is refused" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''if lower <= upper {''',
      r'''if lower < upper {''')
 PY
@@ -97,7 +97,7 @@ PY
 # `touching_intervals_are_ordered_and_overlapping_ones_are_not` (the head of 0 at [3, 4)
 # after the publish at [1, 3) must be refused).
 mutation_case "a publish that returned at the instant the observer began is not counted as before it" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''|&b| b <= op.invoked''',
      r'''|&b| b < op.invoked''')
 PY
@@ -108,7 +108,7 @@ PY
 # publish at [1, 3) returns before the head's end at 4, and the head of 0 at [2, 4) must be
 # linearizable.
 mutation_case "a publish that returned before the observer returned is counted as before it" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''let at_least = returned_at.partition_point(|&b| b <= op.invoked) as u64;''',
      r'''let at_least = returned_at.partition_point(|&b| b <= op.returned) as u64;''')
 PY
@@ -119,7 +119,7 @@ PY
 # invoked, and a read that needs that publish then cannot be linearizable, which the mutant
 # admits.
 mutation_case "a publish invoked at the instant the observer returned may be before it" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''|&a| a < op.returned''',
      r'''|&a| a <= op.returned''')
 PY
@@ -131,7 +131,7 @@ PY
 # at [6, 7) against the publish at [5, 9) must be linearizable), and by
 # `linearizable_a_read_overlapping_the_publish_it_returns.json`.
 mutation_case "the invocations and the returns of the publishes are taken the wrong way round" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''.map(|op| (op.invoked, op.returned))''',
      r'''.map(|op| (op.returned, op.invoked))''')
 PY
@@ -141,7 +141,7 @@ PY
 # (the history must be refused) and by every `not_linearizable_` fixture whose observer
 # fails alone.
 mutation_case "an observer whose own window is empty is not a failure" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''Err(own) => Some(own.clone()),''',
      r'''Err(_) => None,''')
 PY
@@ -153,7 +153,7 @@ PY
 # the item of the first reader (window [2, 2]) returned at 10, before the same reader's head
 # of 2 (window [2, 2]) was invoked at 11, and the history must be accepted.
 mutation_case "an earlier observer that needs as many entries as a later one can have seen overtakes it" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''if needs > *upper =>''',
      r'''if needs >= *upper =>''')
 PY
@@ -164,7 +164,7 @@ PY
 # observer with a wide window (an open at a position, an item with a retention above one)
 # follows another that needed more than that window's lower end is refused by the mutant.
 mutation_case "an earlier observer is measured against the lower end of a later one's window" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''Ok((_, upper)) => match forcing {''',
      r'''Ok((upper, _)) => match forcing {''')
 PY
@@ -174,7 +174,7 @@ PY
 # the corrupted histories of the differential test, where a head or a cursor is wrong after
 # several observers have returned.
 mutation_case "the sweep keeps the least lower end among the observers it has released" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''*lower > best''',
      r'''*lower < best''')
 PY
@@ -186,7 +186,7 @@ PY
 # that do not precede it have forced. Sampled: the linearizable histories with two or three
 # readers, which the mutant refuses.
 mutation_case "the observers are visited in the order they were collected and not in order of invocation" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''by_invoked.sort_by_key(|&s| (slots[s].invoked, s));''',
      r'''by_invoked.sort_by_key(|&s| s);''')
 PY
@@ -197,7 +197,7 @@ PY
 # released. Sampled: a corrupted history whose overtaking is shown by an observer of a later
 # reader.
 mutation_case "the observers are released in the order they were collected and not in order of return" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''by_returned.sort_by_key(|&s| (slots[s].returned, s));''',
      r'''by_returned.sort_by_key(|&s| s);''')
 PY
@@ -207,7 +207,7 @@ PY
 # invocation on the instant another observer returned, and the later observer then follows
 # one that needs more than it can have seen.
 mutation_case "an observer that returned at the instant another began is not released for it" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''if slots[x].returned > slots[y].invoked {''',
      r'''if slots[x].returned >= slots[y].invoked {''')
 PY
@@ -220,7 +220,7 @@ PY
 # differential test asserts that `deepest` of the participant is no later than the operation
 # named.
 mutation_case "the position that cannot be placed is the last of a participant's and not the first" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''deepest[slot.participant] = deepest[slot.participant].min(slot.at);''',
      r'''deepest[slot.participant] = slot.at;''')
 PY
@@ -229,7 +229,7 @@ PY
 # `a_head_that_goes_backwards_is_overtaken` (the first reader's head, participant 1,
 # position 0).
 mutation_case "an overtaking names the position of the observer before its participant" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''by: (slots[x].participant, slots[x].at),''',
      r'''by: (slots[x].at, slots[x].participant),''')
 PY
@@ -240,7 +240,7 @@ PY
 # `not_linearizable_a_head_that_went_stale.json` (the head of 0 after a publish that had
 # returned) and by `the_closed_forms_are_the_sequential_log_at_every_head`.
 mutation_case "a head is admitted at every number of entries from what it read up" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''(Call::Head, Outcome::Head(seen)) => Ok(within(total, seen, seen)),''',
      r'''(Call::Head, Outcome::Head(seen)) => Ok(within(total, seen, total)),''')
 PY
@@ -249,7 +249,7 @@ PY
 # retention. Killed by `linearizable_two_readers_and_the_head.json` (the second reader opens
 # at the oldest with cursor 0 after two publishes, retention 3) and by the closed forms.
 mutation_case "an open at the oldest with its cursor at zero is admitted only on an empty log" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''OpenFrom::Oldest if cursor == 0 => within(total, 0, retention),''',
      r'''OpenFrom::Oldest if cursor == 0 => within(total, 0, 0),''')
 PY
@@ -258,7 +258,7 @@ PY
 # Killed by `linearizable_sequential.json` (the open with cursor 1 after three publishes,
 # retention 2) and by the closed forms.
 mutation_case "an open at the oldest is admitted with the cursor as the number of entries" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''.checked_add(retention)
                 .and_then(|h| within(total, h, h)),''',
      r'''.checked_add(0)
@@ -269,7 +269,7 @@ PY
 # above the number of published entries is admitted from 0 up by the mutant, and the
 # sequential log gives it at no number).
 mutation_case "an open at the head is admitted at every number of entries up to its cursor" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''OpenFrom::Head => within(total, cursor, cursor),''',
      r'''OpenFrom::Head => within(total, 0, cursor),''')
 PY
@@ -279,7 +279,7 @@ PY
 # `linearizable_a_reader_that_fell_behind_resumes_at_the_oldest.json` (the open at 0 after
 # three publishes) and by the closed forms.
 mutation_case "an open at a position that was reached is admitted only at the position" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''Ordering::Equal => within(total, n, u64::MAX),''',
      r'''Ordering::Equal => within(total, n, n),''')
 PY
@@ -287,7 +287,7 @@ PY
 # An open at a position cannot set the cursor beyond it. Killed by the closed forms, and
 # sampled by the `WrongOpenCursor` change of the differential test.
 mutation_case "an open at a position may set the cursor beyond it" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''Ordering::Greater => None,''',
      r'''Ordering::Greater => within(total, cursor, cursor),''')
 PY
@@ -296,7 +296,7 @@ PY
 # `not_linearizable_a_cursor_that_did_not_advance.json` (the second item at 0 after the first
 # moved the cursor to 1) and by the closed forms.
 mutation_case "an item is admitted at an entry other than the reader's cursor" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''if cursor == seq && published == Some(&value) {''',
      r'''if published == Some(&value) {''')
 PY
@@ -305,7 +305,7 @@ PY
 # above the entry's passes. Killed by `an_item_of_a_value_never_published_is_never_admitted`
 # (the item of 6 for an entry of 5) and by `not_linearizable_an_item_of_two_entries.json`.
 mutation_case "an item is admitted with any value at least what its entry held" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''if cursor == seq && published == Some(&value) {''',
      r'''if cursor == seq && published.is_some_and(|held| *held <= value) {''')
 PY
@@ -314,7 +314,7 @@ PY
 # `not_linearizable_an_item_read_before_it_was_published.json` (the item at [3, 4) before the
 # publish at [10, 11)) and by the closed forms.
 mutation_case "an item is admitted before its entry is published" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''within(total, seq.saturating_add(1), seq.saturating_add(retention))''',
      r'''within(total, seq, seq.saturating_add(retention))''')
 PY
@@ -324,7 +324,7 @@ PY
 # `the_window_is_exactly_the_retention` (the item of entry 0 after three publishes, retention
 # 2), by `not_linearizable_an_item_outside_the_window.json`, and by the closed forms.
 mutation_case "an item is admitted one entry past the window" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''within(total, seq.saturating_add(1), seq.saturating_add(retention))''',
      r'''within(total, seq.saturating_add(1), seq.saturating_add(retention).saturating_add(1))''')
 PY
@@ -334,7 +334,7 @@ PY
 # `u64::MAX` against an item at 1: the sum overflows (a panic in a debug build, a wrapped
 # number in a release one).
 mutation_case "the end of an item's window is the sum of the entry and the retention, unchecked" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r''', seq.saturating_add(retention))''',
      r''', seq + retention)''')
 PY
@@ -343,7 +343,7 @@ PY
 # `an_empty_after_a_publish_returned_is_a_clock_window_that_does_not_meet` and by
 # `not_linearizable_empty_with_a_published_entry_unread.json`, and by the closed forms.
 mutation_case "an empty read is admitted at every number of entries from its cursor up" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''Outcome::Empty => Ok(within(total, cursor, cursor)),''',
      r'''Outcome::Empty => Ok(within(total, cursor, total)),''')
 PY
@@ -352,7 +352,7 @@ PY
 # `not_linearizable_a_lagged_that_skipped_nothing.json` (the lagged of 0 at the cursor 0
 # after two publishes, retention 2) and by the closed forms.
 mutation_case "a lagged read that skipped nothing is admitted" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''Outcome::Lagged { skipped } => Ok(if skipped == 0 {''',
      r'''Outcome::Lagged { skipped } => Ok(if false {''')
 PY
@@ -365,7 +365,7 @@ PY
 # late lagged of `a_read_may_find_itself_behind_a_window_an_overlapping_publish_moved`, whose
 # numbers (retention 1, one publish returned and one running) give the same window either way.
 mutation_case "a lagged read is admitted when the window starts at the end of what it skipped" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''.and_then(|start| start.checked_add(retention))''',
      r'''.and_then(Some)''')
 PY
@@ -374,7 +374,7 @@ PY
 # anything records. Killed by the closed forms, which run a lag of `u64::MAX` from a cursor of
 # 3 with retention 1: the wrapped sum is a number the log has reached.
 mutation_case "a lagged read whose skipped entries overflow the cursor wraps" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''.checked_add(skipped)''',
      r'''.checked_add(skipped).or_else(|| Some(cursor.wrapping_add(skipped)))''')
 PY
@@ -385,7 +385,7 @@ PY
 # publishes. Cut one higher, a closed form names a number the log never reaches. Killed by the
 # closed forms, which assert that no interval ends above the number of entries.
 mutation_case "the heads an observer is admitted at are cut one above the entries the history publishes" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''let to = to.min(total);''',
      r'''let to = to.min(total.saturating_add(1));''')
 PY
@@ -394,7 +394,7 @@ PY
 # log is admitted at 0 by the sequential log) and by every fixture whose observer is
 # admitted at one number.
 mutation_case "an interval of a single number is no interval" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''(from <= to).then_some((from, to))''',
      r'''(from < to).then_some((from, to))''')
 PY
@@ -405,7 +405,7 @@ PY
 # declined at the operation, and is not taken for a read before any open. Killed by
 # `a_pairing_the_table_does_not_cover_is_declined_where_it_stands` (the publisher's read).
 mutation_case "a read by the publisher is not declined" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''(Call::Read, _) if who == 0 => Err(unmodelled),''',
      r'''(Call::Read, _) if who == usize::MAX => Err(unmodelled),''')
 PY
@@ -413,7 +413,7 @@ PY
 # A read that returned an outcome no read returns is declined and not refused. Killed by the
 # same test (the read that returned `Opened`).
 mutation_case "a read that returned an outcome no read returns is refused and not declined" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''                _ => Err(unmodelled),''',
      r'''                _ => Ok(None),''')
 PY
@@ -421,7 +421,7 @@ PY
 # Any other pairing of call and outcome is declined and not refused. Killed by the same test
 # (the publish that returned a head).
 mutation_case "a pairing of call and outcome with no row is refused and not declined" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''_ => Err(unmodelled),
     }
 }''',
@@ -435,7 +435,7 @@ PY
 # `a_history_that_is_not_well_formed_is_declined_with_the_general_message`, and by the
 # `malformed_` fixtures, which the mutant accepts as linearizable, in both fixture tests.
 mutation_case "a history that is not well formed is decided and not declined" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''if let Err(why) = well_formed(history, &participants) {''',
      r'''if let Some(why) = well_formed(history, &participants).err().filter(|_| false) {''')
 PY
@@ -445,7 +445,7 @@ PY
 # `linearizable_two_readers_and_the_head.json` (the publisher's head at [3, 5) between its two
 # publishes).
 mutation_case "the publisher's head is counted among the publishes" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''.filter(|op| matches!(op.call, Call::Publish(_)))''',
      r'''.filter(|_| true)''')
 PY
@@ -455,7 +455,7 @@ PY
 # of the publisher and of the readers alike, and the mutant accepts the history whose publisher
 # head is wrong, which is the one change the rest of the history does not show.
 mutation_case "the publisher's head is not an observer" <<'PY'
-edit("sce-build/src/broadcast_history/specialised.rs",
+edit("sce-build/crates/emit/src/broadcast_history/specialised.rs",
      r'''if who == 0 && matches!(op.call, Call::Publish(_)) {''',
      r'''if who == 0 {''')
 PY
@@ -469,7 +469,7 @@ PY
 # decided by the general search and is `Malformed`) and by
 # `a_retention_of_zero_cannot_have_come_from_a_run`.
 mutation_case "a history the specialised checker declines is judged linearizable without the general search" <<'PY'
-edit("sce-build/src/broadcast_history.rs",
+edit("sce-build/crates/emit/src/broadcast_history.rs",
      r'''specialised_judgement(history).unwrap_or_else(|_| general_judgement(history))''',
      r'''specialised_judgement(history).unwrap_or_else(|_| Judgement {
         verdict: Verdict::Linearizable,

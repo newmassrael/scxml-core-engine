@@ -20,18 +20,18 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test a_view_starts_in_an_arm_that_holds_a_chain --test a_set_reads_the_views_of_one_shape_by_one_body
-mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
 mutation_targets sce-build/src/forge/codec_totality.rs
 mutation_targets sce-build/src/forge/codec_roles.rs
 mutation_targets sce-build/src/forge/shared_view_reads.rs
-mutation_targets sce-build/src/lib.rs
+mutation_targets sce-build/crates/emit/src/forge/set_facts.rs
 mutation_oracles sce-build/tests/a_view_starts_in_an_arm_that_holds_a_chain.rs sce-build/tests/a_set_reads_the_views_of_one_shape_by_one_body.rs
 
 # Killed by every codec of a chain in an arm: the text of the read asks for the
 # default, and the build stops at the runtime's refusal of a list view over no
 # bytes that holds an entry.
 mutation_case "a view's read asks for the default of a chain its arm holds" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                    } else if view
                         && f.present_if.is_some()''',
      r'''                    } else if view
@@ -76,7 +76,7 @@ PY
 
 # Killed by the same two codecs, whose facts then say that neither holds a group.
 mutation_case "the facts of a codec say that its value holds no group" <<'PY'
-edit("sce-build/src/lib.rs",
-     r'''grouped: forge::generator::rust_value_is_grouped(&model, imports),''',
-     r'''grouped: forge::generator::rust_value_is_grouped(&model, imports) && false,''')
+edit("sce-build/crates/emit/src/forge/set_facts.rs",
+     r'''grouped: crate::forge::generator::rust_value_is_grouped(&model, imports),''',
+     r'''grouped: crate::forge::generator::rust_value_is_grouped(&model, imports) && false,''')
 PY

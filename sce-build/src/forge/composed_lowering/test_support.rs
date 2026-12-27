@@ -14,7 +14,7 @@ use super::*;
 fn schema(text: &str, basename: &str) -> EventSchemaModel {
     match crate::forge::parser::parse_forge_with_imports(
         text,
-        crate::DocumentLabel::symmetric(basename),
+        crate::document_source::DocumentLabel::symmetric(basename),
     )
     .expect("the schema parses")
     .expect("a forge document")

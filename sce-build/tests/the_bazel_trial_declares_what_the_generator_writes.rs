@@ -22,9 +22,9 @@
 //   the package that holds it
 //   (`crate_universe_is_given_every_member_of_the_cargo_workspace`);
 // - the generator's build script is given every member of its witness
-//   (`the_build_script_is_given_every_member_of_the_witness`), and the core's
-//   and the judges' everything their libraries compile in from a copy
-//   (`each_build_script_is_given_every_file_it_copies`).
+//   (`the_build_script_is_given_every_member_of_the_witness`), and the core's,
+//   the emitter's and the judges' everything their libraries compile in from a
+//   copy (`each_build_script_is_given_every_file_it_copies`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -34,8 +34,7 @@ use std::process::Command;
 use sce_build::action::generation::{OUTPUT_PLACEHOLDER, READS_FLAG};
 use sce_build::action::tree::{tree, PlacedGeneration};
 use sce_build::generator_witness::{
-    compiled_in_by_the_judges, compiled_in_files, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES,
-    WITNESS_TREES,
+    Library, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
 };
 use sce_build::run_time_files::{COMPILED_IN, VARIABLE};
 use serde::Deserialize;
@@ -58,11 +57,12 @@ const PASCAL: &str = "{pascal}";
 /// The lane that runs the gate of the trees.
 const LANE: &str = ".github/workflows/bazel-trees.yml";
 
-/// The root package of the module, the package of the generator, that of its
-/// core and that of its judges.
+/// The root package of the module, the package of the generator, and those of
+/// its core, its emitter and its judges.
 const ROOT_BUILD: &str = "BUILD.bazel";
 const GENERATOR_BUILD: &str = "sce-build/BUILD.bazel";
 const CORE_BUILD: &str = "sce-build/src/BUILD.bazel";
+const EMITTER_BUILD: &str = "sce-build/crates/emit/BUILD.bazel";
 const JUDGES_BUILD: &str = "sce-build/crates/formal/BUILD.bazel";
 
 fn sce_codegen_bin() -> PathBuf {
@@ -879,50 +879,57 @@ fn the_build_script_is_given_every_member_of_the_witness() {
     assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
-/// The scripts of the core and of the judges copy what their libraries compile
-/// in from outside their sources, and a file one is not given is one its
-/// library cannot find.
+/// The scripts of the core, of the emitter and of the judges copy what their
+/// libraries compile in from outside their sources, and a file one is not given is
+/// one its library cannot find. The run-time files are given to two of them: the
+/// core reads them and compiles the schemas in, the emitter the templates.
 #[test]
 fn each_build_script_is_given_every_file_it_copies() {
     let root = repo_root();
-    let given = given_to_the_build_script(CORE_BUILD);
-    let to_the_judges = given_to_the_build_script(JUDGES_BUILD);
     let mut report = Vec::new();
-    for file in compiled_in_files().chain(std::iter::once("stdlib")) {
-        let (build, given) = if compiled_in_by_the_judges(file) {
-            (JUDGES_BUILD, &to_the_judges)
-        } else {
-            (CORE_BUILD, &given)
+    for library in [Library::Core, Library::Emitter, Library::Judges] {
+        let (build, tree) = match library {
+            Library::Core => (CORE_BUILD, Some("stdlib")),
+            Library::Emitter => (EMITTER_BUILD, None),
+            Library::Judges => (JUDGES_BUILD, None),
         };
-        if given.contains(file) {
-            continue;
-        }
-        let label = witness_label(&root, file, &mut report);
-        if !given.contains(&label) {
-            report.push(format!(
-                "{file}: the build script of {build} is not given {label}"
-            ));
+        let given = given_to_the_build_script(build);
+        for file in library.files().chain(tree) {
+            if given.contains(file) {
+                continue;
+            }
+            let label = witness_label(&root, file, &mut report);
+            if !given.contains(&label) {
+                report.push(format!(
+                    "{file}: the build script of {build} is not given {label}"
+                ));
+            }
         }
     }
     // The kind examples and the run-time files, each by a filegroup of its own.
-    for (label, build, needed) in [(
+    let run_time = RUN_TIME_SCHEMAS
+        .iter()
+        .map(|schema| format!("\"{schema}\""))
+        .chain(std::iter::once(format!("\"{RUN_TIME_TREE}/**")))
+        .map(|needed| {
+            (
+                "//:run_time",
+                ROOT_BUILD,
+                needed,
+                vec![CORE_BUILD, EMITTER_BUILD],
+            )
+        });
+    let examples = (
         "//sce-build:kind_examples",
         GENERATOR_BUILD,
-        "kind-examples",
-    )]
-    .into_iter()
-    .map(|(label, build, tree)| (label, build, format!("\"{tree}/**\"")))
-    .chain(
-        RUN_TIME_SCHEMAS
-            .iter()
-            .map(|schema| format!("\"{schema}\""))
-            .chain(std::iter::once(format!("\"{RUN_TIME_TREE}/**")))
-            .map(|needed| ("//:run_time", ROOT_BUILD, needed)),
-    ) {
-        if !given.contains(label) {
-            report.push(format!(
-                "the build script of {CORE_BUILD} is not given {label}"
-            ));
+        "\"kind-examples/**\"".to_string(),
+        vec![CORE_BUILD],
+    );
+    for (label, build, needed, scripts) in run_time.chain(std::iter::once(examples)) {
+        for script in scripts {
+            if !given_to_the_build_script(script).contains(label) {
+                report.push(format!("the build script of {script} is not given {label}"));
+            }
         }
         if !read(build).contains(&needed) {
             report.push(format!("{build} does not give {needed} as {label}"));

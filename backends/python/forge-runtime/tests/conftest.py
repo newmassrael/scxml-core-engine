@@ -63,7 +63,7 @@ def _ensure_codegen() -> None:
 def _load_fixture_documents() -> list[list[str]]:
     """Pull each fixture's document from sce-codegen itself so this script
     never has to know the manifest schema or where a fixture's document
-    lives. The Rust binary owns both (see sce-build/src/conformance.rs):
+    lives. The Rust binary owns both (see sce-build/crates/emit/src/conformance.rs):
     an entry is a path under RESOURCE_DIR, or the `sce:std/...` name of a
     standard document, which `generate` reads from the library it embeds.
 

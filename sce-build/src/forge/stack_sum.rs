@@ -156,7 +156,7 @@ fn call_stands_among(
 /// [`DEFAULT_STACK_BUDGET`]; `None` for one that fits, and for any other document. No
 /// deployment names an algorithm, so none states another budget or lets a value of it
 /// grow.
-pub(crate) fn algorithm_over_budget(
+pub fn algorithm_over_budget(
     document: &ForgeDocument,
     imports: &[ForgeImport],
     base_dir: &Path,
@@ -383,10 +383,7 @@ impl Stands {
     /// What the machine of `model` holds, `payloads` being the events it holds the
     /// payload of. A place grows where the model's deployment says so
     /// ([`SCXMLModel::grown`]).
-    pub(crate) fn of<'e>(
-        model: &SCXMLModel,
-        payloads: impl IntoIterator<Item = &'e String>,
-    ) -> Self {
+    pub fn of<'e>(model: &SCXMLModel, payloads: impl IntoIterator<Item = &'e String>) -> Self {
         Reading::of(model).stands(payloads)
     }
 
@@ -399,7 +396,7 @@ impl Stands {
     /// Let each place of the machine and of the children it starts, at any depth, grow
     /// that `grows` says does, by the name of the machine that holds it: what a
     /// deployment that places a parent says of its children.
-    pub(crate) fn let_grow(&mut self, grows: &dyn Fn(&str, &NamedPlace) -> bool) {
+    pub fn let_grow(&mut self, grows: &dyn Fn(&str, &NamedPlace) -> bool) {
         let machine = &self.machine;
         self.variables
             .iter_mut()
@@ -501,7 +498,7 @@ impl Stands {
     /// passes its budget: each part with its bytes, and what to write to let the place
     /// that lowers the sum most grow. A child that runs on its parent's stack is judged
     /// in its parent's sum, by the budget of the parent, and has none of its own.
-    pub(crate) fn over_budget(&self, model: &SCXMLModel) -> Option<GenerateError> {
+    pub fn over_budget(&self, model: &SCXMLModel) -> Option<GenerateError> {
         if model.runs_on_its_parents_stack {
             return None;
         }
@@ -519,7 +516,7 @@ impl Stands {
         }
         // A machine for a microcontroller allocates nothing, so none of its places grows.
         let grown = lowers
-            .filter(|_| model.platform_class != Some(crate::mesh::deploy::PlatformClass::Mcu))
+            .filter(|_| model.platform_class != Some(crate::platform_class::PlatformClass::Mcu))
             .map(|(machine, held, _)| {
                 format!(
                     "Let {} grow (`{}: grown` under the machine '{}' in the deployment), lower a \

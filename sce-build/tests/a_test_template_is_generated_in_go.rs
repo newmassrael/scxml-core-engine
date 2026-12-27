@@ -321,7 +321,7 @@ fn a_range_bound_at_the_limit_is_left_out_and_a_text_length_counts_characters() 
 /// conjunction; a case its matcher reads nothing of, and a case that holds no
 /// record, are matched by the comparison alone. Pinned by
 /// `GoSpelling::case_test` and `GoSpelling::case`
-/// (`sce-build/src/forge/generator/go_test_template.rs`).
+/// (`sce-build/crates/emit/src/forge/generator/go_test_template.rs`).
 #[test]
 fn a_union_is_matched_by_its_kind_and_read_through_its_proven_case() {
     let circle = unit_of(&profile_dir(), "shape_is_circle");
@@ -354,7 +354,7 @@ fn a_union_is_matched_by_its_kind_and_read_through_its_proven_case() {
 /// case's record, told apart by a `switch` over the declared name the unit's
 /// `Kind()` answers, so the unit names no package for it; a case that holds no
 /// record is written with none. Pinned by `GoCanonical::union`
-/// (`sce-build/src/forge/generator/go_test_template.rs`) and the runtime's
+/// (`sce-build/crates/emit/src/forge/generator/go_test_template.rs`) and the runtime's
 /// `canonical.UnionCase`.
 #[test]
 fn a_unions_canonical_form_is_its_case_beside_its_record() {

@@ -17,36 +17,36 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-gen-core --lib mesh::server_program
-mutation_targets sce-build/src/mesh/server_program.rs
-mutation_oracles sce-build/src/mesh/server_program.rs
+mutation_tests -p sce-gen-emit --lib mesh::server_program
+mutation_targets sce-build/crates/emit/src/mesh/server_program.rs
+mutation_oracles sce-build/crates/emit/src/mesh/server_program.rs
 
 mutation_case "a world's exchange keeps no key ring" <<'PY'
-edit("sce-build/src/mesh/server_program.rs",
+edit("sce-build/crates/emit/src/mesh/server_program.rs",
      r'''signed || by_key_ring || exchanging,''',
      r'''signed || by_key_ring || (signed && exchanging),''')
 PY
 
 mutation_case "a world's exchange needs no destinations" <<'PY'
-edit("sce-build/src/mesh/server_program.rs",
+edit("sce-build/crates/emit/src/mesh/server_program.rs",
      r'''started(&REQUESTS).or_else(|| exchanging.clone()),''',
      r'''started(&REQUESTS),''')
 PY
 
 mutation_case "a world's exchange needs no window" <<'PY'
-edit("sce-build/src/mesh/server_program.rs",
+edit("sce-build/crates/emit/src/mesh/server_program.rs",
      r'''started(&REQUESTS[1..]).or_else(|| exchanging.clone()),''',
      r'''started(&REQUESTS[1..]),''')
 PY
 
 mutation_case "a seam no call waits for makes exchanges" <<'PY'
-edit("sce-build/src/mesh/server_program.rs",
+edit("sce-build/crates/emit/src/mesh/server_program.rs",
      r'''if given.exchanges && !imported.any(|seam| seam.waits) {''',
      r'''if given.exchanges && imported.count() == 0 {''')
 PY
 
 mutation_case "a machine whose worlds make exchanges is served as any other" <<'PY'
-edit("sce-build/src/mesh/server_program.rs",
+edit("sce-build/crates/emit/src/mesh/server_program.rs",
      r'''                .any(|seam| self.server.seams[&seam.name].exchanges),''',
      r'''                .any(|seam| !self.server.seams.contains_key(&seam.name)),''')
 PY

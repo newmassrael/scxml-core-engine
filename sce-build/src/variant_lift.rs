@@ -17,6 +17,7 @@
 //! - [`Variants::first_mismatch`]: the check that the merged output, resolved
 //!   for each build, is what that build's variant generates alone.
 
+use crate::forge::error::CompileError;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::feature_selector::Selector;
@@ -24,7 +25,6 @@ use crate::model::SCXMLModel;
 use crate::parser::SCXMLParser;
 use crate::product_line::ProductLine;
 use crate::variant_dialect::Dialect;
-use crate::CompileError;
 
 /// One distinct variant: the selector that picks it, the least configuration
 /// that denotes it, which of the product line's distinct conditions hold in

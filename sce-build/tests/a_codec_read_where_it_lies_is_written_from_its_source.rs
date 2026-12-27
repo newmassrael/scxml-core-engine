@@ -16,7 +16,7 @@
 //! The bytes the two writers write are held equal by
 //! `backends/rust/forge-conformance/tests/forge_in_place_writer.rs`.
 
-use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
+use sce_build::forge::body_reads::InlineDecode;
 use sce_build::forge::model::{CodecSource, ForgeDocument};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::pseudo::render;
@@ -158,7 +158,10 @@ fn the_rust_of_a_codec_read_where_it_lies_has_an_unsealed_source() {
     let tables = |text: &str| {
         let path = dir.path().join("codec_probe.scxml");
         std::fs::write(&path, text).expect("the probe is written");
-        let sites = BodyReadSites::of_documents(&[path.display().to_string()], &[], |_| true);
+        let sites =
+            sce_build::forge::body_reads::of_documents(&[path.display().to_string()], &[], |_| {
+                true
+            });
         let none_hot = sites
             .hot_codecs(core::iter::empty::<&str>())
             .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));

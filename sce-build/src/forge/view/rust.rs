@@ -54,6 +54,10 @@
 //! A route that compiles the document alone, which has no plan, is refused by
 //! name, and so is a view read by pages.
 
+use crate::forge::import_context::ImportContext;
+use crate::forge::lang_ctx::LangCtx;
+use crate::forge::local_spelling::event_schema_field_ident;
+use crate::{language_words, letter_case, literal_escape};
 use std::collections::{BTreeMap, BTreeSet};
 
 use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, RingOp, ShiftOp, UnaryOp};
@@ -64,9 +68,9 @@ use super::plan::{
     PlanTable, PlanVisibility, QueryPlan, RelationsPlan, TableSource, ViewPlan, VIEWER,
 };
 use super::{TableRow, TableTyping, Typing};
-use crate::filters;
+
 use crate::forge::error::{ForgeError, GenerateError};
-use crate::forge::generator::{event_schema_field_ident, ImportContext, LangCtx};
+
 use crate::forge::model::{
     RelationRewrite, RewriteCombine, RewriteTerm, SceType, ViewJoinKind, ViewModel,
 };
@@ -75,7 +79,7 @@ use crate::forge::schema_unit_type::{
     rust_scope_type, rust_unit_module,
 };
 use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
-use crate::generator::Language;
+use crate::language::Language;
 use crate::rust_derive_policy::RustDeriveCategory;
 
 /// The names of a circuit's own methods, which no table's method may take.
@@ -95,12 +99,12 @@ const OWN_METHODS: &[&str] = &[
 const RELATIONS_METHODS: &[&str] = &["new", "default", "work", "relations"];
 
 /// The unit of the view `view`, from the plan `options` carries
-/// ([`crate::ForgeCompileOptions::view_plan`]).
-pub(crate) fn render(
+/// ([`crate::compile_options::ForgeCompileOptions::view_plan`]).
+pub fn render(
     env: &minijinja::Environment,
     view: &ViewModel,
     imports: &[ImportContext],
-    options: &crate::ForgeCompileOptions,
+    options: &crate::compile_options::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     let refused = |why: String| -> ForgeError {
         GenerateError::unsupported_at(
@@ -161,7 +165,7 @@ pub(crate) fn render(
 /// tuples, which gives the change of what the relations derive.
 fn render_relations(
     unit: &RelationsUnit<'_>,
-    options: &crate::ForgeCompileOptions,
+    options: &crate::compile_options::ForgeCompileOptions,
     ctx: &mut serde_json::Map<String, serde_json::Value>,
     converters: &mut Converters<'_>,
 ) -> Result<(), String> {
@@ -196,7 +200,7 @@ fn render_relations(
                         .iter()
                         .map(|(number, name)| format!(
                             "({number}, \"{}\")",
-                            filters::escape_rust(name.clone())
+                            literal_escape::escape_rust(name.clone())
                         ))
                         .collect::<Vec<_>>()
                         .join(", "),
@@ -248,8 +252,8 @@ fn render_relations(
         .map(|rule| {
             format!(
                 "vm::RelationRule {{ object: \"{}\", name: \"{}\", rewrite: {} }}",
-                filters::escape_rust(rule.object.clone()),
-                filters::escape_rust(rule.name.clone()),
+                literal_escape::escape_rust(rule.object.clone()),
+                literal_escape::escape_rust(rule.name.clone()),
                 rewrite_code(&rule.rewrite)
             )
         })
@@ -293,7 +297,7 @@ fn rewrite_code(rewrite: &RelationRewrite) -> String {
 
 /// The constant of the term `term` of a rewrite.
 fn term_code(term: &RewriteTerm) -> String {
-    let quoted = |text: &str| format!("\"{}\"", filters::escape_rust(text.to_string()));
+    let quoted = |text: &str| format!("\"{}\"", literal_escape::escape_rust(text.to_string()));
     match term {
         RewriteTerm::Direct { subjects } => format!(
             "vm::RewriteTerm::Direct {{ subjects: &[{}] }}",
@@ -385,7 +389,7 @@ struct Converter {
 
 /// The converters a unit declares, each once, by the identity of its record.
 struct Converters<'o> {
-    options: &'o crate::ForgeCompileOptions,
+    options: &'o crate::compile_options::ForgeCompileOptions,
     to_atom: BTreeMap<String, String>,
     from_atom: BTreeMap<String, String>,
     names: BTreeSet<String>,
@@ -393,7 +397,7 @@ struct Converters<'o> {
 }
 
 impl<'o> Converters<'o> {
-    fn new(options: &'o crate::ForgeCompileOptions) -> Self {
+    fn new(options: &'o crate::compile_options::ForgeCompileOptions) -> Self {
         Self {
             options,
             to_atom: BTreeMap::new(),
@@ -424,7 +428,7 @@ impl<'o> Converters<'o> {
         }
         let name = self.fresh(format!(
             "atom_of_{}",
-            filters::to_snake_case(record.name.clone())
+            letter_case::to_snake_case(record.name.clone())
         ));
         self.to_atom.insert(record.identity.clone(), name.clone());
         let mut fields = Vec::with_capacity(record.fields.len());
@@ -457,7 +461,7 @@ impl<'o> Converters<'o> {
         }
         let name = self.fresh(format!(
             "{}_of_atom",
-            filters::to_snake_case(record.name.clone())
+            letter_case::to_snake_case(record.name.clone())
         ));
         self.from_atom.insert(record.identity.clone(), name.clone());
         let mut fields = Vec::with_capacity(record.fields.len());
@@ -1062,7 +1066,10 @@ fn literal(value: &Value) -> String {
         Value::Int(n) => format!("Atom::Integer({n})"),
         Value::F32(bits) => format!("Atom::Float32({bits:#010x})"),
         Value::F64(bits) => format!("Atom::Float64({bits:#018x})"),
-        Value::Text(text) => format!("Atom::text(\"{}\")", filters::escape_rust(text.clone())),
+        Value::Text(text) => format!(
+            "Atom::text(\"{}\")",
+            literal_escape::escape_rust(text.clone())
+        ),
         Value::Bytes(bytes) => format!(
             "Atom::bytes(&[{}])",
             bytes
@@ -1163,7 +1170,7 @@ impl Signature {
 fn table_signature(
     typing: &TableTyping,
     types: &TypeScope,
-    options: &crate::ForgeCompileOptions,
+    options: &crate::compile_options::ForgeCompileOptions,
 ) -> Result<Signature, String> {
     let key = typing
         .key
@@ -1193,7 +1200,7 @@ fn table_signature(
         }
     }
     Ok(Signature {
-        name: filters::to_snake_case(typing.name.clone()),
+        name: letter_case::to_snake_case(typing.name.clone()),
         generic,
         params,
     })
@@ -1284,10 +1291,13 @@ impl<'a> RelationsUnit<'a> {
     }
 
     /// The method of its table of tuples, named after it.
-    fn signature(&self, options: &crate::ForgeCompileOptions) -> Result<Signature, String> {
+    fn signature(
+        &self,
+        options: &crate::compile_options::ForgeCompileOptions,
+    ) -> Result<Signature, String> {
         let signature = table_signature(self.tuples()?, &self.typing.types, options)?;
         if RELATIONS_METHODS.contains(&signature.name.as_str())
-            || filters::RUST_KEYWORDS.contains(&signature.name.as_str())
+            || language_words::RUST_KEYWORDS.contains(&signature.name.as_str())
         {
             return Err(format!(
                 "the table '{}' of the document of relations '{}' is changed by the method \
@@ -1355,7 +1365,7 @@ struct Circuit<'a> {
     plan: &'a ViewPlan,
     query: &'a QueryPlan,
     typing: &'a Typing,
-    options: &'a crate::ForgeCompileOptions,
+    options: &'a crate::compile_options::ForgeCompileOptions,
     /// Each view a table reads, once, in the order its first table names it.
     reads: Vec<ReadCircuit<'a>>,
 }
@@ -1364,7 +1374,7 @@ impl<'a> Circuit<'a> {
     fn new(
         plan: &'a ViewPlan,
         typing: &'a Typing,
-        options: &'a crate::ForgeCompileOptions,
+        options: &'a crate::compile_options::ForgeCompileOptions,
     ) -> Result<Self, String> {
         let query = query_of(plan)?;
         let mut reads: Vec<ReadCircuit<'a>> = Vec::new();
@@ -1405,11 +1415,11 @@ impl<'a> Circuit<'a> {
             };
             reads.push(ReadCircuit {
                 alias: alias.as_str(),
-                field: format!("read_{}", filters::to_snake_case(alias.clone())),
+                field: format!("read_{}", letter_case::to_snake_case(alias.clone())),
                 ty: format!(
                     "{}::{}",
                     rust_unit_module(&read.plan.view, options),
-                    filters::to_pascal_case(read.plan.view.clone())
+                    letter_case::to_pascal_case(read.plan.view.clone())
                 ),
                 kind,
             });
@@ -1668,7 +1678,7 @@ impl<'a> Circuit<'a> {
         for alias in self.follows()? {
             out.push((
                 Signature {
-                    name: format!("follow_{}", filters::to_snake_case(alias.to_string())),
+                    name: format!("follow_{}", letter_case::to_snake_case(alias.to_string())),
                     generic: false,
                     params: vec![("position".to_string(), "u64".to_string())],
                 },
@@ -1689,7 +1699,7 @@ impl<'a> Circuit<'a> {
                     Signature {
                         name: format!(
                             "{}_{}",
-                            filters::to_snake_case(read.alias.to_string()),
+                            letter_case::to_snake_case(read.alias.to_string()),
                             signature.name
                         ),
                         ..signature.clone()
@@ -1703,7 +1713,7 @@ impl<'a> Circuit<'a> {
         }
         let mut seen: BTreeSet<&str> = OWN_METHODS.iter().copied().collect();
         for (signature, _) in &out {
-            if filters::RUST_KEYWORDS.contains(&signature.name.as_str()) {
+            if language_words::RUST_KEYWORDS.contains(&signature.name.as_str()) {
                 return Err(format!(
                     "a table is changed by the method '{}', a word Rust reserves",
                     signature.name

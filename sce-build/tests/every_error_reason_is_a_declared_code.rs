@@ -274,7 +274,7 @@ const SPELLINGS: &[Spelling] = &[
             "tools/codegen/templates/c",
             "backends/c/runtime/include/sce/error_data.h",
             "sce-build/src/forge/native_action.rs",
-            "sce-build/src/forge/generator.rs",
+            "sce-build/crates/emit/src/forge/generator.rs",
         ],
         suffixes: &[".jinja2", ".h", ".rs"],
     },

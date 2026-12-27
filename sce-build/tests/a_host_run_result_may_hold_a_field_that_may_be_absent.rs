@@ -40,7 +40,7 @@ const ANSWER: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
 
 /// The record without its byte string, which every backend's unit of the schema
 /// holds (docs/adr/0055; `schema_optional_spelled` in
-/// `sce-build/src/forge/generator.rs`).
+/// `sce-build/crates/emit/src/forge/generator.rs`).
 const ANSWER_WITHOUT_BYTES: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        name="answer" sce:kind="event-schema" sce:event-name="answer.record">

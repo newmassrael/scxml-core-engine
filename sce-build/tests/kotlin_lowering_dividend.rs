@@ -56,6 +56,7 @@
 //! exactly that day, which is what keeps this from becoming a permanent
 //! parallel spelling nobody removes.
 
+use sce_build::generator::LanguageTemplates;
 use sce_build::generator::{Language, ScriptEngineTarget};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

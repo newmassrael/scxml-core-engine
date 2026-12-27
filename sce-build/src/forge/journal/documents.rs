@@ -95,25 +95,10 @@ const RECORDS: &[Record] = &[
     },
 ];
 
-/// The bullets of the header of `record`, the text before its first section, each with its
-/// continuation lines joined to it by one space.
-pub(crate) fn header_bullets(record: &str) -> Vec<String> {
-    let mut bullets: Vec<String> = Vec::new();
-    for line in record.lines().take_while(|line| !line.starts_with("## ")) {
-        if line.starts_with("- ") {
-            bullets.push(line.to_string());
-        } else if let (Some(bullet), true) = (bullets.last_mut(), line.starts_with("  ")) {
-            bullet.push(' ');
-            bullet.push_str(line.trim());
-        }
-    }
-    bullets
-}
-
 impl Record {
     /// Its "Amends" bullet, its lines joined.
     fn amends(&self) -> String {
-        header_bullets(self.text)
+        crate::test_records::header_bullets(self.text)
             .into_iter()
             .find(|bullet| bullet.starts_with("- Amends"))
             .unwrap_or_else(|| panic!("the header of {} names what it amends", self.name))
@@ -265,7 +250,7 @@ fn each_record_adr_0243_amends_says_what_of_it_moved() {
             .iter()
             .find(|(amended, _)| *amended == name)
             .unwrap_or_else(|| panic!("{name} is read here"));
-        let said = header_bullets(text)
+        let said = crate::test_records::header_bullets(text)
             .iter()
             .any(|bullet| bullet.starts_with("- Amended by: ADR 0243") && bullet.contains(place));
         if !said {

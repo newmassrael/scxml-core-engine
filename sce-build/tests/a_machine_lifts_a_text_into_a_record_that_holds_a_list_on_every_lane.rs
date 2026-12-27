@@ -220,7 +220,7 @@ fn a_c11_machine_holds_the_record_lifts_it_whole_and_saves_it_by_its_type() {
 
 /// Pinned by the Interpreter's row (`ComposedLowering::ECMASCRIPT`,
 /// `sce-build/src/forge/event_schema_check.rs`) and `JsTarget::lift`'s
-/// `Lifted::Whole` arm (`sce-build/src/forge/static_js.rs`): the Interpreter lowers
+/// `Lifted::Whole` arm (`sce-build/crates/emit/src/forge/static_js.rs`): the Interpreter lowers
 /// the machine, the lift handing the text to the library's `lift` with the reader of
 /// the record's whole type and writing the variable with the value it answers, the
 /// plain object a scenario compares; the Interpreter saves no state. The text is the

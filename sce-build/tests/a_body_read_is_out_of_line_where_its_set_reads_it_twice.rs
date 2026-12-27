@@ -49,7 +49,7 @@ fn sites_of(documents: &[&str], views: bool) -> BodyReadSites {
         .iter()
         .map(|document| resource_dir().join(document).display().to_string())
         .collect();
-    BodyReadSites::of_documents(&documents, &[], |_| views)
+    sce_build::forge::body_reads::of_documents(&documents, &[], |_| views)
 }
 
 /// The Rust the codec `name` generates under `options`, every file joined.
@@ -1482,7 +1482,8 @@ fn a_chain_scanned_by_a_rule_of_its_own_type_is_scanned_held_in_place_at_a_hot_s
             .unwrap_or_else(|e| panic!("write {name}: {e}"));
     }
     let path = dir.path().join(format!("{CODEC}.scxml"));
-    let sites = BodyReadSites::of_documents(&[path.display().to_string()], &[], |_| true);
+    let sites =
+        sce_build::forge::body_reads::of_documents(&[path.display().to_string()], &[], |_| true);
     let options = hot_options(&sites, &[CODEC], true);
     let InlineDecode::Codecs(lists) = &options.inline_decode else {
         unreachable!("the options name the codecs of a set");
@@ -1534,7 +1535,8 @@ fn a_chain_scanned_by_a_rule_of_its_own_type_is_scanned_held_in_place_at_a_hot_s
 fn a_codec_is_named_by_its_stem_or_an_import_alias_and_a_name_of_two_is_refused() {
     let tmp = tempfile::tempdir().expect("temp dir");
     let frame = aliased_set(tmp.path());
-    let sites = BodyReadSites::of_documents(&[frame.display().to_string()], &[], |_| false);
+    let sites =
+        sce_build::forge::body_reads::of_documents(&[frame.display().to_string()], &[], |_| false);
 
     // The alias names the one codec it is given to.
     let by_alias = sites

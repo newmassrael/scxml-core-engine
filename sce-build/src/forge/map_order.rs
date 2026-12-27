@@ -31,7 +31,8 @@
 //! ([`crate::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS`]).
 
 use crate::forge::error::{ForgeError, ValidationError};
-use crate::forge::generator::{CalleeEnum, CalleeSlot, ImportContext};
+use crate::forge::import_context::{CalleeEnum, CalleeSlot, ImportContext};
+
 use crate::forge::model::{AlgorithmModel, AlgorithmSignature, AlgorithmValueType, SceType};
 use crate::forge::value_type::{bound_order, Bound, BoundOrder};
 
@@ -231,7 +232,7 @@ pub(crate) fn check_algorithm(
 /// the comparison of the key `key`. An algorithm of scalar slots alone states
 /// them in its scalar signature, one with a record slot in the slots another
 /// algorithm's body calls it through, and one with a slot no such call fills
-/// states why ([`ImportContext::host_only`]): a map written in place is one,
+/// states why ([`crate::forge::import_context::ImportContext::host_only`]): a map written in place is one,
 /// so a comparison that writes a slot in place is refused by it.
 fn imported<'a>(
     import: &'a ImportContext,
@@ -361,7 +362,7 @@ pub(crate) struct RustOrder<'a> {
 impl RustOrder<'_> {
     /// The declaration of the unit type, made once however many maps name
     /// the order.
-    pub(crate) fn def(&self) -> String {
+    pub fn def(&self) -> String {
         let Self {
             name, alias, call, ..
         } = self;

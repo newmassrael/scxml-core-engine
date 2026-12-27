@@ -3,13 +3,13 @@
 #
 # sce-gen-core — what the rest of the generator stands on (docs/adr/0245).
 #
-# The readers, the checks, the lowerings and the printers of every language. The
-# package `sce-build`, whose manifest stands one directory above, is the command
-# line, the action store and the name a consumer takes all of this by: it
-# re-exports what this crate offers and forwards its features. The print diagram,
-# the formal judges and the TTCN-3 export are packages of ../crates, which stand
-# on this crate. Nothing but the packages of the generator depends on this one,
-# and it carries no published version.
+# The readers, the checks and the lowerings. What is printed of a document, the
+# package `sce-gen-emit` of ../crates, stands on this crate, and on that one the
+# print diagram, the formal judges and the TTCN-3 export, packages of ../crates as
+# well. The package `sce-build`, whose manifest stands one directory above, is the
+# command line, the action store and the name a consumer takes all of this by: it
+# gives on what each offers and forwards its features. Nothing but the packages of
+# the generator depends on this one, and it carries no published version.
 #
 # This manifest stands beside `lib.rs` and not above a `src`, so that no file
 # moved when the command line left: a file moves once, when its own crate is cut.
@@ -25,7 +25,7 @@ rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "The readers, checks and printers of the SCXML code generator sce-build"
+description = "The readers, checks and lowerings of the SCXML code generator sce-build"
 publish = false
 
 # The generator's crates are read by its own developers, so the rustdoc gate
@@ -65,8 +65,8 @@ sce-tensor-graph-reference = { path = "../../backends/rust/tensor-graph-referenc
 # the crate's `build` feature, so the build and a run hold one language.
 sce-rust-regexp = { path = "../../backends/rust/regexp", features = ["build"] }
 # Where a program of others the generator runs is found: `clang-format`, which formats what is
-# written in C and C++ (`formatter`), and the compilers the unit tests compile that with. Given
-# on at the root of this crate, so a consumer names it by `sce_build::toolchain`.
+# written in C and C++ (`formatter` of `sce-gen-emit`), and the compilers the unit tests compile
+# that with. Given on at the root of this crate, so a consumer names it by `sce_build::toolchain`.
 sce-gen-toolchain = { path = "../crates/toolchain" }
 # libxml2 FFI for XSD schema validation. Used at the parser entry point
 # to validate the sce: extension namespace against schemas/sce-forge.xsd
@@ -85,33 +85,24 @@ sce-gen-toolchain = { path = "../crates/toolchain" }
 # which returns the errors `from_file` panicked with, and which deprecated
 # `from_file` (`xsd_validator::with_compiled_schema`).
 libxml = { version = "0.3.26", optional = true }
-# Jinja2-compatible template engine (renders existing .jinja2 templates).
-# `loader` lets an environment read a template when a render first names it,
-# so a backend pays for the templates it renders rather than for the tree —
-# see `generator::load_templates`. It adds no dependency.
+# The template engine of the emitter.
+# The core renders none: it says what a value is to one (`literal_text`, `comment_text`) and
+# writes the filters a template asks a reason by (`forge::c11_reasons`). With the features the
+# emitter asks for, so that a build of either compiles one minijinja.
 minijinja = { version = "2", features = ["builtins", "loader"] }
 # Serialization for template context
 serde = { version = "1", features = ["derive"] }
-# `float_roundtrip`: the C harness bakes the reference file's reals into its
-# source (conformance.rs `c_literal_for`), and serde_json's default parser can
-# land one unit in the last place off the nearest double, so 0.9999999999999999
-# was baked as 1.0. See backends/rust/forge-conformance/Cargo.toml.
+# `float_roundtrip`: serde_json's default parser can land one unit in the last place off
+# the nearest double, and what the generator reads it writes into source: the C harness of the
+# conformance suite, which bakes the reference file's reals (`c_literal_for`), once held
+# 0.9999999999999999 as 1.0. See backends/rust/forge-conformance/Cargo.toml.
 serde_json = { version = "1", features = ["float_roundtrip"] }
-# YAML parsing for deploy.yaml (SCE Mesh topology configuration).
-# serde_yaml_ng is the actively-maintained successor to the deprecated serde_yaml.
+# The YAML of a target plugin's description (`forge::target_plugin`). serde_yaml_ng is the actively-maintained successor to the deprecated serde_yaml.
 serde_yaml_ng = "0.9"
-# The marked reading of the same deploy.yaml text: a YAML event parser that
-# reports where each key was written, consulted when a deployment is refused
-# so the refusal names the row and column of the key it is about
-# (docs/adr/0106, #76). serde_yaml_ng keeps no marks. MSRV 1.65; the text is
-# already a `&str`, so the input-encoding feature is not taken.
-yaml-rust2 = { version = "0.11", default-features = false }
 # ECMAScript→Lua regex transformations
 regex = "1"
 # Derive macros for std::error::Error — structured error hierarchy
 thiserror = "2"
-# Python Jinja2 compatibility (dict.items(), str.strip(), etc.)
-minijinja-contrib = { version = "2", features = ["pycompat"] }
 # SHA-256 for spec §6.2.6 generated-source drift detection. See
 # `forge::drift` — computes `source-hash` over input SCXML + deploy.yaml.
 sha2 = { workspace = true }
@@ -136,7 +127,7 @@ tree-sitter-swift = { version = "0.7.4", optional = true }
 
 [build-dependencies]
 # The build script reads `generator_witness.rs` for the lists of the files it
-# copies and for the digest of the run-time files it embeds.
+# copies and for the digest of the schemas it embeds.
 sha2 = { workspace = true }
 # It reads the names the templates and the runtimes write into a generated type
 # by the patterns `template_names.rs` holds, which the library reads a rendered
@@ -161,11 +152,11 @@ swift-reader = ["tree-sitter", "tree-sitter-swift"]
 # library that named it would compile this crate again for each change of the runtime
 # (docs/adr/0245, D5). No cycle forms, since the runtime depends on nothing of this crate.
 sce-rust-runtime = { path = "../../backends/rust/runtime", default-features = false, features = ["std"] }
-# JSON Schema derivation for the conformance manifest. Dev-only so release
+# JSON Schema derivation for the JSON form of a model. Dev-only so release
 # builds and downstream consumers don't pick up the extra dependency — the
-# schema is a CI drift guard, not runtime data. The `drift_guard` test in
-# `conformance.rs` generates the schema from the types and fails if the
-# checked-in `tests/forge/conformance/fixtures.schema.json` diverges.
+# schema is a CI drift guard, not runtime data. The `schema_drift` test in
+# `forge/ast_export.rs` generates the schema from the types and fails if the
+# checked-in `schemas/forge-ast.v1.schema.json` diverges.
 schemars = "0.8"
 # Full JSON Schema validator. Drives the AST export drift guard's
 # round-trip assertions through the same code path a real consumer

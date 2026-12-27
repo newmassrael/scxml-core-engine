@@ -15,11 +15,12 @@
 // else speaks for it, and a call to a callee nobody resolved would be refused
 // as an unknown name, pointing at the call rather than at the import.
 
+use crate::forge::stateless_function::StatelessFunction;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use crate::forge::error::{ForgeError, ImportError, Located};
-use crate::forge::generator::StatelessFunction;
+
 use crate::forge::model::{
     AlgorithmModel, AlgorithmSignature, AlgorithmValueType, CodecModel, EntryType, EnumRef,
     ForgeDocument, ForgeField, ForgeImport, ForgeKind, OutOfBounds, ParsedForge, SceType,
@@ -53,11 +54,7 @@ struct EnumDocument {
 /// from `base_dir` — the name every reader of an enum names it by (SCE_FORGE.md
 /// §4.12). `None` for an alias no enum import of `imports` carries, or a document
 /// that cannot be read.
-pub(crate) fn enum_identity(
-    imports: &[ForgeImport],
-    base_dir: &Path,
-    alias: &str,
-) -> Option<String> {
+pub fn enum_identity(imports: &[ForgeImport], base_dir: &Path, alias: &str) -> Option<String> {
     let import = imports
         .iter()
         .find(|i| i.alias == alias && i.kind == ForgeKind::Enum)?;
@@ -100,10 +97,10 @@ struct SchemaField {
 }
 
 /// Why the Swift backend writes no unit for the enum the import `alias` of `imports`
-/// names, read from `base_dir` (`crate::forge::generator::swift_enum_unlowered`), or
+/// names, read from `base_dir` (`crate::forge::swift_unlowered::swift_enum_unlowered`), or
 /// `None` when it writes one. An alias no enum import carries, and a document that
 /// cannot be read, are refused: a field naming one has no type to hold.
-pub(crate) fn swift_enum_field_unlowered(
+pub fn swift_enum_field_unlowered(
     imports: &[ForgeImport],
     base_dir: &Path,
     alias: &str,
@@ -118,7 +115,9 @@ pub(crate) fn swift_enum_field_unlowered(
         .ok()
         .and_then(|imported| imported.parsed);
     match parsed.as_ref().map(|p| &p.document) {
-        Some(ForgeDocument::Enum(model)) => crate::forge::generator::swift_enum_unlowered(model),
+        Some(ForgeDocument::Enum(model)) => {
+            crate::forge::swift_unlowered::swift_enum_unlowered(model)
+        }
         _ => Some("an enum document that cannot be read".to_string()),
     }
 }
@@ -190,7 +189,7 @@ const CALLEE_DEPTH: usize = 16;
 /// from its caller (docs/adr/0108, D8,
 /// [`crate::forge::model::AlgorithmModel::takes_map_seed`]): the one answer a
 /// statechart's callee ([`StaticCallee::takes_map_seed`]) and an algorithm's
-/// import ([`crate::forge::generator::ImportContext::takes_map_seed`]) carry.
+/// import ([`crate::forge::import_context::ImportContext::takes_map_seed`]) carry.
 /// `false` for any other document.
 ///
 /// Whether it takes one turns on whether an algorithm it calls does, so the
@@ -198,11 +197,7 @@ const CALLEE_DEPTH: usize = 16;
 /// callee it names is answered first, read from where it is, and a callee the
 /// walk is already inside answers `false`, as a cycle of calls adds no map
 /// none of its algorithms builds.
-pub(crate) fn takes_map_seed(
-    document: &ForgeDocument,
-    imports: &[ForgeImport],
-    base_dir: &Path,
-) -> bool {
+pub fn takes_map_seed(document: &ForgeDocument, imports: &[ForgeImport], base_dir: &Path) -> bool {
     takes_map_seed_within(document, imports, base_dir, &mut Vec::new())
 }
 
@@ -299,20 +294,16 @@ fn calls_one_that_takes_map_seed_within(
 /// takes a list whole from a call ([`AlgorithmModel::holds_work`]), or calls an
 /// algorithm that holds work, whose work it holds in its own. The one answer a
 /// statechart's callee ([`StaticCallee::holds_work`]), an algorithm's import
-/// ([`crate::forge::generator::ImportContext::holds_work`]) and the
+/// ([`crate::forge::import_context::ImportContext::holds_work`]) and the
 /// conformance harness carry, and the one the generator gives from the imports
-/// it renders with ([`crate::forge::generator::c11_holds_work`]). `false` for
+/// it renders with (`forge::generator::c11_holds_work`). `false` for
 /// any other document.
 ///
 /// Whether it holds work turns on whether an algorithm it calls does, so the
 /// answer is the least fixed point over the algorithms the call reaches, as
 /// [`takes_map_seed`]'s is: each callee it names is answered first, read from
 /// where it is, and a callee the walk is already inside answers `false`.
-pub(crate) fn holds_work(
-    document: &ForgeDocument,
-    imports: &[ForgeImport],
-    base_dir: &Path,
-) -> bool {
+pub fn holds_work(document: &ForgeDocument, imports: &[ForgeImport], base_dir: &Path) -> bool {
     holds_work_within(document, imports, base_dir, &mut Vec::new())
 }
 
@@ -369,15 +360,15 @@ fn imported_holds_work(
 /// `imports`, written relative to `base_dir`) where a C11 body of it builds the
 /// value it returns where its caller's place stands (docs/adr/0175, D11): a
 /// local of its own built there
-/// ([`crate::forge::generator::c11_returned_in_place`]), or a call it returns
+/// ([`crate::forge::built_in_place::c11_returned_in_place`]), or a call it returns
 /// whole, which it hands that place on to, of an algorithm that does. `None`
 /// for any other document: a call made for nothing but its failure hands such
-/// an algorithm no place ([`crate::forge::generator::ImportContext::c11_builds_in_place`]).
+/// an algorithm no place ([`crate::forge::import_context::ImportContext::c11_builds_in_place`]).
 ///
 /// The answer turns on the algorithms its returns call, so it is the least
 /// fixed point over them, each read from where it is, as
 /// [`takes_map_seed`] is: a callee the walk is already inside answers `None`.
-pub(crate) fn c11_builds_in_place(
+pub fn c11_builds_in_place(
     document: &ForgeDocument,
     imports: &[ForgeImport],
     base_dir: &Path,
@@ -396,7 +387,7 @@ fn c11_builds_in_place_within(
         return None;
     };
     let returned = algorithm.signature.return_type.as_ref()?.as_attr();
-    if !crate::forge::generator::c11_returned_in_place(algorithm).is_empty() {
+    if !crate::forge::built_in_place::c11_returned_in_place(algorithm).is_empty() {
         return Some(returned);
     }
     let handed_on = algorithm.returned_calls();
@@ -439,7 +430,7 @@ fn imported_builds_in_place(
 /// names it by — `holds a <sce:return> of …` — or `None` when it writes all of it.
 /// The algorithm is read through the algorithms it calls, each of which is a unit the
 /// Swift backend must write for the call to name one.
-pub(crate) fn swift_callee_unlowered(
+pub fn swift_callee_unlowered(
     document: &ForgeDocument,
     imports: &[ForgeImport],
     base_dir: &Path,
@@ -457,7 +448,7 @@ fn swift_callee_unlowered_at(
     // named for no reserved word: the construct itself, which the caller's refusal
     // names as `an enum with …`.
     if let ForgeDocument::Enum(model) = document {
-        return crate::forge::generator::swift_enum_unlowered(model);
+        return crate::forge::swift_unlowered::swift_enum_unlowered(model);
     }
     let ForgeDocument::Algorithm(algorithm) = document else {
         return None;
@@ -465,7 +456,7 @@ fn swift_callee_unlowered_at(
     if depth >= CALLEE_DEPTH {
         return Some("calls algorithms nested too deeply to read".to_string());
     }
-    crate::forge::generator::swift_unlowered_construct(
+    crate::forge::swift_unlowered::swift_unlowered_construct(
         algorithm,
         imports,
         &|imp| {
@@ -486,7 +477,7 @@ fn swift_callee_unlowered_at(
 /// the Swift backend does not write, as the construct a caller's refusal names it by, or `None`
 /// when it writes all of it. The codec is read through the codecs its lists hold entries of, each
 /// of which is a unit the Swift backend must write for the list to name its type.
-pub(crate) fn swift_codec_through_imports(
+pub fn swift_codec_through_imports(
     codec: &CodecModel,
     imports: &[ForgeImport],
     base_dir: &Path,
@@ -503,7 +494,7 @@ fn swift_codec_through_imports_at(
     if depth >= CALLEE_DEPTH {
         return Some("lists nested too deeply to read".to_string());
     }
-    crate::forge::generator::swift_codec_unlowered(codec, &|alias| {
+    crate::forge::swift_codec_unlowered::swift_codec_unlowered(codec, &|alias| {
         // An entry codec that cannot be read is one the resolution of the import has already
         // refused.
         let import = imports
@@ -513,7 +504,7 @@ fn swift_codec_through_imports_at(
         // an embed does and the entries of a list or a chain do not.
         if import.embed_dispatch.is_some() {
             if let Some(why) =
-                crate::forge::generator::swift_dispatch_outside_an_embed(codec, alias)
+                crate::forge::swift_codec_unlowered::swift_dispatch_outside_an_embed(codec, alias)
             {
                 return Some(why);
             }
@@ -1221,7 +1212,7 @@ fn value_signature(
         params,
         ret,
         max_size,
-        map_storage: crate::forge::generator::algorithm_map_storage(algorithm, calls_seeded),
+        map_storage: crate::forge::algorithm_types::algorithm_map_storage(algorithm, calls_seeded),
     }))
 }
 
@@ -1375,7 +1366,8 @@ pub(crate) fn resolve(
             callees.push(callee);
             continue;
         };
-        let signature = crate::discover_stateless_signature(&parsed.document);
+        let signature =
+            crate::forge::stateless_function::discover_stateless_signature(&parsed.document);
         // An algorithm that takes or returns a record or a list is called with the
         // statechart's own variables named at the call; the signature it is called by
         // is the statechart's reading of that, and replaces the host-only refusal
@@ -1454,7 +1446,7 @@ pub(crate) fn resolve(
             line: import.line,
             // The schema an import of the algorithm names is read where the algorithm
             // is, as its own generation reads it.
-            unlowered_by: crate::forge::generator::unlowered_in_part(
+            unlowered_by: crate::forge::swift_unlowered::unlowered_in_part(
                 &parsed.document,
                 &parsed.imports,
                 &|imp| {
@@ -1512,7 +1504,7 @@ pub(crate) fn name_in_place_arguments(model: &mut SCXMLModel) {
 /// document it names (its own imports read from `callee_base`): the function the
 /// document emits, called with the statechart's values and answering one, with the
 /// signature a forge kind that imports the document calls it by
-/// ([`crate::discover_stateless_signature`]) — a validator's check takes its inputs
+/// ([`crate::forge::stateless_function::discover_stateless_signature`]) — a validator's check takes its inputs
 /// and answers whether they are valid. A slot is a number or a truth value, a value
 /// of an enum the statechart imports from the same document (`own_enums`), which
 /// crosses by the name its variant declares, or, for an input, a string
@@ -1704,7 +1696,7 @@ fn function_callee(
         list_refusal: None,
         value: None,
         // Only an algorithm is written in part for a language, and this is not one.
-        unlowered_by: crate::forge::generator::unlowered_in_part(
+        unlowered_by: crate::forge::swift_unlowered::unlowered_in_part(
             document,
             &parsed.imports,
             &|_| None,

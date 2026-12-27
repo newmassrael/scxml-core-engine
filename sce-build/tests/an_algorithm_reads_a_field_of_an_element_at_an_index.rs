@@ -545,7 +545,7 @@ fn missing_in(path: &Path, language: Language, texts: &[String]) -> Vec<String> 
 /// element of the list is, the text through it in the backend's read-only
 /// text (Rust `.as_str()`, C11 the buffer's `data`), and the copy widened from
 /// the bounded text itself (Rust a borrow of it). Turns red where
-/// `AlgorithmTypes::collect` (`sce-build/src/forge/generator.rs`) registers no
+/// `AlgorithmTypes::collect` (`sce-build/crates/emit/src/forge/generator.rs`) registers no
 /// text field of the element, where `record_text_place`
 /// (`sce-build/src/forge/expr.rs`) reads no element's text, or where
 /// `judge_text_write` takes no element's text for a source.
@@ -712,7 +712,7 @@ fn copied(language: Language) -> &'static [&'static str] {
 /// records read whole at an index into a record local of its record, by the
 /// checked read of the index, as it copies a record it holds. Turns red where
 /// the `RecordFromCall` arm of `lower_algorithm_stmt`
-/// (`sce-build/src/forge/generator.rs`) lowers the element as a call, where
+/// (`sce-build/crates/emit/src/forge/generator.rs`) lowers the element as a call, where
 /// `reject_unnamed_record_elements` refuses it at `Position::ElementCopied`,
 /// where Rust's checked read copies the element out (`at`) instead of
 /// cloning it, where C11's filler is `0`, or where Python hands the list's

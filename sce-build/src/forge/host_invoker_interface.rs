@@ -33,13 +33,13 @@
 //! backend's one optional type, and its `wire` writes `null` for an absent
 //! value and what the field is written as otherwise.
 
+use crate::{letter_case, literal_escape};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::filters;
 use crate::forge::error::GenerateError;
 use crate::forge::model::{EntryField, EntrySchema, EntryType, SceType};
 use crate::forge::static_lowering::StaticEnumType;
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::{Invoke, SCXMLModel};
 
 mod page_record;
@@ -126,7 +126,7 @@ pub fn type_identifier(invoke_type: &str) -> String {
 /// [`type_identifier`] in Pascal case, as a type or a camelCase member is
 /// written from it.
 fn type_pascal_identifier(invoke_type: &str) -> String {
-    filters::to_pascal_case(type_identifier(invoke_type))
+    letter_case::to_pascal_case(type_identifier(invoke_type))
 }
 
 /// What C11 writes the invoker table and the adapter of `invoke_type` from, in
@@ -151,7 +151,7 @@ pub fn c11_invoker_stem(sm: &str, invoke_type: &str) -> String {
 pub fn c11_record_stem(sm: &str, field_suffix: &str, what: &str) -> String {
     format!(
         "{sm}_invoke_{}_{}",
-        filters::to_snake_case(field_suffix.to_string()),
+        letter_case::to_snake_case(field_suffix.to_string()),
         what.to_ascii_lowercase()
     )
 }
@@ -261,7 +261,7 @@ pub enum RequestFieldSpelling {
 fn record_field_type(lang: Language, f: &EntryField, present: &str) -> String {
     match &f.sce_type {
         EntryType::Scalar(_) => present.to_string(),
-        EntryType::Optional { .. } => crate::forge::generator::optional_of(lang, present)
+        EntryType::Optional { .. } => crate::forge::type_spelling::optional_of(lang, present)
             .unwrap_or_else(|| {
                 panic!(
                     "{} spells an optional field of a host-run record in a type of its own, \
@@ -290,7 +290,7 @@ fn record_enum<'e>(
     static_enums: &'e [StaticEnumType],
 ) -> Option<&'e StaticEnumType> {
     match f.sce_type.present_type() {
-        SceType::Enum(reference) => Some(crate::forge::generator::static_enum_of(
+        SceType::Enum(reference) => Some(crate::forge::payload_fields::static_enum_of(
             static_enums,
             &reference.alias,
         )),
@@ -479,8 +479,8 @@ pub fn render_rust(
         let mut cancel_arms = String::new();
         for invoke in invokes {
             let id = invoke.invoke_id;
-            let pascal = filters::to_pascal_case(invoke.field_suffix.to_string());
-            let snake = filters::to_snake_case(invoke.field_suffix.to_string());
+            let pascal = letter_case::to_pascal_case(invoke.field_suffix.to_string());
+            let snake = letter_case::to_snake_case(invoke.field_suffix.to_string());
             let complete = format!("{COMPLETION_HALF}{snake}");
             let request_param = invoke
                 .request
@@ -638,7 +638,7 @@ impl{policy_generics_decl} {machine_name}HostInvokers for ::sce_rust_runtime::En
 pub(crate) fn rust_record_type(machine_name: &str, field_suffix: &str, what: &str) -> String {
     format!(
         "{machine_name}{}{what}",
-        filters::to_pascal_case(field_suffix.to_string())
+        letter_case::to_pascal_case(field_suffix.to_string())
     )
 }
 
@@ -668,7 +668,7 @@ fn rust_record(
 /// own for an enum (`static_enums`).
 fn rust_field_type(f: &EntryField, static_enums: &[StaticEnumType]) -> String {
     record_enum(f, static_enums).map_or_else(
-        || crate::forge::generator::rust_record_type(f),
+        || crate::forge::payload_fields::rust_record_type(f),
         |declared| declared.ty.clone(),
     )
 }
@@ -713,7 +713,7 @@ fn record_wire(
     wire_impl(
         name,
         carrier,
-        &crate::forge::generator::rust_record_wire_of(
+        &crate::forge::payload_fields::rust_record_wire_of(
             &schema.fields,
             "self",
             "        ",
@@ -745,7 +745,7 @@ pub fn render_go(model: &SCXMLModel, machine_name: &str) -> String {
         return String::new();
     }
     let engine = format!("*sce.Engine[{machine_name}State, {machine_name}Event]");
-    let exported = |suffix: &str| filters::to_pascal_case(suffix.to_string());
+    let exported = |suffix: &str| letter_case::to_pascal_case(suffix.to_string());
     let mut out = String::new();
     for invoke in &typed {
         let pascal = exported(invoke.field_suffix);
@@ -756,7 +756,7 @@ pub fn render_go(model: &SCXMLModel, machine_name: &str) -> String {
                 .fields
                 .iter()
                 .map(|f| {
-                    let present = crate::forge::generator::go_type(f.sce_type.present_type());
+                    let present = crate::forge::type_spelling::go_type(f.sce_type.present_type());
                     format!(
                         "\t{} {}\n",
                         exported(&f.id),
@@ -778,7 +778,7 @@ type {name} struct {{\n{fields}}}\n\n",
                         // the payload an inject seam writes it, so a 64-bit
                         // integer crosses as the text of its digits.
                         let present = |held: &str| {
-                            crate::forge::generator::go_payload_wire_value(
+                            crate::forge::payload_fields::go_payload_wire_value(
                                 f.sce_type.present_type(),
                                 held,
                             )
@@ -791,7 +791,7 @@ type {name} struct {{\n{fields}}}\n\n",
                             // (docs/adr/0055, section 4).
                             EntryType::Optional { .. } => format!(
                                 "optional.Wire({held}, func(v {}) any {{ return {} }})",
-                                crate::forge::generator::go_type(f.sce_type.present_type()),
+                                crate::forge::type_spelling::go_type(f.sce_type.present_type()),
                                 present("v")
                             ),
                         };
@@ -928,7 +928,7 @@ pub fn render_swift(model: &SCXMLModel, machine_name: &str) -> String {
         return String::new();
     }
     let engine = format!("Engine<{machine_name}Policy>");
-    let pascal = |text: &str| filters::to_pascal_case(text.to_string());
+    let pascal = |text: &str| letter_case::to_pascal_case(text.to_string());
     let mut out = String::new();
     for invoke in &typed {
         let suffix = pascal(invoke.field_suffix);
@@ -940,7 +940,7 @@ pub fn render_swift(model: &SCXMLModel, machine_name: &str) -> String {
             let mut assigns = String::new();
             let mut pairs = Vec::new();
             for f in &schema.fields {
-                let present = crate::forge::generator::swift_type(f.sce_type.present_type());
+                let present = crate::forge::type_spelling::swift_type(f.sce_type.present_type());
                 let ty = match &f.sce_type {
                     EntryType::Scalar(_) => present.to_string(),
                     EntryType::Optional { .. } => format!("{present}?"),
@@ -948,7 +948,7 @@ pub fn render_swift(model: &SCXMLModel, machine_name: &str) -> String {
                 fields.push_str(&format!("    public var {}: {ty}\n", f.id));
                 params.push(format!("{}: {ty}", f.id));
                 assigns.push_str(&format!("        self.{0} = {0}\n", f.id));
-                pairs.push(crate::forge::generator::swift_payload_pair(f));
+                pairs.push(crate::forge::payload_fields::swift_payload_pair(f));
             }
             let wire = if what == "Result" {
                 format!(
@@ -981,7 +981,7 @@ pub fn render_swift(model: &SCXMLModel, machine_name: &str) -> String {
         let mut cancel_cases = String::new();
         let mut completions = String::new();
         for invoke in invokes {
-            let id = filters::escape_swift(invoke.invoke_id.to_string());
+            let id = literal_escape::escape_swift(invoke.invoke_id.to_string());
             let suffix = pascal(invoke.field_suffix);
             let result = format!("{machine_name}{suffix}Result");
             let request_param = invoke
@@ -1114,7 +1114,7 @@ pub fn render_python(model: &SCXMLModel) -> String {
     };
     let mut out = String::new();
     for invoke in &typed {
-        let pascal = filters::to_pascal_case(invoke.field_suffix.to_string());
+        let pascal = letter_case::to_pascal_case(invoke.field_suffix.to_string());
         for (record, what, role) in records_of(invoke) {
             let Some(schema) = record else { continue };
             let fields: String = schema
@@ -1140,7 +1140,7 @@ pub fn render_python(model: &SCXMLModel) -> String {
                         // as `null` (docs/adr/0055, section 4).
                         let optional = matches!(f.sce_type, EntryType::Optional { .. });
                         let held = format!("self.{}", f.id);
-                        match crate::forge::generator::python_payload_wire_value(
+                        match crate::forge::payload_fields::python_payload_wire_value(
                             f.sce_type.present_type(),
                             &held,
                         ) {
@@ -1181,8 +1181,8 @@ Subset \u{a7}2.12).\"\"\"\n\n{fields}{wire}\n\n",
         let mut completions = String::new();
         for invoke in invokes {
             let id = invoke.invoke_id;
-            let pascal = filters::to_pascal_case(invoke.field_suffix.to_string());
-            let snake = filters::to_snake_case(invoke.field_suffix.to_string());
+            let pascal = letter_case::to_pascal_case(invoke.field_suffix.to_string());
+            let snake = letter_case::to_snake_case(invoke.field_suffix.to_string());
             let request_param = invoke
                 .request
                 .map(|_| format!("request: {pascal}Request, "))
@@ -1317,7 +1317,7 @@ pub fn render_kotlin(model: &SCXMLModel, machine_name: &str) -> KotlinHostInvoke
         return KotlinHostInvokerInterface { defs, members };
     }
     for invoke in &typed {
-        let pascal = filters::to_pascal_case(invoke.field_suffix.to_string());
+        let pascal = letter_case::to_pascal_case(invoke.field_suffix.to_string());
         for (record, what, role) in records_of(invoke) {
             let Some(schema) = record else { continue };
             let params: Vec<String> = schema
@@ -1330,7 +1330,7 @@ pub fn render_kotlin(model: &SCXMLModel, machine_name: &str) -> KotlinHostInvoke
                         record_field_type(
                             Language::Kotlin,
                             f,
-                            crate::forge::generator::kotlin_type(f.sce_type.present_type())
+                            crate::forge::type_spelling::kotlin_type(f.sce_type.present_type())
                         )
                     )
                 })
@@ -1371,7 +1371,7 @@ data class {machine_name}{pascal}{what}(\n{}){body}\n\n",
         let mut cancel_arms = String::new();
         for invoke in invokes {
             let id = invoke.invoke_id;
-            let pascal = filters::to_pascal_case(invoke.field_suffix.to_string());
+            let pascal = letter_case::to_pascal_case(invoke.field_suffix.to_string());
             let complete = format!("{COMPLETION_HALF_CAMEL}{pascal}");
             let posted = format!("{POSTED_COMPLETION_HALF}{pascal}");
             let request_param = invoke
@@ -1519,7 +1519,7 @@ pub(crate) fn cpp_seam_result_type(field_suffix: &str) -> String {
 fn cpp_record_type(field_suffix: &str, what: &str) -> String {
     format!(
         "{}{what}",
-        filters::to_pascal_case(field_suffix.to_string())
+        letter_case::to_pascal_case(field_suffix.to_string())
     )
 }
 
@@ -1563,7 +1563,7 @@ pub fn render_cpp(model: &SCXMLModel, static_enums: &[StaticEnumType]) -> CppHos
     // field wraps; the machine's own enum for a request's enum field.
     let cpp_type = |f: &EntryField| -> String {
         record_enum(f, static_enums).map_or_else(
-            || crate::forge::generator::cpp_type(f.sce_type.present_type()).to_string(),
+            || crate::forge::type_spelling::cpp_type(f.sce_type.present_type()).to_string(),
             |declared| declared.ty.clone(),
         )
     };
@@ -1598,7 +1598,7 @@ pub fn render_cpp(model: &SCXMLModel, static_enums: &[StaticEnumType]) -> CppHos
                     // 64-bit integer crosses as the text of its digits and an
                     // absent value as `null`, its key written all the same
                     // (docs/adr/0055, section 4).
-                    .map(|f| crate::forge::generator::cpp_payload_data_item(f, &f.id))
+                    .map(|f| crate::forge::payload_fields::cpp_payload_data_item(f, &f.id))
                     .collect();
                 format!(
                     "\n    /// The JSON `done.invoke.{id}` carries this record as.\n    \
@@ -1632,7 +1632,7 @@ struct {record_type} {{\n{fields}{wire}\n{comparison}}};\n\n",
         let mut cancel_arms = String::new();
         for invoke in invokes {
             let id = invoke.invoke_id;
-            let pascal = filters::to_pascal_case(invoke.field_suffix.to_string());
+            let pascal = letter_case::to_pascal_case(invoke.field_suffix.to_string());
             let complete = format!("{COMPLETION_HALF_CAMEL}{pascal}");
             let posted = format!("{POSTED_COMPLETION_HALF}{pascal}");
             let request_param = invoke
@@ -1684,7 +1684,7 @@ virtual void cancel{pascal}(uint64_t token) = 0;\n"
             let start = if invoke.result.is_some() {
                 // By position, in the order `core/HostProcessor.h` declares
                 // `HostInvokeResponse` (docs/adr/0059, section 5).
-                let response = crate::forge::generator::cpp_positional_init(&[
+                let response = crate::forge::value_spelling::cpp_positional_init(&[
                     ("doneData", "result->wire()"),
                     ("refusal", "std::nullopt"),
                 ]);
@@ -1712,7 +1712,7 @@ invoker->cancel{pascal}(cancel.token);\n                    return std::nullopt;
                 // route beside it, typed the same way. Both aggregates are
                 // initialized by position (docs/adr/0059, section 5), in the
                 // order `core/HostProcessor.h` and the engine declare them.
-                let ending = crate::forge::generator::cpp_positional_init(&[
+                let ending = crate::forge::value_spelling::cpp_positional_init(&[
                     ("processorType", format!("\"{invoke_type}\"")),
                     ("invokeId", format!("\"{id}\"")),
                     ("token", "token".to_string()),
@@ -1722,7 +1722,7 @@ invoker->cancel{pascal}(cancel.token);\n                    return std::nullopt;
                     // its origin is none rather than half of a pair.
                     ("origin", "std::nullopt".to_string()),
                 ]);
-                let posted_init = crate::forge::generator::cpp_positional_init(&[
+                let posted_init = crate::forge::value_spelling::cpp_positional_init(&[
                     ("sessionId", "\"\"".to_string()),
                     ("ending", format!("::SCE::HostInvokeEnding{{{ending}}}")),
                 ]);
@@ -1886,11 +1886,11 @@ fn c11_seam_result(
         .iter()
         .map(|f| match record_enum(f, static_enums) {
             Some(declared) => format!("    {} {};\n", declared.ty, f.id),
-            None => crate::forge::generator::c11_record_field_decl(f),
+            None => crate::forge::payload_fields::c11_record_field_decl(f),
         })
         .collect();
-    let crate::forge::generator::C11RecordWire { body } =
-        crate::forge::generator::c11_record_wire_of(&schema.fields, "result", static_enums);
+    let crate::forge::payload_fields::C11RecordWire { body } =
+        crate::forge::payload_fields::c11_record_wire_of(&schema.fields, "result", static_enums);
     format!(
         "/* The completion of the call of a seam `<invoke id=\"{id}\">` makes (docs/adr/0170):\n   \
 what the operation answered. A text is borrowed from the answer for the delivery. */\n\
@@ -1906,7 +1906,7 @@ SCE_SM_FN static bool {wire}(const {name} *result, char *out, size_t cap) {{\n\
 
 /// The C11 host interface for `model`'s typed host-run invokes. `sm` is the
 /// machine's symbol stem (`<prefix><name>`), and `data_len` the name of its
-/// slot of `_event.data` ([`crate::forge::generator::c11_data_len`]), the
+/// slot of `_event.data` (`forge::generator::c11_data_len`), the
 /// most a result's record may take, written into the machine's scratch before
 /// it completes the invocation (docs/adr/0086, sections 8.1 and 8.5 (d)).
 ///
@@ -2028,7 +2028,7 @@ pub fn render_c11(
             let fields: String = schema
                 .fields
                 .iter()
-                .map(crate::forge::generator::c11_record_field_decl)
+                .map(crate::forge::payload_fields::c11_record_field_decl)
                 .collect();
             decls.push_str(&format!(
                 "/* {role} `<invoke id=\"{id}\">` with (SCE Accepted Subset \u{a7}2.12).\n   \
@@ -2037,8 +2037,8 @@ typedef struct {stem}_s {{\n{fields}}} {name};\n\n",
                 id = invoke.invoke_id,
             ));
             if what == "Result" {
-                let crate::forge::generator::C11RecordWire { body } =
-                    crate::forge::generator::c11_record_wire(&schema.fields, "result");
+                let crate::forge::payload_fields::C11RecordWire { body } =
+                    crate::forge::payload_fields::c11_record_wire(&schema.fields, "result");
                 defs.push_str(&format!(
                     "/* The JSON `done.invoke.{id}` carries `result` as, into `out` of `cap` bytes;\n   \
 false when it does not fit. */\n\
@@ -2064,7 +2064,7 @@ SCE_SM_FN static bool {stem}_wire(const {name} *result, char *out, size_t cap) {
         let mut cancel_arms = String::new();
         for invoke in invokes {
             let id = invoke.invoke_id;
-            let snake = filters::to_snake_case(invoke.field_suffix.to_string());
+            let snake = letter_case::to_snake_case(invoke.field_suffix.to_string());
             let request_t = format!("{}_t", c11_record_stem(sm, invoke.field_suffix, "Request"));
             let result_stem = c11_record_stem(sm, invoke.field_suffix, "Result");
             let complete = format!("{sm}_{COMPLETION_HALF}{snake}");
@@ -2292,7 +2292,7 @@ fn swift_request_reader(f: &EntryField) -> String {
 fn go_request_reader(f: &EntryField) -> String {
     let id = &f.id;
     let present = f.sce_type.present_type();
-    let ty = crate::forge::generator::go_type(present);
+    let ty = crate::forge::type_spelling::go_type(present);
     match present {
         SceType::Uint8 | SceType::Uint16 | SceType::Uint32 | SceType::Uint64 => {
             format!("sce.RequestUnsigned[{ty}](*start, \"{id}\")")

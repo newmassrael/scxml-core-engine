@@ -44,6 +44,7 @@
 
 use crate::common;
 
+use sce_build::generator::LanguageTemplates;
 use sce_build::generator::{Language, ScriptEngineTarget};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

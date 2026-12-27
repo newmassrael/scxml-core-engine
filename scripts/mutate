@@ -3783,15 +3783,15 @@ mutation_check_oracles() {
 # The package whose build script embeds the template tree into every binary
 # that links it.
 #
-# Established by `sce-build/src/build.rs`, which walks `tools/codegen/templates/`
+# Established by `sce-build/crates/emit/build.rs`, which walks `tools/codegen/templates/`
 # and writes `embedded_templates.rs`, and read back by
-# `sce-build/src/template_registry.rs` — whose own test refuses an empty
+# `sce-build/crates/emit/src/template_registry.rs` — whose own test refuses an empty
 # registry, so this fact cannot quietly stop being true. A test binary that
 # links this package CONTAINS the templates: mutating one changes that
 # binary, and the mutation reaches the tests with nothing else declared.
 # Seven casefiles in the corpus mutate templates in a cargo round on exactly
 # that basis and are right to.
-MUTATION_TEMPLATE_EMBEDDING_PACKAGE=sce-gen-core
+MUTATION_TEMPLATE_EMBEDDING_PACKAGE=sce-gen-emit
 
 # A template target the tests can actually be reached from.
 #

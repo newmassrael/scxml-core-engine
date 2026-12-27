@@ -22,15 +22,15 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-gen-core --lib conformance::
-mutation_targets sce-build/src/conformance.rs sce-build/src/forge/generator/rust_source.rs sce-build/src/forge/generator/cpp_source/source_case.rs
-mutation_oracles sce-build/src/conformance.rs
+mutation_tests -p sce-gen-emit --lib conformance::
+mutation_targets sce-build/crates/emit/src/conformance.rs sce-build/crates/emit/src/forge/generator/rust_source.rs sce-build/crates/emit/src/forge/generator/cpp_source/source_case.rs
+mutation_oracles sce-build/crates/emit/src/conformance.rs
 
 # The Rust harness is handed the C++ printer's cases. `CasePrinter::Rust` is
 # built nowhere else, so the mutant keeps it under a condition no key meets: a
 # variant that is never constructed does not compile under `-D warnings`.
 mutation_case "the byte cases reach the wrong backend" <<'PY'
-edit("sce-build/src/conformance.rs",
+edit("sce-build/crates/emit/src/conformance.rs",
      r'''            Language::Rust => Some(CasePrinter::Rust),''',
      r'''            Language::Rust => Some(if key.is_empty() {
                 CasePrinter::Rust
@@ -40,19 +40,19 @@ edit("sce-build/src/conformance.rs",
 PY
 
 mutation_case "a refused case states a refusal its encode never answers" <<'PY'
-edit("sce-build/src/conformance.rs",
+edit("sce-build/crates/emit/src/conformance.rs",
      r'''                r.kind == failure.refusal_kind()''',
      r'''                r.kind == failure.refusal_kind() || r.kind != failure.refusal_kind()''')
 PY
 
 mutation_case "a refused case is held to another runtime's name of its refusal" <<'PY'
-edit("sce-build/src/conformance.rs",
+edit("sce-build/crates/emit/src/conformance.rs",
      r'''            let symbol = failure.symbol(printer.language()).ok_or_else(|| {''',
      r'''            let symbol = failure.symbol(Language::Rust).ok_or_else(|| {''')
 PY
 
 mutation_case "an integer of a source is spelled as another" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''    json.as_u64()
         .map(i128::from)
         .or_else(|| json.as_i64().map(i128::from))''',
@@ -62,7 +62,7 @@ edit("sce-build/src/forge/generator/rust_source.rs",
 PY
 
 mutation_case "a gated element that is there is spelled absent" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''                format!("{RUNTIME_CODEC}::Maybe::some({one})")''',
      r'''                {
                     let _ = one;
@@ -71,13 +71,13 @@ edit("sce-build/src/forge/generator/rust_source.rs",
 PY
 
 mutation_case "a C++ number is spelled as a literal of a signed type" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source/source_case.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source/source_case.rs",
      r'''        format!("{n}u")''',
      r'''        format!("{n}")''')
 PY
 
 mutation_case "a C++ variant holds its arm at another alternative" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source/source_case.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source/source_case.rs",
      r'''        "{namespace}::{type_name}Variant{{std::in_place_index<{}>, {alternative}}}",
         arm.index''',
      r'''        "{namespace}::{type_name}Variant{{std::in_place_index<{}>, {alternative}}}",
@@ -87,7 +87,7 @@ PY
 # The mutant still borrows `given` mutably, so its binding stays one that must
 # be `mut` and the tree compiles under `-D warnings`.
 mutation_case "an input the value does not say is not handed to the Rust encode" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''            given.push(value.to_string());
             continue;''',
      r'''            let _ = &mut given;
@@ -95,13 +95,13 @@ edit("sce-build/src/forge/generator/rust_source.rs",
 PY
 
 mutation_case "a C++ enum is named from the namespace the harness is in" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source/source_case.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source/source_case.rs",
      r'''                &format!("::{ty}"),''',
      r'''                &ty,''')
 PY
 
 mutation_case "a C++ number the value states is held as always there" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source/source_case.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source/source_case.rs",
      r'''                let optional = element.presence.optional();''',
      r'''                let optional = matches!(
                     element.presence,
@@ -112,13 +112,13 @@ PY
 # A mutable borrow, as above: the destructured `mut inputs` stays one that must
 # be `mut`.
 mutation_case "a caller's tag is not handed to the Rust decode" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''        inputs.push(tag.to_string());''',
      r'''        let _ = &mut inputs;''')
 PY
 
 mutation_case "a case hands the tag of another arm" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''    if stated != held {''',
      r'''    if stated != held && held > u64::from(u8::MAX) {''')
 PY
@@ -129,7 +129,7 @@ PY
 # `a_caller_tag_case_hands_its_decode_the_tag_of_its_arm_in_both_harnesses`,
 # which reads each case's decode beside its own note.
 mutation_case "the C++ decode is handed the tag before the flag inputs" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source/source_case.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source/source_case.rs",
      r'''        args.push(tag.to_string());''',
      r'''        args.insert(0, tag.to_string());''')
 PY

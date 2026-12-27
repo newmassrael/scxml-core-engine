@@ -1,7 +1,7 @@
 # SCE Mesh §14 rule 10 — empty partition declaration.
 #
 # Expected diagnostic: mesh/deploy-partition-empty
-# Fires from: sce-build/src/mesh/deploy.rs
+# Fires from: sce-build/crates/emit/src/mesh/deploy.rs
 #             validate_partitions_schema line 1112
 #
 # An empty `contains:` block (no `parallel_regions:` and no `invokes:`)

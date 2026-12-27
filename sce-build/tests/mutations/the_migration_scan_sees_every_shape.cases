@@ -33,7 +33,7 @@
 # (`the_scan_reaches_expressions_bound_by_a_set_statement`).
 
 mutation_tests -p sce-build --features cli --test script_engine_target_input
-mutation_targets sce-build/src/generator.rs
+mutation_targets sce-build/crates/emit/src/generator.rs
 mutation_runtime_targets tools/codegen/templates/entry_exit_actions.jinja2 tools/codegen/templates/scriptengine_helpers.jinja2 tools/codegen/templates/kotlin/actions/send.kt.jinja2
 
 # ── The author's text is laundered through a `{% set %}` name ──────

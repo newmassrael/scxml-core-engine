@@ -473,7 +473,7 @@ header: the bytes may depend only on inputs a reader can name.
   applied after generation (§8), the one committed form that is not yet the
   generator's own.
 
-*Tests:* `formatter::tests` in `sce-build/src/formatter.rs` (resolution,
+*Tests:* `formatter::tests` in `sce-build/crates/emit/src/formatter.rs` (resolution,
 version parsing, the refusals that replaced the fallback);
 `every_apt_sourced_tool_is_installed_by_the_requiring_lane`
 (`sce-repository-tests/tests/hook_ci_parity.rs` — the lane that requires its tools

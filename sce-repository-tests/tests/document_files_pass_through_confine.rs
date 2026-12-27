@@ -30,8 +30,6 @@
 
 use sce_repository_tests as common;
 
-use std::fs;
-
 /// How a file is opened or looked for, past `confine`.
 const RAW: [&str; 11] = [
     "fs::read_to_string(",
@@ -148,18 +146,22 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         Why::Repository,
         &[
             ("emit_template_names", 1),
+            ("emit_reserved_context_ids", 1),
             ("emit_schema_registry", 1),
-            ("emit_embedded_tree", 1),
-            ("collect_tree", 2),
         ],
     ),
     (
         "src/build_support.rs",
         Why::Repository,
-        &[("copy_into_out_dir", 1), ("copy_checkout_files", 1)],
+        &[
+            ("copy_into_out_dir", 1),
+            ("copy_checkout_files", 1),
+            ("watched_tree", 1),
+            ("collect_tree", 2),
+        ],
     ),
     (
-        "src/acceptance_record.rs",
+        "crates/emit/src/acceptance_record.rs",
         Why::Operator,
         &[
             ("succeeding", 1),
@@ -168,9 +170,13 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("file_sha256", 1),
         ],
     ),
-    ("src/authoring_profile.rs", Why::Operator, &[("load", 1)]),
     (
-        "src/conformance.rs",
+        "crates/emit/src/authoring_profile.rs",
+        Why::Operator,
+        &[("load", 1)],
+    ),
+    (
+        "crates/emit/src/conformance.rs",
         Why::Repository,
         &[
             ("document_exists", 1),
@@ -180,12 +186,12 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "src/formatter.rs",
+        "crates/emit/src/formatter.rs",
         Why::Installation,
         &[("with_locator", 1)],
     ),
     (
-        "src/generator.rs",
+        "crates/emit/src/generator.rs",
         Why::Installation,
         &[
             ("template_scope", 1),
@@ -205,31 +211,52 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "src/lib.rs",
+        "crates/emit/src/lib.rs",
         Why::Installation,
         &[("search_template_base", 2)],
     ),
     // The deployment a refusal of it is placed in, read again for the row of the key the
     // refusal names: the operator's descriptor, as `load_deploy_config` reads it, for
     // `generate --deploy` and the set a deployment places alike.
-    ("src/lib.rs", Why::Operator, &[("place_mesh_refusal", 1)]),
-    ("src/requirement_manifest.rs", Why::Operator, &[("load", 1)]),
-    // Every read of the generator's template tree and of its schemas: the tree on disk, or the
-    // copies compiled in, placed where libxml2 resolves the forge schema's import.
+    (
+        "crates/emit/src/lib.rs",
+        Why::Operator,
+        &[("place_mesh_refusal", 1)],
+    ),
+    (
+        "crates/emit/src/requirement_manifest.rs",
+        Why::Operator,
+        &[("load", 1)],
+    ),
+    // The copies of the schemas compiled in, placed where libxml2 resolves the forge schema's
+    // import.
     (
         "src/run_time_files.rs",
+        Why::Installation,
+        &[("holds_compiled_in_schemas", 1)],
+    ),
+    // Every read of the generator's template tree on disk.
+    (
+        "crates/emit/src/run_time_templates.rs",
         Why::Installation,
         &[
             ("read", 1),
             ("is_template_directory", 1),
             ("file_names_in", 1),
-            ("holds_compiled_in_schemas", 1),
         ],
     ),
-    ("src/requirement_sidecar.rs", Why::Operator, &[("load", 1)]),
-    ("src/scenario_judge.rs", Why::Operator, &[("load", 1)]),
     (
-        "src/scenario_set.rs",
+        "crates/emit/src/requirement_sidecar.rs",
+        Why::Operator,
+        &[("load", 1)],
+    ),
+    (
+        "crates/emit/src/scenario_judge.rs",
+        Why::Operator,
+        &[("load", 1)],
+    ),
+    (
+        "crates/emit/src/scenario_set.rs",
         Why::Operator,
         &[("load_with_digest", 1)],
     ),
@@ -246,12 +273,12 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "src/w3c_dist_manifest.rs",
+        "crates/emit/src/w3c_dist_manifest.rs",
         Why::Repository,
         &[("parse_file", 1)],
     ),
     (
-        "src/w3c_registry.rs",
+        "crates/emit/src/w3c_registry.rs",
         Why::Repository,
         &[("load", 1), ("check_aot_header_briefs", 1)],
     ),
@@ -759,7 +786,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         &[("documents_in", 3)],
     ),
     (
-        "src/forge/static_js.rs",
+        "crates/emit/src/forge/static_js.rs",
         Why::Operator,
         &[("lower_algorithm_document", 1)],
     ),
@@ -773,8 +800,16 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         Why::Installation,
         &[("find_schema_path", 1)],
     ),
-    ("src/mesh/deploy.rs", Why::Operator, &[("parse_deploy", 1)]),
-    ("src/mesh/vsomeip_config.rs", Why::Operator, &[("load", 1)]),
+    (
+        "crates/emit/src/mesh/deploy.rs",
+        Why::Operator,
+        &[("parse_deploy", 1)],
+    ),
+    (
+        "crates/emit/src/mesh/vsomeip_config.rs",
+        Why::Operator,
+        &[("load", 1)],
+    ),
 ];
 
 /// The rule itself: the one source that opens a file directly on purpose.
@@ -979,21 +1014,23 @@ fn opens_in(source: &str) -> Vec<Open> {
 }
 
 /// The sources of the generator and their text, each named from the directory
-/// of the package `sce-build` (`src/...`).
+/// of the package `sce-build` (`src/...`), without the files of the modules only its
+/// tests compile: they have their own files to open, as the tests in a source have.
 fn sources() -> Vec<(String, String)> {
     let root = common::repository::root();
     let package = root.join("sce-build");
-    let mut found: Vec<(String, String)> = common::generator_sources::files(&root)
+    let mut found: Vec<(String, String)> = common::test_only_modules::compiled_outside_tests(&root)
         .into_iter()
-        .map(|path| {
-            let name = path
+        .map(|source| {
+            let name = source
+                .path
                 .strip_prefix(&package)
                 .unwrap()
                 .components()
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-            (name, fs::read_to_string(&path).unwrap())
+            (name, source.text)
         })
         .collect();
     found.sort();
@@ -1124,13 +1161,14 @@ fn every_source_of_the_generator_is_read_and_the_ones_that_read_documents_are_am
     let names: Vec<&str> = all.iter().map(|(name, _)| name.as_str()).collect();
     for needed in [
         "src/lib.rs",
+        "crates/emit/src/lib.rs",
         "src/parser.rs",
         "src/resolve.rs",
         "src/xinclude.rs",
         "src/template.rs",
-        "src/filters.rs",
+        "crates/emit/src/filters.rs",
         "src/forge/import_source.rs",
-        "src/forge/static_js.rs",
+        "crates/emit/src/forge/static_js.rs",
         "crates/facade/cli/mod.rs",
         THE_RULE,
     ] {
@@ -1143,6 +1181,18 @@ fn every_source_of_the_generator_is_read_and_the_ones_that_read_documents_are_am
         all.len() > 80,
         "{} sources: the scan is cut short",
         all.len()
+    );
+    // A module only a test build compiles is none of them, though it is a file of its own.
+    let of_tests = "crates/emit/src/unreachable_statements.rs";
+    assert!(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(of_tests)
+            .is_file(),
+        "{of_tests} is no source, so nothing here says that one is passed over"
+    );
+    assert!(
+        !names.contains(&of_tests),
+        "{of_tests} is compiled for tests alone and is scanned"
     );
     // Each is read to its end: a cut in the wrong place would leave a few lines.
     for (name, source) in &all {

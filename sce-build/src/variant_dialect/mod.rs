@@ -22,7 +22,7 @@
 //!   admit (§6).
 
 use crate::feature_selector::{Refusal, Selector};
-use crate::generator::Language;
+use crate::language::Language;
 use crate::variant_merge::{Interner, Source, Unmerged};
 
 mod directives;

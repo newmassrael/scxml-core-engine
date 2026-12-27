@@ -56,7 +56,7 @@ fn holds(text: &str, needle: &str) {
 }
 
 /// Pinned by `holds` and the end `lower` closes (`ends_unreached`,
-/// `unreached_end_reason`) in `sce-build/src/forge/static_js_algorithm.rs`.
+/// `unreached_end_reason`) in `sce-build/crates/emit/src/forge/static_js_algorithm.rs`.
 #[test]
 fn an_interpreter_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
     let text = installed("algorithm_shape_extent.scxml");
@@ -85,7 +85,7 @@ fn an_interpreter_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested
 /// section 6.1 item 4, and its amendment of 2026-12-14): the value is the
 /// declared name of its variant, and the function is closed past the tests
 /// that name every one. Pinned by `judge` and the end `lower` closes
-/// (`ends_unreached`) in `sce-build/src/forge/static_js_algorithm.rs`.
+/// (`ends_unreached`) in `sce-build/crates/emit/src/forge/static_js_algorithm.rs`.
 #[test]
 fn an_interpreter_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
     let text = installed("algorithm_kind_corners.scxml");
@@ -106,7 +106,7 @@ fn an_interpreter_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unrea
 /// A chain of tests that leaves a variant of an enum untested reaches the end
 /// of the body, which then needs a return: the judge every route runs refuses
 /// it in the algorithm's own document, at the condition of its last test.
-/// Pinned by `judge` (`sce-build/src/forge/static_js_algorithm.rs`) and the
+/// Pinned by `judge` (`sce-build/crates/emit/src/forge/static_js_algorithm.rs`) and the
 /// placement in `algorithm_end::check_algorithm`.
 #[test]
 fn an_interpreter_algorithm_whose_tests_leave_a_variant_is_refused() {
@@ -132,7 +132,7 @@ fn an_interpreter_algorithm_whose_tests_leave_a_variant_is_refused() {
 /// the library's checked read, which throws `out-of-range` for an index outside
 /// it, a loop's item is read by its tag as a parameter is, and the list the
 /// body builds is appended each item by its name. Pinned by the `UnionCopied`
-/// arm and `BufferElement::Union` in `sce-build/src/forge/static_js_algorithm.rs`.
+/// arm and `BufferElement::Union` in `sce-build/crates/emit/src/forge/static_js_algorithm.rs`.
 #[test]
 fn an_interpreter_algorithm_reads_walks_and_builds_a_list_of_unions() {
     let at = installed("algorithm_shape_at.scxml");
@@ -146,7 +146,7 @@ fn an_interpreter_algorithm_reads_walks_and_builds_a_list_of_unions() {
 }
 
 /// Pinned by the `UnionVar` arm of `Body::statement` and the union names
-/// `lower` returns whole (`sce-build/src/forge/static_js_algorithm.rs`).
+/// `lower` returns whole (`sce-build/crates/emit/src/forge/static_js_algorithm.rs`).
 #[test]
 fn an_interpreter_algorithm_returns_a_union_it_was_given_or_built() {
     let text = installed("algorithm_shape_grown.scxml");
@@ -241,7 +241,7 @@ fn refused(refusal: Located<ForgeError>) -> (DiagnosticCode, String, String) {
 /// crosses no union: the call is lowered as any other, and the function the
 /// statechart installs builds the local and reads it where its tag is tested.
 /// Pinned by `holds` and the `UnionVar` arm of `Body::statement`
-/// (`sce-build/src/forge/static_js_algorithm.rs`).
+/// (`sce-build/crates/emit/src/forge/static_js_algorithm.rs`).
 #[test]
 fn a_statechart_calls_an_algorithm_that_holds_a_union_of_its_own() {
     let body = format!("{BUILDS_A_CIRCLE}\n    <sce:return expr=\"0\"/>");
@@ -267,8 +267,8 @@ fn a_statechart_calls_an_algorithm_that_holds_a_union_of_its_own() {
 /// which then needs a return (docs/adr/0092, section 6.1 item 4): the judge
 /// refuses it before the lowering reads it, in the algorithm's own document,
 /// whether the algorithm is lowered on its own or for the statechart that
-/// calls it. Pinned by `judge` (`sce-build/src/forge/static_js_algorithm.rs`)
-/// and its call in `algorithm_functions` (`sce-build/src/forge/static_js.rs`).
+/// calls it. Pinned by `judge` (`sce-build/crates/emit/src/forge/static_js_algorithm.rs`)
+/// and its call in `algorithm_functions` (`sce-build/crates/emit/src/forge/static_js.rs`).
 #[test]
 fn a_body_that_leaves_a_case_unreturned_is_refused_with_return_missing() {
     let dir = probe(TAKES_A_RADIUS, BUILDS_A_CIRCLE);

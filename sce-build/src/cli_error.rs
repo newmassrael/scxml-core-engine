@@ -73,11 +73,11 @@ pub enum CliError {
 
     /// A `--script-engine` value that names no script-engine language.
     ///
-    /// The menu is [`crate::manifest::SCRIPT_ENGINE_LANGUAGES`], the one
+    /// The menu is [`crate::script_engine_language::SCRIPT_ENGINE_LANGUAGES`], the one
     /// list the manifest's `script_engine_language` field is drawn from.
     #[error(
         "--script-engine '{value}' is not a script engine language. Valid values: {}.",
-        crate::manifest::SCRIPT_ENGINE_LANGUAGES.join(", ")
+        crate::script_engine_language::SCRIPT_ENGINE_LANGUAGES.join(", ")
     )]
     UnknownScriptEngine { value: String },
 
@@ -422,14 +422,14 @@ pub enum CliError {
     /// Refused whole: a profile is the owner's statement of what a design is
     /// held to, so a run that applied the part it understood and passed a
     /// document would say the document met something it was never checked
-    /// against ([`crate::authoring_profile`]). `fault` says which refusal
+    /// against (`authoring_profile`). `fault` says which refusal
     /// and `detail` is the reader's own sentence; the path is what the
     /// caller typed, so it rides `actual` and not the record's key — the same
     /// broken profile at another path is the same finding.
     #[error("the authoring profile {path} cannot be used: {detail}")]
     ProfileUnusable {
         path: String,
-        fault: crate::authoring_profile::ProfileFault,
+        fault: crate::profile_refusal::ProfileFault,
         detail: String,
     },
 
@@ -541,7 +541,7 @@ impl SingleDiagnostic for CliError {
                 vec![value.clone()],
                 Some(value.clone()),
                 Some(Fix::ReplaceOneOf {
-                    candidates: crate::manifest::SCRIPT_ENGINE_LANGUAGES
+                    candidates: crate::script_engine_language::SCRIPT_ENGINE_LANGUAGES
                         .iter()
                         .map(|s| s.to_string())
                         .collect(),

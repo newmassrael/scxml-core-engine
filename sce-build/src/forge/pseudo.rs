@@ -503,14 +503,14 @@ impl Fact {
 /// No `PartialEq`: `crate::model::Action` has none, and giving
 /// forty-eight fields an equality so this type can have one would put
 /// the cost of a review surface onto the core model. Nothing here
-/// compares two injected sends — [`crate::mesh::review::injected_sends`]
+/// compares two injected sends — `mesh::review::injected_sends`
 /// compares their serialised form instead, which is what it needs.
 #[derive(Debug, Clone)]
 pub struct InjectedSend {
     /// The state whose actions it was added to.
     pub state: String,
     /// When it fires, as
-    /// [`SendSite::label`](crate::mesh::topology::SendSite::label)
+    /// `SendSite::label`
     /// spells it — `on entry`, `on exit`, `on <event>`.
     pub site: String,
     /// The action itself, rendered by the renderer that draws every
@@ -6464,7 +6464,7 @@ mod root_claims_tests {
 </scxml>"#;
         crate::forge::parser::parse_forge_with_imports(
             src,
-            crate::DocumentLabel {
+            crate::document_source::DocumentLabel {
                 identifier: "probe_condition",
                 diagnostic_label: "probe_condition.scxml",
             },
@@ -6553,7 +6553,7 @@ mod block_heads_carry_their_words_tests {
     fn nodes_of(src: &str, name: &str) -> Vec<Node> {
         let parsed = crate::forge::parser::parse_forge_with_imports(
             src,
-            crate::DocumentLabel {
+            crate::document_source::DocumentLabel {
                 identifier: name,
                 diagnostic_label: name,
             },
@@ -6699,7 +6699,7 @@ test-suite end
 </scxml>"#;
         let mut parsed = crate::forge::parser::parse_forge_with_imports(
             src,
-            crate::DocumentLabel {
+            crate::document_source::DocumentLabel {
                 identifier: "asker_page",
                 diagnostic_label: "asker_page",
             },
@@ -7034,7 +7034,7 @@ mod exploration_of_a_deployment_tests {
 </scxml>"#;
         let parsed = crate::forge::parser::parse_forge_with_imports(
             src,
-            crate::DocumentLabel {
+            crate::document_source::DocumentLabel {
                 identifier: "hall_exploration",
                 diagnostic_label: "hall_exploration.scxml",
             },

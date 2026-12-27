@@ -20,7 +20,7 @@ use crate::forge::codegen_matrix::DECIMAL_BACKENDS;
 use crate::forge::error::GenerateError;
 use crate::forge::model::ForgeDocument;
 use crate::forge::value_type::{decimal_unlowered, decimal_unserved_on, DecimalType};
-use crate::generator::Language;
+use crate::language::Language;
 
 /// A decimal a document declares: the place that declares it, as a refusal
 /// names it (`the field 'amount'`), and its type.

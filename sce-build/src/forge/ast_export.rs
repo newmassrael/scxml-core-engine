@@ -10,6 +10,7 @@
 // every consumer (the CLI, future build-script callers) goes through
 // `emit_to_writer` so the envelope shape stays single-sourced.
 
+pub use crate::forge::model::statechart_parsed_forge;
 use crate::forge::model::ParsedForge;
 use serde::Serialize;
 
@@ -167,52 +168,6 @@ pub fn write_envelope_to_path(
 ) -> std::io::Result<()> {
     let mut f = std::fs::File::create(path)?;
     write_envelope(&mut f, generator, parsed)
-}
-
-/// Wrap a parsed-and-analyzed `SCXMLModel` in the `ParsedForge`
-/// envelope shape so the v1 AST export pipeline (`write_envelope` /
-/// `write_envelope_to_path`) handles it identically to a forge
-/// document. W3C SCXML carries no `<sce:import>` cross-doc references
-/// and no `<sce:extern>` declarations of its own (those live on
-/// forge kinds), so `imports` and `externs` are always empty for
-/// statechart documents — the wire schema's `oneOf` discriminator on
-/// `ast.document.kind` is the single signal that distinguishes the
-/// statechart arm from the forge arms.
-///
-/// Takes the model by value (consuming) because `ForgeDocument::Statechart`
-/// owns a `Box<SCXMLModel>`. Callers retaining the model for downstream
-/// codegen must clone first — typically a one-off cost on the
-/// `--emit-ast` path that is not in the hot loop.
-///
-/// Every `source_location` the envelope carries names where the author
-/// wrote the node ([`crate::model::SCXMLModel::into_artifact_coordinates`]):
-/// the line and column are what an IDE consumer jumps to (§10), and the
-/// model records them against the expanded text.
-///
-/// ⚠ The envelope carried the expanded text's rows until 2026-09-24: a
-/// state an `<xi:include>` spliced in was placed in the including file at
-/// the row the splice put it on, and every node after the include rows
-/// past its own.
-pub fn statechart_parsed_forge(mut model: crate::model::SCXMLModel) -> ParsedForge {
-    model.into_artifact_coordinates();
-    // One home per envelope: the forge kinds carry the basis on the
-    // envelope, so the statechart's moves there instead of appearing twice.
-    let kind_basis = model.kind_basis.take();
-    ParsedForge {
-        kind_basis,
-        document: crate::forge::model::ForgeDocument::Statechart(Box::new(model)),
-        imports: Vec::new(),
-        externs: Vec::new(),
-        // A statechart carries no `<sce:cycle>`: the element is parsed
-        // from a forge root, and `parse_forge` returns before it for the
-        // statechart kind.
-        cycles: Vec::new(),
-        // A statechart's claims are its nodes', its root's among them, and
-        // stay in its model, where its own walk reads them.
-        requirements: Vec::new(),
-        parameters: Default::default(),
-        instance: None,
-    }
 }
 
 #[cfg(test)]

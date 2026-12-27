@@ -78,8 +78,8 @@ use crate::forge::model::{
 use crate::forge::sensitivity::FieldMarks;
 use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
-use crate::generator::Language;
 use crate::host_processor_analyzer::HOST_INVOKE_DEADLINE_PARAM;
+use crate::language::Language;
 use crate::model::{Datamodel, Invoke, SCXMLModel, UnsupportedInvokeInfo};
 use crate::scxml_semantic::ScxmlSemanticError;
 
@@ -790,9 +790,9 @@ pub(crate) enum Carriage {
 
 /// Whether `scalar` is a `bool` or a fixed-width integer, which a call carries
 /// as it is and an entry of a seam's C11 header takes as it is
-/// ([`crate::forge::generator::EntryCrossing::plain`]).
+/// ([`crate::forge::seam_names::EntryCrossing::plain`]).
 fn plain(scalar: &SceType) -> bool {
-    crate::forge::generator::EntryCrossing::plain(scalar)
+    crate::forge::seam_names::EntryCrossing::plain(scalar)
 }
 
 /// The type a call of the seam `imported` carries a value of `ty` in, where it
@@ -849,10 +849,10 @@ pub(crate) fn carried(
 
 /// Whether a call carries a list of a count of `elem` into an operation: a
 /// fixed-width integer or a text, the elements every lane hands over
-/// ([`crate::forge::generator::EntryCrossing::integer`]).
+/// ([`crate::forge::seam_names::EntryCrossing::integer`]).
 fn listed(elem: &ValueType) -> bool {
     match elem {
-        ValueType::Scalar(scalar) => crate::forge::generator::EntryCrossing::integer(scalar),
+        ValueType::Scalar(scalar) => crate::forge::seam_names::EntryCrossing::integer(scalar),
         ValueType::Text { .. } | ValueType::Regexp { .. } => true,
         _ => false,
     }
@@ -1320,8 +1320,8 @@ fn judge(
             ));
         }
     }
-    let suffix = crate::filters::to_pascal_case(info.base.field_suffix.clone());
-    let snake = crate::filters::to_snake_case(info.base.field_suffix.clone());
+    let suffix = crate::letter_case::to_pascal_case(info.base.field_suffix.clone());
+    let snake = crate::letter_case::to_snake_case(info.base.field_suffix.clone());
     // A parameter the site hands the operation in its own type is no field of
     // the request ([`handed`]).
     let requested: Vec<(String, ValueType)> = params
@@ -1411,7 +1411,7 @@ fn judge(
             .collect::<Result<Vec<_>, _>>()?;
         let derived = format!(
             "SeamPageOf{suffix}{}",
-            crate::filters::to_pascal_case(alias.clone())
+            crate::letter_case::to_pascal_case(alias.clone())
         );
         if model.imported_records.contains_key(derived.as_str()) {
             return Err(refuse(
@@ -1427,7 +1427,7 @@ fn judge(
             &derived,
             format!(
                 "seam_page_{snake}_{}",
-                crate::filters::to_snake_case(alias.clone())
+                crate::letter_case::to_snake_case(alias.clone())
             ),
             format!("sce.seam.page.{invoke_id}.{alias}"),
             format!("sce:seam-page#{invoke_id}.{alias}"),
@@ -1556,7 +1556,7 @@ pub(crate) fn record(
 fn rust_unit(seam: &SeamModel) -> String {
     format!(
         "super::{}",
-        crate::filters::to_snake_case(seam.name.clone())
+        crate::letter_case::to_snake_case(seam.name.clone())
     )
 }
 
@@ -1564,7 +1564,7 @@ fn rust_unit(seam: &SeamModel) -> String {
 /// imported as `alias` (item 9): the alias, as a method of the Rust
 /// `<Machine>Seams` and a member of a C11 machine's host table are spelled.
 fn accessor(alias: &str) -> String {
-    crate::filters::to_snake_case(alias.to_string())
+    crate::letter_case::to_snake_case(alias.to_string())
 }
 
 /// The name of the trait of the seams the machine `machine_name` imports,
@@ -1599,7 +1599,7 @@ pub(crate) fn rust_seams_trait(model: &SCXMLModel, trait_name: &str) -> String {
         .imported_seams
         .values()
         .map(|imported| {
-            let (calls, _) = crate::forge::generator::seam_caller_names(&imported.seam.name);
+            let (calls, _) = crate::forge::seam_names::seam_caller_names(&imported.seam.name);
             format!(
                 "    /// The checked caller of the seam `{}`, imported as `{}`.\n    \
                  fn {}(&mut self) -> &mut dyn {}::{calls};\n",
@@ -1639,18 +1639,18 @@ pub struct HostSeam {
 
 /// The seams `model` imports, each once per import, in the order of their
 /// aliases.
-pub(crate) fn rust_host_seams(model: &SCXMLModel) -> Vec<HostSeam> {
+pub fn rust_host_seams(model: &SCXMLModel) -> Vec<HostSeam> {
     model
         .imported_seams
         .values()
         .map(|imported| {
-            let (calls, _) = crate::forge::generator::seam_caller_names(&imported.seam.name);
+            let (calls, _) = crate::forge::seam_names::seam_caller_names(&imported.seam.name);
             HostSeam {
                 name: imported.seam.name.clone(),
                 accessor: accessor(&imported.alias),
-                unit: crate::filters::to_snake_case(imported.seam.name.clone()),
+                unit: crate::letter_case::to_snake_case(imported.seam.name.clone()),
                 calls,
-                caller: crate::forge::generator::seam_caller_type(&imported.seam.name),
+                caller: crate::forge::seam_names::seam_caller_type(&imported.seam.name),
                 waits: waiting_calls(model).any(|call| call.alias == imported.alias),
             }
         })
@@ -1659,7 +1659,7 @@ pub(crate) fn rust_host_seams(model: &SCXMLModel) -> Vec<HostSeam> {
 
 /// Whether a call of an operation that waits is made by an `<invoke>` of
 /// `model` (docs/adr/0243, D1).
-pub(crate) fn makes_waiting_calls(model: &SCXMLModel) -> bool {
+pub fn makes_waiting_calls(model: &SCXMLModel) -> bool {
     waiting_calls(model).next().is_some()
 }
 
@@ -1674,7 +1674,7 @@ fn waiting_calls(model: &SCXMLModel) -> impl Iterator<Item = &SeamCallInvoke> {
 /// caller of `seam` answered, the runtime's `SeamBreach`, which names the seam
 /// by its document's name (item 5).
 pub(crate) fn rust_breach(seam: &SeamModel, fault: &str) -> String {
-    let (_, fault_type) = crate::forge::generator::seam_caller_names(&seam.name);
+    let (_, fault_type) = crate::forge::seam_names::seam_caller_names(&seam.name);
     let fault_type = format!("{}::{fault_type}", rust_unit(seam));
     let name = format!("{:?}", seam.name);
     format!(
@@ -1758,7 +1758,7 @@ fn acts<'m>(model: &'m SCXMLModel) -> impl Iterator<Item = (String, Called<'m>)>
 /// (the amendment for a call that carries a byte string and a text); `None`
 /// for a value the call passes as it is.
 fn rust_sequence_type(seam: &SeamModel, ty: &ValueType) -> Option<String> {
-    crate::forge::generator::seam_sequence_type(&seam.name, &rust_unit(seam), ty)
+    crate::forge::seam_names::seam_sequence_type(&seam.name, &rust_unit(seam), ty)
 }
 
 /// The bound the build proves of the argument `written`, read in `ctx`, that an
@@ -1913,9 +1913,12 @@ impl RustList {
         }
         let (held, each) = match &**elem {
             ValueType::Scalar(scalar)
-                if crate::forge::generator::EntryCrossing::integer(scalar) =>
+                if crate::forge::seam_names::EntryCrossing::integer(scalar) =>
             {
-                (crate::forge::generator::rust_type(scalar).to_string(), None)
+                (
+                    crate::forge::type_spelling::rust_type(scalar).to_string(),
+                    None,
+                )
             }
             text @ ValueType::Text { .. } => {
                 let alias = rust_sequence_type(seam, text)?;
@@ -1986,7 +1989,7 @@ impl RustAbsentBytes {
         // The type an event schema's unit holds a field of the same type in
         // too, over its own bytes of the bound (docs/adr/0212, the order of
         // work, step 6).
-        let held = crate::forge::generator::optional_of(Language::Rust, ty)
+        let held = crate::forge::type_spelling::optional_of(Language::Rust, ty)
             .expect("Rust wraps the type of the present value");
         format!(
             "let {local}: {held} = {from}.as_ref().map(|{present}| {{ \
@@ -2027,7 +2030,10 @@ const PAGE_ENTRY_CLAUSE: &str =
 /// `Page<Alias>`, after the machine and the invocation
 /// ([`crate::forge::host_invoker_interface::rust_record_type`]).
 pub(crate) fn page_record_role(alias: &str) -> String {
-    format!("Page{}", crate::filters::to_pascal_case(alias.to_string()))
+    format!(
+        "Page{}",
+        crate::letter_case::to_pascal_case(alias.to_string())
+    )
 }
 
 /// What the body of a call of an operation that pulls writes beside the call
@@ -2052,9 +2058,9 @@ fn rust_pull(
     if call.page.is_empty() {
         return None;
     }
-    let (change, page) = crate::forge::generator::seam_pull_types(&call.seam, &call.operation);
+    let (change, page) = crate::forge::seam_names::seam_pull_types(&call.seam, &call.operation);
     let field =
-        |name: &str| crate::forge::generator::event_schema_field_ident(name, Language::Rust);
+        |name: &str| crate::forge::local_spelling::event_schema_field_ident(name, Language::Rust);
     let changes: Vec<serde_json::Value> = call
         .page
         .iter()
@@ -2062,7 +2068,7 @@ fn rust_pull(
             serde_json::json!({
                 "variant": format!(
                     "{unit}::{change}::{}",
-                    crate::filters::to_pascal_case(record.alias.clone())
+                    crate::letter_case::to_pascal_case(record.alias.clone())
                 ),
                 "record": crate::forge::host_invoker_interface::rust_record_type(
                     machine_name,
@@ -2128,7 +2134,7 @@ fn rust_pull(
 /// into the record's own, and a text that may be absent copied where it is
 /// present; and `breach`, the breach a fault named `fault` raises
 /// ([`rust_breach`]).
-pub(crate) fn rust_call_sites(
+pub fn rust_call_sites(
     model: &SCXMLModel,
     machine_name: &str,
 ) -> BTreeMap<String, serde_json::Value> {
@@ -2148,7 +2154,7 @@ pub(crate) fn rust_call_sites(
             let mut body_bindings = Vec::new();
             let mut body_args = Vec::with_capacity(call.params.len());
             for (name, ty) in &call.params {
-                let local = format!("seam_arg_{}", crate::filters::to_snake_case(name.clone()));
+                let local = format!("seam_arg_{}", crate::letter_case::to_snake_case(name.clone()));
                 if handed(ty) {
                     let lowered = scope
                         .as_ref()
@@ -2224,7 +2230,7 @@ pub(crate) fn rust_call_sites(
                 } else {
                     format!(
                         "{RESULT_FIELD}.{}",
-                        crate::forge::generator::event_schema_field_ident(name, Language::Rust)
+                        crate::forge::local_spelling::event_schema_field_ident(name, Language::Rust)
                     )
                 }
             };
@@ -2246,11 +2252,11 @@ pub(crate) fn rust_call_sites(
                 serde_json::json!({
                     "admit": format!(
                         "{unit}::{}",
-                        crate::forge::generator::seam_admit_ident(&call.operation)
+                        crate::forge::seam_names::seam_admit_ident(&call.operation)
                     ),
                     "body": format!(
                         "{WAITING_BODY_PREFIX}_{}",
-                        crate::filters::to_snake_case(info.base.field_suffix.clone())
+                        crate::letter_case::to_snake_case(info.base.field_suffix.clone())
                     ),
                     "bindings": body_bindings,
                     "args": std::iter::once(WAITING_IDENTITY.to_string())
@@ -2270,7 +2276,7 @@ pub(crate) fn rust_call_sites(
                 serde_json::json!({
                     "written": format!("{}.{}", call.alias, call.operation),
                     "accessor": accessor(&call.alias),
-                    "method": crate::filters::to_snake_case(call.operation.clone()),
+                    "method": crate::letter_case::to_snake_case(call.operation.clone()),
                     "requested": requested,
                     "bindings": bindings,
                     "args": args,
@@ -2376,7 +2382,7 @@ fn rust_act_sites(model: &SCXMLModel, machine_name: &str) -> BTreeMap<String, Ru
                 call: format!(
                     "{host}{}().{}",
                     accessor(&imported.alias),
-                    crate::filters::to_snake_case(found.operation.name.clone())
+                    crate::letter_case::to_snake_case(found.operation.name.clone())
                 ),
                 into_seam: found
                     .params
@@ -2449,7 +2455,7 @@ pub(crate) fn act_sites(
 /// The value a C11 call site starts the fault of a call at (`sce/seam_call.h`):
 /// no breach, every member spelled, as the entries of the seam's header start
 /// theirs.
-const C11_NO_FAULT: &str = crate::forge::generator::SEAM_C_NO_FAULT;
+const C11_NO_FAULT: &str = crate::forge::seam_names::SEAM_C_NO_FAULT;
 
 /// The function of a C11 machine that raises the breach of an action's call
 /// (`c/state_machine.c.jinja2`), handed the machine and the fault.
@@ -2487,7 +2493,7 @@ pub(crate) fn c11_host_members(model: &SCXMLModel) -> Vec<(String, String)> {
                  {} *(*{name})(void *user_data);\n",
                 imported.seam.name,
                 imported.alias,
-                crate::forge::generator::seam_c_caller_type(&imported.seam)
+                crate::forge::seam_names::seam_c_caller_type(&imported.seam)
             );
             (name, member)
         })
@@ -2498,16 +2504,16 @@ pub(crate) fn c11_host_members(model: &SCXMLModel) -> Vec<(String, String)> {
 /// each seam's own header, which declares the checked caller the machine's
 /// host table names and the functions the machine calls it through, once each
 /// however many aliases import the document.
-pub(crate) fn c11_includes(model: &SCXMLModel) -> Vec<String> {
+pub fn c11_includes(model: &SCXMLModel) -> Vec<String> {
     let lines: BTreeSet<String> = model
         .imported_seams
         .values()
         .map(|imported| {
-            crate::forge::generator::forge_import_identity(
+            crate::forge::import_identity::forge_import_identity(
                 &imported.seam.name,
                 &Language::C11,
                 false,
-                &crate::ForgeCompileOptions::default(),
+                &crate::compile_options::ForgeCompileOptions::default(),
             )
             .include_stmt
         })
@@ -2517,15 +2523,15 @@ pub(crate) fn c11_includes(model: &SCXMLModel) -> Vec<String> {
 
 /// The most bytes of the data a breach of a call `model` makes is delivered
 /// with, over the seams it imports
-/// ([`crate::forge::generator::seam_breach_max_len`]): an input of a C11
+/// ([`crate::forge::seam_names::seam_breach_max_len`]): an input of a C11
 /// machine's slot of `_event.data`, which holds the data of
 /// `error.seam.contract` and `error.seam.timeout` (docs/adr/0086, section 8.6
 /// (c)). Zero for a machine that imports no seam.
-pub(crate) fn c11_breach_max_len(model: &SCXMLModel) -> u64 {
+pub fn c11_breach_max_len(model: &SCXMLModel) -> u64 {
     model
         .imported_seams
         .values()
-        .map(|imported| crate::forge::generator::seam_breach_max_len(&imported.seam))
+        .map(|imported| crate::forge::seam_names::seam_breach_max_len(&imported.seam))
         .max()
         .unwrap_or(0)
 }
@@ -2549,9 +2555,9 @@ pub(crate) enum C11Held {
     /// reads ([`C11Fill`]), and passed by its address.
     Lent { ty: String, fill: C11Fill },
     /// A list of a count, held in the seam's own struct of it
-    /// ([`crate::forge::generator::SeamCList`]), filled element by element
+    /// ([`crate::forge::seam_names::SeamCList`]), filled element by element
     /// from the list variable the argument names, and passed by its address.
-    Listed(crate::forge::generator::SeamCList),
+    Listed(crate::forge::seam_names::SeamCList),
     /// A byte string of at most `capacity` bytes that may be absent, held in
     /// the struct `sce/c/forge/optional.h` gives it, `ty`, which the seam's
     /// header names too: whether it is present, and where it is, its bytes
@@ -2563,7 +2569,7 @@ pub(crate) enum C11Held {
 
 /// How a C11 machine fills the buffer of a byte string or a text a call of a
 /// seam lends, where the buffer stands: as the function the seam's header
-/// declares for its type fills one ([`crate::forge::generator::seam_c_sequence`]),
+/// declares for its type fills one ([`crate::forge::seam_names::seam_c_sequence`]),
 /// with no value of the buffer's bound made in a frame and copied
 /// (docs/adr/0175, D11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2592,7 +2598,7 @@ impl C11Held {
     /// How a value of `ty`, a type a call of the seam `imported` carries
     /// ([`carried`]), is held; `None` for a type a call does not carry.
     fn of(imported: &ImportedSeam, ty: &ValueType) -> Option<Self> {
-        if let Some((held, _)) = crate::forge::generator::seam_c_sequence(&imported.seam, ty) {
+        if let Some((held, _)) = crate::forge::seam_names::seam_c_sequence(&imported.seam, ty) {
             let fill = match ty {
                 ValueType::Text { max } | ValueType::Regexp { max } => C11Fill::Text(max.max),
                 ValueType::Bytes { max } => C11Fill::Bytes(max.max),
@@ -2603,14 +2609,14 @@ impl C11Held {
         match ty {
             ValueType::Scalar(SceType::Enum(reference)) => {
                 imported.held_enum(&reference.alias).map(|held| {
-                    Self::Value(crate::forge::generator::enum_qualified_type(
+                    Self::Value(crate::forge::unit_names::enum_qualified_type(
                         &held.model.name,
                         Language::C11,
                     ))
                 })
             }
             ValueType::Scalar(scalar) => Some(Self::Value(
-                crate::forge::generator::c_type(scalar).to_string(),
+                crate::forge::type_spelling::c_type(scalar).to_string(),
             )),
             ValueType::Optional { elem } => match &**elem {
                 ValueType::Bytes { max } => crate::forge::static_lowering::c11_optional_type(
@@ -2623,7 +2629,7 @@ impl C11Held {
                 other => c11_absent_type(other).map(Self::Value),
             },
             ValueType::List { elem, .. } if listed(elem) => {
-                crate::forge::generator::seam_c_list(&imported.seam, ty).map(Self::Listed)
+                crate::forge::seam_names::seam_c_list(&imported.seam, ty).map(Self::Listed)
             }
             _ => None,
         }
@@ -2702,7 +2708,7 @@ impl C11Held {
 fn c11_absent_type(elem: &ValueType) -> Option<String> {
     let present = match elem {
         ValueType::Scalar(scalar) if plain(scalar) => {
-            crate::forge::generator::c_type(scalar).to_string()
+            crate::forge::type_spelling::c_type(scalar).to_string()
         }
         ValueType::Text { max } | ValueType::Regexp { max } => {
             crate::forge::static_lowering::c_string_storage_type(max.max)
@@ -2792,7 +2798,7 @@ impl C11SeamAct {
     /// ([`crate::forge::static_lowering::argument_failure`]), before it leaves
     /// the block with the call not made, as a host's act is left
     /// (docs/adr/0167, D4).
-    pub(crate) fn statement(&self, arguments: &[String], failed: Option<&str>) -> String {
+    pub fn statement(&self, arguments: &[String], failed: Option<&str>) -> String {
         let (statements, passed) = c11_hold(&self.held, arguments, &self.member);
         let held: String = statements
             .iter()
@@ -2824,7 +2830,7 @@ fn c11_act_sites(model: &SCXMLModel) -> BTreeMap<String, C11SeamAct> {
                 .iter()
                 .map(|(_, ty)| C11Held::of(imported, ty))
                 .collect::<Option<Vec<_>>>()?;
-            let call = crate::forge::generator::seam_c_call(&imported.seam, &found.operation.name);
+            let call = crate::forge::seam_names::seam_c_call(&imported.seam, &found.operation.name);
             let act = C11SeamAct {
                 member: format!("act_{call}"),
                 call,
@@ -2848,7 +2854,7 @@ fn c11_act_sites(model: &SCXMLModel) -> BTreeMap<String, C11SeamAct> {
 /// on both sides and is taken whole, a text's buffer ended at its bound first,
 /// as a text's is; a byte string that may be absent keeps the length the body
 /// gave, and the record's writer refuses one past its buffer whole
-/// ([`crate::forge::generator::c11_record_wire_of`]).
+/// ([`crate::forge::payload_fields::c11_record_wire_of`]).
 fn c11_fill(field: &str, ty: &ValueType, answered: &str) -> String {
     match ty {
         ValueType::Optional { elem } if matches!(**elem, ValueType::Text { .. } | ValueType::Regexp { .. }) => format!(
@@ -2895,7 +2901,7 @@ fn c11_fill(field: &str, ty: &ValueType, answered: &str) -> String {
 ///
 /// Refused, as `generate/unsupported-feature`, when an argument has no C11
 /// lowering as its parameter's type, which names the `<param>`.
-pub(crate) fn c11_call_sites(
+pub fn c11_call_sites(
     model: &SCXMLModel,
     machine: &str,
     raises_error: bool,
@@ -2948,7 +2954,7 @@ pub(crate) fn c11_call_sites(
         }
         let member = format!(
             "start_{}",
-            crate::filters::to_snake_case(info.base.field_suffix.clone())
+            crate::letter_case::to_snake_case(info.base.field_suffix.clone())
         );
         let (locals, args) = c11_hold(&held, &texts, &member);
         // An answered value is held where the machine holds the call's
@@ -2963,7 +2969,7 @@ pub(crate) fn c11_call_sites(
             .and_then(|alias| imported.records.get(alias));
         let result_type = match (&call.result_type, answered_record) {
             (Some(ty), _) => C11Held::of(imported, ty).map(|kind| kind.ty().to_string()),
-            (None, Some(record)) => Some(crate::forge::generator::event_schema_payload_type(
+            (None, Some(record)) => Some(crate::forge::payload_names::event_schema_payload_type(
                 &record.document,
                 Language::C11,
             )),
@@ -2987,7 +2993,7 @@ pub(crate) fn c11_call_sites(
                 } else {
                     format!(
                         "{result}.{}",
-                        crate::forge::generator::event_schema_field_ident(name, Language::C11)
+                        crate::forge::local_spelling::event_schema_field_ident(name, Language::C11)
                     )
                 };
                 c11_fill(name, ty, &answered)
@@ -3009,13 +3015,13 @@ pub(crate) fn c11_call_sites(
             serde_json::json!({
                 "function": format!(
                     "{machine}_start_seam_call_{}",
-                    crate::filters::to_snake_case(info.base.field_suffix.clone())
+                    crate::letter_case::to_snake_case(info.base.field_suffix.clone())
                 ),
                 "written": format!("{}.{}", call.alias, call.operation),
                 "locals": locals,
                 "can_fail": can_fail,
                 "failed": failed,
-                "call": crate::forge::generator::seam_c_call(&imported.seam, &call.operation),
+                "call": crate::forge::seam_names::seam_c_call(&imported.seam, &call.operation),
                 "caller": c11_caller(imported),
                 "args": args,
                 "no_fault": C11_NO_FAULT,
@@ -3035,7 +3041,7 @@ pub(crate) fn c11_call_sites(
 
 /// The sites that start the calls of seams a C11 machine makes as invocations
 /// ([`c11_call_sites`]), with the buffer for joins their arguments take.
-pub(crate) struct C11CallSites {
+pub struct C11CallSites {
     /// Each site, by its invocation's id.
     pub sites: BTreeMap<String, serde_json::Value>,
     /// The bytes of the buffer the sites' arguments write their joins of
@@ -3053,7 +3059,7 @@ pub(crate) struct C11CallSites {
 /// starts `sites` holds and of every operation an action of `model` may call
 /// ([`c11_act_sites`]), one union, as the machine's header declares it in its
 /// scratch; `None` for a machine that makes no such call.
-pub(crate) fn c11_seam_calls_member(model: &SCXMLModel, sites: &C11CallSites) -> Option<String> {
+pub fn c11_seam_calls_member(model: &SCXMLModel, sites: &C11CallSites) -> Option<String> {
     let mut members = sites.members.clone();
     for act in c11_act_sites(model).into_values() {
         if let Some(declared) = c11_seam_member(&act.member, &act.held, None) {
@@ -3077,7 +3083,7 @@ pub(crate) fn c11_seam_calls_member(model: &SCXMLModel, sites: &C11CallSites) ->
 /// machine that calls a seam): the alias, as a method of the machine's host
 /// interface is spelled.
 fn cpp_accessor(alias: &str) -> String {
-    crate::filters::to_camel_case(alias.to_string())
+    crate::letter_case::to_camel_case(alias.to_string())
 }
 
 /// The checked caller of the seam `imported`, as a C++ machine asks its host
@@ -3093,7 +3099,7 @@ fn cpp_caller(imported: &ImportedSeam) -> String {
 fn cpp_caller_type(imported: &ImportedSeam) -> String {
     format!(
         "::{}",
-        crate::forge::generator::seam_c_caller_tag(&imported.seam)
+        crate::forge::seam_names::seam_c_caller_tag(&imported.seam)
     )
 }
 
@@ -3151,13 +3157,13 @@ pub(crate) fn cpp_host_forwards(model: &SCXMLModel, host: &str) -> String {
 /// imports (docs/adr/0170, the amendment for a C++ machine that calls a
 /// seam): the struct each seam's checked caller is, never completed, and the
 /// entry of each operation a statechart may call, in the text the seam's C11
-/// header declares it by ([`crate::forge::generator::seam_c_entry`]), under C
+/// header declares it by ([`crate::forge::seam_names::seam_c_entry`]), under C
 /// linkage. The machine includes no header of the C11 lane: a seam's header
 /// names the C11 forge runtime, whose headers share their names with the C++
 /// forge runtime's, and one translation unit holds one of the two. Each
 /// seam's document once, however many aliases import it; empty when `model`
 /// imports no seam.
-pub(crate) fn cpp_entry_decls(model: &SCXMLModel) -> String {
+pub fn cpp_entry_decls(model: &SCXMLModel) -> String {
     let seams: BTreeMap<&str, &ImportedSeam> = model
         .imported_seams
         .values()
@@ -3170,10 +3176,10 @@ pub(crate) fn cpp_entry_decls(model: &SCXMLModel) -> String {
     for imported in seams.values() {
         declared.push_str(&format!(
             "struct {};\n",
-            crate::forge::generator::seam_c_caller_tag(&imported.seam)
+            crate::forge::seam_names::seam_c_caller_tag(&imported.seam)
         ));
         for operation in &imported.seam.operations {
-            if let Some(entry) = crate::forge::generator::seam_c_entry(
+            if let Some(entry) = crate::forge::seam_names::seam_c_entry(
                 &imported.seam,
                 &imported.records,
                 &operation.name,
@@ -3196,7 +3202,7 @@ pub(crate) fn cpp_entry_decls(model: &SCXMLModel) -> String {
 /// How a C++ machine hands a value to an entry of a seam's C11 header, and
 /// takes one back (docs/adr/0170, the amendment for a C++ machine that calls
 /// a seam): by the form the value crosses the entry in
-/// ([`crate::forge::generator::EntryCrossing`]).
+/// ([`crate::forge::seam_names::EntryCrossing`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CppHeld {
     /// A `bool` or an integer, in the type named, which C and C++ spell
@@ -3237,7 +3243,7 @@ impl CppHeld {
     /// ([`carried`]), is held by the machine `machine`; `None` for a type no
     /// entry carries.
     fn of(machine: &str, imported: &ImportedSeam, ty: &ValueType) -> Option<Self> {
-        use crate::forge::generator::EntryCrossing;
+        use crate::forge::seam_names::EntryCrossing;
         Some(match (EntryCrossing::of(ty)?, ty) {
             (EntryCrossing::Plain(spelled), _) => Self::Value(spelled),
             (EntryCrossing::Number, ValueType::Scalar(SceType::Enum(reference))) => {
@@ -3507,8 +3513,8 @@ fn cpp_breach(seam: &str, operation: &str) -> String {
     format!(
         "::SCE::SeamBreach::answered(sce_kind, \"{}\", \"{}\", sce_clause, sce_within_us, \
          sce_took_us)",
-        crate::filters::escape_cpp(seam.to_string()),
-        crate::filters::escape_cpp(operation.to_string())
+        crate::literal_escape::escape_cpp(seam.to_string()),
+        crate::literal_escape::escape_cpp(operation.to_string())
     )
 }
 
@@ -3575,7 +3581,7 @@ fn cpp_act_sites(model: &SCXMLModel, machine_name: &str) -> BTreeMap<String, Cpp
                 .iter()
                 .map(|(_, ty)| CppHeld::of(machine_name, imported, ty))
                 .collect::<Option<Vec<_>>>()?;
-            let entry = crate::forge::generator::seam_c_entry(
+            let entry = crate::forge::seam_names::seam_c_entry(
                 &imported.seam,
                 &imported.records,
                 &found.operation.name,
@@ -3620,7 +3626,7 @@ fn cpp_act_sites(model: &SCXMLModel, machine_name: &str) -> BTreeMap<String, Cpp
 /// Refused, as `generate/unsupported-feature`, when an argument has no C++
 /// lowering as its parameter's type, which names the `<param>`, and when the
 /// operation has no entry or answers a type no entry carries.
-pub(crate) fn cpp_call_sites(
+pub fn cpp_call_sites(
     model: &SCXMLModel,
     machine: &str,
     raises_error: bool,
@@ -3647,7 +3653,7 @@ pub(crate) fn cpp_call_sites(
         let found = called(&model.imported_seams, &call.alias, &call.operation)
             .map_err(|why| refused(why.detail))?;
         let imported = found.imported;
-        let Some(entry) = crate::forge::generator::seam_c_entry(
+        let Some(entry) = crate::forge::seam_names::seam_c_entry(
             &imported.seam,
             &imported.records,
             &call.operation,
@@ -4335,7 +4341,7 @@ mod tests {
         );
         assert_eq!(
             C11Held::of(&seam, &numbers),
-            Some(C11Held::Listed(crate::forge::generator::SeamCList {
+            Some(C11Held::Listed(crate::forge::seam_names::SeamCList {
                 ty: "link_tx_uint32_list_8_t".to_string(),
                 bound: 8,
                 text: None,
@@ -4343,7 +4349,7 @@ mod tests {
         );
         assert_eq!(
             C11Held::of(&seam, &names),
-            Some(C11Held::Listed(crate::forge::generator::SeamCList {
+            Some(C11Held::Listed(crate::forge::seam_names::SeamCList {
                 ty: "link_tx_string_16_list_4_t".to_string(),
                 bound: 4,
                 text: Some(16),

@@ -26,20 +26,20 @@ use std::collections::BTreeMap;
 
 /// The name of the type of the tables of a set's chains in its module of
 /// shared bodies ([`crate::forge::shared_bodies::MODULE`]).
-pub(crate) const SET_TABLES: &str = "SetChains";
+pub const SET_TABLES: &str = "SetChains";
 
 /// The name of the type of the tables of the chains of the codec `codec`
 /// where its module prints its own: `{Codec}Chains`.
-pub(crate) fn own_tables_name(codec: &str) -> String {
+pub fn own_tables_name(codec: &str) -> String {
     format!(
         "{}Chains",
-        crate::filters::to_pascal_case(codec.to_string())
+        crate::letter_case::to_pascal_case(codec.to_string())
     )
 }
 
 /// Which table an entry is of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum ChainTableKind {
+pub enum ChainTableKind {
     /// A chain's scan (`ChainTables::SCANS`).
     Scan,
     /// What a chain admits (`ChainTables::ADMITS`).
@@ -63,19 +63,19 @@ impl ChainTableKind {
 /// One entry of the tables of a set's chains: the expression that makes its
 /// value, as the impl of the tables prints it, `Self` the tables.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ChainTableEntry {
+pub struct ChainTableEntry {
     /// The table it is an entry of.
-    pub(crate) kind: ChainTableKind,
+    pub kind: ChainTableKind,
     /// How many places a run of places holds, and 0 for a scan or an
     /// admission.
-    pub(crate) len: usize,
+    pub len: usize,
     /// The expression of its value.
-    pub(crate) expr: String,
+    pub expr: String,
 }
 
 impl ChainTableEntry {
     /// A chain's scan, made by `expr`.
-    pub(crate) fn scan(expr: String) -> Self {
+    pub fn scan(expr: String) -> Self {
         Self {
             kind: ChainTableKind::Scan,
             len: 0,
@@ -84,7 +84,7 @@ impl ChainTableEntry {
     }
 
     /// What a chain admits, made by `expr`.
-    pub(crate) fn admit(expr: String) -> Self {
+    pub fn admit(expr: String) -> Self {
         Self {
             kind: ChainTableKind::Admit,
             len: 0,
@@ -93,7 +93,7 @@ impl ChainTableEntry {
     }
 
     /// A run of `len` places, made by `expr`, an array of that length.
-    pub(crate) fn places(len: usize, expr: String) -> Self {
+    pub fn places(len: usize, expr: String) -> Self {
         Self {
             kind: ChainTableKind::Places,
             len,
@@ -105,7 +105,7 @@ impl ChainTableEntry {
     /// `SCAN_`, `ADMIT_` or `PLACES_` and the digest of its expression, so
     /// equal values are one entry and the name does not move when another
     /// entry joins the table.
-    pub(crate) fn name(&self) -> String {
+    pub fn name(&self) -> String {
         format!(
             "{}_{}",
             self.kind.prefix(),
@@ -117,25 +117,25 @@ impl ChainTableEntry {
 /// The entries of the tables of one type, each once, in the order of their
 /// names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ChainTableSet {
-    entries: BTreeMap<String, ChainTableEntry>,
+pub struct ChainTableSet {
+    pub entries: BTreeMap<String, ChainTableEntry>,
 }
 
 impl ChainTableSet {
     /// Hold `entry` once, and answer its name.
-    pub(crate) fn add(&mut self, entry: ChainTableEntry) -> String {
+    pub fn add(&mut self, entry: ChainTableEntry) -> String {
         let name = entry.name();
         self.entries.entry(name.clone()).or_insert(entry);
         name
     }
 
     /// Whether the tables hold no entry.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
     /// The entries, in the order of their names.
-    pub(crate) fn entries(&self) -> impl Iterator<Item = &ChainTableEntry> {
+    pub fn entries(&self) -> impl Iterator<Item = &ChainTableEntry> {
         self.entries.values()
     }
 
@@ -143,7 +143,7 @@ impl ChainTableSet {
     /// from, the tables of `scope`: each table's entries in the order of
     /// their names, each with its place, a run of places with where it
     /// starts, and how many places the runs hold in all.
-    pub(crate) fn context(&self, ty: &str, scope: &str) -> serde_json::Value {
+    pub fn context(&self, ty: &str, scope: &str) -> serde_json::Value {
         let mut scans: Vec<serde_json::Value> = Vec::new();
         let mut admits: Vec<serde_json::Value> = Vec::new();
         let mut places: Vec<serde_json::Value> = Vec::new();

@@ -18,10 +18,10 @@
 # test spawns.
 
 mutation_tests -p sce-build --features cli --test a_c11_machine_sizes_its_event_data_slot the_longest_reason_a_machine_raises_is_an_input_of_its_slot
-mutation_targets sce-build/src/forge/generator.rs sce-build/src/forge/c11_reasons.rs sce-build/src/forge/static_lowering.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/c11_reasons.rs sce-build/src/forge/static_lowering.rs
 
 mutation_case "the slot leaves the longest reason out" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "        let floor = self\n            .reasons\n            .max(self.sent)\n",
      "        let floor = 0u64\n            .max(self.sent)\n")
 PY

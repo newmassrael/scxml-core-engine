@@ -11412,14 +11412,14 @@ def self_test(repo_root: Path) -> int:
     # handing back the whole table for a path the registry does understand.
     # `clippy` is `ci_only` too since docs/adr/0196, and stays classified the
     # same way.
-    check("rust", ["sce-build/src/mesh/deploy.rs"], want_full=False,
+    check("rust", ["sce-build/crates/emit/src/mesh/deploy.rs"], want_full=False,
           want_has=["forge-goldens", "workspace-compiles"],
           want_lacks=["workspace-tests", "clippy", "codegen-build"])
     # The same edit on an update to main: every `check` asks the hook's
     # `--landing` too, so this case says what the landing leaves to hosted
     # CI. The workspace suite is reached and `ci_only`: the landing does not
     # run it, and `--ci-owed` names it as audited after landing.
-    check("rust-landing", ["sce-build/src/mesh/deploy.rs"], want_full=False,
+    check("rust-landing", ["sce-build/crates/emit/src/mesh/deploy.rs"], want_full=False,
           want_has=["forge-goldens", "workspace-compiles"],
           want_lacks=["workspace-tests", "clippy", "codegen-build"],
           want_owed=["workspace-tests", "clippy"])
@@ -11556,7 +11556,7 @@ def self_test(repo_root: Path) -> int:
     # (`plan_units`) or stopped naming what it left (`name_audited`) turns
     # this red.
     cases += 1
-    rust_path = ["sce-build/src/mesh/deploy.rs"]
+    rust_path = ["sce-build/crates/emit/src/mesh/deploy.rs"]
     witness = "workspace-tests"
     if not GATES[witness].get("ci_only") \
             or witness not in matched(repo_root, rust_path)[0]:
@@ -15159,13 +15159,13 @@ def self_test(repo_root: Path) -> int:
                         f"gate that runs it has nothing to judge without a variable "
                         f"of its caller, so what follows reads nothing")
     for label, changed, told, held, named in (
-            ("the generator's sources", ["sce-build/src/mesh/deploy.rs"], (),
+            ("the generator's sources", ["sce-build/crates/emit/src/mesh/deploy.rs"], (),
              {"forge-goldens", "workspace-compiles"}, "what it judges is judged by "),
             ("the registry", ["tools/git-hooks/gate_table.py", "bx.toml"], (),
              {"http-endpoint-ssot"}, said_users),
             ("a model", ["docs/formal/EngineInbox.tla"], (), {"formal-isolation"},
              None),
-            ("the generator's sources, with a cache", ["sce-build/src/mesh/deploy.rs"],
+            ("the generator's sources, with a cache", ["sce-build/crates/emit/src/mesh/deploy.rs"],
              [word for name in caches for word in ("--given", name)],
              {"forge-goldens", "generated-deterministic"}, None)):
         status, text, err = cli("--plan", "--rust", "1.0.0", "--landing", *told,
@@ -15186,13 +15186,13 @@ def self_test(repo_root: Path) -> int:
                 + (f"says {named!r} of it" if named else "runs it in one of them"))
     for judge in GATES[made].get("judged_by", {}):
         _, _, err = cli("--plan", "--rust", "1.0.0", "--landing", "--changed",
-                        "sce-build/src/mesh/deploy.rs")
+                        "sce-build/crates/emit/src/mesh/deploy.rs")
         if f"{judge} (" not in err:
             failures.append(f"needed-prerequisites: a plan that runs no {made} does "
                             f"not say what {judge} judges of it: {err.strip()}")
     # A run in place prints the same selection as the plan, and a gate asked for
     # by name is planned.
-    _, text, err = cli("--changed", "sce-build/src/mesh/deploy.rs", "--landing")
+    _, text, err = cli("--changed", "sce-build/crates/emit/src/mesh/deploy.rs", "--landing")
     if made in text.split() or f"no gate judged here runs it: {made}: " not in err:
         failures.append(f"needed-prerequisites: a run in place of a change to the "
                         f"generator's sources runs {text.split()} and says "
@@ -16730,8 +16730,8 @@ def self_test(repo_root: Path) -> int:
                        "backends/rust/mesh/**", "stdlib/mesh/**",
                        "stdlib/rate/**", "backends/rust/runtime-digest/**",
                        "sce-build/**", "sce-build/",
-                       "sce-build/crates/", "sce-build/crates/formal/**",
-                       "sce-build/src/**"]:
+                       "sce-build/crates/", "sce-build/crates/emit/**",
+                       "sce-build/crates/formal/**", "sce-build/src/**"]:
         failures.append(f"cargo-reads: a build from outside the workspace of a "
                         f"crate whose build script compiles sce-build was read "
                         f"as reading {with_script[:12]} beside what it compiles, "
@@ -17614,12 +17614,20 @@ def self_test(repo_root: Path) -> int:
                "the manifest of a crate the workspace's `members` does not name, so "
                "its modules are read by no run of the gate; name it there"))
     layers_roots = sorted(layers_followed.values())
-    layers_toml = (repo_root / layers_of / "layers.toml").read_text(encoding="utf-8")
-    layers_named = re.findall(r'^root = "([^"]+)"', layers_toml, re.M)
-    if len(layers_named) != 1 or layers_named[0] not in layers_roots:
-        failures.append(f"{layers_gate}: its entry follows the modules of "
-                        f"{layers_roots}, and {layers_of}/layers.toml names the "
-                        f"root {layers_named}")
+    layers_maps = [path for path in tracked_paths(repo_root, layers_of)
+                   if posixpath.basename(path).startswith("layers")
+                   and path.endswith(".toml")]
+    if f"{layers_of}/layers.toml" not in layers_maps:
+        failures.append(f"{layers_gate}: {layers_of}/layers.toml, the map of the "
+                        f"core, is no tracked file")
+    for path in layers_maps:
+        layers_named = re.findall(
+            r'^root = "([^"]+)"',
+            (repo_root / path).read_text(encoding="utf-8"), re.M)
+        if len(layers_named) != 1 or layers_named[0] not in layers_roots:
+            failures.append(f"{layers_gate}: its entry follows the modules of "
+                            f"{layers_roots}, and {path} names the root "
+                            f"{layers_named}")
     for root_file in layers_roots:
         for path in re.findall(
                 r'^#\[path = "(\.\./[^"]+)"\]',
@@ -17726,8 +17734,8 @@ def self_test(repo_root: Path) -> int:
         return value
 
     for label, selection, landing in (
-            ("rust-source", select(repo_root, ["sce-build/src/mesh/deploy.rs"])[0], False),
-            ("rust-source-landing", select(repo_root, ["sce-build/src/mesh/deploy.rs"])[0],
+            ("rust-source", select(repo_root, ["sce-build/crates/emit/src/mesh/deploy.rs"])[0], False),
+            ("rust-source-landing", select(repo_root, ["sce-build/crates/emit/src/mesh/deploy.rs"])[0],
              True),
             ("docs-only", select(repo_root, ["README.md"])[0], False),
             ("go-backend", select(repo_root, ["backends/go/forge-runtime/go.mod"])[0], False),

@@ -48,14 +48,14 @@ use std::collections::BTreeMap;
 use crate::forge::model::{EventSchemaModel, SceType};
 use crate::forge::value_type::{JsonObjectType, ScopedCase, ScopedUnion, TypeScope, ValueType};
 
-mod c11;
-mod cpp;
-mod ecmascript;
-mod go;
-mod kotlin;
-mod python;
-mod rust;
-mod swift;
+pub mod c11;
+pub mod cpp;
+pub mod ecmascript;
+pub mod go;
+pub mod kotlin;
+pub mod python;
+pub mod rust;
+pub mod swift;
 #[cfg(test)]
 mod test_support;
 
@@ -68,12 +68,12 @@ pub use python::{PythonCarrier, PythonComposed};
 pub use rust::{RustCarrier, RustComposed};
 pub use swift::{SwiftCarrier, SwiftComposed};
 
-pub(crate) use c11::{
+pub use c11::{
     c11_case_ident, c11_pairs, c11_path_len, c11_shared_union_read, c11_union_crossing,
     c11_union_member, c11_unit_union_read, C11_BOUND, C11_INTO, C11_LENT_BYTES, C11_PATH,
     C11_PATH_CAP, C11_UNION_CASES, C11_UNION_TAG, C11_WIRE,
 };
-pub(crate) use cpp::{
+pub use cpp::{
     cpp_algorithm_bytes, cpp_algorithm_list, cpp_algorithm_list_mapped, cpp_algorithm_text,
     cpp_case_ident, cpp_case_read, cpp_held_bytes_view, cpp_held_list_view, cpp_owned_bytes,
     cpp_owned_list, cpp_owned_text, cpp_raise_checks, cpp_record_store, cpp_saved_field_read,
@@ -81,25 +81,25 @@ pub(crate) use cpp::{
     CPP_GROWN_STORAGE, CPP_HELD_TEXT_VIEW, CPP_MACHINE_STORAGE, CPP_UNION_CASES, CPP_UNION_KIND,
     CPP_UNIT_STORAGE, CPP_UNREACHED,
 };
-pub(crate) use go::{
+pub use go::{
     go_case_ident, go_case_member, go_case_read, go_raise_checks, go_union_member,
     go_unit_union_read, GO_UNION_KIND, GO_UNION_TAG,
 };
-pub(crate) use kotlin::{
+pub use kotlin::{
     kotlin_init_block, kotlin_union_member, kotlin_unit_union_read, KOTLIN_UNION_KIND,
 };
-pub(crate) use python::{
+pub use python::{
     python_case_ident, python_case_read, python_post_init, python_union_member,
     python_unit_union_read, PYTHON_CASE_VALUE, PYTHON_PAYLOAD, PYTHON_UNION_KIND,
 };
-pub(crate) use rust::{
+pub use rust::{
     rust_bounded_list, rust_bytes_type, rust_case_ident, rust_case_view, rust_decimal_type,
     rust_empty_map, rust_json_object_type, rust_machine_keeps_inline, rust_machine_storage,
     rust_map_type, rust_read_bytes, rust_read_regexp, rust_read_text, rust_regexp_checks,
     rust_text_type, rust_union_member, rust_union_tag_method, rust_unit_union_read,
     RUST_EMPTY_LIST, RUST_PORTABLE, RUST_STORAGE,
 };
-pub(crate) use swift::{
+pub use swift::{
     swift_case_ident, swift_case_read, swift_raise_checks, swift_union_member,
     swift_unit_union_read, SWIFT_UNION_KIND,
 };
@@ -1574,7 +1574,7 @@ pub fn shared_plain_field<'u>(union: &'u ScopedUnion, field: &str) -> Option<&'u
 
 /// Whether a value of `ty` is copied as it is read, which a copy says
 /// ([`ComposedSpelling::copy_whole`]).
-pub(crate) fn plain(ty: &ValueType) -> bool {
+pub fn plain(ty: &ValueType) -> bool {
     match ty {
         ValueType::Scalar(_) => true,
         ValueType::Optional { elem } => matches!(**elem, ValueType::Scalar(_)),
@@ -3247,11 +3247,11 @@ mod tests {
             ),
         ];
         for (backend, spelling) in machines {
-            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+            crate::test_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
                 &format!("{backend}: the case of a machine's union"),
                 |variant| Some(spelling.union_case_ident(variant)),
             );
-            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+            crate::test_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
                 &format!("{backend}: the proven read of a machine's union"),
                 |variant| Some(spelling.union_case_read(variant)),
             );
@@ -3262,7 +3262,7 @@ mod tests {
         let units: [(&str, Spelled); 9] = [
             (
                 "Kotlin: the class of a unit's case",
-                crate::forge::generator::kotlin_case_ident,
+                crate::forge::local_spelling::kotlin_case_ident,
             ),
             ("Rust: the view of a unit's case", rust_case_view),
             ("C++: the proven read of a unit's case", cpp_case_read),
@@ -3276,7 +3276,7 @@ mod tests {
             ("C11: the member of a case", c11_case_ident),
         ];
         for (what, spell) in units {
-            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+            crate::test_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
                 what,
                 |variant| Some(spell(variant)),
             );

@@ -29,13 +29,15 @@
 //! What it proves is what lets the lowering hold no error path
 //! (docs/adr/0133, D1), as a statechart's statement holds none.
 
+use crate::forge::algorithm_types::AlgorithmTypes;
+use crate::forge::import_context::ImportContext;
 use std::collections::{HashMap, HashSet};
 
 use crate::attribute_spelling::{AttributeSpelling, AttributeSpellings};
 use crate::forge::error::{ForgeError, Located, Placement, SourceLocation, ValidationError};
 use crate::forge::expr::Expected;
 use crate::forge::expression_site::ExpressionSite;
-use crate::forge::generator::{AlgorithmTypes, ImportContext};
+
 use crate::forge::graph::{
     computed, declared, distance_overflow, held_bound, holds_every_vertex, integer_range,
     is_result, outcome_type, read_by_its_statement, result_type, results_of, GraphLimits,
@@ -59,7 +61,7 @@ use crate::model::GraphDecl;
 /// its argument (docs/adr/0169, D2.4), each at the build's limits. A graph
 /// whose tables state none is refused where the body is judged, and has none
 /// here.
-pub(crate) fn graph_limits(m: &AlgorithmModel) -> HashMap<String, GraphLimits> {
+pub fn graph_limits(m: &AlgorithmModel) -> HashMap<String, GraphLimits> {
     let names = Names::of(&m.body, &m.signature);
     let bound = |table: &str| {
         names
@@ -81,7 +83,7 @@ pub(crate) fn graph_limits(m: &AlgorithmModel) -> HashMap<String, GraphLimits> {
 
 /// The place the table `name` of an algorithm is in `ctx`: a map or a set
 /// parameter or local, as every expression of the body reads it.
-pub(crate) fn table_place(ctx: &TypeCtx<'_>, name: &str) -> Option<Place> {
+pub fn table_place(ctx: &TypeCtx<'_>, name: &str) -> Option<Place> {
     crate::forge::expr::written_place(name.trim())
         .and_then(|path| ctx.value_of(&path))
         .filter(|place| place.map_key().is_some())
@@ -91,7 +93,7 @@ pub(crate) fn table_place(ctx: &TypeCtx<'_>, name: &str) -> Option<Place> {
 /// `head` and `weight` (docs/adr/0165, D1): its key, `key`, and a map's
 /// value, `row`, bound as a walk of the table binds its key and its item. The
 /// one scope the judge and the lowering read them in.
-pub(crate) fn entry_variables(edges: &Place) -> Option<LoopVariables> {
+pub fn entry_variables(edges: &Place) -> Option<LoopVariables> {
     let key = LoopVariables::of_place(ENTRY_KEY, None, Some(edges.map_key()?), None);
     Some(match edges.map_value() {
         Some(row) => LoopVariables::of_place(ENTRY_ROW, None, Some(row), None).with_key(key),
@@ -504,7 +506,7 @@ enum Unfit {
 /// What each graph of `m` and each statement over one holds (docs/adr/0165,
 /// D1, D3 and D6, amendment of 2026-12-22), judged in the scope of the
 /// algorithm's names, `imports` its own: the judge of a body the other judges
-/// of an algorithm run beside ([`crate::judge_algorithm_body`]). `Ok` for a
+/// of an algorithm run beside ([`crate::forge::algorithm_judgement::judge_algorithm_body`]). `Ok` for a
 /// body that declares no graph, where [`judge_structure`] has refused every
 /// statement over one.
 pub(crate) fn check_algorithm(

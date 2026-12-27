@@ -188,7 +188,7 @@ impl Depth {
 
     /// What was built since `mark` is held side by side by one thing that is no
     /// level of its own: it stands as high as the tallest.
-    pub(crate) fn join(&mut self, mark: usize) {
+    pub fn join(&mut self, mark: usize) {
         let height = self.heights.drain(mark..).max().unwrap_or(0);
         self.heights.push(height);
     }
@@ -196,7 +196,7 @@ impl Depth {
     /// The construct that began at `mark` is built: it holds what was built
     /// since, and stands one level above the tallest of it. One that holds
     /// nothing has no height.
-    pub(crate) fn close(&mut self, mark: usize) -> Result<(), TooDeep> {
+    pub fn close(&mut self, mark: usize) -> Result<(), TooDeep> {
         let height = self
             .heights
             .drain(mark..)

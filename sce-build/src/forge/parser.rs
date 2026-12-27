@@ -7,6 +7,7 @@
 // Also handles inline kinds on <data> elements within statechart documents.
 
 use crate::attribute_spelling::AttributeSpelling;
+use crate::document_source::DocumentLabel;
 use crate::forge::codec_constraints::flag_bits;
 use crate::forge::error::{
     ForgeError, Located, SourceLocation, TestProfileRule, ValidationError, WorkerSharedStateReason,
@@ -19,7 +20,6 @@ use crate::forge::value_type::{
     Bound, Composition, CountPlace, TypeRefusal, ValueType, WrittenType,
 };
 use crate::read_ledger;
-use crate::DocumentLabel;
 
 mod seam;
 mod tensor_graph;
@@ -1172,7 +1172,7 @@ fn parse_externs(
 /// Visible to the statechart parser, which holds the same already-parsed
 /// root and must not re-parse the document to ask the routing question
 /// SCE_ERROR_CONTRACT.md §4.1 makes it answer.
-pub(crate) fn detect_kind_from_node(
+pub fn detect_kind_from_node(
     root: &roxmltree::Node,
 ) -> Result<Option<ForgeKind>, Box<ValidationError>> {
     let kind_val = match sce_attr(root, "kind") {
@@ -1272,7 +1272,7 @@ fn parse_forge_from_node(
             label.diagnostic_label,
             ValidationError::WrongPipeline {
                 kind,
-                pipeline: crate::Pipeline::Forge,
+                pipeline: crate::pipeline::Pipeline::Forge,
             },
         )),
     }
@@ -1700,10 +1700,10 @@ fn parse_text_template(
                     .to_string(),
             ));
         }
-        let snake = crate::filters::to_snake_case(id.clone());
+        let snake = crate::letter_case::to_snake_case(id.clone());
         if let Some(other) = holes
             .iter()
-            .find(|h| crate::filters::to_snake_case(h.id.clone()) == snake)
+            .find(|h| crate::letter_case::to_snake_case(h.id.clone()) == snake)
         {
             let detail = if other.id == id {
                 "is declared twice: each hole is one <data> of the <datamodel>".to_string()
@@ -13682,7 +13682,7 @@ fn validate_codec_read_to_end_has_no_variant(
 
 /// The member of a chain's placed parts that holds the entries the sender
 /// forwards unread (docs/adr/0199, D7), which no identity is kept in.
-pub(crate) const PLACED_FORWARDED: &str = "forwarded";
+pub const PLACED_FORWARDED: &str = "forwarded";
 
 /// Each field a chain's `<sce:known keep="...">` names is a field of the
 /// codec's view of its own (docs/adr/0180, D6): no field of the codec, nor the
@@ -13694,7 +13694,7 @@ fn validate_codec_chain_keeps(
     label: DocumentLabel<'_>,
     datamodel: &roxmltree::Node,
 ) -> Result<(), Located<ForgeError>> {
-    let spelled = |name: &str| crate::filters::to_snake_case(name.to_string());
+    let spelled = |name: &str| crate::letter_case::to_snake_case(name.to_string());
     let mut kept: Vec<String> = Vec::new();
     for chain in fields {
         let BitSize::TlvChain {
@@ -13781,7 +13781,7 @@ fn validate_codec_bit_layout(
 /// an unsigned carrier (docs/adr/0095 §3). The refusal is the one the parse
 /// gives, on the row the field is declared on, before any language is
 /// rendered.
-pub(crate) fn refuse_codec_bits_by_carrier(
+pub fn refuse_codec_bits_by_carrier(
     m: &CodecModel,
     label: DocumentLabel<'_>,
     carrier: impl Fn(&str) -> Option<SceType>,
@@ -13816,7 +13816,7 @@ pub(crate) fn refuse_codec_bits_by_carrier(
 /// are resolved, as the bits of such a field are
 /// ([`refuse_codec_bits_by_carrier`]), on the row the field is declared on,
 /// before any language is rendered.
-pub(crate) fn refuse_fixed_value_no_variant_declares(
+pub fn refuse_fixed_value_no_variant_declares(
     m: &CodecModel,
     label: DocumentLabel<'_>,
     variants: impl Fn(&str) -> Option<Vec<(String, i128)>>,
@@ -13869,7 +13869,7 @@ pub(crate) fn refuse_fixed_value_no_variant_declares(
 /// names, `None` for an alias that names none (which the import's own check
 /// refuses); judged once the codec's imports are resolved, as
 /// [`refuse_codec_bits_by_carrier`] is.
-pub(crate) fn refuse_variant_past_its_bits<'e>(
+pub fn refuse_variant_past_its_bits<'e>(
     m: &CodecModel,
     label: DocumentLabel<'_>,
     enums: impl Fn(&str) -> Option<&'e crate::forge::value_type::ScopedEnum>,
@@ -20698,17 +20698,17 @@ fn reject_zero_field(
 /// **Schema (item C2).**
 /// - `<sce:link-rx ref="...">` (required) — driving link kind name.
 ///   Cross-resolution validator (`worker/link-rx-ref-unknown`) lives
-///   in [`crate::validate_worker_cross_refs`] (item C2).
+///   in `validate_worker_cross_refs` (item C2).
 /// - `<sce:inbox ref="..."/>` (required) — alias of the worker's
 ///   `<sce:import kind="queue">`. Resolution and the single-consumer
-///   check live in [`crate::validate_worker_cross_refs`]; the removed
+///   check live in `validate_worker_cross_refs`; the removed
 ///   inline `depth` / `ordering` fire `worker/inbox-inline-removed`.
 /// - `<sce:outbox ref="...">` (optional) — recipient inbox path.
 ///   Cross-resolution validators
 ///   (`worker/outbox-ref-unknown` +
 ///   `worker/outbox-target-wrong-kind` +
 ///   `worker/outbox-target-suffix-invalid`) live in
-///   [`crate::validate_worker_outbox_references`] (item C2
+///   `validate_worker_outbox_references` (item C2
 ///   follow-up). The parser accepts any non-empty value; semantic
 ///   resolution rides the orchestrator's cross-doc registry.
 /// - `<sce:body>` (optional) — SCXML actions; usually empty per
@@ -21684,7 +21684,7 @@ pub(crate) fn queue_storage_word(storage: &QueueStorage) -> &'static str {
 /// with what the document wrote and why no row of its storage mode serves
 /// it. One place, so the parser and the generator, which may meet a model
 /// built without the parser, say the same thing.
-pub(crate) fn queue_no_row_refusal(model: &QueueModel, no_row: QueueNoRow) -> ValidationError {
+pub fn queue_no_row_refusal(model: &QueueModel, no_row: QueueNoRow) -> ValidationError {
     let storage = queue_storage_word(&model.storage);
     match no_row {
         QueueNoRow::FullPolicyNotForStorage => {
@@ -22851,7 +22851,7 @@ pub fn parse_imports(
                 doc_name,
                 ValidationError::WrongPipeline {
                     kind: ForgeKind::Statechart,
-                    pipeline: crate::Pipeline::Forge,
+                    pipeline: crate::pipeline::Pipeline::Forge,
                 },
             ));
         }
@@ -23290,9 +23290,9 @@ fn optional_elem_refusal(
 /// (docs/adr/0086, section 1.3): the attribute as a refusal names it, the
 /// number it states as written, and the name of the `sce:limit` beside it.
 pub(crate) struct LegacyBound {
-    pub(crate) attr: String,
-    pub(crate) max: u32,
-    pub(crate) limit: Option<String>,
+    pub attr: String,
+    pub max: u32,
+    pub limit: Option<String>,
 }
 
 impl LegacyBound {
@@ -25851,7 +25851,7 @@ mod quic_varint_tests {
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                        sce:kind="codec" name="t">{imports}<datamodel>{body}</datamodel></scxml>"#
         );
-        let label = crate::DocumentLabel {
+        let label = crate::document_source::DocumentLabel {
             identifier: "t",
             diagnostic_label: ".scxml-fixture",
         };

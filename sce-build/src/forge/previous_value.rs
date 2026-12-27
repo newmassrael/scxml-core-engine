@@ -44,7 +44,7 @@ pub(crate) const PREVIOUS: &str = "previous";
 
 /// What one expression reads.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Reads {
+pub struct Reads {
     /// Every bare name read THIS activation, outside any `previous(…)`, in
     /// the order first read and each once. Names that are not fields —
     /// an import alias, an enum's alias — are included; a caller keeps the
@@ -57,7 +57,7 @@ pub(crate) struct Reads {
 
 /// One `previous(<name>)`.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct PreviousRead {
+pub struct PreviousRead {
     pub name: String,
     pub span: Option<Range<usize>>,
 }
@@ -65,7 +65,7 @@ pub(crate) struct PreviousRead {
 /// A `previous(…)` that is not a call of it on one bare name — `previous()`,
 /// `previous(a, b)`, `previous(1)`, `previous(a + b)`, `previous(a.b)`.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Malformed {
+pub struct Malformed {
     pub span: Option<Range<usize>>,
 }
 
@@ -79,7 +79,7 @@ pub(crate) struct Malformed {
 /// Spans index `expr` TRIMMED, as every entry point of the expression
 /// pipeline hands its text to the parser, so one rule places them all
 /// ([`ExpressionSite`]).
-pub(crate) fn reads(expr: &str) -> Option<Result<Reads, Malformed>> {
+pub fn reads(expr: &str) -> Option<Result<Reads, Malformed>> {
     let expr = expr.trim();
     if expr.is_empty() {
         return Some(Ok(Reads::default()));
@@ -211,7 +211,7 @@ pub struct FirstRead {
 
 /// See [`FirstRead`]. `which` chooses the fields asked about; `|_| true`
 /// asks about any.
-pub(crate) fn first_read(m: &TransformModel, which: impl Fn(&str) -> bool) -> Option<FirstRead> {
+pub fn first_read(m: &TransformModel, which: impl Fn(&str) -> bool) -> Option<FirstRead> {
     for out in &m.outputs {
         let Some(Ok(read)) = reads(out.expr.as_deref().unwrap_or("")) else {
             continue;

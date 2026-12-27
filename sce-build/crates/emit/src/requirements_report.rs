@@ -1,0 +1,259 @@
+//! NL→IR Mapping Roadmap Items 1 + 7 — emit a requirement-coverage
+//! NDJSON for a parsed [`crate::model::SCXMLModel`].
+//!
+//! One JSON record per IR node carrying a non-empty `sce:req` or
+//! `sce:provenance` annotation, in document order, on stdout. Nodes
+//! carrying neither are skipped — a document that annotates nothing
+//! produces no output at all, and a document that annotates only with
+//! `sce:req` produces byte-identical output to the pre-Item-7 report.
+//!
+//! `sce:provenance` widens the emit condition rather than riding only
+//! on `sce:req`-bearing records, and that is the point of the report
+//! rather than a convenience: what a consumer compares against the
+//! revisions actually in force is the set of `(doc_id, rev)` pairs the
+//! document claims to depend on, and a pair that reached the IR but
+//! not the report would shrink that set without saying so. A node can
+//! be anchored at a spec section without naming a requirement ID —
+//! the two annotations are orthogonal axes.
+//!
+//! Driven by the `sce-codegen requirements <file.scxml>`
+//! subcommand. Consumers (req-coverage reporters, IDE linters,
+//! compliance auditors) parse stdout line-by-line and dispatch on
+//! `node_type`.
+
+pub use crate::requirement_tree::{
+    walk_nodes, ActionSite, AnnotatedNode, NodeSubject, RequirementRecord,
+};
+use std::io::{self, Write};
+
+use crate::model::SCXMLModel;
+
+/// Emit one NDJSON record per IR node carrying `sce:req` IDs or
+/// `sce:provenance` anchors.
+/// Records are written in the order [`walk_nodes`] yields them.
+///
+/// `?Sized` so a caller holding an erased sink (`&mut dyn Write`) can
+/// stream into it. The CLI does: every one of its stdout writers goes
+/// through one failure-handling helper, and that helper cannot be
+/// generic over the writer and still be one function.
+pub fn emit_requirements_ndjson<W: Write + ?Sized>(
+    model: &SCXMLModel,
+    writer: &mut W,
+) -> io::Result<()> {
+    for node in annotated_nodes(model) {
+        write_record(writer, &node.record)?;
+    }
+    Ok(())
+}
+
+/// The same records for a forge document: one per node that claims a
+/// requirement, among the nodes
+/// [`crate::forge::requirement_nodes::requirement_nodes`] reads `sce:req`
+/// on — so `sce-codegen requirements` answers for a document of any kind,
+/// in one record shape. The root of every kind is among them
+/// (docs/adr/0106, item G3).
+pub fn emit_forge_requirements_ndjson<W: Write + ?Sized>(
+    parsed: &crate::forge::model::ParsedForge,
+    writer: &mut W,
+) -> io::Result<()> {
+    use crate::forge::requirement_nodes::requirement_nodes;
+    if let crate::forge::model::ForgeDocument::Statechart(model) = &parsed.document {
+        return emit_requirements_ndjson(model, writer);
+    }
+    let nodes = requirement_nodes(parsed);
+    for node in nodes.iter().filter(|node| !node.requirements.is_empty()) {
+        write_record(
+            writer,
+            &RequirementRecord {
+                node_path: node.node_path.clone(),
+                node_type: node.node_type,
+                action_type: None,
+                requirement_ids: node.requirements.iter().map(String::as_str).collect(),
+                spec_provenance: &[],
+                location: None,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// Every annotated node in stable document order.
+///
+/// A **filter over [`walk_nodes`]**, not a walk of its own. The
+/// distinction is the whole reason the filter moved out: this view
+/// answers "what does the document claim", and the transition table
+/// (`transition_table`) answers "what does the document DO", which
+/// necessarily includes the nodes claiming nothing. When the emptiness
+/// test lived inside the traversal, the unannotated transition could
+/// not be reached at all — and that row is precisely the one the table
+/// exists to show.
+pub(crate) fn annotated_nodes(model: &SCXMLModel) -> Vec<AnnotatedNode<'_>> {
+    walk_nodes(model)
+        .into_iter()
+        .filter(|node| {
+            !node.record.requirement_ids.is_empty() || !node.record.spec_provenance.is_empty()
+        })
+        .collect()
+}
+
+fn write_record<W: Write + ?Sized>(
+    writer: &mut W,
+    record: &RequirementRecord<'_>,
+) -> io::Result<()> {
+    let line = serde_json::to_string(record)
+        .expect("RequirementRecord serialises; all fields are owned or borrowed primitives");
+    writeln!(writer, "{line}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::SCXMLParser;
+
+    #[test]
+    fn emits_record_per_annotated_node_in_document_order() {
+        let scxml = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                              xmlns:sce="http://sce.dev/ext"
+                              version="1.0" initial="armed" datamodel="null">
+            <state id="armed" sce:req="REQ_STATE">
+                <onentry sce:req="REQ_ONENTRY">
+                    <raise event="ev1"/>
+                </onentry>
+                <transition event="go" target="firing" sce:req="REQ_TRANS"/>
+                <invoke type="scxml" src="child.scxml" sce:req="REQ_INVOKE"/>
+            </state>
+            <state id="firing"/>
+        </scxml>"#;
+        let model = SCXMLParser::new()
+            .parse_string(scxml, "report_test")
+            .expect("parse");
+        let mut buf = Vec::new();
+        emit_requirements_ndjson(&model, &mut buf).unwrap();
+        let out = String::from_utf8(buf).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(
+            lines.len(),
+            4,
+            "expected 4 NDJSON records (state, action via onentry, transition, invoke); got: {out}"
+        );
+        assert!(lines[0].contains("\"node_type\":\"state\""));
+        assert!(lines[0].contains("\"REQ_STATE\""));
+        assert!(lines[1].contains("\"node_type\":\"transition\""));
+        assert!(lines[1].contains("\"REQ_TRANS\""));
+        assert!(lines[2].contains("\"node_type\":\"action\""));
+        assert!(lines[2].contains("\"REQ_ONENTRY\""));
+        assert!(lines[3].contains("\"node_type\":\"invoke\""));
+        assert!(lines[3].contains("\"REQ_INVOKE\""));
+    }
+
+    #[test]
+    fn spec_provenance_rides_the_record_of_the_node_that_carries_it() {
+        let scxml = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                              xmlns:sce="http://sce.dev/ext"
+                              version="1.0" initial="armed" datamodel="null">
+            <state id="armed" sce:req="REQ_STATE"
+                   sce:provenance="OEM-DIAG-SPEC@D#3.4.2:112">
+              <sce:provenance doc-id="OEM-TIMING-REQ" rev="B" section="7.1"/>
+              <transition event="go" target="firing" sce:req="REQ_TRANS"/>
+            </state>
+            <state id="firing"/>
+        </scxml>"#;
+        let model = SCXMLParser::new()
+            .parse_string(scxml, "report_provenance")
+            .expect("parse");
+        let mut buf = Vec::new();
+        emit_requirements_ndjson(&model, &mut buf).unwrap();
+        let out = String::from_utf8(buf).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 2, "expected state + transition; got: {out}");
+        // Both anchors, in document order, with the compact form's
+        // optional parts expanded and its absent ones omitted.
+        assert!(
+            lines[0].contains(
+                r#""spec_provenance":[{"doc_id":"OEM-DIAG-SPEC","rev":"D","section":"3.4.2","at":{"page":112}},{"doc_id":"OEM-TIMING-REQ","rev":"B","section":"7.1"}]"#
+            ),
+            "state record must carry both anchors verbatim: {}",
+            lines[0],
+        );
+        // The transition is annotated only with `sce:req`, so the
+        // field is absent rather than an empty array — that omission
+        // is what keeps unannotated documents byte-identical.
+        assert!(
+            !lines[1].contains("spec_provenance"),
+            "a node with no anchor must omit the field entirely: {}",
+            lines[1],
+        );
+    }
+
+    #[test]
+    fn a_node_anchored_without_a_requirement_id_still_reports() {
+        // The `(doc_id, rev)` set is what a consumer compares against
+        // the revisions in force, so an anchor that reached the IR has
+        // to reach the report — whether or not the node also names a
+        // requirement. Emitting only `sce:req`-bearing records would
+        // drop this pair silently.
+        let scxml = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                              xmlns:sce="http://sce.dev/ext"
+                              version="1.0" initial="armed" datamodel="null">
+            <state id="armed" sce:provenance="OEM-DIAG-SPEC@D">
+                <onentry><raise event="ev1" sce:provenance="ISO-14229-1#11.2.1"/></onentry>
+            </state>
+        </scxml>"#;
+        let model = SCXMLParser::new()
+            .parse_string(scxml, "report_provenance_only")
+            .expect("parse");
+        let mut buf = Vec::new();
+        emit_requirements_ndjson(&model, &mut buf).unwrap();
+        let out = String::from_utf8(buf).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 2, "expected state + action; got: {out}");
+        assert!(lines[0].contains(r#""requirement_ids":[]"#));
+        assert!(lines[0].contains(r#""spec_provenance":[{"doc_id":"OEM-DIAG-SPEC","rev":"D"}]"#));
+        assert!(lines[1].contains(r#""node_type":"action""#));
+        assert!(
+            lines[1].contains(r#""spec_provenance":[{"doc_id":"ISO-14229-1","section":"11.2.1"}]"#),
+            "the action record must carry its own anchor: {}",
+            lines[1],
+        );
+    }
+
+    #[test]
+    fn a_sce_req_only_document_is_byte_identical_to_the_pre_item_7_report() {
+        // RFC §6.3 at the report layer: adding the field must not move
+        // one byte of a document that declares no anchor. Pinned as a
+        // literal rather than as "does not contain spec_provenance",
+        // which a reordered or renamed field would still satisfy.
+        let scxml = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                              xmlns:sce="http://sce.dev/ext"
+                              version="1.0" initial="armed" datamodel="null">
+            <state id="armed" sce:req="REQ_STATE"/>
+        </scxml>"#;
+        let model = SCXMLParser::new()
+            .parse_string(scxml, "report_req_only")
+            .expect("parse");
+        let mut buf = Vec::new();
+        emit_requirements_ndjson(&model, &mut buf).unwrap();
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            "{\"node_path\":\"states.armed\",\"node_type\":\"state\",\
+             \"requirement_ids\":[\"REQ_STATE\"],\
+             \"location\":{\"file\":\"report_req_only\",\"line\":4,\"col\":13}}\n",
+        );
+    }
+
+    #[test]
+    fn no_records_when_attribute_absent() {
+        let scxml = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                              version="1.0" initial="armed" datamodel="null">
+            <state id="armed">
+                <transition event="go" target="armed"/>
+            </state>
+        </scxml>"#;
+        let model = SCXMLParser::new()
+            .parse_string(scxml, "report_absent")
+            .expect("parse");
+        let mut buf = Vec::new();
+        emit_requirements_ndjson(&model, &mut buf).unwrap();
+        assert!(buf.is_empty(), "absent attribute → empty NDJSON output");
+    }
+}

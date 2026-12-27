@@ -407,7 +407,7 @@ mod tests {
             .expect("parse");
         crate::analyzer::analyze(&mut model, "");
         let tables = DocumentTables::of(&model).expect("tables");
-        let events = crate::generator::rust_numbered_events(&model);
+        let events = crate::analyzer::rust_numbered_events(&model);
         let selection = tables.selection(&model, &events).expect("selection");
         let null_event = u16::try_from(events.len()).expect("events");
         EffectPlan::of(&model, &tables, &selection, null_event)

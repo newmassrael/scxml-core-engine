@@ -31,8 +31,8 @@ use std::path::Path;
 
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
 use crate::forge::model::{ForgeKind, SceType};
-use crate::generator::Language;
 use crate::host_processor_analyzer::HOST_INVOKE_DEADLINE_PARAM;
+use crate::language::Language;
 use crate::model::{Invoke, SCXMLModel, UnsupportedInvokeInfo};
 
 /// A lane a standard host operation is served on: a row of the table of
@@ -52,7 +52,7 @@ pub enum HostLane {
     /// The machine a backend generates.
     Generated(Language),
     /// The document lowered for the Interpreter
-    /// ([`crate::forge::static_js::lower_file_set`]).
+    /// (`forge::static_js::lower_file_set`).
     Interpreter,
 }
 
@@ -696,7 +696,7 @@ pub fn document(name: &str) -> String {
 }
 
 /// The host-run `<invoke>`s of `model`, in document order.
-pub(crate) fn host_invokes(model: &SCXMLModel) -> impl Iterator<Item = &UnsupportedInvokeInfo> {
+pub fn host_invokes(model: &SCXMLModel) -> impl Iterator<Item = &UnsupportedInvokeInfo> {
     let mut states: Vec<_> = model.states.values().collect();
     states.sort_by_key(|s| s.document_order);
     states
@@ -761,9 +761,9 @@ pub fn refuse_unserved_in(
 /// Refuse `model` for `lane` when it runs an `<invoke>` of a standard type
 /// whose entry in [`TYPES`] does not list that lane (docs/adr/0107, D8). Asked
 /// where a machine is written for a lane: for a backend where its artifacts
-/// are emitted ([`crate::emit_model_artifacts`]), for the Interpreter where
+/// are emitted (`emit_model_artifacts`), for the Interpreter where
 /// each document of a set is lowered
-/// ([`crate::forge::static_js::lower_file_set`]); the parse that runs
+/// (`forge::static_js::lower_file_set`); the parse that runs
 /// [`validate`] does not know the lane.
 pub fn refuse_unserved(model: &SCXMLModel, lane: HostLane) -> Result<(), GenerateError> {
     refuse_unserved_in(model, lane, TYPES)

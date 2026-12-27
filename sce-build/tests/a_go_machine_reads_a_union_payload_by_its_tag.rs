@@ -69,7 +69,7 @@ const UNION: &str = "StaticUnionUnionShapeUnion";
 
 /// Pinned by `GoComposed::union_type` and `GoComposed::union_def`
 /// (`sce-build/src/forge/composed_lowering/go.rs`) and by the payload channel
-/// (`go_composed_payload`, `sce-build/src/forge/generator.rs`).
+/// (`go_composed_payload`, `sce-build/crates/emit/src/forge/generator.rs`).
 #[test]
 fn the_payload_holds_the_union_in_the_machines_own_value_struct() {
     let code = machine();

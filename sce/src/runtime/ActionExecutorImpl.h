@@ -145,7 +145,7 @@ public:
      * A document lowered from `sce-static` that declares an input or reads the
      * turn's instant writes, with the library its expressions call, the names of
      * its inputs as the global `$SceTurnInputs` (an empty list for one that reads
-     * the instant alone; sce-build/src/forge/static_js.rs, `TURN_INPUTS`). Read
+     * the instant alone; sce-build/crates/emit/src/forge/static_js.rs, `TURN_INPUTS`). Read
      * once, after the data model is initialised; a document that writes none takes
      * no sample, and no turn of it writes one.
      */

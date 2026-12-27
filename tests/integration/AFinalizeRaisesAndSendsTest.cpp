@@ -12,7 +12,7 @@
 //
 // The generated backends run a `<finalize>` as one script and refuse a body
 // that holds either element (`reject_unscripted_finalize` in
-// `sce-build/src/generator.rs`), so this engine is the one that runs it.
+// `sce-build/crates/emit/src/generator.rs`), so this engine is the one that runs it.
 
 #include "events/EventDispatcherImpl.h"
 #include "events/EventSchedulerImpl.h"

@@ -24,17 +24,17 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^static_datamodel_lowered$'
-mutation_targets sce-build/src/forge/static_js/sce_static.js sce-build/src/forge/composed_lowering/ecmascript.rs
+mutation_targets sce-build/crates/emit/src/forge/static_js/sce_static.js sce-build/src/forge/composed_lowering/ecmascript.rs
 mutation_oracles tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp sce-build/tests/fixtures/static_datamodel/static_composed_payload.scxml sce-build/tests/fixtures/static_datamodel/static_composed_send.scxml
 
 mutation_case "the library reads a list one past its bound" <<'PY'
-edit("sce-build/src/forge/static_js/sce_static.js",
+edit("sce-build/crates/emit/src/forge/static_js/sce_static.js",
      "      if (value.length > type.max) {",
      "      if (value.length > type.max + 1) {")
 PY
 
 mutation_case "the library refuses a field a later revision added as missing" <<'PY'
-edit("sce-build/src/forge/static_js/sce_static.js",
+edit("sce-build/crates/emit/src/forge/static_js/sce_static.js",
      "        } else if (type.defaults !== undefined && Object.prototype.hasOwnProperty.call(type.defaults, id)) {",
      "        } else if (false && type.defaults !== undefined && Object.prototype.hasOwnProperty.call(type.defaults, id)) {")
 PY

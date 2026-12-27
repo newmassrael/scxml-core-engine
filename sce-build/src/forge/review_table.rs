@@ -11,7 +11,7 @@
 //!   (none)      | entries[key=4]   | entry | 4 -> SPORT
 //! ```
 //!
-//! The same object as [`crate::transition_table`] and deliberately the
+//! The same object as `transition_table` and deliberately the
 //! same two readings (Requirement-closure RFC §6.2), because a reviewer
 //! should not have to learn a second artefact per kind:
 //!
@@ -46,7 +46,7 @@ use crate::forge::requirement_nodes::requirement_nodes;
 /// Re-exported from the statechart table rather than spelled again: the
 /// two artefacts sort into the same `(none)` block only if the word is
 /// the same word, and a reviewer grepping one should find the other.
-pub use crate::transition_table::NO_SOURCE;
+pub use crate::transition_records::NO_SOURCE;
 
 /// One row of the review table.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

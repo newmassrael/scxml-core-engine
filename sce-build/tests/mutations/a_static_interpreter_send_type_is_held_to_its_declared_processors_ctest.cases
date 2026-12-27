@@ -23,23 +23,23 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^static_datamodel_lowered$'
-mutation_targets sce-build/src/forge/static_js/sce_static.js sce-build/src/forge/static_js.rs
+mutation_targets sce-build/crates/emit/src/forge/static_js/sce_static.js sce-build/crates/emit/src/forge/static_js.rs
 mutation_oracles tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp sce-build/tests/fixtures/static_datamodel/static_send_type.scxml sce-build/tests/fixtures/static_datamodel/scenarios/static_send_type.json
 
 mutation_case "a value that is none of the declared processors is let through" <<'PY'
-edit("sce-build/src/forge/static_js/sce_static.js",
+edit("sce-build/crates/emit/src/forge/static_js/sce_static.js",
      "      if (entries.indexOf(value) < 0) {\n        fail('the type '",
      "      if (false && entries.indexOf(value) < 0) {\n        fail('the type '")
 PY
 
 mutation_case "the declared processors are not given to the library" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "            \"{RUNTIME_GLOBAL}.processor({native_type}, [{}])\",\n            names.join(\", \")",
      "            \"{RUNTIME_GLOBAL}.processor({native_type}, [{}])\",\n            names.iter().take(0).cloned().collect::<Vec<_>>().join(\", \")")
 PY
 
 mutation_case "the attribute is held with the helper for a target" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "\"{RUNTIME_GLOBAL}.processor({native_type}, [{}])\"",
      "\"{RUNTIME_GLOBAL}.route({native_type}, [{}])\"")
 PY

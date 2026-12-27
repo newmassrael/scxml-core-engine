@@ -29,26 +29,26 @@ use crate::forge::expr::python_tree::{PyBinOp, PyExpr};
 /// by, whatever key the tag is written under (docs/adr/0092, section 7, the
 /// Python row: a `kind` class attribute of each case class), on a machine's
 /// union as on a unit's.
-pub(crate) const PYTHON_UNION_KIND: &str = "kind";
+pub const PYTHON_UNION_KIND: &str = "kind";
 
 /// The attribute a case of a Python union holds its record in, on a machine's
 /// union as on a unit's.
-pub(crate) const PYTHON_CASE_VALUE: &str = "value";
+pub const PYTHON_CASE_VALUE: &str = "value";
 
 /// The identifier of the case `variant` of a Python union: the variant in
 /// Pascal case, which follows the union's class in the name of the case's own
 /// class (docs/adr/0092, section 7 item 1), on a machine's union as on a
 /// unit's.
-pub(crate) fn python_case_ident(variant: &str) -> String {
-    crate::filters::to_pascal_case(variant.to_string())
+pub fn python_case_ident(variant: &str) -> String {
+    crate::letter_case::to_pascal_case(variant.to_string())
 }
 
 /// The read of the record of the case `variant` where a test proved it, on a
 /// machine's union as on a unit's: a method of the union's class, written once.
-pub(crate) fn python_case_read(variant: &str) -> String {
+pub fn python_case_read(variant: &str) -> String {
     format!(
         "proven_{}",
-        crate::filters::to_snake_case(variant.to_string())
+        crate::letter_case::to_snake_case(variant.to_string())
     )
 }
 
@@ -57,7 +57,7 @@ pub(crate) fn python_case_read(variant: &str) -> String {
 fn python_shared_read(field: &str) -> String {
     format!(
         "proven_field_{}",
-        crate::filters::to_snake_case(field.to_string())
+        crate::letter_case::to_snake_case(field.to_string())
     )
 }
 
@@ -66,7 +66,7 @@ fn python_shared_read(field: &str) -> String {
 /// [`union_member_of`] reads it: the tag's attribute; the field of the one case
 /// left, through that case's proven read; or the accessor of a field several
 /// cases share. `Err` as [`union_member_of`]'s.
-pub(crate) fn python_union_member(
+pub fn python_union_member(
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
@@ -91,17 +91,17 @@ pub(crate) fn python_union_member(
 /// and the unit needs no accessor of it and no case analysis, as Rust's and
 /// Kotlin's units need none. A case's record is the payload class its event
 /// schema's unit declares, whose fields are named as the schema writes them
-/// ([`crate::forge::generator::event_schema_field_ident`]). `Err` as
+/// ([`crate::forge::local_spelling::event_schema_field_ident`]). `Err` as
 /// [`unit_union_member_of`]'s.
-pub(crate) fn python_unit_union_read(
+pub fn python_unit_union_read(
     holder: &str,
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
 ) -> Result<String, String> {
-    let field = crate::forge::generator::event_schema_field_ident(
+    let field = crate::forge::local_spelling::event_schema_field_ident(
         member,
-        crate::generator::Language::Python,
+        crate::language::Language::Python,
     );
     Ok(match unit_union_member_of(union, left, member)? {
         UnionMember::Tag => format!("{holder}.{PYTHON_UNION_KIND}"),
@@ -117,7 +117,7 @@ pub(crate) fn python_unit_union_read(
 
 /// A Python string literal of `text`.
 fn python_literal(text: &str) -> String {
-    crate::filters::py_string_literal(text.to_string())
+    crate::literal_escape::py_string_literal(text.to_string())
 }
 
 /// The value `held` stands for, as the one operand a [`Held`] is: a place, or
@@ -185,7 +185,7 @@ fn python_saved_writer(
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Python,
+                crate::language::Language::Python,
             ))
         }
         // docs/adr/0108, D10: no Python machine holds a map yet.
@@ -200,7 +200,7 @@ fn python_saved_writer(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Python,
+                crate::language::Language::Python,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -262,7 +262,7 @@ fn python_saved_reader(
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Python,
+                crate::language::Language::Python,
             ))
         }
         // docs/adr/0108, D10: no Python machine holds a map yet.
@@ -277,7 +277,7 @@ fn python_saved_reader(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Python,
+                crate::language::Language::Python,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -312,7 +312,7 @@ fn python_saved_methods(ty: &str, writes: &str, about: &str, reads: &str) -> Str
 ///
 /// Every name a writer or a copy binds is under the generator's prefix, which
 /// no author's name is spelled as
-/// ([`crate::forge::generator::python_local_spelling`]). A binding nested in
+/// ([`crate::forge::local_spelling::python_local_spelling`]). A binding nested in
 /// another of the same name is its own: the holder is read where the outer one
 /// is bound, before the inner one binds its element.
 pub struct PythonComposed<'a> {
@@ -342,7 +342,7 @@ pub enum PythonCarrier {
 /// The alias a generated Python module imports the runtime module
 /// `sce_runtime.event_payload` by, whose type names, writers and check the
 /// Python spellings call.
-pub(crate) const PYTHON_PAYLOAD: &str = "sce_event_payload";
+pub const PYTHON_PAYLOAD: &str = "sce_event_payload";
 
 /// The runtime's name of the type of a whole number of the width `ty`
 /// declares, held to that width: `Whole`, or `WideOf` for a 64-bit one, which
@@ -416,7 +416,7 @@ fn python_check_type(ty: &ValueType) -> Option<String> {
 
 /// The method a Python class takes for `checks`: a `__post_init__` that runs
 /// each where a value is made, or nothing where there is none.
-pub(crate) fn python_post_init(checks: &[String]) -> String {
+pub fn python_post_init(checks: &[String]) -> String {
     if checks.is_empty() {
         return String::new();
     }
@@ -429,7 +429,7 @@ pub(crate) fn python_post_init(checks: &[String]) -> String {
 
 impl ComposedSpelling for PythonComposed<'_> {
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::python_type(ty).to_string()
+        crate::forge::type_spelling::python_type(ty).to_string()
     }
     // No Python type has a parameter a bound could be (section 7.4): the
     // reader holds a value to its bound where it is read, and the class that
@@ -453,7 +453,7 @@ impl ComposedSpelling for PythonComposed<'_> {
         format!(
             "{}{}Record",
             self.machine,
-            crate::filters::to_pascal_case(alias.to_string())
+            crate::letter_case::to_pascal_case(alias.to_string())
         )
     }
     // Frozen and compared whole, as a record of entries is; each field named
@@ -489,7 +489,7 @@ impl ComposedSpelling for PythonComposed<'_> {
                 python_check_type(ty).map(|declared| {
                     format!(
                         "{PYTHON_PAYLOAD}.check_value({}, {declared}, self.{id})",
-                        crate::filters::py_string_literal(id.to_string())
+                        crate::literal_escape::py_string_literal(id.to_string())
                     )
                 })
             })
@@ -551,14 +551,14 @@ impl ComposedSpelling for PythonComposed<'_> {
     ) -> String {
         let defaults = defaults.map_or_else(
             || "None".to_string(),
-            |json| crate::filters::py_string_literal(json.to_string()),
+            |json| crate::literal_escape::py_string_literal(json.to_string()),
         );
         let members: Vec<String> = fields
             .iter()
             .map(|(id, read)| {
                 format!(
                     "({}, {read})",
-                    crate::filters::py_string_literal(id.clone())
+                    crate::literal_escape::py_string_literal(id.clone())
                 )
             })
             .collect();
@@ -645,7 +645,12 @@ impl ComposedSpelling for PythonComposed<'_> {
     fn write_record(&self, fields: &[(String, String)]) -> String {
         let members: Vec<String> = fields
             .iter()
-            .map(|(id, json)| format!("{}: {json}", crate::filters::py_string_literal(id.clone())))
+            .map(|(id, json)| {
+                format!(
+                    "{}: {json}",
+                    crate::literal_escape::py_string_literal(id.clone())
+                )
+            })
             .collect();
         let dict = format!("{{{}}}", members.join(", "));
         match self.carrier {
@@ -704,16 +709,16 @@ impl ComposedSpelling for PythonComposed<'_> {
     }
 
     // A record's unit names its fields as the schema does
-    // ([`crate::forge::generator::event_schema_field_ident`]), and holds a
+    // ([`crate::forge::local_spelling::event_schema_field_ident`]), and holds a
     // number, a `bool`, a text, a byte string, and a list or an optional value
     // of them, in the Python types the machine holds them in.
     fn unit_field(&self, held: &Held, field: &str) -> Option<String> {
         Some(format!(
             "{}.{}",
             held.text,
-            crate::forge::generator::event_schema_field_ident(
+            crate::forge::local_spelling::event_schema_field_ident(
                 field,
-                crate::generator::Language::Python
+                crate::language::Language::Python
             )
         ))
     }
@@ -767,7 +772,7 @@ impl ComposedSpelling for PythonComposed<'_> {
             "{}.from_saved(({}).declared_name(), {})",
             machine.ty,
             held.text,
-            crate::filters::py_string_literal(document.to_string())
+            crate::literal_escape::py_string_literal(document.to_string())
         ))
     }
     // A table of the cases by the declared name of the unit's tag, as a union
@@ -916,7 +921,7 @@ impl ComposedSpelling for PythonComposed<'_> {
         format!(
             "{}{}Union",
             self.machine,
-            crate::filters::to_pascal_case(name.to_string())
+            crate::letter_case::to_pascal_case(name.to_string())
         )
     }
     // The variant in Pascal case, which follows the union's class in the name of
@@ -1226,7 +1231,7 @@ mod tests {
     fn the_python_row_lowers_every_composed_position() {
         use crate::forge::event_schema_check::ComposedLowering;
         assert_eq!(
-            ComposedLowering::of(crate::generator::Language::Python),
+            ComposedLowering::of(crate::language::Language::Python),
             ComposedLowering {
                 name: "python",
                 reads: true,

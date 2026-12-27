@@ -24,11 +24,11 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-forge-conformance --features alloc --test numerical_conformance
-mutation_targets sce-build/src/forge/generator.rs sce-build/src/forge/generator/length_guard.rs sce-build/src/forge/model.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs sce-build/crates/emit/src/forge/generator/length_guard.rs sce-build/src/forge/model.rs
 mutation_oracles tests/forge/conformance/numerical_reference.json
 
 mutation_case "a length past its bound is accepted" <<'PY'
-edit("sce-build/src/forge/generator/length_guard.rs",
+edit("sce-build/crates/emit/src/forge/generator/length_guard.rs",
      r'''        let above = self.hi.map(|hi| match (lang, held) {''',
      r'''        let above = self.hi.filter(|_| false).map(|hi| match (lang, held) {''')
 PY
@@ -46,7 +46,7 @@ edit("sce-build/src/forge/model.rs",
 PY
 
 mutation_case "a two-sided check admits one past its top" <<'PY'
-edit("sce-build/src/forge/generator/length_guard.rs",
+edit("sce-build/crates/emit/src/forge/generator/length_guard.rs",
      r'''                "!({}..={}).contains(&{value})",
                 literal(lo),
                 literal(hi)
@@ -58,13 +58,13 @@ edit("sce-build/src/forge/generator/length_guard.rs",
 PY
 
 mutation_case "a 64-bit length is narrowed to 32 bits before it is compared" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                format!("let _len = {carried};\n{indent}")''',
      r'''                format!("let _len = ({carried}) as u32 as u64;\n{indent}")''')
 PY
 
 mutation_case "a list's count past its bound is not judged before its entries" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        length_guard::carried_held(name, fields, lang),
         indent,
     )
@@ -77,7 +77,7 @@ edit("sce-build/src/forge/generator.rs",
 PY
 
 mutation_case "a list read to the end reads the entry past its bound" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        .expect("a repeat has a count bound")
         .full_stmt(lang, len, indent)''',
      r'''        .expect("a repeat has a count bound")

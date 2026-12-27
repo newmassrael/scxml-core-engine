@@ -402,19 +402,15 @@ pub enum ForgeError {
     Scxml(Box<crate::scxml_semantic::ScxmlSemanticError>),
 
     /// Mesh-deploy / topology / external-config / codegen failures
-    /// routed through the forge compile pipeline. Mirrors the
-    /// [`Self::Scxml`] precedent — `MeshError` is a parallel enum
-    /// outside `forge::*` (its own `mesh::error` module owns deploy
-    /// validation, transport routing, etc.), but the orchestrator
-    /// [`crate::compile_scxml_with_imports`] needs a deploy-aware
-    /// path that surfaces `mesh/deploy/*` codes through the same
-    /// `Located<ForgeError>` plumbing the forge cross-doc validators
-    /// already use. The `MeshError` `SingleDiagnostic` impl handles
-    /// wire payload conversion for every variant (Deploy / External /
-    /// Topology / Codegen / Io) — `forge_error_fields` delegates to
-    /// it via `e.diagnostic_payload()`.
+    /// routed through the forge compile pipeline: the orchestrator
+    /// (`compile_scxml_with_imports`) surfaces `mesh/deploy/*` codes through
+    /// the same `Located<ForgeError>` plumbing the forge cross-doc
+    /// validators use. The error is `mesh::error::MeshError`, of a stage
+    /// above this one, so it is carried whole and asked for by its type
+    /// ([`CarriedError::downcast_ref`]); its own records and its own exit
+    /// code are this variant's.
     #[error(transparent)]
-    Mesh(Box<crate::mesh::error::MeshError>),
+    Mesh(CarriedError),
 
     /// A refusal whose subject is the caller's own arguments rather than
     /// the document — raised on a library route (the `build.rs` facade,
@@ -425,7 +421,7 @@ pub enum ForgeError {
     Cli(Box<crate::cli_error::CliError>),
 
     /// A valid document that is not what the authoring profile it was
-    /// judged under asks for ([`crate::authoring_profile`]).
+    /// judged under asks for (`authoring_profile`).
     ///
     /// Not a rule of SCXML or of SCE's grammar: the same document passes
     /// without the profile, and a document the profile refuses builds the
@@ -434,13 +430,83 @@ pub enum ForgeError {
     /// sees `profile/...` and knows the refusal is the owner's expectation,
     /// not the language's.
     #[error(transparent)]
-    Profile(Box<crate::authoring_profile::ProfileError>),
+    Profile(Box<crate::profile_refusal::ProfileError>),
 
     #[error("I/O error on {path}: {source}")]
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
+}
+
+/// An error of a stage that stands above this module, carried whole
+/// (docs/adr/0245, D4).
+///
+/// [`ForgeError`] names the errors of the stages below it. One of a stage above
+/// answers for itself what any error is asked, its sentence, its records and its
+/// exit code, and who knows the stage asks for the error by its type.
+pub struct CarriedError(Box<dyn Carried>);
+
+/// What an error answers to be carried.
+pub trait Carried:
+    std::error::Error + crate::forge::diagnostic::SingleDiagnostic + Send + Sync
+{
+}
+
+impl<E> Carried for E where
+    E: std::error::Error + crate::forge::diagnostic::SingleDiagnostic + Send + Sync
+{
+}
+
+impl CarriedError {
+    /// `error`, carried.
+    pub fn new<E>(error: E) -> Self
+    where
+        E: std::error::Error + crate::forge::diagnostic::SingleDiagnostic + Send + Sync + 'static,
+    {
+        Self(Box::new(error))
+    }
+
+    /// The error carried, where it is an `E`.
+    pub fn downcast_ref<E: std::error::Error + 'static>(&self) -> Option<&E> {
+        let error: &(dyn std::error::Error + 'static) = &*self.0;
+        error.downcast_ref()
+    }
+
+    /// The error carried, taken out, where it is an `E`; itself where it is
+    /// not.
+    pub fn downcast<E: std::error::Error + 'static>(self) -> Result<Box<E>, Self> {
+        if self.downcast_ref::<E>().is_none() {
+            return Err(self);
+        }
+        let error: Box<dyn std::error::Error> = self.0;
+        Ok(error
+            .downcast()
+            .expect("the error was read as one of the type"))
+    }
+
+    /// The error, for what is asked of any.
+    pub fn carried(&self) -> &dyn Carried {
+        &*self.0
+    }
+}
+
+impl std::fmt::Debug for CarriedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl std::fmt::Display for CarriedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for CarriedError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
+    }
 }
 
 // Hand-written `From` impls so `?` still propagates the unboxed leaf
@@ -511,21 +577,9 @@ impl From<crate::host_processor_analyzer::ReservedHostType> for ForgeError {
     }
 }
 
-impl From<crate::authoring_profile::ProfileError> for ForgeError {
-    fn from(err: crate::authoring_profile::ProfileError) -> Self {
+impl From<crate::profile_refusal::ProfileError> for ForgeError {
+    fn from(err: crate::profile_refusal::ProfileError) -> Self {
         Self::Profile(Box::new(err))
-    }
-}
-
-impl From<crate::mesh::error::MeshError> for ForgeError {
-    fn from(err: crate::mesh::error::MeshError) -> Self {
-        Self::Mesh(Box::new(err))
-    }
-}
-
-impl From<Box<crate::mesh::error::MeshError>> for ForgeError {
-    fn from(err: Box<crate::mesh::error::MeshError>) -> Self {
-        Self::Mesh(err)
     }
 }
 
@@ -1244,7 +1298,7 @@ pub enum ValidationError {
         other: String,
         other_noun: &'static str,
         /// `(backend, spelling)` for every backend that spells the two as
-        /// one, in [`crate::generator::Language::ALL`] order.
+        /// one, in [`crate::language::Language::ALL`] order.
         spellings: Vec<(&'static str, String)>,
     },
 
@@ -1416,7 +1470,7 @@ pub enum ValidationError {
     WrongPipeline {
         kind: ForgeKind,
         /// The pipeline that refused the document, not the one it belongs to.
-        pipeline: crate::Pipeline,
+        pipeline: crate::pipeline::Pipeline,
     },
 
     /// Statechart uses features the static AOT generator cannot
@@ -4750,7 +4804,7 @@ pub enum ValidationError {
     /// RFC §synth-5-C spec anchor (rx-pool/tx-pool inherit the
     /// §synth-5-E pool model on both sides of the byte-stream).
     ///
-    /// [`ImportContext`]: crate::forge::generator::ImportContext
+    /// [`ImportContext`]: crate::forge::import_context::ImportContext
     /// [`compile_forge_with_imports`]: crate::compile_forge_with_imports
     #[error(
         "link '{link_name}': {pool_side}-pool '{pool_alias}' slot-size {pool_slot_size} bytes is smaller than framer '{framer_alias}' worst-case frame size {framer_max_bytes} bytes — raise <sce:slot-size> on the bound pool or shrink the codec's worst-case body"
@@ -4814,8 +4868,8 @@ pub enum ValidationError {
     ///
     /// Every consumer of these refs resolves them by joining against
     /// the build's pool set, and every one of those joins skips on a
-    /// miss: [`crate::mesh::deploy::validate_links_burst_invariants`]
-    /// and [`crate::mesh::deploy::validate_reassembly_cross_doc`]
+    /// miss: `mesh::deploy::validate_links_burst_invariants`
+    /// and `mesh::deploy::validate_reassembly_cross_doc`
     /// `continue` past a link whose pool does not resolve, and
     /// `validate_link_pool_framer_resolution` falls through its `None`
     /// arm. Skipping is correct for a partial topology — the pool
@@ -4827,7 +4881,7 @@ pub enum ValidationError {
     /// the MCU burst-absorption and reassembly checks instead of
     /// failing the build.
     ///
-    /// Fires only from [`crate::compile_scxml_with_imports`], the
+    /// Fires only from `compile_scxml_with_imports`, the
     /// closed-world entry point. The single-document paths keep their
     /// existing tolerance: they are handed one file and cannot know
     /// whether a name is declared elsewhere in the build.
@@ -4877,7 +4931,7 @@ pub enum ValidationError {
     /// check that a pool slot can hold one framed message — from a
     /// refusal into a silent accept, shipping a DMA overrun.
     ///
-    /// Fires only from [`crate::compile_scxml_with_imports`], the
+    /// Fires only from `compile_scxml_with_imports`, the
     /// closed-world entry point, matching
     /// [`Self::LinkPoolRefNotDeclared`]. The single-document paths keep
     /// their tolerance for the same reason: handed one file, they
@@ -4904,7 +4958,7 @@ pub enum ValidationError {
     /// RFC §synth-5-E buffer-pool placement validation: the declared
     /// `<sce:section>` is not in the resolved machine's
     /// `memory.sram_regions` map. Fires only via
-    /// [`crate::compile_forge_with_deploy`] when both `deploy` and
+    /// `compile_forge_with_deploy` when both `deploy` and
     /// `target_machine` are present (skip silently
     /// when deploy.yaml is unavailable). The `candidates` axis is the
     /// list of region names the resolved machine declares — drives
@@ -4928,7 +4982,7 @@ pub enum ValidationError {
     /// RFC §synth-5-E buffer-pool size validation: the pool's storage
     /// footprint (`slot_count × slot_size`) does not fit inside the
     /// resolved SRAM region's `size` field. Fires only via
-    /// [`crate::compile_forge_with_deploy`] when section validation already
+    /// `compile_forge_with_deploy` when section validation already
     /// passed (skip silently when deploy.yaml is
     /// unavailable; `mem/pool-section-conflict` is the prerequisite
     /// gate). No `candidates` axis — the repair is to raise the
@@ -4980,7 +5034,7 @@ pub enum ValidationError {
     /// corrupt adjacent data on the start side — the unaligned head
     /// crosses into the previous slot's last cache line, which the
     /// invalidate then evicts together with the slot's own bytes.
-    /// Fires only via [`crate::compile_forge_with_deploy`] after section
+    /// Fires only via `compile_forge_with_deploy` after section
     /// validation passes (silent-skip when deploy.yaml is
     /// unavailable). Author resolution: raise `<sce:alignment>` to at
     /// least the platform's `dcache_line_size`. RFC §synth-5-E +
@@ -5099,7 +5153,7 @@ pub enum ValidationError {
     /// platform has `has_dcache: false`. The maintenance call sites
     /// would be no-ops at best, MPU configuration request at worst —
     /// neither is meaningful on a core without a data cache. Fires
-    /// only via [`crate::compile_forge_with_deploy`] after section
+    /// only via `compile_forge_with_deploy` after section
     /// validation passes (silent-skip when deploy.yaml is
     /// unavailable). Author resolution: switch the pool to
     /// `cache-policy: none`. RFC §synth-5-E spec anchor.
@@ -5147,7 +5201,7 @@ pub enum ValidationError {
     /// invalidate edge — silently emitting it on M0/M3/M4 wastes
     /// cycles, silently omitting it on M7+/A-class cores leads to
     /// documented packet corruption (RFC §synth-5-E).
-    /// Fires only via [`crate::compile_forge_with_deploy`] when at least
+    /// Fires only via `compile_forge_with_deploy` when at least
     /// one buffer-pool with `cache-policy: maintain` exists in the
     /// build (silent skip when no maintain-policy pool is reachable
     /// — the field has no consumer to require it). Author
@@ -5626,13 +5680,13 @@ pub enum ValidationError {
 
     /// SCE Protocol-Synthesis RFC §synth-5-D
     /// (`worker/scheduler-unsupported`) — a Worker doc reached
-    /// [`crate::compile_forge_with_deploy`] but the resolved target
+    /// `compile_forge_with_deploy` but the resolved target
     /// machine does not list it under `machines.<m>.workers`. The
     /// cooperative scheduler tracks one tick slot per declared worker;
     /// an undeclared worker has no slot, so codegen would emit a
     /// worker the scheduler cannot account for. The deploy-side anchor
     /// for the slot-count sum check is
-    /// [`crate::mesh::error::DeployError::SchedulerIncompatibleWithWorkerCount`]
+    /// `mesh::error::DeployError::SchedulerIncompatibleWithWorkerCount`
     /// (spec §synth-5-K); the forge-side anchor here fires on the
     /// per-doc miss.
     #[error(
@@ -5973,7 +6027,7 @@ pub enum ValidationError {
     /// `CapacitySource` forms and both lower to a compile-time constant (the
     /// ring is sized from them), so an unresolved key blocks emission.
     ///
-    /// Fires only on the [`crate::compile_forge_with_deploy`] path, and
+    /// Fires only on the `compile_forge_with_deploy` path, and
     /// silent-skips a key whose machine segment is not the target machine, as
     /// `collection/capacity-unresolved` does. The closed candidate list rides
     /// `Fix::ReplaceOneOf` with the sorted limit names declared under
@@ -6005,7 +6059,7 @@ pub enum ValidationError {
     /// name has to resolve exactly as a bounded collection's does.
     ///
     /// Raised by the cross-document pass of
-    /// [`crate::compile_scxml_with_imports`], which holds the element
+    /// `compile_scxml_with_imports`, which holds the element
     /// candidates; a single-document compile cannot resolve it. The closed
     /// candidate list rides `Fix::ReplaceOneOf` with the sorted codec and
     /// procedure names.
@@ -6053,7 +6107,7 @@ pub enum ValidationError {
     /// form, so the name has to resolve exactly as a queue's does.
     ///
     /// Raised by the cross-document pass of
-    /// [`crate::compile_scxml_with_imports`], which holds the element
+    /// `compile_scxml_with_imports`, which holds the element
     /// candidates; a single-document compile cannot resolve it. The closed
     /// candidate list rides `Fix::ReplaceOneOf` with the sorted codec and
     /// procedure names.
@@ -6139,7 +6193,7 @@ pub enum ValidationError {
     /// unresolved key blocks emission, as a queue's does.
     ///
     /// Fires only on the path that holds a deploy and a target machine
-    /// ([`crate::resolve_broadcast_log_retention`]), and a key whose machine
+    /// (`resolve_broadcast_log_retention`), and a key whose machine
     /// segment is not the target machine is left to that machine's own compile,
     /// as for `queue/deploy-limit-unresolved`. The closed candidate list rides
     /// `Fix::ReplaceOneOf` with the sorted limit names declared under
@@ -6390,7 +6444,7 @@ pub enum ValidationError {
     /// Wired as a post-render substring check inside
     /// `super::generator::render_link_rust` +
     /// `super::generator::render_link_c` when
-    /// [`crate::ForgeCompileOptions::listener_links`] contains the
+    /// [`crate::compile_options::ForgeCompileOptions::listener_links`] contains the
     /// rendered link's name: the emitted output must carry the
     /// durable Sibling type-name suffix (`EstablishedSession` for
     /// Rust, `_established_session_t` for C11). In normal use the
@@ -6423,7 +6477,7 @@ pub enum ValidationError {
     /// (which is the §synth-5-C link-side codegen self-check).
     ///
     /// Wired inside
-    /// [`crate::mesh::deploy::validate_reassembly_cross_doc`]:
+    /// `mesh::deploy::validate_reassembly_cross_doc`:
     /// when the bound link's trust_class is
     /// `session_arming` AND the orchestrator-resolved listener-link
     /// set does NOT contain the link name (i.e. the deploy link has
@@ -6460,7 +6514,7 @@ pub enum ValidationError {
     /// downstream queue depth.
     ///
     /// Wired inside
-    /// [`crate::compile_scxml_with_imports`] pass-2 after the
+    /// `compile_scxml_with_imports` pass-2 after the
     /// reassembly + listener-pair validators (matching the
     /// orchestrator-level cross-doc
     /// precedent). Silent-skip when the link has no inbound events
@@ -6521,7 +6575,7 @@ pub enum ValidationError {
     /// orchestrator-assembled element-type candidate map
     /// (`HashMap<String, ForgeDocument>` populated only for codec +
     /// procedure docs during pass-1 of
-    /// [`crate::compile_scxml_with_imports`]) and either fires this
+    /// `compile_scxml_with_imports`) and either fires this
     /// code (name absent from the map OR present but with an
     /// incompatible kind — both surface as the same code per the
     /// `*RefUnknown` + `*WrongKind` precedent that splits axes only
@@ -6631,7 +6685,7 @@ pub enum ValidationError {
     /// atomic intrinsics for codegen to legitimately emit them.
     ///
     /// The check is build-wide cross-doc: pass-1 of
-    /// [`crate::compile_scxml_with_imports`] aggregates every parsed
+    /// `compile_scxml_with_imports` aggregates every parsed
     /// forge doc's `externs` into a single slice; the
     /// validator scans for any entry whose registry-resolved purpose
     /// starts with `"atomic-"` (the §synth-5-I baseline registry
@@ -6664,7 +6718,7 @@ pub enum ValidationError {
     /// lower the capacity into a per-language compile-time constant
     /// (§synth-5-L), so an unresolved key blocks emit.
     ///
-    /// Fires only on the [`crate::compile_forge_with_deploy`] path
+    /// Fires only on the `compile_forge_with_deploy` path
     /// (deploy + target_machine both Some) per the deploy-aware silent-
     /// skip precedent: single-file compile paths cannot resolve
     /// deploy-key capacities because they don't know which machine
@@ -7008,7 +7062,7 @@ pub enum ValidationError {
         /// `<sce:link name="X">` body name.
         link_name: String,
         /// Trust-class wire form from
-        /// [`crate::mesh::deploy::TrustClass::as_str`] — stable across
+        /// `mesh::deploy::TrustClass::as_str` — stable across
         /// Rust edition / `Debug`-impl changes.
         trust_class: String,
     },
@@ -8784,7 +8838,7 @@ pub struct UnionReadUnproven {
 
 impl ExprError {
     /// `self`, raised at `span` of the expression the pipeline was handed.
-    pub(crate) fn at(self, span: Option<std::ops::Range<usize>>) -> Spanned<ExprError> {
+    pub fn at(self, span: Option<std::ops::Range<usize>>) -> Spanned<ExprError> {
         Spanned { error: self, span }
     }
 
@@ -9693,7 +9747,7 @@ pub enum GenerateError {
     /// An algorithm generated for C11 calls the algorithm `callee` for nothing
     /// but its failure (`<sce:call>`), and `callee` builds the record, the
     /// union or the optional record it returns where its caller's place stands
-    /// ([`crate::forge::generator::ImportContext::c11_builds_in_place`]): a call
+    /// ([`crate::forge::import_context::ImportContext::c11_builds_in_place`]): a call
     /// made for nothing hands no place, and C11 holds no value of a bound in a
     /// frame (docs/adr/0175, D11), so the value would have nowhere to be built.
     /// A lane that returns a value from its function holds it there and takes
@@ -10618,12 +10672,12 @@ impl ForgeError {
             // valid document, the same category as a semantic one.
             ForgeError::Profile(_) => 3,
             // Mesh-deploy / topology / external / codegen failures
-            // delegate to MeshError::exit_code() so the deploy-aware
+            // answer with their own code, so the deploy-aware
             // path through `compile_scxml_with_imports` surfaces the
             // same CLI exit code an mesh-only entry point would
-            // (`sce-codegen mesh ...`). MeshError owns the categorical
-            // mapping per its own taxonomy.
-            ForgeError::Mesh(e) => e.exit_code(),
+            // (`sce-codegen mesh ...`). The mesh's error owns the
+            // categorical mapping per its own taxonomy.
+            ForgeError::Mesh(e) => crate::forge::diagnostic::ToDiagnostics::exit_code(e),
             // The exit code `sce-codegen` gives the same refusal, so a
             // library route and the command line agree on it too.
             ForgeError::Cli(e) => crate::forge::diagnostic::ToDiagnostics::exit_code(e.as_ref()),
@@ -10654,7 +10708,7 @@ impl ForgeError {
         })
     }
 
-    pub(crate) fn placed(self, at: Placement) -> Self {
+    pub fn placed(self, at: Placement) -> Self {
         ForgeError::Positioned {
             at: Box::new(at),
             error: Box::new(self),
@@ -10752,3 +10806,20 @@ impl Located<ForgeError> {
         )
     }
 }
+
+pub fn render_error(e: minijinja::Error) -> GenerateError {
+    use std::error::Error;
+    let mut msg = format!("Template render error: {e}");
+    let mut source: Option<&dyn Error> = e.source();
+    while let Some(cause) = source {
+        msg.push_str(&format!("\n  caused by: {cause}"));
+        source = cause.source();
+    }
+    if let Some(detail) = e.detail() {
+        msg.push_str(&format!("\n  detail: {detail}"));
+    }
+    GenerateError::TemplateRender(msg)
+}
+
+/// Typed error channel for the two `compile_model*` helpers.
+pub type CompileError = Located<ForgeError>;

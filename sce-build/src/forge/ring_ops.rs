@@ -43,7 +43,7 @@ pub enum RingOp {
 
 impl RingOp {
     /// How many operands the operation takes.
-    pub(crate) fn arity(self) -> usize {
+    pub fn arity(self) -> usize {
         match self {
             Self::Neg => 1,
             Self::Add | Self::Sub | Self::Mul => 2,
@@ -52,7 +52,7 @@ impl RingOp {
 
     /// The operation's name in every runtime's helper families (`add`,
     /// `sub`, `mul`, `neg`), which the checked family shares.
-    pub(crate) fn helper(self) -> &'static str {
+    pub fn helper(self) -> &'static str {
         match self {
             Self::Add => "add",
             Self::Sub => "sub",
@@ -73,7 +73,7 @@ pub enum OverflowRule {
 impl OverflowRule {
     /// The rule's name in every runtime's helper families
     /// (`wrapping_sub`, `WrappingSubUint32`, `SceWrapping.sub`, …).
-    pub(crate) fn helper(self) -> &'static str {
+    pub fn helper(self) -> &'static str {
         match self {
             Self::Wrapping => "wrapping",
             Self::Saturating => "saturating",
@@ -94,7 +94,7 @@ pub enum LatticeOp {
 impl LatticeOp {
     /// The operation's name in every runtime's helper families (`max`,
     /// `min`), the one its vocabulary name spells too.
-    pub(crate) fn helper(self) -> &'static str {
+    pub fn helper(self) -> &'static str {
         match self {
             Self::Max => "max",
             Self::Min => "min",
@@ -102,7 +102,7 @@ impl LatticeOp {
     }
 
     /// The greater or the lesser of `a` and `b`.
-    pub(crate) fn apply(self, a: i128, b: i128) -> i128 {
+    pub fn apply(self, a: i128, b: i128) -> i128 {
         match self {
             Self::Max => a.max(b),
             Self::Min => a.min(b),
@@ -128,7 +128,7 @@ pub enum TotalOp {
 
 impl TotalOp {
     /// How many operands the operation takes.
-    pub(crate) fn arity(self) -> usize {
+    pub fn arity(self) -> usize {
         match self {
             Self::Ring(op, _) => op.arity(),
             Self::Lattice(_) => 2,
@@ -138,13 +138,13 @@ impl TotalOp {
     /// Whether the operation is one of a type that holds `[lo, hi]`: every
     /// one is but the saturating negation of an unsigned type, whose value
     /// does not depend on its operand.
-    pub(crate) fn admits(self, lo: i128) -> bool {
+    pub fn admits(self, lo: i128) -> bool {
         !(self == Self::Ring(RingOp::Neg, OverflowRule::Saturating) && lo >= 0)
     }
 
     /// The operation of `a` and `b` (`b` unread for a negation) in the type
     /// `[lo, hi]`. `a` and `b` lie in the type.
-    pub(crate) fn apply(self, bounds: (i128, i128), a: i128, b: i128) -> i128 {
+    pub fn apply(self, bounds: (i128, i128), a: i128, b: i128) -> i128 {
         match self {
             Self::Ring(op, rule) => apply(op, rule, bounds, a, b),
             Self::Lattice(op) => op.apply(a, b),

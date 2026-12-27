@@ -3,7 +3,7 @@
 An extraction is named by its hash, so it cannot hold the sentences of whichever language its reader used.
 `notes.py` writes each sentence once per language beside the code it says, an extractor gives a code and facts,
 and a host asks `render-notes` for the language it needs and writes none of its own (the rule
-`sce-build/src/open_matters.rs` holds for what a design leaves open). What is held:
+`sce-build/crates/emit/src/open_matters.rs` holds for what a design leaves open). What is held:
 
   the lexicon   every code has a sentence in every language, a code that has one and not the other does not
                 load, and facts that are not the ones a code takes are refused where they are made

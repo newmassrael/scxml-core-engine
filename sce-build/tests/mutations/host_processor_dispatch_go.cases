@@ -37,7 +37,7 @@ mutation_tests -p sce-build --features cli --test host_processor_declaration
 # mutating it changes `sce-codegen` and leaves every test binary identical.
 mutation_runtime_targets tools/codegen/templates/go/actions/send.go.jinja2 \
     tools/codegen/templates/go/invoke_methods.go.jinja2 \
-    sce-build/src/generator.rs
+    sce-build/crates/emit/src/generator.rs
 mutation_oracles sce-build/tests/host_processor_declaration.rs
 
 # ── The dispatch stops being emitted ────────────────────────────────

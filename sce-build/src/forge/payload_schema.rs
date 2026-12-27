@@ -359,7 +359,7 @@ mod tests {
         let label = path.to_string_lossy().into_owned();
         let parsed = crate::forge::parser::parse_forge_with_imports(
             &content,
-            crate::DocumentLabel::for_input_path(&label),
+            crate::document_source::DocumentLabel::for_input_path(&label),
         )
         .ok()??;
         let ForgeDocument::EventSchema(schema) = &parsed.document else {
@@ -438,7 +438,7 @@ mod tests {
         let label = path.to_string_lossy().into_owned();
         let parsed = crate::forge::parser::parse_forge_with_imports(
             &content,
-            crate::DocumentLabel::for_input_path(&label),
+            crate::document_source::DocumentLabel::for_input_path(&label),
         )
         .unwrap()
         .unwrap();
@@ -932,7 +932,7 @@ mod tests {
         let label = path.to_string_lossy().into_owned();
         let parsed = crate::forge::parser::parse_forge_with_imports(
             &content,
-            crate::DocumentLabel::for_input_path(&label),
+            crate::document_source::DocumentLabel::for_input_path(&label),
         )
         .expect("the union parses")
         .expect("a forge document");
@@ -1029,7 +1029,7 @@ mod tests {
         let label = path.to_string_lossy().into_owned();
         let parsed = crate::forge::parser::parse_forge_with_imports(
             &content,
-            crate::DocumentLabel::for_input_path(&label),
+            crate::document_source::DocumentLabel::for_input_path(&label),
         )
         .unwrap()
         .unwrap();
@@ -1571,7 +1571,7 @@ mod tests {
             let label = path.to_string_lossy().into_owned();
             let parsed = crate::forge::parser::parse_forge_with_imports(
                 &content,
-                crate::DocumentLabel::for_input_path(&label),
+                crate::document_source::DocumentLabel::for_input_path(&label),
             )
             .unwrap()
             .unwrap();

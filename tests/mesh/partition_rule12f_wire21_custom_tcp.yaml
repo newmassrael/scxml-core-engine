@@ -1,7 +1,7 @@
 # SCE Mesh §16.5 wire-21 transport implementation gap.
 #
 # Expected diagnostic: mesh/partition-wire21-custom-tcp-unimplemented
-# Fires from: sce-build/src/mesh/partitions.rs
+# Fires from: sce-build/crates/emit/src/mesh/partitions.rs
 #             validate_parallel_root_designation — Pass 2b wire-21
 #             transport_binding check (folded into the same loop that
 #             enforces undesignated-root rejection).

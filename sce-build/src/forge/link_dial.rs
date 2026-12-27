@@ -712,7 +712,7 @@ pub struct LinkTableContext {
 pub fn rust_kind_type(machine: &str, alias: &str) -> String {
     format!(
         "{machine}Link{}",
-        crate::filters::to_pascal_case(alias.to_string())
+        crate::letter_case::to_pascal_case(alias.to_string())
     )
 }
 

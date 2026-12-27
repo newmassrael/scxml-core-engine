@@ -34,14 +34,14 @@
 mutation_tests -p sce-build --test a_parent_writes_the_tag_its_catch_all_holds
 mutation_targets sce-build/src/forge/codec_roles.rs
 mutation_targets sce-build/src/forge/encode_plan.rs
-mutation_targets sce-build/src/forge/generator.rs
-mutation_targets sce-build/src/forge/generator/cpp_source.rs
-mutation_targets sce-build/src/forge/generator/python_source.rs
-mutation_targets sce-build/src/forge/generator/go_source.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/parent_tag.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/cpp_source.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/python_source.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/go_source.rs
 mutation_oracles sce-build/tests/a_parent_writes_the_tag_its_catch_all_holds.rs
 
 mutation_case "the derivation forgets the embedded variant's catch-all" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/src/forge/parent_tag.rs",
      r'''            catch_all: imp.codec_variant_has_catch_all,''',
      r'''            catch_all: false,''')
 PY
@@ -68,7 +68,7 @@ edit("sce-build/src/forge/encode_plan.rs",
 PY
 
 mutation_case "the template's encode writes a parent that owes the refusal" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    let tag = plan.roles.tags_past_flag.first()?;''',
      r'''    let tag = plan.roles.tags_past_flag.get(1)?;''')
 PY
@@ -76,7 +76,7 @@ PY
 # ── The C++ parent, printed from its plan (docs/adr/0081 step 4) ──
 
 mutation_case "a C++ parent leaves the catch-all's case out of its switch" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source.rs",
      r'''    if catch_all {
         let index = alternatives.index(arms.len());''',
      r'''    if catch_all && mask == Some(u64::MAX) {
@@ -84,7 +84,7 @@ edit("sce-build/src/forge/generator/cpp_source.rs",
 PY
 
 mutation_case "a C++ parent of a gated variant names the catch-all by a fixed index" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source.rs",
      r'''    if catch_all {
         let index = alternatives.index(arms.len());''',
      r'''    if catch_all {
@@ -93,7 +93,7 @@ PY
 
 # Killed by the child that reads a tag of its own.
 mutation_case "a C++ parent writes the catch-all's own tag unmasked" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source.rs",
      r'''mask.map_or(String::new(), |mask| format!(" & 0x{mask:X}ull"));''',
      r'''mask.map_or(String::new(), |_| format!(" & 0x{:X}ull", u64::MAX));''')
 PY
@@ -101,7 +101,7 @@ PY
 # ── The C parent on the template's encode, of a child with a tag of its own ──
 
 mutation_case "a C parent has no case for a catch-all body" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    if d.catch_all {
         switch_block.push_str(&format!(
             "    case {}: {local} |= (uint8_t)((self->{snake}.body.default_tag''',
@@ -111,7 +111,7 @@ edit("sce-build/src/forge/generator.rs",
 PY
 
 mutation_case "a C parent adds the catch-all's tag without shifting it to the flag" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''u) << {}); break;\n",
             c11_source::arm_kind(embed_pascal, None),
             d.bit
@@ -125,7 +125,7 @@ PY
 # ── The Python, Go and Kotlin parents ──
 
 mutation_case "a Python child's tag answers no catch-all" <<'PY'
-edit("sce-build/src/forge/generator/python_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/python_source.rs",
      r'''    let mut cases = String::new();
     for arm in &arms {
         cases.push_str(&format!(
@@ -138,7 +138,7 @@ PY
 
 # The Go parent is printed from its plan (docs/adr/0081 step 4).
 mutation_case "a Go parent has no case for a catch-all body" <<'PY'
-edit("sce-build/src/forge/generator/go_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/go_source.rs",
      r'''    if catch_all {
         let held = match catch_all_mask {''',
      r'''    if catch_all && catch_all_mask == Some(u64::MAX) {
@@ -147,7 +147,7 @@ PY
 
 # The Kotlin parent on the template's encode, of a child with a tag of its own.
 mutation_case "a Kotlin parent's when names no catch-all" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    if d.catch_all {
         arms.push(format!(''',
      r'''    if d.catch_all && d.bit == u32::MAX {
@@ -155,7 +155,7 @@ edit("sce-build/src/forge/generator.rs",
 PY
 
 mutation_case "a Kotlin parent parts its when entries by a space" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    let arms_str = arms.join("; ");''',
      r'''    let arms_str = arms.join(" ");''')
 PY
@@ -163,38 +163,38 @@ PY
 # ── The carrier write ──
 
 mutation_case "no carrier write clears the flags the bodies fill" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                keep: !filled & 0xFF,''',
      r'''                keep: 0xFF,''')
 PY
 
 mutation_case "a C carrier write keeps the stored flag" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Language::C11 => format!("({stored} & 0x{keep:02X}u) | {local}"),''',
      r'''        Language::C11 => format!("{stored} | {local}"),''')
 PY
 
 mutation_case "a C++ carrier write keeps the stored flag" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source.rs",
      r'''            let set = format!("{bits} = ({bits} & ~0x{mask:X}ull) | {placed};");''',
      r'''            let set = format!("{bits} = {bits} | {placed}; // 0x{mask:X}");''')
 PY
 
 mutation_case "a Python carrier write keeps the stored flag" <<'PY'
-edit("sce-build/src/forge/generator/python_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/python_source.rs",
      r'''                    "{past}{c} = ({c} & ~0x{mask:X}) | (({local} & 0x{width_mask:X}) << {bit})\n"''',
      r'''                    "{past}{c} = {c} | (({local} & 0x{width_mask:X}) << {bit})  # 0x{mask:X}\n"''')
 PY
 
 # The Go parent is printed from its plan, and writes its carrier there.
 mutation_case "a Go carrier write keeps the stored flag" <<'PY'
-edit("sce-build/src/forge/generator/go_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/go_source.rs",
      r'''        "{local} = ({local} &^ 0x{mask:X}) | ({ty}({bits} & 0x{width_mask:X}) << {})\n",''',
      r'''        "{local} = {local} | ({ty}({bits} & 0x{width_mask:X}) << {}) // 0x{mask:X}\n",''')
 PY
 
 mutation_case "a Kotlin carrier write keeps the stored flag" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Language::Kotlin => format!("(({stored} and 0x{keep:02X}u.toUByte()) or {local})"),''',
      r'''        Language::Kotlin => format!("({stored} or {local})"),''')
 PY

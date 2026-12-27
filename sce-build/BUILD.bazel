@@ -4,10 +4,9 @@
 # The generator as a target (docs/adr/0237, D2 and step b): `sce-codegen`, the
 # binary every generation of a tree runs, and the library and build script it is
 # built from. The library is the topmost crate of the generator
-# (docs/adr/0245), its command line; the print diagram, the formal judges and
-# the TTCN-3 export are packages of //sce-build/crates and the rest is
-# //sce-build/src. The features
-# are the ones cargo resolves for this package in
+# (docs/adr/0245), its command line; the printers, the print diagram, the formal
+# judges and the TTCN-3 export are packages of //sce-build/crates and the core
+# below them is //sce-build/src. The features are the ones cargo resolves for this package in
 # `cargo build --bin sce-codegen --features cli -p sce-build`, and an external
 # dependency is taken from crate_universe's reading of Cargo.lock.
 
@@ -61,6 +60,7 @@ cargo_build_script(
     data = [
         ":witness",
         "//sce-build/crates/diagram:witness",
+        "//sce-build/crates/emit:witness",
         "//sce-build/crates/formal:witness",
         "//sce-build/crates/toolchain:witness",
         "//sce-build/crates/ttcn3:witness",
@@ -99,9 +99,9 @@ rust_library(
         ":build_script",
         "//backends/rust/view-reference:sce_view_reference",
         "//sce-build/crates/diagram:sce_gen_diagram",
+        "//sce-build/crates/emit:sce_gen_emit",
         "//sce-build/crates/formal:sce_gen_formal",
         "//sce-build/crates/ttcn3:sce_gen_ttcn3",
-        "//sce-build/src:sce_gen_core",
         "//sce-codegen-build:sce_codegen_build",
     ] + crate_deps([
         "clap",

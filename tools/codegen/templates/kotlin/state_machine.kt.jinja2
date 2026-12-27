@@ -561,7 +561,7 @@ SavedValues.{{ type }}({{ value }}, {{ what }})
 {# A primary constructor takes every value as an argument of one JVM method,
    and so does the `copy$default` kotlinc writes beside it: at most 255 slots,
    a `Long` or a `Double` taking two. A machine that publishes more values than
-   one data class holds (`kotlin_data_class_values`, sce-build/src/kotlin.rs
+   one data class holds (`kotlin_data_class_values`, sce-build/crates/emit/src/kotlin.rs
    `DATA_CLASS_VALUES`) holds them in parts, each a data class of its own.
    `part_<n>` and `Part_<n>` hold an underscore, which no variable's name in
    camel case does. #}

@@ -44,5 +44,5 @@ pub mod xml_literal;
 pub use sce_repository_tests::{
     c_engine, cmake, executable, gate_selectors, generator_sources, kotlin, kotlin_product,
     lane_corpus, ledger, probe_gate, repository, run_cargo_offline_first, rust_source, sourced,
-    test_groups, third_party, workflow, ProbeRun,
+    test_groups, test_only_modules, third_party, workflow, ProbeRun,
 };

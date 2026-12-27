@@ -33,7 +33,7 @@ use syn::Expr;
 
 use super::Dialect;
 use crate::feature_selector::{Refusal, Selector};
-use crate::generator::Language;
+use crate::language::Language;
 use crate::lift_validation::{first_difference, number_over_the_builds, Lifted, Reference};
 use crate::variant_merge::{Interner, List, Member, Source, Tree, Unmerged};
 

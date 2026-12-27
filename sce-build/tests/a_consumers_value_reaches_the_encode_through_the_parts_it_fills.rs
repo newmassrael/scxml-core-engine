@@ -18,7 +18,7 @@
 
 use std::path::PathBuf;
 
-use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
+use sce_build::forge::body_reads::InlineDecode;
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
@@ -118,7 +118,7 @@ fn table_options(name: &str, views: bool) -> ForgeCompileOptions {
         .join(format!("{name}.scxml"))
         .display()
         .to_string();
-    let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
+    let sites = sce_build::forge::body_reads::of_documents(&[document], &[], |_| true);
     let none_hot = sites
         .hot_codecs(core::iter::empty::<&str>())
         .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
@@ -288,7 +288,7 @@ fn a_codec_read_by_its_table_writes_its_parts_by_a_table_of_their_own() {
         .join("codec_zenoh_request.scxml")
         .display()
         .to_string();
-    let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
+    let sites = sce_build::forge::body_reads::of_documents(&[document], &[], |_| true);
     let hot = sites
         .hot_codecs(["codec_zenoh_timestamp"])
         .unwrap_or_else(|e| panic!("codec_zenoh_timestamp is a codec of the set: {e}"));
@@ -360,7 +360,7 @@ fn a_table_codec_whose_encode_refuses_records_each_refusal_its_table_makes() {
         .join("codec_present_if_checked.scxml")
         .display()
         .to_string();
-    let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
+    let sites = sce_build::forge::body_reads::of_documents(&[document], &[], |_| true);
     let none_hot = sites
         .hot_codecs(core::iter::empty::<&str>())
         .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));

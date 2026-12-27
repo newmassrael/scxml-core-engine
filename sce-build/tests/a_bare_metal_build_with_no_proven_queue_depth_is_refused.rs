@@ -40,7 +40,7 @@ const GUARDED_ECHO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// located on the `<scxml>` element and naming the condition the chain
 /// passes, with no machine written. Turns red when the generator builds a
 /// bare-metal machine whose internal queue it proved no depth for
-/// (`sce-build/src/generator.rs`, the refusal after `InternalQueueBound::of`),
+/// (`sce-build/crates/emit/src/generator.rs`, the refusal after `InternalQueueBound::of`),
 /// when a stage before the generator refuses the document (the command's
 /// no_std check, or the validation reading the guarded chain as a loop), and
 /// when the bound proves a depth for a chain that can lead back to itself

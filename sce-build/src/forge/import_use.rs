@@ -61,7 +61,7 @@ use crate::forge::model::{
 /// renderer — and is placed here, from the spelling each position keeps.
 /// It used to answer with the bare refusal, which reached the wire with a
 /// file and no row (measured 2026-09-23).
-pub(crate) fn named_aliases(
+pub fn named_aliases(
     document: &ForgeDocument,
     cycles: &[Cycle],
     imports: &[ForgeImport],
@@ -115,7 +115,7 @@ fn names_of(
 /// The names a codec mentions in some build of it, the aliases of the imports
 /// it uses among them: every arm of its variant, every body of an identity its
 /// chains know, and every body an admission set of its document reads.
-pub(crate) fn codec_names(m: &CodecModel) -> BTreeSet<String> {
+pub fn codec_names(m: &CodecModel) -> BTreeSet<String> {
     let mut names = Names(BTreeSet::new(), None);
     names.codec(m, Arms::All);
     names.0
@@ -141,7 +141,7 @@ pub(crate) fn codec_names_in_every_build(m: &CodecModel) -> BTreeSet<String> {
 /// admission set, amendment of 2026-12-10): no type of the codec holds such an
 /// import, since the body is read by a function the chain's rules or the set
 /// name by its path, so a backend renders the codec without it.
-pub(crate) fn codec_body_only_aliases(m: &CodecModel) -> BTreeSet<String> {
+pub fn codec_body_only_aliases(m: &CodecModel) -> BTreeSet<String> {
     let all = codec_names(m);
     let mut held = Names(BTreeSet::new(), None);
     held.codec(m, Arms::Held);
@@ -164,18 +164,18 @@ enum Arms {
 
 /// The name of the tag of the union a document imports under an alias, as
 /// its enriched import reads it, or `None` for an alias of no union.
-pub(crate) type UnionTag<'t> = &'t dyn Fn(&str) -> Option<String>;
+pub type UnionTag<'t> = &'t dyn Fn(&str) -> Option<String>;
 
 /// The aliases of `imports` that `document` names only as the tag of a union
 /// local it builds (`<sce:var type="union:U"><sce:set name="kind"
 /// expr="Kind.circle"/>`): an enum the build judges the tag's literal
 /// against, which no generated code spells, since every backend builds the
 /// local as a case of the union's own unit, which names its tag's enum
-/// itself (`generator::algorithm_union_case`, docs/adr/0092, section 6.1
+/// itself (`algorithm_types::algorithm_union_case`, docs/adr/0092, section 6.1
 /// item 5). The renderer holds such an import, and no include, `use` or
 /// import line names it (`ImportContext::unspelled`), which Go refuses and
 /// Rust warns of as an unused import. `union_tag` names each union's tag.
-pub(crate) fn tag_only_aliases(
+pub fn tag_only_aliases(
     document: &ForgeDocument,
     cycles: &[Cycle],
     imports: &[ForgeImport],
@@ -931,7 +931,7 @@ mod tests {
     fn parse(src: &str) -> ParsedForge {
         crate::forge::parser::parse_forge_with_imports(
             src,
-            crate::DocumentLabel::symmetric("t.scxml"),
+            crate::document_source::DocumentLabel::symmetric("t.scxml"),
         )
         .expect("parses")
         .expect("is a forge document")

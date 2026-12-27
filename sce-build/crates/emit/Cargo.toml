@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# sce-gen-emit — what the generator prints of a document (docs/adr/0245).
+#
+# The printers of every language, the mesh, the records of a design and of a run, and the
+# entries that generate. It stands on the core, which reads a document, holds it to its rules
+# and lowers it and names no language's file, so a change of a printer or of a template's text
+# compiles this crate and what stands on it, and not the core beyond what the core reads of a
+# template at its own build. A consumer names it by `sce_build`, which gives on what it
+# offers. It carries no published version.
+
+[package]
+name = "sce-gen-emit"
+version.workspace = true
+edition.workspace = true
+# The core's own, which a build of this crate compiles.
+rust-version = "1.88"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The printers of the SCXML code generator sce-build"
+publish = false
+
+# The generator's crates are read by its own developers, so the rustdoc gate
+# (scripts/gates/rustdoc-links.sh) documents them with their private items, and
+# their docs link to them (src/lib.rs allows rustdoc::private_intra_doc_links).
+[package.metadata.sce]
+document-private-items = true
+
+[dependencies]
+# What a document says and what is decided of it. Its features are forwarded by the table below.
+sce-gen-core = { path = "../../src", default-features = false }
+# The document of a statechart, whose rows the records of a design quote.
+roxmltree = "0.20"
+# Jinja2-compatible template engine (renders existing .jinja2 templates).
+# `loader` lets an environment read a template when a render first names it,
+# so a backend pays for the templates it renders rather than for the tree —
+# see `generator::load_templates`. It adds no dependency.
+minijinja = { version = "2", features = ["builtins", "loader"] }
+# Python Jinja2 compatibility (dict.items(), str.strip(), etc.)
+minijinja-contrib = { version = "2", features = ["pycompat"] }
+# Serialization for template context
+serde = { version = "1", features = ["derive"] }
+# `float_roundtrip` as the core asks for it, whose manifest says why.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# YAML parsing for deploy.yaml (SCE Mesh topology configuration).
+# serde_yaml_ng is the actively-maintained successor to the deprecated serde_yaml.
+serde_yaml_ng = "0.9"
+# The marked reading of the same deploy.yaml text: a YAML event parser that
+# reports where each key was written, consulted when a deployment is refused
+# so the refusal names the row and column of the key it is about
+# (docs/adr/0106, #76). serde_yaml_ng keeps no marks. MSRV 1.65; the text is
+# already a `&str`, so the input-encoding feature is not taken.
+yaml-rust2 = { version = "0.11", default-features = false }
+# The names a printer writes, read back off what it wrote
+regex = "1"
+# Derive macros for std::error::Error — the refusals of a deployment
+thiserror = "2"
+# SHA-256 of what a record of a design was made from
+sha2 = { workspace = true }
+
+[build-dependencies]
+# The build script reads `generator_witness.rs` for the list of the files it copies and for
+# the digest of the run-time files it embeds.
+sha2 = { workspace = true }
+
+[features]
+# The core's own defaults beside this crate's, so that a build of any package with its defaults
+# compiles one core. The package `sce-build` forwards every feature here.
+default = ["xsd", "swift-reader", "sce-gen-core/default"]
+xsd = ["sce-gen-core/xsd"]
+# The Swift output for every build of a product line (ADR 0057 §10).
+swift-reader = ["sce-gen-core/swift-reader"]
+
+[dev-dependencies]
+# JSON Schema derivation for the conformance manifest. Dev-only so release
+# builds and downstream consumers don't pick up the extra dependency — the
+# schema is a CI drift guard, not runtime data. The `drift_guard` test in
+# `conformance.rs` generates the schema from the types and fails if the
+# checked-in `tests/forge/conformance/fixtures.schema.json` diverges.
+schemars = "0.8"
+# Holds each record written to its published schema (`schemas/`).
+jsonschema = { version = "0.18", default-features = false, features = ["draft202012"] }
+# The trees a test lays out: a deployment's documents, a design and its records.
+tempfile = "3"
+# The generated Rust a test reads as syntax.
+syn = { version = "2", features = ["parsing", "full", "visit", "visit-mut", "printing"] }
+
+[lints]
+workspace = true

@@ -345,7 +345,7 @@ fn emit_node(expr: &TypedExpr) -> Result<SwiftExpr, Refusal> {
                 match op {
                     TotalOp::Ring(op, rule) => format!(
                         "{}.{}",
-                        crate::filters::capitalize_first(rule.helper()),
+                        crate::letter_case::capitalize_first(rule.helper()),
                         op.helper()
                     ),
                     TotalOp::Lattice(op) => format!("Swift.{}", op.helper()),
@@ -356,7 +356,7 @@ fn emit_node(expr: &TypedExpr) -> Result<SwiftExpr, Refusal> {
         ExprKind::NumberLit(n) => SwiftExpr::atom(portable_number_literal(n)),
         ExprKind::StringLit { value } => SwiftExpr::atom(format!(
             "\"{}\"",
-            crate::filters::escape_swift(value.clone())
+            crate::literal_escape::escape_swift(value.clone())
         )),
         ExprKind::BytesLit { bytes } => utf8_array(SwiftExpr::atom(format!(
             "\"{}\"",

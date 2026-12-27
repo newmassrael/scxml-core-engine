@@ -29,8 +29,8 @@
 
 mutation_tests -p sce-build --features cli --test a_fixed_value_is_written_checked_and_presented_by_no_one
 mutation_targets tools/codegen/templates/forge/c/codec.h.jinja2
-mutation_targets sce-build/src/forge/generator.rs
-mutation_targets sce-build/src/forge/generator/c11_source.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/c11_source.rs
 mutation_oracles sce-build/tests/a_fixed_value_is_written_checked_and_presented_by_no_one.rs
 
 # The positional decode reads a fixed field and a carrier and compares neither.
@@ -90,7 +90,7 @@ PY
 # A carrier of two fixed flags is compared on the lowest bit alone. Killed by
 # the frame of codec_fixed whose magic is 0xB.
 mutation_case "a C11 carrier is held to one of its fixed flags alone" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                format!("({read} {and} 0x{mask:X}{suffix}) != 0x{value:X}{suffix}")''',
      r'''                format!("({read} {and} 0x{:X}{suffix}) != 0x{:X}{suffix}", mask & 0x1, value & 0x1)''')
 PY
@@ -98,7 +98,7 @@ PY
 # Killed by the frames whose fixed field is one more than its value (version
 # 301, marker 0xCAFF, sync 0xA55B, epoch 301).
 mutation_case "a C11 field fixed whole is held to its value less its lowest bit" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Some(value) => format!("{read} != 0x{value:X}{suffix}"),''',
      r'''        Some(value) => format!("({read} | 0x1) != 0x{:X}{suffix}", value | 0x1),''')
 PY
@@ -106,7 +106,7 @@ PY
 # Killed by the frames the driver compares: a carrier that holds every bit
 # clear is written with its fixed flags clear.
 mutation_case "the C11 encode writes zero in a carrier's fixed bits" <<'PY'
-edit("sce-build/src/forge/generator/c11_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/c11_source.rs",
      r'''                    bits: format!("0x{value:X}ull"),''',
      r'''                    bits: format!("0x{:X}ull", value & 0),''')
 PY
@@ -114,7 +114,7 @@ PY
 # Killed by the frames the driver compares: the fixed field holds the number
 # beside the one the document states.
 mutation_case "the C11 encode writes another number for a field fixed whole" <<'PY'
-edit("sce-build/src/forge/generator/c11_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/c11_source.rs",
      r'''                    "    const {ty} {} = 0x{value:X};\n",''',
      r'''                    "    const {ty} {} = 0x{value:X} ^ 1;\n",''')
 PY
@@ -133,7 +133,7 @@ PY
 # number its local holds. Killed by the text of codec_fixed_sync, which names
 # no conversion.
 mutation_case "the C11 encode writes a fixed field of an enum through its conversion" <<'PY'
-edit("sce-build/src/forge/generator/c11_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/c11_source.rs",
      r'''                let written = fixed_field_as_read(l, field);
                 for byte in encode_whole_field_read_as(&written, endian, &read(field), l) {
                     out.push_str(&write(&byte));''',
@@ -149,7 +149,7 @@ PY
 # `fixed_value_unprinted` is called from one place, and a mutant that drops the
 # call leaves it dead code, which does not compile under `-D warnings`.
 mutation_case "a C11 codec on the template's encode keeps its fixed value" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Language::C11 => c11_source::unlowered(&CodecPlan::of(m, imports), imports),
         Language::Go => go_codec_unlowered(m, imports).into_iter().next(),
 ''',

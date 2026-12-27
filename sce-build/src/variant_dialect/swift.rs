@@ -50,7 +50,7 @@ use super::directives::{self, Condition, Expression, NEWLINE};
 use super::Dialect;
 use crate::feature_model::macro_spelling;
 use crate::feature_selector::{Refusal, Selector};
-use crate::generator::Language;
+use crate::language::Language;
 use crate::variant_merge::{Interner, List, Source, Tree, Unmerged};
 
 /// Swift, as the Swift backend writes it, over the features of one product

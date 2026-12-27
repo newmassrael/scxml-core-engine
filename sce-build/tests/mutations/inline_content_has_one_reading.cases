@@ -20,7 +20,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test inline_content_has_one_reading
-mutation_targets sce-build/tests/inline_content_has_one_reading.rs sce-build/src/parser.rs sce-build/src/filters.rs
+mutation_targets sce-build/tests/inline_content_has_one_reading.rs sce-build/src/parser.rs sce-build/crates/emit/src/filters.rs
 mutation_runtime_targets tools/codegen/templates/rust/actions/send.rs.jinja2 tools/codegen/templates/go/actions/send.go.jinja2 tools/codegen/templates/c/scriptengine.jinja2 tools/codegen/templates/python/actions/send.py.jinja2 tools/codegen/templates/python/scriptengine_helpers.py.jinja2 tools/codegen/templates/rust/actions/assign.rs.jinja2 tools/codegen/templates/go/actions/assign.go.jinja2 tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/python/actions/assign.py.jinja2 tools/codegen/templates/actions/assign.jinja2 tools/codegen/templates/kotlin/actions/assign.kt.jinja2 tools/codegen/templates/actions/send.jinja2 tools/codegen/templates/kotlin/actions/send.kt.jinja2
 
 # ⚠ Re-aimed 2026-08-17: the payload these two sites write is now JSON
@@ -174,7 +174,7 @@ PY
 # what the five below are for.
 
 mutation_case "the assign reading quotes every value again" <<'PY'
-edit("sce-build/src/filters.rs",
+edit("sce-build/crates/emit/src/filters.rs",
      """    if let Ok(lua) = crate::ecmascript::to_lua_value(&content, scope) {
         return Ok(lua);
     }

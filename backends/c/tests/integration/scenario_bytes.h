@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // A replay scenario as the C replays read it (docs/SCE_ACCEPTED_SUBSET.md §2.18, "A replay
-// scenario"; sce-build/src/scenario_replay.rs). A byte string is written `{"hex": "<digits>"}`,
+// scenario"; sce-build/crates/emit/src/scenario_replay.rs). A byte string is written `{"hex": "<digits>"}`,
 // two hexadecimal digits a byte, either case, and a machine's wire writes one as the text of its
 // bytes, each byte the character of that code point. A C replay reads a scenario as text, so the
 // text is written into that spelling before it is read: each byte string becomes the JSON text of

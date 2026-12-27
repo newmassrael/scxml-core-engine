@@ -320,7 +320,7 @@ mod tests {
     fn parse(src: &str) -> ParsedForge {
         crate::forge::parser::parse_forge_with_imports(
             src,
-            crate::DocumentLabel::symmetric("t.scxml"),
+            crate::document_source::DocumentLabel::symmetric("t.scxml"),
         )
         .expect("parses")
         .expect("is a forge document")

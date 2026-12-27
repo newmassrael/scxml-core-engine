@@ -3,11 +3,12 @@
 """Where the files of a cut go, and what each path that names one of them becomes.
 
 A cut moves whole files between directories, and main moves under it while it is written, so what it does is computed
-from the tree at hand and never kept as a list. `layers.toml` says where a crate's package stands and where its sources
-stand in it (`package`, `at`, `sources`); each file keeps the place it has under the generator's source directory.
+from the tree at hand and never kept as a list. The map of the crate (`layers.toml` for the core) says where a layer's
+package stands and where its sources stand in it (`package`, `at`, `sources`); each file keeps the place it has under
+the source directory of the crate. Layers of one place leave as one crate.
 
 Rewritten, in every tracked file of text, is a path that names a file that moves, or a directory all of whose files
-move to one crate and any name in it, in each of the forms the repository writes one:
+move to one place and any name in it, in each of the forms the repository writes one:
 
   - from the root of the repository, whatever stands before it (`crate/src/high/mod.rs`);
   - from the package's directory, inside that package (`src/high/mod.rs`);
@@ -15,8 +16,9 @@ move to one crate and any name in it, in each of the forms the repository writes
   - from the file that includes it (`include_str!("../x.json")`, `#[path = "x.rs"]`), where either of the two moves.
 
 Listed for a person, who alone can say what is meant, is a directory that keeps some of its files and loses others (a
-glob of a workflow, the root of a walk), a `.join("src")`, which names no directory by itself, the bindings of the
-ledgers, which move by their own primitives, and the module lines that leave their parent. What a decision record
+glob of a workflow, the root of a walk), a `.join("src")`, which names no directory by itself, the root of the crate
+said from its package (`src/lib.rs`, which every package has one of), the bindings of the ledgers, which move by their
+own primitives, and the module lines that leave their parent. What a decision record
 under `docs/adr` names is what stood there on its day, so it is counted and left.
 """
 
@@ -69,7 +71,7 @@ class Moves:
         self.whole, self.losing = {}, {}
         for path, parts in held.items():
             names = [name for name in parts if name is not None]
-            if len(parts) == 1 and names:
+            if len(names) == len(parts) and len({self.layers.placed[name] for name in names}) == 1:
                 self.whole[path] = self.place(names[0], path)
                 self.into[path] = names[0]
             elif names:
@@ -149,6 +151,9 @@ class Moves:
             whole, rest = stem(match)
             now = self.to.get(self.src + whole)
             if now is None:
+                return match.group(0)
+            if self.src + whole == self.layers.root:
+                left.append((line(match.start()), match.group(0)))
                 return match.group(0)
             said = now[len(self.package) + 1:] + rest
             done.append((line(match.start()), match.group(0), said))
@@ -278,7 +283,8 @@ def show(moves, dependencies, out):
     for path, line, before, after in done:
         print(f"    {path}:{line}: {before} -> {after}", file=out)
     walks = [each for each in left if each[2].startswith(".join")]
-    left = [each for each in left if each not in walks]
+    roots = [each for each in left if moves.src + "/" + each[2].partition("/")[2] == moves.layers.root]
+    left = [each for each in left if each not in walks and each not in roots]
     print(f"\nleft to a person, a directory that keeps some of its files: {len(left)}", file=out)
     for path, line, said in left:
         lost, all_of = moves.losing[moves.src + re.match(r"(?:/[\w.-]+)*", said[len(moves.src):]).group(0).rstrip("./")]
@@ -286,6 +292,9 @@ def show(moves, dependencies, out):
     print("\nleft to a person, a `src` joined to a path, the generator's sources where the path is the package's "
           f"directory: {len(walks)}", file=out)
     for path, line, _ in walks:
+        print(f"    {path}:{line}: {moves.read(path).split(chr(10))[line - 1].strip()}", file=out)
+    print(f"\nleft to a person, a root said from the directory of its package: {len(roots)}", file=out)
+    for path, line, _ in roots:
         print(f"    {path}:{line}: {moves.read(path).split(chr(10))[line - 1].strip()}", file=out)
     print("\nmodule lines and items that leave their file, for the root of the new crate", file=out)
     for where, module in moves.leaving():
@@ -344,6 +353,7 @@ CASE = {
     "docs/adr/1.md": "p/src/high/mod.rs",
     "l/.atomic/w.json": "p/src/high/mod.rs p/src/low.rs p/src/high/mod.rs",
 }
+CASE_ROOT = "const N: &[&str] = &[\"src/lib.rs\", \"p/src/lib.rs\", \"q/src/lib.rs\"];\n"
 CASE_LAYERS = """
 root = "p/src/lib.rs"
 [[crate]]
@@ -365,6 +375,15 @@ at = "p"
 sources = "crates/facade"
 files = ["bin"]
 modules = ["STAMP"]
+"""
+CASE_DEEP = """
+[[crate]]
+name = "deep"
+step = 4
+package = "p-high"
+at = "AT"
+sources = "src"
+modules = ["high::deep"]
 """
 CASE_AFTER = {
     # The file stays, and what it includes stays; the package's form and the root's are both read.
@@ -412,6 +431,20 @@ def self_test(crate_of, layers_of):
             assert high == {"links": {"far-off", "only-derived"}, "links in tests": {"only-tested"}, "features": {"wide"},
                             "reads": {"data/a.json"}, "of the build": set()}, high
             assert moves.linked_by_tests({"far-off", "only-tested"}) == {"only-tested"}
+            # A directory whose files go to one place by two entries moves whole, and one they part keeps its name.
+            for at, together in (("p/crates/high", True), ("p/crates/deep", False)):
+                parted = layers_of(CASE_LAYERS + CASE_DEEP.replace("AT", at))
+                deep = Moves(moves.crate, parted, {"high", "deep", "top"}, list(CASE), CASE.get)
+                assert ("p/src/high" in deep.whole) is together and set(deep.to) == set(moves.to), deep.whole
+            # The root of the crate leaves by its whole path alone: from the package it is the name of any root.
+            root = layers_of(CASE_LAYERS.replace('"crate", ', "").replace('["high"]', '["crate", "high"]'))
+            gone = Moves(moves.crate, root, {"high"}, list(CASE), {**CASE, "p/tests/t.rs": CASE_ROOT}.get)
+            after, _, read = gone.rewritten("p/tests/t.rs", CASE_ROOT)
+            assert after == CASE_ROOT.replace("p/src/lib.rs", "p/crates/high/src/lib.rs"), after
+            assert read == [(1, "src/lib.rs")], read
+            said = io.StringIO()
+            show(gone, set(), said)
+            assert "the directory of its package: 1\n    p/tests/t.rs:1: const" in said.getvalue(), said.getvalue()
             show(moves, set(), io.StringIO())
             apply(moves, there)
             for name, text in CASE_AFTER.items():

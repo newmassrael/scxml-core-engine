@@ -41,14 +41,14 @@ use crate::forge::link_rows::{row_alias, HEADER_FIELD, LINK_FIELD, LISTENER_FIEL
 use crate::forge::model::SceType;
 use crate::forge::static_lowering::StaticEnumType;
 use crate::forge::value_type::ValueType;
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::{LinkKind, SCXMLModel};
 
 /// The name the machine gives a link it imports as `alias`: the suffix of
 /// each member a host reaches the link's table by (`openLink<Name>`) and of
 /// each member of the policy that holds it.
 pub fn kind_name(alias: &str) -> String {
-    crate::filters::to_pascal_case(alias.to_string())
+    crate::letter_case::to_pascal_case(alias.to_string())
 }
 
 /// The policy's member a send of the row `event` over the link imported as
@@ -58,7 +58,7 @@ pub fn send_fn(alias: &str, event: &str) -> String {
     format!(
         "sceLinkSend{}{}",
         kind_name(alias),
-        crate::filters::to_pascal_case(event.to_string())
+        crate::letter_case::to_pascal_case(event.to_string())
     )
 }
 
@@ -71,12 +71,12 @@ pub fn close_fn(alias: &str) -> String {
 /// What a C++ machine names the document `document` by, which a link it
 /// imports names and it does not import itself: the sibling convention every
 /// import uses (`#include "<document>.h"`, `::SCE::Generated::<Pascal>`).
-fn sibling(document: &str) -> crate::forge::generator::ImportIdentity {
-    crate::forge::generator::forge_import_identity(
+fn sibling(document: &str) -> crate::forge::import_identity::ImportIdentity {
+    crate::forge::import_identity::forge_import_identity(
         document,
         &Language::Cpp,
         false,
-        &crate::ForgeCompileOptions::default(),
+        &crate::compile_options::ForgeCompileOptions::default(),
     )
 }
 
@@ -233,7 +233,7 @@ pub struct CppLinkField {
 /// every lane writes the tables from, spelled for C++, and `static_enums` the
 /// enums the machine's static lowering declared. `data` is the JSON each
 /// row's event's record is written as, by event, as the machine's typed
-/// channel writes it ([`crate::forge::generator::build_cpp_event_payload`]).
+/// channel writes it (`forge::generator::build_cpp_event_payload`).
 pub fn machine_links(
     model: &SCXMLModel,
     machine: &str,
@@ -272,7 +272,7 @@ pub fn machine_links(
         for event in &kind.rows {
             // docs/adr/0111, D7: a byte string an argument lends on is a view of
             // the frame's slot, which only an event that holds the slot holds.
-            let lent_on = crate::forge::generator::cpp_rows_lent_on(model, event);
+            let lent_on = crate::forge::payload_fields::cpp_rows_lent_on(model, event);
             if !lent_on.is_empty()
                 && crate::forge::link_coupling::c11_frame_held(model, event).is_none()
             {
@@ -317,7 +317,7 @@ pub fn machine_links(
             .as_deref()
             .filter(|_| rows.iter().any(|row| !row.lent.is_empty()))
             .map(|pool| CppLinkFrames {
-                pool: crate::filters::to_snake_case(pool.to_string()),
+                pool: crate::letter_case::to_snake_case(pool.to_string()),
             });
         if let Some(frames) = &frames {
             let include = format!("#include \"{}_over.h\"", frames.pool);
@@ -434,16 +434,16 @@ fn rows_sent(
                 row.event, kind.alias
             ))
         })?;
-        let constant = crate::forge::generator::c11_link_event_constant(&row.event);
+        let constant = crate::forge::payload_names::c11_event_constant(&row.event);
         rows.push(CppLinkSentRow {
             event: row.event.clone(),
             send: send_fn(&kind.alias, &row.event),
             outbound: format!(
                 "::{}::Outbound::{}",
                 link.namespace,
-                crate::filters::to_pascal_case(row.event.clone())
+                crate::letter_case::to_pascal_case(row.event.clone())
             ),
-            member: crate::forge::generator::c11_link_value_member(&constant),
+            member: crate::forge::payload_names::c11_value_member(&constant),
             value: value_type(&value.codec),
             stale: sentence("link_send_stale", &[&statement])?,
             unserved: sentence("link_send_unserved", &[&statement, &kind.alias])?,
@@ -493,7 +493,7 @@ fn row(
     let mut lent = Vec::new();
     for field in &held.schema.fields {
         let id = field.id.as_str();
-        let member = crate::forge::generator::event_schema_field_ident(id, Language::Cpp);
+        let member = crate::forge::local_spelling::event_schema_field_ident(id, Language::Cpp);
         // docs/adr/0111, D7; docs/adr/0233, D9 step 2: a byte string an
         // argument lends on is held as the view that holds the slot the frame
         // lies in, made of the bytes the row's value views there, and nothing
@@ -503,7 +503,7 @@ fn row(
             let view = format!("sceView_{member}");
             fields.push(CppLinkField {
                 member: member.clone(),
-                value: format!("{}({view})", crate::forge::generator::CPP_LENT_BYTES),
+                value: format!("{}({view})", crate::forge::type_spelling::CPP_LENT_BYTES),
             });
             lent.push(CppLentField {
                 accessor: Access::Accessor.of("value", id),
@@ -557,18 +557,18 @@ fn row(
         .map_err(|why| format!("the field '{id}' of the record {alias}: {why}"))?;
         fields.push(CppLinkField { member, value });
     }
-    let variant = crate::filters::to_event_variant(event.to_string());
-    let machine = crate::filters::to_pascal_case(model.name.clone());
-    let constant = crate::forge::generator::c11_link_event_constant(event);
+    let variant = crate::member_spelling::to_event_variant(event.to_string());
+    let machine = crate::letter_case::to_pascal_case(model.name.clone());
+    let constant = crate::forge::payload_names::c11_event_constant(event);
     Ok(CppLinkRow {
         event: event.to_string(),
         inbound: format!(
             "::{}::Inbound::{}",
             sibling(&kind.link).namespace,
-            crate::filters::to_pascal_case(event.to_string())
+            crate::letter_case::to_pascal_case(event.to_string())
         ),
-        member: crate::forge::generator::c11_link_value_member(&constant),
-        event_enum: crate::filters::to_cpp_event_variant(std::borrow::Cow::Borrowed(event)),
+        member: crate::forge::payload_names::c11_value_member(&constant),
+        event_enum: crate::member_spelling::to_cpp_event_variant(std::borrow::Cow::Borrowed(event)),
         payload: format!("{machine}{variant}Payload"),
         tag: format!("{machine}PayloadTag::{variant}"),
         pending: format!("pending{variant}Payload_"),
@@ -613,7 +613,10 @@ fn made(
             let mut fields = Vec::with_capacity(held.schema.fields.len());
             for field in &held.schema.fields {
                 fields.push((
-                    crate::forge::generator::event_schema_field_ident(&field.id, Language::Cpp),
+                    crate::forge::local_spelling::event_schema_field_ident(
+                        &field.id,
+                        Language::Cpp,
+                    ),
                     made(
                         &field.sce_type,
                         Some(held.alias),
@@ -629,7 +632,7 @@ fn made(
             format!(
                 "{}{{{}}}",
                 spelling.record_type(held.alias),
-                crate::forge::generator::cpp_positional_init(&fields)
+                crate::forge::value_spelling::cpp_positional_init(&fields)
             )
         }
         // A codec presents a value a gate may leave out as an optional view.

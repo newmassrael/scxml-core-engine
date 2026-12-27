@@ -25,7 +25,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test forge_conformance --test a_codec_can_read_and_write_one_content_line_component
-mutation_targets sce-build/src/forge/content_line_codec.rs sce-build/src/forge/generator/rust_source/content_line.rs sce-build/src/forge/model.rs sce-build/src/forge/codec_totality.rs sce-build/src/forge/cbor_codec.rs tools/codegen/templates/forge/c/codec_content_line.h.jinja2
+mutation_targets sce-build/src/forge/content_line_codec.rs sce-build/crates/emit/src/forge/content_line_unit.rs sce-build/crates/emit/src/forge/generator/rust_source/content_line.rs sce-build/src/forge/model.rs sce-build/src/forge/codec_totality.rs sce-build/src/forge/cbor_codec.rs tools/codegen/templates/forge/c/codec_content_line.h.jinja2
 mutation_oracles sce-build/tests/forge_conformance.rs sce-build/tests/a_codec_can_read_and_write_one_content_line_component.rs
 
 # C11 given a container with neither a bound nor a capacity sizes an array by
@@ -44,7 +44,7 @@ PY
 # (four resources encoded) and by every content-line codec the totality
 # analysis names `LineTooMany` of.
 mutation_case "the Rust encode holds no count to sce:max-count" <<'PY'
-edit("sce-build/src/forge/generator/rust_source/content_line.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source/content_line.rs",
      r'''        if let Some(max_count) = at_most {''',
      r'''        if let Some(max_count) = at_most.filter(|_| false) {''')
 PY
@@ -86,7 +86,7 @@ PY
 # generated code does not build under `-D warnings`. Killed by
 # `a_content_line_text_and_list_with_no_bound_read_what_the_component_holds`.
 mutation_case "every repeated property counts its lines" <<'PY'
-edit("sce-build/src/forge/content_line_codec.rs",
+edit("sce-build/crates/emit/src/forge/content_line_unit.rs",
      r'''        entry["counts_lines"] = (e.repeated && (e.max_count.is_some() || e.is_required())).into();''',
      r'''        entry["counts_lines"] = e.repeated.into();''')
 PY
@@ -95,7 +95,7 @@ PY
 # bound, or refuses it. Killed by
 # `c11_holds_a_content_line_text_with_no_bound_at_its_capacity`.
 mutation_case "C11 holds a content-line container at its bound" <<'PY'
-edit("sce-build/src/forge/content_line_codec.rs",
+edit("sce-build/crates/emit/src/forge/content_line_unit.rs",
      r'''        item[format!("{key}_cap")] = e
             .storage(held)''',
      r'''        item[format!("{key}_cap")] = e

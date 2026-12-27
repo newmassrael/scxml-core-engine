@@ -23,7 +23,7 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-gen-core --lib
+mutation_tests -p sce-gen-core -p sce-gen-emit --lib
 mutation_targets sce-build/src/host_processor_analyzer.rs sce-build/src/parser.rs
 # The assertions that produce every verdict below live in the two `tests`
 # modules the repair added: the analyzer's own, and the manifest's two
@@ -31,7 +31,7 @@ mutation_targets sce-build/src/host_processor_analyzer.rs sce-build/src/parser.r
 # an oracle from a target name — and because the analyzer file is also a
 # mutation target, so nothing else would notice a case that reds by
 # weakening the test rather than by breaking the code.
-mutation_oracles sce-build/src/host_processor_analyzer.rs sce-build/src/manifest.rs
+mutation_oracles sce-build/src/host_processor_analyzer.rs sce-build/crates/emit/src/manifest.rs
 
 # ── The accepted set stops being one set ────────────────────────────
 #

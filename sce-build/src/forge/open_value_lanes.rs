@@ -20,7 +20,7 @@
 use crate::forge::codegen_matrix::{language_wire_name, OPEN_VALUE_BACKENDS};
 use crate::forge::error::GenerateError;
 use crate::forge::model::ForgeDocument;
-use crate::generator::Language;
+use crate::language::Language;
 
 /// The record that says which lanes open a machine with an open value
 /// (docs/adr/0206, D7).

@@ -360,7 +360,7 @@ fn holds(text: &str, needle: &str) {
 /// A record taken and returned: lent by a const pointer, and written through the
 /// place after it, by a function that answers nothing. Pinned by `c11_lends`,
 /// `c11_lent_param` and the C11 arm of `ReturnChannel::value`
-/// (`sce-build/src/forge/generator.rs`).
+/// (`sce-build/crates/emit/src/forge/generator.rs`).
 #[test]
 fn a_c11_algorithm_is_lent_a_record_and_writes_the_one_it_returns_through_its_callers_place() {
     let text = c11("page_kept");
@@ -466,7 +466,7 @@ fn a_record_returned_as_a_call_has_its_arguments_judged() {
 /// as its caller handed it (SCE_FORGE.md §3.4.1); the call reads the local, and
 /// what is left of it that can fail is the callee's own failure. Pinned by
 /// `expr::transpile_c11_returned_call` and `c11_returned_call`
-/// (`sce-build/src/forge/generator.rs`); what the call does when it runs is
+/// (`sce-build/crates/emit/src/forge/generator.rs`); what the call does when it runs is
 /// `c11_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack`. Every
 /// other lane returns the value the call answers and writes no place of its
 /// caller: C++ and Go hold the value in a local and read the failure before

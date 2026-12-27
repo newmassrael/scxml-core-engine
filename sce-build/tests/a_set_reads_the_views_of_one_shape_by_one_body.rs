@@ -13,7 +13,7 @@
 //! identifier and a chain of that entry the header's `Z` gates, three of which
 //! differ only in their name and the default of the header's identity, and one
 //! whose identifier is narrower. Its sites are counted as a build counts them
-//! ([`BodyReadSites::of_documents`]), and each document is generated with its
+//! (`body_reads::of_documents`), and each document is generated with its
 //! view and the set's count ([`common::shared_set`]). The set is then compiled
 //! with `rustc` and read, so each view's hook is shown its own codec's site by
 //! the one body, and each view of the shape is compiled beside the shared

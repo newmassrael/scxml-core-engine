@@ -18,7 +18,7 @@
 # as a pass.
 
 mutation_tests -p sce-gen-core --lib
-mutation_targets sce-build/src/forge/diagnostic.rs SCE_ERROR_CONTRACT.md
+mutation_targets sce-build/src/forge/diagnostic.rs sce-build/src/forge/diagnostic_records.rs SCE_ERROR_CONTRACT.md
 # `--lib` names no test target, so nothing here is derivable from the selector.
 # Measured instead, out of the round's own record: five of the six cases red
 # `forge::diagnostic::tests::error_contract_catalog_is_the_full_enumeration`,
@@ -39,14 +39,14 @@ mutation_oracles sce-build/src/forge/diagnostic.rs
 
 mutation_case "a whole pipeline is dropped from the catalog" <<'PY'
 edit("sce-build/src/forge/diagnostic.rs",
-     '            mesh_golden_entries().iter().map(|(_, e, _)| single(e)),\n            &mut mesh,',
-     '            std::iter::empty(),\n            &mut mesh,')
+     '            cli_golden_entries().iter().map(|(_, e, _)| single(e)),\n            &mut cli,',
+     '            std::iter::empty(),\n            &mut cli,')
 PY
 
 mutation_case "one code is filtered out of the catalog" <<'PY'
-edit("sce-build/src/forge/diagnostic.rs",
-     "        for (code, row) in rows {",
-     "        for (code, row) in rows.iter().filter(|(c, _)| **c != \"io/filesystem\") {")
+edit("sce-build/src/forge/diagnostic_records.rs",
+     "    for (code, row) in rows {",
+     "    for (code, row) in rows.iter().filter(|(c, _)| **c != \"io/filesystem\") {")
 PY
 
 # The completeness check guards the REFRESH path, so a case that only
@@ -56,9 +56,9 @@ PY
 # The case has to be the composite the check exists for: a generator that
 # drops a code, and a run that takes the path which would write it.
 mutation_case "a refresh writes a catalog that is missing a code" <<'PY'
-edit("sce-build/src/forge/diagnostic.rs",
-     "        for (code, row) in rows {",
-     "        for (code, row) in rows.iter().filter(|(c, _)| **c != \"io/filesystem\") {")
+edit("sce-build/src/forge/diagnostic_records.rs",
+     "    for (code, row) in rows {",
+     "    for (code, row) in rows.iter().filter(|(c, _)| **c != \"io/filesystem\") {")
 edit("sce-build/src/forge/diagnostic.rs",
      'if std::env::var_os("UPDATE_EXPECT").is_some() {',
      "if true {")

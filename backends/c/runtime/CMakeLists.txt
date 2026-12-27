@@ -65,7 +65,7 @@
 #         (`sce/sample.h`'s `_sce_ownership_trap`, docs/adr/0110 D2)
 #
 # SCE_C_RUNTIME_REQUIREMENTS is every requirement the generator can state
-# (`RuntimeRequirement` in sce-build/src/generator.rs;
+# (`RuntimeRequirement` in sce-build/crates/emit/src/generator.rs;
 # `a_c11_machine_includes_what_it_states_it_requires` holds the two to each
 # other), set whatever this configuration builds. Each tier below registers
 # the requirement it implements where it is built

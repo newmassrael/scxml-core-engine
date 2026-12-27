@@ -2,7 +2,7 @@
 # `__sce_synth_invoke__` infix (SCE_MESH.md §9.6.6 rule 1).
 #
 # Expected diagnostic: mesh/deploy-partition-synth-infix-collision
-# Fires from: sce-build/src/mesh/deploy.rs
+# Fires from: sce-build/crates/emit/src/mesh/deploy.rs
 #             validate_synth_invoke_infix line 1126
 #
 # `__sce_synth_invoke__` is reserved for machines synthesised from

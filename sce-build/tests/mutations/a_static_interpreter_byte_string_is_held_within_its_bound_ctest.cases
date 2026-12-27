@@ -23,17 +23,17 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^static_datamodel_lowered$'
-mutation_targets sce-build/src/forge/static_js/sce_static.js sce-build/src/forge/static_js.rs sce-build/src/forge/expr.rs
+mutation_targets sce-build/crates/emit/src/forge/static_js/sce_static.js sce-build/crates/emit/src/forge/static_js.rs sce-build/src/forge/expr.rs
 mutation_oracles tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp sce-build/tests/fixtures/static_datamodel/static_bytes.scxml sce-build/tests/fixtures/static_datamodel/scenarios/static_bytes.json
 
 mutation_case "a value past the bound is let through" <<'PY'
-edit("sce-build/src/forge/static_js/sce_static.js",
+edit("sce-build/crates/emit/src/forge/static_js/sce_static.js",
      "      if (value.length > capacity) {\n        fail('the byte string holds '",
      "      if (false && value.length > capacity) {\n        fail('the byte string holds '")
 PY
 
 mutation_case "a byte string is not bounded by the library at all" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "        format!(\"{RUNTIME_GLOBAL}.boundedBytes({value}, {capacity})\")",
      "        let _ = capacity;\n        value.to_string()")
 PY

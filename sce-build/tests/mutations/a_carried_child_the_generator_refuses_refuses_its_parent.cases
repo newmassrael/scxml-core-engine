@@ -24,9 +24,9 @@ mutation_targets sce-build/src/analyzer.rs sce-build/src/model.rs
 mutation_case "the gate does not ask the children a document carries" <<'PY'
 edit("sce-build/src/analyzer.rs",
      r'''    can_generate_document(model, diag_label)?;
-    can_generate_carried_children(model)''',
+    can_generate_carried_children_with(model, emitted)''',
      r'''    can_generate_document(model, diag_label)?;
-    let _ = can_generate_carried_children;
+    let _ = (can_generate_carried_children_with, emitted);
     Ok(())''')
 PY
 

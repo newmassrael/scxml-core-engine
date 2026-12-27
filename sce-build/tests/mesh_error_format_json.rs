@@ -840,7 +840,7 @@ struct HostCausalTable {
 }
 
 /// Every host core the Mesh codegen has an emitter for (`mesh_backend` in
-/// `sce-build/src/mesh/codegen.rs`). The C++ router, the fourth emitter, is
+/// `sce-build/crates/emit/src/mesh/codegen.rs`). The C++ router, the fourth emitter, is
 /// held to the same by `the_cpp_router_routes_a_causal_binding_over_custom_tcp`,
 /// over a transport it serves.
 const HOST_CAUSAL_TABLES: &[HostCausalTable] = &[

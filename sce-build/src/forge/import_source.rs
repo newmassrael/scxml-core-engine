@@ -20,6 +20,7 @@
 //! failures — the enrichment — always used it: an imported document is
 //! refused under that name, and every other reader stays silent.
 
+use crate::document_source::DocumentLabel;
 use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, ImportError, Located};
@@ -27,7 +28,6 @@ use crate::forge::model::{ForgeDocument, ForgeImport, ForgeKind, ParsedForge};
 use crate::forge::value_type::{
     AddedField, ScopedCase, ScopedEnum, ScopedRecord, ScopedUnion, ScopedVariant, TypeScope,
 };
-use crate::DocumentLabel;
 
 /// An imported document's text, the path it was read from, and what the
 /// reference that names it wrote: its `src`, and the arguments an import

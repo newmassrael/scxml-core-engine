@@ -38,7 +38,7 @@
 /// Returns `true` iff `rendered` contains the structured emit marker
 /// for the given `kind`. Used by validators to check that a template
 /// promised to emit a particular structural invariant.
-pub(crate) fn contains_emit_marker(rendered: &str, kind: &str) -> bool {
+pub fn contains_emit_marker(rendered: &str, kind: &str) -> bool {
     let needle = format!("SCE-EMIT: kind={}", kind);
     rendered.contains(&needle)
 }

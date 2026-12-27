@@ -32,6 +32,7 @@
 //!     has no source-emitting arm at all. Naming the wrong one sends a reader
 //!     to the wrong repair — which the first cut of this feature did.
 
+use sce_build::generator::LanguageTemplates;
 use sce_build::generator::{Language, ScriptEngineTarget};
 
 /// Every backend supports the target it already emits for, so adding the
@@ -582,17 +583,16 @@ fn every_backends_default_is_the_one_its_arms_allow() {
 #[test]
 fn the_two_armed_policy_names_every_backend() {
     let source = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/generator.rs"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("crates/emit/src/language_templates.rs"),
     )
     .expect("the generator source is readable from its own crate");
 
     let start = source
-        .find("fn two_armed_default(self) -> ScriptEngineTarget {")
+        .find("fn two_armed_default(language: Language) -> ScriptEngineTarget {")
         .expect("`two_armed_default` is where the two-armed policy is made");
     let body = &source[start..];
-    let end = body
-        .find("\n    }\n")
-        .expect("the function is brace-balanced");
+    let end = body.find("\n}\n").expect("the function is brace-balanced");
     let body: String = body[..end]
         .lines()
         .map(str::trim_start)

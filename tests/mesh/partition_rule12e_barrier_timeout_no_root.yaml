@@ -1,7 +1,7 @@
 # SCE Mesh §14 rule 12 — barrier_timeout_ms without hosts_parallel_roots.
 #
 # Expected diagnostic: mesh/partition-barrier-timeout-without-root
-# Fires from: sce-build/src/mesh/partitions.rs
+# Fires from: sce-build/crates/emit/src/mesh/partitions.rs
 #             validate_parallel_root_designation — Pass 1 barrier gate
 #
 # motor_left sets a finite barrier_timeout_ms but declares no

@@ -240,7 +240,7 @@ the first of the records `generate` reports, their result carrying one error.
 relies on; `sce-build/src/scxml_transition_function.rs` tests one refusal each and all of them in one
 run.
 
-`generator::transition_function_files` is tested in `sce-build/src/generator.rs` on each backend's
+`generator::transition_function_files` is tested in `sce-build/crates/emit/src/generator.rs` on each backend's
 file name, namespace and naming prefixes, and on the lines that carry the table.
 
 `sce-build/tests/the_emitted_transition_function_equals_the_producer.rs` generates two documents

@@ -134,7 +134,7 @@ done
 # writes every file into one directory; each file is moved into the directory
 # its own `package` clause names, which is the document's snake-cased name and
 # the directory its importers' import line names below GO_MODULE_PREFIX
-# (`forge_unit_dir` in sce-build/src/forge/generator.rs). The file's name is
+# (`forge_unit_dir` in sce-build/crates/emit/src/forge/generator.rs). The file's name is
 # the generator's (sce-build/src/go_file_name.rs shifts one Go would read as a
 # build target), so it is never spelled here. A document of the set the run
 # wrote no package for is refused by name.

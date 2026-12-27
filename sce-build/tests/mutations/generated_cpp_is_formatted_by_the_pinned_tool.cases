@@ -27,12 +27,12 @@
 # `generated_cpp_is_formatted_by_the_pinned_tool.rs`.
 
 mutation_tests -p sce-build --features cli --test generated_cpp_is_formatted_by_the_pinned_tool
-mutation_targets sce-build/src/formatter.rs
+mutation_targets sce-build/crates/emit/src/formatter.rs
 mutation_targets sce-build/crates/facade/cli/mod.rs
 mutation_oracles sce-build/tests/generated_cpp_is_formatted_by_the_pinned_tool.rs
 
 mutation_case "an override of another major is accepted" <<'PY'
-edit("sce-build/src/formatter.rs",
+edit("sce-build/crates/emit/src/formatter.rs",
      "Ok((major, version)) if major == CLANG_FORMAT_MAJOR => Ok(ResolvedClangFormat {",
      "Ok((major, version)) if major > 0 => Ok(ResolvedClangFormat {")
 PY
@@ -62,7 +62,7 @@ edit("sce-build/crates/facade/cli/mod.rs",
 PY
 
 mutation_case "a file clang-format refuses is written unformatted" <<'PY'
-edit("sce-build/src/formatter.rs",
+edit("sce-build/crates/emit/src/formatter.rs",
      "self.format(&code, &name).map(|formatted| (name, formatted))",
      "Ok((name.clone(), self.format(&code, &name).unwrap_or_else(|_| code.clone())))")
 PY

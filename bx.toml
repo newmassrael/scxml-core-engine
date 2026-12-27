@@ -1155,7 +1155,7 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     which the forge-go lane writes and nothing commits; their inputs name the runtime's Go files
 #     (`*/*.go`).
 #   - sce-codegen compiles in hand-written files that sit inside the language test trees
-#     (sce-build/src/w3c_suite.rs: the Rust harness, the Go harness and go.sum, the Python conftest;
+#     (sce-build/crates/emit/src/w3c_suite.rs: the Rust harness, the Go harness and go.sum, the Python conftest;
 #     the Kotlin harness is a module of its own, backends/kotlin/test-harness, inside no output of
 #     any step). Every action that builds the generator reads them, so a language
 #     step declares as outputs only the generated parts of its trees (src/generated, src/integration,

@@ -30,7 +30,7 @@
 
 mutation_ctest --test-dir build -R '^c11_integration_static_(scalars|host_call)$'
 mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 sce-build/src/forge/static_lowering.rs backends/c/forge-runtime/include/sce/c/forge/wire.h
-mutation_targets sce-build/src/forge/generator.rs tools/codegen/templates/c/guard_macros.jinja2
+mutation_targets sce-build/crates/emit/src/forge/generator.rs tools/codegen/templates/c/guard_macros.jinja2
 mutation_oracles backends/c/tests/integration/test_static_scalars.c backends/c/tests/integration/static_scenario.h backends/c/tests/integration/test_static_host_call.c
 mutation_oracles sce-build/tests/fixtures/static_datamodel/scenarios/static_foreach.json backends/c/tests/integration_resources/static_payload_other_event/static_payload_other_event.scxml
 
@@ -287,7 +287,7 @@ PY
 # the `zoom` beside it.
 
 mutation_case "a payload's enum field takes a name no variant declares" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "{not_variant}\\n            \\\nreturn false;\\n        }}\\n    }}\\n\",",
      "{not_variant}\\n            \\\n        }}\\n    }}\\n\",")
 PY

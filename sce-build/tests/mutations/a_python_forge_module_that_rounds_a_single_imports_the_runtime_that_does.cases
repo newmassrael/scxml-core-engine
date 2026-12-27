@@ -24,36 +24,36 @@
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-gen-core --lib
-mutation_targets sce-build/src/forge/generator.rs
-mutation_oracles sce-build/src/forge/generator.rs
+mutation_tests -p sce-gen-emit --lib
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
+mutation_oracles sce-build/crates/emit/src/forge/generator.rs
 
 mutation_case "no module is given the import" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "    if !names_the_algorithm_runtime(&code) || code.contains(\"as sce_algorithm\") {",
      "    if true || !names_the_algorithm_runtime(&code) || code.contains(\"as sce_algorithm\") {")
 PY
 
 mutation_case "a module that names the runtime is given a second import" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "    if !names_the_algorithm_runtime(&code) || code.contains(\"as sce_algorithm\") {",
      "    if !names_the_algorithm_runtime(&code) {")
 PY
 
 mutation_case "a module that wraps or saturates is not given the import" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "        || WIDTHS.iter().any(|width| {",
      "        || false && WIDTHS.iter().any(|width| {")
 PY
 
 mutation_case "the import goes before the future line" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "    if let Some(at) = after_future.or(before_first_import) {",
      "    if let Some(at) = before_first_import.or(after_future) {")
 PY
 
 mutation_case "a module with no import gets it with no blank lines around it" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "        lines.splice(at..at, [IMPORT, \"\", \"\"]);",
      "        lines.splice(at..at, [IMPORT]);")
 PY

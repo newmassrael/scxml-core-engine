@@ -7,7 +7,7 @@
 //! `<initial>` and `<history>` default actions — so `--strict-unresolved`
 //! passed placeholders the parser had stored and the manifest
 //! classification reported as `unresolved`. It now reads
-//! [`crate::requirements_report::walk_nodes`], the traversal the report,
+//! [`crate::requirement_tree::walk_nodes`], the traversal the report,
 //! the classification and the transition table already share, so a
 //! marker one of them can see is a marker all of them can.
 //!
@@ -23,6 +23,7 @@
 //!   can surface the open decisions without parsing SCXML
 //!   themselves.
 
+use crate::requirement_tree::{walk_nodes, ActionSite, NodeSubject};
 use std::io::{self, Write};
 
 use serde::Serialize;
@@ -30,7 +31,6 @@ use serde::Serialize;
 use crate::forge::error::{ForgeError, Located, SourceLocation, ValidationError};
 use crate::model::{AuthoredPositions, SCXMLModel};
 use crate::provenance::{MarkerKind, SpecProvenance, UnresolvedMarker};
-use crate::requirements_report::{walk_nodes, ActionSite, NodeSubject};
 
 /// The first unresolved placeholder in a model, with everything the
 /// rejection needs to describe the node that owns it.
@@ -323,7 +323,7 @@ pub fn unresolved_records(model: &SCXMLModel) -> Vec<UnresolvedRecord> {
 /// document order. Empty output when the model is clean.
 ///
 /// `?Sized` for the same reason as
-/// [`emit_requirements_ndjson`](crate::requirements_report::emit_requirements_ndjson):
+/// `emit_requirements_ndjson`:
 /// the CLI streams this into an erased stdout sink.
 pub fn emit_unresolved_ndjson<W: Write + ?Sized>(
     model: &SCXMLModel,

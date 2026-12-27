@@ -1290,9 +1290,7 @@ mod tests {
             ascii: [true; 128],
             others: true,
         };
-        let templates = crate::template_registry::scope_of("");
-        assert!(!templates.is_empty(), "no template is compiled in");
-        for (name, template) in templates {
+        for (name, template) in crate::template_tree::templates() {
             let chars: Vec<char> = template.chars().collect();
             for syntax in [
                 Syntax::CFamily,

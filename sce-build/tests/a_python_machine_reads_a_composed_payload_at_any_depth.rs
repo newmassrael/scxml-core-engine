@@ -141,7 +141,7 @@ fn holds(code: &str, lines: &[&str]) {
 /// `PythonComposed::optional_type`, `PythonComposed::text_type`,
 /// `PythonComposed::bytes_type` and `PythonComposed::record_def`
 /// (`sce-build/src/forge/composed_lowering/python.rs`), by `python_composed_payload`
-/// (`sce-build/src/forge/generator.rs`), and by the declaration of each record a
+/// (`sce-build/crates/emit/src/forge/generator.rs`), and by the declaration of each record a
 /// payload names (`declare_composed_payload`,
 /// `sce-build/src/forge/static_lowering.rs`).
 #[test]
@@ -170,7 +170,7 @@ fn the_payload_is_held_in_the_machine_types_each_record_declared_once() {
 /// Pinned by `PythonComposed::field_checks` and `python_post_init`
 /// (`sce-build/src/forge/composed_lowering/python.rs`), the `class_body`
 /// `python_composed_payload` gives the payload class
-/// (`sce-build/src/forge/generator.rs`) and the checks `declare_composed` hands
+/// (`sce-build/crates/emit/src/forge/generator.rs`) and the checks `declare_composed` hands
 /// each record (`sce-build/src/forge/static_lowering.rs`): a value a host makes,
 /// the payload it hands the inject seam and each record it builds for it, is
 /// refused in its class's `__post_init__`, where it is made, at the first value

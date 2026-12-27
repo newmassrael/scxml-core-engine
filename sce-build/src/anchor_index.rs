@@ -50,7 +50,7 @@
 //! lowers `<state>` to a node and `<param>` to a field of one is an
 //! internal matter that must not decide what an author's annotation
 //! covers. This is the one place where the index deliberately answers
-//! for more than [`crate::requirements_report`] reports: that report
+//! for more than `requirements_report` reports: that report
 //! enumerates *IR nodes* carrying annotations, which is a different
 //! question with a different consumer.
 //!

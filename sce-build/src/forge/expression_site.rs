@@ -112,7 +112,7 @@ impl SpliceMap {
     /// Where `range` of [`Self::text`] was written: the source it was copied
     /// from and the range of that source's text, when one written piece
     /// holds all of it. An empty range at the end of a piece is that piece's.
-    pub(crate) fn written(&self, range: Range<usize>) -> Option<(&SplicedSource, Range<usize>)> {
+    pub fn written(&self, range: Range<usize>) -> Option<(&SplicedSource, Range<usize>)> {
         let range = self.without_grouping(range);
         let piece = self.pieces.iter().find(|piece| {
             piece.out.start <= range.start
@@ -241,7 +241,7 @@ impl WrittenAt<'_> {
     /// Visible to the crate for a record that is not a [`ForgeError`] — the
     /// statechart's ECMAScript refusals — so it reports what this reads by
     /// the same rule rather than by a copy of it.
-    pub(crate) fn reported(&self) -> Option<AsWritten> {
+    pub fn reported(&self) -> Option<AsWritten> {
         self.written
             .and_then(|written| written.on_one_row())
             .map(|text| match text {

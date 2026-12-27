@@ -2,7 +2,7 @@
 # uncovered.
 #
 # Expected diagnostic: mesh/deploy-partition-partial-coverage-requires-default
-# Fires from: sce-build/src/mesh/partitions.rs
+# Fires from: sce-build/crates/emit/src/mesh/partitions.rs
 #             validate_partitions_against_models line 190
 #
 # Rule 11 shares a diagnostic code with rule 2 by design — both describe

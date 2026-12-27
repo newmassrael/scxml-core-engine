@@ -508,7 +508,7 @@ pub fn present_bound_of(written: &str, ctx: &TypeCtx<'_>) -> Result<TextBound, R
 
 /// The most bytes a literal text takes as a JSON string, its quotes included,
 /// as either writer of a C11 machine spells it: the build's
-/// ([`crate::filters::escape_json_string`]) and the runtime's
+/// ([`crate::literal_escape::escape_json_string`]) and the runtime's
 /// (`sce_forge_wire_put_text`), which writes a backspace and a form feed as
 /// `\u00XX` where the build writes `\b` and `\f`. Each control is counted at
 /// the longer of the two.

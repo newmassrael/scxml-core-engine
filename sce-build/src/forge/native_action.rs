@@ -44,15 +44,17 @@
 //! routed through a script engine. The construct is engine-free *by
 //! definition*, so it never degrades to a runtime fallback.
 
-use crate::filters;
+use crate::forge::payload_fields::host_param_type;
+use crate::{letter_case, literal_escape, member_spelling};
+
 use crate::forge::codegen_matrix::no_swift_emitter;
 use crate::forge::error::{
     ForgeError, Located, RelatedRole, RelatedSite, SourceLocation, ValidationError,
 };
 use crate::forge::event_schema_check::schema_is_native_payload_eligible;
-use crate::forge::generator::host_param_type;
+
 use crate::forge::model::{EntrySchema, EntryType, ForgeKind, SceType};
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::{Action, BlockContentMut, ContentSite, Param, SCXMLModel};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -146,7 +148,7 @@ fn is_native(action: &Action) -> bool {
 /// the events [`render`] adds to every generated lane's typed channel, and the
 /// ones the Interpreter's door reads beside the typed guards' (docs/adr/0086,
 /// section 4.4).
-pub(crate) fn argument_payload_events(model: &SCXMLModel) -> BTreeSet<String> {
+pub fn argument_payload_events(model: &SCXMLModel) -> BTreeSet<String> {
     model
         .states
         .values()
@@ -434,7 +436,7 @@ const OPTIONAL_PREFIX: &str = "optional<";
 /// The type of an argument that lends (`<sce:arg lent="true">`, docs/adr/0111,
 /// D7), as a signature writes it: the view that holds the slot a byte string
 /// lies in, which a host reads as the bytes and may keep the slot of.
-pub(crate) const LENT_BYTES: &str = "lent bytes";
+pub const LENT_BYTES: &str = "lent bytes";
 
 /// The document-wide signature table of `scxml`'s host operations, each name
 /// registered at its first call site and every later call held to it.
@@ -1633,7 +1635,7 @@ pub struct NativeActions {
     pub interface_name: String,
     /// Events whose payload variant must exist because a native action reads
     /// one of their typed fields. Unioned into the payload-channel event set
-    /// by every `build_*_event_payload` in [`crate::forge::generator`].
+    /// by every `build_*_event_payload` in `forge::generator`.
     pub payload_events: BTreeSet<String>,
     /// Whether any native action exists. Drives the host seam each backend
     /// opens for it: Rust's generic `Policy<A>`, the constructor parameter the
@@ -1771,11 +1773,11 @@ struct PayloadBinding<'a> {
 fn method_name(lang: Language, name: &str) -> String {
     match lang {
         Language::Rust | Language::Python | Language::C11 => {
-            filters::to_snake_case(name.to_string())
+            letter_case::to_snake_case(name.to_string())
         }
-        Language::Go => filters::to_pascal_case(name.to_string()),
-        Language::Cpp | Language::Kotlin => filters::to_camel_case(name.to_string()),
-        Language::Swift => swift_identifier(filters::to_camel_case(name.to_string())),
+        Language::Go => letter_case::to_pascal_case(name.to_string()),
+        Language::Cpp | Language::Kotlin => letter_case::to_camel_case(name.to_string()),
+        Language::Swift => swift_identifier(letter_case::to_camel_case(name.to_string())),
     }
 }
 
@@ -1783,10 +1785,12 @@ fn method_name(lang: Language, name: &str) -> String {
 fn param_ident(lang: Language, name: &str) -> String {
     match lang {
         Language::Rust | Language::Python | Language::C11 => {
-            filters::to_snake_case(name.to_string())
+            letter_case::to_snake_case(name.to_string())
         }
-        Language::Go | Language::Kotlin | Language::Cpp => filters::to_camel_case(name.to_string()),
-        Language::Swift => swift_identifier(filters::to_camel_case(name.to_string())),
+        Language::Go | Language::Kotlin | Language::Cpp => {
+            letter_case::to_camel_case(name.to_string())
+        }
+        Language::Swift => swift_identifier(letter_case::to_camel_case(name.to_string())),
     }
 }
 
@@ -1872,7 +1876,7 @@ fn swift_identifier(ident: String) -> String {
 /// How a Rust policy's content reaches its host: the policy's own field. A
 /// machine lent its host by each call reaches it through that field and what
 /// the call lends (docs/adr/0235, `filters::lent_host`).
-pub(crate) const RUST_HOST_RECEIVER: &str = "self.actions.";
+pub const RUST_HOST_RECEIVER: &str = "self.actions.";
 
 /// How a Rust policy whose document calls an operation that waits reaches its
 /// host: through the lock the bodies of its calls share with it
@@ -1882,7 +1886,7 @@ pub(crate) const RUST_HELD_HOST_RECEIVER: &str = "self.actions.held().";
 /// How the Rust policy of `model` reaches its host: through the lock it shares
 /// with the bodies of its calls that wait, if it makes any
 /// ([`RUST_HELD_HOST_RECEIVER`]), and through its field otherwise.
-pub(crate) fn rust_host_receiver(model: &SCXMLModel) -> &'static str {
+pub fn rust_host_receiver(model: &SCXMLModel) -> &'static str {
     receiver(
         Language::Rust,
         crate::forge::seam_call::makes_waiting_calls(model),
@@ -1954,17 +1958,20 @@ fn params_for(lang: Language, param: &HostParam) -> Vec<String> {
         return match lang {
             Language::Rust => vec![format!(
                 "{ident}: &{}",
-                crate::forge::generator::RUST_FRAME_BYTES
+                crate::forge::type_spelling::RUST_FRAME_BYTES
             )],
-            Language::C11 => vec![crate::forge::generator::c_declaration(
-                &format!("const {} *", crate::forge::generator::C11_LENT_BYTES_VIEW),
+            Language::C11 => vec![crate::forge::type_spelling::c_declaration(
+                &format!(
+                    "const {} *",
+                    crate::forge::type_spelling::C11_LENT_BYTES_VIEW
+                ),
                 &ident,
             )],
             // docs/adr/0233, D9 step 2: the view the machine's data holds,
             // by reference.
             Language::Cpp => vec![format!(
                 "const {} &{ident}",
-                crate::forge::generator::C11_LENT_BYTES_VIEW
+                crate::forge::type_spelling::C11_LENT_BYTES_VIEW
             )],
             Language::Kotlin | Language::Go | Language::Python | Language::Swift => panic!(
                 "the {} host operation was lent a slot: a lane that holds no view of one \
@@ -1975,10 +1982,10 @@ fn params_for(lang: Language, param: &HostParam) -> Vec<String> {
     }
     match (lang, ty) {
         (Language::C11, EntryType::Scalar(SceType::Bytes)) => vec![
-            crate::forge::generator::c_declaration("const uint8_t *", &ident),
-            crate::forge::generator::c_declaration("size_t", &format!("{ident}_len")),
+            crate::forge::type_spelling::c_declaration("const uint8_t *", &ident),
+            crate::forge::type_spelling::c_declaration("size_t", &format!("{ident}_len")),
         ],
-        (Language::C11, _) => vec![crate::forge::generator::c_declaration(
+        (Language::C11, _) => vec![crate::forge::type_spelling::c_declaration(
             &host_param_type(lang, ty),
             &ident,
         )],
@@ -2475,7 +2482,7 @@ fn c11_trace_calls(
             if *lent {
                 told.push_str(&format!(
                     "    {}\n",
-                    c11_told_lent(&filters::escape_c(n.clone()), &id)
+                    c11_told_lent(&literal_escape::escape_c(n.clone()), &id)
                 ));
                 continue;
             }
@@ -2484,7 +2491,7 @@ fn c11_trace_calls(
             }
             told.push_str(&format!(
                 "    {}\n",
-                c11_told_argument(&filters::escape_c(n.clone()), &id, t)
+                c11_told_argument(&literal_escape::escape_c(n.clone()), &id, t)
             ));
         }
         out.push_str(&format!(
@@ -2494,7 +2501,7 @@ fn c11_trace_calls(
              sce_trace_called(&{C11_THUNK_MACHINE}->trace, \"{}\", {});\n\
              {told}    {C11_THUNK_MACHINE}->trace_host.{method}({});\n}}\n\n",
             params.join(", "),
-            filters::escape_c(name.clone()),
+            literal_escape::escape_c(name.clone()),
             !sig.is_empty(),
             args.join(", ")
         ));
@@ -2635,7 +2642,7 @@ fn go_trace_calls(
             for HostParam { name: n, ty: t, .. } in sig {
                 body.push_str(&format!(
                     "\tsceArguments.Set(\"{}\", {})\n",
-                    filters::escape_go(n.clone()),
+                    literal_escape::escape_go(n.clone()),
                     go_told_argument(&param_ident(lang, n), t)
                 ));
             }
@@ -2645,7 +2652,7 @@ fn go_trace_calls(
             "func (sceTraced *{traced}) {method}({}) {{\n{body}\tsceTraced.tell(\"{}\", {told})\n\
              \tsceTraced.host.{method}({})\n}}\n\n",
             params.join(", "),
-            filters::escape_go(name.clone()),
+            literal_escape::escape_go(name.clone()),
             args.join(", ")
         ));
     }
@@ -2697,7 +2704,7 @@ fn go_told_argument(id: &str, ty: &EntryType) -> String {
         ),
         other => format!(
             "sce.SavedWrite{}",
-            filters::to_pascal_case(canonical_type(other).to_string())
+            letter_case::to_pascal_case(canonical_type(other).to_string())
         ),
     };
     match ty {
@@ -2746,7 +2753,7 @@ fn python_trace_calls(
                 .map(|HostParam { name: n, ty: t, .. }| {
                     format!(
                         "                {}: {},\n",
-                        filters::py_string_literal(n.clone()),
+                        literal_escape::py_string_literal(n.clone()),
                         python_told_argument(&param_ident(lang, n), t)
                     )
                 })
@@ -2761,7 +2768,7 @@ fn python_trace_calls(
              self._sce_tell({}, {told})\n        \
              self._sce_host.{method}({})\n",
             params.join(", "),
-            filters::py_string_literal(name.clone()),
+            literal_escape::py_string_literal(name.clone()),
             args.join(", ")
         ));
     }
@@ -2862,7 +2869,7 @@ fn kotlin_trace_calls(
             for HostParam { name: n, ty: t, .. } in sig {
                 body.push_str(&format!(
                     "        sceArguments[\"{}\"] = {}\n",
-                    filters::escape_kotlin(n.clone()),
+                    literal_escape::escape_kotlin(n.clone()),
                     kotlin_told_argument(&param_ident(lang, n), t)
                 ));
             }
@@ -2872,7 +2879,7 @@ fn kotlin_trace_calls(
             "\n    override fun {method}({}) {{\n{body}        sceTell(\"{}\", {told})\n        \
              sceHost.{method}({})\n    }}\n",
             params.join(", "),
-            filters::escape_kotlin(name.clone()),
+            literal_escape::escape_kotlin(name.clone()),
             args.join(", ")
         ));
     }
@@ -2972,7 +2979,7 @@ fn swift_trace_calls(
         let method = method_name(lang, name);
         let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
         let args: Vec<String> = sig.iter().map(|p| param_ident(lang, &p.name)).collect();
-        let act = filters::escape_swift(name.clone());
+        let act = literal_escape::escape_swift(name.clone());
         let tell = if sig.is_empty() {
             format!("        sceTell(\"{act}\", nil)\n")
         } else {
@@ -2981,7 +2988,7 @@ fn swift_trace_calls(
                 .map(|HostParam { name: n, ty: t, .. }| {
                     format!(
                         "                (key: \"{}\", value: {}),\n",
-                        filters::escape_swift(n.clone()),
+                        literal_escape::escape_swift(n.clone()),
                         swift_told_argument(&param_ident(lang, n), t)
                     )
                 })
@@ -3097,7 +3104,7 @@ fn cpp_trace_calls(
         let method = method_name(lang, name);
         let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
         let args: Vec<String> = sig.iter().map(|p| param_ident(lang, &p.name)).collect();
-        let act = filters::escape_cpp(name.clone());
+        let act = literal_escape::escape_cpp(name.clone());
         let tell = if sig.is_empty() {
             format!("        tell_(\"{act}\", std::nullopt);\n")
         } else {
@@ -3118,7 +3125,7 @@ fn cpp_trace_calls(
                 };
                 body.push_str(&format!(
                     "        sceArguments.set(\"{}\", {told});\n",
-                    filters::escape_cpp(n.clone()),
+                    literal_escape::escape_cpp(n.clone()),
                 ));
             }
             body.push_str(&format!(
@@ -3183,7 +3190,7 @@ fn cpp_told_argument(id: &str, ty: &EntryType) -> String {
         ),
         other => format!(
             "::SCE::Saved::savedWrite{}",
-            filters::to_pascal_case(canonical_type(other).to_string())
+            letter_case::to_pascal_case(canonical_type(other).to_string())
         ),
     };
     match ty {
@@ -3220,7 +3227,7 @@ impl ChildHost {
     /// answers (`ActionsForWorker`), which is also the name of the operation in
     /// the casing a type has.
     fn associated_type(&self) -> String {
-        filters::to_pascal_case(self.operation.clone())
+        letter_case::to_pascal_case(self.operation.clone())
     }
 }
 
@@ -3235,7 +3242,7 @@ fn machine_token(lang: Language, child_name: &str) -> String {
         | Language::Kotlin
         | Language::Go
         | Language::Python
-        | Language::Swift => filters::to_pascal_case(child_name.to_string()),
+        | Language::Swift => letter_case::to_pascal_case(child_name.to_string()),
     }
 }
 
@@ -3822,7 +3829,7 @@ impl CallRendering<'_> {
                 "{}{}Event::{}",
                 self.symbol_prefix,
                 self.machine_name,
-                filters::to_event_variant(event.to_string())
+                member_spelling::to_event_variant(event.to_string())
             )
         };
         let call = format!(
@@ -3858,7 +3865,7 @@ impl CallRendering<'_> {
 /// The two channels read one payload, so a native action can never see a value
 /// a guard on the same event could not.
 fn payload_accessor(lang: Language, event: &str) -> String {
-    let variant = filters::to_event_variant(event.to_string());
+    let variant = member_spelling::to_event_variant(event.to_string());
     match lang {
         // Bound by the payload-sum `match` arm emitted around the call.
         Language::Rust => "ev".to_string(),
@@ -3869,7 +3876,7 @@ fn payload_accessor(lang: Language, event: &str) -> String {
         Language::Python => "_p".to_string(),
         // docs/adr/0124, D1: the data of the event being processed, owned or
         // lent alike.
-        Language::C11 => crate::forge::generator::c11_event_data_read(
+        Language::C11 => crate::forge::payload_names::c11_event_data_read(
             &event.replace(['.', '-'], "_").to_lowercase(),
         ),
         Language::Swift => no_swift_emitter("payload_accessor"),
@@ -3956,7 +3963,7 @@ fn guard_payload(
     inner: Guarded<'_>,
     raises_error: bool,
 ) -> String {
-    let variant = filters::to_event_variant(event.to_string());
+    let variant = member_spelling::to_event_variant(event.to_string());
     // §scxml-3.12.2: `error.execution` is the processor's own signal for errors
     // "internal to the execution of the document, such as those arising from
     // expression evaluation", and it MUST go on the internal event queue — where
@@ -3979,7 +3986,7 @@ fn guard_payload(
         Language::Rust => {
             // docs/adr/0124: the data the hook is handed, owned by a queue or
             // lent by a host alike.
-            let enum_name = crate::forge::generator::rust_event_data_enum(machine_name);
+            let enum_name = crate::forge::payload_names::rust_event_data_enum(machine_name);
             let otherwise = if raises_error {
                 format!(
                     "engine.raise_platform_error(\
@@ -4053,7 +4060,7 @@ fn guard_payload(
             format!("(pending{variant}Payload?.let {{ {taken} }} ?: run {{ {otherwise}true }})")
         }
         Language::Python => {
-            let snake = filters::to_snake_case(event.to_string());
+            let snake = letter_case::to_snake_case(event.to_string());
             // A block of its own, whose lines the dispatcher indents one by one
             // (`actions/native_action.py.jinja2`): the call, or the `try` block
             // that receives a failing argument of a `sce-static` machine's call,
@@ -4110,7 +4117,7 @@ fn guard_payload(
             format!(
                 "if ({}.tag == {upper}_PAYLOAD_{token}) \
                  {{\n    {body}\n}} else {{{otherwise}\n    return;\n}}",
-                crate::forge::generator::C11_EVENT_DATA
+                crate::forge::payload_names::C11_EVENT_DATA
             )
         }
         Language::Swift => no_swift_emitter("guard_payload"),
@@ -4563,7 +4570,7 @@ fn swift_recording_host(
     let mut held = String::new();
     for input in inputs {
         let HostInput { id, method, ty, .. } = input;
-        let pascal = filters::to_pascal_case(id.clone());
+        let pascal = letter_case::to_pascal_case(id.clone());
         let stored = format!("input{pascal}");
         held.push_str(&format!("    private var {stored}: {ty}?\n"));
         methods.push_str(&format!(
@@ -4627,7 +4634,7 @@ fn kotlin_recording_host(
     let mut sources = String::new();
     for child in children {
         let method = method_name(lang, &child.operation);
-        let variant = filters::to_pascal_case(method.clone());
+        let variant = letter_case::to_pascal_case(method.clone());
         let source = format!("{method}Source");
         sources.push_str(&format!(
             "    /** Answers the host [{}] is asked for; the test keeps what it answers. */\n    \
@@ -4648,7 +4655,7 @@ fn kotlin_recording_host(
     };
     for (name, sig) in sigs {
         let method = method_name(lang, name);
-        let variant = filters::to_pascal_case(method.clone());
+        let variant = letter_case::to_pascal_case(method.clone());
         let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
         // A `bytes` argument arrives as a `ByteArray`, which a data class
         // compares by reference; it is recorded as a copy in a `List<Byte>`,
@@ -4698,7 +4705,7 @@ fn kotlin_recording_host(
     let mut held = String::new();
     for input in inputs {
         let HostInput { id, method, ty, .. } = input;
-        let pascal = filters::to_pascal_case(id.clone());
+        let pascal = letter_case::to_pascal_case(id.clone());
         let stored = format!("input{pascal}");
         held.push_str(&format!(
             "    private var {stored}: {ty}? = null\n\n    \
@@ -4836,7 +4843,7 @@ fn rust_recording_host(
     let mut told_arms = String::new();
     for child in children {
         let method = method_name(lang, &child.operation);
-        let variant = filters::to_pascal_case(method.clone());
+        let variant = letter_case::to_pascal_case(method.clone());
         let assoc = child.associated_type();
         let param = format!("{assoc}Host");
         type_params.push(param.clone());
@@ -4855,10 +4862,10 @@ fn rust_recording_host(
     }
     for (name, sig) in sigs {
         let method = method_name(lang, name);
-        let variant = filters::to_pascal_case(method.clone());
+        let variant = letter_case::to_pascal_case(method.clone());
         let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
         let sep = if params.is_empty() { "" } else { ", " };
-        let told_name = filters::escape_rust(name.clone());
+        let told_name = literal_escape::escape_rust(name.clone());
         if sig.is_empty() {
             variants.push_str(&format!("    {variant},\n"));
             told_arms.push_str(&format!(
@@ -4914,7 +4921,7 @@ fn rust_recording_host(
                 };
                 format!(
                     "                        (\"{}\".to_string(), {value}),\n",
-                    filters::escape_rust(n.clone())
+                    literal_escape::escape_rust(n.clone())
                 )
             })
             .collect();
@@ -7091,11 +7098,11 @@ mod tests {
     #[test]
     fn no_backend_spells_two_acts_or_two_arguments_the_folds_keep_apart_as_one() {
         for &lang in Language::ALL {
-            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+            crate::test_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
                 &format!("{lang:?}: the method of a host action"),
                 |name| Some(method_name(lang, name)),
             );
-            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+            crate::test_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
                 &format!("{lang:?}: the parameter of an argument"),
                 |name| Some(param_ident(lang, name)),
             );

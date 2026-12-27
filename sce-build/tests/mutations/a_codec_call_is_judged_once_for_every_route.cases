@@ -28,8 +28,8 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test an_algorithm_calls_the_decode_and_encode_of_a_codec_it_imports
-mutation_targets sce-build/src/forge/codec_call.rs sce-build/src/forge/static_datamodel.rs sce-build/src/lib.rs sce-build/src/forge/parser.rs
-mutation_targets sce-build/src/forge/rust_codec_call.rs sce-build/src/forge/generator.rs sce-build/src/forge/expr.rs sce-build/src/forge/codegen_matrix.rs
+mutation_targets sce-build/src/forge/codec_call.rs sce-build/src/forge/static_datamodel.rs sce-build/crates/emit/src/lib.rs sce-build/src/forge/parser.rs
+mutation_targets sce-build/src/forge/rust_codec_call.rs sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/algorithm_types.rs sce-build/src/forge/expr.rs sce-build/src/forge/codegen_matrix.rs
 mutation_oracles sce-build/tests/an_algorithm_calls_the_decode_and_encode_of_a_codec_it_imports.rs
 
 mutation_case "a call that can fail stands in an algorithm that cannot" <<'PY'
@@ -111,7 +111,7 @@ edit("sce-build/src/forge/static_datamodel.rs",
 PY
 
 mutation_case "a lane judges the body before it refuses the call by name" <<'PY'
-edit("sce-build/src/lib.rs",
+edit("sce-build/crates/emit/src/lib.rs",
      r'''        forge::codec_call::reject_in_unsupported_lang(m, &import_ctx, language)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;''',
      r'''        let _ = language;''')
@@ -124,7 +124,7 @@ edit("sce-build/src/forge/parser.rs",
 PY
 
 mutation_case "a backend that holds no record of a codec is not asked why" <<'PY'
-edit("sce-build/src/lib.rs",
+edit("sce-build/crates/emit/src/lib.rs",
      r'''                    Err(unheld) => ctx.record_composed = Some(unheld),''',
      r'''                    Err(_) => {}''')
 PY
@@ -166,7 +166,7 @@ edit("sce-build/src/forge/codegen_matrix.rs",
 PY
 
 mutation_case "the judges of a body are not taught the call of a codec" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/src/forge/algorithm_types.rs",
      r'''        for (name, signature) in &self.codec_calls {''',
      r'''        for (name, signature) in self.codec_calls.iter().take(0) {''')
 PY
@@ -178,7 +178,7 @@ edit("sce-build/src/forge/expr.rs",
 PY
 
 mutation_case "a Rust parameter takes the value of a codec and is not lent it" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        && (!record.lists.is_empty() || record.codec_value)''',
      r'''        && (!record.lists.is_empty() || (record.codec_value && record.fields.is_empty()))''')
 PY
@@ -198,7 +198,7 @@ PY
 # A body that calls a codec is never a lone return, so it is held larger than
 # its call and carries no inline hint (docs/adr/0219, D4).
 mutation_case "a Rust body that calls a codec is hinted inline" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        }] => no_larger_than_a_call(text),
         _ => false,''',
      r'''        }] => no_larger_than_a_call(text),

@@ -40,7 +40,7 @@ use crate::forge::model::{CodecModel, ForgeDocument};
 /// 32 bits and not 16: among 100 chains two come to one number of 16 bits in 7
 /// sets of 100, and to one of 32 in one of some 870,000, and the rule of a
 /// chain grows by two bytes for it (docs/adr/0225 holds the table).
-pub(crate) fn number(codec: &str, field: &str) -> u32 {
+pub fn number(codec: &str, field: &str) -> u32 {
     let digest = Sha256::digest(format!("{codec}.{field}").as_bytes());
     digest
         .iter()
@@ -82,7 +82,7 @@ impl SetChain {
 /// The chains of a set, by the number of the site of each: the one place that
 /// asks whether two of them are one number.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ChainSites {
+pub struct ChainSites {
     held: BTreeMap<u32, SetChain>,
 }
 
@@ -91,7 +91,7 @@ impl ChainSites {
     /// with none, each at what `at` answers for the row of the text the
     /// document was read from: the row of the file, where the text is one a
     /// preprocessor made of it.
-    pub(crate) fn hold(
+    pub fn hold(
         &mut self,
         document: &ForgeDocument,
         at: impl Fn(Option<u32>) -> SourceLocation,
@@ -165,7 +165,7 @@ pub(crate) fn collision<'c>(
 /// names of the chains of `scope` from: the one text of the names of
 /// `chains`, each a codec's document name and the id of its chain's field, and
 /// where each chain's two names end in it, beside its number.
-pub(crate) fn names_context<'c>(
+pub fn names_context<'c>(
     chains: impl IntoIterator<Item = (&'c str, &'c str)>,
     scope: &str,
 ) -> serde_json::Value {
@@ -186,7 +186,7 @@ pub(crate) fn names_context<'c>(
 
 /// The number `number` as the generated Rust writes it: hexadecimal, eight
 /// digits.
-pub(crate) fn literal(number: u32) -> String {
+pub fn literal(number: u32) -> String {
     format!("{number:#010x}")
 }
 

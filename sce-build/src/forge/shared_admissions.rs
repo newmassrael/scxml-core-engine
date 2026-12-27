@@ -35,10 +35,11 @@
 //! one that reads by a type of its own module holds its own type's and shares
 //! nothing. A document generated alone is a set of one, which shares nothing.
 
+use crate::forge::chain_admission::AdmissionSpans;
 use std::collections::BTreeMap;
 
 use crate::forge::body_reads::SetCodec;
-use crate::forge::generator::AdmissionSpans;
+
 use crate::forge::model::{BitSize, CodecField, CodecModel};
 use crate::forge::shared_chain_bodies::{chain_body_reads, SetChainBodies};
 
@@ -52,7 +53,7 @@ type SharedKnown = (u64, bool, Option<String>);
 /// site (docs/adr/0225, D1 and D7).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SharedAdmission {
-    /// The identities the chain knows, ascending ([`AdmissionSpans::known`]).
+    /// The identities the chain knows, ascending ([`crate::forge::chain_admission::AdmissionSpans::known`]).
     known: Vec<SharedKnown>,
     /// The lowest bit of the identity in the carrier.
     id_shift: u32,
@@ -105,7 +106,7 @@ impl SharedAdmission {
     /// `numbers` holds for it, which start at `at` in the table of the bodies
     /// of its set, each body `body_at` bytes into its entry, as
     /// `ChainAdmit::reading` prints it.
-    pub(crate) fn reading(self, numbers: &[u8], (at, body_at): (u16, u32)) -> Self {
+    pub fn reading(self, numbers: &[u8], (at, body_at): (u16, u32)) -> Self {
         Self {
             bodies: numbers.to_vec(),
             bodies_at: Some(at),
@@ -155,7 +156,7 @@ impl SharedAdmission {
 
     /// The name the set tells the admission by among those over its entry
     /// codec: `CHAIN_ADMIT_` and its digest.
-    pub(crate) fn name(&self) -> String {
+    pub fn name(&self) -> String {
         format!("CHAIN_ADMIT_{}", self.digest())
     }
 }
@@ -309,9 +310,12 @@ fn admission_of(chain: &CodecField, entry: &CodecModel) -> Option<SharedAdmissio
     else {
         return None;
     };
-    let spans =
-        crate::forge::generator::resolve_chain_admission(identifier, admission, &entry.fields)
-            .ok()?;
+    let spans = crate::forge::chain_admission::resolve_chain_admission(
+        identifier,
+        admission,
+        &entry.fields,
+    )
+    .ok()?;
     Some(SharedAdmission::of(&spans))
 }
 
@@ -360,7 +364,7 @@ mod tests {
     /// The spans of a chain that knows 0x1 and 0x2, reading the body of 0x2 by
     /// the codec `body` where it names one.
     fn spans(body: Option<&str>) -> AdmissionSpans {
-        use crate::forge::generator::KnownSpan;
+        use crate::forge::chain_admission::KnownSpan;
         AdmissionSpans {
             carrier: "header".to_string(),
             id_shift: 0,

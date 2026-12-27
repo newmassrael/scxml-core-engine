@@ -7,7 +7,7 @@
 //! The general search is the definition of what is linearizable; the
 //! specialised checker is admitted only while it gives the same verdict class
 //! (linearizable, not linearizable, malformed) on every history, and the proof
-//! in `sce-build/src/broadcast_history/specialised.rs` says why it does. This
+//! in `sce-build/crates/emit/src/broadcast_history/specialised.rs` says why it does. This
 //! file is the other half: what a test can show of the proof's code. It tries
 //!
 //! - histories produced by simulating the sequential log under random

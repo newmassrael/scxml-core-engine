@@ -198,7 +198,7 @@ pub fn kinds_closed(model: &SCXMLModel) -> BTreeSet<usize> {
 pub(crate) fn c11_close_fn(machine: &str, alias: &str) -> String {
     format!(
         "{machine}_link_close_{}",
-        crate::filters::to_c11_lower_ident(alias.into())
+        crate::member_spelling::to_c11_lower_ident(alias.into())
     )
 }
 

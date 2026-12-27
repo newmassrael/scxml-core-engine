@@ -25,13 +25,13 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test a_static_datamodel_lowers_for_the_interpreter
-mutation_targets sce-build/src/forge/static_js.rs sce-build/src/forge/static_lowering.rs sce-build/src/parser.rs
+mutation_targets sce-build/crates/emit/src/forge/static_js.rs sce-build/src/forge/static_lowering.rs sce-build/src/parser.rs
 mutation_oracles sce-build/tests/a_static_datamodel_lowers_for_the_interpreter.rs
 
 # A `<send>` that carries a `<param>` is refused again, as it was before the
 # pairs were lowered: both fixtures leave the replay.
 mutation_case "a send's params are refused" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "        \"send\" => None,\n",
      "        \"send\" if !action.params.is_empty() => {\n            Some(\"a <send> that carries <param>\".to_string())\n        }\n        \"send\" => None,\n")
 PY
@@ -39,7 +39,7 @@ PY
 # An enum value has no name to cross as: a `<param>` that holds one is refused by
 # the walk, and the fixture that sends one leaves the replay.
 mutation_case "an enum value has no wire name" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    fn enum_wire_name(&self, _alias: &str, value: &str) -> Option<String> {\n        Some(value.to_string())\n    }\n",
      "    fn enum_wire_name(&self, _alias: &str, _value: &str) -> Option<String> {\n        None\n    }\n")
 PY
@@ -68,7 +68,7 @@ PY
 # The `<content expr>` of a `<send>` is refused again, as it was before a record
 # was carried as its fields: the fixture that sends one leaves the replay.
 mutation_case "a send's content expr is refused" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "        // The pairs of its `<param>`s are expressions the walk lowers, in the\n        // attribute each is written in, and the Interpreter's own `<send>` reads\n        // them once, when it runs. A `<content expr>` the judge let through names\n        // a record, which the walk rewrites to the object of the pairs the\n        // generated backends carry (`note_content_record`); or one value, which\n        // that `<send>` reads as the event's data, as the generated backends\n        // carry it whole.\n        \"send\" => None,\n",
      "        \"send\" if !action.contentexpr.is_empty() => {\n            Some(\"a <send> that carries <content expr>\".to_string())\n        }\n        \"send\" => None,\n")
 PY
@@ -83,7 +83,7 @@ edit("sce-build/src/forge/static_lowering.rs",
 PY
 
 mutation_case "a donedata content expr is refused" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "                match &done.content {\n                    DoneDataContent::InlineText(_) if done.content_text_spelling.is_none() => {",
      "                match &done.content {\n                    DoneDataContent::Expression(_) => {\n                        return Some(format!(\"the <donedata><content expr> of state `{}`\", state.id));\n                    }\n                    DoneDataContent::InlineText(_) if done.content_text_spelling.is_none() => {")
 PY
@@ -91,7 +91,7 @@ PY
 # A `<final>` that carries a `<donedata>` is refused again, as it was before its
 # pairs were lowered: both donedata fixtures leave the replay.
 mutation_case "a final's donedata is refused" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "            if let Some(done) = &state.donedata {\n                match &done.content {\n",
      "            if let Some(done) = &state.donedata {\n                if done.params.len() < usize::MAX {\n                    return Some(format!(\"the <donedata> of state `{}`\", state.id));\n                }\n                match &done.content {\n")
 PY
@@ -107,7 +107,7 @@ PY
 # A `<content>` that holds an element is no longer refused: the engine would read
 # it as a document where the generated backends carry it as a string.
 mutation_case "a content holding an element is lowered" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "                    DoneDataContent::InlineText(_) if done.content_text_spelling.is_none() => {\n",
      "                    DoneDataContent::InlineText(_) if false => {\n")
 PY
@@ -115,7 +115,7 @@ PY
 # An inline child is left as its author wrote it, a `sce-static` document that the
 # Interpreter refuses when it starts the child.
 mutation_case "an inline child is not lowered" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "            let lowered = lower_parsed(xml, child, &child_label, base_dir)?;\n",
      "            let _ = (&child_label, base_dir, child);\n            let lowered = xml.to_string();\n")
 PY
@@ -132,7 +132,7 @@ PY
 # A child named by `src` is not started: the parent is lowered alone, and starts a
 # file nobody wrote beside it.
 mutation_case "a child named by src is not lowered beside its parent" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "                        _ => into.extend(src_child(info).map(|child| Started {\n",
      "                        _ => into.extend(src_child(info).filter(|_| false).map(|child| Started {\n")
 PY
@@ -141,7 +141,7 @@ PY
 # the author wrote it: the lowered parent starts a library name or a `file:` path
 # the Interpreter cannot load from the set's directory.
 mutation_case "a src is not rewritten to the file its child is written as" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "            if child.written == file_name {\n",
      "            if child.written == file_name || !file_name.is_empty() {\n")
 PY
@@ -149,7 +149,7 @@ PY
 # A `src` that names a Mesh peer is taken for a file of that name, which the
 # lowering then fails to read instead of refusing the construct by name.
 mutation_case "a src naming a peer is taken for a file" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    if written.starts_with('#') {\n        return None;\n    }\n",
      "")
 PY
@@ -157,14 +157,14 @@ PY
 # A document lowered from memory alone that starts another is lowered into a parent
 # that starts a file nobody wrote.
 mutation_case "a document from memory that starts another is lowered alone" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    if let Some(Started { stem, .. }) = started.first() {\n",
      "    if let Some(Started { stem, .. }) = started.first().filter(|_| false) {\n")
 PY
 
 # A `namelist` name that hands a child a string it bounds is no longer refused.
 mutation_case "a bounded namelist string is not refused" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    namelist.split_whitespace().find(|name| {\n",
      "    namelist.split_whitespace().filter(|_| false).find(|name| {\n")
 PY
@@ -180,7 +180,7 @@ PY
 # A `<send>` whose `<content>` holds an element is no longer refused: the engine
 # would read it as a document where the generated backends carry it as a string.
 mutation_case "a send content holding an element is lowered" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "        \"send\" if !action.content.trim().is_empty() && action.content_text_spelling.is_none() => {\n",
      "        \"send\" if false => {\n")
 PY
@@ -189,13 +189,13 @@ PY
 # before the engine was given the expression to evaluate: the fixture that sends
 # one leaves the replay.
 mutation_case "a send's delayexpr is refused" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    fn lowers_delay_expr(&self) -> bool {\n        true\n    }\n",
      "    fn lowers_delay_expr(&self) -> bool {\n        false\n    }\n")
 PY
 
 mutation_case "a send's eventexpr is refused" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    fn lowers_event_expr(&self) -> bool {\n        true\n    }\n",
      "    fn lowers_event_expr(&self) -> bool {\n        false\n    }\n")
 PY
@@ -203,7 +203,7 @@ PY
 # A `<cancel>` whose send id is an expression is refused again: the fixture that
 # cancels by one leaves the replay.
 mutation_case "a cancel's sendidexpr is refused" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    fn lowers_cancel_expr(&self) -> bool {\n        true\n    }\n",
      "    fn lowers_cancel_expr(&self) -> bool {\n        false\n    }\n")
 PY
@@ -215,7 +215,7 @@ PY
 # The `srcexpr` is left as the author wrote it: the Interpreter would load the
 # value as a path, and the set holds no call that names the lowered candidate.
 mutation_case "a hybrid srcexpr is left as the author wrote it" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "        Some(format!(\n            \"{RUNTIME_GLOBAL}.candidate({native_src}, [{}])\",\n            names.join(\", \")\n        ))\n",
      "        let _ = (native_src, &names);\n        None\n")
 PY
@@ -224,7 +224,7 @@ PY
 # one expression in an attribute, so the candidate that took it the other way
 # would be handed the first's bound without a word.
 mutation_case "an argument the candidates take two ways is lowered once" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "                if *text == site.text {\n                    continue;\n                }\n",
      "                if *text == site.text || true {\n                    continue;\n                }\n")
 PY
@@ -232,7 +232,7 @@ PY
 # A `namelist` name that lands in a string a candidate bounds is carried as the
 # Interpreter holds it, with no expression to carry the bound.
 mutation_case "a namelist name a candidate bounds is carried as it is held" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    info.candidates.iter().find_map(|candidate| {\n        let declared = candidate.child_static_variables.as_deref().unwrap_or(&[]);\n        bounded_namelist_name(&info.namelist, declared)",
      "    info.candidates.iter().find_map(|candidate| {\n        let declared = candidate.child_static_variables.as_deref().unwrap_or(&[]);\n        bounded_namelist_name(\"\", declared)")
 PY
@@ -240,7 +240,7 @@ PY
 # Two candidates of one stem stand in one directory: the lowered one written
 # second overwrites the first, and a value names either.
 mutation_case "two candidates of one stem are taken for one file" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    a == b || crate::forge::stdlib::identity(a) == crate::forge::stdlib::identity(b)\n",
      "    !b.as_os_str().is_empty() || crate::forge::stdlib::identity(a) == crate::forge::stdlib::identity(b)\n")
 PY
@@ -248,7 +248,7 @@ PY
 # The documents a started document names are not lowered: only the first ring of
 # the set is written, and what the second starts is not there to load.
 mutation_case "the candidates of a candidate are not lowered" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "                    pending.push_back((next, name));\n",
      "                    let _ = (next, name);\n")
 PY
@@ -265,7 +265,7 @@ PY
 # One document is asked for and the set is handed back as its first: the
 # candidates it would have to start are silently missing.
 mutation_case "a set is handed back as its first document" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    if set.len() > 1 {\n",
      "    if set.len() > 1 && false {\n")
 PY
@@ -276,13 +276,13 @@ PY
 # cases put a read by the bare name back: the predicate of a guard, and the
 # digits of a 64-bit integer a `<param>` carries.
 mutation_case "a guard reads the predicate by a name a variable can have" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    fn in_function(&self) -> &'static str {\n        HELD_IN\n    }\n",
      "    fn in_function(&self) -> &'static str {\n        let _ = HELD_IN;\n        \"In\"\n    }\n")
 PY
 
 mutation_case "a 64-bit param is written by a name a variable can have" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "format!(\"{HELD_STRING}({})\", without_out(value))",
      "format!(\"String({})\", without_out(value))")
 PY

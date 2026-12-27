@@ -229,7 +229,7 @@ impl Measure {
 /// largest `u64` past it, so that an absurd declaration keeps a bound and
 /// never a wrapped, smaller one. Every atom of a frame's term has its number
 /// at this build.
-pub(crate) fn frame_bytes(term: &Term) -> u64 {
+pub fn frame_bytes(term: &Term) -> u64 {
     term.at_build()
         .map_or(u64::MAX, |bytes| u64::try_from(bytes).unwrap_or(u64::MAX))
 }
@@ -691,9 +691,9 @@ fn body_can_take_no_bytes(codec: &SizedCodec, alias: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document_source::DocumentLabel;
     use crate::forge::model::ForgeDocument;
     use crate::forge::parser::parse_forge;
-    use crate::DocumentLabel;
 
     /// A codec document: `attrs` follow `sce:kind="codec"` on the root, `imports`
     /// are the `<sce:import>` lines and `body` the data model's elements.

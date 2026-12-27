@@ -44,7 +44,7 @@ use std::fmt;
 
 /// An ECMAScript expression the emitter writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum JsExpr {
+pub enum JsExpr {
     /// Text written as it is that stands as one operand: a literal, a name, a
     /// dotted path, or a fragment its writer made one
     /// ([`super::ExprKind::Raw`]).
@@ -82,7 +82,7 @@ pub(crate) enum JsExpr {
 
 /// The prefix operators the emitter writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum JsUnOp {
+pub enum JsUnOp {
     /// `-`
     Neg,
     /// `+`
@@ -103,7 +103,7 @@ impl JsUnOp {
 
 /// The binary operators of ECMAScript the emitter has a spelling for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum JsBinOp {
+pub enum JsBinOp {
     Mul,
     Div,
     Mod,
@@ -127,7 +127,7 @@ pub(crate) enum JsBinOp {
 
 impl JsBinOp {
     /// The operator as ECMAScript spells it.
-    pub(crate) fn token(self) -> &'static str {
+    pub fn token(self) -> &'static str {
         match self {
             Self::Mul => "*",
             Self::Div => "/",
@@ -221,7 +221,7 @@ impl JsExpr {
     }
 
     /// A call of `callee` with `args`.
-    pub(crate) fn call(callee: JsExpr, args: Vec<JsExpr>) -> Self {
+    pub fn call(callee: JsExpr, args: Vec<JsExpr>) -> Self {
         Self::Call {
             callee: Box::new(callee),
             args,
@@ -234,7 +234,7 @@ impl JsExpr {
     }
 
     /// The member `name` of this value.
-    pub(crate) fn member(self, name: impl Into<String>) -> Self {
+    pub fn member(self, name: impl Into<String>) -> Self {
         Self::Member {
             base: Box::new(self),
             name: name.into(),
@@ -276,7 +276,7 @@ impl JsExpr {
     }
 
     /// A function of no parameter that answers `body`.
-    pub(crate) fn function(body: JsExpr) -> Self {
+    pub fn function(body: JsExpr) -> Self {
         Self::Function(Box::new(body))
     }
 

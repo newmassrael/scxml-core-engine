@@ -29,7 +29,7 @@ fn request_sites() -> BodyReadSites {
         .join("codec_zenoh_request.scxml")
         .display()
         .to_string();
-    BodyReadSites::of_documents(&[document], &[], |_| false)
+    sce_build::forge::body_reads::of_documents(&[document], &[], |_| false)
 }
 
 /// The Rust the codec `name` generates under `options`, every file joined.

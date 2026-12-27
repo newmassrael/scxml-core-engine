@@ -1,7 +1,7 @@
 # SCE Mesh §14 rule 12 — two partitions claim the same <parallel> root.
 #
 # Expected diagnostic: mesh/partition-parallel-root-ambiguous
-# Fires from: sce-build/src/mesh/partitions.rs
+# Fires from: sce-build/crates/emit/src/mesh/partitions.rs
 #             validate_parallel_root_designation — Pass 2a
 #
 # Both motor_left and motor_right claim <parallel id="root">. Tracker

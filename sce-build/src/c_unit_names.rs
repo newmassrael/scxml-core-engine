@@ -63,7 +63,7 @@ use crate::forge::error::{
     CIdentifierCollision, ForgeError, Located, ManifestError, RelatedRole, RelatedSite,
     SourceLocation,
 };
-use crate::generator::Language;
+use crate::language::Language;
 
 /// One file a unit writes: the document it was generated from, the path the
 /// unit writes it at (which an `#include "..."` of another file of the unit

@@ -21,7 +21,7 @@
  *   - A bare-metal deployment's: a UART, a ring buffer, or nothing at all.
  *
  * A machine that logs nothing references neither, and states no `log`
- * requirement (`RuntimeRequirement::Log`, sce-build/src/generator.rs), so a
+ * requirement (`RuntimeRequirement::Log`, sce-build/crates/emit/src/generator.rs), so a
  * deployment learns what it must define from what its machines state and from
  * the link.
  */

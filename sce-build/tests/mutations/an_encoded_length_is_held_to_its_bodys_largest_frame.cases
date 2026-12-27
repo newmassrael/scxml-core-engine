@@ -17,7 +17,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test an_encoded_length_is_held_to_its_bodys_largest_frame
-mutation_targets sce-build/src/forge/codec_totality.rs sce-build/src/lib.rs
+mutation_targets sce-build/src/forge/codec_totality.rs sce-build/src/forge/imported_codec.rs sce-build/crates/emit/src/lib.rs
 mutation_oracles sce-build/src/forge/codec_totality.rs sce-build/tests/an_encoded_length_is_held_to_its_bodys_largest_frame.rs
 
 # The defect this landing repays: an encoded length is past every field
@@ -76,7 +76,7 @@ PY
 # `a_size_that_holds_every_frame_of_its_body_refuses_nothing`, which compiles
 # the document on every backend.
 mutation_case "an enriched import has no largest frame" <<'PY'
-edit("sce-build/src/lib.rs",
+edit("sce-build/crates/emit/src/lib.rs",
      r'''                ctx.codec_largest_encoded_bytes =
                     Some(forge::codec_size::largest_encoded_bytes(&sized));''',
      r'''                ctx.codec_largest_encoded_bytes =
@@ -87,21 +87,15 @@ PY
 # whose size holds its body is one that may fail to whatever holds it. Killed
 # by `a_codec_that_holds_such_a_size_refuses_nothing_either`.
 mutation_case "a held codec's body has no largest frame" <<'PY'
-edit("sce-build/src/lib.rs",
-     r'''            Some(forge::codec_size::largest_encoded_bytes(&sized_codec(
-                inner.model,
-                inner.imports,
-                inner.base_dir,
-                inner.visited,
-            )))
+edit("sce-build/src/forge/imported_codec.rs",
+     r'''            Some(crate::forge::codec_size::largest_encoded_bytes(
+                &sized_codec(inner.model, inner.imports, inner.base_dir, inner.visited),
+            ))
         })
     }''',
-     r'''            Some(forge::codec_size::largest_encoded_bytes(&sized_codec(
-                inner.model,
-                inner.imports,
-                inner.base_dir,
-                inner.visited,
-            )))
+     r'''            Some(crate::forge::codec_size::largest_encoded_bytes(
+                &sized_codec(inner.model, inner.imports, inner.base_dir, inner.visited),
+            ))
         })
         .filter(|_| false)
     }''')

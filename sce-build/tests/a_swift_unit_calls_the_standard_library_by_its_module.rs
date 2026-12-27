@@ -197,23 +197,22 @@ fn no_swift_template_calls_a_function_of_the_standard_library_bare() {
 
 #[test]
 fn no_swift_emitter_calls_a_function_of_the_standard_library_bare() {
-    let source = repo_root().join("sce-build/src");
     // The sources that write Swift alone: every call they spell is Swift's.
     let swift_only = [
-        "forge/composed_lowering/swift.rs",
-        "forge/expr/swift.rs",
-        "forge/expr/swift_tree.rs",
-        "forge/generator/swift_codec.rs",
-        "forge/generator/swift_codec/source.rs",
-        "forge/generator/swift_codec/source_case.rs",
-        "forge/generator/swift_test_tables.rs",
-        "forge/generator/swift_test_template.rs",
+        "sce-build/src/forge/composed_lowering/swift.rs",
+        "sce-build/src/forge/expr/swift.rs",
+        "sce-build/src/forge/expr/swift_tree.rs",
+        "sce-build/crates/emit/src/forge/generator/swift_codec.rs",
+        "sce-build/crates/emit/src/forge/generator/swift_codec/source.rs",
+        "sce-build/crates/emit/src/forge/generator/swift_codec/source_case.rs",
+        "sce-build/crates/emit/src/forge/generator/swift_test_tables.rs",
+        "sce-build/crates/emit/src/forge/generator/swift_test_template.rs",
     ];
     let every = bare_call(SWIFT_MODULE_FUNCTIONS);
     let mut bare: Vec<String> = swift_only
         .iter()
         .flat_map(|file| {
-            let path = source.join(file);
+            let path = repo_root().join(file);
             let text = fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
             bare_calls_in(&path, &text, &every)

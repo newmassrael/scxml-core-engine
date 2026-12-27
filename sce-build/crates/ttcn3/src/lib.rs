@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // sce-gen-ttcn3 — the generator's export of a test suite to TTCN-3
-// (docs/adr/0245). It stands on the core, whose names its root brings in, so a
-// path `crate::forge::x` of the export names what it names in the core. The
+// (docs/adr/0245). It stands on the emitter, whose names and the core's its root
+// brings in, so a path `crate::forge::x` of the export names what it names there. The
 // library `sce-build` gives it on as `sce_build::ttcn3_export`.
 
 // This is an internal crate of the generator, and its documentation is built with
@@ -13,7 +13,7 @@
 // the crate can say so.
 #![allow(rustdoc::private_intra_doc_links)]
 
-use sce_gen_core::*;
+use sce_gen_emit::*;
 
 // The TTCN-3 export of a test suite (docs/adr/0091, docs/SCE_TEST_PROFILE.md
 // §9.5): a translation of the documents of the test profile into TTCN-3

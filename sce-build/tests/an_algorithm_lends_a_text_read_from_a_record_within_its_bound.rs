@@ -230,7 +230,7 @@ const INPUT_ONLY: &[Imported] = &[("event-schema", "probe_input", "Input")];
 /// A record parameter's text field is lent within the bound its schema
 /// declares, in both forms of the call, and refused where the parameter takes
 /// less. Red where `AlgorithmTypes::type_ctx` holds no record parameter in
-/// `TypeCtx::held_records` (`sce-build/src/forge/generator.rs`), or where
+/// `TypeCtx::held_records` (`sce-build/crates/emit/src/forge/generator.rs`), or where
 /// `text_bound::place_bound` reads a place by `TypeCtx::value_of` alone.
 #[test]
 fn a_record_parameters_text_field_is_lent_within_its_schemas_bound() {
@@ -353,8 +353,8 @@ fn pattern_refused(spelled: &str) -> String {
 /// the bound the element's document declares, and a refusal names the limit
 /// that moves it. Red where `AlgorithmTypes::type_ctx` holds no collection's
 /// item in `TypeCtx::held_records`, where `AlgorithmTypes::collect` holds no
-/// element in its `held_scope` (`sce-build/src/forge/generator.rs`), or where
-/// `collection_element` gives the element no `bounds` (`sce-build/src/lib.rs`).
+/// element in its `held_scope` (`sce-build/crates/emit/src/forge/generator.rs`), or where
+/// `collection_element` gives the element no `bounds` (`sce-build/crates/emit/src/lib.rs`).
 #[test]
 fn a_collection_items_text_field_is_lent_within_its_elements_bound() {
     held_to_the_field(

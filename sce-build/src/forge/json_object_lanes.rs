@@ -28,7 +28,7 @@ use crate::forge::value_type::{
     json_object_unserved, json_object_unserved_on, record_held_json_object, JsonObjectType,
     ScopedUnion, ValueType,
 };
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::{Datamodel, SCXMLModel};
 
 /// A JSON object of no schema a document holds.

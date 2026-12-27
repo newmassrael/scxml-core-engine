@@ -7,7 +7,7 @@
 //
 // kotlinc cuts such a string into pieces that each fit, and builds it back when
 // the code runs (where in the compiler is written at `kotlin_string_val`, in
-// sce-build/src/filters.rs). These two machines are the evidence that it does on
+// sce-build/crates/emit/src/filters.rs). These two machines are the evidence that it does on
 // this build: that they compile is half of it, and the other half is each text
 // read back from the running machine and compared with the document's own, read
 // here with the JDK's XML parser rather than spelled again. A text the document

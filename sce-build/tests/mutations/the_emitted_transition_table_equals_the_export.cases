@@ -33,7 +33,7 @@ mutation_targets tools/codegen/templates/go/state_machine.go.jinja2
 mutation_targets tools/codegen/templates/kotlin/state_machine.kt.jinja2
 mutation_targets tools/codegen/templates/python/state_machine.py.jinja2
 mutation_targets tools/codegen/templates/swift/state_machine.swift.jinja2
-mutation_targets sce-build/src/filters.rs
+mutation_targets sce-build/src/literal_escape.rs
 mutation_oracles sce-build/tests/the_emitted_transition_table_equals_the_export.rs
 
 # ── The position of the transition: one past what the design says ──
@@ -115,7 +115,7 @@ PY
 # ── The `$` of an annotation: written as typed, so the compiler reads it ──
 
 mutation_case "Kotlin writes a dollar sign in an annotation as it was typed" <<'PY'
-edit("sce-build/src/filters.rs",
+edit("sce-build/src/literal_escape.rs",
      r'''            '"' => out.push_str("\\\""),
             '$' => out.push_str("\\$"),
 ''',

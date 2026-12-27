@@ -4032,8 +4032,8 @@ dependencies = [
  "regex",
  "roxmltree",
  "sce-codegen-build",
- "sce-gen-core",
  "sce-gen-diagram",
+ "sce-gen-emit",
  "sce-gen-formal",
  "sce-gen-ttcn3",
  "sce-repository-tests",
@@ -4139,7 +4139,6 @@ dependencies = [
  "jsonschema",
  "libxml",
  "minijinja",
- "minijinja-contrib",
  "proc-macro2",
  "quote",
  "regex",
@@ -4161,7 +4160,6 @@ dependencies = [
  "thiserror 2.0.18",
  "tree-sitter",
  "tree-sitter-swift",
- "yaml-rust2",
 ]
 
 [[package]]
@@ -4169,9 +4167,30 @@ name = "sce-gen-diagram"
 version = "0.1.0"
 dependencies = [
  "jsonschema",
- "sce-gen-core",
+ "sce-gen-emit",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "sce-gen-emit"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "minijinja",
+ "minijinja-contrib",
+ "regex",
+ "roxmltree",
+ "sce-gen-core",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
+ "syn 2.0.117",
+ "tempfile",
+ "thiserror 2.0.18",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -4186,7 +4205,7 @@ dependencies = [
  "quote",
  "regex",
  "rustix",
- "sce-gen-core",
+ "sce-gen-emit",
  "sce-rust-crypto",
  "sce-rust-regexp",
  "sce-rust-runtime",
@@ -4215,7 +4234,7 @@ name = "sce-gen-ttcn3"
 version = "0.1.0"
 dependencies = [
  "minijinja",
- "sce-gen-core",
+ "sce-gen-emit",
  "sce-rust-runtime",
  "serde",
  "serde_json",

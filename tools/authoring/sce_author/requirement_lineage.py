@@ -10,7 +10,7 @@ which requirement, so an id is issued once and follows the requirement.
 
 It holds hashes and numbers and never a word of the specification. A requirement
 sentence is often someone else's document, and the manifest is committed
-(`sce-build/src/requirement_manifest.rs`, "Why the manifest holds no requirement
+(`sce-build/crates/emit/src/requirement_manifest.rs`, "Why the manifest holds no requirement
 text"); the lineage is committed too. What compares two wordings, when the words
 are needed, is the previous sidecar the caller still holds.
 

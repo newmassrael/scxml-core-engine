@@ -113,6 +113,9 @@
 use crate::common;
 
 use common::cmake_text::cmake_code;
+use common::test_only_modules::{
+    compiled_only_into_tests, compiled_outside_tests, modules_compiled_only_into_tests,
+};
 
 /// The route under test. Compiled in, so an edit to it starts the suite that
 /// judges it (`include-str-coverage` in tools/git-hooks/gate_registry.py).
@@ -2694,35 +2697,18 @@ const ENVIRONMENT_NO_PLAN_DEPENDS_ON: &[(&str, &str)] = &[
 ///
 /// The generator is what its packages compile into outside their tests. An
 /// item a `cfg` compiles only into the tests is built by `cargo test` alone,
-/// so no plan's answer depends on what it reads: its lines are left out
-/// ([`lines_compiled_outside_tests`]), and so is each file such an item
-/// declares a module of ([`modules_compiled_only_into_tests`]). Both are read
-/// as syntax, because a `cfg` governs an item and not a line.
+/// so no plan's answer depends on what it reads: each file such an item
+/// declares a module of is left out
+/// (`common::test_only_modules::compiled_outside_tests`), and so are its lines in
+/// the others ([`lines_compiled_outside_tests`]). Both are read as syntax,
+/// because a `cfg` governs an item and not a line.
 fn environment_the_generator_reads() -> std::collections::BTreeSet<String> {
-    let files = common::generator_sources::files(&common::repository::root());
-    let parsed: Vec<(std::path::PathBuf, String, syn::File)> = files
-        .into_iter()
-        .map(|path| {
-            let text = std::fs::read_to_string(&path).expect("read a source");
-            let syntax = syn::parse_file(&text)
-                .unwrap_or_else(|why| panic!("{} does not parse as Rust: {why}", path.display()));
-            (path, text, syntax)
-        })
-        .collect();
-    let tests_only: Vec<std::path::PathBuf> = parsed
+    compiled_outside_tests(&common::repository::root())
         .iter()
-        .flat_map(|(path, _, syntax)| modules_compiled_only_into_tests(path, syntax))
-        .collect();
-    let mut names = std::collections::BTreeSet::new();
-    for (path, text, syntax) in &parsed {
-        if tests_only.iter().any(|module| path.starts_with(module)) {
-            continue;
-        }
-        names.extend(environment_read_by(&lines_compiled_outside_tests(
-            text, syntax,
-        )));
-    }
-    names
+        .flat_map(|source| {
+            environment_read_by(&lines_compiled_outside_tests(&source.text, &source.syntax))
+        })
+        .collect()
 }
 
 /// The `SCE_` environment variables `code` reads: a name spelled on a line
@@ -2751,28 +2737,6 @@ fn environment_read_by(code: &str) -> std::collections::BTreeSet<String> {
         );
     }
     names
-}
-
-/// Whether `attribute` is a `cfg` that compiles its item only into the
-/// crate's tests: `test` itself, or an `all(..)` one of whose terms does.
-/// An `any(test, ..)` compiles the item outside the tests too, where another
-/// term holds, and a `not(test)` only there.
-fn compiled_only_into_tests(attribute: &syn::Attribute) -> bool {
-    fn requires_test(meta: &syn::Meta) -> bool {
-        match meta {
-            syn::Meta::Path(path) => path.is_ident("test"),
-            syn::Meta::List(list) if list.path.is_ident("all") => list
-                .parse_args_with(
-                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-                )
-                .is_ok_and(|terms| terms.iter().any(requires_test)),
-            _ => false,
-        }
-    }
-    attribute.path().is_ident("cfg")
-        && attribute
-            .parse_args::<syn::Meta>()
-            .is_ok_and(|meta| requires_test(&meta))
 }
 
 /// The lines of `text`, whose syntax is `syntax`, that no item compiled only
@@ -2835,95 +2799,6 @@ fn lines_compiled_outside_tests(text: &str, syntax: &syn::File) -> String {
         .map(|(_, line)| line)
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// The files and directories of the modules the source at `path`, whose
-/// syntax is `syntax`, declares out of line and the crate compiles only into
-/// its tests: a `mod name;` a `cfg` compiles only into them, or any `mod
-/// name;` inside an inline module that is. Each is the file the module is
-/// read from and the directory its own modules are read from, or the file
-/// its `#[path]` names, which is read beside the declaring file at its top
-/// and inside an inline module's directory below it.
-fn modules_compiled_only_into_tests(
-    path: &std::path::Path,
-    syntax: &syn::File,
-) -> Vec<std::path::PathBuf> {
-    fn walk(
-        items: &[syn::Item],
-        dir: &std::path::Path,
-        beside: &std::path::Path,
-        inside_tests: bool,
-        found: &mut Vec<std::path::PathBuf>,
-    ) {
-        for item in items {
-            let syn::Item::Mod(module) = item else {
-                continue;
-            };
-            let tests = inside_tests || module.attrs.iter().any(compiled_only_into_tests);
-            let name = module.ident.to_string();
-            match &module.content {
-                Some((_, inner)) => {
-                    let dir = dir.join(&name);
-                    walk(inner, &dir, &dir, tests, found);
-                }
-                None if tests => {
-                    let named = module
-                        .attrs
-                        .iter()
-                        .filter(|attribute| attribute.path().is_ident("path"))
-                        .find_map(|attribute| match &attribute.meta {
-                            syn::Meta::NameValue(syn::MetaNameValue {
-                                value:
-                                    syn::Expr::Lit(syn::ExprLit {
-                                        lit: syn::Lit::Str(named),
-                                        ..
-                                    }),
-                                ..
-                            }) => Some(named.value()),
-                            _ => None,
-                        });
-                    match named {
-                        Some(named) => found.push(lexical(&beside.join(named))),
-                        None => {
-                            found.push(dir.join(format!("{name}.rs")));
-                            found.push(dir.join(&name));
-                        }
-                    }
-                }
-                None => {}
-            }
-        }
-    }
-    /// `path` with each `.` dropped and each `..` taking off the part before
-    /// it, so a `#[path]` that climbs names the file as a directory walk does.
-    fn lexical(path: &std::path::Path) -> std::path::PathBuf {
-        let mut out = std::path::PathBuf::new();
-        for part in path.components() {
-            match part {
-                std::path::Component::CurDir => {}
-                std::path::Component::ParentDir => {
-                    out.pop();
-                }
-                other => out.push(other),
-            }
-        }
-        out
-    }
-    let beside = path.parent().expect("a source lies in a directory");
-    // A crate root and a `mod.rs` read their modules beside them; any other
-    // file from the directory named as it is.
-    let root = matches!(
-        path.file_name().and_then(|name| name.to_str()),
-        Some("lib.rs" | "main.rs" | "mod.rs")
-    ) || beside.ends_with("src/bin");
-    let dir = if root {
-        beside.to_path_buf()
-    } else {
-        path.with_extension("")
-    };
-    let mut found = Vec::new();
-    walk(&syntax.items, &dir, beside, false, &mut found);
-    found
 }
 
 /// The scan of the generator's sources reads what the crate compiles outside

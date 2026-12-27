@@ -97,7 +97,7 @@ severity = "warn"
 # the files the edit actually changes, and no others, since the header stopped
 # carrying a template-hash.
 #
-# `sce-build/src/mesh` is the Rust deploy/topology/codegen tree — the build-time
+# `sce-build/crates/emit/src/mesh` is the Rust deploy/topology/codegen tree — the build-time
 # half of mesh, whose C++ runtime half the four `sce/` entries already cover.
 # Note it is also scanned by docs/spec/synth, which lists `sce-build/src`;
 # section_namespace keeps the two apart, so a file may carry §mesh- and §synth-
@@ -112,9 +112,9 @@ severity = "warn"
 # `references` and their sections stay uncovered until the cite moves into the
 # function body it describes.
 #
-# `sce-build/src/lib.rs` is enrolled as a single file, not a tree, because one
+# `sce-build/crates/emit/src/lib.rs` is enrolled as a single file, not a tree, because one
 # mesh seam lives in it: `compile_mesh_transport`, the §7.2 build pipeline. The
-# per-step analyses it sequences are already scanned under `sce-build/src/mesh`;
+# per-step analyses it sequences are already scanned under `sce-build/crates/emit/src/mesh`;
 # what exists only here is the order between them, which is that section's
 # substance. Same shape as `sce/include/common` and `sce/include/static` above —
 # general trees enrolled because a mesh seam sits inside them, not because the
@@ -134,7 +134,7 @@ severity = "warn"
 # §7.2 closed, and no other axis moved (citation_unbound / symbol_mismatch /
 # binding_unbacked stayed at 0 before and after).
 #
-# `sce-build/src/w3c_dist_manifest.rs` is enrolled on the same single-file rule:
+# `sce-build/crates/emit/src/w3c_dist_manifest.rs` is enrolled on the same single-file rule:
 # it is the §16.8.2 classification parser, and its own module header named that
 # section before the file was scanned by anything. The label enum is `references`
 # (a serde DTO, per the kind convention above) and the cross-field validator is
@@ -151,9 +151,9 @@ paths = [
     "sce/include/common",
     "sce/include/static",
     "tests/w3c/dist",
-    "sce-build/src/mesh",
-    "sce-build/src/lib.rs",
-    "sce-build/src/w3c_dist_manifest.rs",
+    "sce-build/crates/emit/src/mesh",
+    "sce-build/crates/emit/src/lib.rs",
+    "sce-build/crates/emit/src/w3c_dist_manifest.rs",
     "tools/codegen/templates/mesh",
     # The C++ conformance kit of the HTTPS binding (§22.7): the servers, proxies and
     # cases every C++ adapter is run against. Measured 2026-11-19: its one file with a
@@ -185,6 +185,15 @@ paths = [
     # section was cited and nothing checked it.
     "backends/rust/mesh/Cargo.toml",
     "sce-build/src/host_processor_analyzer.rs",
+    # What the model and the checks of a statechart share with a deployment, which
+    # the mesh tree above names from here: how a binding is talked over (§8.3,
+    # §13), the platform a machine is placed on (§14), and what an in-line child
+    # is called in a deploy document (§9.6.6); and which route serves a request
+    # of a statechart on each backend (§9.5, §19).
+    "sce-build/src/communication_pattern.rs",
+    "sce-build/src/platform_class.rs",
+    "sce-build/src/inline_child.rs",
+    "sce-build/src/mesh_route.rs",
     # The five runtime files that hold a child session's router (§21.3 to
     # §21.5): the factory, what arrives for the child and the end of the
     # session. They sit in runtime trees that `scan_exclusions` removes, and a
@@ -198,13 +207,13 @@ paths = [
 ]
 # Mnemosyne R783 scan coverage: every Rust source under [workspace] root must be
 # either scanned by `paths` or declared here, so a configured-but-empty scan set
-# cannot gate vacuously. `sce-build/src/mesh` in `paths` above is the one Rust
-# tree this ledger scans, plus the single file `sce-build/src/lib.rs`; every
+# cannot gate vacuously. `sce-build/crates/emit/src/mesh` in `paths` above is the one Rust
+# tree this ledger scans, plus the single file `sce-build/crates/emit/src/lib.rs`; every
 # other Rust source in the repo is declared out here.
 #
 # An entry here does not subtract from `paths` — the two lists are read
 # independently, and a prefix may appear in both. `sce-build/` is declared out
-# while `sce-build/src/mesh` is scanned, exactly as `tests/` is declared out
+# while `sce-build/crates/emit/src/mesh` is scanned, exactly as `tests/` is declared out
 # while `tests/w3c/dist` is scanned. Measured, not assumed: adding those two
 # `paths` entries moved the scan set from 58 files to 81, with both prefixes
 # still listed below.
@@ -304,7 +313,7 @@ sha256 = "e021be6eb8a5941d0b72502d951fa115f1bc96953be789b15756d7dd3eb302c7"
 transport = "in-process"
 backend = "tree-sitter-cpp"
 
-# Rust half of the same axis, for the `sce-build/src/mesh` deploy/topology/
+# Rust half of the same axis, for the `sce-build/crates/emit/src/mesh` deploy/topology/
 # codegen tree. Without it every cite in that tree would resolve to no symbol
 # and the bindings would degrade to file-level, which is weaker than what the
 # C++ side already enforces.

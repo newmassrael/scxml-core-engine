@@ -236,6 +236,27 @@ impl Codes {
     }
 }
 
+/// The template that writes a C++ machine's policy, by its path under the tree's root.
+pub const CPP_POLICY_TEMPLATE: &str = "state_machine.jinja2";
+
+/// The ids a `<sce:context>` may not take, lowercased: each whose alias
+/// `<Id>Type` the text `policy` of [`CPP_POLICY_TEMPLATE`] declares itself.
+///
+/// `using\s+([A-Z][A-Za-z0-9_]*)Type\s*=` reads only literal
+/// identifier aliases. Jinja2 expressions such as
+/// `using {{ ctx.id | capitalize }}Type = ...` begin with `{`, which
+/// does not match the leading `[A-Z]`, so per-context aliases that
+/// come from user SCXML are excluded automatically. Conditional
+/// template blocks (`{% if ... %}using FooType = ...{% endif %}`)
+/// are still visible in the source — reserving a future-enabled
+/// alias's id from day one is the correct behaviour.
+pub fn context_ids_reserved_by(policy: &str) -> BTreeSet<String> {
+    regex(r"using\s+([A-Z][A-Za-z0-9_]*)Type\s*=")
+        .captures_iter(policy)
+        .map(|alias| alias[1].to_ascii_lowercase())
+        .collect()
+}
+
 /// The template that renders `language`'s transition function, named as that
 /// language's templates address it (`template_registry::embedded_templates_for`).
 ///

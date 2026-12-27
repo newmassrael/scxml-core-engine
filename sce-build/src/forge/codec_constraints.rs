@@ -1047,7 +1047,7 @@ mod tests {
 
     /// A codec document, parsed as the generator parses it.
     pub(super) fn codec(xml: &str) -> CodecModel {
-        let label = crate::DocumentLabel {
+        let label = crate::document_source::DocumentLabel {
             identifier: "codec_constraints_unit",
             diagnostic_label: ".scxml-fixture",
         };

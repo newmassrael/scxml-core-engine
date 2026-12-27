@@ -42,7 +42,7 @@ impl TransitionFunction {
     /// Total over any model, so that a caller holding one the subset check
     /// has not judged gets a value rather than a panic; the value means what
     /// its name says only for a document the check accepts, which is why the
-    /// library hands it out through [`crate::transition_function_from_string`]
+    /// library hands it out through `transition_function_from_string`
     /// and not through this.
     pub fn of(model: &SCXMLModel) -> Self {
         let events = events(model);

@@ -330,7 +330,7 @@ fn ends(path: &str, subject: &str) -> bool {
 /// written `<record>.value.<field>` (`pick.value.count` gives `pick`): the shape
 /// of a write to a field of an optional record (docs/adr/0055), which stands only
 /// where a test proves the record present. `None` for any other location.
-pub(crate) fn present_record_of(target: &str) -> Option<&str> {
+pub fn present_record_of(target: &str) -> Option<&str> {
     let marker = format!(".{OPTIONAL_VALUE}.");
     let target = target.trim();
     let (holder, field) = target.split_once(marker.as_str())?;
@@ -833,9 +833,9 @@ pub fn after_algorithm_statement(before: &Facts, statement: &AlgorithmStmt) -> F
 /// next judge's ([`crate::forge::algorithm_end::check_algorithm`]).
 pub(crate) fn check_algorithm(
     m: &crate::forge::model::AlgorithmModel,
-    imports: &[crate::forge::generator::ImportContext],
+    imports: &[crate::forge::import_context::ImportContext],
 ) -> Result<(), crate::forge::error::ForgeError> {
-    let types = crate::forge::generator::AlgorithmTypes::collect(m, imports)?;
+    let types = crate::forge::algorithm_types::AlgorithmTypes::collect(m, imports)?;
     let returns_optional = m
         .signature
         .return_type

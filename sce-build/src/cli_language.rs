@@ -62,7 +62,7 @@ fn emitless_sentence(lead: &str, subject: &str) -> String {
     }
 }
 
-use crate::generator::Language;
+use crate::language::Language;
 
 /// A `sce-codegen` subcommand that takes `--language`, together with the
 /// backends it serves.

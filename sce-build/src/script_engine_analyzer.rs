@@ -71,7 +71,7 @@ pub enum ScriptEngineCauseKind {
     SendDynamicAttr { state_id: String },
     /// §scxml-B-2-8-1 — `<send><content>text</content>` whose text reads as
     /// an expression that has to be evaluated when the send runs
-    /// ([`crate::filters::inline_content_reading`]). A literal is the value it
+    /// ([`crate::inline_content::inline_content_reading`]). A literal is the value it
     /// denotes and costs nothing, and under a data model with no value
     /// expressions the text is the value.
     SendContentExpr { state_id: String },
@@ -120,7 +120,7 @@ pub enum ScriptEngineCauseKind {
     /// §scxml-5.7 — `<donedata>` has `<content expr="...">` whose
     /// expression must be evaluated before the `done.state` event is raised,
     /// or inline `<content>` text that reads as an expression of the document
-    /// ([`crate::filters::inline_content_reading`]), as
+    /// ([`crate::inline_content::inline_content_reading`]), as
     /// [`Self::SendContentExpr`] is for a `<send>`. Text that reads as a fixed
     /// value — XML, a literal, the string it spells — is finished at build
     /// time and costs nothing, which under the Null data model, with no
@@ -448,7 +448,7 @@ fn collect_datamodel_causes(variables: &[Variable], out: &mut Vec<NeedsScriptEng
     for var in variables {
         // §scxml-5.3: any initializer (expr/src/content) is a value the
         // data model holds, and the engine is what holds it, so how inline
-        // text reads ([`crate::filters::inline_content_reading`]) does not
+        // text reads ([`crate::inline_content::inline_content_reading`]) does not
         // decide this cause as it decides a `<send>`'s or a `<donedata>`'s:
         // those values leave on an event, and these stay. Tighter
         // classification (int / string / bool literal → static init) is
@@ -613,7 +613,7 @@ fn collect_action_causes(
             // follows from the text and never the text's reading from the
             // engine.
             if !action.content.is_empty()
-                && crate::filters::inline_content_reading(
+                && crate::inline_content::inline_content_reading(
                     &action.content,
                     document.datamodel,
                     document.scope,
@@ -907,7 +907,7 @@ fn collect_donedata_causes(
     // `<content expr="...">` forces a script engine. Inline text forces one
     // only when it is an expression of the document, which is the one
     // reading of the text every backend's `<final>` template asks too
-    // ([`crate::filters::inline_content_reading`]), so the engine follows
+    // ([`crate::inline_content::inline_content_reading`]), so the engine follows
     // from the text and never the text's reading from the engine, as for a
     // `<send>`'s. Text that reads as a fixed value — XML, a literal, the
     // string it spells — is finished at build time; a machine with no engine
@@ -916,7 +916,7 @@ fn collect_donedata_causes(
     let evaluated = match &dd.content {
         DoneDataContent::Expression(_) => true,
         DoneDataContent::InlineText(text) => {
-            crate::filters::inline_content_reading(text, document.datamodel, document.scope)
+            crate::inline_content::inline_content_reading(text, document.datamodel, document.scope)
                 .is_evaluated()
         }
         DoneDataContent::None => false,

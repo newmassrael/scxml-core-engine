@@ -325,11 +325,11 @@ pub fn rust_door(
         },
     )?;
 
-    let snake = |kind: &str| crate::filters::to_snake_case(kind.to_string());
+    let snake = |kind: &str| crate::letter_case::to_snake_case(kind.to_string());
     let table = |kind: &str| {
         format!(
             "{machine}{}Table",
-            crate::filters::to_pascal_case(kind.to_string())
+            crate::letter_case::to_pascal_case(kind.to_string())
         )
     };
     refuse_kinds_named_alike(model, "Rust", &|kind| {
@@ -341,7 +341,7 @@ pub fn rust_door(
         .enumerate()
         .map(|(index, kind)| {
             let name = snake(&kind.kind);
-            let field = if crate::filters::RUST_KEYWORDS.contains(&name.as_str()) {
+            let field = if crate::language_words::RUST_KEYWORDS.contains(&name.as_str()) {
                 format!("r#{name}")
             } else {
                 name.clone()
@@ -365,8 +365,8 @@ pub fn rust_door(
                     },
                 );
             let end = |event: &str, which: &'static str| RustDoorEnd {
-                variant: crate::filters::to_event_variant(event.to_string()),
-                payload: crate::forge::generator::rust_payload_struct(machine, event),
+                variant: crate::member_spelling::to_event_variant(event.to_string()),
+                payload: crate::forge::payload_names::rust_payload_struct(machine, event),
                 end: which,
             };
             let ends = std::iter::once(end(&kind.released, "Released"))
@@ -451,7 +451,7 @@ pub struct C11Door {
 /// a document that declares no kind.
 ///
 /// The names are the ones the typed channel holds an end's data under
-/// ([`crate::forge::generator::build_c11_event_payload`]), so the door writes
+/// (`forge::generator::build_c11_event_payload`), so the door writes
 /// and reads the very struct each end rides in. A C11 door names each kind's
 /// members and functions by the kind as a C identifier, so two kinds of one
 /// identifier there are refused by name.
@@ -460,7 +460,7 @@ pub fn c11_door(
     csym_prefix: &str,
     static_enums: &[crate::forge::static_lowering::StaticEnumType],
 ) -> Result<Option<C11Door>, crate::forge::error::GenerateError> {
-    use crate::forge::generator::{
+    use crate::forge::payload_names::{
         c11_event_const, c11_event_token, c11_payload_struct, c11_payload_tag, c11_payload_wire_fn,
     };
     if model.host_handles.is_empty() {
@@ -483,7 +483,7 @@ pub fn c11_door(
                 .collect(),
         ),
     )?;
-    let ident = |kind: &str| crate::filters::to_c11_lower_ident(kind.into());
+    let ident = |kind: &str| crate::member_spelling::to_c11_lower_ident(kind.into());
     refuse_kinds_named_alike(model, "C11", &|kind| vec![format!("`{}`", ident(kind))])?;
     let kinds = model
         .host_handles

@@ -6,7 +6,7 @@
 //!
 //! A requirement met by something NOT happening has no node to point at, so the
 //! annotation can only call it `needs-scenario`. The library tests in
-//! `src/scenario_closure.rs` hold the rule; this file runs the command, since
+//! `crates/emit/src/scenario_closure.rs` hold the rule; this file runs the command, since
 //! they would all stay green if the flags were unwired, the set were read as a
 //! verdict file, or the summary were left out of the stream.
 //!

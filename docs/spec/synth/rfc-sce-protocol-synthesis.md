@@ -218,7 +218,7 @@ listed to prevent duplicate work and to anchor later sections.
 | Bitwise operators `& \| ^ << >> ~` | `forge/expr.rs:304` and 5 backend emitters | Full precedence tree; `join_int` type rule; `>>>` (UShr) included |
 | Hex/bin/oct literals typed correctly | `forge/expr.rs:26` | Untyped-int inference with promotion rules |
 | Expression transpiler to 5 targets | `forge/expr.rs` | C++, Rust, Kotlin, Go, Python emitters |
-| Forge kind emitters (all 11 kinds × 5 languages) | `tools/codegen/templates/forge/{rust,cpp,kotlin,go,python}/*.jinja2` | Per-kind `.jinja2` templates; dispatched via `Language::{Rust,Cpp,Kotlin,Go,Python}` in `sce-build/src/generator.rs:30` (note: no `C` / `C11` variant — see §5.J) |
+| Forge kind emitters (all 11 kinds × 5 languages) | `tools/codegen/templates/forge/{rust,cpp,kotlin,go,python}/*.jinja2` | Per-kind `.jinja2` templates; dispatched via `Language::{Rust,Cpp,Kotlin,Go,Python}` in `sce-build/crates/emit/src/generator.rs:30` (note: no `C` / `C11` variant — see §5.J) |
 | Typed parameters, inputs, outputs | `forge/model.rs::ForgeField`, `SceType` | u8–u64, i8–i64, f32/f64, bool, string, bytes |
 | Cross-file imports with alias | `forge/manifest.rs` | Stateless imports as functions; stateful as members |
 | XSD validation at parse entry | `forge/xsd_validator.rs` | libxml2 FFI, two-file W3C+sce:ext |
@@ -2431,7 +2431,7 @@ machines:
 Mesh `bindings:` (to call external transports like someip) AND
 protocol-synthesis `links:` (raw byte endpoints). The two do not
 interfere. Note that SCE Mesh codegen currently targets C++ only
-(`sce-build/src/mesh/codegen.rs` dispatches `Language::Cpp` and
+(`sce-build/crates/emit/src/mesh/codegen.rs` dispatches `Language::Cpp` and
 rejects other languages); adding Rust/C Mesh emitters is a separate
 follow-up outside this RFC's scope.
 
@@ -4130,7 +4130,7 @@ vectors.
 
 #### §6.2.2 Wire replay
 
-A new test mode in `sce-build/src/conformance.rs`
+A new test mode in `sce-build/crates/emit/src/conformance.rs`
 accepts a pcap file and a mapping of packet → expected event
 sequence, replays bytes into the generated stack, and asserts event
 emission and outbound byte shape.
@@ -4638,12 +4638,12 @@ base §5.A–K kinds.
 - `sce-build/src/forge/model.rs` (+~1300 LOC; new kind models,
   bounded-collection IR, reassembly-pool variant)
 - `sce-build/src/forge/parser.rs` (+~1000 LOC)
-- `sce-build/src/forge/generator.rs` (+~2500 LOC; per-kind
+- `sce-build/crates/emit/src/forge/generator.rs` (+~2500 LOC; per-kind
   emitters for Rust/C including new kinds, cache maintenance
   call-site injection, multi-link scheduler generation)
 - `sce-build/src/deploy.rs` (+~400 LOC; platform fields, target
   plugin resolution, link-bus generation)
-- `sce-build/src/mesh/` (unchanged — orthogonal per §5.K)
+- `sce-build/crates/emit/src/mesh/` (unchanged — orthogonal per §5.K)
 - `SCE_FORGE.md` (~500 lines; new kind sections)
 - `SCE_ERROR_CONTRACT.md` (~65 new diagnostic entries)
 - `docs/SCE_ACCEPTED_SUBSET.md` (~15 appendix entries)

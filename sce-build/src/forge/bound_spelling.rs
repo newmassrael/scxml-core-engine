@@ -651,7 +651,7 @@ mod tests {
         let rewritten = rewritten_document(&text, "c.scxml").unwrap();
         assert_ne!(rewritten, text);
         let read = |source: &str| {
-            let label = crate::DocumentLabel {
+            let label = crate::document_source::DocumentLabel {
                 identifier: "c",
                 diagnostic_label: "c.scxml",
             };

@@ -133,8 +133,8 @@ impl ExprTarget {
     /// [`crate::forge::enum_naming`] spells a variant reference for — or
     /// `None` for the target that is not a code-generation backend
     /// ([`ExprTarget::Js`]).
-    pub(crate) fn language(self) -> Option<crate::generator::Language> {
-        use crate::generator::Language;
+    pub fn language(self) -> Option<crate::language::Language> {
+        use crate::language::Language;
         match self {
             ExprTarget::Cpp => Some(Language::Cpp),
             ExprTarget::Kotlin => Some(Language::Kotlin),
@@ -150,8 +150,8 @@ impl ExprTarget {
     /// The target `language` lowers an expression for: the inverse of
     /// [`Self::language`], decided here once for every caller that holds a
     /// backend and asks for its target.
-    pub(crate) fn of(language: crate::generator::Language) -> Self {
-        use crate::generator::Language;
+    pub fn of(language: crate::language::Language) -> Self {
+        use crate::language::Language;
         match language {
             Language::Cpp => ExprTarget::Cpp,
             Language::Kotlin => ExprTarget::Kotlin,
@@ -247,7 +247,7 @@ impl ExprTarget {
     /// ECMAScript keeps the name as written.
     pub(crate) fn local_spelling(self, id: &str) -> String {
         match self.language() {
-            Some(language) => crate::forge::generator::forge_local_id(id, language),
+            Some(language) => crate::forge::local_spelling::forge_local_id(id, language),
             None => id.to_string(),
         }
     }
@@ -258,7 +258,7 @@ impl ExprTarget {
     /// the moment one backend's emitter can fail where another cannot
     /// (e.g. an unrepresentable `bytes` form). Kept exhaustive by
     /// `expr_target_all_contains_every_variant`.
-    pub(crate) const ALL: [ExprTarget; 7] = [
+    pub const ALL: [ExprTarget; 7] = [
         ExprTarget::Cpp,
         ExprTarget::Kotlin,
         ExprTarget::Rust,
@@ -592,7 +592,7 @@ pub fn transpile_into_lent(
 /// [`transpile_into_receiving`] for an argument handed to a method of the
 /// statechart's host (a `<sce:action>`'s `<sce:arg>`, [`Position::HostArgument`]):
 /// the one rule by which every argument reaches the type the method declares
-/// for it (`crate::forge::generator::host_param_type`), whatever expression it is
+/// for it (`crate::forge::payload_fields::host_param_type`), whatever expression it is
 /// (a variable, a field of a record, a field of the event's payload, the value a
 /// call answers, a literal or a conditional of these). The method reads the
 /// value during the call and keeps none of it, so:
@@ -827,7 +827,7 @@ fn lower_at(
             let value = emit_js(&ast, expected)?;
             if !ctx.exact_integers && js_value_may_be_wide(&ast, expected) {
                 JsExpr::path_call(
-                    format!("{}.out", crate::forge::static_js::RUNTIME_GLOBAL),
+                    format!("{}.out", crate::forge::js_names::RUNTIME_GLOBAL),
                     vec![value],
                 )
                 .to_string()
@@ -1173,7 +1173,7 @@ fn lower_build_limits(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Ref
 /// normal pipeline, which surfaces them as a renamed-Member miss in the
 /// rename pass — exactly the diagnostic the caller wants for typos.
 #[derive(Debug, Clone)]
-pub(crate) struct ImportLowering {
+pub struct ImportLowering {
     /// SCXML `<sce:import as="...">` alias the procedure addresses the
     /// import by (e.g. `frame`). Matched against the bare-Ident object of
     /// every `Call{Member{Ident(alias), method}, args}` site.
@@ -1203,7 +1203,7 @@ pub(crate) struct ImportLowering {
 /// the normal pipeline (where they would surface as an unknown-identifier
 /// rename — exactly the diagnostic the caller wants for typos in
 /// `<sce:import as="...">` references).
-pub(crate) fn transpile_typed_with_import_lowering(
+pub fn transpile_typed_with_import_lowering(
     expr: &str,
     ctx: &TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
@@ -1436,7 +1436,7 @@ fn cpp_arm(arm: &TypedExpr) -> CppArm {
     match &arm.kind {
         // The spelling [`crate::filters::cpp_text_expression`] gives it.
         ExprKind::StringLit { value }
-            if value.len() <= crate::filters::CPP_STRING_LITERAL_MAX_BYTES
+            if value.len() <= crate::literal_escape::CPP_STRING_LITERAL_MAX_BYTES
                 && !value.contains('\0') =>
         {
             CppArm::Literal
@@ -1730,7 +1730,7 @@ const C11_TAKEN: &str = "sce:take";
 /// - a record or an optional record it returns is written where the caller
 ///   names a place, which only a statement does: a local's declaration, an
 ///   assignment or a return of the call whole, which the algorithm's lowering
-///   spells ([`crate::forge::generator`]). One inside an expression is refused.
+///   spells (`forge::generator`). One inside an expression is refused.
 fn lower_c11_algorithm_calls(
     expr: &mut TypedExpr,
     ctx: &TypeCtx<'_>,
@@ -2482,7 +2482,7 @@ pub fn reads_an_element_whole(written: &str) -> bool {
 /// the list, so only a body that declares `may-fail` copies one, as a union
 /// local is copied (docs/adr/0099, section 5.2). Anything else read at an
 /// index is refused naming what a record local takes.
-pub(crate) fn judge_record_element_copy(
+pub fn judge_record_element_copy(
     written: &str,
     alias: &str,
     ctx: &TypeCtx<'_>,
@@ -2531,7 +2531,7 @@ pub(crate) fn judge_record_element_copy(
 /// cloned out of the reference its read lends, a record holding a text being
 /// no `Copy` value. The copy a backend makes of a record it holds as a
 /// shared object (Python) is the caller's.
-pub(crate) fn transpile_record_element_copy(
+pub fn transpile_record_element_copy(
     written: &str,
     target: ExprTarget,
     ctx: &TypeCtx<'_>,
@@ -2568,7 +2568,7 @@ pub fn resolve_element_copy(written: &str, ctx: &TypeCtx<'_>) -> Result<TypedExp
 /// stands there as a text ([`Position::LentRecordText`]), the field of the
 /// element of a list of records read at an index among them. For a reader that
 /// judges the copy apart from its lowering: the formal model. The caller judged
-/// the write ([`crate::forge::generator::judge_text_write`]).
+/// the write (`forge::generator::judge_text_write`).
 pub fn resolve_lent_record_text(written: &str, ctx: &TypeCtx<'_>) -> Result<TypedExpr, Refusal> {
     let written = written.trim();
     if written.is_empty() {
@@ -2637,7 +2637,7 @@ pub(crate) fn judge_union_element_copy(
 /// the parameter of `callee` that takes the union `param` whole, judged as an
 /// expression's argument is ([`judge_union_argument`]) and spelled as `target`
 /// hands a union it keeps ([`handed_union`]).
-pub(crate) fn transpile_union_argument(
+pub fn transpile_union_argument(
     written: &str,
     target: ExprTarget,
     ctx: &TypeCtx<'_>,
@@ -2658,7 +2658,7 @@ pub(crate) fn transpile_union_argument(
 /// and Swift copy the value they pass, and Kotlin, Python and the Interpreter
 /// hand the very object, which no algorithm writes ("Decided while landing step
 /// 5" item 3), so each hands the name as it is.
-pub(crate) fn handed_union(target: ExprTarget, name: &str) -> String {
+pub fn handed_union(target: ExprTarget, name: &str) -> String {
     let held = target.local_spelling(name);
     match target {
         ExprTarget::Rust => format!("{held}.clone()"),
@@ -3168,7 +3168,7 @@ pub fn lent_list_argument(
 /// the parameter of `callee` that takes the list `param`, judged as an
 /// expression's argument is ([`judge_list_argument`]) and spelled as `target`
 /// lends a list it holds ([`handed_list`]).
-pub(crate) fn transpile_list_argument(
+pub fn transpile_list_argument(
     written: &str,
     target: ExprTarget,
     ctx: &TypeCtx<'_>,
@@ -3499,9 +3499,9 @@ fn lower_union_reads(
                 };
                 let read = match target {
                     ExprTarget::Rust => crate::forge::composed_lowering::rust_unit_union_read(
-                        &crate::forge::generator::forge_local_id(
+                        &crate::forge::local_spelling::forge_local_id(
                             holder,
-                            crate::generator::Language::Rust,
+                            crate::language::Language::Rust,
                         ),
                         unit,
                         union,
@@ -3509,9 +3509,9 @@ fn lower_union_reads(
                         property,
                     ),
                     ExprTarget::Kotlin => crate::forge::composed_lowering::kotlin_unit_union_read(
-                        &crate::forge::generator::forge_local_id(
+                        &crate::forge::local_spelling::forge_local_id(
                             holder,
-                            crate::generator::Language::Kotlin,
+                            crate::language::Language::Kotlin,
                         ),
                         unit,
                         union,
@@ -3523,9 +3523,9 @@ fn lower_union_reads(
                     // ([`go_conditional`]): the read's own type, where the
                     // expression names it.
                     ExprTarget::Go => crate::forge::composed_lowering::go_unit_union_read(
-                        &crate::forge::generator::forge_local_id(
+                        &crate::forge::local_spelling::forge_local_id(
                             holder,
-                            crate::generator::Language::Go,
+                            crate::language::Language::Go,
                         ),
                         union,
                         &left,
@@ -3535,9 +3535,9 @@ fn lower_union_reads(
                     // C++ takes a field several cases share apart by the
                     // alternative of each, which names the unit's struct.
                     ExprTarget::Cpp => crate::forge::composed_lowering::cpp_unit_union_read(
-                        &crate::forge::generator::forge_local_id(
+                        &crate::forge::local_spelling::forge_local_id(
                             holder,
-                            crate::generator::Language::Cpp,
+                            crate::language::Language::Cpp,
                         ),
                         unit,
                         union,
@@ -3545,9 +3545,9 @@ fn lower_union_reads(
                         property,
                     ),
                     ExprTarget::Swift => crate::forge::composed_lowering::swift_unit_union_read(
-                        &crate::forge::generator::forge_local_id(
+                        &crate::forge::local_spelling::forge_local_id(
                             holder,
-                            crate::generator::Language::Swift,
+                            crate::language::Language::Swift,
                         ),
                         union,
                         &left,
@@ -3556,9 +3556,9 @@ fn lower_union_reads(
                     // Python reads a field several cases share through the
                     // `value` each holds its record in, whatever its class.
                     ExprTarget::Python => crate::forge::composed_lowering::python_unit_union_read(
-                        &crate::forge::generator::forge_local_id(
+                        &crate::forge::local_spelling::forge_local_id(
                             holder,
-                            crate::generator::Language::Python,
+                            crate::language::Language::Python,
                         ),
                         union,
                         &left,
@@ -3595,7 +3595,7 @@ fn lower_union_reads(
                     let constant = |variant: &str| {
                         let held = ctx.enums.get(tag_enum.as_deref()?)?;
                         Some(crate::forge::enum_naming::variant_ident(
-                            crate::generator::Language::C11,
+                            crate::language::Language::C11,
                             held.source_name,
                             variant,
                         ))
@@ -4087,8 +4087,8 @@ fn reads_an_element(path: &str) -> bool {
 /// it is copied into another record's text field: the element read as the
 /// backend reads any element of the list, with the failure of an index outside
 /// it, and the field read through it as `renames` spells it. The caller judged
-/// the write ([`crate::forge::generator::judge_text_write`]).
-pub(crate) fn transpile_lent_record_text(
+/// the write (`forge::generator::judge_text_write`).
+pub fn transpile_lent_record_text(
     written: &str,
     target: ExprTarget,
     ctx: &TypeCtx<'_>,
@@ -4113,7 +4113,7 @@ pub(crate) fn transpile_lent_record_text(
 /// for the expression form); a record is handed by its name, which stands whole
 /// there ([`Position::RecordArgument`]); and every other argument lands in its
 /// parameter as an operand does ([`transpile_expecting`]).
-pub(crate) fn transpile_argument(
+pub fn transpile_argument(
     written: &str,
     target: ExprTarget,
     ctx: &TypeCtx<'_>,
@@ -4194,7 +4194,7 @@ pub(crate) fn transpile_argument(
 /// handed after the arguments as a destination is, and whether it can fail.
 /// `None` for any other expression, which the statement lowers as it lowers
 /// any value.
-pub(crate) fn transpile_c11_written_call(
+pub fn transpile_c11_written_call(
     written: &str,
     ctx: &TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
@@ -4218,7 +4218,7 @@ const C11_HELD_ARGUMENT: &str = "sce_arg_";
 /// An argument of a call a C11 return hands its caller's place to, held in a
 /// local before the call because computing it can fail
 /// ([`transpile_c11_returned_call`]).
-pub(crate) struct C11HeldArgument {
+pub struct C11HeldArgument {
     /// Its position among the arguments: the parameter of the callee it is
     /// handed to, whose type the local is declared in.
     pub position: usize,
@@ -4231,7 +4231,7 @@ pub(crate) struct C11HeldArgument {
 
 /// What [`transpile_c11_returned_call`] lowers a call to: the arguments held
 /// before it, the call, and whether the call itself can fail.
-pub(crate) struct C11ReturnedCall {
+pub struct C11ReturnedCall {
     pub held: Vec<C11HeldArgument>,
     pub text: String,
     /// Whether the callee may fail: what is left that can fail once every
@@ -4247,7 +4247,7 @@ pub(crate) struct C11ReturnedCall {
 /// its caller handed it (SCE_FORGE.md §3.4.1). The call then reads the
 /// local, and what it can fail of is the callee's own failure, which the
 /// callee records without writing the place.
-pub(crate) fn transpile_c11_returned_call(
+pub fn transpile_c11_returned_call(
     written: &str,
     ctx: &TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
@@ -4337,7 +4337,7 @@ fn c11_written_tree(
 /// `None` for an expression that is no such call, one that does not parse
 /// among them: what a C11 return hands its own place on to
 /// (docs/adr/0175, D11, [`crate::forge::static_imports::c11_builds_in_place`]).
-pub(crate) fn whole_call_callee(written: &str) -> Option<String> {
+pub fn whole_call_callee(written: &str) -> Option<String> {
     let ast = parse_to_ast(written.trim()).ok()?;
     let ExprKind::Call { callee, .. } = &ast.kind else {
         return None;
@@ -4358,11 +4358,7 @@ pub(crate) fn whole_call_callee(written: &str) -> Option<String> {
 /// such an argument through the address it was handed, which the write would
 /// change. A narrow argument is copied before the call and reads nothing the
 /// write changes.
-pub(crate) fn c11_lent_argument_reading(
-    written: &str,
-    ctx: &TypeCtx<'_>,
-    root: &str,
-) -> Option<String> {
+pub fn c11_lent_argument_reading(written: &str, ctx: &TypeCtx<'_>, root: &str) -> Option<String> {
     fn reads(node: &TypedExpr, root: &str) -> bool {
         matches!(&node.kind, ExprKind::Ident(name) if name == root)
             || node.children().into_iter().any(|child| reads(child, root))
@@ -4402,7 +4398,7 @@ pub(crate) fn c11_lent_argument_reading(
 /// `<sce:append>` reads the text it appends so ([`reject_record_text_misuse`]
 /// admits it there too). Any other expression is typed as [`infer_expr_type`]
 /// types it.
-pub(crate) fn infer_lent_type(written: &str, ctx: &TypeCtx<'_>) -> Result<InferredType, Refusal> {
+pub fn infer_lent_type(written: &str, ctx: &TypeCtx<'_>) -> Result<InferredType, Refusal> {
     if !ctx.record_text.is_empty()
         && record_text_place(&parse_to_ast(written.trim())?, ctx).is_some()
     {
@@ -4481,7 +4477,7 @@ pub const OPTIONAL_VALUE: &str = "value";
 /// runtime's `sce/forge/span.h`, one type at C++17 and at C++20, never
 /// `std::span` (docs/adr/0059, section 4). Its element type follows it in
 /// angle brackets.
-pub(crate) const CPP_SPAN: &str = "SCE::Forge::Span";
+pub const CPP_SPAN: &str = "SCE::Forge::Span";
 
 /// Refuse what an optional value (docs/adr/0055) is not for, and a read of one
 /// the build has not proven present:
@@ -4805,7 +4801,7 @@ fn reject_unlowered_optional(expr: &TypedExpr, target: ExprTarget) -> Result<(),
     if let Some((what, at)) = refused {
         let lang = target
             .language()
-            .map_or("ecmascript", crate::generator::Language::canonical_name);
+            .map_or("ecmascript", crate::language::Language::canonical_name);
         let noun = if is_record {
             "an optional record"
         } else {
@@ -4867,7 +4863,7 @@ pub(crate) enum OptionalForm<'e> {
 
 impl OptionalForm<'_> {
     /// The construct, as a refusal names it.
-    pub(crate) fn describe(&self) -> String {
+    pub fn describe(&self) -> String {
         match self {
             Self::Test { present: true, .. } => {
                 "a test that a value is present (`!== null`)".into()
@@ -5064,7 +5060,7 @@ pub(crate) fn slot_admits(slot: InferredType, got: InferredType) -> bool {
 /// by name to a parameter, since no place of an algorithm takes whole a union
 /// a call answers (docs/adr/0092, "Decided while handing a union from one
 /// algorithm to another"). One text for both forms, so the two read alike.
-pub(crate) fn host_only_call(target: &str, slot: &str, observed: Option<String>) -> ExprError {
+pub fn host_only_call(target: &str, slot: &str, observed: Option<String>) -> ExprError {
     ExprError::UnsupportedConstruct {
         construct: format!(
             "a call to algorithm `{target}`, which {slot} \
@@ -5082,7 +5078,7 @@ pub(crate) fn host_only_call(target: &str, slot: &str, observed: Option<String>)
 /// expression's `tick(n)` or a `<sce:call target="tick">`. The failure has
 /// nowhere to go there: a guard cannot bound what another algorithm does,
 /// so no proof would admit the call either.
-pub(crate) fn unreceived_failure_call(target: &str, observed: Option<String>) -> ExprError {
+pub fn unreceived_failure_call(target: &str, observed: Option<String>) -> ExprError {
     ExprError::UnsupportedConstruct {
         construct: format!(
             "a call to algorithm `{target}`, which declares may-fail, where its failure \
@@ -5477,7 +5473,7 @@ fn integer_literal_value(text: &str) -> Option<u64> {
 /// [`wide_literal_spelling`], so an expression and a table cannot disagree
 /// about how C, C++ or Kotlin writes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WideLiteral {
+pub enum WideLiteral {
     Unsigned,
     Int64Min,
 }
@@ -5486,12 +5482,12 @@ const LONG_MAX: u64 = i64::MAX.unsigned_abs();
 
 impl WideLiteral {
     /// An unsigned value as a [`WideLiteral`], when it passes `i64::MAX`.
-    pub(crate) fn of_unsigned(value: u64) -> Option<Self> {
+    pub fn of_unsigned(value: u64) -> Option<Self> {
         (value > LONG_MAX).then_some(Self::Unsigned)
     }
 
     /// A signed value as a [`WideLiteral`], when it is `i64::MIN`.
-    pub(crate) fn of_signed(value: i64) -> Option<Self> {
+    pub fn of_signed(value: i64) -> Option<Self> {
         (value == i64::MIN).then_some(Self::Int64Min)
     }
 }
@@ -5513,7 +5509,7 @@ fn wide_literal(node: &TypedExpr) -> Option<WideLiteral> {
 
 /// `INT64_MIN` in C and C++. `-9223372036854775808LL` negates a constant
 /// `long long` cannot hold, so the value is spelled as an expression.
-pub(crate) const C_INT64_MIN: &str = "(-9223372036854775807LL - 1)";
+pub const C_INT64_MIN: &str = "(-9223372036854775807LL - 1)";
 
 /// `Long`'s minimum in Kotlin, which has no literal for it.
 const KOTLIN_LONG_MIN: &str = "Long.MIN_VALUE";
@@ -5522,12 +5518,12 @@ const KOTLIN_LONG_MIN: &str = "Long.MIN_VALUE";
 /// for a backend whose bare literal already carries it (Rust, Go, Python,
 /// Swift: `let b: UInt64 = 18446744073709551615` and
 /// `let a: Int64 = -9223372036854775808` both compile as written).
-pub(crate) fn wide_literal_spelling(
-    lang: crate::generator::Language,
+pub fn wide_literal_spelling(
+    lang: crate::language::Language,
     wide: WideLiteral,
     raw: &str,
 ) -> Option<String> {
-    use crate::generator::Language;
+    use crate::language::Language;
     match (lang, wide) {
         (Language::C11 | Language::Cpp, WideLiteral::Unsigned) => Some(format!("{raw}ULL")),
         (Language::C11 | Language::Cpp, WideLiteral::Int64Min) => Some(C_INT64_MIN.to_string()),
@@ -5549,7 +5545,7 @@ fn c_family_wide_literal(to: InferredType, node: &TypedExpr) -> Option<String> {
     let (digits, _) = integer_literal_parts(node)?;
     // C and C++ spell both the same way; either names the family.
     wide_literal_spelling(
-        crate::generator::Language::C11,
+        crate::language::Language::C11,
         wide,
         &portable_number_literal(&digits),
     )
@@ -6544,7 +6540,7 @@ fn reject_policy_violating_tokens(
 /// unterminated string, a reserved keyword like `function`) is not
 /// lexically ECMAScript and is not a guard; it reads as `false`, keeping
 /// Forge out of expressions it has no claim on.
-pub(crate) fn references_event_data_lexically(expr: &str) -> bool {
+pub fn references_event_data_lexically(expr: &str) -> bool {
     let Ok(tokens) = tokenize(expr.trim()) else {
         return false;
     };
@@ -6691,7 +6687,7 @@ impl TypedExpr {
     /// Every expression directly inside this one, in the order it is
     /// written — the one walk every pass over the tree takes, so a node kind
     /// added later is either walked everywhere or fails to compile here.
-    pub(crate) fn children(&self) -> Vec<&TypedExpr> {
+    pub fn children(&self) -> Vec<&TypedExpr> {
         match &self.kind {
             ExprKind::NumberLit(_)
             | ExprKind::StringLit { .. }
@@ -6980,7 +6976,7 @@ impl CheckedOp {
 
     /// The runtime helper's name — one spelling every backend's checked
     /// arithmetic helpers share.
-    pub(crate) fn helper(self) -> &'static str {
+    pub fn helper(self) -> &'static str {
         match self {
             Self::Add => "add",
             Self::Sub => "sub",
@@ -7671,7 +7667,7 @@ fn camel_helper(op: TotalOp) -> String {
         TotalOp::Ring(op, rule) => format!(
             "{}{}",
             rule.helper(),
-            crate::filters::capitalize_first(op.helper())
+            crate::letter_case::capitalize_first(op.helper())
         ),
         TotalOp::Lattice(op) => op.helper().to_string(),
     }
@@ -7955,7 +7951,7 @@ pub(crate) fn identifiers_read_beside_comparisons(raw_expr: &str) -> Result<Vec<
 /// The sequence `raw_expr` takes the length of, where it is `len(<name>)` and
 /// nothing more: what a local it initializes holds (docs/adr/0219, D7). `None`
 /// for any other expression, and for one that does not parse.
-pub(crate) fn length_taken(raw_expr: &str) -> Option<String> {
+pub fn length_taken(raw_expr: &str) -> Option<String> {
     let tree = parse_to_ast(raw_expr.trim()).ok()?;
     let ExprKind::Call { callee, args, .. } = &tree.kind else {
         return None;
@@ -8295,7 +8291,11 @@ impl fmt::Display for Token {
         match self {
             Token::Number(n) => write!(f, "{n}"),
             Token::String { value } => {
-                write!(f, "{}", crate::filters::ecmascript_string_literal(value))
+                write!(
+                    f,
+                    "{}",
+                    crate::literal_escape::ecmascript_string_literal(value)
+                )
             }
             Token::Ident(s) => write!(f, "{s}"),
             Token::Plus => write!(f, "+"),
@@ -9661,7 +9661,7 @@ fn export_go_member_properties(ast: &mut TypedExpr) {
             // The `.value` of an optional value (docs/adr/0055) is no field of
             // a struct but the proven read the emitter spells; it keeps its name.
             if !(property == OPTIONAL_VALUE && object.ty.is_optional()) {
-                *property = crate::filters::to_pascal_case(property.clone());
+                *property = crate::letter_case::to_pascal_case(property.clone());
             }
             export_go_member_properties(object);
         }
@@ -9751,7 +9751,7 @@ fn indexed_list_name(expr: &TypedExpr) -> Option<&str> {
 /// `_event.data.items[i].tags`, whatever `i` is, and whether the list is marked
 /// as held in an array of its bound ([`C11_HELD_LIST`]) or not. `None` for any
 /// other node (a call, a literal, an operation): it reads no place.
-pub(crate) fn place_path(node: &TypedExpr) -> Option<String> {
+pub fn place_path(node: &TypedExpr) -> Option<String> {
     match &node.kind {
         ExprKind::Ident(name) => Some(name.clone()),
         ExprKind::Member { object, property } => {
@@ -9866,7 +9866,7 @@ pub(crate) fn written_elements(text: &str) -> Option<(String, Vec<ElementStep>)>
 /// The member of a C11 text buffer (`sce_static_string_<N>_t`, a text of at
 /// most `N` UTF-8 bytes and its terminator) that holds its text, which is what
 /// a C11 expression reads a text as: a `const char *`.
-pub(crate) const C_BUFFER_TEXT: &str = "data";
+pub const C_BUFFER_TEXT: &str = "data";
 
 /// Each text a composed value holds, read as a value, read through the buffer
 /// that holds it, for C (docs/adr/0086, sections 6 and 7.1, the C11 row). A
@@ -10161,13 +10161,13 @@ const CPP_BYTES_COPIED: &str = "[](const auto &sceBytes) { return \
 /// text is read as its bytes through the idiom [`ExprKind::BytesView`] spells.
 /// The one spelling a value written to a field and a value written to the wire
 /// share.
-pub(crate) fn text_bytes_function(target: ExprTarget) -> Option<String> {
+pub fn text_bytes_function(target: ExprTarget) -> Option<String> {
     match target {
         ExprTarget::C => Some(C_TEXT_BYTES.to_string()),
         ExprTarget::Cpp => Some(CPP_TEXT_BYTES.to_string()),
         ExprTarget::Js => Some(format!(
             "{}.textBytes",
-            crate::forge::static_js::RUNTIME_GLOBAL
+            crate::forge::js_names::RUNTIME_GLOBAL
         )),
         ExprTarget::Rust
         | ExprTarget::Go
@@ -11120,7 +11120,7 @@ fn keyed_builtin(
 
 /// Each read of a map or a set of `expr` (docs/adr/0108, D3), spelled for the
 /// Interpreter's library, which holds a map as the array of its entries
-/// ([`crate::forge::static_js::map_descriptor`]): `has(m, k)` is a call of its
+/// ([`crate::forge::js_names::map_descriptor`]): `has(m, k)` is a call of its
 /// `mapHas`, and `m[k]` of its `mapGet`, which fails `out-of-range` for a key
 /// that is absent, as an index outside a list does, and so is a call that can
 /// fail. `len(m)` is the `length` of the array, as a list's is: written as that
@@ -11183,7 +11183,7 @@ fn lower_keyed_reads_for_js(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<(
         }
         .at(expr.span.clone())
     };
-    let Some(descriptor) = crate::forge::static_js::map_descriptor(&held, ctx.value_scope) else {
+    let Some(descriptor) = crate::forge::js_names::map_descriptor(&held, ctx.value_scope) else {
         return Err(unspelled());
     };
     let (map, key) = match std::mem::replace(&mut expr.kind, ExprKind::NullLit) {
@@ -11203,7 +11203,7 @@ fn lower_keyed_reads_for_js(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<(
     expr.kind = ExprKind::Call {
         callee: Box::new(TypedExpr::new(ExprKind::Raw(format!(
             "{}.{helper}",
-            crate::forge::static_js::RUNTIME_GLOBAL
+            crate::forge::js_names::RUNTIME_GLOBAL
         )))),
         args: vec![map, TypedExpr::new(ExprKind::Raw(descriptor)), key],
         params: Vec::new(),
@@ -11447,9 +11447,9 @@ fn rust_unit_field(
         entry,
         &[crate::forge::value_path::Step::Field(property.as_str())],
     );
-    *property = crate::forge::generator::event_schema_field_ident(
+    *property = crate::forge::local_spelling::event_schema_field_ident(
         property,
-        crate::generator::Language::Rust,
+        crate::language::Language::Rust,
     );
     rust_unit_enum(&field?, ctx)
 }
@@ -11586,7 +11586,7 @@ fn rust_typed_key_literal(key: &mut TypedExpr, held: &crate::forge::value_path::
     ) {
         return;
     }
-    let suffix = crate::forge::generator::rust_type(&scalar);
+    let suffix = crate::forge::type_spelling::rust_type(&scalar);
     let typed = match &key.kind {
         ExprKind::NumberLit(text) if !is_float_literal_text(text) => {
             format!("{}{suffix}", portable_number_literal(text))
@@ -11763,7 +11763,7 @@ fn lower_keyed_reads_for_c(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<()
 /// address, probe and feed, so the search finds what each read it stands for
 /// would. Read where `ctx` holds, the scope before the statement that first
 /// makes the search.
-pub(crate) fn transpile_c_map_search(
+pub fn transpile_c_map_search(
     source: &str,
     ctx: &TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
@@ -12729,8 +12729,8 @@ pub(crate) fn is_enum_conversion(callee: &TypedExpr, ctx: &TypeCtx<'_>) -> bool 
 /// that may fail answers on `target` ([`pass_failure_on`]), when the two differ: a
 /// `Result` in Rust, an `AlgorithmResult` in Kotlin and C++, an `Outcome` in Go, a
 /// value or a raised failure in Python. `None` for C, whose readings answer the
-/// result their own `_take` reads ([`crate::forge::generator::c11_enum_from_number`],
-/// [`crate::forge::generator::c11_lookup_found`]), and for the Interpreter, whose
+/// result their own `_take` reads ([`crate::forge::enum_declaration::c11_enum_from_number`],
+/// [`crate::forge::c11_results::c11_lookup_found`]), and for the Interpreter, whose
 /// library throws the failure itself.
 pub(crate) fn found_wrapper(target: ExprTarget) -> Option<&'static str> {
     match target {
@@ -12960,7 +12960,7 @@ pub(crate) fn validation_result_valid(target: ExprTarget) -> &'static str {
 ///   the table does not hold — as the variant a number declares is
 ///   ([`lower_enum_conversions`]). C's reading is the `<function>_found` family the
 ///   machine declares beside the call, which answers the result its `_take` reads
-///   ([`crate::forge::generator::c11_lookup_found`]); the callee renames to it.
+///   ([`crate::forge::c11_results::c11_lookup_found`]); the callee renames to it.
 /// - a validator's check ([`CallReading::Validity`]) answers its `ValidationResult`,
 ///   and the call's value is the result's validity ([`validation_result_valid`]).
 fn lower_call_readings(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, target: ExprTarget) {
@@ -13534,8 +13534,8 @@ fn is_rust_delay_text(expr: &TypedExpr) -> bool {
 /// it becomes there.
 fn round_to_single(expr: &mut TypedExpr, target: ExprTarget, expected: InferredType) {
     // The Interpreter's is the language's own, read as the library holds it
-    // (`static_js::HELD_MATH`): a variable of the document may be named `Math`.
-    let fround = format!("{}.fround", crate::forge::static_js::HELD_MATH);
+    // (`js_names::HELD_MATH`): a variable of the document may be named `Math`.
+    let fround = format!("{}.fround", crate::forge::js_names::HELD_MATH);
     let callee = match target {
         ExprTarget::Python => "sce_algorithm.to_f32",
         ExprTarget::Js => fround.as_str(),
@@ -14276,7 +14276,7 @@ fn cpp_emit_node(expr: &TypedExpr) -> Result<CppExpr, ExprError> {
             CppExpr::path_call(
                 format!(
                     "SCE::Forge::{}::{}<{}>",
-                    crate::filters::capitalize_first(family),
+                    crate::letter_case::capitalize_first(family),
                     helper,
                     cpp_int_type(signed, bits),
                 ),
@@ -14293,7 +14293,9 @@ fn cpp_emit_node(expr: &TypedExpr) -> Result<CppExpr, ExprError> {
         // A literal while one holds the text, a `std::string` of its bytes
         // where it is too long for one or holds a U+0000 a literal would end
         // at.
-        ExprKind::StringLit { value } => CppExpr::atom(crate::filters::cpp_text_expression(value)),
+        ExprKind::StringLit { value } => {
+            CppExpr::atom(crate::literal_escape::cpp_text_expression(value))
+        }
         // `std::vector<uint8_t>` has `operator==`, so the default
         // `==`/`!=` path compares length+content directly against this
         // value-constructed temporary. No byte-string literal in C++, so
@@ -14881,7 +14883,7 @@ fn cpp_unop(op: UnaryOp) -> CppUnOp {
 /// so the reader is chosen by the element, not by an overload on the
 /// buffer. An index reads an element through it, and so does a loop over the
 /// buffer (`forge::generator`).
-pub(crate) fn kotlin_buffer_reader(
+pub fn kotlin_buffer_reader(
     elem: crate::forge::types::ListElem,
 ) -> Result<&'static str, ExprError> {
     Ok(match elem.element_type() {
@@ -15265,7 +15267,7 @@ fn kotlin_emit_node(expr: &TypedExpr) -> Result<KotlinExpr, ExprError> {
                 match op {
                     TotalOp::Ring(op, rule) => format!(
                         "com.sce.forge.runtime.Sce{}.{}",
-                        crate::filters::capitalize_first(rule.helper()),
+                        crate::letter_case::capitalize_first(rule.helper()),
                         op.helper()
                     ),
                     TotalOp::Lattice(op) => format!("kotlin.comparisons.{}Of", op.helper()),
@@ -15275,17 +15277,17 @@ fn kotlin_emit_node(expr: &TypedExpr) -> Result<KotlinExpr, ExprError> {
         }
         ExprKind::NumberLit(n) => KotlinExpr::atom(portable_number_literal(n)),
         ExprKind::StringLit { value } => {
-            KotlinExpr::atom(crate::filters::kotlin_text_expression(value))
+            KotlinExpr::atom(crate::literal_escape::kotlin_text_expression(value))
         }
         // `"ack".toByteArray()` is byte-identical to the ASCII literal
         // (UTF-8 default). Used as the `contentEquals` argument in the
         // bytes-equality Binary branch below. RFC §bytesguard-3 B5. Escaped
         // as any Kotlin literal is, since a `$` in the bytes would otherwise
         // open a template expression.
-        ExprKind::BytesLit { bytes } => {
-            KotlinExpr::atom(crate::filters::kotlin_text_expression(&latin1(bytes)))
-                .method("toByteArray", Vec::new())
-        }
+        ExprKind::BytesLit { bytes } => KotlinExpr::atom(
+            crate::literal_escape::kotlin_text_expression(&latin1(bytes)),
+        )
+        .method("toByteArray", Vec::new()),
         ExprKind::BoolLit(b) => KotlinExpr::atom(if *b { "true" } else { "false" }),
         ExprKind::NullLit => KotlinExpr::atom("null"),
         // The one spelling the declaration of the name takes
@@ -15842,7 +15844,7 @@ fn kotlin_binop(op: BinOp) -> KotlinBinOp {
 
 /// The runtime function a proven read of an optional value is spelled with
 /// (docs/adr/0055, section 5): the value, which the build proved present.
-pub(crate) const KOTLIN_PROVEN: &str = "com.sce.forge.runtime.SceOptional.proven";
+pub const KOTLIN_PROVEN: &str = "com.sce.forge.runtime.SceOptional.proven";
 
 /// Apply language-specific coercion from a child's natural type to the
 /// expected parent type.
@@ -15883,7 +15885,7 @@ fn kotlin_coerce(
     // `uL` suffix, and `Long`'s minimum is its named constant.
     if matches!(to.strip_quantity(), Int { .. }) {
         if let Some(spelled) = wide_literal(node).and_then(|wide| {
-            wide_literal_spelling(crate::generator::Language::Kotlin, wide, &raw.to_string())
+            wide_literal_spelling(crate::language::Language::Kotlin, wide, &raw.to_string())
         }) {
             return KotlinExpr::atom(spelled);
         }
@@ -16565,11 +16567,14 @@ pub(crate) fn rust_literal(written: &str, bytes: bool) -> Option<String> {
 /// and otherwise the braced character constants of its bytes and the zero
 /// that ends them, an array of the same type and length, which holds a zero
 /// byte as any other and is held to no length.
-pub(crate) fn cpp_text_literal(text: &str) -> String {
-    if text.len() <= crate::filters::CPP_STRING_LITERAL_MAX_BYTES && !text.contains('\0') {
-        return format!("\"{}\"", crate::filters::escape_cpp(text.to_string()));
+pub fn cpp_text_literal(text: &str) -> String {
+    if text.len() <= crate::literal_escape::CPP_STRING_LITERAL_MAX_BYTES && !text.contains('\0') {
+        return format!(
+            "\"{}\"",
+            crate::literal_escape::escape_cpp(text.to_string())
+        );
     }
-    let mut constants = crate::filters::c_char_constants(text);
+    let mut constants = crate::literal_escape::c_char_constants(text);
     constants.push("'\\0'".to_string());
     format!("{{{}}}", constants.join(", "))
 }
@@ -16583,7 +16588,7 @@ pub(crate) fn cpp_text_literal(text: &str) -> String {
 /// a byte-string slot ([`string_literal_as_bytes`]). `Some(None)` for a byte
 /// string of no bytes, which no array holds and which the place's default is.
 /// `None` for any other expression, and for a text no byte string spells.
-pub(crate) fn cpp_literal_elements(written: &str, bytes: bool) -> Option<Option<String>> {
+pub fn cpp_literal_elements(written: &str, bytes: bool) -> Option<Option<String>> {
     let mut ast = parse_to_ast(written.trim()).ok()?;
     let ExprKind::StringLit { value } = &ast.kind else {
         return None;
@@ -16674,7 +16679,7 @@ fn rust_stands_in_place(expr: &TypedExpr) -> bool {
 }
 
 /// The Rust argument `arg` is where a parameter of type `param` takes it. A
-/// `string` parameter is a `&str` ([`crate::forge::generator`]'s
+/// `string` parameter is a `&str` (`forge::generator`'s
 /// `rust_param_type`), a reader that keeps none of the text, so a text is
 /// handed to it as a copied text is ([`emit_rust_copied`]): a literal as the
 /// `&str` it is, and a parameter, a `String` local or concatenation and a
@@ -16811,7 +16816,7 @@ fn rust_borrowed(node: &TypedExpr, value: RustExpr, elem: OptionalElem) -> RustE
 fn rust_string_literal(text: &str) -> RustExpr {
     RustExpr::atom(format!(
         "\"{}\"",
-        crate::filters::escape_rust(text.to_string())
+        crate::literal_escape::escape_rust(text.to_string())
     ))
 }
 
@@ -16941,7 +16946,7 @@ fn rust_text_piece(operand: &TypedExpr) -> Result<RustTextPiece, Refusal> {
 /// nor a raw identifier (`r#type`).
 fn is_rust_format_capture(name: &str) -> bool {
     crate::reader_names::is_identifier(name)
-        && !crate::reader_names::is_reserved_word(crate::generator::Language::Rust, name)
+        && !crate::reader_names::is_reserved_word(crate::language::Language::Rust, name)
 }
 
 fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
@@ -17775,8 +17780,8 @@ fn go_emit_node(expr: &TypedExpr) -> Result<GoExpr, Refusal> {
                 match op {
                     TotalOp::Ring(op, rule) => format!(
                         "scealgorithm.{}{}{}{bits}",
-                        crate::filters::capitalize_first(rule.helper()),
-                        crate::filters::capitalize_first(op.helper()),
+                        crate::letter_case::capitalize_first(rule.helper()),
+                        crate::letter_case::capitalize_first(op.helper()),
                         if signed { "Int" } else { "Uint" },
                     ),
                     TotalOp::Lattice(op) => op.helper().to_string(),
@@ -17785,9 +17790,10 @@ fn go_emit_node(expr: &TypedExpr) -> Result<GoExpr, Refusal> {
             )
         }
         ExprKind::NumberLit(n) => GoExpr::atom(portable_number_literal(n)),
-        ExprKind::StringLit { value } => {
-            GoExpr::atom(format!("\"{}\"", crate::filters::escape_go(value.clone())))
-        }
+        ExprKind::StringLit { value } => GoExpr::atom(format!(
+            "\"{}\"",
+            crate::literal_escape::escape_go(value.clone())
+        )),
         // Standalone fallback only — the bytes-equality Binary branch
         // renders operands itself (as `string(x)` / a string literal) so
         // it needs no `bytes` import. RFC §bytesguard-3 B5.
@@ -18174,7 +18180,9 @@ fn go_optional(form: OptionalForm<'_>, whole: &TypedExpr) -> Result<GoExpr, Refu
 /// ([`crate::forge::static_lowering::StaticTarget::optional_none`]).
 fn go_absent(elem: OptionalElem) -> Result<GoExpr, ExprError> {
     match go_nameable_type(elem.present()) {
-        Some(ty) => Ok(GoExpr::atom(crate::forge::generator::go_optional_none(&ty))),
+        Some(ty) => Ok(GoExpr::atom(
+            crate::forge::value_spelling::go_optional_none(&ty),
+        )),
         None => Err(ExprError::UnsupportedConstruct {
             construct: "`null` of an optional value of an enum or a record inside an \
                         expression, whose type Go cannot name here: write it as the whole \
@@ -18340,7 +18348,7 @@ pub(crate) const SWIFT_STATE_ADAPTER_PREFIX: &str = "call_";
 /// (docs/adr/0082), in the storage the caller names its collections in
 /// (`SceStorage`, docs/adr/0086, section 16.3). Its element and bound are the
 /// algorithm's parameter's, which the call infers.
-pub(crate) const RUST_LIST_DESTINATION: &str =
+pub const RUST_LIST_DESTINATION: &str =
     "<SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_list()";
 
 /// The empty destination a Rust caller hands an algorithm that returns a text
@@ -18360,7 +18368,7 @@ pub(crate) const RUST_TEXT_DESTINATION: &str =
 /// returns it, and a condition is computed before its branch), Go's
 /// `sceFailure`, Kotlin's `AlgorithmFailure` thrown to the body's own
 /// boundary, and Python's exception, which passes itself on.
-pub(crate) fn pass_failure_on(
+pub fn pass_failure_on(
     target: ExprTarget,
     symbol: &str,
     call: &str,
@@ -18409,7 +18417,7 @@ pub(crate) fn pass_failure_on(
 /// the check after the statement returns: the one spelling of a call whose
 /// failure a Go body passes on, an expression's and a list taken whole by a
 /// list local alike.
-pub(crate) fn go_take(value: &str, call: &str) -> String {
+pub fn go_take(value: &str, call: &str) -> String {
     format!("scealgorithm.Take[{value}](&sceFailure)({call})")
 }
 
@@ -18442,14 +18450,14 @@ fn go_nameable_type(ty: InferredType) -> Option<String> {
         InferredType::Bytes => "[]byte".to_string(),
         // The slice an algorithm's list return is, of the element it names.
         InferredType::List(elem) => format!("[]{}", go_nameable_type(elem.element_type())?),
-        InferredType::Record(id) => crate::forge::generator::event_schema_payload_type(
+        InferredType::Record(id) => crate::forge::payload_names::event_schema_payload_type(
             id.schema_name(),
-            crate::generator::Language::Go,
+            crate::language::Language::Go,
         ),
         // The backend's one spelling of an optional value (docs/adr/0055) over
         // its element's, where the lattice names the element.
-        InferredType::Optional(elem) => crate::forge::generator::optional_of(
-            crate::generator::Language::Go,
+        InferredType::Optional(elem) => crate::forge::type_spelling::optional_of(
+            crate::language::Language::Go,
             &go_nameable_type(elem.present())?,
         )?,
         _ => return None,
@@ -18544,7 +18552,7 @@ fn python_emit_node(expr: &TypedExpr) -> Result<PyExpr, ExprError> {
         }
         ExprKind::NumberLit(n) => PyExpr::atom(portable_number_literal(n)),
         ExprKind::StringLit { value } => {
-            PyExpr::atom(crate::filters::py_string_literal(value.clone()))
+            PyExpr::atom(crate::literal_escape::py_string_literal(value.clone()))
         }
         // `bytes == bytes` compares content, so the default `==`/`!=`
         // path needs no special-casing — only this constant rendering.
@@ -19185,7 +19193,7 @@ fn js_bitwise_helper(op: BinOp) -> &'static str {
 /// for one it has no namespace for. An integer with no type of its own (two
 /// literals) is a 64-bit signed one: the widest that holds both.
 fn js_integer_namespace(ty: InferredType, what: &str) -> Result<String, ExprError> {
-    use crate::forge::static_js::{INTEGER_WIDTHS, RUNTIME_GLOBAL};
+    use crate::forge::js_names::{INTEGER_WIDTHS, RUNTIME_GLOBAL};
     let (signed, bits) = match ty {
         InferredType::Int { signed, bits } => (signed, bits),
         InferredType::UntypedInt => (true, 64),
@@ -19213,7 +19221,7 @@ fn js_integer_namespace(ty: InferredType, what: &str) -> Result<String, ExprErro
 
 /// The ECMAScript expression `expr` is where a value of `expected` is wanted.
 fn emit_js(expr: &TypedExpr, expected: InferredType) -> Result<JsExpr, ExprError> {
-    use crate::forge::static_js::{
+    use crate::forge::js_names::{
         HELD_BIGINT, HELD_MATH, HELD_NUMBER, INTEGER_WIDTHS, PAYLOAD_ACCESSOR, RUNTIME_GLOBAL,
     };
     // An optional value (docs/adr/0055) is `null` where it is absent and the
@@ -19272,7 +19280,7 @@ fn emit_js(expr: &TypedExpr, expected: InferredType) -> Result<JsExpr, ExprError
         // author's escapes, so the spelling is the one escaper's, not the
         // author's.
         ExprKind::StringLit { value } => {
-            JsExpr::atom(crate::filters::ecmascript_string_literal(value))
+            JsExpr::atom(crate::literal_escape::ecmascript_string_literal(value))
         }
         // An algorithm holds bytes as an array of numbers, which no literal spells
         // ([`bytes_literals_as_text`] makes a statechart's data model's constants
@@ -19864,7 +19872,7 @@ fn c_sibling_length(value: CExpr) -> Result<CExpr, ExprError> {
 }
 
 /// A string literal's value as a C11 expression of type `const char *`
-/// ([`crate::filters::c_text_expression`]). A C string ends at its first zero
+/// ([`crate::literal_escape::c_text_expression`]). A C string ends at its first zero
 /// byte, so a value holding U+0000 has no C11 string to be: it is refused by
 /// name rather than cut short where the zero stands, as a byte string holding
 /// one is where a request carries it as text.
@@ -19875,17 +19883,17 @@ fn c_text_literal(value: &str) -> Result<String, ExprError> {
                         byte, so the text after it would be lost; generate for another \
                         backend, or hold the bytes as a byte string)"
                 .to_string(),
-            observed: Some(crate::filters::ecmascript_string_literal(value)),
+            observed: Some(crate::literal_escape::ecmascript_string_literal(value)),
         });
     }
-    Ok(crate::filters::c_text_expression(value))
+    Ok(crate::literal_escape::c_text_expression(value))
 }
 
 /// A byte-string constant as the C string literal of its bytes, escaped as
 /// any C literal is. [`decode_bytes_literal`] holds the bytes to printable
 /// ASCII, so the literal never reaches a zero byte or a length C refuses.
 fn c_bytes_literal(bytes: &[u8]) -> String {
-    format!("\"{}\"", crate::filters::escape_c(latin1(bytes)))
+    format!("\"{}\"", crate::literal_escape::escape_c(latin1(bytes)))
 }
 
 /// The value of `call`, a call of an algorithm that writes the byte string it
@@ -20462,7 +20470,7 @@ fn c_optional_constructor(elem: OptionalElem, present: Option<CExpr>) -> Result<
 /// value itself. Read only where the build proved it present (docs/adr/0055,
 /// section 3), or under a test of its flag: the C11 lowering's map and wire
 /// value of an optional value read it the same way.
-pub(crate) fn c_present_read(subject: &str, ty: InferredType) -> String {
+pub fn c_present_read(subject: &str, ty: InferredType) -> String {
     match ty {
         InferredType::Optional(OptionalElem::Str) => {
             format!("{subject}.{OPTIONAL_VALUE}.{C_BUFFER_TEXT}")
@@ -20683,7 +20691,7 @@ mod tests {
     /// backend.
     #[test]
     fn the_target_of_a_backend_names_that_backend() {
-        for &language in crate::generator::Language::ALL {
+        for &language in crate::language::Language::ALL {
             assert_eq!(ExprTarget::of(language).language(), Some(language));
         }
     }

@@ -8,6 +8,7 @@
 //! digest of a constant's file and each operator's check, is asked where the
 //! document's directory is known ([`crate::forge::tensor_graph::check`]).
 
+use crate::document_source::DocumentLabel;
 use std::collections::{BTreeMap, BTreeSet};
 
 use sce_tensor_graph_reference::admission::{
@@ -21,7 +22,6 @@ use crate::forge::model::{
     TensorDomain, TensorGraphModel, TensorOp, TensorPort,
 };
 use crate::forge::value_type::is_parameter_name;
-use crate::DocumentLabel;
 
 use super::{
     data_children, find_child, forge_source_location_of, located, require_attr, row_of, sce_attr,

@@ -138,7 +138,7 @@ fn holds(code: &str, lines: &[&str]) {
 /// `GoComposed::optional_type`, `GoComposed::text_type`,
 /// `GoComposed::bytes_type` and `GoComposed::record_def`
 /// (`sce-build/src/forge/composed_lowering/go.rs`), by `go_composed_payload`
-/// (`sce-build/src/forge/generator.rs`), and by the declaration of each record
+/// (`sce-build/crates/emit/src/forge/generator.rs`), and by the declaration of each record
 /// a payload names (`declare_composed_payload`,
 /// `sce-build/src/forge/static_lowering.rs`).
 #[test]
@@ -170,7 +170,7 @@ fn the_payload_is_held_in_the_machine_types_each_record_declared_once() {
 /// `GoComposed::read_text`, `GoComposed::read_optional` and
 /// `GoComposed::read_scalar` (`sce-build/src/forge/composed_lowering/go.rs`), the
 /// lift's statements `go_composed_payload` writes
-/// (`sce-build/src/forge/generator.rs`), and `composed_defaults_wire`
+/// (`sce-build/crates/emit/src/forge/generator.rs`), and `composed_defaults_wire`
 /// (`sce-build/src/forge/schema_revision.rs`): each field read by one runtime
 /// call per constructor into the payload, a text held to its bound at the top
 /// level too, a list the second revision added read as empty.
@@ -211,7 +211,7 @@ fn the_lift_reads_each_field_by_its_type_at_every_depth() {
 /// `GoComposed::write_record` and `GoComposed::write_optional`
 /// (`sce-build/src/forge/composed_lowering/go.rs`), and by the prelude and the
 /// answer `go_composed_payload` gives the inject seam
-/// (`sce-build/src/forge/generator.rs`): the seam holds what a host hands it to
+/// (`sce-build/crates/emit/src/forge/generator.rs`): the seam holds what a host hands it to
 /// every bound its type declares, at any depth, before it builds anything
 /// (docs/adr/0086, section 5.4), answers the refusal, and writes the payload it
 /// builds as the JSON a lift reads back.

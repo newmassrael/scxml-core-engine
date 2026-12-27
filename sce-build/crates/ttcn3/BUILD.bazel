@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# The TTCN-3 export of the generator (docs/adr/0245), on its core. The features
+# The TTCN-3 export of the generator (docs/adr/0245), on its printers. The features
 # are the ones cargo resolves for this package in
 # `cargo build --bin sce-codegen --features cli -p sce-build`, and an external
 # dependency is taken from crate_universe's reading of Cargo.lock.
@@ -27,7 +27,7 @@ rust_library(
     visibility = ["//sce-build:__pkg__"],
     deps = [
         "//backends/rust/runtime:sce_rust_runtime",
-        "//sce-build/src:sce_gen_core",
+        "//sce-build/crates/emit:sce_gen_emit",
     ] + crate_deps([
         "minijinja",
         "serde",

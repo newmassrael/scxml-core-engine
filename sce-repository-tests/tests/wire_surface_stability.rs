@@ -288,7 +288,7 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-manifest.v1.schema.json",
         "generate_manifest_instance_validates_against_schema",
-        "sce-build/src/manifest.rs",
+        "sce-build/crates/emit/src/manifest.rs",
     ),
     (
         "schemas/sce-manifest.v1.schema.json",
@@ -368,27 +368,27 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-authoring-profile.v1.schema.json",
         "every_profile_the_product_reads_validates_against_the_wire_schema",
-        "sce-build/src/authoring_profile.rs",
+        "sce-build/crates/emit/src/authoring_profile.rs",
     ),
     (
         "schemas/sce-scenario-set.v1.schema.json",
         "every_set_the_product_reads_validates_against_the_wire_schema",
-        "sce-build/src/scenario_set.rs",
+        "sce-build/crates/emit/src/scenario_set.rs",
     ),
     (
         "schemas/sce-observation-trace.v1.schema.json",
         "every_trace_the_product_reads_validates_against_the_wire_schema",
-        "sce-build/src/scenario_judge.rs",
+        "sce-build/crates/emit/src/scenario_judge.rs",
     ),
     (
         "schemas/sce-transition-table.v1.schema.json",
         "every_stream_the_product_writes_validates_against_the_wire_schema",
-        "sce-build/src/transition_table.rs",
+        "sce-build/crates/emit/src/transition_table.rs",
     ),
     (
         "schemas/sce-source-hash.v1.schema.json",
         "every_line_source_hash_prints_validates_against_the_wire_schema",
-        "sce-build/src/source_hash.rs",
+        "sce-build/crates/emit/src/source_hash.rs",
     ),
     (
         "schemas/sce-payload-schema.v1.schema.json",
@@ -453,7 +453,7 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-observed-run.v1.schema.json",
         "every_observed_run_the_reader_reads_validates_against_the_wire_schema",
-        "sce-build/src/observed_run.rs",
+        "sce-build/crates/emit/src/observed_run.rs",
     ),
     (
         "schemas/sce-event-run.v1.schema.json",
@@ -585,7 +585,7 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-annotation-overlay.v2.schema.json",
         "every_overlay_the_product_writes_validates_against_the_wire_schema",
-        "sce-build/src/annotation_overlay.rs",
+        "sce-build/crates/emit/src/annotation_overlay.rs",
     ),
 ];
 
@@ -630,7 +630,7 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-manifest.v1.schema.json",
         "schema_rejects_a_missing_required_field",
-        "sce-build/src/manifest.rs",
+        "sce-build/crates/emit/src/manifest.rs",
     ),
     (
         "schemas/sce-symbol-lookup.v1.schema.json",
@@ -670,27 +670,27 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-authoring-profile.v1.schema.json",
         "the_profile_schema_rejects_a_setting_the_product_does_not_know",
-        "sce-build/src/authoring_profile.rs",
+        "sce-build/crates/emit/src/authoring_profile.rs",
     ),
     (
         "schemas/sce-scenario-set.v1.schema.json",
         "the_wire_schema_rejects_what_the_reader_does_not_accept",
-        "sce-build/src/scenario_set.rs",
+        "sce-build/crates/emit/src/scenario_set.rs",
     ),
     (
         "schemas/sce-observation-trace.v1.schema.json",
         "the_wire_schema_rejects_what_the_reader_does_not_accept",
-        "sce-build/src/scenario_judge.rs",
+        "sce-build/crates/emit/src/scenario_judge.rs",
     ),
     (
         "schemas/sce-transition-table.v1.schema.json",
         "the_wire_schema_rejects_what_the_producer_does_not_write",
-        "sce-build/src/transition_table.rs",
+        "sce-build/crates/emit/src/transition_table.rs",
     ),
     (
         "schemas/sce-source-hash.v1.schema.json",
         "the_source_hash_schema_rejects_what_the_command_does_not_print",
-        "sce-build/src/source_hash.rs",
+        "sce-build/crates/emit/src/source_hash.rs",
     ),
     (
         "schemas/sce-payload-schema.v1.schema.json",
@@ -755,7 +755,7 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-observed-run.v1.schema.json",
         "the_observed_run_schema_rejects_what_the_reader_refuses",
-        "sce-build/src/observed_run.rs",
+        "sce-build/crates/emit/src/observed_run.rs",
     ),
     (
         "schemas/sce-event-run.v1.schema.json",
@@ -875,7 +875,7 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
     (
         "schemas/sce-annotation-overlay.v2.schema.json",
         "the_wire_schema_rejects_what_the_producer_does_not_write",
-        "sce-build/src/annotation_overlay.rs",
+        "sce-build/crates/emit/src/annotation_overlay.rs",
     ),
 ];
 

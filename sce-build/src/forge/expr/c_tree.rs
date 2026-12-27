@@ -345,7 +345,7 @@ impl CExpr {
     }
 
     /// The size of this value, `sizeof(value)`.
-    pub(crate) fn size_of(self) -> Self {
+    pub fn size_of(self) -> Self {
         Self::Sizeof(Box::new(self))
     }
 

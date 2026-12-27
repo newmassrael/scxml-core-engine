@@ -97,7 +97,7 @@ fn refused(result: Result<GeneratedOutput, Located<ForgeError>>) -> (DiagnosticC
     (record.code, err.error.to_string())
 }
 
-/// Pinned by the union slot of `algorithm_record_slots` (`sce-build/src/lib.rs`)
+/// Pinned by the union slot of `algorithm_record_slots` (`sce-build/crates/emit/src/lib.rs`)
 /// and `handed_union` (`sce-build/src/forge/expr.rs`): with the slot mapped to
 /// no union, the callee is refused as called by a host alone on every backend;
 /// with the clone left out, the Rust arm spells the bare name.
@@ -129,7 +129,7 @@ fn a_union_parameter_is_handed_to_another_algorithm_on_every_backend() {
 }
 
 /// Pinned by `lower_union_arguments` and the Interpreter's call of a callable
-/// algorithm (`sce-build/src/forge/static_js_algorithm.rs`): the union is the
+/// algorithm (`sce-build/crates/emit/src/forge/static_js_algorithm.rs`): the union is the
 /// wire's own object, handed as it is.
 #[test]
 fn the_interpreter_hands_a_union_parameter_as_it_is() {
@@ -306,7 +306,7 @@ fn a_union_local_is_handed_as_a_parameter_is() {
 
 /// `<sce:call>` hands a union as the expression form does. Pinned by
 /// `transpile_union_argument` (`sce-build/src/forge/expr.rs`) and its call in
-/// the lowering of `<sce:call>` (`sce-build/src/forge/generator.rs`).
+/// the lowering of `<sce:call>` (`sce-build/crates/emit/src/forge/generator.rs`).
 #[test]
 fn a_call_statement_hands_a_union_as_an_expression_does() {
     let body = r#"    <sce:call target="Extent" args="shape"/>
@@ -346,7 +346,7 @@ fn what_is_no_name_of_a_union_is_refused_in_a_union_parameter() {
 /// algorithm takes whole a union a call answers. The refusal names the return,
 /// not the union parameter, which another algorithm fills. Pinned by the
 /// return arm of `algorithm_record_slots` and `call_refusal`
-/// (`sce-build/src/lib.rs`).
+/// (`sce-build/crates/emit/src/lib.rs`).
 #[test]
 fn an_algorithm_that_returns_a_union_is_refused_naming_its_return() {
     let body = r#"    <sce:call target="Grown" args="shape, 3"/>

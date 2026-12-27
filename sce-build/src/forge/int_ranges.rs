@@ -164,7 +164,7 @@ type ProvenAt = (Proof, String, usize, usize);
 /// expression each is written in, trimmed: the text the expression pipeline
 /// lowers, where it finds each operation again at the range the parser placed
 /// it at ([`crate::forge::types::TypeCtx::proven_in_body`]).
-pub(crate) type ProvenInBody = BTreeMap<String, ProvenOperations>;
+pub type ProvenInBody = BTreeMap<String, ProvenOperations>;
 
 /// One operation the analysis could not prove safe.
 #[derive(Debug, Clone)]
@@ -206,19 +206,19 @@ impl IntHazard {
 #[derive(Debug, Clone)]
 pub(crate) struct UnprovenAppend {
     /// The appended expression, as written.
-    pub(crate) expr: String,
+    pub expr: String,
     /// The attribute `expr` was read from, so a refusal lands on it.
-    pub(crate) spelling: Option<AttributeSpelling>,
+    pub spelling: Option<AttributeSpelling>,
     /// The buffer appended to.
     pub(crate) buffer: String,
     /// What the buffer holds: bytes, or elements of a list.
-    pub(crate) unit: &'static str,
+    pub unit: &'static str,
     /// Whether the buffer is a list, whose every append a body that declares
     /// no `may-fail` proves within its bound ([`list_appends_are_proven`]).
-    pub(crate) list: bool,
+    pub list: bool,
     /// The most the buffer holds, `None` where its bound is no number the
     /// build knows (a generic document's `$N`).
-    pub(crate) capacity: Option<i128>,
+    pub capacity: Option<i128>,
     /// The most the analysis proved the buffer holds once the append is
     /// made, `None` where it proved no bound.
     pub(crate) reached: Option<i128>,
@@ -240,17 +240,17 @@ pub(crate) enum WholeValue {
 #[derive(Debug, Clone)]
 pub(crate) struct UnprovenStore {
     /// The value, as written.
-    pub(crate) expr: String,
+    pub expr: String,
     /// The attribute `expr` was read from, so a refusal lands on it.
-    pub(crate) spelling: Option<AttributeSpelling>,
+    pub spelling: Option<AttributeSpelling>,
     /// The place it is stored in.
     pub(crate) place: WholeValue,
     /// The most bytes the place holds, `None` where its bound is no number
     /// the build knows (a generic document's `$N`).
-    pub(crate) bound: Option<i128>,
+    pub bound: Option<i128>,
     /// The most bytes the analysis proved the value holds, or why it proved
     /// no bound.
-    pub(crate) holds: TextBound,
+    pub holds: TextBound,
 }
 
 /// The values the analysis proved within the bound of the local they are
@@ -258,7 +258,7 @@ pub(crate) struct UnprovenStore {
 /// name and the value as written, trimmed. Every other value stored in such a
 /// local is held to its bound when the body runs, in one that declares
 /// `may-fail`, and is refused in one that does not ([`stores_within_bounds`]).
-pub(crate) type HeldStores = BTreeSet<(String, String)>;
+pub type HeldStores = BTreeSet<(String, String)>;
 
 /// What the analysis found in a body: every operation it could not prove
 /// safe, every append it could not prove within its buffer's capacity, every
@@ -271,11 +271,11 @@ pub(crate) struct Judgement {
     pub(crate) appends: Vec<UnprovenAppend>,
     pub(crate) stores: Vec<UnprovenStore>,
     pub(crate) held: HeldStores,
-    pub(crate) shifts: ShiftCounts,
+    pub shifts: ShiftCounts,
     pub(crate) proven: ProvenInBody,
     /// How many statements the analysis judged, each pass over each counted.
     #[cfg(test)]
-    pub(crate) steps: u64,
+    pub steps: u64,
 }
 
 /// Whether an algorithm that declares `may_fail` or not, and returns
@@ -287,7 +287,7 @@ pub(crate) struct Judgement {
 /// (SCE_FORGE.md §4.12), so where a backend bounds its buffers (Rust, C11, C++) it
 /// is written with no failure to hand on, and its callers call it so. The one
 /// answer the analysis, the generator and every caller read.
-pub(crate) fn appends_are_proven(may_fail: bool, returned: Option<&AlgorithmValueType>) -> bool {
+pub fn appends_are_proven(may_fail: bool, returned: Option<&AlgorithmValueType>) -> bool {
     !may_fail && returned.is_some_and(AlgorithmValueType::is_append_buffer)
 }
 
@@ -301,7 +301,7 @@ pub(crate) fn appends_are_proven(may_fail: bool, returned: Option<&AlgorithmValu
 /// (Rust, C11, C++) by the list they hold, the backends whose lists grow by the
 /// check their append is written with. The one answer the analysis and every
 /// backend's append of a list read.
-pub(crate) fn list_appends_are_proven(may_fail: bool) -> bool {
+pub fn list_appends_are_proven(may_fail: bool) -> bool {
     !may_fail
 }
 
@@ -3441,7 +3441,7 @@ impl HazardKind {
 /// ([`stores_within_bounds`]).
 ///
 /// Judged once, before any backend renders, against the scope the renderer
-/// lowers the body in ([`AlgorithmTypes`](crate::forge::generator::AlgorithmTypes)),
+/// lowers the body in ([`AlgorithmTypes`](crate::forge::algorithm_types::AlgorithmTypes)),
 /// so every backend and `check` refuse the same documents. A `may-fail`
 /// algorithm is refused at an optional text or byte string it returns alone:
 /// an operation or a store of its body the analysis could not prove is checked
@@ -3449,14 +3449,14 @@ impl HazardKind {
 /// declares no failure ([`body_proofs`]).
 pub(crate) fn check(
     m: &crate::forge::model::AlgorithmModel,
-    imports: &[crate::forge::generator::ImportContext],
+    imports: &[crate::forge::import_context::ImportContext],
 ) -> Result<(), crate::forge::error::ForgeError> {
     use crate::forge::error::ValidationError;
     use crate::forge::expression_site::ExpressionSite;
     if m.signature.may_fail && returned_optional_bound(m.signature.return_type.as_ref()).is_none() {
         return Ok(());
     }
-    let types = crate::forge::generator::AlgorithmTypes::collect(m, imports)?;
+    let types = crate::forge::algorithm_types::AlgorithmTypes::collect(m, imports)?;
     let ctx = types.type_ctx(m, imports);
     // A body the typed pipeline refuses somewhere is not judged here: its
     // refusal is raised where that expression is lowered.
@@ -3646,10 +3646,7 @@ fn judge_algorithm(
 /// operation the analysis could not prove is checked when it runs.
 ///
 /// [`TypeCtx::proven_in_body`]: crate::forge::types::TypeCtx::proven_in_body
-pub(crate) fn body_proofs(
-    m: &crate::forge::model::AlgorithmModel,
-    ctx: &TypeCtx<'_>,
-) -> BodyProofs {
+pub fn body_proofs(m: &crate::forge::model::AlgorithmModel, ctx: &TypeCtx<'_>) -> BodyProofs {
     judge_algorithm(m, ctx)
         .map(|judgement| BodyProofs {
             shifts: judgement.shifts,
@@ -3661,13 +3658,13 @@ pub(crate) fn body_proofs(
 
 /// What [`body_proofs`] answers.
 #[derive(Debug, Default)]
-pub(crate) struct BodyProofs {
+pub struct BodyProofs {
     /// What each shift's count is proven to be.
-    pub(crate) shifts: ShiftCounts,
+    pub shifts: ShiftCounts,
     /// Each operation proven unable to fail, by the expression it is in.
-    pub(crate) operations: ProvenInBody,
+    pub operations: ProvenInBody,
     /// Each value proven within the bound of the local it is stored in whole.
-    pub(crate) held: HeldStores,
+    pub held: HeldStores,
 }
 
 /// The operations of one expression that cannot fail, by what is proven of
@@ -3676,7 +3673,7 @@ pub(crate) struct BodyProofs {
 /// and those, the index reads and the narrowing stores the analysis of an
 /// algorithm's body proves ([`ProvenInBody`]).
 #[derive(Debug, Default, Clone)]
-pub(crate) struct ProvenOperations {
+pub struct ProvenOperations {
     /// Each operation the analysis judged unable to fail.
     safe: BTreeSet<(Proof, usize, usize)>,
     /// Each operation it reported a hazard at ([`IntHazard::refutes`]).
@@ -3686,7 +3683,7 @@ pub(crate) struct ProvenOperations {
 impl ProvenOperations {
     /// Whether the integer `+ - * / %` or unary `-` `node` is proven unable
     /// to fail ([`Self::holds_as`]).
-    pub(crate) fn holds(&self, node: &TypedExpr) -> bool {
+    pub fn holds(&self, node: &TypedExpr) -> bool {
         self.holds_as(Proof::Arithmetic, node)
     }
 

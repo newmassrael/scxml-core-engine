@@ -619,10 +619,10 @@ const A_TEMPLATE_IN_A_ROUND_THAT_EMBEDS_IT: &str =
 
 /// A selector whose artifacts do NOT embed the templates.
 ///
-/// `sce-gen-core` writes the template tree into every binary that links it
+/// `sce-gen-emit` writes the template tree into every binary that links it
 /// through its build script, and `sce-build` links it, so a round selecting a
-/// test of either reaches a template with nothing declared — which is what the seven casefiles that mutate
-/// templates in a cargo round rely on. `sce-rust-runtime` links no such crate
+/// test of either reaches a template with nothing declared — which is what the
+/// seven casefiles that mutate templates in a cargo round rely on. `sce-rust-runtime` links no such crate
 /// (measured through `cargo metadata`: its dependency closure does not
 /// contain `sce-build`), so a template mutation reaches its binaries only
 /// if something regenerates what they compile. That is the shape these two

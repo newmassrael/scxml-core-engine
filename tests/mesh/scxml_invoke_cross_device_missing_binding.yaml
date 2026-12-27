@@ -2,7 +2,7 @@
 # declared transport binding.
 #
 # Expected diagnostic: mesh/deploy-scxml-invoke-cross-device-transport
-# Fires from: sce-build/src/lib.rs
+# Fires from: sce-build/crates/emit/src/lib.rs
 #             validate_scxml_invoke_transport — MissingBinding branch
 #
 # `parent` (device ecu_a) issues `<invoke type="scxml" src="#worker">`

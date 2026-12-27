@@ -2,7 +2,7 @@
 # the partition's own `machines:` list.
 #
 # Expected diagnostic: mesh/deploy-partition-machine-not-listed
-# Fires from: sce-build/src/mesh/deploy.rs
+# Fires from: sce-build/crates/emit/src/mesh/deploy.rs
 #             validate_partitions_schema line 1218
 #
 # A partition cannot reach into another partition's address space.

@@ -21,7 +21,7 @@ pub(crate) const NEWLINE: &str = "\n";
 /// A condition over the features, as a resolver reads one written over the
 /// spellings a build turns the features on with.
 #[derive(Debug, Clone)]
-pub(crate) enum Condition {
+pub enum Condition {
     Constant(bool),
     Feature(String),
     Not(Box<Condition>),
@@ -32,7 +32,7 @@ pub(crate) enum Condition {
 impl Condition {
     /// Its value where `features` answers `Some(on)` for each feature it names,
     /// and `None` where it names one `features` does not answer for.
-    pub(crate) fn value(&self, features: &dyn Fn(&str) -> Option<bool>) -> Option<bool> {
+    pub fn value(&self, features: &dyn Fn(&str) -> Option<bool>) -> Option<bool> {
         Some(match self {
             Condition::Constant(value) => *value,
             Condition::Feature(name) => features(name)?,
@@ -57,11 +57,11 @@ impl Condition {
 
 /// An atom of a language's conditions: it reads one operand at the
 /// expression's position, or answers `None` where none stands.
-pub(crate) type Atom<'a> = dyn Fn(&mut Expression<'_>) -> Option<Condition> + 'a;
+pub type Atom<'a> = dyn Fn(&mut Expression<'_>) -> Option<Condition> + 'a;
 
 /// Reads a directive's condition in the grammar of the selectors: `||` over
 /// `&&` over `!`, parentheses, and the atoms the language reads.
-pub(crate) struct Expression<'e> {
+pub struct Expression<'e> {
     spellings: &'e [&'e str],
     at: usize,
 }
@@ -69,14 +69,14 @@ pub(crate) struct Expression<'e> {
 impl<'e> Expression<'e> {
     /// `spellings`, all of them, read as one condition; `None` when they are
     /// not one in this grammar.
-    pub(crate) fn read(spellings: &'e [&'e str], atom: &Atom<'_>) -> Option<Condition> {
+    pub fn read(spellings: &'e [&'e str], atom: &Atom<'_>) -> Option<Condition> {
         let mut expression = Expression { spellings, at: 0 };
         let condition = expression.any(atom)?;
         (expression.at == spellings.len()).then_some(condition)
     }
 
     /// The spelling at the position, not taken.
-    pub(crate) fn peek(&self) -> Option<&'e str> {
+    pub fn peek(&self) -> Option<&'e str> {
         self.spellings.get(self.at).copied()
     }
 

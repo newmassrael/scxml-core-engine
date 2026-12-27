@@ -171,7 +171,8 @@ which the table of D6 counts.
 ### D6. The order
 
 A back reference is taken away before a crate is cut, in landings of their own that move no file, and the gate holds
-what they won. The cut itself then rewrites manifests and paths and no logic.
+what they won. The cut itself then rewrites manifests and paths and no logic. Landing 2 is taken in two (the amendment
+of 2026-12-27).
 
 | Landing | Crates after | Back references taken away | Names opened |
 |---|---|---|---|
@@ -785,3 +786,62 @@ more on each mutant than it did.
 **What was not taken.** One program for all of them: it is the least to link, and a change of one line then waits for
 the compile of every file. The files moved into directories by group: a move breaks every record, casefile and branch
 that names one, and cargo does not need it.
+
+## Amendment (2026-12-27): the second landing leaves one crate above the core first
+
+The table of D6 has the layers from `print` to `conformance` leave the core as twelve crates in one landing. They leave
+as one, `sce-gen-emit`, and are cut from each other afterwards.
+
+**Why in two.** What the cut buys is that a change above the core no longer compiles the core, and one crate gives that:
+D2 counts 0.64 of the code recompiled by a mean commit with one crate above the core and 0.62 with seven lanes. What the
+lanes ask is of another kind. 363 places in the emitter's code name a layer of their own step or above (counted on this
+cut), 317 of them a lane that reaches into the trunk or into the Rust lane, and each is a line of a printer that other
+branches are writing. The first cut moves files and changes no line of those.
+
+**Where things go.** `sce-build/crates/emit` is the package, with a root, a manifest, a build script and a
+`BUILD.bazel` of its own, as D7 has them for the first landing. 144 files move and keep their module's name. The root of
+the core divides: what reads a document stays in `sce-build/src/lib.rs`, and the entries that generate stand in the
+emitter's, which gives the core on whole (`pub use sce_gen_core::*`). `formal`, `diagram` and `ttcn3` stand on the
+emitter, and so does the facade, so a path `sce_build::a::b` stays one. `forge::ast_export` stays with the model it
+exports: the types of a model derive their JSON schema in a test build alone, and a test build of one crate is not one
+of the crate below it.
+
+**Two maps.** `layers.toml` holds the core to the six layers it keeps, and `layers-emit.toml` beside it holds the
+emitter to its twelve. The program reads both. The second is the statement the next cut is made from.
+
+**What stands with the templates.** The registry of the embedded templates and the digest of what a run reads go up with
+the environment that renders them. The schemas a reader validates by stay below, under a digest of their own, and the
+emitter's is made of both. Three things the core asks of the template tree stay with it, read by its build script: the
+names a template writes into a generated type, which the checks hold a document's names to, the ids a context may not
+take, and the trees of the mesh's routers.
+
+**So a change of a template still compiles the core under cargo**, which compiles a crate again when its build script
+has run again, whatever the script wrote. A build system that compares what an action wrote with what it had written
+before (Bazel, a compile cache) stops there whenever the three answers are what they were, and they are for every change
+that adds no name. The other way is that the checks are handed the names by the crate above. It is not taken with this
+cut, since it would change the signature of every check on the way.
+
+**What a commit recompiles**, counted over the commits of main before 2026-12-27 by the bytes of source of the crates
+that are compiled again, tests and comments included, among the commits that compile any of the generator again. D6
+modelled the same question by code alone, so the two tables are not to be laid beside each other.
+
+| | Last 200 commits (85) | Last 400 (159) | Last 1,000 (347) |
+|---|---|---|---|
+| touch the core | 62 | 110 | 239 |
+| touch a template, and not the core | 6 | 14 | 46 |
+| touch the emitter, and neither | 12 | 25 | 42 |
+| touch only what stands above it | 5 | 10 | 20 |
+| mean share after landing 1 | 0.95 | 0.94 | 0.95 |
+| mean share after this cut, under cargo | 0.87 | 0.86 | 0.89 |
+| the same, where unchanged answers stop a build | 0.84 | 0.82 | 0.82 |
+
+The core is 23.3 MB of source of the generator's 45.6, the emitter 13.5. Seven commits of ten touch the core, and no cut
+above it is of use to them: that is what landing 3 is for.
+
+**What was opened.** About 1,250 declarations of the core became `pub`, in 131 files, each by one word. The first
+compile of the opened core found three sorts the reader had not followed: a name a `pub use` gives on is declared
+`pub` where it stands, so is every type its signature shows, and a type handed to a closure is reached by a crate that
+never names it.
+
+**Not measured yet.** D6 asks each cut for a build from nothing and for the units a build redoes after one line. Both
+are owed for this cut and for the first, and are read on the landed tree.

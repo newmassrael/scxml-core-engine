@@ -1,6 +1,6 @@
 """An acceptance pins the examples a design was held to and the rules it applied.
 
-The product writes the record and holds it (`sce-build/src/acceptance_record.rs`,
+The product writes the record and holds it (`sce-build/crates/emit/src/acceptance_record.rs`,
 `SourceRole::Examples`, `applied_rules`, `Lapse::Rule`); what this module holds is
 that the tools reach it and relay it untouched: the scenario set is handed to
 `scxml_accept`, `scxml_acceptance_check` and `scxml_accepted_for` like the profile

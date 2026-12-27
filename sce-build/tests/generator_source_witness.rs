@@ -576,9 +576,11 @@ fn a_dep_info_line_is_read_path_by_path() {
 /// every path it watches has to be an input of the tree; a watch on a git ref
 /// is what the commit stamp needed, and it re-ran the script on every commit.
 ///
-/// This is the script of `sce-build` alone. The core has its own, which says
-/// the run-time digest, and asks the same of it
-/// (`generator_witness::tests::the_cores_build_script_hands_the_compiler_only_what_the_tree_determines`).
+/// This is the script of `sce-build` alone. The core has its own, which says the
+/// digest of the run-time schemas, and the emitter one that says the digest of
+/// every run-time file, and each asks the same of its own
+/// (`generator_witness::tests::the_cores_build_script_hands_the_compiler_only_what_the_tree_determines`,
+/// `run_time_templates::tests::the_emitters_build_script_hands_the_compiler_only_what_the_tree_determines`).
 #[test]
 fn the_build_script_hands_the_compiler_only_what_the_tree_determines() {
     use sce_build::generator_witness::{

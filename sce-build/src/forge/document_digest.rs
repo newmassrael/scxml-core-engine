@@ -54,7 +54,7 @@ pub fn of_label(label: &str, include_dirs: &[PathBuf]) -> Result<Option<u64>, Dr
 /// What a digest that cannot be read is refused as: the failure to read the closure of the
 /// document at `path`, the I/O failure it is. A unit written without the digest it should
 /// carry would leave every importer of it to fail where it is compiled, far from the cause.
-pub(crate) fn unreadable(path: &Path, err: DriftHashError) -> crate::forge::error::ForgeError {
+pub fn unreadable(path: &Path, err: DriftHashError) -> crate::forge::error::ForgeError {
     crate::forge::error::ForgeError::Io {
         path: path.to_path_buf(),
         source: std::io::Error::other(err.to_string()),
@@ -91,7 +91,7 @@ pub fn kotlin_marker(digest: u64) -> String {
 pub fn swift_marker(document: &str, digest: u64) -> String {
     format!(
         "SceDocumentDigest_{}_{digest:016x}",
-        crate::filters::to_pascal_case(document.to_string())
+        crate::letter_case::to_pascal_case(document.to_string())
     )
 }
 
@@ -101,7 +101,7 @@ pub fn swift_marker(document: &str, digest: u64) -> String {
 pub fn c_macro(document: &str) -> String {
     format!(
         "SCE_DOCUMENT_DIGEST_{}",
-        crate::filters::to_upper_snake_case(document.to_string())
+        crate::letter_case::to_upper_snake_case(document.to_string())
     )
 }
 

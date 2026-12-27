@@ -15,11 +15,11 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^static_datamodel_lowered$'
-mutation_targets sce-build/src/forge/static_js.rs
+mutation_targets sce-build/crates/emit/src/forge/static_js.rs
 mutation_oracles tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp sce-build/tests/fixtures/static_datamodel/static_bytes_wire.scxml sce-build/tests/fixtures/static_datamodel/scenarios/static_bytes_wire.json
 
 mutation_case "the Interpreter has no wire spelling for a byte string" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "    fn wire_bytes(&self, value: &str) -> Option<String> {\n        Some(value.to_string())\n    }",
      "    fn wire_bytes(&self, value: &str) -> Option<String> {\n        let _ = value;\n        None\n    }")
 PY

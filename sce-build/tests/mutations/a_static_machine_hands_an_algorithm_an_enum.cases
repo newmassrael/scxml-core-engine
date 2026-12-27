@@ -27,7 +27,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test a_static_machine_hands_algorithms_the_state_it_holds --test the_grammar_accepts_what_the_parser_accepts
-mutation_targets sce-build/src/forge/static_imports.rs sce-build/src/forge/static_enum.rs sce-build/src/forge/static_js_algorithm.rs sce-build/src/forge/parser.rs sce-build/src/forge/event_schema_check.rs sce-build/src/forge/static_datamodel.rs
+mutation_targets sce-build/src/forge/static_imports.rs sce-build/src/forge/static_enum.rs sce-build/crates/emit/src/forge/static_js_algorithm.rs sce-build/src/forge/parser.rs sce-build/src/forge/event_schema_check.rs sce-build/src/forge/static_datamodel.rs
 mutation_oracles sce-build/tests/a_static_machine_hands_algorithms_the_state_it_holds.rs sce-build/tests/the_grammar_accepts_what_the_parser_accepts.rs
 
 mutation_case "an enum field of another document is held as the statechart's" <<'PY'
@@ -57,7 +57,7 @@ edit("sce-build/src/forge/static_datamodel.rs",
 PY
 
 mutation_case "the Interpreter's algorithm has no value form for an enum" <<'PY'
-edit("sce-build/src/forge/static_js_algorithm.rs",
+edit("sce-build/crates/emit/src/forge/static_js_algorithm.rs",
      "    !matches!(ty, SceType::Bytes)\n",
      "    !matches!(ty, SceType::Bytes | SceType::Enum(_))\n")
 PY

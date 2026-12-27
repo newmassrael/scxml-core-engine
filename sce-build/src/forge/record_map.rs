@@ -507,7 +507,7 @@ mod tests {
     fn judged(document: &str, dir: &Path) -> Result<(), Located<ForgeError>> {
         let parsed = crate::forge::parser::parse_forge_with_imports(
             document,
-            crate::DocumentLabel::symmetric("probe"),
+            crate::document_source::DocumentLabel::symmetric("probe"),
         )
         .unwrap_or_else(|refused| panic!("the probe parses: {refused}\n{document}"))
         .expect("a forge document");

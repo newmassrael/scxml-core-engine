@@ -32,7 +32,8 @@ use crate::forge::codec_roles::{
     self, BindSite, CodecRoles, Derivation, ElementId, GateGroup, InputValue, Role,
 };
 use crate::forge::codec_totality::{self, Imports as _, RefusalKind, Totality};
-use crate::forge::generator::ImportContext;
+use crate::forge::import_context::ImportContext;
+
 use crate::forge::model::{
     BitSize, CborEntry, CodecEncoding, CodecField, CodecModel, ContentLineEntry, ContentLineModel,
     FlagBindSource, FlagDef, FlagInput, PresentIfAtom, PresentIfPredicate, PresentIfScope, SceType,
@@ -1527,7 +1528,7 @@ fn arm_dispatches<'m>(
 /// it lies inside the variant's tag (`DispatchBits::Known`, docs/adr/0100
 /// §1.2): the arm of its body the tag's bits name, the body's default arm where
 /// none does, by the document of its body
-/// ([`ImportContext::codec_arm_documents`]), found among `imports` by that
+/// ([`crate::forge::import_context::ImportContext::codec_arm_documents`]), found among `imports` by that
 /// document. `None` for every other arm, and where the importer does not hold
 /// that codec, which then refuses the document as the validator does.
 fn known_inner(
@@ -1571,7 +1572,7 @@ fn parent_tag<'m>(
         unreachable!("a parent tag fills a flag of a carrier");
     };
     let carrier = model.fields.iter().find(|f| &f.id == field)?;
-    let terms = crate::forge::generator::collect_parent_tag_derivations(model, imports)
+    let terms = crate::forge::parent_tag::collect_parent_tag_derivations(model, imports)
         .into_iter()
         .filter(|d| &d.carrier_field_id == field && &d.carrier_flag == flag)
         .filter_map(|d| {
@@ -1762,7 +1763,7 @@ fn input_checks<'m>(
 
 /// How each chain of `model` that declares `entry-id` identifies its entries.
 fn entry_ids(model: &CodecModel, imports: &[ImportContext]) -> BTreeMap<String, EntryId> {
-    let masks = crate::forge::generator::chain_identifier_masks(model, imports);
+    let masks = crate::forge::chain_admission::chain_identifier_masks(model, imports);
     model
         .fields
         .iter()
@@ -2623,9 +2624,9 @@ fn union_shape(
 impl<'m> CborPlan<'m> {
     /// The plan of the CBOR codec `model`, given what its imports are: each
     /// entry's shape read in the types they name
-    /// ([`crate::forge::generator::import_type_scope`]).
+    /// ([`crate::forge::import_context::import_type_scope`]).
     pub fn of(model: &'m CodecModel, imports: &[ImportContext]) -> Self {
-        let scope = crate::forge::generator::import_type_scope(imports);
+        let scope = crate::forge::import_context::import_type_scope(imports);
         let entries = cbor_items(model, &scope);
         CborPlan {
             model,
@@ -3302,7 +3303,7 @@ mod tests {
 
     #[test]
     fn an_entry_is_planned_as_its_present_type_and_states_its_exact_length() {
-        let label = crate::DocumentLabel {
+        let label = crate::document_source::DocumentLabel {
             identifier: "t",
             diagnostic_label: ".scxml-fixture",
         };
@@ -3355,7 +3356,7 @@ mod tests {
     #[test]
     fn a_one_bit_flag_of_a_carrier_of_any_size_is_one_a_parent_may_set() {
         for size in ["16", "vle", "quic-varint"] {
-            let label = crate::DocumentLabel {
+            let label = crate::document_source::DocumentLabel {
                 identifier: "t",
                 diagnostic_label: ".scxml-fixture",
             };

@@ -4,7 +4,7 @@
 //! `sce-codegen scenarios <file> [--specification <path>]` reads a scenario set
 //! and reports it.
 //!
-//! The library tests in `src/scenario_set.rs` call the reader directly, so they
+//! The library tests in `crates/emit/src/scenario_set.rs` call the reader directly, so they
 //! would all stay green if the command were unwired, misrouted, or printed
 //! something other than what the reader found. What an author's tool consumes
 //! is this command's stream, so this file runs it.

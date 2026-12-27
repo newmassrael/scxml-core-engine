@@ -17,12 +17,12 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test a_design_of_several_documents_is_measured_together
-mutation_targets sce-build/src/requirement_manifest.rs sce-build/crates/facade/cli/mod.rs
+mutation_targets sce-build/crates/emit/src/requirement_manifest.rs sce-build/crates/facade/cli/mod.rs
 
 # ── The documents are not read together ─────────────────────────────
 
 mutation_case "only the first document's claims reach the classification" <<'PY'
-edit("sce-build/src/requirement_manifest.rs",
+edit("sce-build/crates/emit/src/requirement_manifest.rs",
      "        .zip(&paths)\n",
      "        .zip(&paths)\n        .take(1)\n")
 PY
@@ -39,13 +39,13 @@ PY
 # claims name one place and a reviewer is sent to look in the wrong file.
 
 mutation_case "a node path is never qualified by its document" <<'PY'
-edit("sce-build/src/requirement_manifest.rs",
+edit("sce-build/crates/emit/src/requirement_manifest.rs",
      "    let qualified = members.len() > 1;",
      "    let qualified = false;")
 PY
 
 mutation_case "a node path is qualified even for one document" <<'PY'
-edit("sce-build/src/requirement_manifest.rs",
+edit("sce-build/crates/emit/src/requirement_manifest.rs",
      "    let qualified = members.len() > 1;",
      "    let qualified = true;")
 PY
@@ -53,7 +53,7 @@ PY
 # ── A kind of document stops claiming ───────────────────────────────
 
 mutation_case "a document of another kind contributes no claims" <<'PY'
-edit("sce-build/src/requirement_manifest.rs",
+edit("sce-build/crates/emit/src/requirement_manifest.rs",
      "            requirement_ids: node.requirements,",
      "            requirement_ids: Vec::new(),")
 PY
@@ -65,7 +65,7 @@ PY
 # to look for a decision already made.
 
 mutation_case "every claim is read as open" <<'PY'
-edit("sce-build/src/requirement_manifest.rs",
+edit("sce-build/crates/emit/src/requirement_manifest.rs",
      "            spec_provenance: node.record.spec_provenance.to_vec(),\n            unresolved: node.unresolved,",
      "            spec_provenance: node.record.spec_provenance.to_vec(),\n            unresolved: true,")
 PY

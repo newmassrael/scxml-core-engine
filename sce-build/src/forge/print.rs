@@ -21,8 +21,8 @@ use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::{
     JsonBinding, JsonBindingError, JsonMember, JsonSite, JsonSlot, TypeScope,
 };
-use crate::generator::Language;
 use crate::host_processor_analyzer::walk_model_actions;
+use crate::language::Language;
 use crate::model::{Action, SCXMLModel};
 
 /// The `action_type` of a `<sce:print>`.
@@ -280,8 +280,8 @@ fn reach_fields(
 /// document order, as `codegen/text-codec-not-served`, naming it, the lane
 /// and the lanes that serve it. Asked where a machine is written for a lane:
 /// for a backend where its artifacts are emitted
-/// ([`crate::emit_model_artifacts`]), for the Interpreter where each document
-/// of a set is lowered ([`crate::forge::static_js`]).
+/// (`emit_model_artifacts`), for the Interpreter where each document
+/// of a set is lowered (`forge::static_js`).
 pub fn refuse_unserved(model: &SCXMLModel, lane: HostLane) -> Result<(), GenerateError> {
     if TEXT_CODEC_LANES.contains(&lane) {
         return Ok(());

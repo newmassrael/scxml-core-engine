@@ -32,7 +32,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test an_algorithm_reads_a_list_it_does_not_return --test a_c11_machine_hands_an_algorithm_the_work_it_holds
-mutation_targets sce-build/src/forge/parser.rs sce-build/src/forge/generator.rs sce-build/src/forge/static_imports.rs sce-build/src/forge/static_lowering.rs
+mutation_targets sce-build/src/forge/parser.rs sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/static_imports.rs sce-build/src/forge/static_lowering.rs
 mutation_oracles sce-build/tests/an_algorithm_reads_a_list_it_does_not_return.rs sce-build/tests/a_c11_machine_hands_an_algorithm_the_work_it_holds.rs
 
 # The rule before section 8: a buffer of a body that returns none is refused
@@ -45,14 +45,14 @@ PY
 
 # A Rust working list beside no output is a `BoundedList` the body names.
 mutation_case "Rust does not import the working list's type beside no output" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "        (_, Language::Rust) if working_list => rust_portable_use(&[\"BoundedList\"]),\n",
      "        (_, Language::Rust) if working_list && false => rust_portable_use(&[\"BoundedList\"]),\n")
 PY
 
 # A Kotlin working list of numbers beside no output is a `SceListBuf`.
 mutation_case "Kotlin does not import the working list's type beside no output" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "        (_, Language::Kotlin) if kotlin_list_import.is_some() => {\n",
      "        (_, Language::Kotlin) if kotlin_list_import.is_some() && false => {\n")
 PY
@@ -61,21 +61,21 @@ PY
 # a function that returns no `Result`, and C11's `return false;` in one that
 # returns a number.
 mutation_case "a proven list a body holds hands a failure on all the same" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "    let working_lists_proven = m.output_buffer().is_none()\n",
      "    let working_lists_proven = false && m.output_buffer().is_none()\n")
 PY
 
 # The body names `sce_work_`, which its function then does not take.
 mutation_case "C11 takes no work where the body writes into no destination" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "    if let Some(work) = c11_value_work {\n",
      "    if let Some(work) = c11_value_work.filter(|_| false) {\n")
 PY
 
 # The caller's work declares no member for the callee's.
 mutation_case "a C11 caller holds no work for an algorithm it calls" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "    for imp in called {\n",
      "    for imp in called.into_iter().take(0) {\n")
 PY

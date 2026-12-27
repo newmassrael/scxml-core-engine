@@ -76,11 +76,11 @@ const GO_ELEMENT_BINDING: &str = "sceElement";
 /// The method a Go union answers the value of its tag's enum by, whatever key
 /// the tag is written under (docs/adr/0092, section 7, the Go row: `Kind() E`),
 /// on a machine's union as on a unit's.
-pub(crate) const GO_UNION_KIND: &str = "Kind";
+pub const GO_UNION_KIND: &str = "Kind";
 
 /// The member of a Go union that holds its tag, on a machine's union as on a
 /// unit's.
-pub(crate) const GO_UNION_TAG: &str = "tag";
+pub const GO_UNION_TAG: &str = "tag";
 
 /// The name a Go writer binds the union it writes to, in the function literal
 /// that tells its cases apart.
@@ -90,23 +90,23 @@ const GO_UNION_BINDING: &str = "sceUnion";
 /// case, which follows the union's type in the name of the case's constructor
 /// (docs/adr/0092, section 7 item 1: Go has no nesting), on a machine's union
 /// as on a unit's.
-pub(crate) fn go_case_ident(variant: &str) -> String {
-    crate::filters::to_pascal_case(variant.to_string())
+pub fn go_case_ident(variant: &str) -> String {
+    crate::letter_case::to_pascal_case(variant.to_string())
 }
 
 /// The member of a Go union that holds the record of the case whose identifier
 /// is `case` ([`go_case_ident`]): unexported, and never the tag's member, since
 /// every one begins `case`; on a machine's union as on a unit's.
-pub(crate) fn go_case_member(case: &str) -> String {
+pub fn go_case_member(case: &str) -> String {
     format!("case{case}")
 }
 
 /// The read of the record of the case `variant` where a test proved it, on a
 /// machine's union as on a unit's.
-pub(crate) fn go_case_read(variant: &str) -> String {
+pub fn go_case_read(variant: &str) -> String {
     format!(
         "Proven{}",
-        crate::filters::to_pascal_case(variant.to_string())
+        crate::letter_case::to_pascal_case(variant.to_string())
     )
 }
 
@@ -115,7 +115,7 @@ pub(crate) fn go_case_read(variant: &str) -> String {
 fn go_shared_read(field: &str) -> String {
     format!(
         "ProvenField{}",
-        crate::filters::to_pascal_case(field.to_string())
+        crate::letter_case::to_pascal_case(field.to_string())
     )
 }
 
@@ -135,7 +135,7 @@ fn go_place_of(read: &str) -> String {
 
 /// A Go string literal of `text`.
 fn go_literal(text: &str) -> String {
-    format!("\"{}\"", crate::filters::escape_go(text.to_string()))
+    format!("\"{}\"", crate::literal_escape::escape_go(text.to_string()))
 }
 
 /// The Go spelling of what follows a union's value to read `member` where it
@@ -143,7 +143,7 @@ fn go_literal(text: &str) -> String {
 /// [`union_member_of`] reads it: the tag's method; the field of the one case
 /// left, through that case's proven read; or the accessor of a field several
 /// cases share. `Err` as [`union_member_of`]'s.
-pub(crate) fn go_union_member(
+pub fn go_union_member(
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
@@ -171,17 +171,19 @@ pub(crate) fn go_union_member(
 /// conditional's does; one the expression does not name (a value of an enum)
 /// is refused by name, naming the repair. A case's record is the payload
 /// struct its event schema's unit declares, whose fields are named in Pascal
-/// case ([`crate::forge::generator::event_schema_field_ident`]). `Err` as
+/// case ([`crate::forge::local_spelling::event_schema_field_ident`]). `Err` as
 /// [`unit_union_member_of`]'s.
-pub(crate) fn go_unit_union_read(
+pub fn go_unit_union_read(
     holder: &str,
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
     read_type: Option<&str>,
 ) -> Result<String, String> {
-    let field =
-        crate::forge::generator::event_schema_field_ident(member, crate::generator::Language::Go);
+    let field = crate::forge::local_spelling::event_schema_field_ident(
+        member,
+        crate::language::Language::Go,
+    );
     Ok(match unit_union_member_of(union, left, member)? {
         UnionMember::Tag => format!("{holder}.{GO_UNION_KIND}()"),
         UnionMember::Case(case) => {
@@ -244,7 +246,7 @@ fn go_saved_writer(
         }
         ValueType::Scalar(scalar) => format!(
             "sce.SavedWrite{}",
-            crate::filters::to_pascal_case(scalar.as_attr())
+            crate::letter_case::to_pascal_case(scalar.as_attr())
         ),
         ValueType::Text { .. } | ValueType::Regexp { .. } => "sce.SavedWriteString".to_string(),
         ValueType::Bytes { .. } => "sce.SavedWriteBytes".to_string(),
@@ -268,7 +270,7 @@ fn go_saved_writer(
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Go,
+                crate::language::Language::Go,
             ))
         }
         // docs/adr/0108, D10: no Go machine holds a map yet.
@@ -283,7 +285,7 @@ fn go_saved_writer(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Go,
+                crate::language::Language::Go,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -321,7 +323,7 @@ fn go_saved_reader(
         }
         ValueType::Scalar(scalar) => format!(
             "sce.SavedRead{}",
-            crate::filters::to_pascal_case(scalar.as_attr())
+            crate::letter_case::to_pascal_case(scalar.as_attr())
         ),
         ValueType::Text { max } => format!("sce.SavedBoundedString({})", max.max),
         // docs/adr/0149, D3: a regular expression read back is checked as one
@@ -353,7 +355,7 @@ fn go_saved_reader(
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Go,
+                crate::language::Language::Go,
             ))
         }
         // docs/adr/0108, D10: no Go machine holds a map yet.
@@ -368,7 +370,7 @@ fn go_saved_reader(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Go,
+                crate::language::Language::Go,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -466,7 +468,7 @@ fn go_bound_check(
             for field in &held.schema.fields {
                 let below = format!(
                     "{path} + \"/{}\"",
-                    crate::filters::escape_go(field.id.clone())
+                    crate::literal_escape::escape_go(field.id.clone())
                 );
                 if let Some(check) = go_bound_check(
                     &field.sce_type,
@@ -545,7 +547,7 @@ fn go_bound_check(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Go,
+                crate::language::Language::Go,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -563,7 +565,7 @@ fn go_bound_check(
 /// any of it ([`go_bound_check`]): one expression of type `error` per field
 /// whose type holds a bound at any depth, in the schema's order, the path of
 /// each the field's id.
-pub(crate) fn go_raise_checks(
+pub fn go_raise_checks(
     held: HeldRecord<'_>,
     records: &dyn RecordEnv,
     enums: &BTreeMap<String, MachineEnum>,
@@ -571,7 +573,7 @@ pub(crate) fn go_raise_checks(
 ) -> Result<Vec<String>, String> {
     let mut checks = Vec::new();
     for field in &held.schema.fields {
-        let path = format!("\"{}\"", crate::filters::escape_go(field.id.clone()));
+        let path = format!("\"{}\"", crate::literal_escape::escape_go(field.id.clone()));
         if let Some(check) = go_bound_check(
             &field.sce_type,
             Some(held.alias),
@@ -589,7 +591,7 @@ pub(crate) fn go_raise_checks(
 
 impl ComposedSpelling for GoComposed<'_> {
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::go_type(ty).to_string()
+        crate::forge::type_spelling::go_type(ty).to_string()
     }
     // No Go type has a constant parameter a bound could be (section 7.4): the
     // reader holds a value to its bound where it is read, and a raise seam
@@ -615,7 +617,7 @@ impl ComposedSpelling for GoComposed<'_> {
         format!(
             "{}{}Record",
             self.machine,
-            crate::filters::to_pascal_case(alias.to_string())
+            crate::letter_case::to_pascal_case(alias.to_string())
         )
     }
     // A struct of the schema's fields in the schema's order, each named as the
@@ -656,7 +658,7 @@ impl ComposedSpelling for GoComposed<'_> {
     // The width is in the reader's type argument, so a field widened in its
     // schema cannot keep being read at the old width.
     fn read_scalar(&self, ty: &SceType, value: &str) -> String {
-        let go = crate::forge::generator::go_type;
+        let go = crate::forge::type_spelling::go_type;
         match ty {
             SceType::Uint64 => format!("sce.ValueUnsigned64({value})"),
             SceType::Int64 => format!("sce.ValueSigned64({value})"),
@@ -685,7 +687,7 @@ impl ComposedSpelling for GoComposed<'_> {
             .map(|(declared, ident)| {
                 format!(
                     "case \"{}\": return {ident}, nil; ",
-                    crate::filters::escape_go(declared.clone())
+                    crate::literal_escape::escape_go(declared.clone())
                 )
             })
             .collect();
@@ -693,7 +695,7 @@ impl ComposedSpelling for GoComposed<'_> {
             "func() ({}, error) {{ sceName, err := {value}.Name(); if err != nil {{ return 0, err \
              }}; switch sceName {{ {arms}}}; return 0, {value}.UnknownVariant(sceName, \"{}\") }}()",
             held.ty,
-            crate::filters::escape_go(held.alias.clone())
+            crate::literal_escape::escape_go(held.alias.clone())
         )
     }
     fn read_text(&self, max: u32, value: &str) -> String {
@@ -734,7 +736,7 @@ impl ComposedSpelling for GoComposed<'_> {
         fields: &[(String, String)],
     ) -> String {
         let defaults = defaults
-            .map(|json| crate::filters::escape_go(json.to_string()))
+            .map(|json| crate::literal_escape::escape_go(json.to_string()))
             .unwrap_or_default();
         let members: String = fields
             .iter()
@@ -743,7 +745,7 @@ impl ComposedSpelling for GoComposed<'_> {
                     "{{ {GO_READ_BINDING}, err := sceRecord.Field(\"{}\"); if err != nil {{ \
                      return {ty}{{}}, err }}; if sceOut.{id}, err = {read}; err != nil {{ return \
                      {ty}{{}}, err }} }}; ",
-                    crate::filters::escape_go(id.clone())
+                    crate::literal_escape::escape_go(id.clone())
                 )
             })
             .collect();
@@ -763,7 +765,7 @@ impl ComposedSpelling for GoComposed<'_> {
             // of its digits.
             GoCarrier::Json => format!(
                 "sce.ValueJSON({})",
-                crate::forge::generator::go_payload_wire_value(ty, &held.text)
+                crate::forge::payload_fields::go_payload_wire_value(ty, &held.text)
             ),
             // As a scalar param is (`StaticTarget::wire_value`): an integer of
             // at most 32 bits widened to `int64` and a `float32` to `float64`,
@@ -852,7 +854,7 @@ impl ComposedSpelling for GoComposed<'_> {
                     .map(|(id, json)| {
                         format!(
                             "sce.Pair(\"{}\", {json})",
-                            crate::filters::escape_go(id.clone())
+                            crate::literal_escape::escape_go(id.clone())
                         )
                     })
                     .collect();
@@ -862,7 +864,10 @@ impl ComposedSpelling for GoComposed<'_> {
                 let members: Vec<String> = fields
                     .iter()
                     .map(|(id, value)| {
-                        format!("\"{}\": {value}", crate::filters::escape_go(id.clone()))
+                        format!(
+                            "\"{}\": {value}",
+                            crate::literal_escape::escape_go(id.clone())
+                        )
                     })
                     .collect();
                 format!("map[string]any{{{}}}", members.join(", "))
@@ -941,7 +946,7 @@ impl ComposedSpelling for GoComposed<'_> {
     }
 
     // A record's unit names its fields by their exported Go names
-    // ([`crate::forge::generator::event_schema_field_ident`]), and holds a
+    // ([`crate::forge::local_spelling::event_schema_field_ident`]), and holds a
     // number, a `bool`, a text, a byte string, and a list or an optional value
     // of them, in the Go types the machine holds them in (`string`, `[]byte`,
     // `[]T`, `optional.Of[T]`), so the walk copies each whole.
@@ -949,9 +954,9 @@ impl ComposedSpelling for GoComposed<'_> {
         Some(format!(
             "{}.{}",
             held.text,
-            crate::forge::generator::event_schema_field_ident(
+            crate::forge::local_spelling::event_schema_field_ident(
                 field,
-                crate::generator::Language::Go
+                crate::language::Language::Go
             )
         ))
     }
@@ -1019,7 +1024,7 @@ impl ComposedSpelling for GoComposed<'_> {
         let cases: String = arms
             .iter()
             .map(|arm| {
-                let variant = crate::filters::escape_go(arm.variant.clone());
+                let variant = crate::literal_escape::escape_go(arm.variant.clone());
                 if arm.holds_record {
                     format!(
                         "case \"{variant}\": {GO_ELEMENT_BINDING} := {}; return {}; ",
@@ -1038,7 +1043,7 @@ impl ComposedSpelling for GoComposed<'_> {
         Some(format!(
             "func() {ty} {{ switch {tag} {{ {cases}}}; panic(\"a value of {} is in no case of \
              its tag\") }}()",
-            crate::filters::escape_go(union.name.clone())
+            crate::literal_escape::escape_go(union.name.clone())
         ))
     }
 
@@ -1073,7 +1078,7 @@ impl ComposedSpelling for GoComposed<'_> {
                  {{\n\t\t\treturn record, err\n\t\t}}\n\t\tif record.{}, err = ({read})(saved, \
                  what + \".{}\"); err != nil {{\n\t\t\treturn record, err\n\t\t}}\n\t}}\n",
                 field.id,
-                crate::filters::escape_go(field.id.clone())
+                crate::literal_escape::escape_go(field.id.clone())
             ));
         }
         Ok(Some(format!(
@@ -1123,7 +1128,7 @@ impl ComposedSpelling for GoComposed<'_> {
                 }
             }
         }
-        let name = crate::filters::escape_go(def.name.clone());
+        let name = crate::literal_escape::escape_go(def.name.clone());
         Ok(Some(format!(
             "// ToSaved is this value as a saved state writes it: its tag beside the fields of \
              its case.\nfunc (u {ty}) ToSaved() any {{\n\tswitch u.{GO_UNION_TAG} {{\n{writes}\t}}\n\t\
@@ -1158,7 +1163,7 @@ impl ComposedSpelling for GoComposed<'_> {
         format!(
             "{}{}Union",
             self.machine,
-            crate::filters::to_pascal_case(name.to_string())
+            crate::letter_case::to_pascal_case(name.to_string())
         )
     }
     // The variant in Pascal case, which follows the union's type in the name of
@@ -1184,12 +1189,12 @@ impl ComposedSpelling for GoComposed<'_> {
     // docs/adr/0055, section 5); beside each is the unexported accessor of the
     // pointer a write goes through ([`Self::union_member_place`]).
     fn union_def(&self, def: &UnionDef) -> String {
-        let name = crate::filters::escape_go(def.name.clone());
+        let name = crate::literal_escape::escape_go(def.name.clone());
         let ty = &def.ty;
         let other = |read: &str| {
             format!(
                 "panic(\"a value of {name} read as {} is in another case\")",
-                crate::filters::escape_go(read.to_string())
+                crate::literal_escape::escape_go(read.to_string())
             )
         };
         let mut members = format!("\t{GO_UNION_TAG} {}\n", def.tag_ty);
@@ -1438,7 +1443,7 @@ mod tests {
     fn the_go_row_lowers_every_composed_position() {
         use crate::forge::event_schema_check::ComposedLowering;
         assert_eq!(
-            ComposedLowering::of(crate::generator::Language::Go),
+            ComposedLowering::of(crate::language::Language::Go),
             ComposedLowering {
                 name: "go",
                 reads: true,

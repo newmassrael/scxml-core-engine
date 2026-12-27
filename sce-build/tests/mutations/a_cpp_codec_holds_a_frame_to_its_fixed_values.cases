@@ -28,8 +28,8 @@
 
 mutation_tests -p sce-build --features cli --test a_fixed_value_is_written_checked_and_presented_by_no_one
 mutation_targets tools/codegen/templates/forge/cpp/codec.h.jinja2
-mutation_targets sce-build/src/forge/generator.rs
-mutation_targets sce-build/src/forge/generator/cpp_source.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/cpp_source.rs
 mutation_oracles sce-build/tests/a_fixed_value_is_written_checked_and_presented_by_no_one.rs
 
 # The positional decode reads a fixed field and a carrier and compares neither.
@@ -77,7 +77,7 @@ PY
 # A carrier of two fixed flags is compared on the lowest bit alone. Killed by
 # the frame of codec_fixed whose magic is 0xB.
 mutation_case "a C++ carrier is held to one of its fixed flags alone" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                format!("({read} {and} 0x{mask:X}{suffix}) != 0x{value:X}{suffix}")''',
      r'''                format!("({read} {and} 0x{:X}{suffix}) != 0x{:X}{suffix}", mask & 0x1, value & 0x1)''')
 PY
@@ -85,7 +85,7 @@ PY
 # Killed by the frames whose fixed field is one more than its value (version
 # 301, marker 0xCAFF, sync 0xA55B, epoch 301).
 mutation_case "a C++ field fixed whole is held to its value less its lowest bit" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Some(value) => format!("{read} != 0x{value:X}{suffix}"),''',
      r'''        Some(value) => format!("({read} | 0x1) != 0x{:X}{suffix}", value | 0x1),''')
 PY
@@ -93,7 +93,7 @@ PY
 # Killed by the frames the driver compares: a carrier that holds every bit
 # clear is written with its fixed flags clear.
 mutation_case "the C++ encode writes zero in a carrier's fixed bits" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source.rs",
      r'''                    bits: format!("0x{value:X}ull"),''',
      r'''                    bits: format!("0x{:X}ull", value & 0),''')
 PY
@@ -101,7 +101,7 @@ PY
 # Killed by the frames the driver compares: the fixed field holds the number
 # beside the one the document states.
 mutation_case "the C++ encode writes another number for a field fixed whole" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source.rs",
      r'''                    "        const {ty} _d_{} = 0x{value:X};\n",''',
      r'''                    "        const {ty} _d_{} = 0x{value:X} ^ 1;\n",''')
 PY
@@ -109,7 +109,7 @@ PY
 # A value made by default holds a carrier's `value=` constants alone. Killed
 # by `a_cpp_default_holds_the_bits_the_document_fixes`.
 mutation_case "a C++ value made by default leaves a carrier's fixed bits clear" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source.rs",
      r'''        _ if !e.optional && e.field.flags.iter().any(|fl| fl.constant().is_some()) => {''',
      r'''        _ if !e.optional && e.field.flags.iter().any(|fl| fl.value.is_some()) => {''')
 PY
@@ -118,7 +118,7 @@ PY
 # number its local holds. Killed where the driver compiles, and by the text of
 # codec_fixed_sync, which names no conversion.
 mutation_case "the C++ encode writes a fixed field of an enum through its conversion" <<'PY'
-edit("sce-build/src/forge/generator/cpp_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/cpp_source.rs",
      r'''        l.codec_carrier_expr(&fixed_field_as_read(l, f).sce_type, &value)''',
      r'''        l.codec_carrier_expr(&f.sce_type, &value)''')
 PY
@@ -127,7 +127,7 @@ PY
 # number initializes. Killed where the driver compiles, and by the text of
 # codec_fixed_sync.
 mutation_case "a C++ decode binds a fixed field of an enum to a local of the enum" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                    crate::generator::Language::Cpp => {
                         if f.fixed.is_some() {''',
      r'''                    crate::generator::Language::Cpp => {

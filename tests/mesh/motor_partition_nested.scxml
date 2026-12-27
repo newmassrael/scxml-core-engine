@@ -23,7 +23,7 @@
     would exit zero — failing the ctest.
 
     Mirrors the shape of the `NESTED_PARALLEL` constant in
-    sce-build/src/mesh/partitions.rs tests, kept deliberately simple
+    sce-build/crates/emit/src/mesh/partitions.rs tests, kept deliberately simple
     (no transitions, no datamodel) so the §16.3 R1-R4 cleanliness
     property continues to hold alongside the sibling
     motor_partition.scxml.

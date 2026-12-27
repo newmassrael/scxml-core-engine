@@ -45,6 +45,7 @@
 //! otherwise reported in a file the caller never named, with nothing saying
 //! why it was read.
 
+use crate::document_source::DocumentLabel;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
@@ -57,8 +58,7 @@ use crate::forge::instance::InstanceRecord;
 use crate::forge::model::{ForgeDocument, ParsedForge};
 use crate::forge::stdlib;
 use crate::forge::type_param::Arguments;
-use crate::generator::Language;
-use crate::DocumentLabel;
+use crate::language::Language;
 
 /// Which pipeline generates a unit, and so which rule names its package.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,13 +166,13 @@ impl Unit {
     pub fn directory(&self, lang: Language, kotlin_package_prefix: Option<&str>) -> PathBuf {
         match (&self.role, self.kind) {
             (Role::Child { parent }, _) => {
-                crate::generator::machine_unit_dir(parent, lang, kotlin_package_prefix)
+                crate::machine_unit::machine_unit_dir(parent, lang, kotlin_package_prefix)
             }
             (Role::Named | Role::Imported, UnitKind::Statechart) => {
-                crate::generator::machine_unit_dir(&self.name, lang, kotlin_package_prefix)
+                crate::machine_unit::machine_unit_dir(&self.name, lang, kotlin_package_prefix)
             }
             (Role::Named | Role::Imported, UnitKind::Forge) => {
-                crate::forge::generator::forge_unit_dir(&self.name, lang)
+                crate::forge::unit_names::forge_unit_dir(&self.name, lang)
             }
         }
     }
@@ -307,8 +307,11 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
             error: Box::new(error),
             reached_from: next.reached_from.clone(),
         };
-        let loaded = crate::load_forge_source(Path::new(&next.document), options.include_dirs)
-            .map_err(refused)?;
+        let loaded = crate::document_source::load_forge_source(
+            Path::new(&next.document),
+            options.include_dirs,
+        )
+        .map_err(refused)?;
         let text = loaded.text();
         let label = DocumentLabel::for_input_path(&next.document);
         // An instance reads as the document its arguments make, named for its
@@ -321,15 +324,15 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                 matches!(instance.parsed.document, ForgeDocument::Seam(_)),
             )
         } else {
-            match crate::classify_document(text) {
-                crate::Pipeline::Forge => {
+            match crate::document_source::classify_document(text) {
+                crate::pipeline::Pipeline::Forge => {
                     let parsed = crate::forge::parser::parse_forge_with_imports(text, label)
                         .map_err(|error| refused(loaded.positions.authored(error)))?
                         .ok_or_else(|| {
                             refused(Located::new(
                                 ValidationError::WrongPipeline {
                                     kind: crate::forge::model::ForgeKind::Statechart,
-                                    pipeline: crate::Pipeline::Forge,
+                                    pipeline: crate::pipeline::Pipeline::Forge,
                                 }
                                 .into(),
                                 label.diagnostic_label,
@@ -359,7 +362,7 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                 }
                 // Named as the statechart parser names the machine: the stem
                 // written as an identifier, which its package is named for.
-                crate::Pipeline::Scxml => {
+                crate::pipeline::Pipeline::Scxml => {
                     let mut references = statechart_references(text);
                     read_statechart_arguments(text, label.diagnostic_label, &mut references)
                         .map_err(|error| refused(loaded.positions.authored(error)))?;
@@ -405,8 +408,8 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                     // (docs/SCE_TEST_PROFILE.md §11.6), which is a unit of its
                     // own as any statechart is.
                     if matches!(
-                        crate::classify_document(&source.content),
-                        crate::Pipeline::Scxml
+                        crate::document_source::classify_document(&source.content),
+                        crate::pipeline::Pipeline::Scxml
                     ) && !source.is_test_component()
                     {
                         return Err(at_site(
@@ -650,7 +653,8 @@ fn files_read(seeds: &[PathBuf], options: WalkOptions<'_>) -> Vec<PathBuf> {
         if listed.insert(identity) {
             found.push(document.clone());
         }
-        let Ok(loaded) = crate::load_forge_source(&document, options.include_dirs) else {
+        let Ok(loaded) = crate::document_source::load_forge_source(&document, options.include_dirs)
+        else {
             continue;
         };
         for fragment in &loaded.deps {

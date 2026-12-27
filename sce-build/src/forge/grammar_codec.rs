@@ -12,17 +12,18 @@
 
 use crate::forge::composed_lowering::rust_case_ident;
 use crate::forge::error::{ForgeError, GenerateError};
-use crate::forge::generator::{
-    event_schema_field_ident, import_type_scope, ImportContext, LangCtx,
-};
+use crate::forge::import_context::{import_type_scope, ImportContext};
+use crate::forge::lang_ctx::LangCtx;
+
 use crate::forge::grammar::{PathStep, PlanNode, PlanPoint, SiteAction, TextPlan, END};
+use crate::forge::local_spelling::event_schema_field_ident;
 use crate::forge::model::{CodecModel, GrammarTokenValue, SceType};
 use crate::forge::schema_unit_type::{
     holds_storage, rust_enum_type, rust_payload_path, rust_scope_type, rust_storage_arguments,
     rust_union_path,
 };
 use crate::forge::value_type::{ScopedCase, ScopedUnion, TypeScope, ValueType};
-use crate::generator::Language;
+use crate::language::Language;
 
 /// The forge runtime's reader of a text by a plan, whose `Bind` the binder a
 /// unit prints implements.
@@ -37,7 +38,7 @@ pub fn render_rust(
     env: &minijinja::Environment,
     m: &CodecModel,
     imports: &[ImportContext],
-    options: &crate::ForgeCompileOptions,
+    options: &crate::compile_options::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     let scope = import_type_scope(imports);
     let plan = crate::forge::grammar::plan(m, &scope)?;
@@ -149,7 +150,7 @@ struct Arms {
 struct RustBinder<'s> {
     /// The codec's own scope, which its type's aliases are read in.
     scope: &'s TypeScope,
-    options: &'s crate::ForgeCompileOptions,
+    options: &'s crate::compile_options::ForgeCompileOptions,
 }
 
 impl<'s> RustBinder<'s> {
@@ -627,7 +628,7 @@ mod tests {
     #[test]
     fn a_blank_value_is_spelled_for_a_type_no_grammar_binds() {
         let scope = TypeScope::default();
-        let options = crate::ForgeCompileOptions::default();
+        let options = crate::compile_options::ForgeCompileOptions::default();
         let binder = RustBinder {
             scope: &scope,
             options: &options,
@@ -663,7 +664,7 @@ mod tests {
     #[test]
     fn a_type_the_scope_does_not_resolve_has_no_blank_value() {
         let scope = TypeScope::default();
-        let options = crate::ForgeCompileOptions::default();
+        let options = crate::compile_options::ForgeCompileOptions::default();
         let binder = RustBinder {
             scope: &scope,
             options: &options,

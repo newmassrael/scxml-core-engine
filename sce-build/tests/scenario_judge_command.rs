@@ -4,7 +4,7 @@
 //! `sce-codegen judge-scenarios <set> <trace>` judges what an engine driver
 //! observed against what a scenario set expects.
 //!
-//! The library tests in `src/scenario_judge.rs` call the judge directly, so
+//! The library tests in `crates/emit/src/scenario_judge.rs` call the judge directly, so
 //! they would all stay green if the command were unwired, misrouted, or printed
 //! something other than what the judge found. What a client consumes is this
 //! command's stream, so this file runs it.

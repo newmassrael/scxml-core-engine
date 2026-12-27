@@ -3,7 +3,7 @@
 {#
    docs/adr/0224: the document as the one C11 engine reads it — the rows of
    `sce/engine/tables.h`, written from `engine`, the context
-   `c11_engine_tables` (sce-build/src/generator.rs) computes from the same
+   `c11_engine_tables` (sce-build/crates/emit/src/generator.rs) computes from the same
    function the Rust machine's tables are computed from. The engine itself is
    the library `sce_c_engine`, compiled once for every machine of a program;
    what this machine adds to a program is these constants and its behaviour.

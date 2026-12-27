@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // sce-gen-formal — the formal judges of the generator (docs/adr/0245), and the
-// model of a document they judge. It stands on the core, whose names its root
-// brings in, so a path `crate::forge::x` of a judge names what it names in the
-// core. The library `sce-build` gives the judges on as `sce_build::formal`,
+// model of a document they judge. It stands on the emitter, whose names and the
+// core's its root brings in, so a path `crate::forge::x` of a judge names what it
+// names there. The library `sce-build` gives the judges on as `sce_build::formal`,
 // beside the one that reads the action store.
 
 // This is an internal crate of the generator, and its documentation is built with
@@ -17,9 +17,9 @@
 // For `checkout_file!`, which a judge compiles a module of `docs/formal` in
 // by: the copy is the one this crate's build script makes.
 #[macro_use]
-extern crate sce_gen_core;
+extern crate sce_gen_emit;
 
-use sce_gen_core::*;
+use sce_gen_emit::*;
 use std::path::{Path, PathBuf};
 
 // The formal judges of ADR 0115 and the model of a document they judge. Every
@@ -40,6 +40,11 @@ mod test_directory;
 #[cfg(test)]
 pub(crate) const PACKAGE_DIR: &str =
     test_directory::directory_above(test_directory::directory_above(env!("CARGO_MANIFEST_DIR")));
+/// What the golden records of a family of errors are held to, whichever crate
+/// raises them (docs/adr/0245, D4): the core's own file, included by its path.
+#[cfg(test)]
+#[path = "../../../src/forge/diagnostic_records.rs"]
+mod diagnostic_records;
 /// What this crate's build script may tell cargo, held to by the rule the
 /// integration tests hold the one of `sce-build` to.
 #[cfg(test)]
@@ -98,7 +103,7 @@ pub fn seam_contract_module_file(
 
 #[cfg(test)]
 mod tests {
-    use super::generator_witness::{compiled_in_by_the_judges, compiled_in_files};
+    use super::generator_witness::Library;
     use super::{test_build_instructions, PACKAGE_DIR};
     use std::path::Path;
 
@@ -107,9 +112,7 @@ mod tests {
     /// the judges again for a change that is none of theirs.
     #[test]
     fn the_judges_build_script_hands_the_compiler_only_what_the_tree_determines() {
-        let judged: Vec<&str> = compiled_in_files()
-            .filter(|file| compiled_in_by_the_judges(file))
-            .collect();
+        let judged: Vec<&str> = Library::Judges.files().collect();
         assert!(!judged.is_empty(), "the judges compile no module in");
         test_build_instructions::BuildScript {
             out_dir: Path::new(env!("OUT_DIR")),

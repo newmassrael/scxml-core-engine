@@ -15,14 +15,15 @@
 # (scripts/lib/rust_warnings.sh, which lib.sh sources).
 #
 # THREE COMMANDS, SO THAT THE LARGEST COMPILES DO NOT STAND TOGETHER. A check of
-# the workspace compiles the library of the generator's core, sce-gen-core, in
-# three forms: built, for the build scripts that link it, checked, and checked
-# with its unit tests. Their peaks were 9,867, 4,775 and 6,404 MB on 2026-12-26,
-# with the core still a part of sce-build (docs/adr/0196, the amendments of that
-# day on this gate; docs/adr/0245). One command starts all three as soon as what
-# they depend on is there, and needed up to 15,842 MB. So each has a command: the
-# first builds the library, the second finds that done and checks what no test is
-# part of, and the third finds both done and checks the tests.
+# the workspace compiles the libraries of the generator, the core sce-gen-core
+# and the printers sce-gen-emit the largest of them, in three forms: built, for
+# the build scripts that link them, checked, and checked with their unit tests.
+# While they were one library its peaks were 9,867, 4,775 and 6,404 MB, on
+# 2026-12-26 (docs/adr/0196, the amendments of that day on this gate;
+# docs/adr/0245). One command starts all three as soon as what they depend on is
+# there, and needed up to 15,842 MB. So each has a command: the first builds the
+# libraries, the second finds that done and checks what no test is part of, and
+# the third finds both done and checks the tests.
 #
 # THE FIRST ASKS FOR ONE TEST, OF A CRATE WHOSE BUILD SCRIPT LINKS THE GENERATOR.
 # Cargo builds the generator for that build script, and nothing the test is

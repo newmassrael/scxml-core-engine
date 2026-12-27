@@ -30,7 +30,7 @@ fn repo_root() -> PathBuf {
 /// construct with no lowering there and a message that names the
 /// `targetexpr`, and no machine written. Turns red when the no_std check of
 /// the command stops refusing a `<send>` with a declared target set
-/// (`validate_no_std_compatibility` in `sce-build/src/lib.rs`, docs/adr/0005,
+/// (`validate_no_std_compatibility` in `sce-build/crates/emit/src/lib.rs`, docs/adr/0005,
 /// decision 3), and when the list stops writing one: the list is then refused
 /// for its internal queue, which docs/adr/0076 and this test say then.
 #[test]

@@ -39,6 +39,8 @@
 //! does not fit, and, at an import inside a generic, the rules an argument
 //! that is the importer's own parameter meets there.
 
+use crate::document_source::DocumentLabel;
+use crate::forge::algorithm_types::AlgorithmTypes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -50,7 +52,7 @@ use crate::forge::expr::{
     argument_ranges, parse_to_ast, BinOp, Expected, ExprKind, TypedExpr, UnaryOp,
 };
 use crate::forge::expression_site::ExpressionSite;
-use crate::forge::generator::AlgorithmTypes;
+
 use crate::forge::import_source::ImportSource;
 use crate::forge::instance::Substitution;
 use crate::forge::model::{
@@ -63,7 +65,6 @@ use crate::forge::type_param::{
 };
 use crate::forge::types::{InferredType, TypeCtx};
 use crate::forge::value_type::{bound_order, Bound, BoundOrder, TypeOf, TypeScope, WrittenType};
-use crate::DocumentLabel;
 
 // ── The classes ─────────────────────────────────────────────────────────────
 
@@ -280,7 +281,7 @@ fn requirement(needs: &[TypeClass], basis: &str) -> String {
 /// An operation on a value of a parameter's type (docs/adr/0166, D2, the
 /// column "Grants").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Operation {
+pub enum Operation {
     /// `===` and `!==`.
     Equality,
     /// The arithmetic, the comparisons of order and the bit operations of a
@@ -329,12 +330,12 @@ pub(crate) enum Followed {
 #[derive(Debug, Clone)]
 pub(crate) struct Reached<'a, 'input> {
     /// The element that writes it.
-    pub(crate) node: roxmltree::Node<'a, 'input>,
+    pub node: roxmltree::Node<'a, 'input>,
     /// The attribute's text that writes it.
     pub(crate) text: String,
     /// The operation, as a refusal names it.
-    pub(crate) what: String,
-    pub(crate) operation: Operation,
+    pub what: String,
+    pub operation: Operation,
     /// The value it reaches.
     pub(crate) value: Value,
 }
@@ -357,7 +358,7 @@ pub(crate) struct ImportedValue {
     /// Whether a place of `optional<$T>` holds a value of `$T` too: a
     /// literal other than `null` written there is a constant of `$T`, and
     /// an operation reaches a value of `$T` only at a place of `$T` whole.
-    pub(crate) optional: bool,
+    pub optional: bool,
 }
 
 /// A place of an algorithm's body whose type an import of the algorithm
@@ -405,7 +406,7 @@ pub(crate) struct Residual {
 
 /// A literal, as a place of a type parameter's type takes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Literal {
+pub enum Literal {
     /// `null`: the absent value of an optional, and no value of a type
     /// parameter's but where the place is the parameter whole.
     Null,
@@ -820,7 +821,8 @@ fn judge_body(algorithm: &AlgorithmModel, file: &str) -> Result<(), Located<Forg
         &ctx,
     )
     .map_err(|refused| Located::in_file(refused, file))?;
-    crate::judge_algorithm_body(algorithm, &[]).map_err(|refused| Located::in_file(refused, file))
+    crate::forge::algorithm_judgement::judge_algorithm_body(algorithm, &[])
+        .map_err(|refused| Located::in_file(refused, file))
 }
 
 /// Each local's `init` and each returned value of `body` judged against the

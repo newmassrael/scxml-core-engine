@@ -19,12 +19,12 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-gen-core --lib
-mutation_targets sce-build/src/formatter.rs
-mutation_oracles sce-build/src/formatter.rs
+mutation_tests -p sce-gen-emit --lib
+mutation_targets sce-build/crates/emit/src/formatter.rs
+mutation_oracles sce-build/crates/emit/src/formatter.rs
 
 mutation_case "the input is written in full before the output is read" <<'PY'
-edit("sce-build/src/formatter.rs",
+edit("sce-build/crates/emit/src/formatter.rs",
      r'''        let (output, written) = std::thread::scope(|scope| {
             let writer =
                 crate::stack::spawn_scoped(scope, move || stdin.write_all(code.as_bytes()));
@@ -41,7 +41,7 @@ edit("sce-build/src/formatter.rs",
 PY
 
 mutation_case "a failed write outranks the child's own refusal" <<'PY'
-edit("sce-build/src/formatter.rs",
+edit("sce-build/crates/emit/src/formatter.rs",
      r'''        let output =
             output.map_err(|e| failed(format!("could not read clang-format's output: {e}")))?;
         if !output.status.success() {''',

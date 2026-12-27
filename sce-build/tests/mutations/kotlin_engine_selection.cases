@@ -59,7 +59,7 @@ mutation_runtime_targets scripts/gates/w3c-kotlin.sh backends/kotlin/test-harnes
 # `mutation_targets` rather than a runtime one: the harness can hash what the
 # edit produced and tell a surviving mutation from one that never reached the
 # code.
-mutation_targets sce-build/src/generator.rs
+mutation_targets sce-build/crates/emit/src/language_templates.rs
 
 # ── The gate stops running the second engine ───────────────────────
 #
@@ -111,7 +111,7 @@ PY
 # first is only red until someone finds the second.
 
 mutation_case "the engine-language population shrinks to the committed one" <<'PY'
-edit("sce-build/src/generator.rs",
+edit("sce-build/crates/emit/src/language_templates.rs",
      "&[ScriptEngineTarget::EcmaScript, ScriptEngineTarget::Lua];",
      "&[ScriptEngineTarget::EcmaScript];")
 PY
@@ -420,7 +420,7 @@ PY
 # Re-aimed 2026-10-22: the roster's one-armed arm also names `Language::Swift`
 # and wraps its `unreachable!` in a block; the catch-all replaces the same arm.
 mutation_case "the two-armed roster grows a catch-all arm" <<'PY'
-edit("sce-build/src/generator.rs",
+edit("sce-build/crates/emit/src/language_templates.rs",
      "Language::Rust | Language::Go | Language::Python | Language::C11 | Language::Swift => {",
      "_ => {")
 PY
@@ -446,7 +446,7 @@ PY
 # leaves `has_an_expression_site` unread, and `-D warnings` refuses the dead
 # code before a test runs (INCONCLUSIVE in CI run 39929067369).
 mutation_case "no backend is classified as carrying two arms" <<'PY'
-edit("sce-build/src/generator.rs",
+edit("sce-build/crates/emit/src/language_templates.rs",
      """            && self.unclassified_expression_sites().is_empty()
     }""",
      """            && self.unclassified_expression_sites().is_empty()
@@ -460,7 +460,7 @@ PY
 # the other direction — a Lua engine handed the author's ECMAScript, which its
 # adapter accepts, so only the pins notice.
 mutation_case "the Kotlin default goes back without its hosts" <<'PY'
-edit("sce-build/src/generator.rs",
-     "            Language::Kotlin => ScriptEngineTarget::Lua,",
+edit("sce-build/crates/emit/src/language_templates.rs",
+     "        Language::Kotlin => ScriptEngineTarget::Lua,",
      "            Language::Kotlin => ScriptEngineTarget::EcmaScript,")
 PY

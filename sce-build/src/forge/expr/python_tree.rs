@@ -259,7 +259,7 @@ impl PyExpr {
     }
 
     /// The attribute `name` of this value.
-    pub(crate) fn attribute(self, name: impl Into<String>) -> Self {
+    pub fn attribute(self, name: impl Into<String>) -> Self {
         Self::Attribute {
             base: Box::new(self),
             name: name.into(),

@@ -5,7 +5,7 @@ An extractor that could not carry something says WHAT happened as a code and the
 says it, and an extraction is named by its hash, so a stored extraction that held the sentences of the
 language its reader happened to use would be a different extraction for each reader. The sentences are
 written here, beside each other, one per code per language, and a code that has one and not the other does
-not load. This is the rule `sce-build/src/open_matters.rs` holds for what a design leaves open: the sentences
+not load. This is the rule `sce-build/crates/emit/src/open_matters.rs` holds for what a design leaves open: the sentences
 have one author, and a screen that shows them writes none of its own, because translating them there would
 be a second author, and the one consulted less often is the one that rots.
 

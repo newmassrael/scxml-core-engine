@@ -20,7 +20,7 @@
 
 mutation_tests -p sce-forge-conformance --no-default-features --features alloc --test forge_feature_gated_arm
 mutation_targets tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2
-mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/src/forge/storage_fields.rs
 mutation_oracles backends/rust/forge-conformance/tests/forge_feature_gated_arm.rs
 
 mutation_case "the Rust decode does not refuse a left-out arm's tag" <<'PY'
@@ -40,7 +40,7 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
 PY
 
 mutation_case "the refusal is compiled in the build with the feature instead" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/src/forge/storage_fields.rs",
      r'''    format!("#[cfg(not(feature = \"{feature}\"))]")''',
      r'''    rust_feature_cfg(feature)''')
 PY

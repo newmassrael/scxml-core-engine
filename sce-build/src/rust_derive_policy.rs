@@ -5,8 +5,8 @@
 //! Rust type the codegen emits.
 //!
 //! Two engines emit Rust with derive attributes: the statechart
-//! codegen ([`crate::generator`], `tools/codegen/templates/rust/*.rs.jinja2`)
-//! and the forge codegen ([`crate::forge::generator`],
+//! codegen (`generator`, `tools/codegen/templates/rust/*.rs.jinja2`)
+//! and the forge codegen (`forge::generator`,
 //! `tools/codegen/templates/forge/rust/*.rs.jinja2`). Before this
 //! module, each template hardcoded its own derive list inline.
 //! Cross-cutting policy changes (adding `Debug` everywhere, adding

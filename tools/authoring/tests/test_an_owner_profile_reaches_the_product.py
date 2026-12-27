@@ -8,7 +8,7 @@ a profile kept beside the specification, and the tools hand that file to the
 product and relay what it says.
 
 This module holds only the relay. Which settings a profile has, what each one
-refuses and how it is worded are the product's (`sce-build/src/authoring_profile.rs`,
+refuses and how it is worded are the product's (`sce-build/crates/emit/src/authoring_profile.rs`,
 `docs/SCE_ACCEPTED_SUBSET.md` §2.17), and nothing here re-reads the file: a
 setting the product adds must reach these tools with no edit to them.
 """

@@ -68,15 +68,15 @@ const SWIFT_COPY_BINDING: &str = "sceCopied";
 
 /// The computed property of a union's Swift enum that answers the value of the
 /// tag's enum its case is for (docs/adr/0092, section 7, the Swift row).
-pub(crate) const SWIFT_UNION_KIND: &str = "kind";
+pub const SWIFT_UNION_KIND: &str = "kind";
 
 /// The identifier of the case `variant` of a union's Swift enum: the variant as
 /// the Swift declaration of the tag's enum, the document `tag_document`, spells
 /// it ([`crate::forge::enum_naming::variant_ident`]), so the case and the value
 /// of the tag it is for are one name.
-pub(crate) fn swift_case_ident(tag_document: &str, variant: &str) -> String {
+pub fn swift_case_ident(tag_document: &str, variant: &str) -> String {
     crate::forge::enum_naming::variant_ident(
-        crate::generator::Language::Swift,
+        crate::language::Language::Swift,
         tag_document,
         variant,
     )
@@ -84,10 +84,10 @@ pub(crate) fn swift_case_ident(tag_document: &str, variant: &str) -> String {
 
 /// The read of the record of the case `variant` where a test proved it, on a
 /// union's Swift enum (the unit's and the machine's alike).
-pub(crate) fn swift_case_read(variant: &str) -> String {
+pub fn swift_case_read(variant: &str) -> String {
     format!(
         "proven{}",
-        crate::filters::to_pascal_case(variant.to_string())
+        crate::letter_case::to_pascal_case(variant.to_string())
     )
 }
 
@@ -126,7 +126,7 @@ fn swift_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<String
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Swift,
+                crate::language::Language::Swift,
             ))
         }
         // docs/adr/0108, D10: no Swift machine holds a map yet.
@@ -141,7 +141,7 @@ fn swift_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<String
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Swift,
+                crate::language::Language::Swift,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -249,7 +249,7 @@ impl SavedReader<'_, '_> {
             ValueType::Decimal(_) => {
                 return Err(crate::forge::value_type::decimal_unserved_on(
                     &ty.to_string(),
-                    crate::generator::Language::Swift,
+                    crate::language::Language::Swift,
                 ))
             }
             // docs/adr/0108, D10: no Swift machine holds a map yet.
@@ -261,7 +261,7 @@ impl SavedReader<'_, '_> {
             ValueType::JsonObject(_) => {
                 return Err(crate::forge::value_type::json_object_unserved_on(
                     &ty.to_string(),
-                    crate::generator::Language::Swift,
+                    crate::language::Language::Swift,
                 ))
             }
             // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -287,17 +287,17 @@ const SWIFT_UNIT_RECORD_BINDING: &str = "sceRecord";
 /// `default` the narrowing proved is never taken. The `switch` is a closure called where the
 /// read stands, since a Swift `switch` is no operand, and it tests `holder` itself, a parameter
 /// or a local the body never writes. A field is named as its event schema's unit names it
-/// ([`crate::forge::generator::event_schema_field_ident`]). `Err` as
+/// ([`crate::forge::local_spelling::event_schema_field_ident`]). `Err` as
 /// [`unit_union_member_of`]'s.
-pub(crate) fn swift_unit_union_read(
+pub fn swift_unit_union_read(
     holder: &str,
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
 ) -> Result<String, String> {
-    let field = crate::forge::generator::event_schema_field_ident(
+    let field = crate::forge::local_spelling::event_schema_field_ident(
         member,
-        crate::generator::Language::Swift,
+        crate::language::Language::Swift,
     );
     Ok(match unit_union_member_of(union, left, member)? {
         UnionMember::Tag => format!("{holder}.{SWIFT_UNION_KIND}"),
@@ -320,7 +320,7 @@ pub(crate) fn swift_unit_union_read(
             let rest = if unit_union_leaves_others(union, left) {
                 format!(
                     "default: Swift.preconditionFailure(\"{}\"); ",
-                    crate::filters::escape_swift(unit_union_other_case(union, left))
+                    crate::literal_escape::escape_swift(unit_union_other_case(union, left))
                 )
             } else {
                 String::new()
@@ -338,7 +338,7 @@ const SWIFT_CASE_BINDING: &str = "sceCase";
 /// ([`crate::forge::enum_naming::variant_ident`]), as the machine's own enum
 /// spells the same variant.
 fn swift_machine_case_ident(variant: &str) -> String {
-    crate::forge::enum_naming::variant_ident(crate::generator::Language::Swift, "", variant)
+    crate::forge::enum_naming::variant_ident(crate::language::Language::Swift, "", variant)
 }
 
 /// The read of a field several cases share ([`SharedFieldDef`]) on a machine's
@@ -346,7 +346,7 @@ fn swift_machine_case_ident(variant: &str) -> String {
 pub(crate) fn swift_shared_read(field: &str) -> String {
     format!(
         "provenField{}",
-        crate::filters::to_pascal_case(field.to_string())
+        crate::letter_case::to_pascal_case(field.to_string())
     )
 }
 
@@ -356,7 +356,7 @@ pub(crate) fn swift_shared_read(field: &str) -> String {
 /// left, read through that case's proven read, a place as a record's field is;
 /// or the accessor of a field several cases share. `Err` as
 /// [`union_member_of`]'s.
-pub(crate) fn swift_union_member(
+pub fn swift_union_member(
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
@@ -377,7 +377,10 @@ fn closure_head(ty: &str) -> String {
 
 /// A Swift string literal of `text`.
 fn literal(text: &str) -> String {
-    format!("\"{}\"", crate::filters::escape_swift(text.to_string()))
+    format!(
+        "\"{}\"",
+        crate::literal_escape::escape_swift(text.to_string())
+    )
 }
 
 /// The check of a Swift value of `ty`, written in the scope `within` names, at
@@ -466,7 +469,7 @@ fn swift_bound_check(
             for field in &held.schema.fields {
                 let below = format!(
                     "{path} + \"/{}\"",
-                    crate::filters::escape_swift(field.id.clone())
+                    crate::literal_escape::escape_swift(field.id.clone())
                 );
                 if let Some(check) = swift_bound_check(
                     &field.sce_type,
@@ -527,7 +530,7 @@ fn swift_bound_check(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Swift,
+                crate::language::Language::Swift,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -545,7 +548,7 @@ fn swift_bound_check(
 /// encodes any of it ([`swift_bound_check`]): the statements of each field
 /// whose type holds a bound at any depth, in the schema's order, the path of
 /// each the field's id.
-pub(crate) fn swift_raise_checks(
+pub fn swift_raise_checks(
     held: HeldRecord<'_>,
     records: &dyn RecordEnv,
 ) -> Result<Vec<String>, String> {
@@ -567,7 +570,7 @@ pub(crate) fn swift_raise_checks(
 
 impl ComposedSpelling for SwiftComposed<'_> {
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::swift_type(ty).to_string()
+        crate::forge::type_spelling::swift_type(ty).to_string()
     }
     // The Swift row of section 7.1: no type has a bound as its parameter (section
     // 7.4, last paragraph), so the reader holds a value to its bound where it is
@@ -593,7 +596,7 @@ impl ComposedSpelling for SwiftComposed<'_> {
         format!(
             "{}{}Record",
             self.machine,
-            crate::filters::to_pascal_case(alias.to_string())
+            crate::letter_case::to_pascal_case(alias.to_string())
         )
     }
     // A struct of the schema's fields in the schema's order, each named as the
@@ -862,7 +865,7 @@ impl ComposedSpelling for SwiftComposed<'_> {
     }
 
     // A record's unit names its fields as the schema does
-    // ([`crate::forge::generator::event_schema_field_ident`]), and holds a
+    // ([`crate::forge::local_spelling::event_schema_field_ident`]), and holds a
     // number, a `Bool`, a text, a byte string, and a list or an optional value
     // of them, in the Swift types the machine holds them in (`String`,
     // `[UInt8]`, `[T]`, `T?`), each a value, so the walk holds each as it is
@@ -871,9 +874,9 @@ impl ComposedSpelling for SwiftComposed<'_> {
         Some(format!(
             "{}.{}",
             held.text,
-            crate::forge::generator::event_schema_field_ident(
+            crate::forge::local_spelling::event_schema_field_ident(
                 field,
-                crate::generator::Language::Swift
+                crate::language::Language::Swift
             )
         ))
     }
@@ -896,7 +899,7 @@ impl ComposedSpelling for SwiftComposed<'_> {
             "{{ (sceName: String) -> {ty} in guard let sceCrossed = {ty}(declaredName: sceName) \
              else {{ Swift.preconditionFailure(\"the machine's enum of `{}` declares every variant its \
              unit's does, \\(sceName) among them\") }}; return sceCrossed }}(({}).declaredName)",
-            crate::filters::escape_swift(document.to_string()),
+            crate::literal_escape::escape_swift(document.to_string()),
             held.text
         ))
     }
@@ -910,13 +913,13 @@ impl ComposedSpelling for SwiftComposed<'_> {
         union: &ScopedUnion,
         arms: &[UnitUnionArm],
     ) -> Option<String> {
-        use crate::generator::Language;
-        let unit = crate::forge::generator::union_unit_type(&union.name, Language::Swift);
+        use crate::language::Language;
+        let unit = crate::forge::unit_names::union_unit_type(&union.name, Language::Swift);
         let ty = self.union_type(&union.name);
         let arms: Vec<String> = arms
             .iter()
             .map(|arm| {
-                let case = crate::forge::generator::algorithm_union_case(
+                let case = crate::forge::algorithm_types::algorithm_union_case(
                     Language::Swift,
                     &unit,
                     &arm.variant,
@@ -972,7 +975,7 @@ impl ComposedSpelling for SwiftComposed<'_> {
                 &format!("try SavedValues.field(value, what, {id})"),
                 &format!(
                     "\"\\(what).{}\"",
-                    crate::filters::escape_swift(field.id.clone())
+                    crate::literal_escape::escape_swift(field.id.clone())
                 ),
                 0,
             )?;
@@ -1005,7 +1008,7 @@ impl ComposedSpelling for SwiftComposed<'_> {
         records: &dyn RecordEnv,
     ) -> Result<Option<String>, String> {
         let tag = literal(&records.union_of_key(key)?.union.tag);
-        let name = crate::filters::escape_swift(def.name.clone());
+        let name = crate::literal_escape::escape_swift(def.name.clone());
         let mut writes = String::new();
         let mut reads = String::new();
         for case in &def.cases {
@@ -1062,7 +1065,7 @@ impl ComposedSpelling for SwiftComposed<'_> {
         format!(
             "{}{}Union",
             self.machine,
-            crate::filters::to_pascal_case(name.to_string())
+            crate::letter_case::to_pascal_case(name.to_string())
         )
     }
     fn union_case_ident(&self, variant: &str) -> String {
@@ -1086,13 +1089,13 @@ impl ComposedSpelling for SwiftComposed<'_> {
     // docs/adr/0055, section 5), and each has its place beside it that is
     // written through: a getter and a setter that assigns the case whole.
     fn union_def(&self, def: &UnionDef) -> String {
-        let name = crate::filters::escape_swift(def.name.clone());
+        let name = crate::literal_escape::escape_swift(def.name.clone());
         let others = |covered: usize, variant: &str, indent: &str| {
             if covered < def.cases.len() {
                 format!(
                     "{indent}default:\n{indent}    Swift.preconditionFailure(\"a value of {name} read as \
                      {} is in another case\")\n",
-                    crate::filters::escape_swift(variant.to_string())
+                    crate::literal_escape::escape_swift(variant.to_string())
                 )
             } else {
                 String::new()
@@ -1120,7 +1123,7 @@ impl ComposedSpelling for SwiftComposed<'_> {
                          get {{ {read} }}\n        set {{ self = .{ident}(newValue) }}\n    }}\n",
                         read = case.proven,
                         place = self.union_place_of(&case.proven),
-                        variant = crate::filters::escape_swift(case.variant.clone()),
+                        variant = crate::literal_escape::escape_swift(case.variant.clone()),
                     ));
                 }
                 None => variants.push_str(&format!("    case {ident}\n")),
@@ -1330,7 +1333,7 @@ mod tests {
     fn the_swift_row_lowers_every_composed_position() {
         use crate::forge::event_schema_check::ComposedLowering;
         assert_eq!(
-            ComposedLowering::of(crate::generator::Language::Swift),
+            ComposedLowering::of(crate::language::Language::Swift),
             ComposedLowering {
                 name: "swift",
                 reads: true,

@@ -425,7 +425,7 @@ of author — the design-time statechart lints are off by default because
 the W3C corpus declares unreachable states on purpose — and a refused
 expression is the same shape of claim: conformance obliges SCE to
 generate one, and nothing obliges an author to write one.
-`sce-build/src/ecmascript_acceptance.rs` is the walker;
+`sce-build/crates/emit/src/ecmascript_acceptance.rs` is the walker;
 `sce-build/tests/ecmascript_acceptance_parity.rs` binds it to the
 filters by comparing, over every document this repository tracks, the
 refusals it reports against the raises the generated artifacts carry.
@@ -1965,7 +1965,7 @@ backend as well, by the refusal of the other: its code, its words and
 its place, with the `<sce:import>` that names it as a `reached-from` site
 (SCE_ERROR_CONTRACT §2.4). Whether a backend writes a unit is asked of
 that document's own generation and of no list
-(`sce-build/src/forge/named_units.rs`), any number of documents down, and
+(`sce-build/crates/emit/src/forge/named_units.rs`), any number of documents down, and
 once for all that name it. A codec is held to the narrower rule of what
 the backend prints of it. A statechart declares the types it holds
 itself and judges the algorithms it calls where it lowers the calls.
@@ -2020,7 +2020,7 @@ otherwise let a misspelt ref switch them off silently.
 For distributed deployments under `--deploy`, the `sce:pattern`
 attribute on `<send>` declares the communication pattern the send
 follows. The enum carries seven variants defined in
-`sce-build/src/mesh/pattern.rs` (source of truth):
+`sce-build/crates/emit/src/mesh/pattern.rs` (source of truth):
 
 ```
 FireForget   Request   Reply   Notify   Subscribe   Publish   Field
@@ -5071,7 +5071,7 @@ written `engineRpm` was declared `engine_rpm` and read as `engineRpm`, a
 `NameError`, until its body was spelled by the same function. A record field
 of a transform's outputs is an attribute and is not escaped: a host reading
 `outputs.abs` by name still finds it. The names escaped are
-`PYTHON_GENERATED_NAMES` in `sce-build/src/forge/generator.rs`, and
+`PYTHON_GENERATED_NAMES` in `sce-build/crates/emit/src/forge/generator.rs`, and
 `a_python_kind_keeps_an_authors_names_apart_from_its_own` runs every document
 of those kinds with each name it declares renamed to each builtin and each
 name the kind's committed Python uses, and compares what the generated module
@@ -10145,7 +10145,7 @@ do lower it. The refusal is deliberate: every backend's templates read a
 `<data>` as a script-engine variable, so generating anyway would evaluate
 forge-language expressions in Lua or QuickJS — a language the document
 never declared. Which backends lower it is `STATIC_DATAMODEL_BACKENDS` in
-`sce-build/src/generator.rs`.
+`sce-build/crates/emit/src/generator.rs`.
 
 Kotlin lowers it (`crate::forge::static_lowering`): each variable is a private
 field of the generated machine, `v<PascalCase id>`, written only by the machine,
@@ -12286,7 +12286,7 @@ generator rather than a list; the C++ build (`sce_add_static_scenario_suite` in
 for `wasm32-unknown-unknown` and run under Node and Chrome
 (`scripts/gate wasm32-scenarios`). A member a driver does not know is ignored by
 most and refused by the C one, so a misspelt key would pass where nothing reads
-it: `sce-build/src/scenario_replay.rs` holds the members and the rules between
+it: `sce-build/crates/emit/src/scenario_replay.rs` holds the members and the rules between
 them, `sce-codegen scenarios` checks a file against them (§2.18, "A replay
 scenario"), and `sce-build/tests/every_replay_scenario_keeps_to_its_vocabulary.rs`
 holds every committed file to them and to the machine it names. A fixture a scenario cannot judge, such as what a machine
@@ -12766,7 +12766,7 @@ that claims something no run can show, such as "indefinitely", carries a
 a summary record, a record per scenario and a record per problem, one JSON
 object per line. The problems are findings: the command exits 0 with them and
 the summary's `usable` says whether there were any. It reports every problem at
-once (`PROBLEM_CODES` in `sce-build/src/scenario_set.rs` lists them): a name used
+once (`PROBLEM_CODES` in `sce-build/crates/emit/src/scenario_set.rs` lists them): a name used
 that the interface does not declare, a payload of the wrong type or missing a
 field, a status that does not agree with what the scenario carries, a runnable
 scenario that asserts nothing (it would pass whatever the machine did), and,
@@ -12792,7 +12792,7 @@ standard statechart by its library name) and lists its `steps`, and carries no
 writes a summary record (`kind: "replay-scenario"`, its `dialect`, its `machine`, its
 `steps`, the document it was `checked_against` or `null`, `problems`, `usable`) and
 a record per problem (`path`, a JSON pointer into the file; `code`, one of
-`PROBLEM_CODES` in `sce-build/src/scenario_replay.rs`; `detail`). The problems are
+`PROBLEM_CODES` in `sce-build/crates/emit/src/scenario_replay.rs`; `detail`). The problems are
 findings, as a set's are, and every one is reported at once: a member no driver of
 its dialect reads (a misspelt `hostcalls`), a member of the wrong kind, a step that
 states its wait in both units (`advance_ms` and `advance_us`, `time-in-two-units`), a

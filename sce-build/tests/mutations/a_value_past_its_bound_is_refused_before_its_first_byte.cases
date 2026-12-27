@@ -14,11 +14,11 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test forge_conformance a_value_past_its_bound_is_refused_before_its_first_byte_on_every_runnable_backend
-mutation_targets sce-build/src/forge/generator.rs sce-build/src/forge/codec_failure.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/codec_failure.rs
 mutation_oracles sce-build/tests/forge_conformance.rs
 
 mutation_case "the encode guards no field" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    for field in fields {
         let Some(kind) = BoundKind::of(field) else {''',
      r'''    for field in fields.iter().take(0) {
@@ -32,7 +32,7 @@ edit("sce-build/src/forge/codec_failure.rs",
 PY
 
 mutation_case "the guard lets one past the bound through" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                (false, Some(most)) => format!("{n} > {most}"),''',
      r'''                (false, Some(most)) => format!("{n} > {}", most + 1),''')
 PY

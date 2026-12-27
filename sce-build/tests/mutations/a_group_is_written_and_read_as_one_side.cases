@@ -16,17 +16,17 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-forge-conformance --features alloc --test forge_source_round_trip
-mutation_targets sce-build/src/forge/generator.rs sce-build/src/forge/generator/rust_source.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs sce-build/crates/emit/src/forge/generator/rust_source.rs
 mutation_oracles backends/rust/forge-conformance/tests/forge_source_round_trip.rs
 
 mutation_case "a decode builds the arm of the other value of its gate" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        format!("if {test} {{ {} }} else {{ {} }}", side(true), side(false))''',
      r'''        format!("if {test} {{ {} }} else {{ {} }}", side(false), side(true))''')
 PY
 
 mutation_case "a gate is read as its opposite" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''        if negate {
             format!("!{test}")
         } else {
@@ -40,7 +40,7 @@ edit("sce-build/src/forge/generator/rust_source.rs",
 PY
 
 mutation_case "a disjunction's arms are built under the wrong assignment" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                    .map(bool::to_string)''',
      r'''                    .rev()
                     .map(bool::to_string)''')

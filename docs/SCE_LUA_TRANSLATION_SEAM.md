@@ -13,7 +13,7 @@ exactly two places to do it:
 
 - **Build time.** `sce-build`'s ECMAScript frontend parses the expression once
   and emits Lua. The filters are the single source of truth —
-  `sce-build/src/filters.rs` registers `to_lua_guard`, `to_lua_expr`,
+  `sce-build/crates/emit/src/filters.rs` registers `to_lua_guard`, `to_lua_expr`,
   `to_lua_script`, `to_lua_data_content`, `to_lua_assign_content`, each
   delegating to `crate::ecmascript`.
 - **Run time.** The generated code hands the *original ECMAScript text* to an
@@ -126,7 +126,7 @@ is exercised in this tree is Kotlin — where the two engines that answer every
 ECMA-262 case (Rhino, QuickJS) reach the machine through the same constructor
 slot a Lua-shaped artifact closes — so the design must take the target engine
 as a codegen input (`script_engine_language` already exists on the manifest,
-`sce-build/src/manifest.rs:209`) rather than assume one. ⚠ That is exactly
+`sce-build/crates/emit/src/manifest.rs:209`) rather than assume one. ⚠ That is exactly
 what happened: the input exists, `--script-engine` selects it per run, and the
 DEFAULT is now one policy among the values it can take rather than the only
 value the templates could emit.
@@ -137,7 +137,7 @@ value the templates could emit.
 `script_engine_language` tells it *which kind*, and the field's own doc says it
 exists because "a consumer reading only the flag, and the document's
 `datamodel="ecmascript"`, would supply the wrong one"
-(`sce-build/src/manifest.rs:199`).
+(`sce-build/crates/emit/src/manifest.rs:199`).
 
 It is derived from the flag alone
 (`sce-build/crates/facade/cli/mod.rs`, then `src/bin/sce_codegen.rs`) and the constant is hard-coded
@@ -456,7 +456,7 @@ surface is where that pairing already has a home.
 language the string is*, which means an engine that cannot evaluate that
 language must refuse rather than try — QuickJS handed Lua is the case, and the
 refusal should name what is missing and what would satisfy it, as the
-since-retired mesh-rpc refusal in `sce-build/src/generator.rs` did. Only once an engine can be handed lowered text safely does
+since-retired mesh-rpc refusal in `sce-build/crates/emit/src/generator.rs` did. Only once an engine can be handed lowered text safely does
 `--script-engine lua` have anywhere to send it.
 
 ## Landed 2026-08-28: the seam exists on `IScriptEngine`

@@ -880,7 +880,7 @@ def open_matters(manifest: dict) -> list[str]:
     ⚠ Relayed, not derived. This function used to write the sentences from
     the manifest's `unresolved`, `needs_parent` and `needs_host_processor`,
     and the acceptance report wrote them again in Rust: two authors of one
-    answer. The product writes them once (`sce-build/src/open_matters.rs`),
+    answer. The product writes them once (`sce-build/crates/emit/src/open_matters.rs`),
     publishes them as `open`, and the report and the acceptance record say
     the same words, so a manifest that carries none yields none here.
     """

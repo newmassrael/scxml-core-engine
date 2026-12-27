@@ -182,8 +182,9 @@ const IMPLEMENTED: &[Implemented] = &[
     Implemented {
         token: "someip",
         scope: &[
-            "sce-build/src/mesh/",
-            "sce-build/src/lib.rs",
+            "sce-build/crates/emit/src/mesh/",
+            "sce-build/src/communication_pattern.rs",
+            "sce-build/crates/emit/src/lib.rs",
             "sce-build/src/forge/diagnostic.rs",
             "sce/include/mesh/",
             "tools/codegen/templates/mesh/",
@@ -192,15 +193,19 @@ const IMPLEMENTED: &[Implemented] = &[
               plans the service and event ids, vsomeip_config.rs writes the \
               stack's configuration, and templates/mesh/cpp emits the \
               endpoint that speaks it. Naming it here is naming what this \
-              code produces, the way the same files name TCP. The two \
-              outliers are deliberate — lib.rs routes a deploy document's \
-              declared transport to that planner, and forge/diagnostic.rs is \
-              where every diagnostic code in the tree is declared, mesh's \
-              among them.",
+              code produces, the way the same files name TCP. The three \
+              outliers are deliberate — communication_pattern.rs says which \
+              of its numeric slots a pattern binds to, lib.rs routes a deploy \
+              document's declared transport to that planner, and \
+              forge/diagnostic.rs is where every diagnostic code in the tree \
+              is declared, mesh's among them.",
     },
     Implemented {
         token: "some/ip",
-        scope: &["sce-build/src/mesh/", "tools/codegen/templates/mesh/"],
+        scope: &[
+            "sce-build/crates/emit/src/mesh/",
+            "tools/codegen/templates/mesh/",
+        ],
         why: "The same wire format as `someip`, in the spelling a diagnostic \
               message shows a user. Two paths and not five: this entry was \
               first given `someip`'s scope on the argument that both \
@@ -213,8 +218,8 @@ const IMPLEMENTED: &[Implemented] = &[
     Implemented {
         token: "dds",
         scope: &[
-            "sce-build/src/mesh/",
-            "sce-build/src/lib.rs",
+            "sce-build/crates/emit/src/mesh/",
+            "sce-build/crates/emit/src/lib.rs",
             "sce-build/src/forge/diagnostic.rs",
             "sce/include/mesh/",
             "tools/codegen/templates/mesh/",
@@ -227,9 +232,9 @@ const IMPLEMENTED: &[Implemented] = &[
     Implemented {
         token: "zenoh",
         scope: &[
-            "sce-build/src/mesh/",
-            "sce-build/src/lib.rs",
-            "sce-build/src/generator.rs",
+            "sce-build/crates/emit/src/mesh/",
+            "sce-build/crates/emit/src/lib.rs",
+            "sce-build/crates/emit/src/generator.rs",
             "sce/include/mesh/",
             "tools/codegen/templates/mesh/",
             "backends/rust/mesh/src/zenoh.rs",
@@ -296,11 +301,11 @@ const IMPLEMENTED: &[Implemented] = &[
     Implemented {
         token: "RFC 8949",
         scope: &[
-            "sce-build/src/forge/generator/c11_source/cbor.rs",
-            "sce-build/src/forge/generator/cpp_source/cbor.rs",
-            "sce-build/src/forge/generator/kotlin_source/cbor.rs",
-            "sce-build/src/forge/generator/python_source/cbor.rs",
-            "sce-build/src/forge/generator/rust_source/cbor.rs",
+            "sce-build/crates/emit/src/forge/generator/c11_source/cbor.rs",
+            "sce-build/crates/emit/src/forge/generator/cpp_source/cbor.rs",
+            "sce-build/crates/emit/src/forge/generator/kotlin_source/cbor.rs",
+            "sce-build/crates/emit/src/forge/generator/python_source/cbor.rs",
+            "sce-build/crates/emit/src/forge/generator/rust_source/cbor.rs",
         ],
         why: "SCE generates the encode of a record as the CBOR that document \
               defines: the C11, C++, Kotlin, Python and Rust printers each emit a map \
@@ -380,9 +385,10 @@ const IMPLEMENTED: &[Implemented] = &[
 /// enforces is about the other position, and the comments stay.
 const CLOSURE_PATH: &[&str] = &[
     "sce-build/src/provenance.rs",
-    "sce-build/src/requirement_manifest.rs",
-    "sce-build/src/requirements_report.rs",
-    "sce-build/src/transition_table.rs",
+    "sce-build/crates/emit/src/requirement_manifest.rs",
+    "sce-build/src/requirement_tree.rs",
+    "sce-build/crates/emit/src/requirements_report.rs",
+    "sce-build/crates/emit/src/transition_table.rs",
     "sce-build/src/forge/provenance.rs",
 ];
 
@@ -1360,28 +1366,28 @@ fn the_decision_is_exercised_where_it_fails() {
     let cases = &[
         Case {
             what: "mesh implements SOME/IP, so mesh may name it",
-            path: "sce-build/src/mesh/transport/someip.rs",
+            path: "sce-build/crates/emit/src/mesh/transport/someip.rs",
             source: "let t = \"someip\";\n",
             lang: Lang::Rust,
             refusals: 0,
         },
         Case {
             what: "the closure path may not name it, implemented or not",
-            path: "sce-build/src/requirements_report.rs",
+            path: "sce-build/crates/emit/src/requirements_report.rs",
             source: "let t = \"someip\";\n",
             lang: Lang::Rust,
             refusals: 1,
         },
         Case {
             what: "implementing SOME/IP does not license another standard",
-            path: "sce-build/src/mesh/transport/someip.rs",
+            path: "sce-build/crates/emit/src/mesh/transport/someip.rs",
             source: "let d = \"ISO 26262-6\";\n",
             lang: Lang::Rust,
             refusals: 1,
         },
         Case {
             what: "a citation in the closure path is evidence, not a branch",
-            path: "sce-build/src/requirement_manifest.rs",
+            path: "sce-build/crates/emit/src/requirement_manifest.rs",
             source: "// measured over ISO 13400-2:2019, 164 of 166\nlet n = 166;\n",
             lang: Lang::Rust,
             refusals: 0,
@@ -1402,7 +1408,7 @@ fn the_decision_is_exercised_where_it_fails() {
         },
         Case {
             what: "a designation outside every scope is refused",
-            path: "sce-build/src/generator.rs",
+            path: "sce-build/crates/emit/src/generator.rs",
             source: "let u = \"RFC 4122\";\n",
             lang: Lang::Rust,
             refusals: 1,
@@ -1416,14 +1422,14 @@ fn the_decision_is_exercised_where_it_fails() {
         },
         Case {
             what: "a fixture inside a test module is not production",
-            path: "sce-build/src/requirements_report.rs",
+            path: "sce-build/crates/emit/src/requirements_report.rs",
             source: "#[cfg(test)]\nmod t {\n  const D: &str = \"ISO 13400-2\";\n}\n",
             lang: Lang::Rust,
             refusals: 0,
         },
         Case {
             what: "a test-only last field ends at its struct, and what follows is read",
-            path: "sce-build/src/requirements_report.rs",
+            path: "sce-build/crates/emit/src/requirements_report.rs",
             source: "struct S {\n  #[cfg(test)]\n  run: Option<usize>,\n}\n\
                      const D: &str = \"ISO 13400-2\";\n",
             lang: Lang::Rust,
@@ -1431,21 +1437,21 @@ fn the_decision_is_exercised_where_it_fails() {
         },
         Case {
             what: "a test-only field ends at its own comma, not at a call's",
-            path: "sce-build/src/requirements_report.rs",
+            path: "sce-build/crates/emit/src/requirements_report.rs",
             source: "let s = S {\n  #[cfg(test)]\n  run: f(a, b),\n  tag: \"ISO 13400-2\",\n};\n",
             lang: Lang::Rust,
             refusals: 1,
         },
         Case {
             what: "a test-only field's own fixture is not production",
-            path: "sce-build/src/requirements_report.rs",
+            path: "sce-build/crates/emit/src/requirements_report.rs",
             source: "let s = S {\n  #[cfg(test)]\n  tag: \"ISO 13400-2\",\n  run: 1,\n};\n",
             lang: Lang::Rust,
             refusals: 0,
         },
         Case {
             what: "a test-only function's body is not production, past its signature",
-            path: "sce-build/src/requirements_report.rs",
+            path: "sce-build/crates/emit/src/requirements_report.rs",
             source: "#[cfg(test)]\nfn f<A, B>(x: [u8; 4]) -> u8 where A: Copy, B: Copy {\n\
                      let d = \"ISO 13400-2\";\n0\n}\n",
             lang: Lang::Rust,

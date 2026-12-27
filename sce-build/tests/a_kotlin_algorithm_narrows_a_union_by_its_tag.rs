@@ -103,7 +103,7 @@ fn a_kotlin_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
 /// A value of an enum is narrowed by its tests as a union's tag is (docs/adr/0092,
 /// section 6.1 item 4, and its amendment of 2026-12-14). Pinned by
 /// `algorithm_end::check_algorithm`, which admits the body, and the Kotlin arm
-/// of `unreached_end` (`sce-build/src/forge/generator.rs`).
+/// of `unreached_end` (`sce-build/crates/emit/src/forge/generator.rs`).
 #[test]
 fn a_kotlin_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
     let (file, text) = unit("algorithm_kind_corners.scxml");

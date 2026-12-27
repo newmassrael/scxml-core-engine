@@ -4,9 +4,9 @@
 # sce-gen-formal — the formal judges of the generator (docs/adr/0245).
 #
 # The model of a document, the proofs and the judges that run them (docs/adr/0115,
-# docs/adr/0146). It stands on the core and below the command line: no reader, check or
+# docs/adr/0146). It stands on the emitter and below the command line: no reader, check or
 # printer of a document asks it anything, so a change of a judge compiles this crate and
-# the command line, and not the core. A consumer names it by `sce_build::formal`, which
+# the command line, and nothing below. A consumer names it by `sce_build::formal`, which
 # the package `sce-build` re-exports. It carries no published version.
 
 [package]
@@ -28,9 +28,9 @@ publish = false
 document-private-items = true
 
 [dependencies]
-# The readers a judge reads a document by, and the text a lane prints of it. Its defaults
+# The text a lane prints of a document, and by it the readers a judge reads one by. Its defaults
 # are forwarded by the table below.
-sce-gen-core = { path = "../../src", default-features = false }
+sce-gen-emit = { path = "../emit", default-features = false }
 # The Appendix D core and the reader of a recorded run: a model's transitions are held to
 # the order a machine takes them in, and a run to the form it was written in. `std` alone,
 # as the core asks for it.
@@ -94,9 +94,9 @@ rustix = { version = "1", features = ["process", "fs"] }
 sha2 = { workspace = true }
 
 [features]
-# The core's own defaults and none of this crate's, so that a build of either package with its
-# defaults compiles one core. The package `sce-build` forwards both features.
-default = ["sce-gen-core/default"]
+# The defaults of what this crate stands on and none of its own, so that a build of any package
+# with its defaults compiles one core. The package `sce-build` forwards both features.
+default = ["sce-gen-emit/default"]
 # What the judges the command line alone runs need beside the others'.
 cli = ["sce-rust-crypto", "base64ct", "flate2", "tar"]
 

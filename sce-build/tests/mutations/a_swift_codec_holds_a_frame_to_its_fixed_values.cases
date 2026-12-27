@@ -28,9 +28,9 @@
 
 mutation_tests -p sce-build --features cli --test a_fixed_value_is_written_checked_and_presented_by_no_one --test a_swift_codec_is_written_wherever_rust_writes_one --test a_swift_codec_unit
 mutation_targets tools/codegen/templates/forge/swift/codec.swift.jinja2
-mutation_targets sce-build/src/forge/generator.rs
-mutation_targets sce-build/src/forge/generator/swift_codec.rs
-mutation_targets sce-build/src/forge/generator/swift_codec/source.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/swift_codec.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/swift_codec/source.rs
 mutation_oracles sce-build/tests/a_fixed_value_is_written_checked_and_presented_by_no_one.rs
 mutation_oracles sce-build/tests/a_swift_codec_is_written_wherever_rust_writes_one.rs
 mutation_oracles sce-build/tests/a_swift_codec_unit.rs
@@ -63,7 +63,7 @@ PY
 # The generator hands the Swift template no check. Killed by the text of
 # each decode.
 mutation_case "the generator prints no check of a Swift decode" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Language::Swift => Some(format!("if {differs} {{ {raise} }}")),''',
      r'''        Language::Swift => None,''')
 PY
@@ -71,7 +71,7 @@ PY
 # Killed by the text of the encode of codec_fixed and codec_fixed_other: the
 # fixed field holds the number beside the one the document states.
 mutation_case "the Swift encode writes another number for a field fixed whole" <<'PY'
-edit("sce-build/src/forge/generator/swift_codec/source.rs",
+edit("sce-build/crates/emit/src/forge/generator/swift_codec/source.rs",
      r'''                    "let {}: {ty} = 0x{value:X}",
                     derived_local(&derived.element)''',
      r'''                    "let {}: {ty} = 0x{:X}",
@@ -82,7 +82,7 @@ PY
 # Killed by the text of the encode of codec_fixed: a carrier's fixed flags
 # are written clear.
 mutation_case "the Swift encode writes zero in a carrier's fixed bits" <<'PY'
-edit("sce-build/src/forge/generator/swift_codec/source.rs",
+edit("sce-build/crates/emit/src/forge/generator/swift_codec/source.rs",
      r'''                body.push(flag_set(field, flag, &carrier, &format!("0x{value:X}")));''',
      r'''                body.push(flag_set(field, flag, &carrier, &format!("0x{:X}", value & 0)));''')
 PY
@@ -91,7 +91,7 @@ PY
 # that fixes one is refused. Killed by every test that reads a fixture's
 # text, and by the census, which lists none of the four among the refused.
 mutation_case "the Swift printer lowers no fixed value" <<'PY'
-edit("sce-build/src/forge/generator/swift_codec/source.rs",
+edit("sce-build/crates/emit/src/forge/generator/swift_codec/source.rs",
      r'''            && !of_an_arm(derived)
             && !fixed(derived)''',
      r'''            && !of_an_arm(derived)''')
@@ -100,7 +100,7 @@ PY
 # A fixed flag is a property of the struct again. Killed by
 # `no_property_of_a_swift_value_holds_a_fixed_element`.
 mutation_case "a Swift struct presents a flag the document fixes" <<'PY'
-edit("sce-build/src/forge/generator/swift_codec.rs",
+edit("sce-build/crates/emit/src/forge/generator/swift_codec.rs",
      r'''                    .filter(|flag| flag.fixed.is_none())
                     .map(flag_context)''',
      r'''                    .map(flag_context)''')
@@ -109,7 +109,7 @@ PY
 # A fixed field of an enum is read and written through the enum's conversion.
 # Killed by the text of codec_fixed_sync, which names no conversion.
 mutation_case "a Swift codec converts a fixed field of an enum" <<'PY'
-edit("sce-build/src/forge/generator/swift_codec.rs",
+edit("sce-build/crates/emit/src/forge/generator/swift_codec.rs",
      r'''        let carrier = match &read_as.sce_type {''',
      r'''        let carrier = match &f.sce_type {''')
 PY
@@ -119,7 +119,7 @@ PY
 # of `a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name`,
 # which the template's own refusal of a `float32` then answers.
 mutation_case "a Swift codec whose plan is not lowered keeps its fixed value" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Language::Swift => swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports),
         Language::Rust | Language::Cpp | Language::Python => None,
 ''',

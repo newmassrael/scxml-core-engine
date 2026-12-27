@@ -394,14 +394,14 @@ fn a_refused_escape_is_refused_for_every_target() {
 /// compound literal of its bytes.
 #[test]
 fn a_c_text_past_one_literal_is_a_compound_literal_of_its_bytes() {
-    let fits = "x".repeat(crate::filters::C_STRING_LITERAL_MAX_BYTES);
+    let fits = "x".repeat(crate::literal_escape::C_STRING_LITERAL_MAX_BYTES);
     assert_eq!(fits.len(), 4095);
     assert_eq!(
-        crate::filters::c_text_expression(&fits),
+        crate::literal_escape::c_text_expression(&fits),
         format!("\"{fits}\"")
     );
     let long = "x".repeat(4096);
-    let text = crate::filters::c_text_expression(&long);
+    let text = crate::literal_escape::c_text_expression(&long);
     assert!(
         text.starts_with("((const char[]){'x', 'x', "),
         "{}",
@@ -428,14 +428,14 @@ fn a_c_text_past_one_literal_is_a_compound_literal_of_its_bytes() {
 /// initialize.
 #[test]
 fn a_cpp_text_past_one_literal_is_the_string_of_its_bytes() {
-    let fits = "y".repeat(crate::filters::CPP_STRING_LITERAL_MAX_BYTES);
+    let fits = "y".repeat(crate::literal_escape::CPP_STRING_LITERAL_MAX_BYTES);
     assert_eq!(fits.len(), 65_535);
     assert_eq!(
-        crate::filters::cpp_text_expression(&fits),
+        crate::literal_escape::cpp_text_expression(&fits),
         format!("\"{fits}\"")
     );
     let long = "y".repeat(65_536);
-    let text = crate::filters::cpp_text_expression(&long);
+    let text = crate::literal_escape::cpp_text_expression(&long);
     assert!(
         text.starts_with("(std::string{'y', 'y', "),
         "{}",
@@ -451,17 +451,17 @@ fn a_cpp_text_past_one_literal_is_the_string_of_its_bytes() {
 /// pieces that each fit.
 #[test]
 fn a_kotlin_text_past_one_constant_is_built_from_pieces() {
-    let long = "z".repeat(crate::filters::JVM_CONSTANT_MAX_BYTES + 1);
-    let text = crate::filters::kotlin_text_expression(&long);
+    let long = "z".repeat(crate::literal_escape::JVM_CONSTANT_MAX_BYTES + 1);
+    let text = crate::literal_escape::kotlin_text_expression(&long);
     assert!(
         text.starts_with("buildString { append(\"zzz"),
         "{}",
         &text[..40]
     );
     assert_eq!(text.matches("append(").count(), 2);
-    let fits = "z".repeat(crate::filters::JVM_CONSTANT_MAX_BYTES);
+    let fits = "z".repeat(crate::literal_escape::JVM_CONSTANT_MAX_BYTES);
     assert_eq!(
-        crate::filters::kotlin_text_expression(&fits),
+        crate::literal_escape::kotlin_text_expression(&fits),
         format!("\"{fits}\"")
     );
 }
@@ -490,7 +490,7 @@ fn a_bytes_literal_is_its_text_escaped_for_the_target() {
 /// Each escaper, on the characters its language reads specially.
 #[test]
 fn each_escaper_writes_what_its_language_reads_back() {
-    use crate::filters::{
+    use crate::literal_escape::{
         ecmascript_string_literal, escape_c, escape_go, escape_kotlin, escape_rust,
     };
     assert_eq!(

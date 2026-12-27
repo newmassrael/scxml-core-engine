@@ -15,7 +15,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test forge_conformance
-mutation_targets sce-build/src/forge/model.rs sce-build/src/forge/generator.rs sce-build/src/lib.rs sce-build/src/forge/deployment.rs tools/codegen/templates/_macros/forge_rust_storage.jinja2
+mutation_targets sce-build/src/forge/model.rs sce-build/crates/emit/src/forge/generator.rs sce-build/crates/emit/src/lib.rs sce-build/src/forge/deployment.rs tools/codegen/templates/_macros/forge_rust_storage.jinja2
 # The forge runtime is no dependency of sce-build: the suite compiles it into
 # the crates it generates and spawns, so its sources are read at run time and
 # the test binary is byte-identical whichever of them a case edits.
@@ -30,7 +30,7 @@ edit("sce-build/src/forge/model.rs",
 PY
 
 mutation_case "a full list says its frame is malformed" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        "if {RUST_LIST_FULL} {{\n{indent}    return Err(CodecError::CapacityExceeded);\n{indent}}}\n{indent}Ok(())"''',
      r'''        "if {RUST_LIST_FULL} {{\n{indent}    return Err(CodecError::TooManyElements);\n{indent}}}\n{indent}Ok(())"''')
 PY
@@ -68,7 +68,7 @@ PY
 # Killed by `c11_holds_a_field_in_an_array_of_its_capacity` (a third entry past
 # two held is CAPACITY_EXCEEDED, not too many).
 mutation_case "a C11 list past its capacity is called too many" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''if (_i >= {capacity}U) _over = true;''',
      r'''if (_i >= {capacity}U) return SCE_FORGE_CODEC_TOO_MANY_ELEMENTS;''')
 PY

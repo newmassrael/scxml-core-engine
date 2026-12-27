@@ -50,7 +50,7 @@
 use std::collections::HashMap;
 
 use crate::forge::error::{ForgeError, Located, ValidationError};
-use crate::generator::Language;
+use crate::language::Language;
 use crate::reader_names::Case;
 use crate::scxml_identifier::Dialect;
 

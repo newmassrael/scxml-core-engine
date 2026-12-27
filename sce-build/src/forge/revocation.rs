@@ -36,14 +36,14 @@
 //!   the Interpreter; and on every lane a child session that says one, since a pool
 //!   serves the processor to its sessions and a child is none. A machine a deployment
 //!   runs as no pool is refused with the deployment
-//!   ([`crate::mesh::topology::check_revocations`]).
+//!   (`mesh::topology::check_revocations`).
 
 use crate::forge::error::{ForgeError, GenerateError, Located};
 use crate::forge::journal::{locate, Refused};
 use crate::forge::model::EventSchemaModel;
 use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::ValueType;
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::{Action, Datamodel, LocalChild, SCXMLModel};
 
 /// The `type` of a send that says a person stands no more.

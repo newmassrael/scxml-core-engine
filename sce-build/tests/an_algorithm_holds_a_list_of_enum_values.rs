@@ -543,7 +543,7 @@ fn status_caller(callee_name: &str, callee: &str) -> (tempfile::TempDir, PathBuf
 /// backends that hold one (`ALGORITHM_ENUM_LIST_BACKENDS`): on Rust the caller
 /// lends its parameter, the slice it is, to the callee's, and every other
 /// backend refuses the caller, naming `list<enum:Status>`. Pinned by the list arm of
-/// `algorithm_record_slots` (`sce-build/src/lib.rs`) and `handed_list`
+/// `algorithm_record_slots` (`sce-build/crates/emit/src/lib.rs`) and `handed_list`
 /// (`sce-build/src/forge/expr.rs`): with the slot mapped to no list, Rust
 /// refuses the call as one a host alone makes.
 #[test]

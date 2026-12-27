@@ -34,14 +34,14 @@
     # (`formal seams --list-units`, docs/adr/0238, D3).
     "extra": ["docs/formal/seams.json", "sce-build/crates/formal/**", "sce-build/crates/facade/formal/**",
               "tools/formal/**",
-              "sce-build/src/forge/generator/seam_contract.rs",
-              "sce-build/src/forge/generator/seam_harness.rs",
-              "sce-build/src/forge/generator/seam_harness_c11.rs",
-              "sce-build/src/forge/generator/seam_interface.rs",
-              "sce-build/src/forge/generator/seam_verus.rs",
+              "sce-build/crates/emit/src/forge/generator/seam_contract.rs",
+              "sce-build/crates/emit/src/forge/generator/seam_harness.rs",
+              "sce-build/crates/emit/src/forge/generator/seam_harness_c11.rs",
+              "sce-build/crates/emit/src/forge/generator/seam_interface.rs",
+              "sce-build/crates/emit/src/forge/generator/seam_verus.rs",
               # The reading of a world call the harness shares with the
               # simulated world (docs/adr/0178, D6).
-              "sce-build/src/forge/generator/seam_world.rs",
+              "sce-build/crates/emit/src/forge/generator/seam_world.rs",
               "tools/codegen/templates/forge/rust/seam.rs.jinja2",
               "tools/codegen/templates/forge/rust/seam_harness.rs.jinja2",
               "tools/codegen/templates/forge/rust/seam_verus.rs.jinja2",

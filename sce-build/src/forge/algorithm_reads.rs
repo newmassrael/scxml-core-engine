@@ -23,7 +23,7 @@ use crate::forge::model::AlgorithmStmt;
 ///
 /// `None` where an expression does not parse: it is refused, with its place, where
 /// it is lowered, and nothing is decided by it here.
-pub(crate) fn names_read(body: &[AlgorithmStmt]) -> Option<HashSet<String>> {
+pub fn names_read(body: &[AlgorithmStmt]) -> Option<HashSet<String>> {
     read_by(body, read_identifiers)
 }
 
@@ -33,7 +33,7 @@ pub(crate) fn names_read(body: &[AlgorithmStmt]) -> Option<HashSet<String>> {
 /// comparison is written against the length itself (docs/adr/0219, D7). A name
 /// this leaves out may still be read where the comparison is not written so,
 /// and saying of a read name that it is unread on purpose is harmless.
-pub(crate) fn names_read_beside_comparisons(body: &[AlgorithmStmt]) -> Option<HashSet<String>> {
+pub fn names_read_beside_comparisons(body: &[AlgorithmStmt]) -> Option<HashSet<String>> {
     read_by(body, identifiers_read_beside_comparisons)
 }
 
@@ -181,7 +181,7 @@ mod tests {
         );
         let parsed = crate::forge::parser::parse_forge_with_imports(
             &source,
-            crate::DocumentLabel::symmetric("probe.scxml"),
+            crate::document_source::DocumentLabel::symmetric("probe.scxml"),
         )
         .expect("the probe parses")
         .expect("the probe is a forge document");

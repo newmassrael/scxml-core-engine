@@ -15,7 +15,7 @@
 //! variant read off the next byte. Two of the envelopes differ in their name,
 //! the default of the header's identity, the name of their identifier and the
 //! arms of their variant; the third's identifier is wider. Its sites are
-//! counted as a build counts them ([`BodyReadSites::of_documents`]), and each
+//! counted as a build counts them (`body_reads::of_documents`), and each
 //! document is generated with its view and the set's count
 //! ([`common::shared_set`]). The set is then compiled with `rustc`, and each
 //! envelope's frame is read and written again, so the one body is shown to

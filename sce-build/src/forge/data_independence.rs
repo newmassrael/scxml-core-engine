@@ -38,6 +38,7 @@
 //! where the import says so. No verdict reads the condition until ADR
 //! 0156 D5 states the threshold its theorem gives.
 
+use crate::document_source::DocumentLabel;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -52,7 +53,6 @@ use crate::forge::model::{
 };
 use crate::forge::type_param::{algorithms_called, line_of};
 use crate::forge::value_type::WrittenType;
-use crate::DocumentLabel;
 
 /// The condition of data independence a type parameter meets
 /// (docs/adr/0166, D7).

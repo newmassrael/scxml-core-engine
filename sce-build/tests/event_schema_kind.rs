@@ -740,8 +740,8 @@ fn negative_mesh_sender_only_rejects() {
     )
     .expect_err("mesh validator should reject partial-coverage schema across machines");
     match err.error {
-        ForgeError::Mesh(boxed_mesh) => match boxed_mesh.as_ref() {
-            MeshError::Deploy(boxed_deploy) => match boxed_deploy.as_ref() {
+        ForgeError::Mesh(carried) => match carried.downcast_ref::<MeshError>() {
+            Some(MeshError::Deploy(boxed_deploy)) => match boxed_deploy.as_ref() {
                 DeployError::EventSchemaMismatch {
                     event_name,
                     sender_machine,
@@ -911,8 +911,8 @@ fn mismatch_reason_on(
     use sce_build::mesh::error::{DeployError, MeshError};
     let err = built.expect_err("the two schemas are not revisions of one");
     match err.error {
-        ForgeError::Mesh(boxed_mesh) => match *boxed_mesh {
-            MeshError::Deploy(boxed_deploy) => match *boxed_deploy {
+        ForgeError::Mesh(carried) => match carried.downcast::<MeshError>().map(|error| *error) {
+            Ok(MeshError::Deploy(boxed_deploy)) => match *boxed_deploy {
                 DeployError::EventSchemaMismatch {
                     event_name,
                     sender_machine,

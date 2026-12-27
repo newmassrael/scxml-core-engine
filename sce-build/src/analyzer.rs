@@ -8,9 +8,33 @@
 use crate::model::*;
 use std::path::Path;
 
-/// Run the full analysis pipeline on a parsed model.
-pub fn analyze(model: &mut SCXMLModel, scxml_path: &str) {
-    classify_variables(model);
+/// The analysis as a unit test of the core asks it: of a machine to which the
+/// generator adds no member beside its templates. What it adds is spelled by the
+/// printers, which stand above this crate.
+#[cfg(test)]
+pub(crate) fn analyze(model: &mut SCXMLModel, scxml_path: &str) {
+    analyze_with(model, scxml_path, &|_, _| Default::default());
+}
+
+/// Whether a machine can be generated, asked as [`analyze`] is.
+#[cfg(test)]
+fn can_generate_static(
+    model: &SCXMLModel,
+    diag_label: &str,
+) -> Result<(), crate::forge::error::Located<crate::forge::error::ForgeError>> {
+    can_generate_static_with(model, diag_label, &|_, _| Default::default())
+}
+
+/// Run the full analysis pipeline on a parsed model. `emitted` answers which
+/// members the generator adds to the machine beside its templates, since no
+/// variable's reader may take the name of one; the generator's own answer is
+/// what `analyze` hands in.
+pub fn analyze_with(
+    model: &mut SCXMLModel,
+    scxml_path: &str,
+    emitted: crate::reader_names::EmittedMembers<'_>,
+) {
+    classify_variables(model, emitted);
     analyze_model_features(model);
     stamp_wildcard_descriptors(model);
     add_system_events(model);
@@ -142,7 +166,7 @@ fn first_non_ws(s: &str) -> Option<char> {
 /// initialization: a `<data>` that carries `expr` or `content` is initialized by
 /// evaluating that text whatever the type says, and `runtime` names the
 /// remaining case, the declaration with nothing to evaluate.
-fn classify_variables(model: &mut SCXMLModel) {
+fn classify_variables(model: &mut SCXMLModel, emitted: crate::reader_names::EmittedMembers<'_>) {
     for var in &mut model.variables {
         var.var_type = declared_type(&var.expr).to_string();
     }
@@ -160,7 +184,8 @@ fn classify_variables(model: &mut SCXMLModel) {
     }
     let mut unreadable = Vec::new();
     let candidates = readable_variables(model, &mut unreadable);
-    model.readable_variables = crate::reader_names::assign(candidates, model, &mut unreadable);
+    model.readable_variables =
+        crate::reader_names::assign(candidates, model, &mut unreadable, emitted);
     model.unreadable_variables = unreadable;
 }
 
@@ -936,7 +961,7 @@ fn compute_externally_drivable_events(model: &mut SCXMLModel) {
 /// sentinels. Mirrors the families [`add_system_events`] injects plus
 /// the `<transition>` wildcard tokens, so the reserved-event taxonomy
 /// has exactly one owner.
-pub(crate) fn is_reserved_ingress_event(event: &str) -> bool {
+pub fn is_reserved_ingress_event(event: &str) -> bool {
     event.is_empty()
         // A descriptor pattern (`*`, `.*`, `foo.*`, `foo.`) names no event a
         // switchboard could target — §scxml-3.12.1 via `event_descriptor`.
@@ -1124,18 +1149,22 @@ fn compute_scxml_base_path(scxml_path: &str) -> String {
 ///
 /// - **A child the document carries that cannot be generated** → the
 ///   child's own refusal, as one of the above, placed where its author
-///   wrote it ([`can_generate_carried_children`]). The child's machine is
+///   wrote it ([`can_generate_carried_children_with`]). The child's machine is
 ///   a file of the run that generates the document, which the document's
 ///   machine names.
+///
+/// `emitted` is what the analysis of a carried child is handed
+/// ([`analyze_with`]); `can_generate_static` hands in the generator's own.
 ///
 /// [`ForgeError`]: crate::forge::error::ForgeError
 /// [`ScxmlSemanticError::TopLevelScriptUnloaded`]: crate::scxml_semantic::ScxmlSemanticError::TopLevelScriptUnloaded
 /// [`ScxmlSemanticError::InitialStateUnknown`]: crate::scxml_semantic::ScxmlSemanticError::InitialStateUnknown
 /// [`ScxmlSemanticError::TransitionTargetUnknown`]: crate::scxml_semantic::ScxmlSemanticError::TransitionTargetUnknown
 /// [`ValidationError::DynamicFeatures`]: crate::forge::error::ValidationError::DynamicFeatures
-pub fn can_generate_static(
+pub fn can_generate_static_with(
     model: &SCXMLModel,
     diag_label: &str,
+    emitted: crate::reader_names::EmittedMembers<'_>,
 ) -> Result<(), crate::forge::error::Located<crate::forge::error::ForgeError>> {
     // NL→IR Mapping Roadmap Item 8 — every rejection this gate
     // produces leaves through here, so this is where it is given the
@@ -1148,12 +1177,12 @@ pub fn can_generate_static(
     // `scxml_references::validate` is reached only from here, so its
     // rejections are covered by the same call without a second.
     can_generate_document(model, diag_label)?;
-    can_generate_carried_children(model)
+    can_generate_carried_children_with(model, emitted)
 }
 
-/// [`can_generate_static`] of `model`'s own text, without the children it
+/// [`can_generate_static_with`] of `model`'s own text, without the children it
 /// carries: what each carried child is asked as a document of its own
-/// ([`can_generate_carried_children`]), each record anchored in the
+/// ([`can_generate_carried_children_with`]), each record anchored in the
 /// coordinates of the document it was raised against, before it is placed.
 pub fn can_generate_document(
     model: &SCXMLModel,
@@ -1193,8 +1222,12 @@ pub fn can_generate_document(
 /// [`SCXMLModel::inline_child_invokes`] gives them, a child before the
 /// children it starts, so the refusal is the first a walk down the document
 /// meets.
-pub fn can_generate_carried_children(
+///
+/// `emitted` is what the analysis of each child is handed ([`analyze_with`]);
+/// `can_generate_carried_children` hands in the generator's own.
+pub fn can_generate_carried_children_with(
     model: &SCXMLModel,
+    emitted: crate::reader_names::EmittedMembers<'_>,
 ) -> Result<(), crate::forge::error::Located<crate::forge::error::ForgeError>> {
     for (invoke, origin) in model.carried_origins() {
         let Some(carried) = invoke.inline_child.as_deref() else {
@@ -1202,7 +1235,7 @@ pub fn can_generate_carried_children(
         };
         let label = origin.label();
         let mut child = carried.clone();
-        analyze(&mut child, &label);
+        analyze_with(&mut child, &label, emitted);
         can_generate_document(&child, &label).map_err(|refused| origin.place(refused))?;
     }
     Ok(())
@@ -1348,6 +1381,37 @@ pub fn compute_parent_map(model: &SCXMLModel) -> BTreeMap<String, String> {
     }
 
     parent_map
+}
+
+/// The name an entry of the document's event set goes by in a generated name
+/// table: its own, except the wildcard entry, which is the descriptor that asks
+/// for it ([`WILDCARD_EVENT_WIRE_NAME`]). The table that maps `*` to the member
+/// is what a name that no event of the document matches is delivered through.
+/// It is also the name a Rust machine's `get_event_name` answers for the
+/// member, which the selection rows match descriptors against (ADR 0127).
+pub fn event_wire_name(name: String) -> String {
+    if name == WILDCARD_EVENT {
+        WILDCARD_EVENT_WIRE_NAME.to_string()
+    } else {
+        name
+    }
+}
+
+/// The named events of a Rust machine, in the order its event enum numbers
+/// them; the null event is numbered after the last (docs/adr/0068). The
+/// template declares the enum, its `ID_<variant>` numbers, `EVENTS`, the name
+/// tables and the tables' `error_events` from this list, and the selection
+/// rows are made from it (docs/adr/0127), so what is numbered and what the
+/// rows are made from are one list.
+///
+/// The order is the one the template's `sort` filter gave the events before
+/// the list was made here, so no machine's numbers moved: the names compared
+/// with their ASCII letters folded to lower case, and names that compare equal
+/// so in the set's own order, by a stable sort.
+pub fn rust_numbered_events(model: &SCXMLModel) -> Vec<&str> {
+    let mut events: Vec<&str> = model.events.iter().map(String::as_str).collect();
+    events.sort_by_key(|name| name.to_ascii_lowercase());
+    events
 }
 
 #[cfg(test)]

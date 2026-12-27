@@ -40,7 +40,7 @@ use crate::forge::error::SourceLocation;
 /// ⚠ The DIVISION a requirement belongs to is deliberately NOT part of
 /// this type. That is `section`, it stays a plain key beside this, and
 /// the reason is load-bearing: `section` is what
-/// [`crate::requirement_manifest::Classification::section_counts`]
+/// `requirement_manifest::Classification::section_counts`
 /// groups by, and RFC §5.2a calls those per-division counts its only
 /// handle on omission. Folding the division into a source-shaped variant
 /// would mean each shape had to answer "which group" its own way — and

@@ -18,10 +18,12 @@
 //! It refuses only what it can tell is another schema: an argument it cannot name (a
 //! number, say) is the expression layer's refusal, not this pass's.
 
+use crate::forge::algorithm_types::AlgorithmTypes;
 use crate::forge::error::{ExprError, ForgeError};
 use crate::forge::expr::{parse_to_ast, ExprKind, Refusal, TypedExpr};
 use crate::forge::expression_site::ExpressionSite;
-use crate::forge::generator::{AlgorithmSlots, AlgorithmTypes, CalleeSlot, ImportContext};
+use crate::forge::import_context::{AlgorithmSlots, CalleeSlot, ImportContext};
+
 use crate::forge::model::{AlgorithmModel, AlgorithmStmt, AlgorithmValueType};
 use crate::forge::types::RecordId;
 

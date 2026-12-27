@@ -69,7 +69,7 @@ const UNION: &str = "StaticUnionUnionShapeUnion";
 
 /// Pinned by `KotlinComposed::union_type` and `KotlinComposed::union_def`
 /// (`sce-build/src/forge/composed_lowering/kotlin.rs`) and by the payload
-/// channel (`kotlin_composed_payload`, `sce-build/src/forge/generator.rs`).
+/// channel (`kotlin_composed_payload`, `sce-build/crates/emit/src/forge/generator.rs`).
 #[test]
 fn the_payload_holds_the_union_in_the_machines_own_sealed_interface() {
     let code = machine();

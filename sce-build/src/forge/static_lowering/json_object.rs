@@ -11,10 +11,11 @@
 //! absent value of a place that may hold none, and the depths the parts of a text
 //! are held to before it is read (A4).
 
+use crate::literal_escape::escape_rust;
 use std::collections::BTreeMap;
 
 use super::{absent_value, Rewrites, StaticField, StaticTarget};
-use crate::filters::escape_rust;
+
 use crate::forge::composed_lowering::{machine_type, Copied, StatechartRecords};
 use crate::forge::error::GenerateError;
 use crate::forge::value_type::{
@@ -201,7 +202,7 @@ pub(super) fn rust_places(places: &[JsonObjectPlace]) -> String {
 /// (docs/adr/0163, "Amendment (2026-12-25)", A4); empty where it holds none. The
 /// record is the one the event's schema is held under, a derived one of a
 /// completion or a journal's page among them.
-pub(crate) fn rust_delivery_depths(model: &SCXMLModel, event: &str) -> String {
+pub fn rust_delivery_depths(model: &SCXMLModel, event: &str) -> String {
     let Some(schema) = model.imported_event_schemas.get(event) else {
         return String::new();
     };

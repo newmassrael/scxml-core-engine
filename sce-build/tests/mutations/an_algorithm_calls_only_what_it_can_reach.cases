@@ -18,13 +18,13 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test an_algorithm_calls_only_what_it_can_reach
-mutation_targets sce-build/src/forge/generator.rs sce-build/src/forge/algorithm_names.rs
+mutation_targets sce-build/src/forge/algorithm_types.rs sce-build/src/forge/algorithm_names.rs
 mutation_oracles sce-build/tests/an_algorithm_calls_only_what_it_can_reach.rs
 
 # A call of a function nothing defines is generated on every route: what an
 # algorithm did until 2026-12-27.
 mutation_case "the scope of a body is left open over its calls" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/src/forge/algorithm_types.rs",
      "        crate::forge::type_ctx::close_the_scope(&mut type_ctx);\n",
      "        type_ctx.reject_unknown_identifiers = true;\n")
 PY

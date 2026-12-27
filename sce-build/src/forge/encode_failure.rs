@@ -16,7 +16,7 @@
 
 use crate::forge::codec_failure::CodecFailure;
 use crate::forge::codec_totality::RefusalKind;
-use crate::generator::Language;
+use crate::language::Language;
 
 /// A refusal a positional encode answers a value of its interface with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,7 +407,7 @@ mod tests {
             );
             assert_eq!(
                 EncodeFailure::BytesAllZero.symbol(lang).is_some(),
-                crate::forge::generator::prints_value_constraint(lang),
+                crate::forge::codec_support::prints_value_constraint(lang),
                 "{lang:?}"
             );
         }

@@ -25,49 +25,49 @@ use crate::forge::schema_unit_type::{
 
 /// The namespace of the forge runtime's bounded types and checked
 /// constructions (`sce/forge/bounded.h`, `sce/forge/algorithm.h`).
-pub(crate) const CPP_FORGE: &str = "::SCE::Forge";
+pub const CPP_FORGE: &str = "::SCE::Forge";
 
 /// The storage a generated C++ machine holds each bounded value in where its
 /// deployment names no other for the place (docs/adr/0086, section 16.12), the
 /// last argument of each of its types: the value itself, so a machine that is
 /// built allocates nothing for what its variables hold.
-pub(crate) const CPP_MACHINE_STORAGE: &str = "::SCE::Forge::Inline";
+pub const CPP_MACHINE_STORAGE: &str = "::SCE::Forge::Inline";
 
 /// The storage a value of a C++ codec and a message of a test hold their
 /// elements in, and a place of a machine its deployment names `grown`
 /// (docs/adr/0086, section 16.12): the runtime's `Heap`, a `std::string` or a
 /// `std::vector` that grows to the bound.
-pub(crate) const CPP_GROWN_STORAGE: &str = "::SCE::Forge::Heap";
+pub const CPP_GROWN_STORAGE: &str = "::SCE::Forge::Heap";
 
 /// The storage a generated C++ algorithm holds the lists, texts and byte strings
 /// it builds and returns in, and names the records it reads and returns in
 /// (docs/adr/0086, section 16.12): the value itself, so a call allocates nothing.
-pub(crate) const CPP_ALGORITHM_STORAGE: &str = "::SCE::Forge::Inline";
+pub const CPP_ALGORITHM_STORAGE: &str = "::SCE::Forge::Inline";
 
 /// The storage parameter of a record or a union a C++ schema unit declares
 /// (docs/adr/0086, section 16.12): every list, text and byte string of it lies
 /// in the storage its holder names, and none is named by default.
-pub(crate) const CPP_UNIT_STORAGE: &str = "SceStorage";
+pub const CPP_UNIT_STORAGE: &str = "SceStorage";
 
 /// The type of a list of at most `max` values held in `elem`, in `storage`.
-pub(crate) fn cpp_owned_list(elem: &str, max: u32, storage: &str) -> String {
+pub fn cpp_owned_list(elem: &str, max: u32, storage: &str) -> String {
     format!("{CPP_FORGE}::OwnedList<{elem}, {max}, {storage}>")
 }
 
 /// The type of a text of at most `max` bytes, in `storage`.
-pub(crate) fn cpp_owned_text(max: u32, storage: &str) -> String {
+pub fn cpp_owned_text(max: u32, storage: &str) -> String {
     format!("{CPP_FORGE}::OwnedText<{max}, {storage}>")
 }
 
 /// The type of a byte string of at most `max` bytes, in `storage`.
-pub(crate) fn cpp_owned_bytes(max: u32, storage: &str) -> String {
+pub fn cpp_owned_bytes(max: u32, storage: &str) -> String {
     format!("{CPP_FORGE}::OwnedBytes<{max}, {storage}>")
 }
 
 /// The type a generated C++ algorithm builds and returns a list of at most
 /// `max` values held in `elem` in, and the type an adapter hands one across a
 /// call in.
-pub(crate) fn cpp_algorithm_list(elem: &str, max: u32) -> String {
+pub fn cpp_algorithm_list(elem: &str, max: u32) -> String {
     cpp_owned_list(elem, max, CPP_ALGORITHM_STORAGE)
 }
 
@@ -75,12 +75,7 @@ pub(crate) fn cpp_algorithm_list(elem: &str, max: u32) -> String {
 /// `element` into a value held in `elem`: a list of the bound of `from` in the
 /// storage of [`cpp_algorithm_list`], what an adapter makes of a list of records
 /// it hands an algorithm or takes back from one.
-pub(crate) fn cpp_algorithm_list_mapped(
-    elem: &str,
-    from: &str,
-    item: &str,
-    element: &str,
-) -> String {
+pub fn cpp_algorithm_list_mapped(elem: &str, from: &str, item: &str, element: &str) -> String {
     format!(
         "{CPP_FORGE}::widenedMap<{elem}, {CPP_ALGORITHM_STORAGE}>({from}, [&](const auto &{item}) \
          {{ return {element}; }})"
@@ -89,13 +84,13 @@ pub(crate) fn cpp_algorithm_list_mapped(
 
 /// The type a generated C++ algorithm builds and returns a byte string of at
 /// most `max` bytes in.
-pub(crate) fn cpp_algorithm_bytes(max: u32) -> String {
+pub fn cpp_algorithm_bytes(max: u32) -> String {
     cpp_owned_bytes(max, CPP_ALGORITHM_STORAGE)
 }
 
 /// The type a generated C++ algorithm holds a text of at most `max` bytes in: a
 /// local of the body, the text it builds, and the one it returns.
-pub(crate) fn cpp_algorithm_text(max: u32) -> String {
+pub fn cpp_algorithm_text(max: u32) -> String {
     cpp_owned_text(max, CPP_ALGORITHM_STORAGE)
 }
 
@@ -194,7 +189,7 @@ const CPP_GROWN_SUFFIX: &str = "Grown";
 fn cpp_record_name(machine: &str, alias: &str) -> String {
     format!(
         "{machine}{}Record",
-        crate::filters::to_pascal_case(alias.to_string())
+        crate::letter_case::to_pascal_case(alias.to_string())
     )
 }
 
@@ -202,7 +197,7 @@ fn cpp_record_name(machine: &str, alias: &str) -> String {
 fn cpp_union_name(machine: &str, name: &str) -> String {
     format!(
         "{machine}{}Union",
-        crate::filters::to_pascal_case(name.to_string())
+        crate::letter_case::to_pascal_case(name.to_string())
     )
 }
 
@@ -248,7 +243,7 @@ impl CppTwins {
 /// it ([`CppPlace::is_twin`]), that stores a value of either in a place of `ty`,
 /// each of the fields `fields` by the forge runtime's `store`, which finds the
 /// function by the type of the place (docs/adr/0086, section 16.12).
-pub(crate) fn cpp_record_store<'f>(ty: &str, fields: impl IntoIterator<Item = &'f str>) -> String {
+pub fn cpp_record_store<'f>(ty: &str, fields: impl IntoIterator<Item = &'f str>) -> String {
     let stores: String = fields
         .into_iter()
         .map(|id| format!("    {CPP_FORGE}::store(to.{id}, from.{id});\n"))
@@ -263,16 +258,16 @@ pub(crate) fn cpp_record_store<'f>(ty: &str, fields: impl IntoIterator<Item = &'
 /// The type a host of a C++ machine reads a text it holds through
 /// (docs/adr/0086, section 16.12): a view of the machine's own bytes, which
 /// copies none and through which no host writes one.
-pub(crate) const CPP_HELD_TEXT_VIEW: &str = "::std::string_view";
+pub const CPP_HELD_TEXT_VIEW: &str = "::std::string_view";
 
 /// ... a byte string of at most `max` bytes, the view the forge runtime gives
 /// every codec's, its bound in its type.
-pub(crate) fn cpp_held_bytes_view(max: u32) -> String {
+pub fn cpp_held_bytes_view(max: u32) -> String {
     format!("{CPP_FORGE}::Bytes<{max}>")
 }
 
 /// ... and a list of at most `max` values held in `elem`.
-pub(crate) fn cpp_held_list_view(elem: &str, max: u32) -> String {
+pub fn cpp_held_list_view(elem: &str, max: u32) -> String {
     format!("{CPP_FORGE}::List<{elem}, {max}>")
 }
 
@@ -338,36 +333,36 @@ const CPP_COPY_BINDING: &str = "sceCopied";
 /// The method a C++ union answers the value of its tag's enum by, whatever key
 /// the tag is written under (docs/adr/0092, section 7, the C++ row: `kind()`
 /// from the alternative's index), on a machine's union as on a unit's.
-pub(crate) const CPP_UNION_KIND: &str = "kind";
+pub const CPP_UNION_KIND: &str = "kind";
 
 /// The member of a C++ union that holds its `std::variant` of one alternative
 /// per case, on a machine's union as on a unit's.
-pub(crate) const CPP_UNION_CASES: &str = "cases";
+pub const CPP_UNION_CASES: &str = "cases";
 
 /// The member of a C++ union's alternative that holds the case's record, on a
 /// machine's union as on a unit's.
-pub(crate) const CPP_CASE_VALUE: &str = "value";
+pub const CPP_CASE_VALUE: &str = "value";
 
 /// The statement a C++ union's reads end in where the narrowing proved the
 /// value is in none of the cases the read takes apart: the one statement no
 /// path reaches, which ends the process rather than read another case's
 /// storage, as Rust's `unreachable!()` and Go's `panic` do.
-pub(crate) const CPP_UNREACHED: &str = "::std::abort();";
+pub const CPP_UNREACHED: &str = "::std::abort();";
 
 /// The identifier of the case `variant` of a C++ union: the struct of its
 /// alternative, nested in the union's struct and named as the tag's enum
 /// names the variant (docs/adr/0092, section 7 items 1 and 2), on a machine's
 /// union as on a unit's.
-pub(crate) fn cpp_case_ident(variant: &str) -> String {
-    crate::forge::enum_naming::variant_ident(crate::generator::Language::Cpp, "", variant)
+pub fn cpp_case_ident(variant: &str) -> String {
+    crate::forge::enum_naming::variant_ident(crate::language::Language::Cpp, "", variant)
 }
 
 /// The read of the record of the case `variant` where a test proved it, on a
 /// machine's union as on a unit's.
-pub(crate) fn cpp_case_read(variant: &str) -> String {
+pub fn cpp_case_read(variant: &str) -> String {
     format!(
         "proven{}",
-        crate::filters::to_pascal_case(variant.to_string())
+        crate::letter_case::to_pascal_case(variant.to_string())
     )
 }
 
@@ -376,7 +371,7 @@ pub(crate) fn cpp_case_read(variant: &str) -> String {
 fn cpp_shared_read(field: &str) -> String {
     format!(
         "provenField{}",
-        crate::filters::to_pascal_case(field.to_string())
+        crate::letter_case::to_pascal_case(field.to_string())
     )
 }
 
@@ -389,7 +384,10 @@ fn cpp_place_of(read: &str) -> String {
 
 /// A C++ string literal of `text`.
 fn cpp_literal(text: &str) -> String {
-    format!("\"{}\"", crate::filters::escape_cpp(text.to_string()))
+    format!(
+        "\"{}\"",
+        crate::literal_escape::escape_cpp(text.to_string())
+    )
 }
 
 /// The C++ spelling of what follows a union's value to read `member` where it
@@ -397,7 +395,7 @@ fn cpp_literal(text: &str) -> String {
 /// [`union_member_of`] reads it: the tag's method; the field of the one case
 /// left, through that case's proven read; or the accessor of a field several
 /// cases share. `Err` as [`union_member_of`]'s.
-pub(crate) fn cpp_union_member(
+pub fn cpp_union_member(
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
@@ -422,17 +420,19 @@ pub(crate) fn cpp_union_member(
 /// ([`CPP_UNREACHED`]). The lambda's result is deduced from its returns, which
 /// [`unit_union_member_of`] proved are of one type. A case's record is the
 /// payload struct its event schema's unit declares, whose fields are named as
-/// the schema writes them ([`crate::forge::generator::event_schema_field_ident`]).
+/// the schema writes them ([`crate::forge::local_spelling::event_schema_field_ident`]).
 /// `Err` as [`unit_union_member_of`]'s.
-pub(crate) fn cpp_unit_union_read(
+pub fn cpp_unit_union_read(
     holder: &str,
     ty: &str,
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
 ) -> Result<String, String> {
-    let field =
-        crate::forge::generator::event_schema_field_ident(member, crate::generator::Language::Cpp);
+    let field = crate::forge::local_spelling::event_schema_field_ident(
+        member,
+        crate::language::Language::Cpp,
+    );
     Ok(match unit_union_member_of(union, left, member)? {
         UnionMember::Tag => format!("{holder}.{CPP_UNION_KIND}()"),
         UnionMember::Case(case) => {
@@ -547,7 +547,7 @@ fn cpp_bound_check(
             for field in &held.schema.fields {
                 let below = format!(
                     "{path} + \"/{}\"",
-                    crate::filters::escape_cpp(field.id.clone())
+                    crate::literal_escape::escape_cpp(field.id.clone())
                 );
                 if let Some(check) = cpp_bound_check(
                     &field.sce_type,
@@ -625,7 +625,7 @@ fn cpp_bound_check(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Cpp,
+                crate::language::Language::Cpp,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -645,7 +645,7 @@ fn cpp_bound_check(
 /// schema's order, the path of each the field's id. A field of `lent` is a
 /// byte string held as the view of a slot (docs/adr/0233, D9 step 2), whose
 /// bound the decode of its frame held, and has none.
-pub(crate) fn cpp_raise_checks(
+pub fn cpp_raise_checks(
     held: HeldRecord<'_>,
     records: &dyn RecordEnv,
     lent: &std::collections::BTreeSet<String>,
@@ -659,7 +659,7 @@ pub(crate) fn cpp_raise_checks(
     {
         let path = format!(
             "::std::string(\"{}\")",
-            crate::filters::escape_cpp(field.id.clone())
+            crate::literal_escape::escape_cpp(field.id.clone())
         );
         if let Some(check) = cpp_bound_check(
             &field.sce_type,
@@ -685,7 +685,7 @@ impl CppComposed<'_> {
 
 impl ComposedSpelling for CppComposed<'_> {
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::cpp_type(ty).to_string()
+        crate::forge::type_spelling::cpp_type(ty).to_string()
     }
     // The C++ row of section 7.1: the forge runtime's bounded storage, `N` on
     // the type (section 7.4), which the reader fills and a host builds through
@@ -775,7 +775,7 @@ impl ComposedSpelling for CppComposed<'_> {
             .map(|(declared, ident)| {
                 format!(
                     "if (sceName == \"{}\") {{ sceInto = {}::{ident}; return {{}}; }} ",
-                    crate::filters::escape_cpp(declared.clone()),
+                    crate::literal_escape::escape_cpp(declared.clone()),
                     held.ty
                 )
             })
@@ -784,7 +784,7 @@ impl ComposedSpelling for CppComposed<'_> {
             "{CPP_READER} {{ ::std::string sceName; {CPP_COMMON}::EventPayloadRefusal sceNamed = \
              sceValue.readName(sceName); if (!sceNamed.empty()) {{ return sceNamed; }} {arms}return \
              sceValue.unknownVariant(sceName, \"{}\"); }}",
-            crate::filters::escape_cpp(held.alias.clone())
+            crate::literal_escape::escape_cpp(held.alias.clone())
         )
     }
     fn read_text(&self, max: u32, _value: &str) -> String {
@@ -823,7 +823,12 @@ impl ComposedSpelling for CppComposed<'_> {
     ) -> String {
         let defaults = defaults.map_or_else(
             || "nullptr".to_string(),
-            |json| format!("\"{}\"", crate::filters::escape_cpp(json.to_string())),
+            |json| {
+                format!(
+                    "\"{}\"",
+                    crate::literal_escape::escape_cpp(json.to_string())
+                )
+            },
         );
         // A record of no fields fills nothing of its place.
         if fields.is_empty() {
@@ -840,7 +845,7 @@ impl ComposedSpelling for CppComposed<'_> {
                     "sceRefused = sceFields.value(\"{}\", sceField); if (!sceRefused.empty()) {{ \
                      return sceRefused; }} sceRefused = ({read})(sceField, sceInto.{id}); if \
                      (!sceRefused.empty()) {{ return sceRefused; }} ",
-                    crate::filters::escape_cpp(id.clone())
+                    crate::literal_escape::escape_cpp(id.clone())
                 )
             })
             .collect();
@@ -964,7 +969,7 @@ impl ComposedSpelling for CppComposed<'_> {
             .map(|(id, value)| {
                 format!(
                     "{{\"{}\", {value}}}",
-                    crate::filters::escape_cpp(id.clone())
+                    crate::literal_escape::escape_cpp(id.clone())
                 )
             })
             .collect();
@@ -1041,14 +1046,14 @@ impl ComposedSpelling for CppComposed<'_> {
     }
 
     // A record's unit names its fields as the schema does
-    // ([`crate::forge::generator::event_schema_field_ident`]).
+    // ([`crate::forge::local_spelling::event_schema_field_ident`]).
     fn unit_field(&self, held: &Held, field: &str) -> Option<String> {
         Some(format!(
             "{}.{}",
             held.text,
-            crate::forge::generator::event_schema_field_ident(
+            crate::forge::local_spelling::event_schema_field_ident(
                 field,
-                crate::generator::Language::Cpp
+                crate::language::Language::Cpp
             )
         ))
     }
@@ -1120,8 +1125,8 @@ impl ComposedSpelling for CppComposed<'_> {
     // a call (`StaticTarget::enum_crossing`), in a lambda that reads the value
     // once.
     fn unit_enum(&self, machine: &MachineEnum, document: &str, held: &Held) -> Option<String> {
-        use crate::generator::Language;
-        let unit = crate::forge::generator::enum_qualified_type(document, Language::Cpp);
+        use crate::language::Language;
+        let unit = crate::forge::unit_names::enum_qualified_type(document, Language::Cpp);
         let mut arms: Vec<(String, String)> = machine
             .variants
             .iter()
@@ -1161,7 +1166,7 @@ impl ComposedSpelling for CppComposed<'_> {
     ) -> Option<String> {
         let unit = format!(
             "{}{}",
-            crate::forge::generator::union_unit_type(&union.name, crate::generator::Language::Cpp),
+            crate::forge::unit_names::union_unit_type(&union.name, crate::language::Language::Cpp),
             cpp_storage_arguments(union_holds_storage(union), CPP_GROWN_STORAGE)
         );
         let ty = self.union_type(&union.name);
@@ -1277,7 +1282,7 @@ impl ComposedSpelling for CppComposed<'_> {
                 }
             }
         }
-        let name = crate::filters::escape_cpp(def.name.clone());
+        let name = crate::literal_escape::escape_cpp(def.name.clone());
         Ok(Some(format!(
             "/// `value` as a saved state writes it: its tag beside the fields of its case.\ninline \
              ::SCE::Saved::JsonValue {ty}ToSaved(const {ty} &value) {{\n{writes}    \
@@ -1297,7 +1302,7 @@ impl ComposedSpelling for CppComposed<'_> {
     fn record_of(&self, ty: &str, fields: &[(String, String)]) -> Option<String> {
         Some(format!(
             "{ty}{{{}}}",
-            crate::forge::generator::cpp_positional_init(fields)
+            crate::forge::value_spelling::cpp_positional_init(fields)
         ))
     }
     // The list's type value-initialized: the forge runtime's `OwnedList` that
@@ -1337,7 +1342,7 @@ impl ComposedSpelling for CppComposed<'_> {
     // ([`Self::union_member_place`]), whose other cases end the process, the one
     // place they are written ([`CPP_UNREACHED`]).
     fn union_def(&self, def: &UnionDef) -> String {
-        let name = crate::filters::escape_cpp(def.name.clone());
+        let name = crate::literal_escape::escape_cpp(def.name.clone());
         let ty = &def.ty;
         let mut alternatives = String::new();
         let mut kinds = String::new();
@@ -1619,7 +1624,7 @@ fn cpp_saved_writer(
         }
         ValueType::Scalar(scalar) => format!(
             "::SCE::Saved::savedWrite{}",
-            crate::filters::to_pascal_case(scalar.as_attr())
+            crate::letter_case::to_pascal_case(scalar.as_attr())
         ),
         ValueType::Text { .. } | ValueType::Regexp { .. } => {
             "::SCE::Saved::savedWriteString".to_string()
@@ -1645,7 +1650,7 @@ fn cpp_saved_writer(
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Cpp,
+                crate::language::Language::Cpp,
             ))
         }
         // docs/adr/0108, D10: no C++ machine holds a map yet.
@@ -1660,7 +1665,7 @@ fn cpp_saved_writer(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Cpp,
+                crate::language::Language::Cpp,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -1676,7 +1681,7 @@ fn cpp_saved_writer(
 /// The statement of a record's `<Type>FromSaved` that reads its field, saved
 /// under `key` (a C++ literal) and held in the member `member` of the record
 /// being read, by the reader `read` ([`cpp_saved_reader`]).
-pub(crate) fn cpp_saved_field_read(key: &str, member: &str, read: &str) -> String {
+pub fn cpp_saved_field_read(key: &str, member: &str, read: &str) -> String {
     format!("    ::SCE::Saved::savedReadField(value, what, {key}, out.{member}, {read});\n")
 }
 
@@ -1707,7 +1712,7 @@ fn cpp_saved_reader(
         }
         ValueType::Scalar(scalar) => format!(
             "::SCE::Saved::savedRead{}",
-            crate::filters::to_pascal_case(scalar.as_attr())
+            crate::letter_case::to_pascal_case(scalar.as_attr())
         ),
         ValueType::Text { .. } => "::SCE::Saved::savedOwnedText()".to_string(),
         // docs/adr/0149, D3: a regular expression read back is checked as one
@@ -1731,7 +1736,7 @@ fn cpp_saved_reader(
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Cpp,
+                crate::language::Language::Cpp,
             ))
         }
         // docs/adr/0108, D10: no C++ machine holds a map yet.
@@ -1746,7 +1751,7 @@ fn cpp_saved_reader(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::Cpp,
+                crate::language::Language::Cpp,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -1803,7 +1808,7 @@ mod tests {
     fn the_cpp_row_lowers_every_composed_position() {
         use crate::forge::event_schema_check::ComposedLowering;
         assert_eq!(
-            ComposedLowering::of(crate::generator::Language::Cpp),
+            ComposedLowering::of(crate::language::Language::Cpp),
             ComposedLowering {
                 name: "cpp",
                 reads: true,

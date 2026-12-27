@@ -24,17 +24,17 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^static_datamodel_lowered$'
-mutation_targets sce-build/src/forge/static_js/sce_static.js sce-build/src/forge/static_js.rs sce-build/src/forge/static_lowering.rs
+mutation_targets sce-build/crates/emit/src/forge/static_js/sce_static.js sce-build/crates/emit/src/forge/static_js.rs sce-build/src/forge/static_lowering.rs
 mutation_oracles tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp sce-build/tests/fixtures/static_datamodel/static_send_target.scxml sce-build/tests/fixtures/static_datamodel/scenarios/static_send_target.json
 
 mutation_case "a value that is none of the declared routes is let through" <<'PY'
-edit("sce-build/src/forge/static_js/sce_static.js",
+edit("sce-build/crates/emit/src/forge/static_js/sce_static.js",
      "      return entries.indexOf(value) < 0 ? '' : value;\n",
      "      return value;\n")
 PY
 
 mutation_case "the declared routes are not given to the library" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "            .map(|entry| serde_json::to_string(entry).expect(\"a string is JSON\"))\n            .collect();\n        Some(format!(\n            \"{RUNTIME_GLOBAL}.route(",
      "            .filter(|_| false)\n            .map(|entry| serde_json::to_string(entry).expect(\"a string is JSON\"))\n            .collect();\n        Some(format!(\n            \"{RUNTIME_GLOBAL}.route(")
 PY

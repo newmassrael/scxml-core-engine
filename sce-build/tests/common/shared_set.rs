@@ -4,7 +4,7 @@
 //! A set of Rust codecs generated as a build generates one, for the tests of
 //! the bodies a set shares (docs/adr/0225, D4 to D6): each document written to
 //! a scratch folder, its sites counted as one set
-//! ([`BodyReadSites::of_documents`]), each generated with its view and the
+//! (`body_reads::of_documents`), each generated with its view and the
 //! set's count, and the module of the set's shared bodies made of the items
 //! the outputs hand up ([`sce_build::compile_rust_shared_bodies`]). It holds
 //! what the tests compile the set with as well: a crate of the shared module
@@ -103,7 +103,11 @@ pub fn generated_with(
             path.display().to_string()
         })
         .collect();
-    let options = options(BodyReadSites::of_documents(&paths, &[], |_| true));
+    let options = options(sce_build::forge::body_reads::of_documents(
+        &paths,
+        &[],
+        |_| true,
+    ));
     let mut items = Vec::new();
     let codes = set
         .iter()

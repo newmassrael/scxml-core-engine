@@ -18,10 +18,10 @@
 //! the caller names: the gate is the build's layout, and neither the documents
 //! nor the deploy input say it.
 
+use crate::letter_case;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::filters;
 use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::model::{CodecCapacities, CodecModel, ForgeDocument, ForgeImport, ForgeKind};
 
@@ -121,13 +121,13 @@ fn codec_closure(
     let mut seen = BTreeSet::new();
     let mut pending: Vec<Read> = Vec::new();
     for path in documents {
-        let loaded = crate::load_forge_source(path, include_dirs)?;
+        let loaded = crate::document_source::load_forge_source(path, include_dirs)?;
         let label = path.to_string_lossy().into_owned();
         deps.extend(loaded.deps.iter().cloned());
         deps.push(path.to_path_buf());
         let Some(parsed) = crate::forge::parser::parse_forge_with_imports(
             loaded.text(),
-            crate::DocumentLabel::for_input_path(&label),
+            crate::document_source::DocumentLabel::for_input_path(&label),
         )
         .map_err(|e| loaded.positions.authored(e))?
         else {
@@ -193,7 +193,7 @@ fn codec_of(document: ForgeDocument) -> Option<CodecModel> {
 
 /// The context the deployment's template renders, for the set `documents`
 /// under `deployment`, and the paths of every document read.
-pub(crate) fn context(
+pub fn context(
     documents: &[&Path],
     include_dirs: &[PathBuf],
     deployment: &RustDeployment,
@@ -238,12 +238,12 @@ pub(crate) fn context(
             .model
             .take_capacities(&deployment.capacities)
             .map_err(|e| Located::in_file(e, member.label.clone()))?;
-        let mut fields = crate::forge::generator::rust_storage_fields(&member.model);
+        let mut fields = crate::forge::storage_fields::rust_storage_fields(&member.model);
         // The bytes of an arm a build crosses (docs/adr/0072, amendment of
         // 2026-12-15) are held at the largest body the node accepts, each codec
         // under it sized at the deployment's capacities.
         if let Some(variant) = member.model.variant.as_ref().filter(|v| v.crosses_any()) {
-            let sized = crate::sized_codec_held(
+            let sized = crate::forge::imported_codec::sized_codec_held(
                 member.model.clone(),
                 &member.imports,
                 &member.base,
@@ -252,7 +252,7 @@ pub(crate) fn context(
             );
             let capacity = crate::forge::cross_plan::largest_crossed(&sized, variant)
                 .and_then(|most| u32::try_from(most).ok());
-            fields.extend(crate::forge::generator::rust_crossed_storage_field(
+            fields.extend(crate::forge::storage_fields::rust_crossed_storage_field(
                 &member.model,
                 capacity,
             ));
@@ -282,7 +282,7 @@ pub(crate) fn context(
         }
         codecs.push(serde_json::json!({
             "name": name,
-            "module": format!("super::{}", filters::to_snake_case(name.clone())),
+            "module": format!("super::{}", letter_case::to_snake_case(name.clone())),
             "cfg": deployment.gates.get(name).map(|predicate| format!("#[cfg({predicate})]")),
             "fields": fields,
         }));
@@ -306,8 +306,8 @@ fn is_type_name(name: &str) -> bool {
 }
 
 /// The file a deployment named `name` is written to.
-pub(crate) fn file_name(name: &str) -> String {
-    format!("{}.rs", filters::to_snake_case(name.to_string()))
+pub fn file_name(name: &str) -> String {
+    format!("{}.rs", letter_case::to_snake_case(name.to_string()))
 }
 
 #[cfg(test)]

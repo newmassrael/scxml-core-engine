@@ -373,7 +373,7 @@ impl ComposedLowering {
     };
 
     /// What some generated backend lowers: the gate every route asks before a
-    /// backend is chosen ([`crate::analyzer::can_generate_static`]) refuses only
+    /// backend is chosen (`analyzer::can_generate_static`) refuses only
     /// what none lowers, and each backend asks its own ([`Self::of`]) where it is
     /// generated. Each position is the union of [`Self::of`] over every backend,
     /// but a map: the checker judges one before any lowering holds one
@@ -414,8 +414,8 @@ impl ComposedLowering {
     /// and every test that asks which backends lower a position asks this
     /// table rather than listing them (ARCHITECTURE.md, "Composed Values: One
     /// Walk, One Module per Backend").
-    pub fn of(language: crate::generator::Language) -> Self {
-        use crate::generator::Language;
+    pub fn of(language: crate::language::Language) -> Self {
+        use crate::language::Language;
         let none = Self {
             name: language.canonical_name(),
             reads: false,
@@ -564,7 +564,7 @@ impl ComposedLowering {
 ///
 /// The one place that decides what is lowered, keyed by the lowering: it runs
 /// in the gate every route asks before it generates or judges a machine
-/// ([`crate::analyzer::can_generate_static`], with
+/// (`analyzer::can_generate_static`, with
 /// [`ComposedLowering::ANY_BACKEND`]), where each backend is generated, and
 /// where the Interpreter's lowering reads the model, after the document's
 /// expressions were judged at any depth where it was parsed
@@ -1258,7 +1258,7 @@ pub fn name_schema_records(model: &mut SCXMLModel, schemas: &BTreeMap<String, Ev
     );
     // The spelling a name is declared under in every backend's machine: two
     // names of one spelling would be two records in one type.
-    let spelled = |name: &str| crate::filters::to_pascal_case(name.to_string());
+    let spelled = |name: &str| crate::letter_case::to_pascal_case(name.to_string());
     let mut taken: Vec<String> = model
         .imported_records
         .keys()
@@ -1322,7 +1322,7 @@ pub fn name_schema_enums(model: &mut SCXMLModel) {
     // The spelling a name is declared under in every backend's machine
     // (`<Machine><Name>Enum`): two names one spelling would be two enums in
     // one type.
-    let spelled = |name: &str| crate::filters::to_pascal_case(name.to_string());
+    let spelled = |name: &str| crate::letter_case::to_pascal_case(name.to_string());
     let imported: Vec<String> = model
         .imported_enums
         .keys()
@@ -1608,15 +1608,15 @@ fn bytes_comparisons_are_native_representable(ast: &TypedExpr, schema: &EntrySch
 /// `transition_index` (the two together are the machine-unique transition
 /// identity — `transition_index` alone is NOT unique across states), the
 /// schema-carrying event it matches, and the raw `cond`. The per-language
-/// payload builders ([`crate::forge::generator::build_rust_event_payload`]
+/// payload builders (`forge::generator::build_rust_event_payload`
 /// and its C11/Go/C++/Kotlin/Python twins) format the guard expression and
 /// the payload type definitions from this shared selection, then attach the
 /// rendered guard to the transition located by `(state_id, transition_index)`.
-pub(crate) struct NativeTypedGuard {
-    pub(crate) state_id: String,
-    pub(crate) transition_index: usize,
-    pub(crate) event: String,
-    pub(crate) cond: String,
+pub struct NativeTypedGuard {
+    pub state_id: String,
+    pub transition_index: usize,
+    pub event: String,
+    pub cond: String,
 }
 
 /// Select every transition whose typed `_event.data` guard lowers
@@ -1631,9 +1631,7 @@ pub(crate) struct NativeTypedGuard {
 /// or no guard lowers). Lives here next to the eligibility predicate
 /// rather than in the codegen module so the language-neutral analyzer can
 /// derive [`native_typed_inject_events`] from the identical selection.
-pub(crate) fn select_native_typed_guards(
-    model: &crate::model::SCXMLModel,
-) -> Vec<NativeTypedGuard> {
+pub fn select_native_typed_guards(model: &crate::model::SCXMLModel) -> Vec<NativeTypedGuard> {
     let mut guarded = Vec::new();
     if model.imported_event_schemas.is_empty() {
         return guarded;
@@ -2374,7 +2372,7 @@ fn reject_non_representable_bytes(
                     // a control character in it is visible in the message.
                     found: format!(
                         "non-printable-ASCII bytes literal {}",
-                        crate::filters::ecmascript_string_literal(value)
+                        crate::literal_escape::ecmascript_string_literal(value)
                     ),
                     expected: field.sce_type.as_attr(),
                     observed: literal
@@ -2447,7 +2445,7 @@ fn operand_literal_kind(expr: &TypedExpr) -> Option<LiteralKind> {
     }
 }
 
-/// Mirror of `forge::generator::looks_like_int` for `NumberLit`'s
+/// Mirror of `value_spelling::looks_like_int` for `NumberLit`'s
 /// verbatim text. Re-implemented here rather than imported to keep
 /// `event_schema_check` free of generator-internal helpers.
 fn number_text_looks_like_int(n: &str) -> bool {
@@ -3247,7 +3245,7 @@ mod tests {
     #[test]
     fn the_gate_lowers_what_some_backend_lowers() {
         let some_backend = |position: fn(ComposedLowering) -> bool| {
-            crate::generator::Language::ALL
+            crate::language::Language::ALL
                 .iter()
                 .any(|language| position(ComposedLowering::of(*language)))
         };
@@ -3307,7 +3305,7 @@ mod tests {
 "#;
         match crate::forge::parser::parse_forge_with_imports(
             HAT,
-            crate::DocumentLabel::symmetric("hat"),
+            crate::document_source::DocumentLabel::symmetric("hat"),
         )
         .expect("the schema parses")
         .expect("a forge document")
@@ -3344,7 +3342,7 @@ mod tests {
     /// refuses the import alone.
     #[test]
     fn a_record_that_holds_a_map_stands_in_two_places_where_the_row_holds_one() {
-        use crate::generator::Language;
+        use crate::language::Language;
         let rows = |holds: bool| {
             Language::ALL
                 .iter()
@@ -3426,7 +3424,7 @@ mod tests {
     /// the Interpreter's lowering and by every generated one.
     #[test]
     fn a_record_that_holds_a_map_is_refused_in_every_other_place_by_every_lowering() {
-        use crate::generator::Language;
+        use crate::language::Language;
         let every = || {
             Language::ALL
                 .iter()
@@ -3466,7 +3464,7 @@ mod tests {
         use crate::forge::value_type::{
             ScopedCase, ScopedRecord, ScopedUnion, ScopedVariant, TypeScope,
         };
-        use crate::generator::Language;
+        use crate::language::Language;
         let mut within = TypeScope::default();
         within.records.insert(
             "Hat".to_string(),
@@ -3532,7 +3530,7 @@ mod tests {
     /// other generated backend, none of whose rows holds one yet.
     #[test]
     fn a_map_variable_passes_the_gate_and_is_refused_by_each_lowering_that_holds_none() {
-        use crate::generator::Language;
+        use crate::language::Language;
         let mut model = SCXMLModel {
             datamodel: crate::model::Datamodel::SceStatic,
             ..SCXMLModel::default()
@@ -3590,7 +3588,7 @@ mod tests {
     /// that holds a map and walks none in such an order.
     #[test]
     fn an_ordered_map_passes_the_gate_and_is_refused_by_each_lowering_that_walks_none() {
-        use crate::generator::Language;
+        use crate::language::Language;
         let mut model = SCXMLModel {
             datamodel: crate::model::Datamodel::SceStatic,
             ..SCXMLModel::default()
@@ -3674,7 +3672,7 @@ mod tests {
     /// yet, refused by name as before.
     #[test]
     fn a_list_of_texts_the_deployment_supplies_passes_where_composed_values_are_read() {
-        use crate::generator::Language;
+        use crate::language::Language;
         let mut model = SCXMLModel {
             datamodel: crate::model::Datamodel::SceStatic,
             ..SCXMLModel::default()
@@ -3741,7 +3739,7 @@ mod tests {
     /// some backend holds one.
     #[test]
     fn a_list_of_texts_is_held_where_the_row_says_and_nowhere_else() {
-        use crate::generator::Language;
+        use crate::language::Language;
         let holding: Vec<&str> = Language::ALL
             .iter()
             .map(|language| ComposedLowering::of(*language))
@@ -3761,7 +3759,7 @@ mod tests {
     /// backend lowers one.
     #[test]
     fn a_host_argument_of_a_composed_payload_is_lowered_where_the_row_says_and_nowhere_else() {
-        use crate::generator::Language;
+        use crate::language::Language;
         let lowering: Vec<&str> = Language::ALL
             .iter()
             .map(|language| ComposedLowering::of(*language))
@@ -3783,7 +3781,7 @@ mod tests {
     /// pinned beside its spelling (`composed_lowering/<backend>.rs`).
     #[test]
     fn each_backend_lowers_the_composed_positions_its_spelling_spells() {
-        use crate::generator::Language;
+        use crate::language::Language;
         for language in Language::ALL {
             let lowering = ComposedLowering::of(*language);
             let target = crate::forge::static_lowering::target_for(*language)

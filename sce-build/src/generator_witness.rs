@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 /// `build.rs` is here because it *is* generator behaviour: it hands the
 /// compiler the name every record carries, so editing it changes emitted
 /// output without touching a single file under `src/`. The build script of the
-/// core, which derives the embedded template registry, stands in `src` beside
+/// core, which reads the names the templates write, stands in `src` beside
 /// its manifest, as those of the other crates of the generator stand in
 /// `crates`: trees of [`WITNESS_TREES`].
 ///
@@ -48,7 +48,7 @@ use std::path::{Path, PathBuf};
 /// is also what the build script copies.
 ///
 /// The build script of each library that compiles some of them in
-/// ([`compiled_in_files`]) copies its own into `$OUT_DIR/` [`OUT_DIR_TREE`],
+/// ([`Library::files`]) copies its own into `$OUT_DIR/` [`OUT_DIR_TREE`],
 /// and the library compiles one in from there (`checkout_file!` in `lib.rs`),
 /// never by its place in the checkout. Cargo records a file outside the package by its
 /// absolute path, so a file compiled in from the checkout ties the build to
@@ -191,31 +191,69 @@ pub const WITNESS_TREES: &[&str] = &[
     "sce-codegen-build/src",
 ];
 
-/// The members of [`WITNESS_FILES`] a library of the generator compiles in, each
-/// from the copy its build script makes: all but the lock file, the manifests
-/// and the build script, which say what is compiled and how.
-///
-/// A build script copies, and so watches, these and not the whole list. Cargo
-/// compiles a crate again when its build script ran again, and a script that
-/// watched the manifest of a crate its own does not link would compile it again
-/// for that crate's change (docs/adr/0245, D5).
-pub fn compiled_in_files() -> impl Iterator<Item = &'static str> {
-    WITNESS_FILES.iter().copied().filter(|file| {
-        !matches!(
-            file.rsplit('/').next(),
-            Some("Cargo.lock" | "Cargo.toml" | "build.rs")
-        )
-    })
+/// A library of the generator that compiles files of the checkout in beside its
+/// sources, each from the copy its own build script makes (docs/adr/0245, D7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Library {
+    /// `sce-build/src`.
+    Core,
+    /// `sce-build/crates/emit`.
+    Emitter,
+    /// `sce-build/crates/formal`.
+    Judges,
 }
 
-/// Whether the library of the formal judges (`crates/formal`) compiles `file`,
-/// one of [`compiled_in_files`], in, and not the core: the modules and the
-/// configurations of `docs/formal` a judge lays out for a checker, the pins, the
-/// installer and the procedures of `tools/formal`, and its own module `Iteration`.
-/// All of them, and nothing the core compiles in, stand under a directory of that
-/// name.
-pub fn compiled_in_by_the_judges(file: &str) -> bool {
-    file.split('/').any(|directory| directory == "formal")
+/// The members of [`WITNESS_FILES`] the emitter writes out as they are, or into
+/// what it prints: the script helpers of a backend that embeds Lua, the harnesses
+/// a W3C suite of another repository is given, and the style of the formatter.
+const COMPILED_IN_BY_THE_EMITTER: &[&str] = &[
+    "backends/go/tests/go.sum",
+    "backends/go/tests/harness/harness.go",
+    "backends/kotlin/test-harness/src/main/kotlin/com/sce/http/W3CHttpTestServer.kt",
+    "backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/VirtualDrive.kt",
+    "backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/W3CHttpTestBase.kt",
+    "backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/W3CTestBase.kt",
+    "backends/python/tests/conftest.py",
+    "backends/rust/tests/src/harness.rs",
+    "sce/include/scripting/ecma_semantics.lua",
+    "sce/include/scripting/json_builtins.lua",
+    "tools/codegen/default.clang-format",
+];
+
+impl Library {
+    /// The library that compiles `file` in, or `None` for the lock file, the
+    /// manifests and the build script, which say what is compiled and how.
+    ///
+    /// What the judges compile in stands under a directory `formal`, and nothing
+    /// else does: the modules and the configurations of `docs/formal` a judge lays
+    /// out for a checker, the pins, the installer and the procedures of
+    /// `tools/formal`, and their own module `Iteration`. What the core compiles in
+    /// is the rest: the content model of the readers, and the runtimes' sources its
+    /// build script reads names off.
+    pub fn that_compiles_in(file: &str) -> Option<Library> {
+        if let Some("Cargo.lock" | "Cargo.toml" | "build.rs") = file.rsplit('/').next() {
+            None
+        } else if file.split('/').any(|directory| directory == "formal") {
+            Some(Library::Judges)
+        } else if COMPILED_IN_BY_THE_EMITTER.contains(&file) {
+            Some(Library::Emitter)
+        } else {
+            Some(Library::Core)
+        }
+    }
+
+    /// The members of [`WITNESS_FILES`] this library compiles in.
+    ///
+    /// Its build script copies, and so watches, these and not the whole list. Cargo
+    /// compiles a crate again when its build script ran again, and a script that
+    /// watched a file its own library does not compile in would compile it again
+    /// for a change that is none of its own (docs/adr/0245, D5).
+    pub fn files(self) -> impl Iterator<Item = &'static str> {
+        WITNESS_FILES
+            .iter()
+            .copied()
+            .filter(move |file| Library::that_compiles_in(file) == Some(self))
+    }
 }
 
 /// The directory of the run-time files the binary compiles in without the
@@ -227,7 +265,7 @@ pub fn compiled_in_by_the_judges(file: &str) -> bool {
 /// `crate::locate_template_base`). So a template is an input of each
 /// generation that renders it, named in that generation's depfile, and never
 /// of the generator: folding the tree in here would make every template edit
-/// demand a rebuild that changes nothing. The copy `src/build.rs` embeds serves a
+/// demand a rebuild that changes nothing. The copy `crates/emit/build.rs` embeds serves a
 /// run that has no such checkout: the WASM build, which has no filesystem, and
 /// a run on a checkout that does not hold the generator's sources
 /// (`crate::run_time_files`), whose actions name the copy by
@@ -237,7 +275,7 @@ pub fn compiled_in_by_the_judges(file: &str) -> bool {
 pub const RUN_TIME_TREE: &str = "tools/codegen/templates";
 
 /// The extension of the files of [`RUN_TIME_TREE`] a run reads, and the ones
-/// `src/build.rs` embeds: a template.
+/// `crates/emit/build.rs` embeds: a template.
 pub const RUN_TIME_TEMPLATE_EXTENSION: &str = "jinja2";
 
 /// The forge schema a run validates a document against
@@ -270,10 +308,11 @@ pub fn holds_generator_sources(workspace_root: &Path) -> bool {
         .any(|marker| workspace_root.join(marker).is_file())
 }
 
-/// The directory of `$OUT_DIR` the build script copies the files of the
-/// checkout the library compiles in to, each at its path from the workspace
-/// root: [`compiled_in_files`], the kind examples, the standard library, the
-/// template tree and the run-time schemas (`sce-build/src/build.rs`).
+/// The directory of `$OUT_DIR` a build script copies the files of the
+/// checkout its library compiles in to, each at its path from the workspace
+/// root: [`Library::files`], and of the trees the kind examples, the standard
+/// library and the run-time schemas for the core (`sce-build/src/build.rs`) and
+/// the template tree for the emitter (`sce-build/crates/emit/build.rs`).
 pub const OUT_DIR_TREE: &str = "tree";
 
 /// Value `sce_build::GENERATOR_SOURCE_DIGEST` carries when the build could
@@ -345,10 +384,12 @@ pub fn digest_hex(workspace_root: &Path) -> Result<String, WitnessError> {
 /// [`RUN_TIME_TREE`] and each of [`RUN_TIME_SCHEMAS`], folded as the witness
 /// is, by their paths relative to `workspace_root`.
 ///
-/// It is the digest of what `src/build.rs` embeds of them, which it hands the
-/// compiler as `SCE_GENERATOR_RUN_TIME_DIGEST`: a run that reads the embedded
-/// copies reads exactly these bytes, so an action of such a run names them by
-/// this value, as it names the generator's sources by [`digest_hex`].
+/// It is the digest of the copies compiled in, the templates by
+/// `crates/emit/build.rs`, which hands it to the compiler as
+/// `SCE_GENERATOR_RUN_TIME_DIGEST`, and the schemas by `src/build.rs`: a run that
+/// reads the embedded copies reads exactly these bytes, so an action of such a run names them by
+/// this value, as it names the generator's sources by [`digest_hex`]. Its
+/// schemas are placed on disk under [`run_time_schemas_digest_hex`].
 pub fn run_time_digest_hex(workspace_root: &Path) -> Result<String, WitnessError> {
     let tree = workspace_root.join(RUN_TIME_TREE);
     let mut entries = BTreeMap::new();
@@ -357,12 +398,32 @@ pub fn run_time_digest_hex(workspace_root: &Path) -> Result<String, WitnessError
     entries.retain(|path, _| {
         path.extension().and_then(|e| e.to_str()) == Some(RUN_TIME_TEMPLATE_EXTENSION)
     });
-    for file in RUN_TIME_SCHEMAS {
-        let path = workspace_root.join(file);
-        let hash = hash_file(&path)?;
-        entries.insert(path, hash);
-    }
+    entries.extend(run_time_schemas(workspace_root)?);
     Ok(relative_digest_hex(workspace_root, entries))
+}
+
+/// Hex-encoded sha256 over [`RUN_TIME_SCHEMAS`] alone, folded as
+/// [`run_time_digest_hex`] folds them: what names the directory the embedded
+/// copies are placed in for a validator that reads a schema by its path
+/// (`crate::run_time_files::compiled_in_schema_root`). `src/build.rs` hands it to
+/// the compiler as `SCE_RUN_TIME_SCHEMAS_DIGEST`, apart from the digest of all
+/// run-time files, so that what validates a document asks nothing of a template.
+pub fn run_time_schemas_digest_hex(workspace_root: &Path) -> Result<String, WitnessError> {
+    Ok(relative_digest_hex(
+        workspace_root,
+        run_time_schemas(workspace_root)?,
+    ))
+}
+
+/// The path and the hash of each of [`RUN_TIME_SCHEMAS`].
+fn run_time_schemas(workspace_root: &Path) -> Result<BTreeMap<PathBuf, [u8; 32]>, WitnessError> {
+    RUN_TIME_SCHEMAS
+        .iter()
+        .map(|file| {
+            let path = workspace_root.join(file);
+            hash_file(&path).map(|hash| (path, hash))
+        })
+        .collect()
 }
 
 /// The fold of `entries`, each keyed by its path relative to
@@ -454,7 +515,7 @@ fn hash_file(path: &Path) -> Result<[u8; 32], WitnessError> {
 /// module needs the identical fold, so stating it twice would put the
 /// drift-header `source-hash` one careless edit away from silently
 /// moving under every committed generated header.
-pub(crate) fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hasher.finalize().into()
@@ -663,6 +724,8 @@ mod tests {
             run_time_digest_hex(b.path()).unwrap(),
             "the run-time digest read the checkout location"
         );
+        let schemas = run_time_schemas_digest_hex(a.path()).unwrap();
+        assert_eq!(schemas, run_time_schemas_digest_hex(b.path()).unwrap());
 
         fs::write(a.path().join(RUN_TIME_TREE).join("README.md"), b"more").unwrap();
         assert_eq!(
@@ -681,12 +744,22 @@ mod tests {
             before, after_template,
             "an edited template left the run-time digest"
         );
+        assert_eq!(
+            schemas,
+            run_time_schemas_digest_hex(a.path()).unwrap(),
+            "an edited template moved the digest of the schemas"
+        );
 
         fs::write(a.path().join(FORGE_EXTENSION_SCHEMA), b"<!-- edited -->").unwrap();
         assert_ne!(
             after_template,
             run_time_digest_hex(a.path()).unwrap(),
             "an edited schema left the run-time digest"
+        );
+        assert_ne!(
+            schemas,
+            run_time_schemas_digest_hex(a.path()).unwrap(),
+            "an edited schema left the digest of the schemas"
         );
     }
 
@@ -706,20 +779,20 @@ mod tests {
     }
 
     /// The core's own build script hands the compiler the digest of the
-    /// run-time files and watches files of the tree, and nothing else: what
+    /// run-time schemas and watches files of the tree, and nothing else: what
     /// `the_build_script_hands_the_compiler_only_what_the_tree_determines` of
     /// `tests/generator_source_witness.rs` asks of the script of `sce-build`.
     #[test]
     fn the_cores_build_script_hands_the_compiler_only_what_the_tree_determines() {
         let root = Path::new(crate::PACKAGE_DIR).join("..");
-        let run_time = run_time_digest_hex(&root).expect("the run-time files are readable");
+        let schemas = run_time_schemas_digest_hex(&root).expect("the schemas are readable");
         crate::test_build_instructions::BuildScript {
             out_dir: Path::new(env!("OUT_DIR")),
             package: &Path::new(crate::PACKAGE_DIR).join("src"),
             root: &root,
-            derived: &[("SCE_GENERATOR_RUN_TIME_DIGEST", &run_time)],
-            inputs: &compiled_in_files()
-                .filter(|file| !compiled_in_by_the_judges(file))
+            derived: &[("SCE_RUN_TIME_SCHEMAS_DIGEST", &schemas)],
+            inputs: &Library::Core
+                .files()
                 .chain(CORE_TREES.iter().copied())
                 .chain(RUN_TIME_SCHEMAS.iter().copied())
                 .chain([RUN_TIME_TREE])
@@ -731,17 +804,30 @@ mod tests {
     /// The members of [`WITNESS_TREES`] the core compiles in beside its sources.
     const CORE_TREES: [&str; 2] = ["sce-build/kind-examples", "stdlib"];
 
-    /// A build script copies, and so watches, what a library compiles in, and
-    /// not the files that say what is compiled and how.
+    /// A build script copies, and so watches, what its library compiles in, and
+    /// not the files that say what is compiled and how: each of the others is the
+    /// one library's that names it.
     #[test]
     fn a_build_script_copies_no_manifest() {
-        let copied: Vec<&str> = compiled_in_files().collect();
-        assert!(copied.contains(&"docs/formal/AppendixD.tla"), "{copied:?}");
+        let copied: Vec<&str> = [Library::Core, Library::Emitter, Library::Judges]
+            .into_iter()
+            .flat_map(Library::files)
+            .collect();
         for file in WITNESS_FILES {
             let says_how = ["Cargo.lock", "/Cargo.toml", "/build.rs"]
                 .iter()
                 .any(|end| file.ends_with(end));
-            assert_eq!(copied.contains(file), !says_how, "{file}");
+            let times = copied.iter().filter(|copy| *copy == file).count();
+            assert_eq!(times, usize::from(!says_how), "{file}");
+        }
+        for (file, library) in [
+            ("docs/formal/AppendixD.tla", Library::Judges),
+            ("sce/src/parsing/scxml_content_model.json", Library::Core),
+        ] {
+            assert_eq!(Library::that_compiles_in(file), Some(library), "{file}");
+        }
+        for file in COMPILED_IN_BY_THE_EMITTER {
+            assert!(copied.contains(file), "{file} is no member of the witness");
         }
     }
 

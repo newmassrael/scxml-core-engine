@@ -152,7 +152,7 @@ fn holds(code: &str, lines: &[&str]) {
 /// `CppComposed::optional_type`, `CppComposed::text_type`,
 /// `CppComposed::bytes_type` and `CppComposed::record_def`
 /// (`sce-build/src/forge/composed_lowering/cpp.rs`), by `cpp_composed_payload`
-/// (`sce-build/src/forge/generator.rs`), and by the declaration of each record
+/// (`sce-build/crates/emit/src/forge/generator.rs`), and by the declaration of each record
 /// a payload names (`declare_composed_payload`,
 /// `sce-build/src/forge/static_lowering.rs`).
 #[test]
@@ -191,7 +191,7 @@ fn the_payload_is_held_in_the_machine_types_each_record_declared_once() {
 /// `CppComposed::read_text`, `CppComposed::read_optional`,
 /// `CppComposed::read_enum` and `CppComposed::read_scalar`
 /// (`sce-build/src/forge/composed_lowering/cpp.rs`), the lift's statements
-/// `cpp_composed_payload` writes (`sce-build/src/forge/generator.rs`), and
+/// `cpp_composed_payload` writes (`sce-build/crates/emit/src/forge/generator.rs`), and
 /// `composed_defaults_wire` (`sce-build/src/forge/schema_revision.rs`): each
 /// field read by one lambda per constructor into the policy's place of the
 /// payload, a text held to
@@ -262,8 +262,8 @@ fn the_lift_reads_each_field_by_its_type_at_every_depth() {
 /// `CppComposed::write_record` and `CppComposed::write_optional`
 /// (`sce-build/src/forge/composed_lowering/cpp.rs`), and by the prelude, the
 /// fills and the answer `cpp_composed_payload` gives the inject seam
-/// (`sce-build/src/forge/generator.rs`): the seam takes each field by reference
-/// in the type that holds its bounds (docs/adr/0086, section 7.4), so a host
+/// (`sce-build/crates/emit/src/forge/generator.rs`): the seam takes each field by
+/// reference in the type that holds its bounds (docs/adr/0086, section 7.4), so a host
 /// cannot hand it a value past one and it checks nothing of a payload that
 /// states no lower count, refuses nothing and answers nothing; it fills the
 /// payload where the event's carrier holds it (section 16.12), and writes it as

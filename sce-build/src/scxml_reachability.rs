@@ -43,7 +43,7 @@
 // rejected top-level `<script>` — fire ahead of the orphan walk. An
 // orphan is a consequence of a broken topology; reporting it in place
 // of the reference that broke it points the author at the wrong
-// element. See `sce-build/src/lib.rs::compile_model`.
+// element. See `sce-build/crates/emit/src/lib.rs::compile_model`.
 //
 // ⚠ Unlike `scxml_references`, this pass is reached only through
 // `compile_model` — the `sce-codegen` CLI re-implements parse →

@@ -6,7 +6,7 @@
      not a pattern-vocabulary property.
 
      Event-name prefixes drive pattern detection
-     (sce-build/src/mesh/pattern.rs); SCE_MESH.md §13 path B pairs
+     (sce-build/crates/emit/src/mesh/pattern.rs); SCE_MESH.md §13 path B pairs
      service.request.X with service.response.X by convention, so no sce:*
      attribute appears. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"

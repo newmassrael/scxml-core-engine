@@ -39,7 +39,7 @@ mutation_tests -p sce-build --features cli --test host_processor_declaration
 mutation_runtime_targets tools/codegen/templates/python/actions/send.py.jinja2 \
     tools/codegen/templates/python/state_machine.py.jinja2 \
     tools/codegen/templates/python/invoke_methods.py.jinja2 \
-    sce-build/src/generator.rs
+    sce-build/crates/emit/src/generator.rs
 mutation_oracles sce-build/tests/host_processor_declaration.rs
 
 # ── The dispatch stops being emitted ────────────────────────────────

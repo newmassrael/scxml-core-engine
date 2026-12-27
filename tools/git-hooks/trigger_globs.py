@@ -856,7 +856,7 @@ _WRITES_TREES = "materialize_trees("
 # What a command of the generator reads that no argument of it names:
 # `generate-w3c` finds the conformance registry and the documents under the
 # checkout it is given (`W3C_REGISTRY_RELATIVE_PATH` in
-# sce-build/src/w3c_registry.rs, and `resources` beside it, which
+# sce-build/crates/emit/src/w3c_registry.rs, and `resources` beside it, which
 # `cmd_generate_w3c` joins to the root; `w3c_reads` there says it reads every
 # file of the directory).
 GENERATOR_COMMAND_READS = {

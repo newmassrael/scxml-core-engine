@@ -74,7 +74,7 @@
 //! The history is linearizable when its operations can be put in one sequence
 //! that keeps every operation that returned before another was invoked ahead
 //! of it and is a run of that object. [`check`] searches for it with the
-//! search of [`crate::queue_history`] (Wing and Gong's, with the memo of states
+//! search of `queue_history` (Wing and Gong's, with the memo of states
 //! already explored that Lowe added), and says which operations it could not
 //! get past when there is none. Only the specification differs.
 //!

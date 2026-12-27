@@ -320,7 +320,7 @@ fn plan(
         .any(|field| !fields.iter().any(|held| held.id() == field.id));
     Ok(DoorCodec {
         name: name.clone(),
-        generic: crate::codec_is_borrowed_recursive(
+        generic: crate::forge::imported_codec::codec_is_borrowed_recursive(
             &codec.model,
             &codec.imports,
             &codec.dir,
@@ -344,7 +344,7 @@ fn plan_field(
     let name = &codec.model.name;
     let id = &field.id;
     let refused = |why: &str| format!("the field '{id}' of the codec '{name}' {why}");
-    if crate::filters::to_snake_case(id.to_string()) != *id {
+    if crate::letter_case::to_snake_case(id.to_string()) != *id {
         return Err(refused(
             "is named by no identifier its value and its view's spell alike",
         ));

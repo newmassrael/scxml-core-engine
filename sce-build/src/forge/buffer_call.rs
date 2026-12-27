@@ -30,7 +30,7 @@
 //!   declares it, the rule of every call of such an algorithm (D5).
 //!
 //! The bound of the value, `M`, rides with the import
-//! ([`ImportContext::returned_buffer`]). The append is the append of
+//! ([`crate::forge::import_context::ImportContext::returned_buffer`]). The append is the append of
 //! SCE_FORGE.md section 4.12 and keeps its capacity rule (D4): the room the
 //! callee is handed is the smaller of `M` and what the buffer has left.
 //!
@@ -40,6 +40,8 @@
 //! (`generate/unsupported-feature`) after this judgment and before the judges
 //! that type the body.
 
+use crate::forge::c11_results::TEXT_BUFFER_TAKES;
+use crate::forge::import_context::ImportContext;
 use std::ops::Range;
 
 use crate::attribute_spelling::AttributeSpelling;
@@ -49,16 +51,16 @@ use crate::forge::expr::{
     host_only_call, parse_to_ast, unreceived_failure_call, ExprKind, Refusal, TypedExpr,
 };
 use crate::forge::expression_site::{ExpressionSite, WrittenAt};
-use crate::forge::generator::{ImportContext, TEXT_BUFFER_TAKES};
+
 use crate::forge::model::{
     is_buffer_local, AlgorithmModel, AlgorithmSignature, AlgorithmStmt, AlgorithmValueType,
 };
 use crate::forge::types::InferredType;
-use crate::generator::Language;
+use crate::language::Language;
 
 /// The text or the byte string an imported algorithm returns, as a call of it
 /// is judged and lowered by (docs/adr/0210, D4):
-/// [`ImportContext::returned_buffer`].
+/// [`crate::forge::import_context::ImportContext::returned_buffer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReturnedBuffer {
     /// Whether the value is a text; a byte string otherwise.
@@ -73,7 +75,7 @@ pub struct ReturnedBuffer {
 impl ReturnedBuffer {
     /// What an algorithm of `signature` returns, when it returns a text, a
     /// regular expression or a byte string; `None` for every other return and for none.
-    pub(crate) fn of(signature: &AlgorithmSignature) -> Option<Self> {
+    pub fn of(signature: &AlgorithmSignature) -> Option<Self> {
         let returned = signature.return_type.as_ref()?;
         let text = match returned {
             // A regular expression supplied at run time is written out as the
@@ -102,9 +104,9 @@ impl ReturnedBuffer {
 /// One argument of a call that is the whole of an expression
 /// ([`WholeCall`]).
 #[derive(Debug, Clone)]
-pub(crate) struct WholeCallArgument {
+pub struct WholeCallArgument {
     /// The argument as written.
-    pub(crate) written: String,
+    pub written: String,
     /// Where it stands in the expression, trimmed.
     at: Range<usize>,
 }
@@ -112,7 +114,7 @@ pub(crate) struct WholeCallArgument {
 impl WholeCallArgument {
     /// `refusal`, raised while the argument alone was read, placed where the
     /// argument stands in the expression that holds the call.
-    pub(crate) fn within(&self, mut refusal: Refusal) -> Refusal {
+    pub fn within(&self, mut refusal: Refusal) -> Refusal {
         refusal.span = Some(match refusal.span.take() {
             Some(span) => self.at.start + span.start..self.at.start + span.end,
             None => self.at.clone(),
@@ -125,10 +127,10 @@ impl WholeCallArgument {
 /// written as the whole of an expression: the callee, what it returns, and
 /// each argument as written.
 #[derive(Debug, Clone)]
-pub(crate) struct WholeCall<'i> {
-    pub(crate) imp: &'i ImportContext,
-    pub(crate) returned: &'i ReturnedBuffer,
-    pub(crate) args: Vec<WholeCallArgument>,
+pub struct WholeCall<'i> {
+    pub imp: &'i ImportContext,
+    pub returned: &'i ReturnedBuffer,
+    pub args: Vec<WholeCallArgument>,
 }
 
 /// The call the expression `expr` is, when it is, whole, a call of an
@@ -136,7 +138,7 @@ pub(crate) struct WholeCall<'i> {
 /// other expression. What the judgment admits as the value of an
 /// `<sce:append>` to a buffer, and what a backend that lowers the call reads
 /// there.
-pub(crate) fn whole_call<'i>(expr: &str, imports: &'i [ImportContext]) -> Option<WholeCall<'i>> {
+pub fn whole_call<'i>(expr: &str, imports: &'i [ImportContext]) -> Option<WholeCall<'i>> {
     let written = expr.trim();
     let ast = parse_to_ast(written).ok()?;
     let (alias, args) = named_call(&ast)?;
@@ -238,7 +240,7 @@ fn calls<'m>(
 
 /// The judgment of every such call the body of `m` makes ([`calls`]): what
 /// each route asks before the judges that type the body
-/// ([`crate::judge_algorithm_body`]).
+/// ([`crate::forge::algorithm_judgement::judge_algorithm_body`]).
 pub(crate) fn check_algorithm(
     m: &AlgorithmModel,
     imports: &[ImportContext],
@@ -249,7 +251,7 @@ pub(crate) fn check_algorithm(
 /// The algorithm `m`, judged ([`calls`]) and refused by name on `lang` when
 /// its body makes such a call and `lang` does not lower one (D7), before any
 /// judge that types the body reads it.
-pub(crate) fn reject_in_unsupported_lang(
+pub fn reject_in_unsupported_lang(
     m: &AlgorithmModel,
     imports: &[ImportContext],
     lang: Language,
@@ -268,7 +270,7 @@ pub(crate) fn reject_in_unsupported_lang(
 /// The algorithm `m`, judged ([`calls`]) and refused by name for the
 /// Interpreter when its body makes such a call: its ECMAScript lowering
 /// appends no value a call answers yet (D7).
-pub(crate) fn reject_in_interpreter(
+pub fn reject_in_interpreter(
     m: &AlgorithmModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {

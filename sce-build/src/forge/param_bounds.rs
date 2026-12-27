@@ -374,8 +374,8 @@ impl<'i> Reader<'i> {
             Err(error) => return self.unread(path, error.to_string()),
         };
         let base = path.parent().unwrap_or_else(|| Path::new("."));
-        match crate::classify_document(&content) {
-            crate::Pipeline::Forge => {
+        match crate::document_source::classify_document(&content) {
+            crate::pipeline::Pipeline::Forge => {
                 let expanded = match crate::parser::expand_preprocessors(
                     &content,
                     text_path,
@@ -385,14 +385,14 @@ impl<'i> Reader<'i> {
                     Ok((expanded, _, _)) => expanded,
                     Err(refusal) => return self.unread(path, refusal_text(&refusal)),
                 };
-                let label = crate::DocumentLabel::for_input_path(text_path);
+                let label = crate::document_source::DocumentLabel::for_input_path(text_path);
                 match crate::forge::parser::parse_forge_with_imports(&expanded, label) {
                     Ok(Some(parsed)) => self.forge(path, key, base, &parsed),
                     Ok(None) => {}
                     Err(refusal) => self.unread(path, refusal_text(&refusal)),
                 }
             }
-            crate::Pipeline::Scxml => {
+            crate::pipeline::Pipeline::Scxml => {
                 let parsed = crate::parser::SCXMLParser::new()
                     .with_include_dirs(self.include_dirs.to_vec())
                     .parse_file(text_path);

@@ -8,7 +8,7 @@ every backend sits on the same footing. It does not
 (`docs/SCE_LUA_TRANSLATION_SEAM.md` carries the table):
 
 - Lowered at CODEGEN time, by the `to_lua_expr` / `to_lua_guard` /
-  `to_lua_script` filters in `sce-build/src/filters.rs`. The engine is handed
+  `to_lua_script` filters in `sce-build/crates/emit/src/filters.rs`. The engine is handed
   Lua and evaluates it as it stands:
   - Python AOT — `lupa` (PyPI: lupa).
   - Rust — `mlua` (PUC Lua bindings).

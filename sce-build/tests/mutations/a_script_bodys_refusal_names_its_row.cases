@@ -14,11 +14,11 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test an_ecmascript_refusal_names_the_token_it_refuses
-mutation_targets sce-build/src/ecmascript_acceptance.rs
+mutation_targets sce-build/crates/emit/src/ecmascript_acceptance.rs
 mutation_oracles sce-build/tests/an_ecmascript_refusal_names_the_token_it_refuses.rs
 
 mutation_case "an inline body is checked without its spelling" <<'PY'
-edit("sce-build/src/ecmascript_acceptance.rs",
+edit("sce-build/crates/emit/src/ecmascript_acceptance.rs",
      r'''                at,
                 action.content_spelling.as_ref(),''',
      r'''                at,
@@ -26,7 +26,7 @@ edit("sce-build/src/ecmascript_acceptance.rs",
 PY
 
 mutation_case "a body's range is read as a range of the trimmed text" <<'PY'
-edit("sce-build/src/ecmascript_acceptance.rs",
+edit("sce-build/crates/emit/src/ecmascript_acceptance.rs",
      r'''                let lead = self.source.len() - self.source.trim_start().len();''',
      r'''                let lead = 0;''')
 PY

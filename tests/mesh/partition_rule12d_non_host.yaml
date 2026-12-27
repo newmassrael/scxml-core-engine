@@ -1,7 +1,7 @@
 # SCE Mesh §14 rule 12 — root claimant co-hosts no region.
 #
 # Expected diagnostic: mesh/partition-parallel-root-non-host
-# Fires from: sce-build/src/mesh/partitions.rs
+# Fires from: sce-build/crates/emit/src/mesh/partitions.rs
 #             validate_parallel_root_designation — Pass 1 non-host check
 #
 # Three partitions split motor_partition's two regions: motor_left

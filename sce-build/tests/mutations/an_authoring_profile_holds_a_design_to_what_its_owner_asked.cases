@@ -19,12 +19,12 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build -p sce-gen-core --features cli --lib --test an_authoring_profile_holds_a_design_to_what_its_owner_asked
-mutation_targets sce-build/src/authoring_profile.rs sce-build/src/authoring_profile/names.rs sce-build/src/unresolved_check.rs sce-build/src/open_matters.rs sce-build/crates/facade/cli/mod.rs
+mutation_tests -p sce-build -p sce-gen-core -p sce-gen-emit --features cli --lib --test an_authoring_profile_holds_a_design_to_what_its_owner_asked
+mutation_targets sce-build/crates/emit/src/authoring_profile.rs sce-build/crates/emit/src/authoring_profile/names.rs sce-build/src/unresolved_check.rs sce-build/crates/emit/src/open_matters.rs sce-build/crates/facade/cli/mod.rs
 
 # A name is never found out of style: every spelling is accepted.
 mutation_case "a name is never out of its style" <<'PY'
-edit("sce-build/src/authoring_profile/names.rs",
+edit("sce-build/crates/emit/src/authoring_profile/names.rs",
      r'''        if let Some(part) = parts.iter().find(|part| !style.accepts(part)) {''',
      r'''        if let Some(part) = parts.iter().find(|part| style.accepts(part) && false) {''')
 PY
@@ -32,21 +32,21 @@ PY
 # The style judged is the opposite of the one asked for: what the owner's
 # spelling accepts is refused, and what it refuses is let through.
 mutation_case "a style is judged the wrong way round" <<'PY'
-edit("sce-build/src/authoring_profile/names.rs",
+edit("sce-build/crates/emit/src/authoring_profile/names.rs",
      r'''        if let Some(part) = parts.iter().find(|part| !style.accepts(part)) {''',
      r'''        if let Some(part) = parts.iter().find(|part| style.accepts(part)) {''')
 PY
 
 # A length limit that lets one more character through.
 mutation_case "a length limit is one too generous" <<'PY'
-edit("sce-build/src/authoring_profile/names.rs",
+edit("sce-build/crates/emit/src/authoring_profile/names.rs",
      r'''        if actual > max {''',
      r'''        if actual > max + 1 {''')
 PY
 
 # A required prefix that is never held.
 mutation_case "a required prefix is never held" <<'PY'
-edit("sce-build/src/authoring_profile/names.rs",
+edit("sce-build/crates/emit/src/authoring_profile/names.rs",
      r'''        if !name.starts_with(prefix.as_str()) {''',
      r'''        if name.starts_with(prefix.as_str()) && false {''')
 PY
@@ -54,7 +54,7 @@ PY
 # A forbidden word is looked for as a whole name and not among the words a
 # name is made of: `DoorOpen` is no longer made of `door`.
 mutation_case "a forbidden word is looked for only in the whole name" <<'PY'
-edit("sce-build/src/authoring_profile/names.rs",
+edit("sce-build/crates/emit/src/authoring_profile/names.rs",
      r'''            .filter(|word| made_of.contains(&word.to_ascii_lowercase()))''',
      r'''            .filter(|word| made_of.len() == 1 && made_of.contains(&word.to_ascii_lowercase()))''')
 PY
@@ -62,7 +62,7 @@ PY
 # An event that is a token prefix of another is no longer noticed: the pair
 # is never a pair.
 mutation_case "no event is a token prefix of another" <<'PY'
-edit("sce-build/src/authoring_profile/names.rs",
+edit("sce-build/crates/emit/src/authoring_profile/names.rs",
      r'''            let is_prefix = shorter != longer && EventDescriptor::Prefix(shorter).matches(longer);''',
      r'''            let is_prefix = shorter != longer && EventDescriptor::Prefix(shorter).matches(longer) && false;''')
 PY
@@ -70,7 +70,7 @@ PY
 # An evidence with no anchor passes: the profile asks for anchors and never
 # finds a missing one.
 mutation_case "an unanchored evidence passes" <<'PY'
-edit("sce-build/src/authoring_profile.rs",
+edit("sce-build/crates/emit/src/authoring_profile.rs",
      r'''            .filter(|evidence| evidence.provenance.is_none())''',
      r'''            .filter(|evidence| evidence.provenance.is_none() && false)''')
 PY
@@ -78,7 +78,7 @@ PY
 # The interface rule judges nothing: a statechart that leaves its interface
 # open is accepted under a profile that closes it.
 mutation_case "an open interface passes under a profile that closes it" <<'PY'
-edit("sce-build/src/authoring_profile.rs",
+edit("sce-build/crates/emit/src/authoring_profile.rs",
      r'''        if self.interface == Some(InterfaceRule::Closed) && !model.interface_closed {''',
      r'''        if self.interface == Some(InterfaceRule::Closed) && model.interface_closed {''')
 PY
@@ -119,7 +119,7 @@ PY
 # One question written in several places is counted once per place again: the
 # owner is told there are as many decisions as there are markers.
 mutation_case "a question is counted once for every place it is written" <<'PY'
-edit("sce-build/src/open_matters.rs",
+edit("sce-build/crates/emit/src/open_matters.rs",
      r'''        self.counted.len()''',
      r'''        self.counted.iter().map(|(_, times)| times).sum()''')
 PY
@@ -127,7 +127,7 @@ PY
 # The sentence never says how many places a question is written in, so the
 # count of questions and the count of markers can no longer be told apart.
 mutation_case "the places a question is written in are never said" <<'PY'
-edit("sce-build/src/open_matters.rs",
+edit("sce-build/crates/emit/src/open_matters.rs",
      r'''        if self.places() == self.distinct() {''',
      r'''        if true {''')
 PY
@@ -136,7 +136,7 @@ PY
 # whose states say nothing of the specification is accepted under a profile that
 # asked each one to.
 mutation_case "a state claiming no requirement is not refused" <<'PY'
-edit("sce-build/src/authoring_profile.rs",
+edit("sce-build/crates/emit/src/authoring_profile.rs",
      r'''        if state.req.is_empty() {''',
      r'''        if false && state.req.is_empty() {''')
 PY
@@ -144,7 +144,7 @@ PY
 # `traceability`: a transition that claims no requirement is passed over, which
 # is where the specification's behaviour is, so this is the refusal that matters.
 mutation_case "a transition claiming no requirement is not refused" <<'PY'
-edit("sce-build/src/authoring_profile.rs",
+edit("sce-build/crates/emit/src/authoring_profile.rs",
      r'''            if !transition.req.is_empty() {
                 continue;
             }''',
@@ -156,7 +156,7 @@ PY
 # `traceability`: the walk stops after the first element, so an owner told about
 # one fixes it and meets the next, one refusal at a time.
 mutation_case "only the first untraced element is reported" <<'PY'
-edit("sce-build/src/authoring_profile.rs",
+edit("sce-build/crates/emit/src/authoring_profile.rs",
      r'''            for (element, at) in untraced_elements(model) {''',
      r'''            for (element, at) in untraced_elements(model).into_iter().take(1) {''')
 PY
@@ -166,7 +166,7 @@ PY
 # for the `<cancel>` inside one of them, which inherits nothing from it.
 # (The mutation counts an action as an element that must claim.)
 mutation_case "an action inside a claimed transition is held to the rule" <<'PY'
-edit("sce-build/src/authoring_profile.rs",
+edit("sce-build/crates/emit/src/authoring_profile.rs",
      r'''                transition.source_location.clone(),
             ));
         }
@@ -190,7 +190,7 @@ PY
 # it changes nothing, which is the state the first draft of this feature was in
 # and the state an instruction alone leaves a real client in.
 mutation_case "the setting is read and never applied" <<'PY'
-edit("sce-build/src/authoring_profile.rs",
+edit("sce-build/crates/emit/src/authoring_profile.rs",
      r'''        if self.traceability == Some(TraceabilityRule::Required) {''',
      r'''        if false && self.traceability == Some(TraceabilityRule::Required) {''')
 PY

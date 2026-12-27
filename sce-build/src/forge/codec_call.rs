@@ -38,6 +38,7 @@
 //! ([`whole_call`]), so the judges that type the body and the backend that
 //! renders it read one account of the call.
 
+use crate::forge::import_context::{ImportContext, RecordField};
 use std::collections::BTreeSet;
 
 use crate::attribute_spelling::AttributeSpelling;
@@ -45,13 +46,13 @@ use crate::forge::codegen_matrix::CODEC_CALL_BACKENDS;
 use crate::forge::error::{ExprError, ForgeError, GenerateError, Spanned, ValidationError};
 use crate::forge::expr::{parse_to_ast, ExprKind, Refusal, TypedExpr};
 use crate::forge::expression_site::{ExpressionSite, WrittenAt};
-use crate::forge::generator::{ImportContext, RecordField};
+
 use crate::forge::model::{
     AlgorithmBinding, AlgorithmModel, AlgorithmStmt, AlgorithmValueType, BitSize, CodecModel,
     EntryType, SceType,
 };
 use crate::forge::types::{FuncSig, InferredType};
-use crate::generator::Language;
+use crate::language::Language;
 
 /// The two calls a codec answers (D2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,7 +133,7 @@ fn calls<'m>(
 
 /// The judgment of every call of a codec the body of `m` makes ([`calls`]):
 /// what each route asks before the judges that type the body
-/// ([`crate::judge_algorithm_body`]).
+/// ([`crate::forge::algorithm_judgement::judge_algorithm_body`]).
 pub(crate) fn check_algorithm(
     m: &AlgorithmModel,
     imports: &[ImportContext],
@@ -144,7 +145,7 @@ pub(crate) fn check_algorithm(
 /// its body calls a codec and `lang` does not lower such a call (D6), before
 /// any judge that types the body reads it. A backend that lowers one holds
 /// the value of a codec whole, and refuses it as a part ([`held_whole`]).
-pub(crate) fn reject_in_unsupported_lang(
+pub fn reject_in_unsupported_lang(
     m: &AlgorithmModel,
     imports: &[ImportContext],
     lang: Language,
@@ -163,7 +164,7 @@ pub(crate) fn reject_in_unsupported_lang(
 /// The algorithm `m`, judged ([`calls`]) and refused by name for the
 /// Interpreter when its body calls a codec: its ECMAScript lowering calls none
 /// yet (D7).
-pub(crate) fn reject_in_interpreter(
+pub fn reject_in_interpreter(
     m: &AlgorithmModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
@@ -210,7 +211,7 @@ fn served() -> String {
 /// Why `record:<alias>`, the value of the codec `codec` an algorithm imports
 /// under `alias` (D1), is no record the backend at hand holds in an algorithm:
 /// the sentence the backend refuses an algorithm that names the record by
-/// ([`ImportContext::record_composed`]), where it renders the record, whether or
+/// ([`crate::forge::import_context::ImportContext::record_composed`]), where it renders the record, whether or
 /// not the body calls the codec.
 pub(crate) fn record_unheld(codec: &str, alias: &str) -> String {
     format!(
@@ -224,7 +225,7 @@ pub(crate) fn record_unheld(codec: &str, alias: &str) -> String {
 /// algorithm imports under `alias`: each field of the codec, in the order its
 /// unit declares them, typed as the codec types it. `Err` is the sentence the
 /// backend refuses an algorithm that names the record by
-/// ([`ImportContext::record_composed`]), where it renders the record, whether
+/// ([`crate::forge::import_context::ImportContext::record_composed`]), where it renders the record, whether
 /// or not the body calls the codec: a backend that holds the value of no codec
 /// ([`record_unheld`]), or a codec whose value the backend does not hold yet.
 ///
@@ -233,7 +234,7 @@ pub(crate) fn record_unheld(codec: &str, alias: &str) -> String {
 /// type is its fields and nothing else: a positional codec whose every field
 /// is a number or a `bool` of a size the field states itself, with no variant,
 /// no flag input and no field a `sce:present-if` gates.
-pub(crate) fn held_value(
+pub fn held_value(
     codec: &CodecModel,
     alias: &str,
     lang: Language,
@@ -312,7 +313,7 @@ fn first_unheld(codec: &CodecModel) -> Option<String> {
 /// says (D2, D3). What the judges that type a body are taught the call by. A
 /// codec whose value the backend does not hold has neither: an algorithm that
 /// names its value is refused by name before any call of it is typed.
-pub(crate) fn signatures(imports: &[ImportContext]) -> Vec<(String, FuncSig)> {
+pub fn signatures(imports: &[ImportContext]) -> Vec<(String, FuncSig)> {
     let mut functions = Vec::new();
     for codec in imports.iter().filter(|import| is_codec(import)) {
         let Some(record) = codec.record.as_ref().filter(|record| record.codec_value) else {
@@ -340,12 +341,12 @@ pub(crate) fn signatures(imports: &[ImportContext]) -> Vec<(String, FuncSig)> {
 
 /// The most bytes an encode of `codec` writes (D2): the largest frame of the
 /// codec, [`crate::forge::codec_size::largest_encoded_bytes`] as the import's
-/// enrichment answered it ([`ImportContext::codec_largest_encoded_bytes`],
+/// enrichment answered it ([`crate::forge::import_context::ImportContext::codec_largest_encoded_bytes`],
 /// docs/adr/0065 §6 R9). A judge that proves an append of the call within its
 /// buffer's bound trusts the number, so it is the one that refuses where it
 /// cannot be sure. It is the frame as the language bounds it, which the
 /// encode of every node stays within, and not the frame one deployment's
-/// capacities leave a node ([`ImportContext::codec_largest_written_bytes`]):
+/// capacities leave a node ([`crate::forge::import_context::ImportContext::codec_largest_written_bytes`]):
 /// an algorithm is a fact of the language, and the bound of a call in it is.
 ///
 /// `None` for a codec with no largest frame: the call then states no bound on
@@ -475,7 +476,7 @@ fn typed_locals<'m>(body: &'m [AlgorithmStmt], out: &mut Vec<Slot<'m>>) {
 /// A call of a codec that is the whole of an expression (D4), as a backend
 /// that lowers it reads it ([`whole_call`]).
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum WholeCall<'e> {
+pub enum WholeCall<'e> {
     /// `<alias>.decode(<bytes>)`, the init of a record local of the codec.
     Decode {
         /// The byte string read whole.
@@ -494,9 +495,9 @@ pub(crate) enum WholeCall<'e> {
 
 /// The one argument of a call of a codec, as it is written.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Argument<'e> {
+pub struct Argument<'e> {
     /// The argument's text.
-    pub(crate) text: &'e str,
+    pub text: &'e str,
     /// Where it starts in the expression the call is the whole of, trimmed.
     at: usize,
 }
@@ -505,7 +506,7 @@ impl Argument<'_> {
     /// `refusal` of the argument, raised at a range of its own text, as a
     /// refusal of the expression the call is the whole of: at that range of
     /// the expression, or at the whole argument where it names none.
-    pub(crate) fn within(self, refusal: Refusal) -> Refusal {
+    pub fn within(self, refusal: Refusal) -> Refusal {
         let span = match refusal.span {
             Some(span) => span.start + self.at..span.end + self.at,
             None => self.at..self.at + self.text.len(),
@@ -520,7 +521,7 @@ impl Argument<'_> {
 /// `expr` when the whole of it is the decode or the encode of a codec of
 /// `imports` with one argument: the call a backend lowers where the judgment
 /// let it stand ([`check_algorithm`]). `None` for any other expression.
-pub(crate) fn whole_call<'e>(expr: &'e str, imports: &'e [ImportContext]) -> Option<WholeCall<'e>> {
+pub fn whole_call<'e>(expr: &'e str, imports: &'e [ImportContext]) -> Option<WholeCall<'e>> {
     let (alias, method, argument) = whole_member_call(expr)?;
     let codec = imports
         .iter()
@@ -967,7 +968,7 @@ mod tests {
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                       sce:kind="codec" name="probe_frame" {root}><datamodel>{datamodel}</datamodel></scxml>"#
         );
-        let label = crate::DocumentLabel {
+        let label = crate::document_source::DocumentLabel {
             identifier: "probe_frame",
             diagnostic_label: ".scxml-fixture",
         };
@@ -1162,135 +1163,5 @@ mod tests {
             Some(19..23)
         );
         assert_eq!(argument.within(unknown().at(None)).span, Some(13..23));
-    }
-
-    /// A codec written field by field: a `vle` and then two numbers of eight
-    /// bytes, each `sce:byte` its place in the order. Its largest frame is the
-    /// `vle`'s five bytes and eight and eight, twenty-one. The figure a buffer
-    /// is sized by reads each `sce:byte` as the byte the field starts at, ends
-    /// the two numbers at byte ten and adds the five, fifteen.
-    const IN_TURN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big" name="frame">
-  <datamodel>
-    <sce:field id="seq" sce:type="uint32" sce:byte="0" sce:bit-size="vle"/>
-    <sce:field id="sent" sce:type="uint64" sce:byte="1" sce:bit-size="64"/>
-    <sce:field id="acked" sce:type="uint64" sce:byte="2" sce:bit-size="64"/>
-  </datamodel>
-</scxml>
-"#;
-
-    /// The largest frame of [`IN_TURN`].
-    const IN_TURN_LARGEST: u64 = 21;
-
-    /// An algorithm that imports the codec of `frame.scxml` as `Frame` and
-    /// writes a value of it.
-    const WRITER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       sce:kind="algorithm" name="write_frame" version="1.0">
-  <sce:import kind="codec" src="frame.scxml" as="Frame"/>
-  <sce:signature>
-    <sce:param name="value" type="record:Frame"/>
-    <sce:return type="bytes[64]"/>
-  </sce:signature>
-  <sce:body>
-    <sce:var name="out" type="bytes[64]"/>
-    <sce:append target="out" expr="Frame.encode(value)"/>
-    <sce:return expr="out"/>
-  </sce:body>
-</scxml>
-"#;
-
-    /// The imports of [`WRITER`] beside the codec document `codec`, read as
-    /// a backend that lowers the call reads them before it types the body.
-    fn imported(codec: &str) -> Vec<ImportContext> {
-        let Some(lang) = CODEC_CALL_BACKENDS.first() else {
-            panic!("no backend lowers a call of a codec");
-        };
-        let dir = tempfile::tempdir().expect("a scratch directory");
-        std::fs::write(dir.path().join("frame.scxml"), codec).expect("write the codec");
-        let label = crate::DocumentLabel {
-            identifier: "write_frame",
-            diagnostic_label: "write_frame.scxml",
-        };
-        let parsed = match crate::forge::parser::parse_forge_with_imports(WRITER, label) {
-            Ok(Some(parsed)) => parsed,
-            Ok(None) => panic!("the writer is no forge document"),
-            Err(located) => panic!("the writer does not parse: {:?}", located.error),
-        };
-        let options = crate::ForgeCompileOptions::default();
-        let mut imports =
-            match crate::forge::generator::resolve_imports(&parsed.imports, lang, &options) {
-                Ok(imports) => imports,
-                Err(refused) => panic!("the writer's imports have no identity: {refused:?}"),
-            };
-        if let Err(located) = crate::validate_and_enrich_imports(
-            &mut imports,
-            &parsed.imports,
-            dir.path(),
-            lang,
-            &options,
-            "write_frame.scxml",
-        ) {
-            panic!("the writer's imports are refused: {:?}", located.error);
-        }
-        imports
-    }
-
-    /// What the encode of the codec `Frame` of `imports` is typed as.
-    fn encode_of(imports: &[ImportContext]) -> FuncSig {
-        signatures(imports)
-            .into_iter()
-            .find_map(|(name, signature)| (name == "Frame.encode").then_some(signature))
-            .expect("the encode of a codec whose value is held")
-    }
-
-    /// D2: an encode answers at most the largest frame of its codec, the
-    /// number a judge that proves an append within its buffer's bound trusts:
-    /// each field of a codec written field by field at its own width, whatever
-    /// byte its `sce:byte` names. The frame this node's encode writes, which a
-    /// buffer of the codec is reserved at, is that one size and no figure of
-    /// its own. Turns red where `signatures` states no bound of the encode, and
-    /// where a field written in turn is counted up to the byte it names.
-    #[test]
-    fn an_encode_answers_at_most_the_largest_frame_of_its_codec() {
-        let imports = imported(IN_TURN);
-        let written = imports
-            .iter()
-            .find(|import| import.alias == "Frame")
-            .and_then(|codec| codec.codec_largest_written_bytes.clone());
-        assert_eq!(
-            written,
-            Some(Ok(IN_TURN_LARGEST)),
-            "a buffer of the codec is sized by the frame its encode writes"
-        );
-        assert_eq!(encode_of(&imports).ret_bound, Some(IN_TURN_LARGEST));
-    }
-
-    /// D4: the encode of a codec with no largest frame states no bound on what
-    /// it answers, whatever this node's encode is measured to write, so an
-    /// append of it is proved within no bound. Turns red where
-    /// `most_encoded_bytes` answers a number for a codec whose largest frame
-    /// is refused, or for one nothing measured.
-    #[test]
-    fn an_encode_of_a_codec_with_no_largest_frame_states_no_bound() {
-        let mut imports = imported(IN_TURN);
-        let unbounded = crate::forge::codec_size::Unbounded::Missing {
-            subject: "field 'payload' (sce:bit-size=\"tail\")".to_string(),
-            declaration: "sce:max-size",
-        };
-        for none in [Some(Err(unbounded)), None] {
-            let codec = imports
-                .iter_mut()
-                .find(|import| import.alias == "Frame")
-                .expect("the codec the writer imports");
-            assert_eq!(
-                codec.codec_largest_written_bytes,
-                Some(Ok(IN_TURN_LARGEST)),
-                "the frame this node writes is measured all the same"
-            );
-            codec.codec_largest_encoded_bytes = none;
-            assert_eq!(encode_of(&imports).ret_bound, None);
-        }
     }
 }

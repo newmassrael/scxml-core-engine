@@ -3,7 +3,7 @@
 
 //! The Interpreter's lowering of an algorithm runs the judges of its body that
 //! every backend's route runs before it renders one (`judge_algorithm_body`,
-//! `sce-build/src/lib.rs`), so the Interpreter refuses the documents the
+//! `sce-build/crates/emit/src/lib.rs`), so the Interpreter refuses the documents the
 //! backends refuse, with the judge's own diagnostic, in the algorithm's
 //! document: here an integer operation the range analysis cannot prove safe in
 //! a body that does not declare `may-fail` (SCE_FORGE.md §3.4.1), which a

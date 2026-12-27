@@ -51,6 +51,7 @@
 //! of a call, [`DEFAULT_CALL_BUDGET`], and a term past it is refused
 //! (`obligation/cost-over-budget`), the term and its value in the message.
 
+use crate::forge::import_context::ImportContext;
 use std::path::{Path, PathBuf};
 
 use crate::forge::bound_expr::BoundExpr;
@@ -58,7 +59,7 @@ use crate::forge::budget::DeclaredBudget;
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::exemption::{self, Exemption};
 use crate::forge::expr::{parse_to_ast, BinOp, ExprKind, TypedExpr};
-use crate::forge::generator::ImportContext;
+
 use crate::forge::import_source::Imported;
 use crate::forge::intrinsic_registry::{operation_cost, placing_comparisons, Operation};
 use crate::forge::iteration_bound::IterationBound;
@@ -130,7 +131,7 @@ pub enum Shape {
 }
 
 /// What an import gives the cost of a body that imports it
-/// ([`ImportContext::cost`]).
+/// ([`crate::forge::import_context::ImportContext::cost`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportCost {
     /// An algorithm: what a call of it costs.
@@ -481,7 +482,7 @@ pub fn algorithm_cost(m: &AlgorithmModel, imports: &[(String, ImportCost)]) -> A
 }
 
 /// What each import of `imports` costs, by the alias it is imported under:
-/// what [`ImportContext::cost`] read where the import was enriched.
+/// what [`crate::forge::import_context::ImportContext::cost`] read where the import was enriched.
 pub fn import_costs(imports: &[ImportContext]) -> Vec<(String, ImportCost)> {
     imports
         .iter()

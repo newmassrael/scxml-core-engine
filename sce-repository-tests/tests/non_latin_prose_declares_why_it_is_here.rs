@@ -137,7 +137,7 @@ const THE_SCRIPT_IS_THE_SUBJECT: &[(&str, &str)] = &[
          must be refused, and only a non-ASCII name can show that",
     ),
     (
-        "sce-build/src/requirement_manifest.rs",
+        "sce-build/crates/emit/src/requirement_manifest.rs",
         "the normative-modality vocabulary of a Korean-normative convention \
          IS the data; the markers are grammatical endings, so an English \
          paraphrase would not match any sentence",
@@ -171,7 +171,7 @@ const THE_SCRIPT_IS_THE_SUBJECT: &[(&str, &str)] = &[
          compares, and an English paraphrase would test the English table",
     ),
     (
-        "sce-build/src/open_matters.rs",
+        "sce-build/crates/emit/src/open_matters.rs",
         "holds the Korean sentences of what a design leaves open, beside \
          page.rs's lexicon: each is what a Korean reader of the manifest is \
          told, and its test checks the counts and names in the Korean word \

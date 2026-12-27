@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SCE Mesh Session C: brake controller exercising all 4 SOME/IP
      capability categories. Event-name prefixes drive pattern detection
-     (sce-build/src/mesh/pattern.rs). SCE_MESH.md Section 13 path B:
+     (sce-build/crates/emit/src/mesh/pattern.rs). SCE_MESH.md Section 13 path B:
      RPC request events (service.request.X) are paired with their
      reply (service.response.X) by topology-inferred convention.
 

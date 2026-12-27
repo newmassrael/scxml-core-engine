@@ -176,7 +176,7 @@ impl RefusalCodecs {
 /// `variant` of an enum of a link's own, each as it declares a variant
 /// ([`crate::forge::enum_naming::variant_ident`]).
 fn spelled(variant: &str) -> [String; 2] {
-    use crate::generator::Language;
+    use crate::language::Language;
     [Language::Rust, Language::C11]
         .map(|lang| crate::forge::enum_naming::variant_ident(lang, "", variant))
 }
@@ -231,7 +231,7 @@ pub fn judge_refusal_codecs(codecs: &[String]) -> Result<(), String> {
 pub fn refusal_path_alias(link: &str) -> String {
     format!(
         "{}RefusalPath",
-        crate::filters::to_pascal_case(link.to_string())
+        crate::letter_case::to_pascal_case(link.to_string())
     )
 }
 
@@ -249,7 +249,7 @@ pub fn refusal_path_enum(link: &str, codecs: &[String]) -> EnumModel {
     own_enum(
         format!(
             "refusal_path_of_{}",
-            crate::filters::to_snake_case(link.to_string())
+            crate::letter_case::to_snake_case(link.to_string())
         ),
         codecs
             .iter()
@@ -344,7 +344,7 @@ pub fn judge_listeners(names: &[String]) -> Result<(), ListenersRefused> {
 pub fn listener_alias(link: &str) -> String {
     format!(
         "{}Listener",
-        crate::filters::to_pascal_case(link.to_string())
+        crate::letter_case::to_pascal_case(link.to_string())
     )
 }
 
@@ -359,7 +359,7 @@ pub fn listener_enum(link: &str, names: &[String]) -> EnumModel {
     own_enum(
         format!(
             "listener_of_{}",
-            crate::filters::to_snake_case(link.to_string())
+            crate::letter_case::to_snake_case(link.to_string())
         ),
         names.iter().map(String::as_str),
     )
@@ -472,7 +472,10 @@ pub fn judge<'r>(row: &'r LinkInboundEvent, codec: &RowCodec<'r>) -> Result<Judg
 /// The alias of the record the build derives for the data of the row event
 /// `event`: `<Event>Row`.
 pub fn row_alias(event: &str) -> String {
-    format!("{}Row", crate::filters::to_pascal_case(event.to_string()))
+    format!(
+        "{}Row",
+        crate::letter_case::to_pascal_case(event.to_string())
+    )
 }
 
 /// One link kind as [`type_rows`] types it: the kind's position, and what the
@@ -794,11 +797,7 @@ struct LinkRefusal {
 /// The link's generation and the coupling of a machine that imports the link
 /// both read it here, so the member a link declares for an event and the
 /// member a machine reads are of one type.
-pub(crate) fn c11_value_is_lent(
-    link: &LinkModel,
-    event: &str,
-    lends: impl Fn(&str) -> bool,
-) -> bool {
+pub fn c11_value_is_lent(link: &LinkModel, event: &str, lends: impl Fn(&str) -> bool) -> bool {
     let mut rows = link
         .inbound
         .iter()
@@ -824,10 +823,7 @@ pub(crate) fn c11_value_is_lent(
 /// The link's generation, which writes the pump over the pool by it, and a
 /// machine that imports the link, whose posted event holds the slot that pump
 /// hands it, both read it here.
-pub(crate) fn gathers_in(
-    link: &LinkModel,
-    policy: impl Fn(&str) -> Option<CachePolicy>,
-) -> Option<&str> {
+pub fn gathers_in(link: &LinkModel, policy: impl Fn(&str) -> Option<CachePolicy>) -> Option<&str> {
     if link.inbound.is_empty() {
         return None;
     }
@@ -1045,7 +1041,7 @@ fn link_rows(
         let alias = row_alias(&event);
         let record = crate::forge::seam_call::record(
             &alias,
-            crate::filters::to_snake_case(alias.clone()),
+            crate::letter_case::to_snake_case(alias.clone()),
             event.clone(),
             format!("sce:link-row#{}#{event}", link.name),
             fields,
@@ -1109,7 +1105,7 @@ fn link_opened(
     let record_alias = row_alias(event);
     let record = crate::forge::seam_call::record(
         &record_alias,
-        crate::filters::to_snake_case(record_alias.clone()),
+        crate::letter_case::to_snake_case(record_alias.clone()),
         event.to_string(),
         format!("sce:link-opened#{}#{event}", link.name),
         fields,
@@ -1168,7 +1164,7 @@ fn link_signal(
     let record_alias = row_alias(event);
     Ok(crate::forge::seam_call::record(
         &record_alias,
-        crate::filters::to_snake_case(record_alias.clone()),
+        crate::letter_case::to_snake_case(record_alias.clone()),
         event.to_string(),
         format!("sce:link-backpressure#{}#{event}", link.name),
         fields,
@@ -1244,7 +1240,7 @@ fn link_refusal(
     let record_alias = row_alias(event);
     let record = crate::forge::seam_call::record(
         &record_alias,
-        crate::filters::to_snake_case(record_alias.clone()),
+        crate::letter_case::to_snake_case(record_alias.clone()),
         event.to_string(),
         format!("sce:link-refusal#{}#{event}", link.name),
         fields,
@@ -1670,7 +1666,7 @@ mod tests {
   </sce:events>
 </scxml>"##
         );
-        let label = crate::DocumentLabel {
+        let label = crate::document_source::DocumentLabel {
             identifier: "lending",
             diagnostic_label: "lending.scxml",
         };

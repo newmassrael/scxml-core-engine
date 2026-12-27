@@ -74,7 +74,7 @@
 //! alone, correctly — `\{` is not how either is escaped. A value must
 //! therefore not be spliced into a format string at all; it belongs in an
 //! ARGUMENT, where this module's escaping is the whole of what it needs.
-//! `crate::filters::escape_cpp_format` exists for the sites that still
+//! `crate::literal_escape::escape_cpp_format` exists for the sites that still
 //! splice, and is the stronger filter this door defers to when a template
 //! applies it.
 
@@ -403,7 +403,7 @@ fn plan_of(template: &str, sites: &[Interpolation], syntax: Syntax) -> Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generator::Language;
+    use crate::language::Language;
 
     /// One reading of a template writes what the comment pass and then the
     /// literal pass write, on every template in the scope of every backend, and
@@ -416,7 +416,13 @@ mod tests {
         };
         let mut encoded_by_each = [0usize; 2];
         for &language in Language::ALL {
-            for (name, template) in crate::template_registry::embedded_templates_for(language) {
+            // C++ and C11 load the whole tree, every other backend its directory.
+            let of_language = crate::template_tree::templates()
+                .into_iter()
+                .filter(|(name, _)| {
+                    std::path::Path::new(name).starts_with(language.template_subdir())
+                });
+            for (name, template) in of_language {
                 let syntax = Syntax::of_template(name, language);
                 let comments = crate::comment_text::encode_template_comments(template, syntax);
                 let both = encode_template_literals(&comments, syntax);

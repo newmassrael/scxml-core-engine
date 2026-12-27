@@ -87,7 +87,7 @@ abstract class GenerateForgeFixtures : DefaultTask() {
 
         // Pull the fixture list from sce-codegen itself so this script
         // never has to parse JSON natively. The Rust binary owns the
-        // manifest schema (see sce-build/src/conformance.rs).
+        // manifest schema (see sce-build/crates/emit/src/conformance.rs).
         //
         // `--language kotlin` applies the matrix-aware filter (kind ships
         // per backend; per-fixture MCU-only codecs like `sce:dma-burst-

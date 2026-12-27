@@ -57,30 +57,30 @@ use super::*;
 const C11_READ_BINDING: &str = "sce_at";
 
 /// The place a C11 reader fills, a `void *` to the part's own type.
-pub(crate) const C11_INTO: &str = "sce_into";
+pub const C11_INTO: &str = "sce_into";
 
 /// The path a C11 reader names the place it refused by, and the room of it.
-pub(crate) const C11_PATH: &str = "sce_path";
-pub(crate) const C11_PATH_CAP: &str = "sce_path_cap";
+pub const C11_PATH: &str = "sce_path";
+pub const C11_PATH_CAP: &str = "sce_path_cap";
 
 /// The place a C11 reader writes the bound a refused value broke into, a
 /// `uint32_t *`: a text's or a byte string's bound for `tooLong`, a list's bound
 /// for `tooMany` and its lower count for `tooFew` (docs/adr/0087, section 2.4),
 /// written only where the reader refuses. A lift names it in its refusal
 /// record; a delivery's reason names the path alone.
-pub(crate) const C11_BOUND: &str = "sce_bound";
+pub const C11_BOUND: &str = "sce_bound";
 
 /// The member of a C11 union that holds its tag, a value of the machine's enum
 /// of it, whatever key the tag is written under (docs/adr/0092, section 7, the
 /// C11 row: `.tag`).
-pub(crate) const C11_UNION_TAG: &str = "tag";
+pub const C11_UNION_TAG: &str = "tag";
 
 /// The member of a C11 union that holds the record of its case, a C `union` of
 /// one member per case that holds a record (section 7, the C11 row: `.as`).
-pub(crate) const C11_UNION_CASES: &str = "as";
+pub const C11_UNION_CASES: &str = "as";
 
 /// The wire writer a C11 writer writes through, a `sce_forge_wire_t *`.
-pub(crate) const C11_WIRE: &str = "sce_wire";
+pub const C11_WIRE: &str = "sce_wire";
 
 /// The type a C11 machine holds a byte string it is lent in: the runtime's
 /// view of bytes another holder keeps (`sce/c/forge/bytes.h`), whose `data` and
@@ -88,7 +88,7 @@ pub(crate) const C11_WIRE: &str = "sce_wire";
 /// ([`ComposedSpelling::bytes_type`]), so a reader reads either by one
 /// spelling. A record of a row of a link holds a byte string of its own as
 /// one (docs/adr/0111, D2, as amended 2026-12-08).
-pub(crate) const C11_LENT_BYTES: &str = "sce_forge_bytes_view_t";
+pub const C11_LENT_BYTES: &str = "sce_forge_bytes_view_t";
 
 /// The name a C11 writer binds a pointer to an element, a present value or the
 /// record of a union's case to, numbered by the depth it is bound at
@@ -360,7 +360,7 @@ impl<'a> C11Composed<'a> {
     /// has no room of its own to hold its length to, so the length is held to
     /// `max`, the bound of the field's type, and one past it refuses the
     /// object.
-    pub(crate) fn write_lent_bytes(&self, max: u32, record: &Held, field: &str) -> String {
+    pub fn write_lent_bytes(&self, max: u32, record: &Held, field: &str) -> String {
         let value = value_of(&record.part(self.write_field(record, field)));
         format!(
             "if ({value}.len > {max}u) {{\n    sce_forge_wire_refuse({C11_WIRE});\n}} else {{\n    {}}}\n",
@@ -443,8 +443,8 @@ fn refused_at_bound(read: &str, bound: u32) -> String {
 /// The identifier of the case `variant` of a C11 union: its member of the
 /// union's `as`, named as the variant in snake case (docs/adr/0092, section 7
 /// item 1), on a machine's union as on a unit's.
-pub(crate) fn c11_case_ident(variant: &str) -> String {
-    crate::filters::to_snake_case(variant.to_string())
+pub fn c11_case_ident(variant: &str) -> String {
+    crate::letter_case::to_snake_case(variant.to_string())
 }
 
 /// The read of the record of the case `variant` where a test proved it, after
@@ -459,7 +459,7 @@ fn c11_case_read(variant: &str) -> String {
 fn c11_shared_read(field: &str) -> String {
     format!(
         "proven_field_{}",
-        crate::filters::to_snake_case(field.to_string())
+        crate::letter_case::to_snake_case(field.to_string())
     )
 }
 
@@ -469,7 +469,7 @@ fn c11_shared_read(field: &str) -> String {
 /// case's member of `as`. A field several cases share has no member path that
 /// names it in each: the expression lowering reads it by a test of the tag over
 /// the cases left ([`c11_shared_union_read`]), so `Err` here names that read.
-pub(crate) fn c11_union_member(
+pub fn c11_union_member(
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
@@ -503,17 +503,19 @@ pub(crate) fn c11_union_member(
 /// one value. The tag's constants are the ones the tag's enum document
 /// declares, which the union's unit includes. A case's record is the payload
 /// struct its event schema's unit declares, whose fields are named as the
-/// schema writes them ([`crate::forge::generator::event_schema_field_ident`]).
+/// schema writes them ([`crate::forge::local_spelling::event_schema_field_ident`]).
 /// `Err` as [`unit_union_member_of`]'s.
-pub(crate) fn c11_unit_union_read(
+pub fn c11_unit_union_read(
     holder: &str,
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
 ) -> Result<String, String> {
     use crate::forge::expr::c_tree::{CBinOp, CExpr};
-    let field =
-        crate::forge::generator::event_schema_field_ident(member, crate::generator::Language::C11);
+    let field = crate::forge::local_spelling::event_schema_field_ident(
+        member,
+        crate::language::Language::C11,
+    );
     let held = || CExpr::atom(holder);
     let read = |case: &ScopedCase| {
         held()
@@ -545,7 +547,7 @@ pub(crate) fn c11_unit_union_read(
             let mut conditional = read(last);
             for case in cases {
                 let tag = CExpr::atom(crate::forge::enum_naming::variant_ident(
-                    crate::generator::Language::C11,
+                    crate::language::Language::C11,
                     tag_enum,
                     &case.variant.name,
                 ));
@@ -571,7 +573,7 @@ pub(crate) fn c11_unit_union_read(
 /// expression lowering reads it by a conditional over the tag whose last arm
 /// is the last case, the narrowing having proved the value is in one of them.
 /// `None` for any other read, which [`c11_union_member`] spells.
-pub(crate) fn c11_shared_union_read(
+pub fn c11_shared_union_read(
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
@@ -599,9 +601,12 @@ pub(crate) fn c11_shared_union_read(
 /// The JSON text of the key `id`, quoted and escaped, as a C string literal's
 /// body, and its length in bytes with the colon after it.
 fn c11_key(id: &str) -> (String, usize) {
-    let json = format!("\"{}\"", crate::filters::escape_json_string(id.to_string()));
+    let json = format!(
+        "\"{}\"",
+        crate::literal_escape::escape_json_string(id.to_string())
+    );
     let len = json.len() + 1;
-    (crate::filters::escape_c(json), len)
+    (crate::literal_escape::escape_c(json), len)
 }
 
 /// The statements that write each of `fields`, each its id with the
@@ -609,7 +614,7 @@ fn c11_key(id: &str) -> (String, usize) {
 /// object the wire writer `sce_wire` stands in, its key ascending by its
 /// bytes (ARCHITECTURE.md, "JSON Object Key Order", at every depth): what the
 /// inject seam writes a payload as.
-pub(crate) fn c11_pairs(fields: &[(String, String)]) -> String {
+pub fn c11_pairs(fields: &[(String, String)]) -> String {
     // A record's ids are distinct, so the pairs order by their ids.
     let mut sorted: Vec<&(String, String)> = fields.iter().collect();
     sorted.sort();
@@ -629,7 +634,7 @@ pub(crate) fn c11_pairs(fields: &[(String, String)]) -> String {
 /// value, whose present value stands where it does. What the buffer a C11
 /// lift names a refused place in is sized by. `Err` names a part no C11 walk
 /// reads (a record or a union the statechart does not hold).
-pub(crate) fn c11_path_len(
+pub fn c11_path_len(
     ty: &ValueType,
     within: Option<&str>,
     records: &dyn RecordEnv,
@@ -686,7 +691,7 @@ pub(crate) fn c11_path_len(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::C11,
+                crate::language::Language::C11,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -718,7 +723,7 @@ pub(crate) fn c11_path_len(
 /// What an adapter maps a union across a call by, and what a received
 /// message's union is made by ([`ComposedSpelling::unit_union`]). `None`
 /// where a case that holds a record names no type of it.
-pub(crate) fn c11_union_crossing(
+pub fn c11_union_crossing(
     name: &str,
     from_ty: &str,
     to_ty: &str,
@@ -741,7 +746,7 @@ pub(crate) fn c11_union_crossing(
         written.push_str(&format!(
             "    if (sce_text_compare(variant, \"{}\") == 0) {{\n{bound}        {}\n        \
              return;\n    }}\n",
-            crate::filters::escape_c(arm.variant.clone()),
+            crate::literal_escape::escape_c(arm.variant.clone()),
             put("(*made)", &arm.value)
         ));
     }
@@ -780,29 +785,29 @@ impl C11UnitNames<'_> {
 impl crate::forge::schema_unit_type::UnitNames for C11UnitNames<'_> {
     fn scalar(&self, ty: &SceType) -> String {
         match ty {
-            SceType::Enum(reference) => crate::forge::generator::enum_qualified_type(
+            SceType::Enum(reference) => crate::forge::unit_names::enum_qualified_type(
                 &self.document(&reference.alias),
-                crate::generator::Language::C11,
+                crate::language::Language::C11,
             ),
-            other => crate::forge::generator::c_type(other).to_string(),
+            other => crate::forge::type_spelling::c_type(other).to_string(),
         }
     }
     fn record(&self, alias: &str) -> Option<String> {
         let held = self.part.records.record(self.part.within, alias).ok()?;
-        Some(crate::forge::generator::event_schema_payload_type(
+        Some(crate::forge::payload_names::event_schema_payload_type(
             &held.schema.name,
-            crate::generator::Language::C11,
+            crate::language::Language::C11,
         ))
     }
     fn union(&self, alias: &str) -> Option<String> {
         let held = self.part.records.union(self.part.within, alias).ok()?;
-        Some(crate::forge::generator::union_unit_type(
+        Some(crate::forge::unit_names::union_unit_type(
             &held.union.name,
-            crate::generator::Language::C11,
+            crate::language::Language::C11,
         ))
     }
     fn enum_mangle(&self, alias: &str) -> String {
-        crate::filters::to_snake_case(self.document(alias))
+        crate::letter_case::to_snake_case(self.document(alias))
     }
 }
 
@@ -826,7 +831,7 @@ fn c11_unit_type(part: &UnitPart<'_>) -> Result<String, String> {
         }
     }
     unit_type(
-        crate::generator::Language::C11,
+        crate::language::Language::C11,
         part.ty,
         &names,
         &mut C11Declarations::default(),
@@ -835,7 +840,7 @@ fn c11_unit_type(part: &UnitPart<'_>) -> Result<String, String> {
 
 impl ComposedSpelling for C11Composed<'_> {
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::c_type(ty).to_string()
+        crate::forge::type_spelling::c_type(ty).to_string()
     }
     // The buffer of the bound, which a variable and a record's field of that
     // bound hold a text in too, declared under its guard.
@@ -920,7 +925,7 @@ impl ComposedSpelling for C11Composed<'_> {
     fn read_scalar(&self, ty: &SceType, value: &str) -> String {
         format!(
             "sce_payload_value_{}({value}, {C11_INTO})",
-            crate::forge::generator::c11_payload_value_suffix(ty)
+            crate::forge::payload_names::c11_payload_value_suffix(ty)
         )
     }
     // By the variant's declared name, against the names the enum declares, in
@@ -929,7 +934,12 @@ impl ComposedSpelling for C11Composed<'_> {
         let names: String = held
             .variants
             .iter()
-            .map(|(declared, _)| format!("\"{}\", ", crate::filters::escape_c(declared.clone())))
+            .map(|(declared, _)| {
+                format!(
+                    "\"{}\", ",
+                    crate::literal_escape::escape_c(declared.clone())
+                )
+            })
             .collect();
         let values: String = held
             .variants
@@ -1048,12 +1058,12 @@ impl ComposedSpelling for C11Composed<'_> {
     ) -> String {
         let defaults = defaults.map_or_else(
             || "NULL".to_string(),
-            |json| format!("\"{}\"", crate::filters::escape_c(json.to_string())),
+            |json| format!("\"{}\"", crate::literal_escape::escape_c(json.to_string())),
         );
         let reads: String = fields
             .iter()
             .map(|(id, read)| {
-                let id = crate::filters::escape_c(id.clone());
+                let id = crate::literal_escape::escape_c(id.clone());
                 format!(
                     "    {{\n        const char *{C11_READ_BINDING} = NULL;\n        \
                      void *const {C11_INTO} = &sce_out->{id};\n        \
@@ -1268,15 +1278,15 @@ impl ComposedSpelling for C11Composed<'_> {
     }
 
     // A record's unit names its fields as the schema does
-    // ([`crate::forge::generator::event_schema_field_ident`]); the value read
+    // ([`crate::forge::local_spelling::event_schema_field_ident`]); the value read
     // is the record a pointer or a place holds.
     fn unit_field(&self, held: &Held, field: &str) -> Option<String> {
         Some(format!(
             "{}.{}",
             value_of(held),
-            crate::forge::generator::event_schema_field_ident(
+            crate::forge::local_spelling::event_schema_field_ident(
                 field,
-                crate::generator::Language::C11
+                crate::language::Language::C11
             )
         ))
     }
@@ -1411,11 +1421,11 @@ impl ComposedSpelling for C11Composed<'_> {
     // whose conditional answers the last variant for every value the others
     // do not, as C++'s does.
     fn unit_enum(&self, machine: &MachineEnum, document: &str, held: &Held) -> Option<String> {
-        use crate::generator::Language;
+        use crate::language::Language;
         if holds_enum_as_its_document(&machine.ty, document) {
             return Some(value_of(held));
         }
-        let unit = crate::forge::generator::enum_qualified_type(document, Language::C11);
+        let unit = crate::forge::unit_names::enum_qualified_type(document, Language::C11);
         let mut arms: Vec<(String, &str)> = machine
             .variants
             .iter()
@@ -1452,7 +1462,7 @@ impl ComposedSpelling for C11Composed<'_> {
     ) -> Option<String> {
         let document = &union.name;
         let unit =
-            crate::forge::generator::union_unit_type(document, crate::generator::Language::C11);
+            crate::forge::unit_names::union_unit_type(document, crate::language::Language::C11);
         let ty = self.union_type(document);
         let def = c11_union_crossing(
             &format!("{}_from_{}", stem(&ty), stem(&unit)),
@@ -1677,7 +1687,7 @@ impl ComposedSpelling for C11Composed<'_> {
         let mut writes = String::new();
         let mut reads = String::new();
         for field in &held.schema.fields {
-            let id = crate::filters::escape_c(field.id.clone());
+            let id = crate::literal_escape::escape_c(field.id.clone());
             let refused =
                 |why: String| format!("the field `{}` of `{}`: {why}", field.id, held.schema.name);
             // The fields of the record name their types in its own document's scope.
@@ -1786,7 +1796,7 @@ impl ComposedSpelling for C11Composed<'_> {
         key: &str,
         records: &dyn RecordEnv,
     ) -> Result<Option<String>, String> {
-        let tag = crate::filters::escape_c(records.union_of_key(key)?.union.tag.clone());
+        let tag = crate::literal_escape::escape_c(records.union_of_key(key)?.union.tag.clone());
         let ty = &def.ty;
         let stem = stem(ty);
         let mut writes = String::new();
@@ -1795,7 +1805,7 @@ impl ComposedSpelling for C11Composed<'_> {
         for (index, case) in def.cases.iter().enumerate() {
             names.push_str(&format!(
                 "        \"{}\",\n",
-                crate::filters::escape_c(case.variant.clone())
+                crate::literal_escape::escape_c(case.variant.clone())
             ));
             let ident = &case.ident;
             let otherwise = if index == 0 { "" } else { "} else " };
@@ -1825,7 +1835,7 @@ impl ComposedSpelling for C11Composed<'_> {
                 }
             }
         }
-        let name = crate::filters::escape_c(def.name.clone());
+        let name = crate::literal_escape::escape_c(def.name.clone());
         Ok(Some(format!(
             "/* `value` as a saved state writes it: one object, its tag first beside the fields \
              of its case. */\n\
@@ -1936,7 +1946,7 @@ impl ComposedSpelling for C11Composed<'_> {
         format!(
             "{}_union_{}_t",
             self.machine,
-            crate::filters::to_snake_case(name.to_string())
+            crate::letter_case::to_snake_case(name.to_string())
         )
     }
     // The variant in snake case, the case's member of the union's `as`.
@@ -1947,7 +1957,7 @@ impl ComposedSpelling for C11Composed<'_> {
     // preprocessor expands, has no member of that name to be.
     fn union_case_refused(&self, variant: &str) -> Option<String> {
         let ident = c11_case_ident(variant);
-        crate::reader_names::is_reserved_word(crate::generator::Language::C11, &ident).then(|| {
+        crate::reader_names::is_reserved_word(crate::language::Language::C11, &ident).then(|| {
             format!(
                 "the case `{variant}` is held in the C11 member `{ident}`, a word C reserves; \
                  rename the variant"
@@ -1988,7 +1998,7 @@ impl ComposedSpelling for C11Composed<'_> {
             let (ident, variant, tag) = (&case.ident, &case.variant, &case.tag_ident);
             declared.push_str(&format!(
                 "    if (value->{C11_UNION_TAG} == {tag}) {{\n        return \"{}\";\n    }}\n",
-                crate::filters::escape_c(variant.clone())
+                crate::literal_escape::escape_c(variant.clone())
             ));
             let holding = match &case.record {
                 Some(record) => {
@@ -2064,9 +2074,14 @@ impl ComposedSpelling for C11Composed<'_> {
         let names: String = read
             .arms
             .iter()
-            .map(|arm| format!("\"{}\", ", crate::filters::escape_c(arm.variant.clone())))
+            .map(|arm| {
+                format!(
+                    "\"{}\", ",
+                    crate::literal_escape::escape_c(arm.variant.clone())
+                )
+            })
             .collect();
-        let tag = crate::filters::escape_c(read.tag.to_string());
+        let tag = crate::literal_escape::escape_c(read.tag.to_string());
         let arms: String = read
             .arms
             .iter()
@@ -2117,7 +2132,7 @@ impl ComposedSpelling for C11Composed<'_> {
         let arms: String = arms
             .iter()
             .map(|arm| {
-                let variant = crate::filters::escape_c(arm.variant.clone());
+                let variant = crate::literal_escape::escape_c(arm.variant.clone());
                 let mut members = arm.fields.clone().unwrap_or_default();
                 members.push((tag.to_string(), tag_written.clone()));
                 let written = self.write_record(&members);
@@ -2252,7 +2267,7 @@ fn c11_saved_writer(
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::C11,
+                crate::language::Language::C11,
             ))
         }
         // docs/adr/0108, D13 item 2: a map or a set is a field's own type,
@@ -2267,7 +2282,7 @@ fn c11_saved_writer(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::C11,
+                crate::language::Language::C11,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -2375,7 +2390,7 @@ fn c11_saved_reader(
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::C11,
+                crate::language::Language::C11,
             ))
         }
         // docs/adr/0108, D13 item 2: read by the record's saved form, as it is
@@ -2391,7 +2406,7 @@ fn c11_saved_reader(
         ValueType::JsonObject(_) => {
             return Err(crate::forge::value_type::json_object_unserved_on(
                 &ty.to_string(),
-                crate::generator::Language::C11,
+                crate::language::Language::C11,
             ))
         }
         // docs/adr/0164, D13: no lowering holds a value of a member of an
@@ -2545,7 +2560,7 @@ mod tests {
     fn the_c11_row_lowers_every_composed_position() {
         use crate::forge::event_schema_check::ComposedLowering;
         assert_eq!(
-            ComposedLowering::of(crate::generator::Language::C11),
+            ComposedLowering::of(crate::language::Language::C11),
             ComposedLowering {
                 name: "c11",
                 reads: true,
@@ -3762,7 +3777,7 @@ mod tests {
         assert_eq!(made, "MLevelEnum_from_Level(((*r).level))");
         let functions = c11.take_functions().join("\n");
         let low = crate::forge::enum_naming::variant_ident(
-            crate::generator::Language::C11,
+            crate::language::Language::C11,
             "level",
             "low",
         );

@@ -19,9 +19,9 @@
 // method of [`StaticTarget`]. What a document means, and what it is refused
 // for, is decided once, here and in the judge, whatever the backend.
 
+use crate::{letter_case, literal_escape, member_spelling};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::filters;
 use crate::forge::composed_lowering::{rust_map_type, Held};
 use crate::forge::delay_count::DelayUnit;
 use crate::forge::error::GenerateError;
@@ -42,12 +42,12 @@ use crate::forge::type_ctx::{
     StaticScope, StaticSlot,
 };
 use crate::forge::types::{CallReading, CallStorage, InferredType};
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::{Action, SCXMLModel};
 use crate::test_component::snapshot::{SnapshotBranch, TemplateRef};
 use crate::test_component::TestStatement;
 
-pub(crate) mod json_object;
+pub mod json_object;
 
 /// The most states the automaton of `var`'s regular expression has
 /// ([`StaticField::regexp_states`]); `None` for a variable of any other type.
@@ -483,7 +483,7 @@ pub struct StaticLowering {
     pub open: Option<OpenValues>,
     /// Events whose typed payload a lowered expression reads — the payload
     /// channel must carry them (see
-    /// [`crate::forge::generator::build_kotlin_event_payload`] and its Rust
+    /// `forge::generator::build_kotlin_event_payload` and its Rust
     /// twin).
     pub payload_events: BTreeSet<String>,
     /// One type declaration per enum an `enum:<alias>` variable names and per
@@ -545,7 +545,7 @@ pub struct StaticLowering {
     /// Every expression the walk lowered, with the attribute the document
     /// wrote it in. A backend that renders the rewritten model reads the
     /// slots instead; a lowering that rewrites the document itself
-    /// ([`crate::forge::static_js`]) reads these.
+    /// (`forge::static_js`) reads these.
     pub sites: Vec<LoweredSite>,
     /// Every element the walk lowered to another — a `<sce:append>` to the
     /// `<assign>` that does it, a list or record `<data>` to the `<data>` that
@@ -1057,9 +1057,9 @@ pub enum CalleeImport {
 /// other forge kind derives for the same document, so a statechart and a
 /// forge kind that imports it agree on where it lives. A function is called by
 /// the name a forge kind importing the document calls it by
-/// ([`crate::forge::generator::StatelessFunction::qualified_call`]); a validator
+/// ([`crate::forge::stateless_function::StatelessFunction::qualified_call`]); a validator
 /// is built for the call and asked once
-/// ([`crate::forge::generator::validator_check_call`]). Both are reached through
+/// ([`crate::forge::unit_names::validator_check_call`]). Both are reached through
 /// the import a stateless kind is: the module, never a type of it, so no name of
 /// the document stands beside the machine's own.
 ///
@@ -1072,27 +1072,27 @@ fn generated_callee(
     callee: &StaticCallee,
     go_module_prefix: Option<&str>,
 ) -> Callee {
-    let options = crate::ForgeCompileOptions {
+    let options = crate::compile_options::ForgeCompileOptions {
         go_module_prefix: go_module_prefix.map(str::to_owned),
         ..Default::default()
     };
     let call = |namespace: &str| match &callee.kind {
         CalleeKind::Function(function) => function.qualified_call(namespace, &lang),
         CalleeKind::Validator => {
-            crate::forge::generator::validator_check_call(&callee.document_name, namespace, lang)
+            crate::forge::unit_names::validator_check_call(&callee.document_name, namespace, lang)
         }
     };
     // The identity of a Go document cannot be derived without the root its
     // path is written under, and the call does not need it: the package is
     // named for the document alone.
     if matches!(lang, Language::Go) && go_module_prefix.is_none() {
-        let package = filters::to_snake_case(callee.document_name.clone());
+        let package = letter_case::to_snake_case(callee.document_name.clone());
         return Callee {
             call: call(&package),
             import: CalleeImport::Unwritable,
         };
     }
-    let identity = crate::forge::generator::forge_import_identity(
+    let identity = crate::forge::import_identity::forge_import_identity(
         &callee.document_name,
         &lang,
         false,
@@ -1114,24 +1114,29 @@ fn generated_callee(
 
 /// [`Callee`] for the unit of the text template `document` on a generated-code
 /// backend (docs/adr/0087, section 3.1, item 7): its `render`, qualified as an
-/// importer of the document reaches it ([`crate::forge::generator::template_render_call`]),
+/// importer of the document reaches it ([`crate::forge::stateless_function::template_render_call`]),
 /// and the import line a stateless kind's import writes. `go_module_prefix` is
 /// what a Go import path is rooted at, as for [`generated_callee`].
 fn generated_template(lang: Language, document: &str, go_module_prefix: Option<&str>) -> Callee {
     if matches!(lang, Language::Go) && go_module_prefix.is_none() {
-        let package = filters::to_snake_case(document.to_string());
+        let package = letter_case::to_snake_case(document.to_string());
         return Callee {
-            call: crate::forge::generator::template_render_call(&package, document, lang),
+            call: crate::forge::stateless_function::template_render_call(&package, document, lang),
             import: CalleeImport::Unwritable,
         };
     }
-    let options = crate::ForgeCompileOptions {
+    let options = crate::compile_options::ForgeCompileOptions {
         go_module_prefix: go_module_prefix.map(str::to_owned),
         ..Default::default()
     };
-    let identity = crate::forge::generator::forge_import_identity(document, &lang, false, &options);
+    let identity =
+        crate::forge::import_identity::forge_import_identity(document, &lang, false, &options);
     Callee {
-        call: crate::forge::generator::template_render_call(&identity.namespace, document, lang),
+        call: crate::forge::stateless_function::template_render_call(
+            &identity.namespace,
+            document,
+            lang,
+        ),
         import: match lang {
             Language::Swift => CalleeImport::InScope,
             Language::Rust
@@ -1226,7 +1231,7 @@ impl<'a> UnitCrossing<'a> {
         // An optional field is held in the optional type of the machine's record and
         // the algorithm's, which an adapter copies where it is present
         // (docs/adr/0055), where the backend spells an algorithm's optional value of
-        // its element ([`crate::forge::generator::algorithm_optional_spelled`]): a
+        // its element ([`crate::forge::type_spelling::algorithm_optional_spelled`]): a
         // number or a `bool` on every generated backend, and the rest as its own
         // step 9 spells it.
         match &f.sce_type {
@@ -1237,7 +1242,7 @@ impl<'a> UnitCrossing<'a> {
             EntryType::Optional { elem } => {
                 (!matches!(elem, SceType::String) || f.max_size.is_some())
                     && match self.lang {
-                        Some(lang) => crate::forge::generator::algorithm_optional_spelled(
+                        Some(lang) => crate::forge::type_spelling::algorithm_optional_spelled(
                             lang,
                             &crate::forge::model::AlgorithmValueType::of_scalar(elem.clone()),
                         ),
@@ -1334,7 +1339,7 @@ impl<'a> UnitCrossing<'a> {
         // document's generation declares, which the algorithm holds. The map is bound
         // to the one it leaves, and a target that names both (Go's
         // `optional.Convert`) takes the one it arrives at.
-        let algorithm_type = crate::forge::generator::enum_qualified_type(&model.name, self.lang?);
+        let algorithm_type = crate::forge::unit_names::enum_qualified_type(&model.name, self.lang?);
         let (from, to) = match crossing {
             Crossing::ToAlgorithm => (machine_type.clone(), algorithm_type),
             Crossing::FromAlgorithm => (algorithm_type, machine_type.clone()),
@@ -1419,7 +1424,7 @@ pub(crate) fn cpp_enum_number(machine: &str, alias: &str, model: &EnumModel) -> 
         .expect("a C++ machine holds every enum in a type of its own");
     let (to_number, from_number) = CPP_TARGET.enum_number_symbols(&ty, model);
     CppEnumNumber {
-        carrier: crate::forge::generator::cpp_type(&model.underlying_type),
+        carrier: crate::forge::type_spelling::cpp_type(&model.underlying_type),
         wide: matches!(model.underlying_type, SceType::Uint64 | SceType::Int64),
         ty,
         to_number,
@@ -1439,7 +1444,7 @@ fn swift_field_unwritten(field: &crate::forge::model::EntryField) -> Option<&'st
     matches!(
         &field.sce_type,
         EntryType::Optional { elem }
-            if !crate::forge::generator::algorithm_optional_spelled(
+            if !crate::forge::type_spelling::algorithm_optional_spelled(
                 Language::Swift,
                 &crate::forge::model::AlgorithmValueType::of_scalar(elem.clone()),
             )
@@ -1507,7 +1512,7 @@ pub(crate) fn record_field_copies(ty: &SceType, max_size: Option<u32>) -> bool {
 /// whose map holds a record in its unit's type (Rust's `SceBytes<N>`, C11's buffer
 /// of the bound), so it is copied as a text is. Only an entry of a map crosses
 /// such a byte string (docs/adr/0108, D6 item 4): an algorithm holds no record of a
-/// schema with a byte string field (`forge::generator::resolve_record`), so a
+/// schema with a byte string field (`import_context::resolve_record`), so a
 /// call's import refuses one by [`record_field_copies`].
 fn record_field_crosses(ty: &SceType, max_size: Option<u32>) -> bool {
     record_field_copies(ty, max_size) || (matches!(ty, SceType::Bytes) && max_size.is_some())
@@ -1607,7 +1612,7 @@ pub struct AdapterSpec<'a> {
     pub machine: &'a str,
     /// The backend the adapter is written for, which spells an algorithm's
     /// optional value of an element or does not
-    /// ([`crate::forge::generator::algorithm_optional_spelled`]); `None` for a
+    /// ([`crate::forge::type_spelling::algorithm_optional_spelled`]); `None` for a
     /// target that is no generated backend.
     pub lang: Option<Language>,
     /// The algorithm's function, as the target calls it ([`Callee::call`]).
@@ -1741,7 +1746,7 @@ impl AdapterSpec<'_> {
         };
         Some(format!(
             "{}{arguments}",
-            crate::forge::generator::union_unit_type(&union.document, lang)
+            crate::forge::unit_names::union_unit_type(&union.document, lang)
         ))
     }
 
@@ -2060,7 +2065,7 @@ pub(crate) fn sce_call_unlowered(action: &Action) -> String {
 /// taken from there whole (D5), which a lane lowers in the same step, so a
 /// scope that imports one is refused the same way. `Ok` for a scope that lends
 /// no map and takes none back.
-pub(crate) fn lent_map_unlowered(scope: &StaticScope, lane: &str) -> Result<(), GenerateError> {
+pub fn lent_map_unlowered(scope: &StaticScope, lane: &str) -> Result<(), GenerateError> {
     let lent_map = scope.callees.iter().find_map(|callee| {
         let lent = callee.value.as_ref()?.params.iter().find_map(|slot| {
             if let StaticSlot::Map(map) = slot {
@@ -2171,7 +2176,7 @@ impl TextCalls {
 /// document is refused for the call on every such lane and by the same words.
 /// A return is named before a parameter, and a call through an adapter says
 /// so. `Ok` for a scope that makes no call the lane does not lower.
-pub(crate) fn text_call_unlowered(
+pub fn text_call_unlowered(
     scope: &StaticScope,
     lane: &str,
     lowered: TextCalls,
@@ -2221,7 +2226,7 @@ fn enum_variant_pairs(
     model: &EnumModel,
     crossing: Crossing,
 ) -> Vec<(String, String)> {
-    let algorithm_type = crate::forge::generator::enum_qualified_type(&model.name, lang);
+    let algorithm_type = crate::forge::unit_names::enum_qualified_type(&model.name, lang);
     model
         .variants
         .iter()
@@ -3158,7 +3163,7 @@ pub trait StaticTarget {
     /// What the machine declares beside its calls of `callee` for [`Self::callee`]
     /// to name, for a target whose call of it is not the imported function itself:
     /// C's reading of a lookup whose miss is an error
-    /// ([`crate::forge::generator::c11_lookup_found`]). `None` for every other.
+    /// ([`crate::forge::c11_results::c11_lookup_found`]). `None` for every other.
     fn callee_def(&self, _callee: &StaticCallee) -> Option<String> {
         None
     }
@@ -3201,12 +3206,12 @@ pub trait StaticTarget {
     /// present value is held in here ([`optional_present`]: the scalar's type,
     /// the machine's own type for an enum, the buffer a target holds a bounded
     /// text in). The backend's one spelling of the type
-    /// ([`crate::forge::generator::optional_of`]) by default; `None` for a
+    /// ([`crate::forge::type_spelling::optional_of`]) by default; `None` for a
     /// target that has none, which refuses the document by name.
     fn optional_type(&self, present: &str) -> Option<String> {
         self.expr_target()
             .language()
-            .and_then(|lang| crate::forge::generator::optional_of(lang, present))
+            .and_then(|lang| crate::forge::type_spelling::optional_of(lang, present))
     }
     /// The absent value of the optional value whose present value is held in
     /// `present`: what `null` is where the whole value an `<assign>`, a `<data>`
@@ -3270,24 +3275,24 @@ pub trait StaticTarget {
     /// Whether this target spells an optional value of `elem` in the slots of an
     /// imported algorithm and in a record it hands one (docs/adr/0055, steps 8
     /// and 9): the one answer the generated backends give by language
-    /// ([`crate::forge::generator::algorithm_optional_spelled`]), and the
+    /// ([`crate::forge::type_spelling::algorithm_optional_spelled`]), and the
     /// Interpreter's lowering, whose values are the objects the algorithm holds,
     /// always.
     fn holds_algorithm_optional(&self, elem: &crate::forge::model::AlgorithmValueType) -> bool {
         match self.expr_target().language() {
-            Some(lang) => crate::forge::generator::algorithm_optional_spelled(lang, elem),
+            Some(lang) => crate::forge::type_spelling::algorithm_optional_spelled(lang, elem),
             None => true,
         }
     }
     /// Whether this target spells a host method's parameter of `optional<elem>`
     /// (docs/adr/0055, step 10): the type the host interface declares for an
     /// argument of a `<sce:action>` that may be absent. The generated backends
-    /// answer by language ([`crate::forge::generator::host_optional_argument_spelled`]);
+    /// answer by language ([`crate::forge::type_spelling::host_optional_argument_spelled`]);
     /// the Interpreter hands its host the value its engine computes, `null` when
     /// the argument is absent, so it spells every element.
     fn holds_host_optional(&self, elem: &SceType) -> bool {
         match self.expr_target().language() {
-            Some(lang) => crate::forge::generator::host_optional_argument_spelled(lang, elem),
+            Some(lang) => crate::forge::type_spelling::host_optional_argument_spelled(lang, elem),
             None => true,
         }
     }
@@ -4031,7 +4036,7 @@ pub trait StaticTarget {
     /// `variant`, holding `record` or nothing, as an adapter builds it on the
     /// side the algorithm holds ([`AdapterSpec::union_crossing`]): the
     /// backend's own case of the unit
-    /// ([`crate::forge::generator::algorithm_union_case`]).
+    /// ([`crate::forge::algorithm_types::algorithm_union_case`]).
     fn unit_union_case(
         &self,
         lang: Language,
@@ -4039,7 +4044,7 @@ pub trait StaticTarget {
         variant: &str,
         record: Option<&str>,
     ) -> String {
-        crate::forge::generator::algorithm_union_case(lang, unit, variant, record)
+        crate::forge::algorithm_types::algorithm_union_case(lang, unit, variant, record)
     }
     /// The type a variable declared `enum:<alias>` is held in, declared in
     /// `machine`'s own file — or `None` for a target with no enum type of its
@@ -4086,7 +4091,7 @@ pub trait StaticTarget {
     /// declares, in the enum's carrier; `from_number` answers the variant a number
     /// declares, or that none does, in the shape [`crate::forge::expr`] hands the
     /// statement's failure channel — the same shape the enum document's own
-    /// accessor answers in on this backend ([`crate::forge::generator::enum_number_symbols`]),
+    /// accessor answers in on this backend (`forge::generator::enum_number_symbols`),
     /// so a statechart and an algorithm lower the two calls alike. What they call
     /// is declared by [`Self::enum_def`]. Required of every target, so one that
     /// declares an enum cannot leave the two calls undefined.
@@ -5527,7 +5532,7 @@ const KOTLIN_TEST_RUNTIME: &str = "com.sce.runtime.test";
 
 /// `text` as a Kotlin string literal.
 fn kotlin_text(text: &str) -> String {
-    format!("\"{}\"", filters::escape_kotlin(text.to_string()))
+    format!("\"{}\"", literal_escape::escape_kotlin(text.to_string()))
 }
 
 /// The declaration `name` (`Value`, `matches`, `value`) of the Kotlin unit of
@@ -5535,7 +5540,7 @@ fn kotlin_text(text: &str) -> String {
 /// (`forge/kotlin/test_template.kt.jinja2`): as one unit names another's, so
 /// the `matches` of two templates a machine uses never meet in its file.
 fn kotlin_test_template(unit: &str, name: &str) -> String {
-    crate::forge::generator::kotlin_qualified(unit, name)
+    crate::forge::unit_names::kotlin_qualified(unit, name)
 }
 
 /// The text a Kotlin `<log>` writes before its value: the label and a colon,
@@ -5546,7 +5551,10 @@ fn kotlin_log_label(label: &str) -> String {
     if label.is_empty() {
         String::new()
     } else {
-        format!("\"{}: \" + ", filters::escape_kotlin(label.to_string()))
+        format!(
+            "\"{}: \" + ",
+            literal_escape::escape_kotlin(label.to_string())
+        )
     }
 }
 
@@ -5652,7 +5660,7 @@ impl KotlinTarget {
                 "\n{} = {}",
                 kotlin_payload_field(&template.event),
                 self.record_value(
-                    &crate::forge::generator::kotlin_payload_class(machine, &template.event),
+                    &crate::forge::payload_names::kotlin_payload_class(machine, &template.event),
                     copies
                 )
             )
@@ -5770,7 +5778,7 @@ impl StaticTarget for KotlinTarget {
         true
     }
     // `T?` (docs/adr/0055, section 5): the type is the default spelling
-    // ([`crate::forge::generator::optional_of`]), absent is `null` and a present
+    // ([`crate::forge::type_spelling::optional_of`]), absent is `null` and a present
     // value is the `T` itself.
     fn optional_none(&self, _present: &str) -> Option<String> {
         Some("null".to_string())
@@ -5834,11 +5842,11 @@ impl StaticTarget for KotlinTarget {
     }
     fn schema_import(&self, schema_name: &str) -> Option<String> {
         Some(
-            crate::forge::generator::forge_import_identity(
+            crate::forge::import_identity::forge_import_identity(
                 schema_name,
                 &Language::Kotlin,
                 false,
-                &crate::ForgeCompileOptions::default(),
+                &crate::compile_options::ForgeCompileOptions::default(),
             )
             .include_stmt,
         )
@@ -5883,7 +5891,7 @@ impl StaticTarget for KotlinTarget {
     // Two functions of the file, each a `when` over every variant.
     fn enum_crossing_def(&self, ty: &str, model: &EnumModel) -> Option<String> {
         let (to, from) = enum_crossing_function_names(ty);
-        let document = crate::forge::generator::enum_qualified_type(&model.name, Language::Kotlin);
+        let document = crate::forge::unit_names::enum_qualified_type(&model.name, Language::Kotlin);
         let into = self.enum_crossing(ty, model, "v", Crossing::ToAlgorithm)?;
         let back = self.enum_crossing(ty, model, "v", Crossing::FromAlgorithm)?;
         Some(format!(
@@ -5898,9 +5906,9 @@ impl StaticTarget for KotlinTarget {
     // returns, answering as the algorithm does: an `AlgorithmResult` where it may
     // fail, which the expression the machine lowers takes the value of.
     fn state_adapter(&self, spec: &AdapterSpec<'_>) -> Option<String> {
-        use crate::forge::generator::{
-            event_schema_field_ident, event_schema_payload_type, kotlin_array_type,
-        };
+        use crate::forge::local_spelling::event_schema_field_ident;
+        use crate::forge::payload_names::event_schema_payload_type;
+        use crate::forge::type_spelling::kotlin_array_type;
         let value = spec.callee.value.as_ref()?;
         let machine_record = |alias: &str| self.record_type(spec.machine, alias);
         let algorithm_record = |alias: &str| {
@@ -5946,7 +5954,7 @@ impl StaticTarget for KotlinTarget {
                 Some(format!(
                     "{}{}Payload",
                     spec.machine,
-                    filters::to_event_variant(event.to_string())
+                    member_spelling::to_event_variant(event.to_string())
                 ))
             } else {
                 Some(machine_record(alias))
@@ -5970,12 +5978,12 @@ impl StaticTarget for KotlinTarget {
                     )?);
                 }
                 // A text is handed on as the view the algorithm's own parameter takes
-                // ([`crate::forge::generator::algorithm_scalar_param_type`]): the call is typed
+                // ([`crate::forge::payload_fields::algorithm_scalar_param_type`]): the call is typed
                 // by the algorithm's signature, so its argument is spelled for that type.
                 AdapterParam::Scalar(SceType::String) => {
                     declarations.push(format!(
                         "{name}: {}",
-                        crate::forge::generator::algorithm_scalar_param_type(
+                        crate::forge::payload_fields::algorithm_scalar_param_type(
                             Language::Kotlin,
                             &SceType::String,
                         )
@@ -6141,13 +6149,13 @@ impl StaticTarget for KotlinTarget {
     // class, which a bare name could: the generated machine extends the engine,
     // and a variable named `clock` under its own name hides the engine's.
     fn field_name(&self, id: &str) -> String {
-        format!("v{}", filters::to_pascal_case(id.to_string()))
+        format!("v{}", letter_case::to_pascal_case(id.to_string()))
     }
     // The author's name in the case a Kotlin property is written in, and none
     // for a name the language reserves, the class already holds a property by,
     // or a variable is held in: the reader is a property beside the fields.
     fn reader_name(&self, id: &str, _machine: &str) -> Option<String> {
-        let spelled = filters::to_camel_case(id.to_string());
+        let spelled = letter_case::to_camel_case(id.to_string());
         (!crate::reader_names::is_reserved_word(Language::Kotlin, &spelled)
             && !crate::reader_names::kotlin_machine_holds_property(&spelled)
             && !self.holds_a_variable_as(&spelled))
@@ -6160,7 +6168,7 @@ impl StaticTarget for KotlinTarget {
         "isStateActive"
     }
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::kotlin_type(ty).to_string()
+        crate::forge::type_spelling::kotlin_type(ty).to_string()
     }
     fn scalar_view(&self, _ty: &SceType) -> Option<String> {
         None
@@ -6212,7 +6220,7 @@ impl StaticTarget for KotlinTarget {
             .map(|field| {
                 let present = match field.sce_type.present_type() {
                     SceType::Enum(reference) => enum_types[&reference.alias].clone(),
-                    other => crate::forge::generator::kotlin_type(other).to_string(),
+                    other => crate::forge::type_spelling::kotlin_type(other).to_string(),
                 };
                 // An optional field is the optional type over its present
                 // value's (docs/adr/0055).
@@ -6306,7 +6314,7 @@ impl StaticTarget for KotlinTarget {
         )
     }
     fn record_field(&self, id: &str) -> String {
-        crate::forge::generator::event_schema_field_ident(id, Language::Kotlin)
+        crate::forge::local_spelling::event_schema_field_ident(id, Language::Kotlin)
     }
     fn record_value(&self, ty: &str, fields: &[(String, String)]) -> String {
         let args: Vec<String> = fields.iter().map(|(f, v)| format!("{f} = {v}")).collect();
@@ -6315,7 +6323,7 @@ impl StaticTarget for KotlinTarget {
     fn enum_type(&self, machine: &str, alias: &str) -> Option<String> {
         Some(format!(
             "{machine}{}Enum",
-            filters::to_pascal_case(alias.to_string())
+            letter_case::to_pascal_case(alias.to_string())
         ))
     }
     fn enum_variant(&self, _ty: &str, enum_name: &str, variant: &str) -> String {
@@ -6332,7 +6340,7 @@ impl StaticTarget for KotlinTarget {
                 format!(
                     "{}(\"{}\")",
                     self.enum_variant(ty, &model.name, &v.name),
-                    filters::escape_kotlin(v.name.clone())
+                    literal_escape::escape_kotlin(v.name.clone())
                 )
             })
             .collect();
@@ -6340,7 +6348,7 @@ impl StaticTarget for KotlinTarget {
         // accessors, by the same names and shapes (`forge/kotlin/enum.kt.jinja2`):
         // what `<alias>.toNumber` and `<alias>.fromNumber` are lowered to
         // ([`StaticTarget::enum_number_symbols`]).
-        let carrier = crate::forge::generator::kotlin_type(&model.underlying_type);
+        let carrier = crate::forge::type_spelling::kotlin_type(&model.underlying_type);
         let numbers: String = model
             .variants
             .iter()
@@ -6348,7 +6356,7 @@ impl StaticTarget for KotlinTarget {
                 format!(
                     "\x20       {} -> {}\n",
                     self.enum_variant(ty, &model.name, &v.name),
-                    crate::forge::generator::kotlin_literal(
+                    crate::forge::value_spelling::kotlin_literal(
                         &v.value.to_string(),
                         &model.underlying_type
                     )
@@ -6386,7 +6394,7 @@ impl StaticTarget for KotlinTarget {
         )
     }
     fn list_type(&self, elem: &SceType) -> String {
-        format!("List<{}>", crate::forge::generator::kotlin_type(elem))
+        format!("List<{}>", crate::forge::type_spelling::kotlin_type(elem))
     }
     // An immutable `List` is handed out as it is.
     fn list_view(&self, _elem: &SceType, _capacity: Option<u32>) -> Option<String> {
@@ -6461,7 +6469,7 @@ impl StaticTarget for KotlinTarget {
                 .map(|variant| {
                     format!(
                         "\"{}\" -> {ty}.{}; ",
-                        filters::escape_kotlin(variant.name.clone()),
+                        literal_escape::escape_kotlin(variant.name.clone()),
                         self.enum_variant(&ty, &model.name, &variant.name)
                     )
                 })
@@ -6469,7 +6477,7 @@ impl StaticTarget for KotlinTarget {
             Some(format!(
                 "{v}.name().let {{ name -> when (name) {{ {arms}else -> throw \
                  {v}.unknownVariant(name, \"{}\") }} }}",
-                filters::escape_kotlin(alias.to_string())
+                literal_escape::escape_kotlin(alias.to_string())
             ))
         };
         // The reader of a present value of `ty` at the value `v` names.
@@ -6510,7 +6518,7 @@ impl StaticTarget for KotlinTarget {
                     self.record_value(&self.record_type(lift.machine, lift.alias), &members);
                 let defaults = lift.defaults.as_ref().map_or_else(
                     || "null".to_string(),
-                    |json| format!("\"{}\"", filters::escape_kotlin(json.clone())),
+                    |json| format!("\"{}\"", literal_escape::escape_kotlin(json.clone())),
                 );
                 format!(
                     "{PAYLOAD}.liftRecord({text}, {depth}, {path_bound}, {defaults}) {{ r -> \
@@ -6607,11 +6615,11 @@ impl StaticTarget for KotlinTarget {
         format!(
             "raisePlatformError({machine}Event.Error.Execution, ErrorReason.{}, \"{}\")",
             crate::forge::enum_naming::variant_ident(
-                crate::generator::Language::Kotlin,
+                crate::language::Language::Kotlin,
                 ERROR_REASON_ENUM,
                 reason
             ),
-            filters::escape_kotlin(message.to_string())
+            literal_escape::escape_kotlin(message.to_string())
         )
     }
     // The runtime's checked helpers throw `AlgorithmFailure` before the
@@ -6789,7 +6797,7 @@ impl StaticTarget for KotlinTarget {
                     .map(|f| {
                         let read = format!(
                             "{KOTLIN_RECEIVED_VALUE}.{}",
-                            crate::forge::generator::event_schema_field_ident(
+                            crate::forge::local_spelling::event_schema_field_ident(
                                 &f.id,
                                 Language::Kotlin
                             )
@@ -6991,7 +6999,7 @@ fn rust_bound_local(
         {
             format!(
                 "let {local}: {} = {value};",
-                crate::forge::generator::rust_type(scalar)
+                crate::forge::type_spelling::rust_type(scalar)
             )
         }
         _ => format!("let {local} = {value};"),
@@ -7135,7 +7143,7 @@ impl RustHeld {
 }
 
 /// The record the unit of the schema `alias` declares
-/// ([`crate::forge::generator::event_schema_payload_type`]), built field by field
+/// ([`crate::forge::payload_names::event_schema_payload_type`]), built field by field
 /// from `from`, a record the machine holds, or (`payload`) the parts a reader
 /// holds the payload of the event a transition is on as (docs/adr/0124), held as
 /// `held` says. A payload's parts name its fields as the unit's struct does, and
@@ -7157,7 +7165,8 @@ fn rust_record_to_unit(
     payload: bool,
     held: RustHeld,
 ) -> Option<String> {
-    use crate::forge::generator::{event_schema_field_ident, event_schema_payload_type};
+    use crate::forge::local_spelling::event_schema_field_ident;
+    use crate::forge::payload_names::event_schema_payload_type;
     let schema = crossing.plain_schema(alias)?;
     let fields = schema
         .fields
@@ -7197,7 +7206,7 @@ fn rust_record_from_unit(
     from: &str,
     held: RustHeld,
 ) -> Option<String> {
-    use crate::forge::generator::event_schema_field_ident;
+    use crate::forge::local_spelling::event_schema_field_ident;
     let schema = crossing.plain_schema(alias)?;
     let fields = schema
         .fields
@@ -7264,12 +7273,12 @@ const RUST_ALGORITHM_SEED: &str = "sce_algorithm_seed";
 /// (docs/adr/0165, D6, [`StaticTarget::graph_store`]): written where the
 /// machine is built (`rust/state_machine.rs.jinja2`) and lent to each
 /// statement over a graph.
-pub(crate) const RUST_GRAPH_STORE: &str = "sce_graph_store";
+pub const RUST_GRAPH_STORE: &str = "sce_graph_store";
 
 /// The module of the Rust runtime a statement over a graph calls
 /// (docs/adr/0165, D4): the adapter that numbers a graph's tables, searches
 /// them and writes each result by key.
-pub(crate) const RUST_GRAPH: &str = "::sce_forge_runtime::graph";
+pub const RUST_GRAPH: &str = "::sce_forge_runtime::graph";
 
 /// The moves of the runtime's adapter (docs/adr/0165, D5): the working
 /// storage lent, the tables ranked and their arcs built in it, the search
@@ -7286,7 +7295,7 @@ pub(crate) const RUST_GRAPH: &str = "::sce_forge_runtime::graph";
 /// working storage lent, as the code reaches it, and `outcome` spells the
 /// variant of an order's outcome, given the type and the document of the enum
 /// ([`GraphWrite::outcome_enum`]) and the variant's name.
-pub(crate) fn rust_graph_statement(
+pub fn rust_graph_statement(
     statement: &GraphSearch<'_>,
     store: &str,
     outcome: &dyn Fn(&str, &str, &str) -> Option<String>,
@@ -7308,14 +7317,14 @@ pub(crate) fn rust_graph_statement(
     // Each closure binds the entry's key and value only where its own
     // expression reads them; one it does not read is `_`.
     let key = |expression: &str| {
-        if crate::filters::names_word(expression, statement.key.0) {
+        if crate::language_words::names_word(expression, statement.key.0) {
             bound(statement.key)
         } else {
             "_".to_string()
         }
     };
     let row = |expression: &str| match statement.row {
-        Some(row) if crate::filters::names_word(expression, row.0) => bound(row),
+        Some(row) if crate::language_words::names_word(expression, row.0) => bound(row),
         _ => "_".to_string(),
     };
     let end = |vertex: &str| {
@@ -7424,7 +7433,7 @@ pub(crate) fn rust_graph_statement(
 /// `outcome` is written as, and how each lane's runtime spells the answer. One
 /// table for a machine's statement and an algorithm's, on every lane
 /// ([`crate::forge::rust_algorithm_map`], [`c11_outcome_variant`]).
-pub(crate) struct MapOutcomes {
+pub struct MapOutcomes {
     /// The standard enum document that declares the variants
     /// (`sce:std/collection/<document>.scxml`).
     pub document: &'static str,
@@ -7441,7 +7450,7 @@ pub(crate) struct MapOutcomes {
 }
 
 /// What a put answers.
-pub(crate) const PUT_OUTCOMES: MapOutcomes = MapOutcomes {
+pub const PUT_OUTCOMES: MapOutcomes = MapOutcomes {
     document: "put_outcome",
     variants: &["inserted", "replaced", "full"],
     rust: "PutOutcome",
@@ -7450,7 +7459,7 @@ pub(crate) const PUT_OUTCOMES: MapOutcomes = MapOutcomes {
 };
 
 /// What a remove answers.
-pub(crate) const REMOVE_OUTCOMES: MapOutcomes = MapOutcomes {
+pub const REMOVE_OUTCOMES: MapOutcomes = MapOutcomes {
     document: "remove_outcome",
     variants: &["removed", "absent"],
     rust: "RemoveOutcome",
@@ -7460,7 +7469,7 @@ pub(crate) const REMOVE_OUTCOMES: MapOutcomes = MapOutcomes {
 
 /// `text` as a Rust string literal.
 fn rust_text(text: &str) -> String {
-    format!("\"{}\"", filters::escape_rust(text.to_string()))
+    format!("\"{}\"", literal_escape::escape_rust(text.to_string()))
 }
 
 /// The module of the Rust unit of the test template named `unit`, as the
@@ -7468,11 +7477,11 @@ fn rust_text(text: &str) -> String {
 /// where its own generation put its `Value`, `matches` and `value`
 /// (`forge/rust/test_template.rs.jinja2`).
 fn rust_test_template_module(unit: &str) -> String {
-    crate::forge::generator::forge_import_identity(
+    crate::forge::import_identity::forge_import_identity(
         unit,
         &Language::Rust,
         false,
-        &crate::ForgeCompileOptions::default(),
+        &crate::compile_options::ForgeCompileOptions::default(),
     )
     .namespace
 }
@@ -7495,9 +7504,9 @@ impl RustTarget<'_> {
         let held = copies.map_or_else(String::new, |copies| {
             format!(
                 "\nself.taken_message = {machine}Payload::{}({});",
-                filters::to_event_variant(template.event.clone()),
+                member_spelling::to_event_variant(template.event.clone()),
                 self.record_value(
-                    &crate::forge::generator::rust_payload_struct(machine, &template.event),
+                    &crate::forge::payload_names::rust_payload_struct(machine, &template.event),
                     copies
                 )
             )
@@ -7516,20 +7525,20 @@ impl RustTarget<'_> {
     /// the build names for its unit, where it names one
     /// ([`crate::forge::extern_unit::ExternUnits::options_for`], the one
     /// resolution the C++ target reads too), and the sibling's otherwise.
-    fn unit_options(&self, document: &str) -> crate::ForgeCompileOptions {
+    fn unit_options(&self, document: &str) -> crate::compile_options::ForgeCompileOptions {
         self.externs
             .map(|units| units.options_for(document))
             .unwrap_or_default()
     }
 
     /// The import identity of the unit of `document`, a stateful one where
-    /// `is_stateful` ([`crate::forge::generator::forge_import_identity`]).
+    /// `is_stateful` ([`crate::forge::import_identity::forge_import_identity`]).
     fn unit_identity(
         &self,
         document: &str,
         is_stateful: bool,
-    ) -> crate::forge::generator::ImportIdentity {
-        crate::forge::generator::forge_import_identity(
+    ) -> crate::forge::import_identity::ImportIdentity {
+        crate::forge::import_identity::forge_import_identity(
             document,
             &Language::Rust,
             is_stateful,
@@ -7602,7 +7611,10 @@ impl RustTarget<'_> {
                 MapPathStep::Field(field) => {
                     place = format!(
                         "{place}.{}",
-                        crate::forge::generator::event_schema_field_ident(field, Language::Rust)
+                        crate::forge::local_spelling::event_schema_field_ident(
+                            field,
+                            Language::Rust
+                        )
                     );
                     lent = false;
                 }
@@ -7641,7 +7653,7 @@ fn rust_json_site(site: &crate::forge::value_type::JsonSite) -> String {
                 };
                 format!(
                     "{RUST_JSON}::Member {{ name: \"{}\", slot: {slot} }}",
-                    filters::escape_rust(member.name.clone())
+                    literal_escape::escape_rust(member.name.clone())
                 )
             })
             .collect();
@@ -7674,7 +7686,7 @@ fn rust_json_site(site: &crate::forge::value_type::JsonSite) -> String {
                 .map(|case| {
                     format!(
                         "{RUST_JSON}::CasePlan {{ variant: \"{}\", members: {} }}",
-                        filters::escape_rust(case.variant.clone()),
+                        literal_escape::escape_rust(case.variant.clone()),
                         members(&case.members)
                     )
                 })
@@ -7728,7 +7740,7 @@ fn rust_json_present(ty: &str, fields: &[(usize, String)]) -> String {
 pub(crate) fn rust_enum_type(machine: &str, alias: &str) -> String {
     format!(
         "{machine}{}Enum",
-        filters::to_pascal_case(alias.to_string())
+        letter_case::to_pascal_case(alias.to_string())
     )
 }
 
@@ -7774,9 +7786,9 @@ impl StaticTarget for RustTarget<'_> {
     fn render_log(&self, machine: &str, template: &str, location: &str) -> Option<String> {
         Some(format!(
             "::sce_rust_runtime::sce_log_info!(\"[sce] {}: <sce:render template=\\\"{}\\\"> wrote {}\");",
-            filters::escape_rust(machine.to_string()),
-            filters::escape_rust(template.to_string()),
-            filters::escape_rust(location.to_string())
+            literal_escape::escape_rust(machine.to_string()),
+            literal_escape::escape_rust(template.to_string()),
+            literal_escape::escape_rust(location.to_string())
         ))
     }
     fn lowers_state_calls(&self) -> bool {
@@ -7791,7 +7803,7 @@ impl StaticTarget for RustTarget<'_> {
         true
     }
     // `core`'s `Option<T>` (docs/adr/0055, section 5): the type is the default
-    // spelling ([`crate::forge::generator::optional_of`]), and each value and
+    // spelling ([`crate::forge::type_spelling::optional_of`]), and each value and
     // construct one of [`crate::forge::rust_optional`]'s, which the expression
     // emitter spells the same way.
     fn optional_none(&self, _present: &str) -> Option<String> {
@@ -7913,7 +7925,7 @@ impl StaticTarget for RustTarget<'_> {
     // adapters are.
     fn enum_crossing_def(&self, ty: &str, model: &EnumModel) -> Option<String> {
         let (to, from) = enum_crossing_function_names(ty);
-        let document = crate::forge::generator::enum_qualified_type(&model.name, Language::Rust);
+        let document = crate::forge::unit_names::enum_qualified_type(&model.name, Language::Rust);
         let into = self.enum_crossing(ty, model, "v", Crossing::ToAlgorithm)?;
         let back = self.enum_crossing(ty, model, "v", Crossing::FromAlgorithm)?;
         Some(format!(
@@ -7933,7 +7945,7 @@ impl StaticTarget for RustTarget<'_> {
     // algorithm, so what it does cannot reach the machine's state except through
     // what it returns, and a variable is replaced only when the call succeeded.
     fn state_adapter(&self, spec: &AdapterSpec<'_>) -> Option<String> {
-        use crate::forge::generator::event_schema_payload_type;
+        use crate::forge::payload_names::event_schema_payload_type;
         let value = spec.callee.value.as_ref()?;
         let plain = |alias: &str| plain_schema(spec, alias);
         let scalar_ok = plain_scalar;
@@ -7968,7 +7980,7 @@ impl StaticTarget for RustTarget<'_> {
         let held_record = |alias: &str, code: char| -> Option<String> {
             if code == 'p' {
                 let event = spec.payload_events.get(alias)?;
-                Some(crate::forge::generator::rust_data_type(
+                Some(crate::forge::payload_names::rust_data_type(
                     spec.machine,
                     event,
                     plain(alias)?,
@@ -8000,14 +8012,17 @@ impl StaticTarget for RustTarget<'_> {
                     )?);
                 }
                 // A text is handed on as the view the algorithm's own parameter takes
-                // ([`crate::forge::generator::algorithm_scalar_param_type`]): the call is typed
+                // ([`crate::forge::payload_fields::algorithm_scalar_param_type`]): the call is typed
                 // by the algorithm's signature, so its argument is spelled for that type.
                 // A byte string is handed on the same way, as the `&[u8]` its
                 // parameter takes (docs/adr/0184, D2).
                 AdapterParam::Scalar(ty @ (SceType::String | SceType::Bytes)) => {
                     declarations.push(format!(
                         "{name}: {}",
-                        crate::forge::generator::algorithm_scalar_param_type(Language::Rust, ty)
+                        crate::forge::payload_fields::algorithm_scalar_param_type(
+                            Language::Rust,
+                            ty
+                        )
                     ));
                     arguments.push(name);
                 }
@@ -8345,14 +8360,14 @@ impl StaticTarget for RustTarget<'_> {
     // declares it by from meeting a parameter of the constructor, as every
     // other target's member is kept (docs/adr/0213).
     fn field_name(&self, id: &str) -> String {
-        format!("v_{}", filters::to_snake_case(id.to_string()))
+        format!("v_{}", letter_case::to_snake_case(id.to_string()))
     }
     // A host reads a published variable through a method of the author's
     // spelling, which is withheld where the policy already has a method of
     // that name (`new`, `actions`, `accept_params`): the snapshot's data
     // still holds the variable.
     fn reader_name(&self, id: &str, _machine: &str) -> Option<String> {
-        let spelled = filters::to_snake_case(id.to_string());
+        let spelled = letter_case::to_snake_case(id.to_string());
         (!crate::reader_names::rust_policy_holds_method(&spelled)).then_some(spelled)
     }
     fn field_ref(&self, name: &str) -> String {
@@ -8362,7 +8377,7 @@ impl StaticTarget for RustTarget<'_> {
         "self.is_state_active"
     }
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::rust_type(ty).to_string()
+        crate::forge::type_spelling::rust_type(ty).to_string()
     }
     // An owned string or byte buffer is lent, not moved out of the machine.
     fn scalar_view(&self, ty: &SceType) -> Option<String> {
@@ -8434,7 +8449,7 @@ impl StaticTarget for RustTarget<'_> {
                     (SceType::Bytes, Some(bound)) => {
                         crate::forge::composed_lowering::rust_bytes_type(bound)
                     }
-                    (other, _) => crate::forge::generator::rust_type(other).to_string(),
+                    (other, _) => crate::forge::type_spelling::rust_type(other).to_string(),
                 };
                 // An optional field is held in the optional type over its present
                 // value's (docs/adr/0055).
@@ -8720,7 +8735,7 @@ impl StaticTarget for RustTarget<'_> {
                 format!(
                     "            Self::{} => \"{}\",\n",
                     self.enum_variant(ty, &model.name, &v.name),
-                    filters::escape_rust(v.name.clone())
+                    literal_escape::escape_rust(v.name.clone())
                 )
             })
             .collect();
@@ -8734,7 +8749,7 @@ impl StaticTarget for RustTarget<'_> {
             .map(|v| {
                 format!(
                     "            \"{}\" => Some(Self::{}),\n",
-                    filters::escape_rust(v.name.clone()),
+                    literal_escape::escape_rust(v.name.clone()),
                     self.enum_variant(ty, &model.name, &v.name)
                 )
             })
@@ -8743,7 +8758,7 @@ impl StaticTarget for RustTarget<'_> {
         // accessors, by the same names and shapes (`forge/rust/enum.rs.jinja2`):
         // what `<alias>.toNumber` and `<alias>.fromNumber` are lowered to
         // ([`StaticTarget::enum_number_symbols`]), read or not.
-        let carrier = crate::forge::generator::rust_type(&model.underlying_type);
+        let carrier = crate::forge::type_spelling::rust_type(&model.underlying_type);
         let numbers: String = model
             .variants
             .iter()
@@ -8805,7 +8820,10 @@ impl StaticTarget for RustTarget<'_> {
     // A host reads the elements, never the machine's own list, so it cannot
     // change the list the machine holds.
     fn list_view(&self, elem: &SceType, _capacity: Option<u32>) -> Option<String> {
-        Some(format!("[{}]", crate::forge::generator::rust_type(elem)))
+        Some(format!(
+            "[{}]",
+            crate::forge::type_spelling::rust_type(elem)
+        ))
     }
     fn record_list_type(&self, _record: &str) -> String {
         unreachable!("a Rust list's type names its bound, declared through `bounded_record_list`")
@@ -8826,7 +8844,7 @@ impl StaticTarget for RustTarget<'_> {
         let capacity = capacity.expect("a list variable declares its bound where it is read");
         BoundedList {
             ty: crate::forge::composed_lowering::rust_bounded_list(
-                crate::forge::generator::rust_type(elem),
+                crate::forge::type_spelling::rust_type(elem),
                 capacity,
             ),
             def: None,
@@ -9067,7 +9085,7 @@ impl StaticTarget for RustTarget<'_> {
         } else {
             format!(
                 "::sce_rust_runtime::sce_log_info!(\"{{}}: {{:?}}\", \"{}\", {value});",
-                filters::escape_rust(label.to_string())
+                literal_escape::escape_rust(label.to_string())
             )
         }
     }
@@ -9124,7 +9142,7 @@ impl StaticTarget for RustTarget<'_> {
             })
         };
         let path_bound = lift.path_bound()?;
-        let schema = filters::escape_rust(lift.alias.to_string());
+        let schema = literal_escape::escape_rust(lift.alias.to_string());
         // The call that reads the text: a record field by field through
         // `lift_record`, or a value whole through `lift_value`, by the reader
         // a delivery's field of its type is read by (docs/adr/0092, section
@@ -9151,7 +9169,7 @@ impl StaticTarget for RustTarget<'_> {
                     self.record_value(&self.record_type(lift.machine, lift.alias), &members);
                 let defaults = lift.defaults.as_ref().map_or_else(
                     || "None".to_string(),
-                    |json| format!("Some(\"{}\")", filters::escape_rust(json.clone())),
+                    |json| format!("Some(\"{}\")", literal_escape::escape_rust(json.clone())),
                 );
                 format!(
                     "{PAYLOAD}::lift_record(&{text}, \"{schema}\", {depth}, {path_bound}, \
@@ -9184,7 +9202,7 @@ impl StaticTarget for RustTarget<'_> {
             .map(|v| {
                 format!(
                     "{PAYLOAD}::RefusalCode::{} => {code_ty}::{}, ",
-                    filters::to_pascal_case(v.name.clone()),
+                    letter_case::to_pascal_case(v.name.clone()),
                     self.enum_variant(&code_ty, &code_model.name, &v.name)
                 )
             })
@@ -9311,7 +9329,7 @@ impl StaticTarget for RustTarget<'_> {
         };
         let plan = format!(
             "SCE_JSON_PLAN_{}",
-            filters::to_snake_case(print.alias.to_string()).to_uppercase()
+            letter_case::to_snake_case(print.alias.to_string()).to_uppercase()
         );
         let mut defs = vec![(
             plan.clone(),
@@ -9373,10 +9391,14 @@ impl StaticTarget for RustTarget<'_> {
                 return None;
             };
             let ty = match payload.entries {
-                Some(schema) => {
-                    crate::forge::generator::rust_data_type(print.machine, payload.event, schema)
+                Some(schema) => crate::forge::payload_names::rust_data_type(
+                    print.machine,
+                    payload.event,
+                    schema,
+                ),
+                None => {
+                    crate::forge::payload_names::rust_payload_struct(print.machine, payload.event)
                 }
-                None => crate::forge::generator::rust_payload_struct(print.machine, payload.event),
             };
             let mut fields: Vec<(usize, String)> = root
                 .members
@@ -9528,7 +9550,7 @@ impl StaticTarget for RustTarget<'_> {
         let id = match send.id {
             Some(id) => format!(
                 "::core::option::Option::Some(\"{}\")",
-                filters::escape_rust(id.to_string())
+                literal_escape::escape_rust(id.to_string())
             ),
             None => "::core::option::Option::None".to_string(),
         };
@@ -9538,7 +9560,7 @@ impl StaticTarget for RustTarget<'_> {
                  &{link}Outbound::{}({value}))",
                 send.slot,
                 send.generation,
-                filters::to_pascal_case(send.event.to_string())
+                letter_case::to_pascal_case(send.event.to_string())
             )
         };
         Some(match send.value_failed {
@@ -9827,7 +9849,7 @@ impl StaticTarget for RustTarget<'_> {
                     .map(|variant| {
                         format!(
                             "::sce_rust_runtime::{runtime}::{} => {ty}::{}",
-                            filters::to_pascal_case((*variant).to_string()),
+                            letter_case::to_pascal_case((*variant).to_string()),
                             self.enum_variant(ty, document, variant)
                         )
                     })
@@ -9890,7 +9912,7 @@ impl StaticTarget for RustTarget<'_> {
         let field = self.field_name(id);
         // The circuit and its two methods are the generator's own names, built
         // from the author's spelling of the variable.
-        let stem = filters::to_snake_case(id.to_string());
+        let stem = letter_case::to_snake_case(id.to_string());
         let row = rust_record_from_unit(self, crossing, &view.row, "v", RustHeld::Owned)?;
         let tables = view
             .tables
@@ -9902,7 +9924,7 @@ impl StaticTarget for RustTarget<'_> {
                     .reads
                     .iter()
                     .chain(std::iter::once(&table.table))
-                    .map(|part| filters::to_snake_case(part.clone()))
+                    .map(|part| letter_case::to_snake_case(part.clone()))
                     .collect::<Vec<_>>()
                     .join("_"),
                 set: table.set,
@@ -10173,7 +10195,7 @@ impl StaticTarget for RustTarget<'_> {
         let call = self.callee(order.callee)?.call;
         let name = format!(
             "{machine}{}Order",
-            filters::to_pascal_case(order.alias.to_string())
+            letter_case::to_pascal_case(order.alias.to_string())
         );
         let spelled = crate::forge::map_order::RustOrder {
             runtime: "::sce_rust_runtime",
@@ -10249,7 +10271,7 @@ impl StaticTarget for RustTarget<'_> {
             MapUnitPart::Record { alias, schema } => (
                 format!(
                     "{}{}",
-                    crate::forge::generator::event_schema_payload_type(
+                    crate::forge::payload_names::event_schema_payload_type(
                         &schema.name,
                         Language::Rust
                     ),
@@ -10260,7 +10282,7 @@ impl StaticTarget for RustTarget<'_> {
                 enum_crossing_function_names(&self.record_type(machine, alias)),
             ),
             MapUnitPart::Enum { alias, model } => (
-                crate::forge::generator::enum_qualified_type(&model.name, Language::Rust),
+                crate::forge::unit_names::enum_qualified_type(&model.name, Language::Rust),
                 self.enum_crossing_names(&self.enum_type(machine, alias)?)?,
             ),
         };
@@ -10308,7 +10330,7 @@ impl StaticTarget for RustTarget<'_> {
     fn payload_key_def(&self, machine: &str, event: &str, schema: &EntrySchema) -> Option<String> {
         let fields: Vec<String> = schema.fields.iter().map(|f| f.id.clone()).collect();
         self.map_key_record_def(
-            &crate::forge::generator::rust_data_type(machine, event, schema),
+            &crate::forge::payload_names::rust_data_type(machine, event, schema),
             &fields,
             schema,
         )
@@ -10386,13 +10408,13 @@ impl StaticTarget for RustTarget<'_> {
         format!(
             "engine.raise_platform_error({machine}Event::{}, \
              ::sce_rust_runtime::ErrorReason::{}, \"{}\");",
-            filters::to_event_variant("error.execution".to_string()),
+            member_spelling::to_event_variant("error.execution".to_string()),
             crate::forge::enum_naming::variant_ident(
-                crate::generator::Language::Rust,
+                crate::language::Language::Rust,
                 ERROR_REASON_ENUM,
                 reason
             ),
-            filters::escape_rust(message.to_string())
+            literal_escape::escape_rust(message.to_string())
         )
     }
     // The checked helpers answer through `?`, which needs a `Result` to
@@ -10456,8 +10478,8 @@ impl StaticTarget for RustTarget<'_> {
     fn payload_guard(&self, machine: &str, event: &str, lowered: &str) -> String {
         format!(
             "matches!(sce_event_data, {}::{}(ev) if {lowered})",
-            crate::forge::generator::rust_event_data_enum(machine),
-            filters::to_event_variant(event.to_string())
+            crate::forge::payload_names::rust_event_data_enum(machine),
+            member_spelling::to_event_variant(event.to_string())
         )
     }
     // The runtime's `ScriptValue` is what its wire helpers render both the
@@ -10583,7 +10605,7 @@ impl StaticTarget for RustTarget<'_> {
                                     f.id.clone(),
                                     format!(
                                         "{RUST_RECEIVED_VALUE}.{}",
-                                        crate::forge::generator::event_schema_field_ident(
+                                        crate::forge::local_spelling::event_schema_field_ident(
                                             &f.id,
                                             Language::Rust
                                         )
@@ -10649,7 +10671,7 @@ impl StaticTarget for RustTarget<'_> {
             "let ev = match &self.taken_message {{ {machine}Payload::{}(ev) => ev.clone(), _ => \
              unreachable!(\"a receive branch holds the message it took before its content \
              runs\") }};",
-            filters::to_event_variant(event.to_string())
+            member_spelling::to_event_variant(event.to_string())
         )
     }
     // A duration is whole microseconds (§3.3), the runtime's `Duration`, a
@@ -10711,7 +10733,7 @@ impl StaticTarget for RustTarget<'_> {
     // then the value by its `Debug` formatting, an optional one by its present
     // value or `null`.
     fn test_log(&self, label: &str, value: Option<&str>, ty: InferredType) -> Option<String> {
-        let label = filters::escape_rust(label.to_string());
+        let label = literal_escape::escape_rust(label.to_string());
         Some(match value {
             None => format!("{RUST_TEST_CONTEXT}.log(\"{label}\");"),
             Some(value) => {
@@ -10745,7 +10767,7 @@ impl StaticTarget for RustTarget<'_> {
         let (type_name, canonical) = match message.octets {
             Some(max) => (
                 rust_text(&crate::forge::model::octets_type_name(max)),
-                crate::forge::generator::rust_octets_canonical(&unit),
+                crate::forge::rust_canonical::rust_octets_canonical(&unit),
             ),
             None => (format!("{unit}::TYPE"), format!("{unit}::canonical")),
         };
@@ -11188,7 +11210,7 @@ fn names(scope: &StaticScope, target: &dyn StaticTarget) -> Vec<(String, String)
 /// (docs/adr/0055) — by a backend, `lang`, that does not lower one yet: the one
 /// wording every such refusal takes, whatever kind of document holds the value,
 /// so an author reads by the same words which backend has its step to come.
-pub(crate) fn optional_not_lowered(what: &str, lang: &str) -> GenerateError {
+pub fn optional_not_lowered(what: &str, lang: &str) -> GenerateError {
     GenerateError::unsupported(format!(
         "{what}: an optional value has no {lang} lowering yet"
     ))
@@ -11198,7 +11220,7 @@ pub(crate) fn optional_not_lowered(what: &str, lang: &str) -> GenerateError {
 /// that a lowering in `position` does not hold yet (docs/adr/0086, section 7.3):
 /// the wording the reader of the type refuses a composition in
 /// ([`crate::forge::value_type::Composition::sentence`]).
-pub(crate) fn composition_not_lowered(
+pub fn composition_not_lowered(
     element: &str,
     part: &crate::forge::model::AlgorithmValueType,
     position: &str,
@@ -12679,7 +12701,9 @@ fn static_input(
         // suffix, so its zero is spelled for the type.
         _ => {
             let zero = match target.expr_target().language() {
-                Some(Language::Kotlin) => crate::forge::generator::kotlin_default(held).to_string(),
+                Some(Language::Kotlin) => {
+                    crate::forge::value_spelling::kotlin_default(held).to_string()
+                }
                 Some(
                     Language::Rust
                     | Language::Cpp
@@ -15015,10 +15039,10 @@ pub fn lower(
                 done.content = crate::model::DoneDataContent::None;
             }
             // Inline `<content>` is the event's data as written, finished here
-            // ([`crate::filters::static_content_wire`]) as a `<send>`'s is: the
+            // ([`crate::inline_content::static_content_wire`]) as a `<send>`'s is: the
             // machine has no engine to evaluate the text with (§scxml-5.5).
             if let crate::model::DoneDataContent::InlineText(text) = &done.content {
-                done.native_content = crate::filters::static_content_wire(text);
+                done.native_content = crate::inline_content::static_content_wire(text);
                 // Where the text is written, for a backend that runs the
                 // document's own `<content>`: the same finished text, which an
                 // engine then reads as the string it spells and not as the value
@@ -16650,7 +16674,7 @@ fn striped_field(
             ))
         })?;
     let name = target.field_name(&var.id);
-    let runs = filters::to_snake_case(var.id.clone());
+    let runs = letter_case::to_snake_case(var.id.clone());
     Ok(StaticField {
         id: var.id.clone(),
         init: format!("sce_open_{name}"),
@@ -18525,7 +18549,7 @@ fn write_variants(text: &mut String, model: &SCXMLModel, alias: &str, holder: &s
 /// ([`crate::model::InvokeSessionCommon::child_takes_map_seed`]), computed by
 /// this function when the child's document was parsed, so a grandchild is
 /// judged by the same rule without being read twice.
-pub(crate) fn takes_map_seed(model: &SCXMLModel, dir: Option<&std::path::Path>) -> bool {
+pub fn takes_map_seed(model: &SCXMLModel, dir: Option<&std::path::Path>) -> bool {
     holds_map(model)
         || dir.is_some_and(|dir| {
             crate::forge::static_imports::imports_one_that_takes_map_seed(model, dir)
@@ -18672,7 +18696,7 @@ pub(crate) fn a_tree_can_hold(model: &SCXMLModel) -> bool {
 /// A child's answer is read from what the parse recorded on its `<invoke>`
 /// ([`crate::model::InvokeSessionCommon::child_swift_saves`]), which this function
 /// computed when the child's own document was parsed.
-pub(crate) fn a_swift_tree_can_hold(model: &SCXMLModel) -> bool {
+pub fn a_swift_tree_can_hold(model: &SCXMLModel) -> bool {
     a_tree_can_hold(model)
         && model
             .states
@@ -19886,18 +19910,18 @@ const CPP_RECEIVED_VALUE: &str = "sceValue";
 
 /// `text` as a C++ string literal.
 fn cpp_text(text: &str) -> String {
-    format!("\"{}\"", filters::escape_cpp(text.to_string()))
+    format!("\"{}\"", literal_escape::escape_cpp(text.to_string()))
 }
 
 /// The namespace of the C++ unit of the test template named `unit`, from the
 /// global namespace: where its own generation put its `Value`, `match` and
 /// `value` (`forge/cpp/test_template.h.jinja2`).
 fn cpp_test_template_namespace(unit: &str) -> String {
-    let identity = crate::forge::generator::forge_import_identity(
+    let identity = crate::forge::import_identity::forge_import_identity(
         unit,
         &Language::Cpp,
         false,
-        &crate::ForgeCompileOptions::default(),
+        &crate::compile_options::ForgeCompileOptions::default(),
     );
     format!("::{}", identity.namespace)
 }
@@ -19928,8 +19952,13 @@ impl CppTarget<'_> {
             .externs
             .map(|units| units.options_for(document))
             .unwrap_or_default();
-        crate::forge::generator::forge_import_identity(document, &Language::Cpp, false, &options)
-            .include_stmt
+        crate::forge::import_identity::forge_import_identity(
+            document,
+            &Language::Cpp,
+            false,
+            &options,
+        )
+        .include_stmt
     }
 
     /// docs/SCE_TEST_PROFILE.md §12.3: the block taking the receive branch on
@@ -19962,7 +19991,7 @@ impl CppTarget<'_> {
                 .collect();
             format!(
                 "{copies}    pendingPayloadTag_ = {machine}PayloadTag::{};\n",
-                filters::to_event_variant(template.event.clone())
+                member_spelling::to_event_variant(template.event.clone())
             )
         });
         format!(
@@ -20219,9 +20248,9 @@ impl StaticTarget for CppTarget<'_> {
     fn render_log(&self, machine: &str, template: &str, location: &str) -> Option<String> {
         Some(format!(
             "SCE_LOG_INFO(\"[sce] {}: <sce:render template=\\\"{}\\\"> wrote {}\");",
-            filters::escape_cpp(machine.to_string()),
-            filters::escape_cpp(template.to_string()),
-            filters::escape_cpp(location.to_string())
+            literal_escape::escape_cpp(machine.to_string()),
+            literal_escape::escape_cpp(template.to_string()),
+            literal_escape::escape_cpp(location.to_string())
         ))
     }
     fn lowers_state_calls(&self) -> bool {
@@ -20236,7 +20265,7 @@ impl StaticTarget for CppTarget<'_> {
         true
     }
     // `std::optional<T>` (docs/adr/0055, section 5): the type is the default
-    // spelling ([`crate::forge::generator::optional_of`]), and each whole value
+    // spelling ([`crate::forge::type_spelling::optional_of`]), and each whole value
     // names it, so a value computed into a local is of the place's own type.
     fn optional_none(&self, present: &str) -> Option<String> {
         Some(format!("{}()", self.optional_type(present)?))
@@ -20401,7 +20430,7 @@ impl StaticTarget for CppTarget<'_> {
     // every variant a call of an algorithm crosses by.
     fn enum_crossing_def(&self, ty: &str, model: &EnumModel) -> Option<String> {
         let (to, from) = enum_crossing_function_names(ty);
-        let document = crate::forge::generator::enum_qualified_type(&model.name, Language::Cpp);
+        let document = crate::forge::unit_names::enum_qualified_type(&model.name, Language::Cpp);
         let into = self.enum_crossing(ty, model, "v", Crossing::ToAlgorithm)?;
         let back = self.enum_crossing(ty, model, "v", Crossing::FromAlgorithm)?;
         Some(format!(
@@ -20419,9 +20448,9 @@ impl StaticTarget for CppTarget<'_> {
     // machine's state.
     fn state_adapter(&self, spec: &AdapterSpec<'_>) -> Option<String> {
         use crate::forge::composed_lowering::{CPP_ALGORITHM_STORAGE, CPP_MACHINE_STORAGE};
-        use crate::forge::generator::{
-            cpp_positional_init, event_schema_field_ident, event_schema_payload_type,
-        };
+        use crate::forge::local_spelling::event_schema_field_ident;
+        use crate::forge::payload_names::event_schema_payload_type;
+        use crate::forge::value_spelling::cpp_positional_init;
         let value = spec.callee.value.as_ref()?;
         let machine_record = |alias: &str| self.record_type(spec.machine, alias);
         // The algorithm holds a record that holds a text in its own storage, the
@@ -20499,12 +20528,12 @@ impl StaticTarget for CppTarget<'_> {
                     )?);
                 }
                 // A text is handed on as the view the algorithm's own parameter takes
-                // ([`crate::forge::generator::algorithm_scalar_param_type`]): the call is typed
+                // ([`crate::forge::payload_fields::algorithm_scalar_param_type`]): the call is typed
                 // by the algorithm's signature, so its argument is spelled for that type.
                 AdapterParam::Scalar(SceType::String) => {
                     declarations.push(format!(
                         "{} {name}",
-                        crate::forge::generator::algorithm_scalar_param_type(
+                        crate::forge::payload_fields::algorithm_scalar_param_type(
                             Language::Cpp,
                             &SceType::String,
                         )
@@ -20535,7 +20564,7 @@ impl StaticTarget for CppTarget<'_> {
                 AdapterParam::Optional(ty) => {
                     let held = match ty {
                         SceType::String => self.optional_type(
-                            &crate::forge::generator::algorithm_scalar_param_type(
+                            &crate::forge::payload_fields::algorithm_scalar_param_type(
                                 Language::Cpp,
                                 ty,
                             ),
@@ -20554,7 +20583,7 @@ impl StaticTarget for CppTarget<'_> {
                         format!(
                             "{}{}Payload",
                             spec.machine,
-                            filters::to_event_variant(event.to_string())
+                            member_spelling::to_event_variant(event.to_string())
                         )
                     } else {
                         let machine = machine_record(alias);
@@ -20607,7 +20636,7 @@ impl StaticTarget for CppTarget<'_> {
                             format!(
                                 "{}{}Payload",
                                 spec.machine,
-                                filters::to_event_variant(event.to_string())
+                                member_spelling::to_event_variant(event.to_string())
                             )
                         } else {
                             lent(&machine, index).unwrap_or(machine)
@@ -20626,7 +20655,7 @@ impl StaticTarget for CppTarget<'_> {
                     declarations.push(format!(
                         "const {} {name}",
                         crate::forge::composed_lowering::cpp_held_list_view(
-                            crate::forge::generator::cpp_type(ty),
+                            crate::forge::type_spelling::cpp_type(ty),
                             lent_list_bound(spec, index)
                         )
                     ));
@@ -20714,7 +20743,7 @@ impl StaticTarget for CppTarget<'_> {
             // 16.12), of the machine's own records where it is one of records.
             StaticSlot::ScalarList(ty) if plain_scalar(ty) => {
                 crate::forge::composed_lowering::cpp_algorithm_list(
-                    crate::forge::generator::cpp_type(ty),
+                    crate::forge::type_spelling::cpp_type(ty),
                     value.max_size?,
                 )
             }
@@ -20844,7 +20873,7 @@ impl StaticTarget for CppTarget<'_> {
     // A prefix keeps a variable's member from meeting another member of the
     // policy, which a bare name could (`state`, `engine`).
     fn field_name(&self, id: &str) -> String {
-        format!("v_{}", filters::to_snake_case(id.to_string()))
+        format!("v_{}", letter_case::to_snake_case(id.to_string()))
     }
     // C++ keeps the author's spelling for a reader, as every typed reader of
     // the language does (`crate::reader_names`), and gives none to a name the
@@ -20863,7 +20892,7 @@ impl StaticTarget for CppTarget<'_> {
         "isStateActive"
     }
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::cpp_type(ty).to_string()
+        crate::forge::type_spelling::cpp_type(ty).to_string()
     }
     // A string or a byte string is lent to the host as a view of what the
     // machine holds, which copies nothing out of it and through which no host
@@ -20924,7 +20953,7 @@ impl StaticTarget for CppTarget<'_> {
                     (SceType::Enum(reference), _) => enum_types[&reference.alias].clone(),
                     (SceType::String, Some(bound)) => self.held.text(bound),
                     (SceType::Bytes, Some(bound)) => self.held.bytes(bound),
-                    (other, _) => crate::forge::generator::cpp_type(other).to_string(),
+                    (other, _) => crate::forge::type_spelling::cpp_type(other).to_string(),
                 };
                 // An optional field is held in the optional type over its
                 // present value's (docs/adr/0055).
@@ -20998,7 +21027,7 @@ impl StaticTarget for CppTarget<'_> {
                 };
                 format!(
                     "    members.set(\"{}\", {saved});\n",
-                    filters::escape_cpp(field.id.clone())
+                    literal_escape::escape_cpp(field.id.clone())
                 )
             })
             .collect();
@@ -21030,7 +21059,7 @@ impl StaticTarget for CppTarget<'_> {
                     EntryType::Scalar(_) => reader,
                 };
                 crate::forge::composed_lowering::cpp_saved_field_read(
-                    &format!("\"{}\"", filters::escape_cpp(field.id.clone())),
+                    &format!("\"{}\"", literal_escape::escape_cpp(field.id.clone())),
                     &self.record_field(&field.id),
                     &read,
                 )
@@ -21050,20 +21079,20 @@ impl StaticTarget for CppTarget<'_> {
     // The schema's id spelled as this file's payload structs spell their
     // fields: one file, one spelling of a schema field.
     fn record_field(&self, id: &str) -> String {
-        crate::forge::generator::event_schema_field_ident(id, Language::Cpp)
+        crate::forge::local_spelling::event_schema_field_ident(id, Language::Cpp)
     }
     // Every caller hands every schema field, in the schema's order, which is the
     // order [`Self::record_def`] declares the struct: so by position.
     fn record_value(&self, ty: &str, fields: &[(String, String)]) -> String {
         format!(
             "{ty}{{{}}}",
-            crate::forge::generator::cpp_positional_init(fields)
+            crate::forge::value_spelling::cpp_positional_init(fields)
         )
     }
     fn enum_type(&self, machine: &str, alias: &str) -> Option<String> {
         Some(format!(
             "{machine}{}Enum",
-            filters::to_pascal_case(alias.to_string())
+            letter_case::to_pascal_case(alias.to_string())
         ))
     }
     fn enum_variant(&self, _ty: &str, enum_name: &str, variant: &str) -> String {
@@ -21092,7 +21121,7 @@ impl StaticTarget for CppTarget<'_> {
                 format!(
                     "    case {ty}::{}: return \"{}\";\n",
                     self.enum_variant(ty, &model.name, &v.name),
-                    filters::escape_cpp(v.name.clone())
+                    literal_escape::escape_cpp(v.name.clone())
                 )
             })
             .collect();
@@ -21106,7 +21135,7 @@ impl StaticTarget for CppTarget<'_> {
             .map(|v| {
                 format!(
                     "    if (name == \"{}\") {{\n        return {ty}::{};\n    }}\n",
-                    filters::escape_cpp(v.name.clone()),
+                    literal_escape::escape_cpp(v.name.clone()),
                     self.enum_variant(ty, &model.name, &v.name)
                 )
             })
@@ -21115,7 +21144,7 @@ impl StaticTarget for CppTarget<'_> {
         // the machine's type, since a machine's enums share its namespace and a
         // function cannot be overloaded on what it returns: what `<alias>.toNumber`
         // and `<alias>.fromNumber` are lowered to ([`StaticTarget::enum_number_symbols`]).
-        let carrier = crate::forge::generator::cpp_type(&model.underlying_type);
+        let carrier = crate::forge::type_spelling::cpp_type(&model.underlying_type);
         let variants_of: String = model
             .variants
             .iter()
@@ -21150,7 +21179,7 @@ impl StaticTarget for CppTarget<'_> {
             .map(|v| {
                 format!(
                     "        {{\"{}\", {ty}::{}}},\n",
-                    filters::escape_cpp(v.name.clone()),
+                    literal_escape::escape_cpp(v.name.clone()),
                     self.enum_variant(ty, &model.name, &v.name)
                 )
             })
@@ -21173,7 +21202,7 @@ impl StaticTarget for CppTarget<'_> {
     // The elements the machine's own list holds are lent as a view of its bound,
     // read only, so a host cannot change the list the machine holds.
     fn list_view(&self, elem: &SceType, capacity: Option<u32>) -> Option<String> {
-        self.record_list_view(crate::forge::generator::cpp_type(elem), capacity)
+        self.record_list_view(crate::forge::type_spelling::cpp_type(elem), capacity)
     }
     fn record_list_type(&self, _record: &str) -> String {
         unreachable!("a C++ list's type names its bound, declared through `bounded_record_list`")
@@ -21212,7 +21241,7 @@ impl StaticTarget for CppTarget<'_> {
         BoundedList {
             ty: self
                 .held
-                .list(crate::forge::generator::cpp_type(elem), capacity),
+                .list(crate::forge::type_spelling::cpp_type(elem), capacity),
             def: None,
             empty: self.list_empty(),
         }
@@ -21362,7 +21391,7 @@ impl StaticTarget for CppTarget<'_> {
         } else {
             format!(
                 "SCE_LOG_INFO(\"{{}}: {{}}\", \"{}\", sceLogName({value}));",
-                filters::escape_cpp(label.to_string())
+                literal_escape::escape_cpp(label.to_string())
             )
         }
     }
@@ -21383,7 +21412,7 @@ impl StaticTarget for CppTarget<'_> {
                 .map(|v| {
                     format!(
                         "if (name == \"{}\") {{ {into} = {ty}::{}; return {{}}; }} ",
-                        filters::escape_cpp(v.name.clone()),
+                        literal_escape::escape_cpp(v.name.clone()),
                         self.enum_variant(&ty, &model.name, &v.name)
                     )
                 })
@@ -21392,7 +21421,7 @@ impl StaticTarget for CppTarget<'_> {
                 "[&]() -> {COMMON}::EventPayloadRefusal {{ std::string name; {COMMON}::EventPayloadRefusal \
                  named = {value}.readName(name); if (!named.empty()) {{ return named; }} {arms}return \
                  {value}.unknownVariant(name, \"{}\"); }}()",
-                filters::escape_cpp(alias.to_string())
+                literal_escape::escape_cpp(alias.to_string())
             ))
         };
         // The reader of a present value of `ty` at the value `value`, into the place `into`.
@@ -21409,7 +21438,7 @@ impl StaticTarget for CppTarget<'_> {
         };
         let path_bound = lift.path_bound()?;
         let (text, depth) = (lift.text, lift.depth);
-        let schema_name = filters::escape_cpp(lift.alias.to_string());
+        let schema_name = literal_escape::escape_cpp(lift.alias.to_string());
         // The call that reads the text into `sceLifted`, and the type it is held
         // in: a record field by field through `liftRecord`, or a union whole
         // through `liftValue`, by the reader a delivery's field of the union is
@@ -21440,7 +21469,7 @@ impl StaticTarget for CppTarget<'_> {
                 }
                 let defaults = lift.defaults.as_ref().map_or_else(
                     || "nullptr".to_string(),
-                    |json| format!("\"{}\"", filters::escape_cpp(json.clone())),
+                    |json| format!("\"{}\"", literal_escape::escape_cpp(json.clone())),
                 );
                 let call = format!(
                     "{COMMON}::EventPayloadFields::liftRecord({text}, \"{schema_name}\", {depth}u, \
@@ -21600,11 +21629,11 @@ impl StaticTarget for CppTarget<'_> {
             "engine.raise(Engine::EventWithMetadata::platformError(Event::Error_execution, \
              ::SCE::Common::ErrorReason::{}, \"{}\"));",
             crate::forge::enum_naming::variant_ident(
-                crate::generator::Language::Cpp,
+                crate::language::Language::Cpp,
                 ERROR_REASON_ENUM,
                 reason
             ),
-            filters::escape_cpp(message.to_string())
+            literal_escape::escape_cpp(message.to_string())
         )
     }
     // The runtime's checked helpers record a failure in `sce_failure_` and
@@ -21651,7 +21680,7 @@ impl StaticTarget for CppTarget<'_> {
             "([&]() -> bool {{ {declared}{made} {read}return !{}(engine, \"{}\", sce_slot_index({}, {}), \
              sce_value); }})()",
             crate::forge::link_cpp::send_fn(&send.kind.alias, send.event),
-            filters::escape_cpp(send.id.unwrap_or_default().to_string()),
+            literal_escape::escape_cpp(send.id.unwrap_or_default().to_string()),
             send.slot,
             send.generation
         ))
@@ -21787,7 +21816,7 @@ impl StaticTarget for CppTarget<'_> {
     fn payload_accessor(&self, event: &str) -> String {
         format!(
             "pending{}Payload_",
-            filters::to_event_variant(event.to_string())
+            member_spelling::to_event_variant(event.to_string())
         )
     }
     // The tag says which event's payload the channel holds now, so a guard
@@ -21796,7 +21825,7 @@ impl StaticTarget for CppTarget<'_> {
     fn payload_guard(&self, machine: &str, event: &str, lowered: &str) -> String {
         format!(
             "(pendingPayloadTag_ == {machine}PayloadTag::{}) && ({lowered})",
-            filters::to_event_variant(event.to_string())
+            member_spelling::to_event_variant(event.to_string())
         )
     }
     // The policy holds the component's runtime context ([`CPP_TEST_CONTEXT`]),
@@ -21865,8 +21894,10 @@ impl StaticTarget for CppTarget<'_> {
                     .fields
                     .iter()
                     .map(|f| {
-                        let field =
-                            crate::forge::generator::event_schema_field_ident(&f.id, Language::Cpp);
+                        let field = crate::forge::local_spelling::event_schema_field_ident(
+                            &f.id,
+                            Language::Cpp,
+                        );
                         let value = cpp_field_in_storage(
                             f,
                             &format!("{CPP_RECEIVED_VALUE}.{field}"),
@@ -21967,7 +21998,7 @@ impl StaticTarget for CppTarget<'_> {
     // the value as `sceLogName` names it and the forge runtime writes it
     // (`SCE::Forge::presentText`), which formats by the value's own type.
     fn test_log(&self, label: &str, value: Option<&str>, _ty: InferredType) -> Option<String> {
-        let label = filters::escape_cpp(label.to_string());
+        let label = literal_escape::escape_cpp(label.to_string());
         let text = match (label.is_empty(), value) {
             (_, None) => format!("::std::string(\"{label}\")"),
             (true, Some(value)) => format!("::SCE::Forge::presentText(sceLogName({value}))"),
@@ -22259,7 +22290,7 @@ impl GoTarget<'_> {
                 "; {} = {}",
                 self.payload_accessor(&template.event),
                 self.record_value(
-                    &crate::forge::generator::go_payload_struct(machine, &template.event),
+                    &crate::forge::payload_names::go_payload_struct(machine, &template.event),
                     copies
                 )
             )
@@ -22336,21 +22367,21 @@ const GO_RECEIVED_VALUE: &str = "sceValue";
 /// prefix, as the forge runtime's `scealgorithm` is, so no local an author names
 /// can hide it. The template's import and every call the lowering writes read
 /// this one name.
-pub(crate) const GO_TEST_RUNTIME: &str = "scetestprofile";
+pub const GO_TEST_RUNTIME: &str = "scetestprofile";
 
 /// `text` as a Go string literal.
 fn go_text(text: &str) -> String {
-    format!("\"{}\"", filters::escape_go(text.to_string()))
+    format!("\"{}\"", literal_escape::escape_go(text.to_string()))
 }
 
 /// The declaration `name` (`Value`, `Matches`, `Specific`, `TYPE`, `Canonical`)
 /// of the Go unit of the test template named `unit`, by the alias every Go unit imports a sibling
-/// package under ([`crate::forge::generator::go_package_alias`]), which the
+/// package under ([`crate::forge::unit_names::go_package_alias`]), which the
 /// machine's import of the unit binds ([`StaticTarget::test_template_import`]).
 fn go_test_template(unit: &str, name: &str) -> String {
     format!(
         "{}.{name}",
-        crate::forge::generator::go_package_alias(&filters::to_snake_case(unit.to_string()))
+        crate::forge::unit_names::go_package_alias(&letter_case::to_snake_case(unit.to_string()))
     )
 }
 
@@ -22450,19 +22481,19 @@ impl StaticTarget for GoTarget<'_> {
     fn render_log(&self, machine: &str, template: &str, location: &str) -> Option<String> {
         Some(format!(
             "sce.LogRender(\"{}\", \"{}\", \"{}\")",
-            filters::escape_go(machine.to_string()),
-            filters::escape_go(template.to_string()),
-            filters::escape_go(location.to_string())
+            literal_escape::escape_go(machine.to_string()),
+            literal_escape::escape_go(template.to_string()),
+            literal_escape::escape_go(location.to_string())
         ))
     }
     fn lowers_state_calls(&self) -> bool {
         true
     }
     // `optional.Of[T]` of the Go forge runtime (docs/adr/0055, section 5): the
-    // type is the default spelling ([`crate::forge::generator::optional_of`]),
+    // type is the default spelling ([`crate::forge::type_spelling::optional_of`]),
     // each value one of the package's constructors, which name `T`.
     fn optional_none(&self, present: &str) -> Option<String> {
-        Some(crate::forge::generator::go_optional_none(present))
+        Some(crate::forge::value_spelling::go_optional_none(present))
     }
     fn optional_some(&self, present: &str, value: &str) -> Option<String> {
         Some(format!("optional.Some[{present}]({value})"))
@@ -22560,12 +22591,12 @@ impl StaticTarget for GoTarget<'_> {
         format!("scealgorithm.Within(&sceFailure, {value}, {capacity})")
     }
     fn schema_import(&self, schema_name: &str) -> Option<String> {
-        let options = crate::ForgeCompileOptions {
+        let options = crate::compile_options::ForgeCompileOptions {
             go_module_prefix: self.import_root.map(str::to_owned),
             ..Default::default()
         };
         Some(
-            crate::forge::generator::forge_import_identity(
+            crate::forge::import_identity::forge_import_identity(
                 schema_name,
                 &Language::Go,
                 false,
@@ -22585,7 +22616,7 @@ impl StaticTarget for GoTarget<'_> {
         crossing: Crossing,
     ) -> Option<String> {
         let algorithm_type =
-            crate::forge::generator::enum_qualified_type(&model.name, Language::Go);
+            crate::forge::unit_names::enum_qualified_type(&model.name, Language::Go);
         let (from_type, to_type) = match crossing {
             Crossing::ToAlgorithm => (machine_type.to_string(), algorithm_type),
             Crossing::FromAlgorithm => (algorithm_type, machine_type.to_string()),
@@ -22611,7 +22642,7 @@ impl StaticTarget for GoTarget<'_> {
             .map(|(name, value)| {
                 let constant = format!(
                     "{machine}Limit{}",
-                    filters::to_pascal_case(name.to_string())
+                    letter_case::to_pascal_case(name.to_string())
                 );
                 format!(
                     "// {constant} is the bound `sce:limit=\"{name}\"` names, as this build \
@@ -22628,7 +22659,7 @@ impl StaticTarget for GoTarget<'_> {
     // algorithm crosses by.
     fn enum_crossing_def(&self, ty: &str, model: &EnumModel) -> Option<String> {
         let (to, from) = enum_crossing_function_names(ty);
-        let document = crate::forge::generator::enum_qualified_type(&model.name, Language::Go);
+        let document = crate::forge::unit_names::enum_qualified_type(&model.name, Language::Go);
         let into = self.enum_crossing(ty, model, "v", Crossing::ToAlgorithm)?;
         let back = self.enum_crossing(ty, model, "v", Crossing::FromAlgorithm)?;
         Some(format!(
@@ -22651,7 +22682,8 @@ impl StaticTarget for GoTarget<'_> {
     // one it returns is copied, so what it does to them cannot reach the machine's
     // state.
     fn state_adapter(&self, spec: &AdapterSpec<'_>) -> Option<String> {
-        use crate::forge::generator::{event_schema_field_ident, event_schema_payload_type};
+        use crate::forge::local_spelling::event_schema_field_ident;
+        use crate::forge::payload_names::event_schema_payload_type;
         let value = spec.callee.value.as_ref()?;
         let machine_record = |alias: &str| self.record_type(spec.machine, alias);
         let algorithm_record = |alias: &str| {
@@ -22701,12 +22733,12 @@ impl StaticTarget for GoTarget<'_> {
                     )?);
                 }
                 // A text is handed on as the view the algorithm's own parameter takes
-                // ([`crate::forge::generator::algorithm_scalar_param_type`]): the call is typed
+                // ([`crate::forge::payload_fields::algorithm_scalar_param_type`]): the call is typed
                 // by the algorithm's signature, so its argument is spelled for that type.
                 AdapterParam::Scalar(SceType::String) => {
                     declarations.push(format!(
                         "{name} {}",
-                        crate::forge::generator::algorithm_scalar_param_type(
+                        crate::forge::payload_fields::algorithm_scalar_param_type(
                             Language::Go,
                             &SceType::String,
                         )
@@ -22769,7 +22801,7 @@ impl StaticTarget for GoTarget<'_> {
                         format!(
                             "{}{}Payload",
                             spec.machine,
-                            filters::to_event_variant(event.to_string())
+                            member_spelling::to_event_variant(event.to_string())
                         )
                     } else {
                         machine_record(alias)
@@ -22786,7 +22818,7 @@ impl StaticTarget for GoTarget<'_> {
                         format!(
                             "{}{}Payload",
                             spec.machine,
-                            filters::to_event_variant(event.to_string())
+                            member_spelling::to_event_variant(event.to_string())
                         )
                     } else {
                         machine_record(alias)
@@ -22832,7 +22864,7 @@ impl StaticTarget for GoTarget<'_> {
                         &to_algorithm,
                     )?;
                     let unit =
-                        crate::forge::generator::union_unit_type(&union.document, Language::Go);
+                        crate::forge::unit_names::union_unit_type(&union.document, Language::Go);
                     declarations.push(format!("{name} {machine}"));
                     prelude.push_str(&go_union_crossing(
                         &format!("a{index}"),
@@ -22981,7 +23013,7 @@ impl StaticTarget for GoTarget<'_> {
             schema
                 .fields
                 .iter()
-                .find(|f| filters::to_pascal_case(f.id.clone()) == "ToSaved")
+                .find(|f| letter_case::to_pascal_case(f.id.clone()) == "ToSaved")
                 .map(|f| (alias, f))
         }) {
             return Some(format!(
@@ -23015,12 +23047,12 @@ impl StaticTarget for GoTarget<'_> {
     // A prefix keeps a variable's field from meeting another member of the
     // policy, which a bare name could (`state`, `engine`).
     fn field_name(&self, id: &str) -> String {
-        format!("v{}", filters::to_pascal_case(id.to_string()))
+        format!("v{}", letter_case::to_pascal_case(id.to_string()))
     }
     // The author's name with its first letter raised, as an exported method
     // must be, and none for a name the language or the policy already holds.
     fn reader_name(&self, id: &str, machine: &str) -> Option<String> {
-        let spelled = filters::to_pascal_case(id.to_string());
+        let spelled = letter_case::to_pascal_case(id.to_string());
         (!crate::reader_names::reader_is_taken(Language::Go, &spelled, machine)).then_some(spelled)
     }
     fn field_ref(&self, name: &str) -> String {
@@ -23030,7 +23062,7 @@ impl StaticTarget for GoTarget<'_> {
         "p.IsStateActive"
     }
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::go_type(ty).to_string()
+        crate::forge::type_spelling::go_type(ty).to_string()
     }
     fn scalar_view(&self, _ty: &SceType) -> Option<String> {
         None
@@ -23084,7 +23116,7 @@ impl StaticTarget for GoTarget<'_> {
         let go_present =
             |field: &crate::forge::model::EntryField| match field.sce_type.present_type() {
                 SceType::Enum(reference) => enum_types[&reference.alias].clone(),
-                other => crate::forge::generator::go_type(other).to_string(),
+                other => crate::forge::type_spelling::go_type(other).to_string(),
             };
         // An optional field is held in the optional type over its present
         // value's (docs/adr/0055).
@@ -23134,7 +23166,7 @@ impl StaticTarget for GoTarget<'_> {
                 format!(
                     "\n// {reader} reports the `{id}` field.\nfunc (r {ty}) {reader}() {} {{\n\treturn {answer}\n}}\n",
                     go_field_type(field),
-                    reader = filters::to_pascal_case(field.id.clone()),
+                    reader = letter_case::to_pascal_case(field.id.clone()),
                     id = field.id,
                 )
             })
@@ -23146,7 +23178,7 @@ impl StaticTarget for GoTarget<'_> {
         // present value, and read back absent from null and otherwise as its
         // present value is (docs/adr/0055, section 4).
         let saved_name =
-            |sce_type: &SceType| filters::to_pascal_case(sce_type.as_attr().to_string());
+            |sce_type: &SceType| letter_case::to_pascal_case(sce_type.as_attr().to_string());
         let writes: String = schema
             .fields
             .iter()
@@ -23165,7 +23197,7 @@ impl StaticTarget for GoTarget<'_> {
                 };
                 format!(
                     "\tsaved.Set(\"{}\", {saved})\n",
-                    filters::escape_go(field.id.clone())
+                    literal_escape::escape_go(field.id.clone())
                 )
             })
             .collect();
@@ -23173,7 +23205,7 @@ impl StaticTarget for GoTarget<'_> {
             .fields
             .iter()
             .map(|field| {
-                let id = filters::escape_go(field.id.clone());
+                let id = literal_escape::escape_go(field.id.clone());
                 let reader = match (field.sce_type.present_type(), field.max_size) {
                     (SceType::Enum(reference), _) => {
                         format!("{}FromSaved", enum_types[&reference.alias])
@@ -23224,7 +23256,7 @@ impl StaticTarget for GoTarget<'_> {
     fn enum_type(&self, machine: &str, alias: &str) -> Option<String> {
         Some(format!(
             "{machine}{}Enum",
-            filters::to_pascal_case(alias.to_string())
+            letter_case::to_pascal_case(alias.to_string())
         ))
     }
     // A constant is a package-level identifier in Go, so it carries the name of
@@ -23258,14 +23290,14 @@ impl StaticTarget for GoTarget<'_> {
                 format!(
                     "\tcase {}:\n\t\treturn \"{}\"\n",
                     self.enum_variant(ty, &model.name, &v.name),
-                    filters::escape_go(v.name.clone())
+                    literal_escape::escape_go(v.name.clone())
                 )
             })
             .collect();
         // The enum document's own accessors, by the same names and shapes
         // (`forge/go/enum.go.jinja2`): what `<alias>.toNumber` and
         // `<alias>.fromNumber` are lowered to ([`StaticTarget::enum_number_symbols`]).
-        let carrier = crate::forge::generator::go_type(&model.underlying_type);
+        let carrier = crate::forge::type_spelling::go_type(&model.underlying_type);
         let declared: Vec<String> = model.variants.iter().map(|v| v.value.to_string()).collect();
         // Its saved form lives on the type, as a record's does: the declared name
         // the enum document gives the variant.
@@ -23275,7 +23307,7 @@ impl StaticTarget for GoTarget<'_> {
             .map(|v| {
                 format!(
                     "\tcase \"{}\":\n\t\treturn {}, nil\n",
-                    filters::escape_go(v.name.clone()),
+                    literal_escape::escape_go(v.name.clone()),
                     self.enum_variant(ty, &model.name, &v.name)
                 )
             })
@@ -23306,7 +23338,7 @@ impl StaticTarget for GoTarget<'_> {
         true
     }
     fn list_type(&self, elem: &SceType) -> String {
-        format!("[]{}", crate::forge::generator::go_type(elem))
+        format!("[]{}", crate::forge::type_spelling::go_type(elem))
     }
     // The reader answers a copy of the slice (the template's own), so a host
     // cannot write through it into what the machine holds.
@@ -23355,7 +23387,7 @@ impl StaticTarget for GoTarget<'_> {
     fn log(&self, label: &str, value: &str, _ty: InferredType) -> String {
         format!(
             "fmt.Printf(\"%s%v\\n\", \"{}\", {value})",
-            filters::escape_go(label.to_string())
+            literal_escape::escape_go(label.to_string())
         )
     }
     // The runtime's `LiftRecord` reads the text and hands the record to a function
@@ -23366,7 +23398,7 @@ impl StaticTarget for GoTarget<'_> {
     // refusal is the record of the standard refusal document, its code matched
     // number by number onto the machine's enum of it.
     fn lift(&self, lift: &LiftStatement<'_>) -> Option<String> {
-        let go_type = |ty: &SceType| crate::forge::generator::go_type(ty).to_string();
+        let go_type = |ty: &SceType| crate::forge::type_spelling::go_type(ty).to_string();
         let enum_reader = |alias: &str| -> Option<(String, String)> {
             let model = lift.enums.get(alias)?;
             let ty = self.enum_type(lift.machine, alias)?;
@@ -23376,7 +23408,7 @@ impl StaticTarget for GoTarget<'_> {
                 .map(|v| {
                     format!(
                         "case \"{}\": return {}, nil; ",
-                        filters::escape_go(v.name.clone()),
+                        literal_escape::escape_go(v.name.clone()),
                         self.enum_variant(&ty, &model.name, &v.name)
                     )
                 })
@@ -23385,7 +23417,7 @@ impl StaticTarget for GoTarget<'_> {
                 "func(v sce.PayloadValue) ({ty}, error) {{ name, err := v.Name(); if err != nil \
                  {{ return 0, err }}; switch name {{ {arms}}}; return 0, \
                  v.UnknownVariant(name, \"{}\") }}",
-                filters::escape_go(alias.to_string())
+                literal_escape::escape_go(alias.to_string())
             );
             Some((ty, reader))
         };
@@ -23423,7 +23455,7 @@ impl StaticTarget for GoTarget<'_> {
         };
         let path_bound = lift.path_bound()?;
         let (text, depth) = (lift.text, lift.depth);
-        let schema_name = filters::escape_go(lift.alias.to_string());
+        let schema_name = literal_escape::escape_go(lift.alias.to_string());
         // The call that reads the text, and the type of what it answers: a record
         // field by field through `LiftRecord`, or a union whole through
         // `LiftValue`, by the reader a delivery's field of the union is read by
@@ -23455,7 +23487,7 @@ impl StaticTarget for GoTarget<'_> {
                 let defaults = lift
                     .defaults
                     .as_ref()
-                    .map(|json| filters::escape_go(json.clone()))
+                    .map(|json| literal_escape::escape_go(json.clone()))
                     .unwrap_or_default();
                 let call = format!(
                     "sce.LiftRecord({text}, \"{schema_name}\", {depth}, {path_bound}, \
@@ -23568,13 +23600,13 @@ impl StaticTarget for GoTarget<'_> {
         // (go/state_machine.go.jinja2).
         format!(
             "engine.Raise(sce.NewPlatformError({machine}Event{}, sceerrorreason.{}, \"{}\"))",
-            filters::to_event_variant("error.execution".to_string()),
+            member_spelling::to_event_variant("error.execution".to_string()),
             crate::forge::enum_naming::variant_ident(
-                crate::generator::Language::Go,
+                crate::language::Language::Go,
                 ERROR_REASON_ENUM,
                 reason
             ),
-            filters::escape_go(message.to_string())
+            literal_escape::escape_go(message.to_string())
         )
     }
     // The runtime's checked helpers record a failure in `sceFailure` and answer
@@ -23686,7 +23718,7 @@ impl StaticTarget for GoTarget<'_> {
     fn payload_accessor(&self, event: &str) -> String {
         format!(
             "p.pending{}Payload",
-            filters::to_event_variant(event.to_string())
+            member_spelling::to_event_variant(event.to_string())
         )
     }
     // The tag says which event's payload the channel holds now, so a guard
@@ -23695,7 +23727,7 @@ impl StaticTarget for GoTarget<'_> {
     fn payload_guard(&self, machine: &str, event: &str, lowered: &str) -> String {
         format!(
             "p.pendingPayloadTag == {machine}PayloadTag{} && ({lowered})",
-            filters::to_event_variant(event.to_string())
+            member_spelling::to_event_variant(event.to_string())
         )
     }
     // What the runtime's `ScriptValueToJSON` writes as the pair's value: a bool
@@ -23799,7 +23831,10 @@ impl StaticTarget for GoTarget<'_> {
                     .map(|f| {
                         let read = format!(
                             "{GO_RECEIVED_VALUE}.{}",
-                            crate::forge::generator::event_schema_field_ident(&f.id, Language::Go)
+                            crate::forge::local_spelling::event_schema_field_ident(
+                                &f.id,
+                                Language::Go
+                            )
                         );
                         let held = match f.sce_type.present_type() {
                             SceType::Enum(reference) => {
@@ -23978,7 +24013,7 @@ pub fn lower_go(
         || !rendered_templates(model).is_empty()
         || !test_template_units(model).is_empty();
     let import_root = if calls_an_import {
-        Some(crate::forge::generator::go_import_root(go_module_prefix)?)
+        Some(crate::forge::unit_names::go_import_root(go_module_prefix)?)
     } else {
         None
     };
@@ -24028,7 +24063,7 @@ fn python_union_crossing(value: &str, crossing: Crossing, cases: &[CrossedCase])
         .map(|case| {
             format!(
                 "{}: lambda sce_case: {}",
-                filters::py_string_literal(case.variant.clone()),
+                literal_escape::py_string_literal(case.variant.clone()),
                 case.to
             )
         })
@@ -24061,7 +24096,7 @@ impl PythonTarget {
                 "\n{} = {}",
                 self.payload_accessor(&template.event),
                 self.record_value(
-                    &crate::forge::generator::python_payload_class(machine, &template.event),
+                    &crate::forge::payload_names::python_payload_class(machine, &template.event),
                     copies
                 )
             )
@@ -24141,9 +24176,9 @@ impl PythonTarget {
 /// The name a Python `lambda` binds the present value of an optional value to
 /// ([`StaticTarget::optional_map`], [`StaticTarget::wire_optional`], the payload's
 /// inject seam): under the generator's prefix, which no author's name is spelled
-/// as (`crate::forge::generator::python_local_spelling`), and a variable is an
+/// as (`crate::forge::local_spelling::python_local_spelling`), and a variable is an
 /// attribute of the policy.
-pub(crate) const PYTHON_PRESENT: &str = "sce_present";
+pub const PYTHON_PRESENT: &str = "sce_present";
 
 /// How a guard or a statement of a test component's Python machine reaches the
 /// component's runtime context (docs/SCE_TEST_PROFILE.md §12.3): the policy's
@@ -24158,9 +24193,9 @@ const PYTHON_TEST_CONTEXT: &str = "self._sce_test_context";
 /// underscore, as the module's other imports of the runtime are
 /// (`_HostSendRequest`, `_LuaScriptEngine`), so it can never be the alias
 /// `sce_<document>` a template's unit is imported under
-/// ([`crate::forge::generator::python_module_alias`]). The template's import
+/// ([`crate::forge::unit_names::python_module_alias`]). The template's import
 /// and every call the lowering writes read this one name.
-pub(crate) const PYTHON_TEST_RUNTIME: &str = "_sce_testprofile";
+pub const PYTHON_TEST_RUNTIME: &str = "_sce_testprofile";
 
 /// The name a test component's Python machine holds a message under: the
 /// parameter of the function a receive branch's guard hands the runtime, and
@@ -24177,18 +24212,20 @@ const PYTHON_RECEIVED_VALUE: &str = "_sce_message.value";
 
 /// `text` as a Python string literal.
 fn python_text(text: &str) -> String {
-    filters::py_string_literal(text.to_string())
+    literal_escape::py_string_literal(text.to_string())
 }
 
 /// The declaration `name` (`Value`, `matches`, `value`) of the Python unit of
 /// the test template named `unit`, by the alias every Python unit imports a
-/// sibling module under ([`crate::forge::generator::python_module_alias`]),
+/// sibling module under ([`crate::forge::unit_names::python_module_alias`]),
 /// which the machine's import of the unit binds
 /// ([`StaticTarget::test_template_import`]).
 fn python_test_template(unit: &str, name: &str) -> String {
     format!(
         "{}.{name}",
-        crate::forge::generator::python_module_alias(&filters::to_snake_case(unit.to_string()))
+        crate::forge::unit_names::python_module_alias(&letter_case::to_snake_case(
+            unit.to_string()
+        ))
     )
 }
 
@@ -24225,7 +24262,7 @@ impl StaticTarget for PythonTarget {
         true
     }
     // `Optional[T]` (docs/adr/0055, section 5) is the default spelling of the type
-    // ([`crate::forge::generator::optional_of`]), which the module's `typing`
+    // ([`crate::forge::type_spelling::optional_of`]), which the module's `typing`
     // import already names: an absent value is `None`, and a present one is the
     // value itself.
     fn optional_none(&self, _present: &str) -> Option<String> {
@@ -24295,11 +24332,11 @@ impl StaticTarget for PythonTarget {
     }
     fn schema_import(&self, schema_name: &str) -> Option<String> {
         Some(
-            crate::forge::generator::forge_import_identity(
+            crate::forge::import_identity::forge_import_identity(
                 schema_name,
                 &Language::Python,
                 false,
-                &crate::ForgeCompileOptions::default(),
+                &crate::compile_options::ForgeCompileOptions::default(),
             )
             .include_stmt,
         )
@@ -24347,7 +24384,7 @@ impl StaticTarget for PythonTarget {
     // algorithm crosses by.
     fn enum_crossing_def(&self, ty: &str, model: &EnumModel) -> Option<String> {
         let (to, from) = enum_crossing_function_names(ty);
-        let document = crate::forge::generator::enum_qualified_type(&model.name, Language::Python);
+        let document = crate::forge::unit_names::enum_qualified_type(&model.name, Language::Python);
         let into = self.enum_crossing(ty, model, "v", Crossing::ToAlgorithm)?;
         let back = self.enum_crossing(ty, model, "v", Crossing::FromAlgorithm)?;
         Some(format!(
@@ -24364,7 +24401,8 @@ impl StaticTarget for PythonTarget {
     // copied on the way in and on the way out, so what it does to its arguments
     // cannot reach the machine's state.
     fn state_adapter(&self, spec: &AdapterSpec<'_>) -> Option<String> {
-        use crate::forge::generator::{event_schema_field_ident, event_schema_payload_type};
+        use crate::forge::local_spelling::event_schema_field_ident;
+        use crate::forge::payload_names::event_schema_payload_type;
         let value = spec.callee.value.as_ref()?;
         // The keyword arguments of a record built from `from`, field by field, an
         // enum field as the variant of the same declared name the other side holds.
@@ -24560,7 +24598,7 @@ impl StaticTarget for PythonTarget {
     // A prefix keeps a variable's attribute from meeting another member of the
     // policy, which a bare name could (`state`, `engine`).
     fn field_name(&self, id: &str) -> String {
-        format!("v_{}", filters::to_snake_case(id.to_string()))
+        format!("v_{}", letter_case::to_snake_case(id.to_string()))
     }
     // The author's spelling, as every typed reader of the language has it
     // (`crate::reader_names`), and none for a name the language reserves.
@@ -24578,7 +24616,7 @@ impl StaticTarget for PythonTarget {
         "self._sce_in"
     }
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::python_type(ty).to_string()
+        crate::forge::type_spelling::python_type(ty).to_string()
     }
     fn scalar_view(&self, _ty: &SceType) -> Option<String> {
         None
@@ -24636,7 +24674,7 @@ impl StaticTarget for PythonTarget {
             .map(|field| {
                 let present = match field.sce_type.present_type() {
                     SceType::Enum(reference) => enum_types[&reference.alias].clone(),
-                    other => crate::forge::generator::python_type(other).to_string(),
+                    other => crate::forge::type_spelling::python_type(other).to_string(),
                 };
                 // An optional field is held in the optional type over its
                 // present value's (docs/adr/0055).
@@ -24675,7 +24713,7 @@ impl StaticTarget for PythonTarget {
                 };
                 format!(
                     "            {}: {saved},\n",
-                    filters::py_string_literal(field.id.clone())
+                    literal_escape::py_string_literal(field.id.clone())
                 )
             })
             .collect();
@@ -24683,7 +24721,7 @@ impl StaticTarget for PythonTarget {
             .fields
             .iter()
             .map(|field| {
-                let id = filters::py_string_literal(field.id.clone());
+                let id = literal_escape::py_string_literal(field.id.clone());
                 let reader = match (field.sce_type.present_type(), field.max_size) {
                     (SceType::Enum(reference), _) => {
                         format!("{}.from_saved", enum_types[&reference.alias])
@@ -24704,7 +24742,7 @@ impl StaticTarget for PythonTarget {
                 };
                 let what = format!(
                     "what + {}",
-                    filters::py_string_literal(format!(".{}", field.id))
+                    literal_escape::py_string_literal(format!(".{}", field.id))
                 );
                 let held = format!("sce_saved.saved_field(value, what, {id})");
                 let read = match &field.sce_type {
@@ -24738,7 +24776,7 @@ impl StaticTarget for PythonTarget {
     fn enum_type(&self, machine: &str, alias: &str) -> Option<String> {
         Some(format!(
             "{machine}{}Enum",
-            filters::to_pascal_case(alias.to_string())
+            letter_case::to_pascal_case(alias.to_string())
         ))
     }
     fn enum_variant(&self, _ty: &str, enum_name: &str, variant: &str) -> String {
@@ -24767,7 +24805,7 @@ impl StaticTarget for PythonTarget {
                 format!(
                     "{}: {}",
                     v.value,
-                    filters::py_string_literal(v.name.clone())
+                    literal_escape::py_string_literal(v.name.clone())
                 )
             })
             .collect();
@@ -24783,7 +24821,7 @@ impl StaticTarget for PythonTarget {
             .map(|v| {
                 format!(
                     "{}: cls.{}",
-                    filters::py_string_literal(v.name.clone()),
+                    literal_escape::py_string_literal(v.name.clone()),
                     self.enum_variant(ty, &model.name, &v.name)
                 )
             })
@@ -24812,7 +24850,7 @@ impl StaticTarget for PythonTarget {
              \"\"\"The value a saved state holds, refused unless it is a variant.\"\"\"\n        \
              return sce_saved.saved_read_variant(value, what, {}, {{{}}})\n",
             names.join(", "),
-            filters::py_string_literal(alias.to_string()),
+            literal_escape::py_string_literal(alias.to_string()),
             saved_variants.join(", ")
         )
     }
@@ -24823,7 +24861,7 @@ impl StaticTarget for PythonTarget {
         )
     }
     fn list_type(&self, elem: &SceType) -> String {
-        format!("List[{}]", crate::forge::generator::python_type(elem))
+        format!("List[{}]", crate::forge::type_spelling::python_type(elem))
     }
     // The machine's own list is never lent: a reader answers a copy.
     fn list_view(&self, _elem: &SceType, _capacity: Option<u32>) -> Option<String> {
@@ -24875,7 +24913,7 @@ impl StaticTarget for PythonTarget {
     fn log(&self, label: &str, value: &str, _ty: InferredType) -> String {
         format!(
             "self.log_hook({}, _sce_log_name({value}))",
-            filters::py_string_literal(label.to_string())
+            literal_escape::py_string_literal(label.to_string())
         )
     }
     // The runtime's `lift_record` reads the text as the `RecordOf` of the schema's
@@ -24940,13 +24978,13 @@ impl StaticTarget for PythonTarget {
                     };
                     fields.push(format!(
                         "({}, {declared})",
-                        filters::py_string_literal(field.id.clone())
+                        literal_escape::py_string_literal(field.id.clone())
                     ));
                 }
                 let record_ty = self.record_type(lift.machine, lift.alias);
                 let defaults = lift.defaults.as_ref().map_or_else(
                     || "None".to_string(),
-                    |json| filters::py_string_literal(json.clone()),
+                    |json| literal_escape::py_string_literal(json.clone()),
                 );
                 format!(
                     "{PAYLOAD}.lift_record({text}, {depth}, {path_bound}, {PAYLOAD}.RecordOf([{}], \
@@ -25041,11 +25079,11 @@ impl StaticTarget for PythonTarget {
         format!(
             "self._raise_error_execution(engine, _ErrorReason.{}, {})",
             crate::forge::enum_naming::variant_ident(
-                crate::generator::Language::Python,
+                crate::language::Language::Python,
                 ERROR_REASON_ENUM,
                 reason
             ),
-            filters::py_string_literal(message.to_string())
+            literal_escape::py_string_literal(message.to_string())
         )
     }
     fn receiving_statement(&self, statement: &str, failed: &str) -> String {
@@ -25132,7 +25170,7 @@ impl StaticTarget for PythonTarget {
     fn payload_accessor(&self, event: &str) -> String {
         format!(
             "self._pending_{}_payload",
-            filters::to_snake_case(event.to_string())
+            letter_case::to_snake_case(event.to_string())
         )
     }
     // `None` between events and for an event that carried no typed payload, so
@@ -25251,7 +25289,7 @@ impl StaticTarget for PythonTarget {
                     .map(|f| {
                         let read = format!(
                             "{value}.{}",
-                            crate::forge::generator::event_schema_field_ident(
+                            crate::forge::local_spelling::event_schema_field_ident(
                                 &f.id,
                                 Language::Python
                             )
@@ -25425,13 +25463,13 @@ pub fn lower_python(
 /// The C type of a buffer that holds a `string` of at most `capacity` UTF-8 bytes:
 /// named by the bound so that two variables, or a variable and a record's field,
 /// of one bound share it ([`CTarget::string_storage`]).
-pub(crate) fn c_string_storage_type(capacity: u32) -> String {
+pub fn c_string_storage_type(capacity: u32) -> String {
     format!("sce_static_string_{capacity}_t")
 }
 
 /// The function that fills the buffer of [`c_string_storage_type`] from a text
 /// that fits it.
-pub(crate) fn c_string_storage_of(capacity: u32) -> String {
+pub fn c_string_storage_of(capacity: u32) -> String {
     format!("sce_static_string_{capacity}_of")
 }
 
@@ -25445,7 +25483,7 @@ pub(crate) fn c_string_storage_of(capacity: u32) -> String {
 /// field taken whole into a record, a copy from a field of the same or a
 /// smaller bound — written without a library call, since the header includes
 /// none beyond `<stddef.h>`.
-pub(crate) fn c_string_storage_def(capacity: u32) -> String {
+pub fn c_string_storage_def(capacity: u32) -> String {
     let ty = c_string_storage_type(capacity);
     let guard = ty.to_uppercase().trim_end_matches("_T").to_string();
     format!(
@@ -25561,7 +25599,7 @@ fn c_record_saved_members(
     let mut reads = String::new();
     for field in &schema.fields {
         let name = target.record_field(&field.id);
-        let id = filters::escape_c(field.id.clone());
+        let id = literal_escape::escape_c(field.id.clone());
         let ty = field.sce_type.present_type();
         let enum_ty = match ty {
             SceType::Enum(reference) => Some(enum_types[&reference.alias].as_str()),
@@ -25589,9 +25627,9 @@ fn c_record_saved_members(
             ),
             Some(since) => {
                 let default = crate::forge::schema_revision::default_wire(field)
-                    .map(filters::escape_c)
+                    .map(literal_escape::escape_c)
                     .unwrap_or_default();
-                let event = filters::escape_c(schema.event_name.clone());
+                let event = literal_escape::escape_c(schema.event_name.clone());
                 format!(
                     "    if (at >= {since}u) {{\n        \
                      if (!sce_saved_field(v, what, \"{id}\", &member, err)) {{\n            return false;\n        }}\n    }} else {{\n        \
@@ -25612,7 +25650,7 @@ fn c_record_saved_members(
                     let declared = field
                         .since
                         .map_or_else(String::new, |since| format!("at >= {since}u && "));
-                    let event = filters::escape_c(schema.event_name.clone());
+                    let event = literal_escape::escape_c(schema.event_name.clone());
                     format!(
                         "    if ({declared}at < {widened}u && sce_jv_is_null(member)) {{\n        \
                          return sce_saved_refuse(err, \"'%s' is null, which revision %u of '{event}' holds as a value: revision {widened} widened it\", {what}, at);\n    }}\n"
@@ -25641,13 +25679,13 @@ fn c_record_saved_members(
 /// The type a byte string of at most `capacity` bytes is held in: a buffer and
 /// the length it holds, named by the bound so that two variables, or a variable
 /// and a record's field, of one bound share it ([`CTarget::bytes_storage`]).
-pub(crate) fn c_bytes_storage_type(capacity: u32) -> String {
+pub fn c_bytes_storage_type(capacity: u32) -> String {
     format!("sce_static_bytes_{capacity}_t")
 }
 
 /// The function that fills the buffer of [`c_bytes_storage_type`] from the view of
 /// bytes already held to the bound.
-pub(crate) fn c_bytes_storage_of(capacity: u32) -> String {
+pub fn c_bytes_storage_of(capacity: u32) -> String {
     format!("sce_static_bytes_{capacity}_of")
 }
 
@@ -25659,7 +25697,7 @@ pub(crate) fn c_bytes_storage_of(capacity: u32) -> String {
 /// includes both declares the type once and a value crosses between them as it
 /// is. The fill function takes the runtime's view (`sce/c/forge/bytes.h`), which
 /// the header includes, and `size_t` (`<stddef.h>`).
-pub(crate) fn c_bytes_storage_def(capacity: u32) -> String {
+pub fn c_bytes_storage_def(capacity: u32) -> String {
     let ty = c_bytes_storage_type(capacity);
     let guard = ty.to_uppercase().trim_end_matches("_T").to_string();
     let of = c_bytes_storage_of(capacity);
@@ -25679,12 +25717,12 @@ pub(crate) fn c_bytes_storage_def(capacity: u32) -> String {
 /// address as the runtime's view of its bytes (`sce/c/forge/bytes.h`): what an
 /// algorithm, which holds a byte string as a view, reads a byte string a map
 /// holds as ([`c_bytes_storage_view_def`]).
-pub(crate) fn c_bytes_storage_view(capacity: u32) -> String {
+pub fn c_bytes_storage_view(capacity: u32) -> String {
     format!("sce_static_bytes_{capacity}_view")
 }
 
 /// The declaration of [`c_bytes_storage_view`], under a guard named by it.
-pub(crate) fn c_bytes_storage_view_def(capacity: u32) -> String {
+pub fn c_bytes_storage_view_def(capacity: u32) -> String {
     let view = c_bytes_storage_view(capacity);
     let ty = c_bytes_storage_type(capacity);
     let guard = view.to_uppercase();
@@ -25727,7 +25765,7 @@ pub(crate) fn c11_scalar_word(c_type: &str) -> Option<&'static str> {
 /// per shape, whoever holds it (a variable, a record, a payload, a part of a
 /// composed value at any depth), so a value of one place is a value of the
 /// other (docs/adr/0086, section 7.2).
-pub(crate) fn c11_list_type(elem: &str, capacity: u32) -> String {
+pub fn c11_list_type(elem: &str, capacity: u32) -> String {
     match c11_scalar_word(elem) {
         Some(word) => format!("sce_static_list_{word}_{capacity}_t"),
         None => format!("{}_list_{capacity}_t", elem.trim_end_matches("_t")),
@@ -25741,7 +25779,7 @@ pub(crate) fn c11_list_type(elem: &str, capacity: u32) -> String {
 /// (docs/adr/0086, section 5.1). `what` is the comment the declaration opens
 /// with. The layout is the library's views' (`.data`, `.len`), which an
 /// expression reads a list by.
-pub(crate) fn c11_list_def(elem: &str, capacity: u32, what: &str) -> String {
+pub fn c11_list_def(elem: &str, capacity: u32, what: &str) -> String {
     let ty = c11_list_type(elem, capacity);
     let guard = ty.to_uppercase().trim_end_matches("_T").to_string();
     let of = format!("{}_of", ty.trim_end_matches("_t"));
@@ -25767,12 +25805,7 @@ pub(crate) fn c11_list_def(elem: &str, capacity: u32, what: &str) -> String {
 /// ([`CTarget::map_order`]): the order is part of the type, so a map of one
 /// order is no map of another, and two machines of a program that order a map
 /// of one shape by one comparison hold one type.
-pub(crate) fn c11_map_type(
-    key: &str,
-    value: Option<&str>,
-    capacity: u32,
-    order: Option<&str>,
-) -> String {
+pub fn c11_map_type(key: &str, value: Option<&str>, capacity: u32, order: Option<&str>) -> String {
     let by = order.map_or_else(String::new, |order| format!("_by_{order}"));
     match value {
         Some(value) => format!(
@@ -25877,7 +25910,7 @@ fn c11_map_order_def(
 /// key in is the record's unit's (D6 item 4), which every header of a program
 /// that holds such a map, a machine's or an algorithm's, makes a key alike.
 /// `None` for a field no key holds.
-pub(crate) fn c11_record_map_key_def(ty: &str, fields: &[(String, &SceType)]) -> Option<String> {
+pub fn c11_record_map_key_def(ty: &str, fields: &[(String, &SceType)]) -> Option<String> {
     let feeds = fields
         .iter()
         .map(|(name, field)| {
@@ -25906,7 +25939,7 @@ pub(crate) fn c11_record_map_key_def(ty: &str, fields: &[(String, &SceType)]) ->
 /// was started with. A slot the algorithm only reads views it `const`; one it
 /// writes in place (`written_in_place`) takes the storage itself. One spelling
 /// for the algorithm's parameter and the machine's adapter that hands it on.
-pub(crate) fn c11_lent_map_type(written_in_place: bool) -> &'static str {
+pub fn c11_lent_map_type(written_in_place: bool) -> &'static str {
     if written_in_place {
         "sce_map_core_t *"
     } else {
@@ -25918,7 +25951,7 @@ pub(crate) fn c11_lent_map_type(written_in_place: bool) -> &'static str {
 /// names that `answer`, what `sce/c/forge/map.h` answered, is: the variant of
 /// the same name, each spelled by `variant`. One reading for a statechart's
 /// statement and an algorithm's.
-pub(crate) fn c11_outcome_variant(
+pub fn c11_outcome_variant(
     outcomes: &MapOutcomes,
     answer: &str,
     variant: &dyn Fn(&str) -> String,
@@ -25954,7 +25987,8 @@ fn c11_record_crossed(
         .fields
         .iter()
         .map(|f| {
-            let field = crate::forge::generator::event_schema_field_ident(&f.id, Language::C11);
+            let field =
+                crate::forge::local_spelling::event_schema_field_ident(&f.id, Language::C11);
             crossing
                 .record_field_crossing(
                     target,
@@ -26082,7 +26116,7 @@ fn c11_map_key_feed(part: (&str, &crate::forge::model::AlgorithmValueType)) -> O
         AlgorithmValueType::Scalar(SceType::Float32 | SceType::Float64) => return None,
         AlgorithmValueType::Scalar(scalar) => format!(
             "sce_map_key_{}(key, sink);",
-            c11_scalar_word(crate::forge::generator::c_type(scalar))?
+            c11_scalar_word(crate::forge::type_spelling::c_type(scalar))?
         ),
         AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => {
             "sce_map_key_text(key, sink);".to_string()
@@ -26259,7 +26293,7 @@ fn c11_list_saved_def(ty: &str, elem: C11ListElem<'_>, capacity: u32) -> String 
 /// (whose saved unit writes its saved form, [`c11_map_saved_def`]) and an
 /// algorithm's that holds one of its own alike.
 /// `None` for a key no map of C11 holds.
-pub(crate) fn c11_map_type_decl(
+pub fn c11_map_type_decl(
     ty: &str,
     key: (&str, &crate::forge::model::AlgorithmValueType),
     value: Option<&str>,
@@ -26302,7 +26336,7 @@ pub(crate) fn c11_record_maps_start(ty: &str) -> String {
 /// a map of the same parts, bound and comparison by, so a program that holds
 /// both declares each once. Its value is put whole, as [`c11_map_type_decl`]
 /// declares the map of the put order. `None` for a key no map of C11 holds.
-pub(crate) fn c11_ordered_map_type_decl(
+pub fn c11_ordered_map_type_decl(
     ty: &str,
     key: (&str, &crate::forge::model::AlgorithmValueType),
     value: Option<&str>,
@@ -26637,7 +26671,10 @@ fn c11_map_saved_def(
 /// its header declares, so a value crosses between the machine and the
 /// enum's unit as the value it is.
 pub(crate) fn c11_enum_type(document: &str) -> String {
-    format!("{}_enum_t", filters::to_snake_case(document.to_string()))
+    format!(
+        "{}_enum_t",
+        letter_case::to_snake_case(document.to_string())
+    )
 }
 
 /// The C11 type a machine `machine` holds a record of the schema the
@@ -26647,7 +26684,7 @@ pub(crate) fn c11_enum_type(document: &str) -> String {
 pub(crate) fn c11_record_type(machine: &str, alias: &str) -> String {
     format!(
         "{machine}_record_{}_t",
-        filters::to_snake_case(alias.to_string())
+        letter_case::to_snake_case(alias.to_string())
     )
 }
 
@@ -26657,7 +26694,7 @@ pub(crate) fn c11_record_type(machine: &str, alias: &str) -> String {
 /// compound literal or the answer of a function that returns the struct, is
 /// storage of automatic duration of the struct's size (docs/adr/0175, D11).
 #[derive(Debug, Clone)]
-pub(crate) enum CWhole {
+pub enum CWhole {
     /// `(T){ .f = v, ... }`: a record, each field at its value.
     Record {
         ty: String,
@@ -26724,11 +26761,11 @@ pub(crate) enum CWhole {
 /// docs/adr/0175, D11: the whole values a C11 machine's code spelled, by their
 /// spelling ([`CWhole`]): the machine's target keeps them, and so does each
 /// composed walk it hands out, so a place takes either's value where it stands.
-pub(crate) type CWholes = std::sync::Arc<std::sync::Mutex<BTreeMap<String, CWhole>>>;
+pub type CWholes = std::sync::Arc<std::sync::Mutex<BTreeMap<String, CWhole>>>;
 
 /// `text`, the spelling of the whole value `whole`, kept by `wholes` where a
 /// machine's code is spelled.
-pub(crate) fn c11_spelled(wholes: Option<&CWholes>, text: String, whole: CWhole) -> String {
+pub fn c11_spelled(wholes: Option<&CWholes>, text: String, whole: CWhole) -> String {
     if let Some(wholes) = wholes.filter(|_| whole.puts()) {
         wholes
             .lock()
@@ -26739,7 +26776,7 @@ pub(crate) fn c11_spelled(wholes: Option<&CWholes>, text: String, whole: CWhole)
 }
 
 /// The whole value `value` spells, where `wholes` kept it.
-pub(crate) fn c11_whole_of(wholes: Option<&CWholes>, value: &str) -> Option<CWhole> {
+pub fn c11_whole_of(wholes: Option<&CWholes>, value: &str) -> Option<CWhole> {
     wholes?
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -26906,7 +26943,7 @@ pub(crate) fn c11_reads_place(wholes: Option<&CWholes>, whole: &CWhole, root: &s
 /// are written where they stand whatever they read.
 ///
 /// The statements are one block, a statement where an assignment is.
-pub(crate) fn c11_write_whole(
+pub fn c11_write_whole(
     wholes: Option<&CWholes>,
     (dest, root): (&str, &str),
     value: &str,
@@ -26941,7 +26978,7 @@ pub(crate) fn c11_write_whole(
 /// tag where it stands, and then the record written into its member. A
 /// machine's own union and the type a union's unit declares are both built so
 /// (docs/adr/0175, D11), and neither constructor hands a value back.
-pub(crate) fn c11_union_case(
+pub fn c11_union_case(
     wholes: Option<&CWholes>,
     ty: &str,
     case: &str,
@@ -27127,7 +27164,7 @@ impl CTarget {
     fn payload_slot(event: &str) -> String {
         format!(
             "sm->pending_payload.as.{}",
-            filters::to_c11_lower_ident(std::borrow::Cow::Borrowed(event))
+            member_spelling::to_c11_lower_ident(std::borrow::Cow::Borrowed(event))
         )
     }
 
@@ -27135,12 +27172,12 @@ impl CTarget {
     /// data of the event being processed (docs/adr/0124, D1), which the
     /// branch's content reads `_event.data` through ([`Self::payload_accessor`]).
     fn taken_data(&self, event: &str) -> String {
-        let member = filters::to_c11_lower_ident(std::borrow::Cow::Borrowed(event));
+        let member = member_spelling::to_c11_lower_ident(std::borrow::Cow::Borrowed(event));
         format!(
             " {data}.tag = {}_PAYLOAD_{}; {data}.as.{member} = &sm->pending_payload.as.{member};",
             self.stem.to_uppercase(),
-            filters::to_c11_upper_ident(std::borrow::Cow::Borrowed(event)),
-            data = crate::forge::generator::C11_EVENT_DATA,
+            member_spelling::to_c11_upper_ident(std::borrow::Cow::Borrowed(event)),
+            data = crate::forge::payload_names::C11_EVENT_DATA,
         )
     }
 
@@ -27556,7 +27593,7 @@ impl CTarget {
         format!(
             "{}_{}",
             self.stem,
-            crate::forge::generator::c11_event_token(event).to_lowercase()
+            crate::forge::payload_names::c11_event_token(event).to_lowercase()
         )
     }
 
@@ -27596,7 +27633,7 @@ impl CTarget {
                 // `<donedata>`'s are, and for a processor the host serves also
                 // as the text of the request's `params`, from the same value.
                 // Its literal `<content>` is the text it spells, finished at
-                // build time ([`crate::filters::static_content_wire`]) and
+                // build time ([`crate::inline_content::static_content_wire`]) and
                 // copied into the event's data; an evaluated one names a record,
                 // which crosses as the pairs of its fields, as a `namelist`'s
                 // names do. A processor that no one is declared to serve is
@@ -27671,7 +27708,7 @@ impl CTarget {
             // A byte string is computed as the view it is written from.
             InferredType::Bytes => "sce_forge_bytes_view_t".to_string(),
             _ => match ty.to_sce_type() {
-                Some(held) => crate::forge::generator::c_type(&held).to_string(),
+                Some(held) => crate::forge::type_spelling::c_type(&held).to_string(),
                 None => unreachable!("C11 lowers only values that have a declared type: {ty:?}"),
             },
         }
@@ -27719,7 +27756,7 @@ impl StaticTarget for CTarget {
     fn callee(&self, callee: &StaticCallee) -> Option<Callee> {
         let mut reached = generated_callee(Language::C11, callee, None);
         if callee.reading == CallReading::Found {
-            reached.call = crate::forge::generator::c11_lookup_found_name(&reached.call);
+            reached.call = crate::forge::c11_results::c11_lookup_found_name(&reached.call);
         }
         Some(reached)
     }
@@ -27770,13 +27807,13 @@ impl StaticTarget for CTarget {
         // A value of an enum is of the type its document declares, which the lookup
         // and the machine both hold it in.
         let c_slot = |ty: &SceType| match ty {
-            SceType::Enum(reference) => crate::forge::generator::enum_qualified_type(
+            SceType::Enum(reference) => crate::forge::unit_names::enum_qualified_type(
                 &self.enum_document_name(&reference.alias),
                 Language::C11,
             ),
-            other => crate::forge::generator::c_type(other).to_string(),
+            other => crate::forge::type_spelling::c_type(other).to_string(),
         };
-        Some(crate::forge::generator::c11_lookup_found(
+        Some(crate::forge::c11_results::c11_lookup_found(
             &function,
             &c_slot(callee.params.first()?),
             &c_slot(callee.ret.as_ref()?),
@@ -27786,7 +27823,7 @@ impl StaticTarget for CTarget {
         true
     }
     // The elements the algorithm's unit spells in a slot
-    // ([`crate::forge::generator::algorithm_optional_spelled`]): a text is held
+    // ([`crate::forge::type_spelling::algorithm_optional_spelled`]): a text is held
     // only as the field of a record, over the buffer of its `sce:max-size`, and
     // the slot of an algorithm declares no bound to hold one in.
     fn holds_algorithm_optional(&self, elem: &crate::forge::model::AlgorithmValueType) -> bool {
@@ -27794,7 +27831,7 @@ impl StaticTarget for CTarget {
             elem,
             crate::forge::model::AlgorithmValueType::Text { .. }
                 | crate::forge::model::AlgorithmValueType::Regexp { .. }
-        ) && crate::forge::generator::algorithm_optional_spelled(Language::C11, elem)
+        ) && crate::forge::type_spelling::algorithm_optional_spelled(Language::C11, elem)
     }
     // A list is handed as the borrowed view of its elements, `{data, len}`, as the
     // algorithm's own list parameter is; a record or a payload as the struct it is.
@@ -27880,7 +27917,7 @@ impl StaticTarget for CTarget {
     // handed is a copy, and what it returns is copied, so nothing it does reaches
     // the machine's state.
     fn state_adapter(&self, spec: &AdapterSpec<'_>) -> Option<String> {
-        use crate::forge::generator::event_schema_payload_type;
+        use crate::forge::payload_names::event_schema_payload_type;
         let value = spec.callee.value.as_ref()?;
         let name = &spec.name;
         let machine_record = |alias: &str| self.record_type(spec.machine, alias);
@@ -27929,7 +27966,7 @@ impl StaticTarget for CTarget {
                         },
                     )?;
                     let unit =
-                        crate::forge::generator::union_unit_type(&union.document, Language::C11);
+                        crate::forge::unit_names::union_unit_type(&union.document, Language::C11);
                     let map = format!("{name}_union_in{index}");
                     helpers.push(c11_call_union_crossing(
                         &map,
@@ -27961,12 +27998,12 @@ impl StaticTarget for CTarget {
                     )?);
                 }
                 // A text is handed on as the view the algorithm's own parameter takes
-                // ([`crate::forge::generator::algorithm_scalar_param_type`]): the call is typed
+                // ([`crate::forge::payload_fields::algorithm_scalar_param_type`]): the call is typed
                 // by the algorithm's signature, so its argument is spelled for that type.
                 AdapterParam::Scalar(SceType::String) => {
                     declarations.push(format!(
                         "{} {p}",
-                        crate::forge::generator::algorithm_scalar_param_type(
+                        crate::forge::payload_fields::algorithm_scalar_param_type(
                             Language::C11,
                             &SceType::String,
                         )
@@ -27995,7 +28032,9 @@ impl StaticTarget for CTarget {
                         format!(
                             "{}_{}_payload_t",
                             spec.machine,
-                            filters::to_c11_lower_ident(std::borrow::Cow::Borrowed(event.as_str()))
+                            member_spelling::to_c11_lower_ident(std::borrow::Cow::Borrowed(
+                                event.as_str()
+                            ))
                         )
                     } else {
                         machine_record(alias)
@@ -28068,7 +28107,7 @@ impl StaticTarget for CTarget {
                             format!(
                                 "{}_{}_payload_t",
                                 spec.machine,
-                                filters::to_c11_lower_ident(std::borrow::Cow::Borrowed(
+                                member_spelling::to_c11_lower_ident(std::borrow::Cow::Borrowed(
                                     event.as_str()
                                 ))
                             )
@@ -28104,7 +28143,7 @@ impl StaticTarget for CTarget {
                     slot: StaticSlot::Map(map),
                     ..
                 } => {
-                    declarations.push(crate::forge::generator::c_declaration(
+                    declarations.push(crate::forge::type_spelling::c_declaration(
                         c11_lent_map_type(map.inout),
                         &p,
                     ));
@@ -28164,7 +28203,7 @@ impl StaticTarget for CTarget {
                     ));
                     arguments.push(format!(
                         "({}){{ .data = s->a{index}, .len = {p}.len }}",
-                        crate::forge::generator::C11_TEXT_VIEW
+                        crate::forge::type_spelling::C11_TEXT_VIEW
                     ));
                 }
                 _ => return None,
@@ -28277,7 +28316,8 @@ impl StaticTarget for CTarget {
                         record_of(alias, machine_record(alias), held, Crossing::FromAlgorithm)
                     },
                 )?;
-                let unit = crate::forge::generator::union_unit_type(&union.document, Language::C11);
+                let unit =
+                    crate::forge::unit_names::union_unit_type(&union.document, Language::C11);
                 let map = format!("{name}_union_out");
                 helpers.push(c11_call_union_crossing(
                     &map,
@@ -28505,7 +28545,7 @@ impl StaticTarget for CTarget {
     // call hands over, of the largest bound a list the parameter could be lent has, and
     // the algorithm's destination for a list it returns.
     fn adapter_storage(&self, spec: &AdapterSpec<'_>) -> Option<Vec<String>> {
-        use crate::forge::generator::event_schema_payload_type;
+        use crate::forge::payload_names::event_schema_payload_type;
         let value = spec.callee.value.as_ref()?;
         let mut members = Vec::new();
         for (index, param) in spec.params.iter().enumerate() {
@@ -28546,7 +28586,7 @@ impl StaticTarget for CTarget {
                 }
                 StaticSlot::Union(union) => members.push(format!(
                     "{} l{index};",
-                    crate::forge::generator::union_unit_type(&union.document, Language::C11)
+                    crate::forge::unit_names::union_unit_type(&union.document, Language::C11)
                 )),
                 _ => {}
             }
@@ -28571,7 +28611,7 @@ impl StaticTarget for CTarget {
             }
             Some(StaticSlot::Union(union)) => members.push(format!(
                 "{} r;",
-                crate::forge::generator::union_unit_type(&union.document, Language::C11)
+                crate::forge::unit_names::union_unit_type(&union.document, Language::C11)
             )),
             _ => {}
         }
@@ -28581,7 +28621,7 @@ impl StaticTarget for CTarget {
         ) {
             members.push(format!(
                 "{} r;",
-                crate::forge::generator::c11_list_destination_type(&spec.call)
+                crate::forge::c11_results::c11_list_destination_type(&spec.call)
             ));
         }
         // docs/adr/0082, sections 7 and 8: the work of an algorithm that holds
@@ -28590,7 +28630,7 @@ impl StaticTarget for CTarget {
         if spec.callee.holds_work {
             members.push(format!(
                 "{} {C11_ADAPTER_WORK};",
-                crate::forge::generator::c11_algorithm_work_type(&spec.call)
+                crate::forge::unit_names::c11_algorithm_work_type(&spec.call)
             ));
         }
         // docs/adr/0108, D5: the destination a map it returns is built in, of
@@ -28606,7 +28646,7 @@ impl StaticTarget for CTarget {
         if maps.locals {
             members.push(format!(
                 "{} maps;",
-                crate::forge::generator::c11_algorithm_maps_type(&spec.call)
+                crate::forge::unit_names::c11_algorithm_maps_type(&spec.call)
             ));
         }
         for (index, copy) in maps.copies.iter().enumerate() {
@@ -28870,7 +28910,7 @@ impl StaticTarget for CTarget {
             // The pairs of a `<donedata>` are written as the JSON object of the
             // done event's data from the machine's own fields, and its inline
             // `<content>` is the text it spells, finished at build time
-            // ([`crate::filters::static_content_wire`]) and copied into that
+            // ([`crate::inline_content::static_content_wire`]) and copied into that
             // data. An evaluated `<content expr>` names a record, which the
             // model let through as the pairs of its fields. A name that repeats
             // is one array, as in a `<send>`'s.
@@ -28893,7 +28933,7 @@ impl StaticTarget for CTarget {
     // A prefix keeps a variable's member from meeting another member of the
     // policy, which a bare name could (`last_transition_source_state`).
     fn field_name(&self, id: &str) -> String {
-        format!("v_{}", filters::to_snake_case(id.to_string()))
+        format!("v_{}", letter_case::to_snake_case(id.to_string()))
     }
     // A free function of the machine, as every typed reader of the backend is;
     // the `get_` keeps it from meeting `_init`, `_step` or `_raise`, which a
@@ -28916,7 +28956,7 @@ impl StaticTarget for CTarget {
         "In"
     }
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::c_type(ty).to_string()
+        crate::forge::type_spelling::c_type(ty).to_string()
     }
     fn scalar_view(&self, _ty: &SceType) -> Option<String> {
         None
@@ -28933,7 +28973,7 @@ impl StaticTarget for CTarget {
         crate::forge::enum_naming::variant_ident(Language::C11, enum_name, variant)
     }
     // The type the enum document's own header declares, written as the same text
-    // under the guard both headers share ([`crate::forge::generator::c11_enum_declaration`]):
+    // under the guard both headers share ([`crate::forge::enum_declaration::c11_enum_declaration`]):
     // a program that includes this machine and an algorithm that holds a value of
     // the enum declares the constants once, and the value crosses between them as
     // the value it is. The machine's name for the type is an alias of it, under a
@@ -28948,11 +28988,11 @@ impl StaticTarget for CTarget {
     // does: what `<alias>.toNumber` and `<alias>.fromNumber` are lowered to
     // ([`StaticTarget::enum_number_symbols`]). The family is the one text an
     // algorithm that may fail declares beside the same enum, under the same guard
-    // ([`crate::forge::generator::c11_enum_from_number`]).
+    // ([`crate::forge::enum_declaration::c11_enum_from_number`]).
     fn enum_def(&self, ty: &str, alias: &str, model: &EnumModel) -> String {
         let prefix = crate::forge::enum_naming::c11_function_prefix(&model.name);
         let guard = format!("SCE_STATIC_ENUM_{}", prefix.to_uppercase());
-        let carrier = crate::forge::generator::c_type(&model.underlying_type);
+        let carrier = crate::forge::type_spelling::c_type(&model.underlying_type);
         let variants: Vec<(String, i128)> = model
             .variants
             .iter()
@@ -28965,9 +29005,9 @@ impl StaticTarget for CTarget {
              /* The number the enum document declares for `value`. */\n\
              static inline {carrier} {prefix}_number({ty} value) {{\n    return ({carrier})value;\n}}\n\
              #endif\n\n{}",
-            crate::forge::generator::c11_enum_declaration(model),
-            crate::forge::generator::enum_qualified_type(&model.name, Language::C11),
-            crate::forge::generator::c11_enum_from_number(
+            crate::forge::enum_declaration::c11_enum_declaration(model),
+            crate::forge::unit_names::enum_qualified_type(&model.name, Language::C11),
+            crate::forge::enum_declaration::c11_enum_from_number(
                 &model.name,
                 &model.underlying_type,
                 &variants
@@ -29001,7 +29041,12 @@ impl StaticTarget for CTarget {
         let saved_names: String = model
             .variants
             .iter()
-            .map(|v| format!("        \"{}\",\n", filters::escape_c(v.name.clone())))
+            .map(|v| {
+                format!(
+                    "        \"{}\",\n",
+                    literal_escape::escape_c(v.name.clone())
+                )
+            })
             .collect();
         let saved_values: String = model
             .variants
@@ -29023,7 +29068,7 @@ impl StaticTarget for CTarget {
              if (!sce_saved_read_variant(v, what, \"{document}\", names, sizeof(names) / sizeof(names[0]), &index, err)) {{\n        \
              return false;\n    }}\n    \
              if (out != NULL) {{\n        *out = values[index];\n    }}\n    return true;\n}}\n#endif",
-            document = filters::escape_c(model.name.clone())
+            document = literal_escape::escape_c(model.name.clone())
         ))
     }
     fn enum_number_symbols(&self, _ty: &str, model: &EnumModel) -> (String, String) {
@@ -29046,11 +29091,11 @@ impl StaticTarget for CTarget {
     // and a map holds a record in (docs/adr/0108, D6 item 4).
     fn schema_import(&self, schema_name: &str) -> Option<String> {
         Some(
-            crate::forge::generator::forge_import_identity(
+            crate::forge::import_identity::forge_import_identity(
                 schema_name,
                 &Language::C11,
                 false,
-                &crate::ForgeCompileOptions::default(),
+                &crate::compile_options::ForgeCompileOptions::default(),
             )
             .include_stmt,
         )
@@ -29128,7 +29173,7 @@ impl StaticTarget for CTarget {
                     // byte string that buffer with the length it holds.
                     (SceType::String, Some(bound)) => c_string_storage_type(bound),
                     (SceType::Bytes, Some(bound)) => c_bytes_storage_type(bound),
-                    (other, _) => crate::forge::generator::c_type(other).to_string(),
+                    (other, _) => crate::forge::type_spelling::c_type(other).to_string(),
                 };
                 // An optional field is the struct over its present value's type
                 // (docs/adr/0055), declared before the record
@@ -29201,7 +29246,7 @@ impl StaticTarget for CTarget {
     fn list_view(&self, elem: &SceType, _capacity: Option<u32>) -> Option<String> {
         Some(format!(
             "sce_forge_{}_view_t",
-            crate::forge::generator::c_type(elem).trim_end_matches("_t")
+            crate::forge::type_spelling::c_type(elem).trim_end_matches("_t")
         ))
     }
     fn record_list_type(&self, _record: &str) -> String {
@@ -29250,7 +29295,7 @@ impl StaticTarget for CTarget {
     // as they do over an algorithm's parameter.
     fn bounded_list(&self, elem: &SceType, capacity: Option<u32>) -> BoundedList {
         let capacity = capacity.expect("a C11 list has the bound `unsupported` asked of it");
-        let held = crate::forge::generator::c_type(elem);
+        let held = crate::forge::type_spelling::c_type(elem);
         let ty = c11_list_type(held, capacity);
         let def = c11_list_def(
             held,
@@ -29662,22 +29707,22 @@ impl StaticTarget for CTarget {
             match site {
                 ScratchSite::Direct { symbol } => calls.push(format!(
                     "{} {};",
-                    crate::forge::generator::c11_list_destination_type(symbol),
+                    crate::forge::c11_results::c11_list_destination_type(symbol),
                     c11_direct_storage(symbol)
                 )),
                 ScratchSite::DirectBytes { symbol } => calls.push(format!(
                     "{} {};",
-                    crate::forge::generator::c11_bytes_destination_type(symbol),
+                    crate::forge::c11_results::c11_bytes_destination_type(symbol),
                     c11_direct_storage(symbol)
                 )),
                 ScratchSite::Maps { symbol } => maps.push(format!(
                     "{} {};",
-                    crate::forge::generator::c11_algorithm_maps_type(symbol),
+                    crate::forge::unit_names::c11_algorithm_maps_type(symbol),
                     c11_direct_maps(symbol)
                 )),
                 ScratchSite::Work { symbol } => works.push(format!(
                     "{} {};",
-                    crate::forge::generator::c11_algorithm_work_type(symbol),
+                    crate::forge::unit_names::c11_algorithm_work_type(symbol),
                     c11_direct_work(symbol)
                 )),
                 ScratchSite::Adapter { adapter, members } => {
@@ -29876,7 +29921,7 @@ impl StaticTarget for CTarget {
                     let names: Vec<String> = model
                         .variants
                         .iter()
-                        .map(|v| format!("\"{}\"", filters::escape_c(v.name.clone())))
+                        .map(|v| format!("\"{}\"", literal_escape::escape_c(v.name.clone())))
                         .collect();
                     let variants: Vec<String> = model
                         .variants
@@ -29928,7 +29973,7 @@ impl StaticTarget for CTarget {
                          NULL) {{ {reader} }} if (sce_refusal != NULL) {{ \
                          (void)sce_payload_pointer_join(sce_path, sizeof(sce_path), \"\", \
                          \"{id}\");{bound} }} }} ",
-                        id = filters::escape_c(field.id.clone()),
+                        id = literal_escape::escape_c(field.id.clone()),
                         bound = field
                             .max_size
                             .map_or_else(String::new, |max| format!(" sce_bound = {max}u;")),
@@ -29936,7 +29981,7 @@ impl StaticTarget for CTarget {
                 }
                 let defaults = lift.defaults.as_ref().map_or_else(
                     || "NULL".to_string(),
-                    |json| format!("\"{}\"", filters::escape_c(json.clone())),
+                    |json| format!("\"{}\"", literal_escape::escape_c(json.clone())),
                 );
                 let record_ty = self.record_type(lift.machine, lift.alias);
                 (
@@ -30019,15 +30064,16 @@ impl StaticTarget for CTarget {
         // rather than overrun should it not.
         let read_as = format!("the text is a {what} of {}", lift.alias);
         let read_as_len = read_as.len();
-        let read_as = filters::escape_c(read_as);
-        let not_read = filters::escape_c(format!("the text is no {what} of {}: ", lift.alias));
+        let read_as = literal_escape::escape_c(read_as);
+        let not_read =
+            literal_escape::escape_c(format!("the text is no {what} of {}: ", lift.alias));
         let line_cap = format!(
             "{path_cap}u + SCE_PAYLOAD_REFUSAL_MAX_LEN + {}u",
             // 64 bytes for the code's name and 21 for the bound's digits
             // (`SCE_TEXT_DECIMAL_CAP`).
             not_read.len() + 64 + 21
         );
-        let literal = |text: &str| crate::forge::generator::c11_put_literal("&sce_said", text);
+        let literal = |text: &str| crate::forge::payload_fields::c11_put_literal("&sce_said", text);
         Some(format!(
             "{{ {statements}\
              if (sce_refusal == NULL) {{ _sce_log_write(SCE_LOG_INFO, \"<sce:lift>\", 10u, \"{read_as}\", \
@@ -30124,7 +30170,7 @@ impl StaticTarget for CTarget {
         let fields: Vec<String> = send
             .fields
             .iter()
-            .map(|(id, value)| format!(".{} = {value}", filters::to_snake_case(id.clone())))
+            .map(|(id, value)| format!(".{} = {value}", letter_case::to_snake_case(id.clone())))
             .collect();
         let made = format!(
             "const {} sce_value = {{ {} }};",
@@ -30733,7 +30779,7 @@ impl StaticTarget for CTarget {
         let own = self.record_type(machine, alias);
         let own = own.trim_end_matches("_t");
         Some(crate::forge::types::MapUnit {
-            ty: crate::forge::generator::event_schema_payload_type(&schema.name, Language::C11),
+            ty: crate::forge::payload_names::event_schema_payload_type(&schema.name, Language::C11),
             into: format!("{own}_to_unit"),
             back: format!("{own}_of_unit"),
             key_feed: Some(format!("{own}_map_key")),
@@ -30833,7 +30879,7 @@ impl StaticTarget for CTarget {
             "{machine}_raise_platform_error(sm, {}_EVENT_ERROR_EXECUTION, {}, {});",
             machine.to_uppercase(),
             crate::forge::enum_naming::variant_ident(
-                crate::generator::Language::C11,
+                crate::language::Language::C11,
                 ERROR_REASON_ENUM,
                 reason
             ),
@@ -31038,7 +31084,7 @@ impl StaticTarget for CTarget {
     // processed (`build_c11_event_payload`, docs/adr/0124, D1), owned or lent
     // alike, whose fields carry the schema's own ids.
     fn payload_accessor(&self, event: &str) -> String {
-        crate::forge::generator::c11_event_data_read(&filters::to_c11_lower_ident(
+        crate::forge::payload_names::c11_event_data_read(&member_spelling::to_c11_lower_ident(
             std::borrow::Cow::Borrowed(event),
         ))
     }
@@ -31051,9 +31097,9 @@ impl StaticTarget for CTarget {
     fn payload_guard(&self, _machine: &str, event: &str, lowered: &str) -> String {
         format!(
             "{}.tag == {}_PAYLOAD_{} && ({lowered})",
-            crate::forge::generator::C11_EVENT_DATA,
+            crate::forge::payload_names::C11_EVENT_DATA,
             self.stem.to_uppercase(),
-            filters::to_c11_upper_ident(std::borrow::Cow::Borrowed(event))
+            member_spelling::to_c11_upper_ident(std::borrow::Cow::Borrowed(event))
         )
     }
     // A failing condition is statements here, so the check wraps the value.
@@ -31351,7 +31397,7 @@ impl StaticTarget for CTarget {
                     let id = &f.id;
                     let read = format!(
                         "{C_TEST_RECEIVED}->{}",
-                        crate::forge::generator::event_schema_field_ident(id, Language::C11)
+                        crate::forge::local_spelling::event_schema_field_ident(id, Language::C11)
                     );
                     match (&f.sce_type, f.sce_type.present_type()) {
                         (EntryType::Scalar(_), SceType::Bytes) => {
@@ -31361,14 +31407,14 @@ impl StaticTarget for CTarget {
                                  channel keeps for them\"); \
                                  memcpy({accessor}.{id}, {read}.data, {read}.len); \
                                  {accessor}.{id}_len = {read}.len;",
-                                event = filters::escape_c(template.event.clone())
+                                event = literal_escape::escape_c(template.event.clone())
                             ));
                         }
                         (_, SceType::Bytes) => return None,
                         (EntryType::Scalar(_), SceType::String) => {
                             let buffer = format!(
                                 "sm->{}",
-                                crate::forge::generator::c11_lifted_text(&template.event, id)
+                                crate::forge::payload_names::c11_lifted_text(&template.event, id)
                             );
                             copies.push_str(&format!(
                                 " SCE_STATIC_ASSERT(sizeof({read}.data) <= sizeof({buffer}), \
@@ -31376,7 +31422,7 @@ impl StaticTarget for CTarget {
                                  keeps for it (its bound and the terminator)\"); \
                                  memcpy({buffer}, {read}.data, sizeof({read}.data)); \
                                  {accessor}.{id} = {buffer};",
-                                event = filters::escape_c(template.event.clone())
+                                event = literal_escape::escape_c(template.event.clone())
                             ));
                         }
                         _ => copies.push_str(&format!(" {accessor}.{id} = {read};")),
@@ -31581,19 +31627,19 @@ const C_TEST_SENT_MESSAGE: &str = "sce_test_sent_message_";
 
 /// `text` as a C string literal.
 fn c_text(text: &str) -> String {
-    format!("\"{}\"", filters::escape_c(text.to_string()))
+    format!("\"{}\"", literal_escape::escape_c(text.to_string()))
 }
 
 /// How the C11 unit of the test template named `unit` is reached: its header,
 /// and the prefix every declaration of it carries
-/// ([`crate::forge::generator::forge_import_identity`]), as of every unit a
+/// ([`crate::forge::import_identity::forge_import_identity`]), as of every unit a
 /// machine names.
-fn c_test_template_identity(unit: &str) -> crate::forge::generator::ImportIdentity {
-    crate::forge::generator::forge_import_identity(
+fn c_test_template_identity(unit: &str) -> crate::forge::import_identity::ImportIdentity {
+    crate::forge::import_identity::forge_import_identity(
         unit,
         &Language::C11,
         false,
-        &crate::ForgeCompileOptions::default(),
+        &crate::compile_options::ForgeCompileOptions::default(),
     )
 }
 
@@ -31627,7 +31673,10 @@ fn c_logged(
         } else {
             write(
                 &format!("%s: {format}"),
-                &format!(", \"{}\"{arguments}", filters::escape_c(label.to_string())),
+                &format!(
+                    ", \"{}\"{arguments}",
+                    literal_escape::escape_c(label.to_string())
+                ),
             )
         }
     };
@@ -31726,7 +31775,7 @@ fn c_log_seam(label: &str, value: &str, ty: InferredType) -> String {
 /// The line a C11 unit that holds an optional value (docs/adr/0055) includes the
 /// runtime's optional type by: the machine's header, whose policy and records hold
 /// one, and its source.
-pub(crate) const C11_OPTIONAL_INCLUDE: &str = "#include <sce/c/forge/optional.h>";
+pub const C11_OPTIONAL_INCLUDE: &str = "#include <sce/c/forge/optional.h>";
 
 /// The union of a C11 machine's `scratch` that holds the storage of its calls
 /// (docs/adr/0082).
@@ -31815,7 +31864,7 @@ pub(crate) fn c11_joined_at(offset: usize) -> String {
 /// of `held` bytes, the most any one statement takes
 /// ([`crate::forge::types::JoinBuffers::held`]); `None` for a machine that
 /// writes no join, which holds none.
-pub(crate) fn c11_joined_member(held: usize) -> Option<String> {
+pub fn c11_joined_member(held: usize) -> Option<String> {
     (held > 0).then(|| format!("    char {C11_JOINED}[{held}];"))
 }
 
@@ -32004,10 +32053,10 @@ fn c11_text_list_view_def(bound: u32) -> String {
 /// a bound, `enum_<document>` over the machine's type for an enum
 /// ([`StaticTarget::enum_type`]), and `record_<type>` over the struct type of a
 /// record, the machine's own ([`StaticTarget::record_type`]) or the algorithm's
-/// ([`crate::forge::generator::event_schema_payload_type`]), in the one name its
+/// ([`crate::forge::payload_names::event_schema_payload_type`]), in the one name its
 /// type gives it (step 9). `None` for a type no optional value is held over: a
 /// text or a byte string with no bound, whose present value has no buffer.
-pub(crate) fn c11_optional_elem(present: &str) -> Option<String> {
+pub fn c11_optional_elem(present: &str) -> Option<String> {
     if let Some(bound) = present
         .strip_prefix("sce_static_string_")
         .and_then(|rest| rest.strip_suffix("_t"))
@@ -32083,7 +32132,7 @@ pub(crate) fn c11_optional_declaration(present: &str) -> Option<String> {
 /// for it (`SCE_OPTIONAL_DECLARE_STRING(N)`), and `storage` the declaration of the
 /// buffer, written first inside the guard by the unit that declares it nowhere
 /// else — empty where the unit declared the buffer before, as a schema does.
-pub(crate) fn c11_optional_buffer_declaration(
+pub fn c11_optional_buffer_declaration(
     name: &str,
     present: &str,
     storage: &str,
@@ -32107,7 +32156,7 @@ pub(crate) fn c11_optional_buffer_declaration(
 /// document, after the enum itself: the one text a machine that holds a value of
 /// the enum and an algorithm or a schema that holds one both write, so that a
 /// program that includes them declares it once.
-pub(crate) fn c11_optional_enum_declaration(name: &str, present: &str) -> String {
+pub fn c11_optional_enum_declaration(name: &str, present: &str) -> String {
     let guard = format!("SCE_OPTIONAL_{}", name.to_uppercase());
     format!(
         "#ifndef {guard}\n#define {guard}\n\
@@ -32122,7 +32171,7 @@ pub(crate) fn c11_optional_enum_declaration(name: &str, present: &str) -> String
 /// step 9): the machine writes it beside its own record type, and an algorithm
 /// that holds an optional record beside the schema's type it includes. A record
 /// has no `_eq`: two of them are no operand of `===`.
-pub(crate) fn c11_optional_record_declaration(name: &str, present: &str) -> String {
+pub fn c11_optional_record_declaration(name: &str, present: &str) -> String {
     let guard = format!("SCE_OPTIONAL_{}", name.to_uppercase());
     format!(
         "#ifndef {guard}\n#define {guard}\n\
@@ -32134,7 +32183,7 @@ pub(crate) fn c11_optional_record_declaration(name: &str, present: &str) -> Stri
 /// The C11 type of an optional value whose present value is held in `present`
 /// ([`c11_optional_elem`]): the one spelling the policy, a record, a payload and
 /// a host's reader name it by.
-pub(crate) fn c11_optional_type(present: &str) -> Option<String> {
+pub fn c11_optional_type(present: &str) -> Option<String> {
     c11_optional_elem(present).map(|name| format!("sce_optional_{name}_t"))
 }
 
@@ -32156,7 +32205,10 @@ fn c11_host_call_arguments(args: &[HostArgument]) -> (String, String) {
         let local = format!("sce_arg{i}");
         let held = if arg.lent {
             handed.push_str(&format!(", {local}"));
-            format!("const {} *", crate::forge::generator::C11_LENT_BYTES_VIEW)
+            format!(
+                "const {} *",
+                crate::forge::type_spelling::C11_LENT_BYTES_VIEW
+            )
         } else {
             match &arg.ty {
                 EntryType::Scalar(SceType::Bytes) => {
@@ -32165,17 +32217,17 @@ fn c11_host_call_arguments(args: &[HostArgument]) -> (String, String) {
                 }
                 EntryType::Scalar(scalar) => {
                     handed.push_str(&format!(", {local}"));
-                    crate::forge::generator::c_type(scalar).to_string()
+                    crate::forge::type_spelling::c_type(scalar).to_string()
                 }
                 ty @ EntryType::Optional { .. } => {
                     handed.push_str(&format!(", {local}"));
-                    crate::forge::generator::host_param_type(Language::C11, ty)
+                    crate::forge::payload_fields::host_param_type(Language::C11, ty)
                 }
             }
         };
         locals.push_str(&format!(
             "{} = {}; ",
-            crate::forge::generator::c_declaration(&held, &local),
+            crate::forge::type_spelling::c_declaration(&held, &local),
             arg.text
         ));
     }
@@ -32265,21 +32317,21 @@ const SWIFT_RECEIVED_VALUE: &str = "sceValue";
 
 /// `text` as a Swift string literal.
 fn swift_text(text: &str) -> String {
-    format!("\"{}\"", filters::escape_swift(text.to_string()))
+    format!("\"{}\"", literal_escape::escape_swift(text.to_string()))
 }
 
 /// The declaration `name` (`Value`, `matches`, `value`) of the Swift unit of
 /// the test template named `unit`: a static member of the caseless enum the unit
 /// declares, a file of the machine's own module
 /// (`forge/swift/test_template.swift.jinja2`), named as every unit of the module
-/// is ([`crate::forge::generator::forge_import_identity`]), so the `matches` of
+/// is ([`crate::forge::import_identity::forge_import_identity`]), so the `matches` of
 /// two templates a machine uses never meet.
 fn swift_test_template(unit: &str, name: &str) -> String {
-    let identity = crate::forge::generator::forge_import_identity(
+    let identity = crate::forge::import_identity::forge_import_identity(
         unit,
         &Language::Swift,
         false,
-        &crate::ForgeCompileOptions::default(),
+        &crate::compile_options::ForgeCompileOptions::default(),
     );
     format!("{}.{name}", identity.namespace)
 }
@@ -32314,7 +32366,7 @@ impl SwiftTarget {
                 "; {} = {}",
                 self.payload_accessor(&template.event),
                 self.record_value(
-                    &crate::forge::generator::swift_payload_struct(machine, &template.event),
+                    &crate::forge::payload_names::swift_payload_struct(machine, &template.event),
                     copies
                 )
             )
@@ -32429,7 +32481,7 @@ impl SwiftTarget {
     ///
     /// The rule an `ecmascript` or `null` document's host-served send is judged by too
     /// (`generator::swift_send_unlowered`), since the template hands every one the same request.
-    pub(crate) fn unlowered_host_send(send: &Action) -> Option<String> {
+    pub fn unlowered_host_send(send: &Action) -> Option<String> {
         if !send.types.is_empty() {
             return Some(format!(
                 "a <send> to the host whose processor type an expression computes (\"{}\")",
@@ -32454,7 +32506,7 @@ impl SwiftTarget {
     /// target or a delay an expression computes is read by it as the send is made (§scxml-6.2.4),
     /// where a `sce-static` document holds its targets to the routes it declares and a `null`
     /// one has no expression language.
-    pub(crate) fn unlowered_http_send(
+    pub fn unlowered_http_send(
         send: &Action,
         target_may_be_absent: bool,
         engine_computes: bool,
@@ -32527,9 +32579,9 @@ impl StaticTarget for SwiftTarget {
     fn render_log(&self, machine: &str, template: &str, location: &str) -> Option<String> {
         Some(format!(
             "sceLogRender(machine: \"{}\", template: \"{}\", location: \"{}\")",
-            filters::escape_swift(machine.to_string()),
-            filters::escape_swift(template.to_string()),
-            filters::escape_swift(location.to_string())
+            literal_escape::escape_swift(machine.to_string()),
+            literal_escape::escape_swift(template.to_string()),
+            literal_escape::escape_swift(location.to_string())
         ))
     }
     // A call that hands an algorithm a record, or takes one back, goes through an
@@ -32548,7 +32600,7 @@ impl StaticTarget for SwiftTarget {
         format!("{}{coded}", crate::forge::expr::SWIFT_STATE_ADAPTER_PREFIX)
     }
     // `T?` (docs/adr/0055, section 5): the type is the default spelling
-    // ([`crate::forge::generator::optional_of`]), absent is `nil` and a present value
+    // ([`crate::forge::type_spelling::optional_of`]), absent is `nil` and a present value
     // is the `T` itself, which Swift lifts into a `T?` wherever one is wanted.
     fn optional_none(&self, _present: &str) -> Option<String> {
         Some("nil".to_string())
@@ -32612,7 +32664,8 @@ impl StaticTarget for SwiftTarget {
     // that may be absent returns `None`, which refuses the call by name until it is
     // spelled.
     fn state_adapter(&self, spec: &AdapterSpec<'_>) -> Option<String> {
-        use crate::forge::generator::{event_schema_field_ident, event_schema_payload_type};
+        use crate::forge::local_spelling::event_schema_field_ident;
+        use crate::forge::payload_names::event_schema_payload_type;
         let value = spec.callee.value.as_ref()?;
         let machine_record = |alias: &str| self.record_type(spec.machine, alias);
         // A record of `ty` built from `from`, a machine record, a payload or the
@@ -32652,7 +32705,7 @@ impl StaticTarget for SwiftTarget {
         let held_record = |alias: &str, code: char| -> Option<String> {
             if code == 'p' {
                 let event = spec.payload_events.get(alias)?;
-                Some(crate::forge::generator::swift_payload_struct(
+                Some(crate::forge::payload_names::swift_payload_struct(
                     spec.machine,
                     event,
                 ))
@@ -32681,12 +32734,12 @@ impl StaticTarget for SwiftTarget {
                     )?);
                 }
                 // A text is handed on as the view the algorithm's own parameter takes
-                // ([`crate::forge::generator::algorithm_scalar_param_type`]): the call is typed
+                // ([`crate::forge::payload_fields::algorithm_scalar_param_type`]): the call is typed
                 // by the algorithm's signature, so its argument is spelled for that type.
                 AdapterParam::Scalar(SceType::String) => {
                     declarations.push(format!(
                         "_ {name}: {}",
-                        crate::forge::generator::algorithm_scalar_param_type(
+                        crate::forge::payload_fields::algorithm_scalar_param_type(
                             Language::Swift,
                             &SceType::String,
                         )
@@ -32859,7 +32912,7 @@ impl StaticTarget for SwiftTarget {
                     || UnionStart::of_type(t).is_some()
                     // `T?` over the element Swift spells ([`algorithm_optional_spelled`]).
                     || t.optional_elem().is_some_and(|elem| {
-                        crate::forge::generator::algorithm_optional_spelled(Language::Swift, elem)
+                        crate::forge::type_spelling::algorithm_optional_spelled(Language::Swift, elem)
                     })
             })
         }) {
@@ -32927,7 +32980,9 @@ impl StaticTarget for SwiftTarget {
             // model: a static child session is lowered, and each other kind of
             // `<invoke>` is named.
             for invoke in &state.invokes {
-                if let Some(found) = crate::generator::swift_invoke_unlowered(invoke, true, false) {
+                if let Some(found) =
+                    crate::forge::swift_unlowered::swift_invoke_unlowered(invoke, true, false)
+                {
                     return Some(found);
                 }
             }
@@ -32940,12 +32995,12 @@ impl StaticTarget for SwiftTarget {
     // A prefix keeps a variable's property from meeting another member of the
     // policy, which a bare name could (`engine`, `sessionID`).
     fn field_name(&self, id: &str) -> String {
-        format!("v{}", filters::to_pascal_case(id.to_string()))
+        format!("v{}", letter_case::to_pascal_case(id.to_string()))
     }
     // The author's name in the case a Swift property is written in, and none for a
     // name the language reserves or the class already holds a member by.
     fn reader_name(&self, id: &str, machine: &str) -> Option<String> {
-        let spelled = filters::to_camel_case(id.to_string());
+        let spelled = letter_case::to_camel_case(id.to_string());
         // The reader is a property beside the properties that hold variables.
         (!crate::reader_names::reader_is_taken(Language::Swift, &spelled, machine)
             && !self.holds_a_variable_as(&spelled))
@@ -32970,7 +33025,7 @@ impl StaticTarget for SwiftTarget {
         true
     }
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::swift_type(ty).to_string()
+        crate::forge::type_spelling::swift_type(ty).to_string()
     }
     fn scalar_view(&self, _ty: &SceType) -> Option<String> {
         None
@@ -33024,7 +33079,7 @@ impl StaticTarget for SwiftTarget {
         let present_of =
             |field: &crate::forge::model::EntryField| match field.sce_type.present_type() {
                 SceType::Enum(reference) => enum_types[&reference.alias].clone(),
-                other => crate::forge::generator::swift_type(other).to_string(),
+                other => crate::forge::type_spelling::swift_type(other).to_string(),
             };
         // A field that may be absent is the optional type over its present value's
         // (docs/adr/0055), the type an expression reads it as.
@@ -33067,7 +33122,7 @@ impl StaticTarget for SwiftTarget {
                 };
                 format!(
                     "            (key: \"{}\", value: {saved}),\n",
-                    filters::escape_swift(field.id.clone())
+                    literal_escape::escape_swift(field.id.clone())
                 )
             })
             .collect();
@@ -33076,7 +33131,7 @@ impl StaticTarget for SwiftTarget {
             .iter()
             .map(|field| {
                 let name = self.record_field(&field.id);
-                let id = filters::escape_swift(field.id.clone());
+                let id = literal_escape::escape_swift(field.id.clone());
                 // A present value `saved`, named `what` in a refusal.
                 let read =
                     |saved: &str, what: &str| match (field.sce_type.present_type(), field.max_size)
@@ -33149,7 +33204,7 @@ impl StaticTarget for SwiftTarget {
     fn enum_type(&self, machine: &str, alias: &str) -> Option<String> {
         Some(format!(
             "{machine}{}Enum",
-            filters::to_pascal_case(alias.to_string())
+            letter_case::to_pascal_case(alias.to_string())
         ))
     }
     // A member is scoped under the type, named lowerCamelCase
@@ -33159,13 +33214,13 @@ impl StaticTarget for SwiftTarget {
         crate::forge::enum_naming::variant_ref(Language::Swift, ty, enum_name, variant)
     }
     // The enum the enum document is written as, under the machine's own name for it
-    // (`crate::forge::generator::swift_enum_declaration`, which the unit of the
+    // (`crate::forge::enum_declaration::swift_enum_declaration`, which the unit of the
     // document is declared by too).
     // Its saved form is the name the enum document declares for the variant, which the type already
     // answers (`declaredName`, `init?(declaredName:)`): the conformance names the enum's alias, which a
     // refusal of a saved state names, and `SavedValues` writes and reads every enum by it.
     fn enum_def(&self, ty: &str, alias: &str, model: &EnumModel) -> String {
-        let declaration = crate::forge::generator::swift_enum_declaration(
+        let declaration = crate::forge::enum_declaration::swift_enum_declaration(
             ty,
             &format!("/// SCE Accepted Subset §2.15: an `enum:{alias}` datamodel value."),
             model,
@@ -33175,7 +33230,7 @@ impl StaticTarget for SwiftTarget {
              extension {ty}: SavedEnumeration {{\n\
              \x20   public static var savedAlias: String {{ \"{alias}\" }}\n\
              }}",
-            alias = filters::escape_swift(alias.to_string()),
+            alias = literal_escape::escape_swift(alias.to_string()),
         )
     }
     fn enum_number_symbols(&self, ty: &str, _model: &EnumModel) -> (String, String) {
@@ -33192,7 +33247,7 @@ impl StaticTarget for SwiftTarget {
         value: &str,
         crossing: Crossing,
     ) -> Option<String> {
-        let document = crate::forge::generator::enum_qualified_type(&model.name, Language::Swift);
+        let document = crate::forge::unit_names::enum_qualified_type(&model.name, Language::Swift);
         let (from_type, into) = match crossing {
             Crossing::ToAlgorithm => (machine_type, document.as_str()),
             Crossing::FromAlgorithm => (document.as_str(), machine_type),
@@ -33218,7 +33273,7 @@ impl StaticTarget for SwiftTarget {
     // Two functions of the file, each a `switch` over every variant.
     fn enum_crossing_def(&self, ty: &str, model: &EnumModel) -> Option<String> {
         let (to, from) = enum_crossing_function_names(ty);
-        let document = crate::forge::generator::enum_qualified_type(&model.name, Language::Swift);
+        let document = crate::forge::unit_names::enum_qualified_type(&model.name, Language::Swift);
         let into = self.enum_crossing(ty, model, "v", Crossing::ToAlgorithm)?;
         let back = self.enum_crossing(ty, model, "v", Crossing::FromAlgorithm)?;
         Some(format!(
@@ -33247,7 +33302,7 @@ impl StaticTarget for SwiftTarget {
     // An `Array` of the element: a value, so a host that reads one holds a copy and
     // cannot write through it into what the machine keeps.
     fn list_type(&self, elem: &SceType) -> String {
-        format!("[{}]", crate::forge::generator::swift_type(elem))
+        format!("[{}]", crate::forge::type_spelling::swift_type(elem))
     }
     fn list_view(&self, _elem: &SceType, _capacity: Option<u32>) -> Option<String> {
         None
@@ -33290,7 +33345,7 @@ impl StaticTarget for SwiftTarget {
     fn log(&self, label: &str, value: &str, _ty: InferredType) -> String {
         format!(
             "Swift.print(\"{}\" + String(describing: {value}))",
-            filters::escape_swift(label.to_string())
+            literal_escape::escape_swift(label.to_string())
         )
     }
     // The runtime's `liftRecord` reads the text and hands the fields to a closure
@@ -33309,7 +33364,7 @@ impl StaticTarget for SwiftTarget {
                 .map(|v| {
                     format!(
                         "case \"{}\": return {}; ",
-                        filters::escape_swift(v.name.clone()),
+                        literal_escape::escape_swift(v.name.clone()),
                         self.enum_variant(&ty, &model.name, &v.name)
                     )
                 })
@@ -33317,7 +33372,7 @@ impl StaticTarget for SwiftTarget {
             Some(format!(
                 "try {{ (v: PayloadValue) throws -> {ty} in let name = try v.name(); switch name \
                  {{ {arms}default: throw v.unknownVariant(name, alias: \"{}\") }} }}({value})",
-                filters::escape_swift(alias.to_string())
+                literal_escape::escape_swift(alias.to_string())
             ))
         };
         // The reader of a present value of `ty` at the value `value` names.
@@ -33341,7 +33396,7 @@ impl StaticTarget for SwiftTarget {
         };
         let path_bound = lift.path_bound()?;
         let (text, depth) = (lift.text, lift.depth);
-        let schema_name = filters::escape_swift(lift.alias.to_string());
+        let schema_name = literal_escape::escape_swift(lift.alias.to_string());
         // The call that reads the text: a record field by field through `liftRecord`, or a
         // value whole through `liftValue`, by the reader a delivery's field of its type is
         // read by (docs/adr/0092, section 6.1 item 5), which reads a record's defaults itself.
@@ -33364,7 +33419,7 @@ impl StaticTarget for SwiftTarget {
                     self.record_value(&self.record_type(lift.machine, lift.alias), &members);
                 let defaults = lift.defaults.as_ref().map_or_else(
                     || "nil".to_string(),
-                    |json| format!("\"{}\"", filters::escape_swift(json.clone())),
+                    |json| format!("\"{}\"", literal_escape::escape_swift(json.clone())),
                 );
                 format!(
                     "liftRecord({text}, schema: \"{schema_name}\", depth: {depth}, pathBound: \
@@ -33385,7 +33440,7 @@ impl StaticTarget for SwiftTarget {
             .map(|v| {
                 format!(
                     "case .{}: return {}; ",
-                    filters::to_camel_case(v.name.clone()),
+                    letter_case::to_camel_case(v.name.clone()),
                     self.enum_variant(&code_ty, &code_model.name, &v.name)
                 )
             })
@@ -33464,13 +33519,13 @@ impl StaticTarget for SwiftTarget {
         format!(
             "engine.raise(EventWithMetadata.platformError({machine}Event.{}, reason: .{}, \
              message: \"{}\"))",
-            filters::to_swift_variant("error.execution".to_string()),
+            member_spelling::to_swift_variant("error.execution".to_string()),
             crate::forge::enum_naming::variant_ident(
-                crate::generator::Language::Swift,
+                crate::language::Language::Swift,
                 ERROR_REASON_ENUM,
                 reason
             ),
-            filters::escape_swift(message.to_string())
+            literal_escape::escape_swift(message.to_string())
         )
     }
     // The runtime's checked helpers throw a failure and answer nothing (docs/adr/0099),
@@ -33546,7 +33601,7 @@ impl StaticTarget for SwiftTarget {
             .map(|(i, arg)| {
                 format!(
                     "let sceArg{i}: {} = {}; ",
-                    crate::forge::generator::host_param_type(Language::Swift, &arg.ty),
+                    crate::forge::payload_fields::host_param_type(Language::Swift, &arg.ty),
                     arg.text
                 )
             })
@@ -33576,7 +33631,7 @@ impl StaticTarget for SwiftTarget {
     fn payload_accessor(&self, event: &str) -> String {
         format!(
             "self.pending{}Payload",
-            filters::to_event_variant(event.to_string())
+            member_spelling::to_event_variant(event.to_string())
         )
     }
     // An enum field of the payload is held in the machine's own enum, lifted from the
@@ -33589,7 +33644,7 @@ impl StaticTarget for SwiftTarget {
     fn payload_guard(&self, _machine: &str, event: &str, lowered: &str) -> String {
         format!(
             "self.pendingPayloadTag == .{} && ({lowered})",
-            filters::to_swift_variant(event.to_string())
+            member_spelling::to_swift_variant(event.to_string())
         )
     }
     // The send template reads the string a `delayexpr`/`<content expr>` computes as a
@@ -33711,7 +33766,7 @@ impl StaticTarget for SwiftTarget {
                     .map(|f| {
                         let read = format!(
                             "{SWIFT_RECEIVED_VALUE}.{}",
-                            crate::forge::generator::event_schema_field_ident(
+                            crate::forge::local_spelling::event_schema_field_ident(
                                 &f.id,
                                 Language::Swift
                             )
@@ -33726,7 +33781,7 @@ impl StaticTarget for SwiftTarget {
                                          \"the machine's enum of `{}` declares every variant \
                                          its unit's does, \\(sceName) among them\") }}; \
                                          return sceCrossed }}({value}.declaredName)",
-                                        filters::escape_swift(f.id.clone())
+                                        literal_escape::escape_swift(f.id.clone())
                                     )
                                 };
                                 match &f.sce_type {
@@ -33904,7 +33959,7 @@ pub fn lower_swift(model: &mut SCXMLModel, machine: &str) -> Result<StaticLoweri
 }
 
 /// The target that spells `lang`, when it lowers `sce-static` at all.
-pub(crate) fn target_for(lang: Language) -> Option<&'static dyn StaticTarget> {
+pub fn target_for(lang: Language) -> Option<&'static dyn StaticTarget> {
     match lang {
         Language::Kotlin => Some(&KotlinTarget),
         Language::Rust => Some(&RUST_TARGET),
@@ -34187,12 +34242,12 @@ pub(crate) fn answer_refusal(
 }
 
 /// The nullable field the Kotlin payload channel binds `event`'s typed
-/// payload to — the spelling [`crate::forge::generator::build_kotlin_event_payload`]
+/// payload to — the spelling `forge::generator::build_kotlin_event_payload`
 /// declares.
 fn kotlin_payload_field(event: &str) -> String {
     format!(
         "pending{}Payload",
-        filters::to_event_variant(event.to_string())
+        member_spelling::to_event_variant(event.to_string())
     )
 }
 
@@ -37607,10 +37662,10 @@ fn lower_action(
                 action.native_sendid_fails = held.can_fail;
             }
             // A literal `<content>` is the event's data as written, finished
-            // here ([`crate::filters::static_content_wire`]): the machine has
+            // here ([`crate::inline_content::static_content_wire`]): the machine has
             // no engine to evaluate the text with.
             if !action.content.trim().is_empty() {
-                action.native_content = crate::filters::static_content_wire(&action.content);
+                action.native_content = crate::inline_content::static_content_wire(&action.content);
                 // Where the text is written, for a backend that runs the
                 // document's own `<content>`: the same finished text, which an
                 // engine reads as the string it spells and not as the value it
@@ -38556,7 +38611,8 @@ fn map_walk_unit_reads(
                 .fields
                 .iter()
                 .filter_map(|field| {
-                    let ident = crate::forge::generator::event_schema_field_ident(&field.id, lang);
+                    let ident =
+                        crate::forge::local_spelling::event_schema_field_ident(&field.id, lang);
                     let renamed = ident != target.record_field(&field.id);
                     let read = format!("{entry}.{ident}");
                     let crossed = match &field.sce_type {
@@ -45268,7 +45324,7 @@ mod tests {
         let Some(crate::forge::model::ForgeDocument::EventSchema(schema)) =
             crate::forge::parser::parse_forge(
                 SCHEMA,
-                crate::DocumentLabel::symmetric("schema_due.scxml"),
+                crate::document_source::DocumentLabel::symmetric("schema_due.scxml"),
             )
             .expect("the schema parses")
         else {
@@ -46075,7 +46131,7 @@ mod tests {
                 .iter()
                 .cloned()
                 .chain(given.prefixes.iter().map(|prefix| format!("{prefix}x")))
-                .flat_map(|name| [filters::to_snake_case(name.clone()), name])
+                .flat_map(|name| [letter_case::to_snake_case(name.clone()), name])
                 .filter(|id| crate::scxml_identifier::is_code_identifier(id));
             let mut asked = 0usize;
             for id in ids {
@@ -46241,11 +46297,11 @@ mod tests {
     fn no_backend_spells_two_variables_the_folds_keep_apart_as_one() {
         for &language in Language::ALL {
             let target = target_for(language).expect("every backend lowers sce-static");
-            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+            crate::test_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
                 &format!("{language:?}: the member of a variable"),
                 |id| Some(target.field_name(id)),
             );
-            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+            crate::test_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
                 &format!("{language:?}: the reader of a variable"),
                 |id| target.reader_name(id, "M"),
             );
@@ -46261,11 +46317,11 @@ mod tests {
     fn no_backend_names_two_aliases_the_folds_keep_apart_by_one_type() {
         for &language in Language::ALL {
             let target = target_for(language).expect("every backend lowers sce-static");
-            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+            crate::test_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
                 &format!("{language:?}: the record type of an alias"),
                 |alias| Some(target.record_type("M", alias)),
             );
-            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+            crate::test_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
                 &format!("{language:?}: the enum type of an alias"),
                 |alias| target.enum_type("M", alias),
             );

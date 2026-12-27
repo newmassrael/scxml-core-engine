@@ -1044,9 +1044,9 @@ pub(crate) mod fixture {
     /// A text codec read from a directory: its plan, the type it reads and
     /// the scope its document names the type in.
     pub(crate) struct Codec {
-        pub(crate) plan: TextPlan,
-        pub(crate) ty: ValueType,
-        pub(crate) scope: TypeScope,
+        pub plan: TextPlan,
+        pub ty: ValueType,
+        pub scope: TypeScope,
     }
 
     impl Codec {

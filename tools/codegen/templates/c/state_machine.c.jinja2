@@ -483,7 +483,7 @@
 {# SCE Protocol-Synthesis RFC §5.2 — author-declared driver headers.
    Each top-level `<sce:driver href="..."/>` on the SCXML root is
    resolved at compile-model time (`resolve_driver_refs` /
-   `resolve_driver_refs_with_root` in `sce-build/src/lib.rs`) against
+   `resolve_driver_refs_with_root` in `sce-build/src/driver_headers.rs`) against
    either the SCXML file's parent directory (the default)
    or `deploy.yaml`'s `platform.driver_root` (override). The resolver
    confirms file existence only; cross-TU symbol verification is
@@ -690,7 +690,7 @@ SCE_SM_FN const char *{{ csym_prefix }}{{ model.name }}_deployment_read(const ch
 {% endif %}
 {# The DOM binding and the HTTP client are included because the set of what
    this machine requires names them (`RuntimeRequirement` in
-   sce-build/src/generator.rs): the set a plan states to the build that links
+   sce-build/crates/emit/src/generator.rs): the set a plan states to the build that links
    the machine, so each include and its link are one decision. #}
 {% if "dom" in runtime_requires %}
 /* W3C SCXML B.2: XML DOM helper (backends/c/runtime/include/sce/lua_dom_binding.h).
@@ -726,7 +726,7 @@ SCE_SM_FN const char *{{ csym_prefix }}{{ model.name }}_deployment_read(const ch
 {% endif %}
 {# Included because the set of what this machine requires names `log`: the
    machine writes a line through the log seams exactly when it logs
-   (`RuntimeRequirement::Log`, `c11_logs` in sce-build/src/generator.rs). #}
+   (`RuntimeRequirement::Log`, `c11_logs` in sce-build/crates/emit/src/generator.rs). #}
 {% if "log" in runtime_requires %}
 
 /* §scxml-4.7: where this machine's `<log>` and the runtime's diagnostics go

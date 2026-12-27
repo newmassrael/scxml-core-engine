@@ -72,7 +72,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use sce_build::forge::body_reads::BodyReadSites;
 use sce_build::generator::Language;
 
 fn codegen() -> PathBuf {
@@ -1340,7 +1339,10 @@ fn the_form_of_the_codecs_off_the_hot_path_is_the_runs_to_name() {
 
     let smaller = written("smaller", &["--cold-codecs", "smaller"]);
     assert!(holds(&smaller, LAYOUT), "the smaller tree states no layout");
-    let sites = BodyReadSites::of_documents(&[request.display().to_string()], &[], |_| false);
+    let sites =
+        sce_build::forge::body_reads::of_documents(&[request.display().to_string()], &[], |_| {
+            false
+        });
     let lists = sites
         .hot_codecs([HOT])
         .unwrap_or_else(|e| panic!("{HOT} is a codec of the set: {e}"));

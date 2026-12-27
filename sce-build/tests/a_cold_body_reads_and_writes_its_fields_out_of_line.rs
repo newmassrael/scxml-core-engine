@@ -30,7 +30,7 @@ fn request_sites(views: bool) -> BodyReadSites {
         .join("codec_zenoh_request.scxml")
         .display()
         .to_string();
-    BodyReadSites::of_documents(&[document], &[], |_| views)
+    sce_build::forge::body_reads::of_documents(&[document], &[], |_| views)
 }
 
 /// The Rust the codec `name` generates under `options`, every file joined.
@@ -256,7 +256,7 @@ fn a_cold_codec_is_read_and_written_by_one_form() {
             .iter()
             .map(|name| dir.join(format!("{name}.scxml")).display().to_string())
             .collect();
-        let sites = BodyReadSites::of_documents(&documents, &[], |_| views);
+        let sites = sce_build::forge::body_reads::of_documents(&documents, &[], |_| views);
         let hot = sites
             .hot_codecs(["codec_cold_out_of_line_root"])
             .unwrap_or_else(|e| panic!("codec_cold_out_of_line_root is a codec of the set: {e}"));

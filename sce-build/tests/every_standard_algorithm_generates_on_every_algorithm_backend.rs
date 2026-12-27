@@ -390,7 +390,7 @@ const RESOLVED_CIVIL_DATE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// lowered for the Interpreter, whose call hands the union as it is
 /// (docs/adr/0092, "Decided while handing a union from one algorithm to
 /// another"). Pinned by the union slot of `algorithm_record_slots`
-/// (`sce-build/src/lib.rs`): with it mapped to no slot, the resolver is called
+/// (`sce-build/crates/emit/src/lib.rs`): with it mapped to no slot, the resolver is called
 /// by a host alone and every backend refuses the call.
 #[test]
 fn an_algorithm_that_hands_resolve_date_its_union_generates_on_every_algorithm_backend() {

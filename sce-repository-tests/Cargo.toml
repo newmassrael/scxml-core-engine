@@ -45,6 +45,9 @@ tempfile = "3"
 sce-gen-toolchain = { path = "../sce-build/crates/toolchain" }
 # The members of the workspace, read of its manifest (`src/generator_sources.rs`).
 toml = "0.8"
+# The generator's sources, read as syntax for what their tests alone compile
+# (`src/test_only_modules.rs`).
+syn = { version = "2", features = ["parsing", "full", "visit", "visit-mut", "printing"] }
 # The digests a Kotlin build recorded, held to the files (`src/kotlin_product.rs`).
 sha2 = { workspace = true }
 # The documents of the TTCN-3 lane, read as XML (`src/lane_corpus.rs`).

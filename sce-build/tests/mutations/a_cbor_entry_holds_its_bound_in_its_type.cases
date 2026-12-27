@@ -14,29 +14,29 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test a_rust_cbor_codec_with_text_or_bytes_has_an_owned_mirror
-mutation_targets sce-build/src/forge/cbor_codec.rs
+mutation_targets sce-build/crates/emit/src/forge/cbor_unit.rs
 mutation_oracles sce-build/tests/a_rust_cbor_codec_with_text_or_bytes_has_an_owned_mirror.rs
 
 mutation_case "a string's bound does not reach its type" <<'PY'
-edit("sce-build/src/forge/cbor_codec.rs",
+edit("sce-build/crates/emit/src/forge/cbor_unit.rs",
      r'''        "text" | "bytes" => e.size_bound()''',
      r'''        "bytes" => e.size_bound()''')
 PY
 
 mutation_case "a byte string's bound does not reach its type" <<'PY'
-edit("sce-build/src/forge/cbor_codec.rs",
+edit("sce-build/crates/emit/src/forge/cbor_unit.rs",
      r'''        "text" | "bytes" => e.size_bound()''',
      r'''        "text" => e.size_bound()''')
 PY
 
 mutation_case "an exact byte string admits any shorter length" <<'PY'
-edit("sce-build/src/forge/cbor_codec.rs",
+edit("sce-build/crates/emit/src/forge/cbor_unit.rs",
      r'''        "bytes_exact" => e.length.map(|n| format!("{n}, {n}")),''',
      r'''        "bytes_exact" => e.length.map(|n| format!("{n}")),''')
 PY
 
 mutation_case "the door answers an exact byte string with another error" <<'PY'
-edit("sce-build/src/forge/cbor_codec.rs",
+edit("sce-build/crates/emit/src/forge/cbor_unit.rs",
      r'''                    "CborWrongLength"
                 } else {''',
      r'''                    "CborOutOfRange"

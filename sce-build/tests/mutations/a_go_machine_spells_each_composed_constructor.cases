@@ -36,9 +36,9 @@ PY
 # the defaults of the field the later revision added are not handed on.
 mutation_case "a Go record reads no defaults of a later revision" <<'PY'
 edit("sce-build/src/forge/composed_lowering/go.rs",
-     r'''            .map(|json| crate::filters::escape_go(json.to_string()))''',
+     r'''            .map(|json| crate::literal_escape::escape_go(json.to_string()))''',
      r'''            .filter(|_| false)
-            .map(|json| crate::filters::escape_go(json.to_string()))''')
+            .map(|json| crate::literal_escape::escape_go(json.to_string()))''')
 PY
 
 # An enum name the enum does not declare is read as its zero value.

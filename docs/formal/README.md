@@ -1275,7 +1275,7 @@ is the judgement's time, up to about 1300 s for `W3CTest570`, so the gate `forma
 8400.
 
 A run seen from outside is `traces.json`'s `observed` (ADR 0190): a file of the observed run format
-(`schemas/sce-observed-run.v1.schema.json`, `sce-build/src/observed_run.rs`) that states only what was seen at the
+(`schemas/sce-observed-run.v1.schema.json`, `sce-build/crates/emit/src/observed_run.rs`) that states only what was seen at the
 chart's boundary, the events it received, the calls of its host it made (an `<sce:action>`) and the events it sent
 out, each perhaps at a time. The judge writes a module (`sce-build/crates/formal/src/formal/observed.rs`) whose cursor moves only on
 what can be seen: a step of the interpreter is hidden but for its calls (`told.called`), which are shown one at a time

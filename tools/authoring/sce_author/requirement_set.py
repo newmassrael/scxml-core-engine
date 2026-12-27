@@ -1,7 +1,7 @@
 """A requirement set built from what a client QUOTES out of the source.
 
 The product consumes a closed requirement set and never derives one
-(`sce-build/src/requirement_manifest.rs`): reading a specification is the
+(`sce-build/crates/emit/src/requirement_manifest.rs`): reading a specification is the
 authoring pass's job. This is that pass's deterministic half. The client says
 which words of the source state a requirement, and everything that can be
 decided without trusting the client is decided here:

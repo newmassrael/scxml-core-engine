@@ -29,7 +29,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it
-mutation_targets sce-build/src/forge/generator.rs sce-build/src/forge/expr.rs sce-build/src/forge/value_type.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/import_context.rs sce-build/src/forge/expr.rs sce-build/src/forge/value_type.rs
 mutation_oracles sce-build/tests/an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it.rs
 
 # A schema's text that states no bound is no type of the language (docs/adr/0086,
@@ -42,19 +42,19 @@ edit("sce-build/src/forge/value_type.rs",
 PY
 
 mutation_case "a byte string field is let through" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/src/forge/import_context.rs",
      "            || matches!(present, SceType::Enum(_) | SceType::String))",
      "            || matches!(present, SceType::Enum(_) | SceType::String | SceType::Bytes))")
 PY
 
 mutation_case "a copy into a smaller bound is let through" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "            if held > bound {\n                return Err(TextRefusal::TooLong {\n                    held,",
      "            if held > bound && false {\n                return Err(TextRefusal::TooLong {\n                    held,")
 PY
 
 mutation_case "a literal one byte past the bound is let through" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "            if value.len() > bound as usize {\n                return Err(TextRefusal::TooLong {",
      "            if value.len() > bound as usize + 1 {\n                return Err(TextRefusal::TooLong {")
 PY
@@ -66,7 +66,7 @@ edit("sce-build/src/forge/expr.rs",
 PY
 
 mutation_case "a text written from an expression is taken as a literal" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "        _ => Err(TextRefusal::Shape(\"an expression\")),",
      "        _ => Ok(TextSource::Literal),")
 PY
@@ -74,7 +74,7 @@ PY
 # The present value of a record's optional text, `r.f.value`, is a text of its field's
 # bound (docs/adr/0055): the overlay is refused by the shape rule once it is not.
 mutation_case "the present value of an optional text field is taken for no text field" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "        Some((id, expr::OPTIONAL_VALUE)) if !element => (schema.field(id)?, true),",
      "        Some((id, expr::OPTIONAL_VALUE)) if !element => (schema.field(id)?, false),")
 PY
@@ -82,7 +82,7 @@ PY
 # Each backend reads the present value by its proven read of the optional value, and
 # the generated overlay names it; the bare field is the optional value itself.
 mutation_case "the present value is read as the field that may be absent" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "            widened_text(lang, ctx.wholes, bound, &present_text_of(lang, &member))",
      "            widened_text(lang, ctx.wholes, bound, &member)")
 PY

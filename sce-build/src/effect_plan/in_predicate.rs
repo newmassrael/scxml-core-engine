@@ -26,7 +26,7 @@ use crate::model::{Action, Transition};
 
 /// One `In()` of a lowered condition or statement, the state it names its
 /// first group.
-pub(crate) static IN_STATE: LazyLock<regex::Regex> = LazyLock::new(|| {
+pub static IN_STATE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r#"(?:this->|self\.)?(?:isStateActive|is_state_active)\("([^"]+)"\)"#)
         .expect("the In() pattern is a valid regex")
 });
@@ -53,7 +53,7 @@ fn guard_text(transition: &Transition) -> &str {
 }
 
 /// The states the guard of `transition` asks `In()` of, by id.
-pub(crate) fn asked_by_guard(transition: &Transition) -> BTreeSet<String> {
+pub fn asked_by_guard(transition: &Transition) -> BTreeSet<String> {
     let mut asked = BTreeSet::new();
     asked_in(guard_text(transition), &mut asked);
     asked
@@ -63,7 +63,7 @@ pub(crate) fn asked_by_guard(transition: &Transition) -> BTreeSet<String> {
 /// action holds is read, so one the lowering adds is read as the others are.
 /// The action is read as a template reads it, since what the lowering writes
 /// is serialised for a template alone (`model::for_templates`).
-pub(crate) fn asked_by_content(actions: &[Action]) -> BTreeSet<String> {
+pub fn asked_by_content(actions: &[Action]) -> BTreeSet<String> {
     fn texts(value: &Value, asked: &mut BTreeSet<String>) {
         if let Some(text) = value.as_str() {
             asked_in(text, asked);
@@ -91,7 +91,7 @@ pub(crate) fn asked_by_content(actions: &[Action]) -> BTreeSet<String> {
 /// digit for each, in the order of their ids, `1` where the state is active.
 /// Two configurations of one name answer every question alike, so what is
 /// printed for one serves the other.
-pub(crate) fn answers(asked: &BTreeSet<String>, active: &[&str]) -> String {
+pub fn answers(asked: &BTreeSet<String>, active: &[&str]) -> String {
     asked
         .iter()
         .map(|state| {

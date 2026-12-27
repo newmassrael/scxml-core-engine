@@ -43,7 +43,7 @@ mutation_targets sce-build/tests/exit_status_contract.rs \
                  sce-build/crates/facade/cli/mod.rs
 mutation_runtime_targets sce-build/src/cli_error.rs \
                          sce-build/src/forge/diagnostic.rs \
-                         sce-build/src/mesh/error.rs \
+                         sce-build/crates/emit/src/mesh/error.rs \
                          SCE_ERROR_CONTRACT.md
 
 mutation_case "the argument parser's failure leaves through its own exit" <<'PY'
@@ -191,7 +191,7 @@ edit("sce-build/crates/facade/cli/mod.rs",
 PY
 
 mutation_case "the mesh codegen refusal collapses onto the deploy status" <<'PY'
-edit("sce-build/src/mesh/error.rs",
+edit("sce-build/crates/emit/src/mesh/error.rs",
      "            MeshError::Codegen(_) => 12,",
      "            MeshError::Codegen(_) => 10,")
 PY

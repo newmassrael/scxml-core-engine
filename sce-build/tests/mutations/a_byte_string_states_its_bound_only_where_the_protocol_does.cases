@@ -20,7 +20,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test forge_conformance
-mutation_targets sce-build/src/forge/model.rs sce-build/src/forge/generator.rs sce-build/src/forge/codec_size.rs
+mutation_targets sce-build/src/forge/model.rs sce-build/crates/emit/src/forge/generator.rs sce-build/src/forge/codec_size.rs
 mutation_oracles sce-build/tests/forge_conformance.rs
 
 # A bound read off the document alone calls a text whose length a `u8` carries
@@ -43,7 +43,7 @@ PY
 # Killed by `a_byte_string_with_no_bound_reads_what_its_frame_holds` (the
 # harness's lent decode at `Inline` does not compile).
 mutation_case "the lent form asks its profile to hold what it borrows" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        if kind == "List" {
             lent_bound.push(format!("{RUNTIME_CODEC}::HoldsList<{tag}>"));''',
      r'''        lent_bound.push(format!("{RUNTIME_CODEC}::Holds{kind}<{tag}>"));
@@ -55,7 +55,7 @@ PY
 # `what_cannot_hold_a_byte_string_with_no_bound_refuses_it`
 # (`codec/capacity-invalid`, "C11 holds every byte string").
 mutation_case "C11 takes a byte string it holds no number of" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        .find(|f| f.takes_capacity() && f.storage_held(&m.fields).is_none());''',
      r'''        .find(|f| (f.is_repeat() || f.is_tlv_chain()) && f.storage_held(&m.fields).is_none());''')
 PY

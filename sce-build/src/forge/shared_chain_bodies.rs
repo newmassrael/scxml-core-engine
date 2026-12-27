@@ -47,37 +47,37 @@ use crate::forge::model::{BitSize, CodecField, CodecModel};
 /// The read of the body of one known identity of a chain, each codec named by
 /// the import alias the chain's document gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct KnownBodyAliases {
+pub struct KnownBodyAliases {
     /// The rank of the identity among those the chain's document states,
     /// ascending, the rank its admission reads off each entry.
-    pub(crate) rank: usize,
+    pub rank: usize,
     /// The build feature the identity is known under (docs/adr/0199, D3),
     /// `None` where it is known in every build.
-    pub(crate) feature: Option<String>,
+    pub feature: Option<String>,
     /// The codec the document reads the body by, where it names one.
-    pub(crate) document: Option<String>,
+    pub document: Option<String>,
     /// Each other codec a set of the document reads it by (docs/adr/0199,
     /// amendment of 2026-12-10), in the order the sets name them.
-    pub(crate) sets: Vec<String>,
+    pub sets: Vec<String>,
     /// Whether the view of the chain's codec keeps the body as the view of the
     /// codec the document names ([`TlvKnown::keeps_its_body`], docs/adr/0180,
     /// D6, amendment of 2026-12-22).
     ///
     /// [`TlvKnown::keeps_its_body`]: crate::forge::model::TlvKnown::keeps_its_body
-    pub(crate) kept: bool,
+    pub kept: bool,
 }
 
 /// The reads of the bodies of the known identities of a chain
 /// ([`chain_body_reads`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ChainBodyReads {
+pub struct ChainBodyReads {
     /// How many identities the chain's document states: the ranks its
     /// admission reads.
-    pub(crate) ranks: usize,
+    pub ranks: usize,
     /// Where an entry's body starts within the bytes it occupies.
-    pub(crate) body_at: u32,
+    pub body_at: u32,
     /// The read of each identity whose body a codec reads, by rank.
-    pub(crate) reads: Vec<KnownBodyAliases>,
+    pub reads: Vec<KnownBodyAliases>,
 }
 
 /// The reads of the bodies of the known identities of the chain `f` of `m`,
@@ -87,7 +87,7 @@ pub(crate) struct ChainBodyReads {
 /// states no admission, its admission does not resolve against its entry
 /// codec (which its own generation refuses by name), or no codec reads a body
 /// of it.
-pub(crate) fn chain_body_reads(
+pub fn chain_body_reads(
     m: &CodecModel,
     f: &CodecField,
     entry_fields: &[CodecField],
@@ -101,7 +101,7 @@ pub(crate) fn chain_body_reads(
         return None;
     };
     let spans =
-        crate::forge::generator::resolve_chain_admission(identifier, admission, entry_fields)
+        crate::forge::chain_admission::resolve_chain_admission(identifier, admission, entry_fields)
             .ok()?;
     // Each body a set of the document reads of this chain, by the identity,
     // whole, its chain's admission knows.
@@ -159,7 +159,7 @@ pub(crate) const NO_BODIES: u16 = u16::MAX;
 /// The numbers `ranks` as the table of the bodies of chains prints them
 /// (`ChainBodies::NUMBERS`, docs/adr/0225, D7, amendments of 2026-12-20):
 /// each a number, the runtime's `NO_PLACE` for a rank no codec reads.
-pub(crate) fn table_numbers(ranks: &[u8]) -> Vec<String> {
+pub fn table_numbers(ranks: &[u8]) -> Vec<String> {
     ranks
         .iter()
         .map(|number| match *number {
@@ -175,7 +175,7 @@ pub(crate) fn table_numbers(ranks: &[u8]) -> Vec<String> {
 /// each the features all of which a build has; one conjunction of no feature
 /// is every build. Held absorbed, so no conjunction holds another.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct BuildGate(BTreeSet<BTreeSet<String>>);
+pub struct BuildGate(BTreeSet<BTreeSet<String>>);
 
 impl BuildGate {
     /// Every build.
@@ -207,7 +207,7 @@ impl BuildGate {
     }
 
     /// The builds of both `self` and `other`.
-    pub(crate) fn and(&self, other: &Self) -> Self {
+    pub fn and(&self, other: &Self) -> Self {
         let mut both = Self(
             self.0
                 .iter()
@@ -231,7 +231,7 @@ impl BuildGate {
     }
 
     /// The predicate of a Rust `cfg` the builds are, `None` for every build.
-    pub(crate) fn predicate(&self) -> Option<String> {
+    pub fn predicate(&self) -> Option<String> {
         if self.is_every() {
             return None;
         }
@@ -262,7 +262,7 @@ impl BuildGate {
 /// every build; another in each build in which a codec that imports it is
 /// compiled and names it, an import a codec names only in arms or for bodies
 /// of identities compiled under build features in a build with one of them
-/// (`generator::import_features_by_alias`), as the importer's `use` of it is
+/// (`import_context::import_features_by_alias`), as the importer's `use` of it is
 /// gated. The least such builds, reached from the roots through the imports
 /// until no codec gains a build; a codec no root reaches, which only a cycle
 /// imports, in every build.
@@ -279,7 +279,7 @@ pub(crate) fn module_gates(set: &[SetCodec<'_>]) -> BTreeMap<String, BuildGate> 
         .collect();
     let mut edges: Vec<(&str, &str, BuildGate)> = Vec::new();
     for member in set {
-        let features = crate::forge::generator::import_features_by_alias(
+        let features = crate::forge::import_context::import_features_by_alias(
             member.codec,
             member.imports.keys().map(String::as_str),
         );
@@ -353,9 +353,9 @@ pub(crate) fn module_gates(set: &[SetCodec<'_>]) -> BTreeMap<String, BuildGate> 
 /// of the codec's model, which the type that reads the bodies names no import
 /// of.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct NumberedBodies {
+pub struct NumberedBodies {
     /// Each codec, by its document's name.
-    codecs: BTreeMap<String, BuildGate>,
+    pub codecs: BTreeMap<String, BuildGate>,
     /// The codecs whose view the view of a chain added keeps a body as, by
     /// their documents' names.
     kept: BTreeSet<String>,
@@ -367,18 +367,14 @@ pub(crate) struct NumberedBodies {
     runs: BTreeSet<Vec<u8>>,
     /// Whether an admission set of a chain added names the codec of a body,
     /// so the read of a body asks the set it is judged by.
-    chosen_by_sets: bool,
+    pub chosen_by_sets: bool,
 }
 
 impl NumberedBodies {
     /// Add the codecs `chain` reads its bodies by, each import alias named by
     /// `document_of` as the name of the codec's document; an alias it names
     /// none for is read by no codec of the set.
-    pub(crate) fn add(
-        &mut self,
-        chain: &ChainBodyReads,
-        document_of: impl Fn(&str) -> Option<String>,
-    ) {
+    pub fn add(&mut self, chain: &ChainBodyReads, document_of: impl Fn(&str) -> Option<String>) {
         for read in &chain.reads {
             let read_in = read
                 .feature
@@ -403,13 +399,13 @@ impl NumberedBodies {
     /// Whether an admission set of a chain added names the codec of a body
     /// (`ChainBodies::CHOSEN_BY_SETS`, docs/adr/0225, D7, seventh
     /// amendment): where none does, the read of a body asks no set.
-    pub(crate) fn chosen_by_sets(&self) -> bool {
+    pub fn chosen_by_sets(&self) -> bool {
         self.chosen_by_sets
     }
 
     /// Whether the view of a chain added keeps a body as the view of the codec
     /// whose document is named `document` ([`KnownBodyAliases::kept`]).
-    pub(crate) fn keeps(&self, document: &str) -> bool {
+    pub fn keeps(&self, document: &str) -> bool {
         self.kept.contains(document)
     }
 
@@ -418,7 +414,7 @@ impl NumberedBodies {
     /// it whole and makes no default of it first (docs/adr/0227, amendment of
     /// 2026-12-18): `false` of one read into its place, and where the codecs
     /// numbered are those of no set ([`Self::know_the_views`]).
-    pub(crate) fn keeps_by_value(&self, document: &str) -> bool {
+    pub fn keeps_by_value(&self, document: &str) -> bool {
         self.kept_by_value.contains(document)
     }
 
@@ -463,7 +459,7 @@ impl NumberedBodies {
     /// as the name of the codec's document. `None` where a codec the chain or
     /// a set of its document reads a body by has no number here, so the chain
     /// reads by a type of its own.
-    pub(crate) fn numbers_of(
+    pub fn numbers_of(
         &self,
         chain: &ChainBodyReads,
         document_of: impl Fn(&str) -> Option<String>,
@@ -480,7 +476,7 @@ impl NumberedBodies {
     /// rank, [`NO_BODY`] where its document reads it by none or by a codec
     /// with no number here; each import alias named by `document_of` as the
     /// name of the codec's document.
-    pub(crate) fn ranks_of(
+    pub fn ranks_of(
         &self,
         chain: &ChainBodyReads,
         document_of: impl Fn(&str) -> Option<String>,
@@ -502,7 +498,7 @@ impl NumberedBodies {
     /// Hold `numbers`, the number of the codec each rank of a chain that reads
     /// a body is read by: a run of the table, once however many chains hold
     /// it. A chain that reads none holds no run.
-    pub(crate) fn hold(&mut self, numbers: Vec<u8>) {
+    pub fn hold(&mut self, numbers: Vec<u8>) {
         if !numbers.is_empty() {
             self.runs.insert(numbers);
         }
@@ -512,7 +508,7 @@ impl NumberedBodies {
     /// read by (docs/adr/0225, D7, amendments of 2026-12-20): each run held
     /// ([`Self::hold`]) once, end to end, in their order, as the type that
     /// reads the bodies prints it (`ChainBodies::NUMBERS`).
-    pub(crate) fn table(&self) -> Vec<u8> {
+    pub fn table(&self) -> Vec<u8> {
         self.runs.iter().flatten().copied().collect()
     }
 
@@ -520,7 +516,7 @@ impl NumberedBodies {
     /// of a chain that holds it holds (`ChainAdmit::reading`); `None` where no
     /// chain holds it, or it starts past the places a `u16` holds beside the
     /// runtime's `NO_BODIES`, which a chain reads by a type of its own.
-    pub(crate) fn place_of(&self, numbers: &[u8]) -> Option<u16> {
+    pub fn place_of(&self, numbers: &[u8]) -> Option<u16> {
         let mut at = 0usize;
         for run in &self.runs {
             if run.as_slice() == numbers {
@@ -532,7 +528,7 @@ impl NumberedBodies {
     }
 
     /// Each codec, in the order of its number, with the builds it is read in.
-    pub(crate) fn codecs(&self) -> impl Iterator<Item = (&str, &BuildGate)> {
+    pub fn codecs(&self) -> impl Iterator<Item = (&str, &BuildGate)> {
         self.codecs
             .iter()
             .map(|(document, read_in)| (document.as_str(), read_in))
@@ -544,7 +540,7 @@ impl NumberedBodies {
 /// body, by name: every chain over one of them that states an admission reads
 /// by the set's type.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SetChainBodies {
+pub struct SetChainBodies {
     /// The entry codecs one of whose chains reads a body, by name.
     reading: BTreeSet<String>,
     /// The codecs the set's chains read their bodies by, and the table of
@@ -562,7 +558,7 @@ impl SetChainBodies {
     /// names it in every build. A set one of whose codecs bears the name of
     /// that module has no room for it ([`crate::forge::shared_bodies::names_the_module`]),
     /// and numbers none: each of its codecs reads by a type of its own.
-    pub(crate) fn count(set: &[SetCodec<'_>]) -> Self {
+    pub fn count(set: &[SetCodec<'_>]) -> Self {
         if crate::forge::shared_bodies::names_the_module(set) {
             return Self::default();
         }
@@ -627,13 +623,13 @@ impl SetChainBodies {
     /// The codecs the chains of the set read their bodies by, where a chain
     /// over the entry codec `entry` reads by them: `None` where no chain of
     /// the set over `entry` reads a body, or the set is a set of one.
-    pub(crate) fn of(&self, entry: &str) -> Option<&NumberedBodies> {
+    pub fn of(&self, entry: &str) -> Option<&NumberedBodies> {
         self.reading.contains(entry).then_some(&self.bodies)
     }
 
     /// The codecs the chains of the set read their bodies by, which the set's
     /// module of shared bodies prints: `None` where none of them reads one.
-    pub(crate) fn set(&self) -> Option<&NumberedBodies> {
+    pub fn set(&self) -> Option<&NumberedBodies> {
         (!self.reading.is_empty()).then_some(&self.bodies)
     }
 }

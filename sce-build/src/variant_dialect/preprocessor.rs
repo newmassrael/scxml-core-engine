@@ -48,7 +48,7 @@ use super::directives::{self, Condition, Expression, NEWLINE};
 use super::Dialect;
 use crate::feature_model::macro_spelling;
 use crate::feature_selector::{Refusal, Selector};
-use crate::generator::Language;
+use crate::language::Language;
 use crate::variant_merge::{Interner, List, Member, Source, Tree, Unmerged};
 
 /// C or C++, as the backend of that language writes it, over the features of

@@ -42,7 +42,7 @@
 use std::borrow::Cow;
 
 use crate::forge::error::SourceLocation;
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::{Action, Invoke, SCXMLModel, State};
 
 /// SCXML Event I/O Processor URI (§scxml-C-1) — the default when
@@ -919,7 +919,7 @@ pub(crate) fn is_static_instance_send(action: &Action) -> bool {
 /// Also the C++ generated router's question (`mesh::topology`), which spreads
 /// such a send over the declared bindings: one predicate, so the host routers
 /// and the generated router agree on which sends may name a peer.
-pub(crate) fn may_name_a_mesh_peer(action: &Action) -> bool {
+pub fn may_name_a_mesh_peer(action: &Action) -> bool {
     action.action_type == "send"
         && !action.targetexpr.is_empty()
         && action.typeexpr.is_empty()
@@ -945,7 +945,7 @@ fn routes_dynamic_mesh(language: Language) -> bool {
 /// one: a literal `target` naming a peer, through the SCXML Event I/O
 /// Processor (written or defaulted), with no `typeexpr` or `targetexpr` that
 /// could make it something else at run time.
-pub(crate) fn is_static_mesh_send(action: &Action) -> bool {
+pub fn is_static_mesh_send(action: &Action) -> bool {
     action.action_type == "send"
         && action.targetexpr.is_empty()
         && action.typeexpr.is_empty()
@@ -961,7 +961,7 @@ pub(crate) fn is_static_mesh_send(action: &Action) -> bool {
 /// by construction — a generated router appearing for it is what moves it
 /// off the host's, and SCE_MESH.md §9.5's table is held to the same answer.
 pub fn routes_mesh_through_host(language: Language) -> bool {
-    !crate::generator::mesh_templates_exist_for(language)
+    !crate::mesh_route::mesh_templates_exist_for(language)
 }
 
 /// Whether a machine generated for `language` needs its host to register a
@@ -1228,7 +1228,7 @@ fn host_served_mesh_request(
 /// chose the quote `value` did not contain, which held only while it did not
 /// contain both, or a backslash).
 fn quote_literal(value: &str) -> String {
-    crate::filters::ecmascript_string_literal(value)
+    crate::literal_escape::ecmascript_string_literal(value)
 }
 
 /// Whether `pred` holds for any action in `model`, nested ones included.

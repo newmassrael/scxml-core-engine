@@ -51,10 +51,10 @@ use crate::model::{
     Action, Datamodel, DoneData, DoneDataContent, Invoke, SCXMLModel, State, Transition,
 };
 
-mod configured;
-mod due_slots;
-pub(crate) mod in_predicate;
-mod shells;
+pub mod configured;
+pub mod due_slots;
+pub mod in_predicate;
+pub mod shells;
 
 pub use configured::{
     members, ConfiguredAsk, ConfiguredCandidate, ConfiguredCell, ConfiguredPlan, PlanConflict,
@@ -632,7 +632,7 @@ pub fn is_guarded(model: &SCXMLModel, tables: &DocumentTables, transition: u16) 
 }
 
 /// The written transition `transition` of `tables`, as `model` holds it.
-pub(crate) fn written<'m>(
+pub fn written<'m>(
     model: &'m SCXMLModel,
     tables: &DocumentTables,
     transition: u16,
@@ -717,7 +717,7 @@ fn effect_of(
 
 /// `state` and each of its ancestors, in exit order: the configuration of a
 /// machine whose atomic state is `state`, last first.
-pub(crate) fn active_from(tables: &DocumentTables, state: u16) -> Vec<u16> {
+pub fn active_from(tables: &DocumentTables, state: u16) -> Vec<u16> {
     let mut active: Vec<u16> = Vec::new();
     let mut current = Some(state);
     while let Some(id) = current {
@@ -732,7 +732,7 @@ pub(crate) fn active_from(tables: &DocumentTables, state: u16) -> Vec<u16> {
 }
 
 /// The ids of `states`, in their order.
-pub(crate) fn ids<'t>(tables: &'t DocumentTables, states: &[u16]) -> Vec<&'t str> {
+pub fn ids<'t>(tables: &'t DocumentTables, states: &[u16]) -> Vec<&'t str> {
     states
         .iter()
         .filter_map(|&state| tables.states.get(usize::from(state)))
@@ -745,7 +745,7 @@ pub(crate) fn ids<'t>(tables: &'t DocumentTables, states: &[u16]) -> Vec<&'t str
 /// the domain of a transition with a target, the parent of the first state it
 /// enters, and its ancestors, and the atomic state a transition without one is
 /// taken in, where it stays, with its own.
-pub(crate) fn content_configuration(tables: &DocumentTables, effect: &Effect) -> Vec<u16> {
+pub fn content_configuration(tables: &DocumentTables, effect: &Effect) -> Vec<u16> {
     match effect.entries.first() {
         Some(first) => tables
             .states
@@ -1222,7 +1222,7 @@ mod tests {
     /// The plan of `model`, over the events the Rust machine numbers.
     fn plan_of(model: &SCXMLModel) -> Result<EffectPlan, OutsideClass> {
         let tables = DocumentTables::of(model).expect("tables");
-        let events = crate::generator::rust_numbered_events(model);
+        let events = crate::analyzer::rust_numbered_events(model);
         let selection = tables.selection(model, &events).expect("selection");
         let null_event = u16::try_from(events.len()).expect("events");
         EffectPlan::of(model, &tables, &selection, null_event)
@@ -1230,7 +1230,7 @@ mod tests {
 
     /// The number the Rust machine of `model` gives the event `name`.
     fn event(model: &SCXMLModel, name: &str) -> u16 {
-        let events = crate::generator::rust_numbered_events(model);
+        let events = crate::analyzer::rust_numbered_events(model);
         let position = events
             .iter()
             .position(|event| *event == name)
@@ -1507,7 +1507,7 @@ mod tests {
             "an eventless transition completes a macrostep"
         );
         let null_event =
-            u16::try_from(crate::generator::rust_numbered_events(&model).len()).expect("a u16");
+            u16::try_from(crate::analyzer::rust_numbered_events(&model).len()).expect("a u16");
         assert_eq!(
             *effect(&plan, 0, null_event, 0),
             Effect {
@@ -1940,7 +1940,7 @@ mod tests {
     /// numbers (docs/adr/0168, stage 3).
     fn configured_of(model: &SCXMLModel) -> Result<ConfiguredPlan, OutsideClass> {
         let tables = DocumentTables::of(model).expect("tables");
-        let events = crate::generator::rust_numbered_events(model);
+        let events = crate::analyzer::rust_numbered_events(model);
         let selection = tables.selection(model, &events).expect("selection");
         let null_event = u16::try_from(events.len()).expect("events");
         ConfiguredPlan::of(model, &tables, &selection, null_event)
@@ -1993,7 +1993,7 @@ mod tests {
     fn a_document_with_a_parallel_or_a_history_is_planned_by_its_configuration() {
         let flat = model_of(NESTED);
         let tables = DocumentTables::of(&flat).expect("tables");
-        let events = crate::generator::rust_numbered_events(&flat);
+        let events = crate::analyzer::rust_numbered_events(&flat);
         let selection = tables.selection(&flat, &events).expect("selection");
         let null_event = u16::try_from(events.len()).expect("events");
         assert!(matches!(
@@ -2003,7 +2003,7 @@ mod tests {
 
         let parallel = model_of(TWO_REGIONS);
         let tables = DocumentTables::of(&parallel).expect("tables");
-        let events = crate::generator::rust_numbered_events(&parallel);
+        let events = crate::analyzer::rust_numbered_events(&parallel);
         let selection = tables.selection(&parallel, &events).expect("selection");
         let null_event = u16::try_from(events.len()).expect("events");
         assert!(matches!(

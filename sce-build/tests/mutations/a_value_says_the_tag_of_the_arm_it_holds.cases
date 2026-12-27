@@ -15,17 +15,17 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-forge-conformance --features alloc --test forge_source_round_trip
-mutation_targets sce-build/src/forge/generator/rust_source.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/rust_source.rs
 mutation_oracles backends/rust/forge-conformance/tests/forge_source_round_trip.rs
 
 mutation_case "a known arm answers another arm's tag" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''                        "            Self::{}(_) => {value},\n",''',
      r'''                        "            Self::{}(_) => {value} ^ 1,\n",''')
 PY
 
 mutation_case "a default arm answers no tag of its own" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''                        "            {} => tag.get(),\n",
                         self.default_of("Self", "tag, ..")''',
      r'''                        "            {} => 0,\n",

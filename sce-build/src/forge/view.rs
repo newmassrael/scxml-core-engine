@@ -36,7 +36,7 @@ pub mod flows;
 pub mod held;
 pub mod plan;
 pub mod reference;
-pub(crate) mod rust;
+pub mod rust;
 
 mod build;
 mod relations;
@@ -53,7 +53,7 @@ use crate::forge::model::{
     ForgeDocument, ForgeImport, ForgeKind, ParsedForge, ViewBody, ViewModel, ViewTableSource,
 };
 use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
-use crate::generator::Language;
+use crate::language::Language;
 use plan::{PlanBody, PlanColumn, ReadView, ViewPlan};
 
 /// The plan of a view document, with what the lane that prints its circuit

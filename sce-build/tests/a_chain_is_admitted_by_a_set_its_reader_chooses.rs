@@ -1175,10 +1175,10 @@ fn flat_rust_by_tables(xml: &str) -> (String, String) {
 /// items of its set's module of shared bodies it names, as
 /// [`flat_rust_by_tables`] answers them.
 fn flat_rust_cold(xml: &str) -> (String, String) {
-    use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
+    use sce_build::forge::body_reads::{ColdCodecs, InlineDecode};
     let dir = push_message_dir(xml);
     let document = dir.join("push_message.scxml").display().to_string();
-    let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
+    let sites = sce_build::forge::body_reads::of_documents(&[document], &[], |_| true);
     let none_hot = sites
         .hot_codecs(core::iter::empty::<&str>())
         .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));

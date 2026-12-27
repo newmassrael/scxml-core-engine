@@ -12,7 +12,7 @@
 # quoted, never as a pass — re-anchor the case against the current source
 # rather than reading the run as evidence.
 
-mutation_tests -p sce-build -p sce-gen-core --features cli --test scxml_exhaustiveness --lib \
+mutation_tests -p sce-build -p sce-gen-core -p sce-gen-emit --features cli --test scxml_exhaustiveness --lib \
     --test cli_lint_parity
 # The CLI is where the declaration check stopped being a lint, and the suite
 # that judges that SPAWNS `sce-codegen` — so mutating `sce_codegen.rs`
@@ -30,7 +30,7 @@ mutation_tests -p sce-build -p sce-gen-core --features cli --test scxml_exhausti
 mutation_targets sce-build/src/scxml_exhaustiveness.rs \
     sce-build/src/parser.rs \
     sce-build/crates/facade/cli/mod.rs \
-    sce-build/src/lib.rs
+    sce-build/crates/emit/src/lib.rs
 mutation_oracles sce-build/tests/cli_lint_parity.rs
 
 # ── The grain of the exemption ─────────────────────────────────────
@@ -265,7 +265,7 @@ PY
 # `a_set_asks_the_lints_when_one_document_does`.
 
 mutation_case "the compile of a set lints whatever the flag says" <<'PY'
-edit("sce-build/src/lib.rs",
+edit("sce-build/crates/emit/src/lib.rs",
      "            options.design_lints,\n        )?;",
      "            crate::DesignLints::Refuse,\n        )?;")
 PY
@@ -274,7 +274,7 @@ PY
 # lint: `a_false_declaration_is_refused_without_the_flag` checks it on a set.
 
 mutation_case "a set judges no declaration when the lints are not asked" <<'PY'
-edit("sce-build/src/lib.rs",
+edit("sce-build/crates/emit/src/lib.rs",
      "} else if let Some(untrue) = unhandled_declaration_findings(model, source)",
      "} else if let Some(untrue) = Vec::<CompileError>::new()")
 PY

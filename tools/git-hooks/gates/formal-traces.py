@@ -36,7 +36,7 @@
     # (docs/adr/0146); the runs and the models they are judged against are
     # docs/formal's.
     "extra": ["docs/formal/**", "sce-build/crates/formal/**", "sce-build/crates/facade/formal/**",
-              "tools/formal/**", "sce-build/src/run_trace.rs",
+              "tools/formal/**", "sce-build/crates/emit/src/run_trace.rs",
               # The fixture of event runs (docs/adr/0211, D9), which the first
               # part judges whole: a model a person wrote, its maps and its runs.
               "sce-build/tests/fixtures/formal_events/**",

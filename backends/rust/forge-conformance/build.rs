@@ -31,7 +31,7 @@
 // when these tests are built.
 
 use sce_build::action::jobs::Jobs;
-use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
+use sce_build::forge::body_reads::{ColdCodecs, InlineDecode};
 use sce_build::forge::cross_print::CrossLowering;
 use sce_build::forge::shared_bodies::SharedItem;
 use sce_build::parser::SCXMLParser;
@@ -174,7 +174,7 @@ fn script() {
         .iter()
         .map(|fixture| fixture.document_path(&resource_dir).display().to_string())
         .collect();
-    let sites = BodyReadSites::of_documents(&documents, &[], |_| true);
+    let sites = sce_build::forge::body_reads::of_documents(&documents, &[], |_| true);
     let none_hot = sites
         .hot_codecs(core::iter::empty::<&str>())
         .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));

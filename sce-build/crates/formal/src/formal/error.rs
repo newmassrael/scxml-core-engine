@@ -697,19 +697,8 @@ mod tests {
     //! `forge::diagnostic` hold those of the families raised there and name
     //! `formal/` as raised above them (docs/adr/0245, D4).
 
-    use std::collections::BTreeSet;
-
     use super::*;
-    use crate::forge::diagnostic::ALL_DIAGNOSTIC_CODES;
-
-    /// Who the records of these tests are written by: 64 hex digits, as a
-    /// digest of sources is, and the digest of nothing.
-    const WRITER: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
-
-    /// The wire line of `record`, written by [`WRITER`].
-    fn line_of(record: &Diagnostic) -> String {
-        serde_json::to_string(&record.written_by(WRITER)).expect("a record serializes")
-    }
+    use crate::diagnostic_records::{hold_family, Golden};
 
     /// One record of each `formal/*` code (docs/adr/0146, D1), without the
     /// stamp of its writer. The manifest's path rides `actual` and not the
@@ -941,87 +930,16 @@ mod tests {
         ]
     }
 
-    /// A consumer that keeps a record by its `id` meets the same bytes for the
-    /// same failure. Turns red if a byte of a record moves, or if a
-    /// `formal/*` code of the closed list has no record here.
+    /// Turns red where a `formal/*` code of the closed list has no record here,
+    /// where a byte of a record moves, and where a record says, repairs or
+    /// places its code otherwise than the contract does ([`hold_family`] names
+    /// each).
     #[test]
-    fn every_formal_code_has_a_record_pinned_to_the_byte() {
-        let stamp = format!(",\"generator\":\"{WRITER}\"");
-        let mut drifted = Vec::new();
-        let mut covered = BTreeSet::new();
-        for (label, error, golden) in golden_records() {
-            let record = error.to_single_diagnostic();
-            covered.insert(record.code.as_str());
-            let line = line_of(&record);
-            let (before, after) = line
-                .split_once(&stamp)
-                .unwrap_or_else(|| panic!("{label}: the record names no writer: {line}"));
-            let actual = format!("{before}{after}");
-            if actual != golden {
-                drifted.push(format!(
-                    "\n[{label}]\nexpected: {golden}\n  actual: {actual}"
-                ));
-            }
-        }
-        assert!(
-            drifted.is_empty(),
-            "records moved:{}\n\nIf this change is intentional, update the table AND bump \
-             SCHEMA_VERSION if the shape changed.",
-            drifted.concat()
-        );
-        let codes: BTreeSet<&str> = ALL_DIAGNOSTIC_CODES
+    fn every_formal_record_is_as_the_contract_asks() {
+        let goldens: Vec<Golden> = golden_records()
             .iter()
-            .map(DiagnosticCode::as_str)
-            .filter(|code| code.starts_with("formal/"))
+            .map(|(label, error, line)| Golden::of(label, error, line))
             .collect();
-        assert_eq!(
-            covered, codes,
-            "a `formal/*` code with no record here, or a record of another family"
-        );
-    }
-
-    /// What the catalog of SCE_ERROR_CONTRACT.md §5.4 lists of a code it takes
-    /// from the closed list alone, so each record is held to it here: the
-    /// stage, the anchor of its code, and no repair, nor the candidates one
-    /// would name. Its message is what the command line prints. Turns red if a
-    /// record of this family comes to carry a repair: the catalog has to be
-    /// told of it (`RAISED_ABOVE` in `forge::diagnostic`).
-    #[test]
-    fn every_formal_record_is_as_the_catalog_lists_its_code() {
-        for (label, error, _) in golden_records() {
-            let record = error.to_single_diagnostic();
-            assert_eq!(record.message, error.to_string(), "{label}");
-            assert!(
-                matches!(record.stage, Stage::Formal),
-                "{label}: {:?}",
-                record.stage
-            );
-            assert_eq!(record.spec, record.code.spec_anchor(), "{label}");
-            assert!(record.fix.is_none(), "{label}: {:?}", record.fix);
-            assert!(record.expected.is_none(), "{label}: {:?}", record.expected);
-        }
-    }
-
-    /// Turns red if a record of this family is not one the published schema
-    /// takes: a field it does not know, a code it does not list.
-    #[test]
-    fn every_formal_record_validates_against_the_wire_schema() {
-        let schema: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../schemas/sce-diagnostic.v1.schema.json"
-        ))
-        .expect("the schema is JSON");
-        let validator = jsonschema::JSONSchema::options()
-            .with_draft(jsonschema::Draft::Draft7)
-            .compile(&schema)
-            .expect("the schema compiles as draft-07");
-        for (label, error, _) in golden_records() {
-            let line = line_of(&error.to_single_diagnostic());
-            let record: serde_json::Value = serde_json::from_str(&line).expect("a record is JSON");
-            let refused: Vec<String> = match validator.validate(&record) {
-                Ok(()) => Vec::new(),
-                Err(errors) => errors.map(|refusal| refusal.to_string()).collect(),
-            };
-            assert!(refused.is_empty(), "{label}: {refused:?}\n{line}");
-        }
+        hold_family("5.4 Formal", &goldens);
     }
 }

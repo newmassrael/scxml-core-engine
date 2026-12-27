@@ -493,7 +493,7 @@ fn the_cpp_server_hands_its_reply_to_the_peer_it_names() {
 /// that reader to re-derive it from the code.
 #[test]
 fn the_retirement_site_points_at_its_contract() {
-    const SITE: &str = "sce-build/src/generator.rs";
+    const SITE: &str = "sce-build/src/mesh_route.rs";
     const HEADER: &str = "// ── Mesh-rpc: who serves it";
     let source = std::fs::read_to_string(repo_root().join(SITE))
         .unwrap_or_else(|e| panic!("{SITE} is readable: {e}"));

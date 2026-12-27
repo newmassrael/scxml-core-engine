@@ -763,7 +763,7 @@ impl Reason {
         self.check_quotes(0)?;
         let text = self.fill(holes)?;
         record(self.row, text.len())?;
-        Ok(format!("\"{}\"", crate::filters::escape_c(text)))
+        Ok(format!("\"{}\"", crate::literal_escape::escape_c(text)))
     }
 
     /// The C block that writes the text into `buffer` of `cap` bytes with the
@@ -799,9 +799,9 @@ impl Reason {
             match part {
                 ReasonPart::Text(text) => block.push_str(&format!(
                     " {}",
-                    crate::forge::generator::c11_put_literal(
+                    crate::forge::payload_fields::c11_put_literal(
                         &format!("&{WRITER}"),
-                        &crate::filters::escape_c(text)
+                        &crate::literal_escape::escape_c(text)
                     )
                 )),
                 ReasonPart::Quote(quote) => {

@@ -8,6 +8,7 @@
 //! and the typing of every contract, is asked where the imports are read
 //! ([`crate::forge::seam::check`]).
 
+use crate::document_source::DocumentLabel;
 use std::collections::BTreeMap;
 
 use crate::forge::contract::{OLD, RESULT};
@@ -22,7 +23,6 @@ use crate::forge::seam::{
     HANDLE_TYPES, PULL_CURSOR, PULL_CURSOR_LIMIT, RECORD_RESULT, RESERVED, VALUE_TYPES, WORLD,
 };
 use crate::forge::value_type::{is_parameter_name, json_object_unlowered, TypeOf, ValueType};
-use crate::DocumentLabel;
 
 use super::{
     forge_source_location_of, located, parse_duration_to_us, read_contract_clause,

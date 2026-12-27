@@ -157,7 +157,7 @@ pub struct ConstSite<'a> {
 /// on every fold iteration and on every nested-loop tick (while body,
 /// foreach body), so a malicious or misauthored body cannot turn
 /// `sce-build` into a general-purpose compute platform. CLI knob lives
-/// at [`crate::ForgeCompileOptions::const_fold_budget`]; the default
+/// at [`crate::compile_options::ForgeCompileOptions::const_fold_budget`]; the default
 /// constant is the single source of truth.
 ///
 /// Tracks both the configured maximum (`max`) and the running
@@ -323,22 +323,19 @@ fn iter_var_type(elem_type: &SceType, _iter_value: u32) -> SceType {
 /// constant value`. An unsigned literal (`7u`) is one, and takes the declared
 /// type when it fits it, so a Kotlin scalar of those two widths is written so.
 /// Every other value, and every other language, is the array element's.
-pub(crate) fn serialize_scalar_literal(
-    value: &ConstValue,
-    lang: crate::generator::Language,
-) -> String {
+pub fn serialize_scalar_literal(value: &ConstValue, lang: crate::language::Language) -> String {
     match (value, lang) {
-        (ConstValue::U8(v), crate::generator::Language::Kotlin) => format!("{v}u"),
-        (ConstValue::U16(v), crate::generator::Language::Kotlin) => format!("{v}u"),
+        (ConstValue::U8(v), crate::language::Language::Kotlin) => format!("{v}u"),
+        (ConstValue::U16(v), crate::language::Language::Kotlin) => format!("{v}u"),
         (
             _,
-            crate::generator::Language::Rust
-            | crate::generator::Language::Cpp
-            | crate::generator::Language::Kotlin
-            | crate::generator::Language::Go
-            | crate::generator::Language::Python
-            | crate::generator::Language::Swift
-            | crate::generator::Language::C11,
+            crate::language::Language::Rust
+            | crate::language::Language::Cpp
+            | crate::language::Language::Kotlin
+            | crate::language::Language::Go
+            | crate::language::Language::Python
+            | crate::language::Language::Swift
+            | crate::language::Language::C11,
         ) => serialize_array_literal_body(std::slice::from_ref(value), lang),
     }
 }
@@ -357,9 +354,9 @@ pub(crate) fn serialize_scalar_literal(
 ///   shortest-round-trip form. Sufficient for the float-table
 ///   fixtures the manifest exercises.
 /// - Bools emit the language-native keyword.
-pub(crate) fn serialize_array_literal_body(
+pub fn serialize_array_literal_body(
     values: &[ConstValue],
-    lang: crate::generator::Language,
+    lang: crate::language::Language,
 ) -> String {
     use std::fmt::Write;
     let mut out = String::new();
@@ -374,12 +371,12 @@ pub(crate) fn serialize_array_literal_body(
 
 struct FormatValue {
     value: ConstValue,
-    lang: crate::generator::Language,
+    lang: crate::language::Language,
 }
 
 impl std::fmt::Display for FormatValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use crate::generator::Language;
+        use crate::language::Language;
         match self.value {
             // Plain decimal integers in most backends; the surrounding
             // array type declaration disambiguates width, so no suffix
@@ -497,9 +494,9 @@ fn format_float_lit(
     f: &mut std::fmt::Formatter<'_>,
     v: f64,
     is_f32: bool,
-    lang: crate::generator::Language,
+    lang: crate::language::Language,
 ) -> std::fmt::Result {
-    use crate::generator::Language;
+    use crate::language::Language;
     // `{:?}` always emits a `.` for floats (e.g. `1.0` rather than
     // `1`), guaranteeing the literal parses as a float in every
     // target — Rust would otherwise infer `1` as `i32`.
@@ -1890,7 +1887,7 @@ mod tests {
     /// Per-language array-literal serialisation.
     #[test]
     fn serialize_decimal_integers() {
-        use crate::generator::Language;
+        use crate::language::Language;
         let body = serialize_array_literal_body(
             &[
                 ConstValue::U16(0),
@@ -1909,7 +1906,7 @@ mod tests {
     /// takes — while a value just inside `Long` stands as it was.
     #[test]
     fn a_table_element_past_long_is_spelled_as_each_backend_reads_it() {
-        use crate::generator::Language;
+        use crate::language::Language;
         let values = [
             ConstValue::U64(u64::MAX),
             ConstValue::I64(i64::MIN),

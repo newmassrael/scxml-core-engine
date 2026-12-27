@@ -29,7 +29,7 @@
 // most of its algorithm into the code it generates, and a comparison of
 // runtimes alone measured it at 19 sections against the reference's 65. Its
 // runtime directories are the ones the ledger enrols inside the backend's
-// tree (`Language::runtime_tree`); its templates are the ones it writes
+// tree (`runtime_tree`); its templates are the ones it writes
 // (`Language::authors_template`). The citations are recognised by the tool
 // the citation gates run (`migrate_citations.py --list-cited`), in both the
 // token form the runtimes use and the prose form the templates keep, so this
@@ -49,6 +49,26 @@ use std::process::Command;
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;
 use sce_build::generator::Language;
+
+/// The repository tree holding a backend's hand-written runtime.
+///
+/// The directories inside it that the W3C citation ledger validates are
+/// the enrolment's to name (`docs/spec/scxml/mnemosyne.toml`); this says
+/// only which tree is whose, so a reader asking "which runtime code is
+/// a backend's" takes the directories from the enrolment and the owner
+/// from here, and no list of runtime directories is written twice. C++ is
+/// `sce`, the engine its generated code runs on.
+fn runtime_tree(language: Language) -> &'static str {
+    match language {
+        Language::Rust => "backends/rust",
+        Language::Cpp => "sce",
+        Language::Kotlin => "backends/kotlin",
+        Language::Go => "backends/go",
+        Language::Python => "backends/python",
+        Language::C11 => "backends/c",
+        Language::Swift => "backends/swift",
+    }
+}
 
 /// The backends with code to compare, in `Language::ALL` order.
 fn compared() -> Vec<Language> {
@@ -118,7 +138,7 @@ fn cited_by_backend() -> Cited {
                 .collect(),
             None => compared()
                 .into_iter()
-                .filter(|l| path.starts_with(&format!("{}/", l.runtime_tree())))
+                .filter(|l| path.starts_with(&format!("{}/", runtime_tree(*l))))
                 .collect(),
         };
         let ids: Vec<String> = ids.collect();
@@ -210,7 +230,7 @@ fn every_backend_has_an_enrolled_runtime() {
         .expect("read the ledger's mnemosyne.toml");
     let unenrolled: Vec<&str> = compared()
         .iter()
-        .filter(|l| !toml.contains(&format!("\"{}/", l.runtime_tree())))
+        .filter(|l| !toml.contains(&format!("\"{}/", runtime_tree(**l))))
         .map(|l| l.canonical_name())
         .collect();
     assert!(

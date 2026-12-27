@@ -851,7 +851,7 @@ const ACTIONS_BESIDE_THE_STEPS: [(&str, &str); 2] = [
 /// its command: a source the steps compile, which nothing a regen action
 /// writes feeds. The forge conformance cases the Python models write
 /// (`tests/forge/conformance/gen_cases.py`) are read by the generator
-/// (`sce-build/src/conformance.rs`) into the goldens and the CBOR pin, so
+/// (`sce-build/crates/emit/src/conformance.rs`) into the goldens and the CBOR pin, so
 /// those run after it wherever both run, as bx orders an
 /// action that reads what another writes (bx RFC 0029, section 4.8), with no
 /// `deps` of a step's own; a run of the cases takes more than an hour, which is

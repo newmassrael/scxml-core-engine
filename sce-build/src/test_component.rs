@@ -261,7 +261,7 @@ impl TemplateUse {
 
     /// The `sce:test-template` and `sce:template-args` of `node`, each read
     /// through the channel that records the read.
-    pub(crate) fn read(node: &roxmltree::Node) -> Self {
+    pub fn read(node: &roxmltree::Node) -> Self {
         Self {
             template: crate::sce_attr::read(node, "test-template").map(|t| t.trim().to_string()),
             args: crate::sce_attr::read(node, "template-args")
@@ -297,7 +297,7 @@ pub struct TestBranch {
 impl TestBranch {
     /// The branch `transition` is, or `None` when it carries none of the
     /// profile's attributes.
-    pub(crate) fn read(transition: &roxmltree::Node) -> Option<Self> {
+    pub fn read(transition: &roxmltree::Node) -> Option<Self> {
         let branch = Self {
             receive: crate::sce_attr::read(transition, "receive").map(|p| p.trim().to_string()),
             timeout: crate::sce_attr::read(transition, "timeout").map(|t| t.trim().to_string()),

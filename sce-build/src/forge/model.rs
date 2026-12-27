@@ -1175,7 +1175,7 @@ pub fn parse_int_literal(text: &str) -> Option<i128> {
 ///
 /// ⚠ The shape of the disagreement is the measurement and it stays; the
 /// variant names are the surveyed document's identity and do not, the
-/// same split [`crate::requirement_manifest`] already draws when it keeps its
+/// same split `requirement_manifest` already draws when it keeps its
 /// marker counts and withholds the standard they were counted over.
 ///
 /// The two are different facts. A value space says WHICH values exist; a
@@ -3126,7 +3126,7 @@ impl BitSize {
 /// padded ones included, up to nine bytes at every width; no decode-side
 /// figure (what a peer may send, what a read may consume) is derived from
 /// this one: that is [`ZINT_MAX_BYTES`] ([`FrameBound::Received`]).
-pub(crate) fn vle_cap_bytes(width_bits: u32) -> u32 {
+pub fn vle_cap_bytes(width_bits: u32) -> u32 {
     (width_bits - 1).div_ceil(7)
 }
 
@@ -5988,7 +5988,7 @@ impl CodecModel {
     /// Embed fields carry a `SceType::Bytes` *sentinel* (their real type is
     /// the body codec), so the scalar check excludes them; their borrowed-ness
     /// flows through `body_borrowed` instead.
-    pub(crate) fn is_borrowed_with(&self, mut body_borrowed: impl FnMut(&str) -> bool) -> bool {
+    pub fn is_borrowed_with(&self, mut body_borrowed: impl FnMut(&str) -> bool) -> bool {
         // A list, and a direct scalar Bytes / String view.
         if self.fields.iter().any(|f| {
             f.is_repeat()
@@ -6027,7 +6027,7 @@ impl CodecModel {
     /// containers grow or by a deployment that gives such a field a capacity,
     /// so no item of the generated tree names it at `Inline`, the default
     /// profile of the heap-free tier.
-    pub(crate) fn inline_holds_with(&self, mut body_holds: impl FnMut(&str) -> bool) -> bool {
+    pub fn inline_holds_with(&self, mut body_holds: impl FnMut(&str) -> bool) -> bool {
         // A CBOR entry states every bound in its type, a text's and a byte
         // string's as a list's (docs/adr/0101, section 1.3), so each is held
         // at its bound or at the capacity the deployment gives it.
@@ -6055,7 +6055,7 @@ impl CodecModel {
     /// `body_holds` answers the same of the codec an alias imports. Where this
     /// is false the tree names no `{Codec}<'a>`: a caller names the eager form
     /// at a profile that holds its lists, `{Codec}In<Lent<'a, D>>`.
-    pub(crate) fn lent_holds_with(&self, mut body_holds: impl FnMut(&str) -> bool) -> bool {
+    pub fn lent_holds_with(&self, mut body_holds: impl FnMut(&str) -> bool) -> bool {
         let own = self.fields.iter().all(|f| {
             !(f.is_repeat() || f.is_tlv_chain()) || f.storage_held(&self.fields).is_some()
         });
@@ -6084,10 +6084,7 @@ impl CodecModel {
     /// each embedded or dispatched body's view. A bounded list
     /// (`<sce:repeat>` / `<sce:tlv-chain>`) is held as the span of wire bytes
     /// its entries occupy.
-    pub(crate) fn is_view_borrowed_with(
-        &self,
-        body_view_borrowed: impl FnMut(&str) -> bool,
-    ) -> bool {
+    pub fn is_view_borrowed_with(&self, body_view_borrowed: impl FnMut(&str) -> bool) -> bool {
         self.is_borrowed_with(body_view_borrowed)
     }
 
@@ -6103,7 +6100,7 @@ impl CodecModel {
     /// file graph, and the codegen-time check
     /// (`generator.rs::codec_self_view_reaches_chain`) reads the enriched
     /// `ImportContext::codec_view_reaches_no_chain`; both share this predicate.
-    pub(crate) fn reaches_chain_with(&self, mut body_reaches: impl FnMut(&str) -> bool) -> bool {
+    pub fn reaches_chain_with(&self, mut body_reaches: impl FnMut(&str) -> bool) -> bool {
         self.fields.iter().any(|f| f.is_tlv_chain()) || self.held_codecs().any(&mut body_reaches)
     }
 
@@ -6111,7 +6108,7 @@ impl CodecModel {
     /// the alias `{Codec}View = {Codec}` every other codec gets: it holds a
     /// bounded list, an embedded body or a variant, the three shapes whose
     /// eager value is larger than the wire it was read from.
-    pub(crate) fn has_own_view(&self) -> bool {
+    pub fn has_own_view(&self) -> bool {
         self.variant.is_some()
             || self
                 .fields
@@ -6146,7 +6143,7 @@ impl CodecModel {
     /// stays infallible — a uniform-`Result` API would graft a spurious
     /// `Result` onto a projection that can never fail (the `TryFrom` /
     /// `From` distinction; §4 policy).
-    pub(crate) fn is_as_borrowed_fallible_with(
+    pub fn is_as_borrowed_fallible_with(
         &self,
         mut body_fallible: impl FnMut(&str) -> bool,
     ) -> bool {
@@ -6254,7 +6251,7 @@ impl CodecModel {
     /// shared with views read alike (docs/adr/0180, D4; docs/adr/0225, D4), is
     /// answered `false` here: such a body is read into its place, which is
     /// sound for every view.
-    pub(crate) fn view_is_read_by_value(&self) -> bool {
+    pub fn view_is_read_by_value(&self) -> bool {
         if self.has_own_view() {
             self.variant.is_none()
                 && !self.fields.iter().any(|f| f.is_embed())
@@ -6819,7 +6816,7 @@ impl ForgeImport {
     /// how the build names a document no document imports, a standard seam a
     /// host feature is the call of among them
     /// (`crate::forge::seam_call::read_standard`).
-    pub(crate) fn written(kind: ForgeKind, src: &str, alias: &str) -> Self {
+    pub fn written(kind: ForgeKind, src: &str, alias: &str) -> Self {
         Self {
             src: src.to_string(),
             kind,
@@ -8707,8 +8704,8 @@ impl LinkClass {
     /// Future OS-specific classes (e.g. `unix_socket`, `qnx_msg`) land
     /// additively as new enum rows when the corresponding OS support
     /// is wired.
-    pub fn admits_os(self, os: crate::mesh::deploy::OsKind) -> bool {
-        use crate::mesh::deploy::OsKind;
+    pub fn admits_os(self, os: crate::platform_class::OsKind) -> bool {
+        use crate::platform_class::OsKind;
         match self {
             // RFC §synth-5-C row 1: A (MCU lwIP) | D.1 (AP linux) | D.2 (AP qnx).
             Self::Udp | Self::Tcp => {
@@ -8726,7 +8723,7 @@ impl LinkClass {
     /// `Fix::ReplaceOneOf` candidate axis (author can change either
     /// the class or the deployment target).
     pub fn admitted_os_names(self) -> Vec<&'static str> {
-        use crate::mesh::deploy::OsKind;
+        use crate::platform_class::OsKind;
         const ALL: &[OsKind] = &[
             OsKind::BareMetal,
             OsKind::Rtos,
@@ -9151,7 +9148,7 @@ impl LinkInstanceRole {
 /// name.
 ///
 /// **Consumers** (IR-level synthesis, codegen-time split):
-/// - [`crate::mesh::deploy::validate_reassembly_cross_doc`] reads the
+/// - `mesh::deploy::validate_reassembly_cross_doc` reads the
 ///   per-link Sibling presence flag to gate
 ///   `reassembly/binding-on-unpaired-listener`.
 /// - The per-language `render_link_*` templates emit the Sibling half
@@ -9193,7 +9190,7 @@ pub struct ResolvedLinkInstance {
     /// RFC §synth-5-C — `burst_pps`.
     pub burst_pps: Option<u32>,
     /// RFC §synth-5-C — `rx_dispatch` (resolved per
-    /// [`crate::mesh::deploy::LinkConfig::resolved_rx_dispatch`]).
+    /// `mesh::deploy::LinkConfig::resolved_rx_dispatch`).
     /// Carried by value so downstream consumers don't re-resolve the
     /// default. Wire form is the kebab-case `as_str` of `RxDispatch`.
     pub rx_dispatch: String,
@@ -9391,7 +9388,7 @@ pub struct BufferPoolModel {
     /// `<sce:slot-size>` — bytes per slot. Parser rejects 0.
     pub slot_size: u32,
     /// `<sce:section>` — SRAM region name. Validated against deploy.yaml
-    /// `memory.sram_regions` via [`crate::compile_forge_with_deploy`].
+    /// `memory.sram_regions` via `compile_forge_with_deploy`.
     pub section: String,
     /// `<sce:alignment>` — DMA alignment. Parser rejects 0; the
     /// power-of-2 check happens at linker-fragment emission.
@@ -10174,7 +10171,7 @@ impl BroadcastLogModel {
 ///   validators (`worker/outbox-ref-unknown` +
 ///   `worker/outbox-target-wrong-kind` +
 ///   `worker/outbox-target-suffix-invalid`) live in
-///   [`crate::validate_worker_outbox_references`].
+///   `validate_worker_outbox_references`.
 ///   Parser keeps `outbox` as an opaque
 ///   `Option<String>`; semantic resolution against statechart +
 ///   worker recipients happens against the
@@ -13226,7 +13223,7 @@ pub struct ParsedForge {
     /// `<sce:kind-basis>` — why the document is the kind it declares
     /// ([`crate::forge::kind_basis`]). `null` when the document states
     /// none. A statechart's is carried here too on the AST export
-    /// ([`crate::forge::ast_export::statechart_parsed_forge`]), so one
+    /// ([`statechart_parsed_forge`]), so one
     /// field answers for every kind.
     #[serde(default)]
     pub kind_basis: Option<crate::forge::kind_basis::KindBasis>,
@@ -13255,6 +13252,52 @@ pub struct ParsedForge {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub instance: Option<crate::forge::instance::InstanceOf>,
+}
+
+/// Wrap a parsed-and-analyzed `SCXMLModel` in the `ParsedForge`
+/// envelope shape so the v1 AST export pipeline (`write_envelope` /
+/// `write_envelope_to_path`) handles it identically to a forge
+/// document. W3C SCXML carries no `<sce:import>` cross-doc references
+/// and no `<sce:extern>` declarations of its own (those live on
+/// forge kinds), so `imports` and `externs` are always empty for
+/// statechart documents — the wire schema's `oneOf` discriminator on
+/// `ast.document.kind` is the single signal that distinguishes the
+/// statechart arm from the forge arms.
+///
+/// Takes the model by value (consuming) because `ForgeDocument::Statechart`
+/// owns a `Box<SCXMLModel>`. Callers retaining the model for downstream
+/// codegen must clone first — typically a one-off cost on the
+/// `--emit-ast` path that is not in the hot loop.
+///
+/// Every `source_location` the envelope carries names where the author
+/// wrote the node ([`crate::model::SCXMLModel::into_artifact_coordinates`]):
+/// the line and column are what an IDE consumer jumps to (§10), and the
+/// model records them against the expanded text.
+///
+/// ⚠ The envelope carried the expanded text's rows until 2026-09-24: a
+/// state an `<xi:include>` spliced in was placed in the including file at
+/// the row the splice put it on, and every node after the include rows
+/// past its own.
+pub fn statechart_parsed_forge(mut model: crate::model::SCXMLModel) -> ParsedForge {
+    model.into_artifact_coordinates();
+    // One home per envelope: the forge kinds carry the basis on the
+    // envelope, so the statechart's moves there instead of appearing twice.
+    let kind_basis = model.kind_basis.take();
+    ParsedForge {
+        kind_basis,
+        document: ForgeDocument::Statechart(Box::new(model)),
+        imports: Vec::new(),
+        externs: Vec::new(),
+        // A statechart carries no `<sce:cycle>`: the element is parsed
+        // from a forge root, and `parse_forge` returns before it for the
+        // statechart kind.
+        cycles: Vec::new(),
+        // A statechart's claims are its nodes', its root's among them, and
+        // stay in its model, where its own walk reads them.
+        requirements: Vec::new(),
+        parameters: Default::default(),
+        instance: None,
+    }
 }
 
 /// One `<sce:extern>` declaration after parse-time validation has

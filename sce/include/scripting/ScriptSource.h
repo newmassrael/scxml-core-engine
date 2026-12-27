@@ -13,7 +13,7 @@ namespace SCE {
  * @brief Which language a string handed to a script engine is written in.
  *
  * The spellings match the `script_engine_language` wire vocabulary
- * (`sce-build/src/manifest.rs`, `SCRIPT_ENGINE_LANGUAGES`) so the manifest a
+ * (`sce-build/crates/emit/src/manifest.rs`, `SCRIPT_ENGINE_LANGUAGES`) so the manifest a
  * host reads and the tag the engine is handed cannot drift into two different
  * names for one answer.
  */

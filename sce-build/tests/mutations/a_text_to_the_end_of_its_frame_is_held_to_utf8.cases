@@ -24,7 +24,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test a_text_to_the_end_of_its_frame_is_held_to_utf8
-mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
 mutation_targets sce-build/src/forge/parser.rs
 mutation_oracles sce-build/tests/a_text_to_the_end_of_its_frame_is_held_to_utf8.rs
 
@@ -39,7 +39,7 @@ PY
 # The Rust decode takes the text as the bytes of a byte string. Killed by the
 # text of the Rust decode, which no longer settles `text_of`.
 mutation_case "a Rust decode takes a text to the end of its frame unjudged" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        (Language::Rust, None) if text => format!(''',
      r'''        (Language::Rust, None) if text && false => format!(''')
 PY
@@ -47,7 +47,7 @@ PY
 # The C11 decode copies the text without judging it. Killed by the text of the
 # C11 decode and by the program's four frames that are no UTF-8.
 mutation_case "a C11 decode holds a text to the end of its frame unjudged" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''    let c11_utf8 = if text {''',
      r'''    let c11_utf8 = if false {''')
 PY
@@ -55,7 +55,7 @@ PY
 # The refusal looks for a text of a stated length, which neither fixture holds.
 # Killed by the refusal by name on C++, Go, Kotlin, Python and Swift.
 mutation_case "a backend that prints no text to the end of its frame refuses none" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        .find(|f| f.is_string() && matches!(f.bit_size, BitSize::Tail))''',
      r'''        .find(|f| f.is_string() && matches!(f.bit_size, BitSize::LengthRef { .. }))''')
 PY
@@ -63,7 +63,7 @@ PY
 # Go is said to print the text. Killed by the refusal by name on Go, whose
 # generation no longer refuses the codec.
 mutation_case "Go is said to print a text to the end of its frame" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        crate::generator::Language::Rust | crate::generator::Language::C11 => true,
         crate::generator::Language::Cpp
         | crate::generator::Language::Go

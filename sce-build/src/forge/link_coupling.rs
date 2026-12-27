@@ -73,7 +73,7 @@ use crate::forge::link_rows::{
 use crate::forge::model::SceType;
 use crate::forge::static_lowering::StaticEnumType;
 use crate::forge::value_type::ValueType;
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::{LinkKind, SCXMLModel};
 
 /// The sentence the door of a machine refuses a delivery with that is named
@@ -369,11 +369,11 @@ pub struct RustCoupling {
 /// document's module beside the machine's with the type of its name
 /// (`super::<document>::<Document>`). The prefix, too, of each type the
 /// module of a link names after it.
-pub(crate) fn rust_sibling(document: &str) -> String {
+pub fn rust_sibling(document: &str) -> String {
     format!(
         "super::{}::{}",
-        crate::filters::to_snake_case(document.to_string()),
-        crate::filters::to_pascal_case(document.to_string())
+        crate::letter_case::to_snake_case(document.to_string()),
+        crate::letter_case::to_pascal_case(document.to_string())
     )
 }
 
@@ -514,7 +514,7 @@ pub fn rust_coupling(
                         });
                     }
                     (
-                        crate::forge::generator::rust_data_struct(machine, event),
+                        crate::forge::payload_names::rust_data_struct(machine, event),
                         lent_fields,
                     )
                 }
@@ -546,9 +546,9 @@ pub fn rust_coupling(
                 }
             }
             rows.push(RustCouplingRow {
-                received: crate::filters::to_pascal_case(event.clone()),
-                variant: crate::filters::to_event_variant(event.clone()),
-                payload: crate::forge::generator::rust_payload_struct(machine, event),
+                received: crate::letter_case::to_pascal_case(event.clone()),
+                variant: crate::member_spelling::to_event_variant(event.clone()),
+                payload: crate::forge::payload_names::rust_payload_struct(machine, event),
                 value: if value_read { "value" } else { "_" },
                 fields,
                 lent,
@@ -597,7 +597,7 @@ pub fn rust_coupling(
                 pool: rust_sibling(pool),
                 store: format!(
                     "super::{}::SlotStore",
-                    crate::filters::to_snake_case(pool.to_string())
+                    crate::letter_case::to_snake_case(pool.to_string())
                 ),
             });
         let refusal = match &kind.refused {
@@ -617,7 +617,7 @@ pub fn rust_coupling(
         kinds.push(RustCouplingKind {
             index,
             alias: kind.alias.clone(),
-            method: crate::filters::to_snake_case(kind.alias.clone()),
+            method: crate::letter_case::to_snake_case(kind.alias.clone()),
             received: format!("{}Received", rust_sibling(&kind.link)),
             framer: rust_sibling(&kind.framer),
             received_names,
@@ -779,9 +779,9 @@ fn rust_refusal(
     };
     // A refusal is posted through `post_refused_<link>`, which the rows of a
     // link imported under that very name would be posted through too.
-    let method = crate::filters::to_snake_case(kind.alias.clone());
+    let method = crate::letter_case::to_snake_case(kind.alias.clone());
     if let Some(other) = model.link_kinds.iter().find(|other| {
-        crate::filters::to_snake_case(other.alias.clone()) == format!("refused_{method}")
+        crate::letter_case::to_snake_case(other.alias.clone()) == format!("refused_{method}")
     }) {
         return Err(format!(
             "its refusals are posted through `post_refused_{method}`, the name the rows of the \
@@ -840,7 +840,7 @@ fn rust_refusal(
         paths.push(CouplingArm {
             from: format!(
                 "{path_type}::{}",
-                crate::filters::to_pascal_case(codec.clone())
+                crate::letter_case::to_pascal_case(codec.clone())
             ),
             to: value(path, codec)?,
         });
@@ -878,8 +878,8 @@ fn rust_refusal(
         .collect::<Result<Vec<_>, String>>()?;
     Ok(RustCouplingRefusal {
         refusal: format!("{sibling}Refusal"),
-        variant: crate::filters::to_event_variant(event.to_string()),
-        payload: crate::forge::generator::rust_payload_struct(machine, event),
+        variant: crate::member_spelling::to_event_variant(event.to_string()),
+        payload: crate::forge::payload_names::rust_payload_struct(machine, event),
         link,
         paths,
         reasons,
@@ -1002,7 +1002,7 @@ fn made(
 /// where it is a text or a byte string, and the owned record's reading of its
 /// own member as it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LentMember {
+pub struct LentMember {
     pub id: String,
     pub ty: String,
     pub read: String,
@@ -1019,7 +1019,7 @@ pub(crate) struct LentMember {
 /// there is nothing of the slot to borrow. `Err` names a member the borrowed
 /// form does not hold yet: a list, a union, and a record that holds a text or
 /// a byte string of its own.
-pub(crate) fn lent_row(
+pub fn lent_row(
     model: &SCXMLModel,
     machine: &str,
     event: &str,
@@ -1133,7 +1133,7 @@ fn lent_member(
     };
     let copied = |ty: &ValueType| match ty {
         ValueType::Scalar(scalar) if copied_scalar(scalar) => {
-            Some(crate::forge::generator::rust_type(scalar).to_string())
+            Some(crate::forge::type_spelling::rust_type(scalar).to_string())
         }
         // The machine's enum is `Copy`: the listener a record of a link that
         // names its listeners holds (docs/adr/0111, amendment of 2026-12-14).
@@ -1148,7 +1148,7 @@ fn lent_member(
     if lent_on {
         return match ty {
             ValueType::Bytes { .. } => Ok(member(
-                format!("&'e {}", crate::forge::generator::RUST_FRAME_BYTES),
+                format!("&'e {}", crate::forge::type_spelling::RUST_FRAME_BYTES),
                 format!("&self.{id}"),
             )),
             _ => Err(format!(
@@ -1239,7 +1239,7 @@ pub(crate) fn rust_frame_held<'m>(
     machine: &str,
     event: &str,
 ) -> Option<&'m LinkKind> {
-    if crate::forge::generator::reads_event_wire(model) {
+    if crate::forge::payload_names::reads_event_wire(model) {
         return None;
     }
     let kind = model.link_kinds.iter().find(|kind| {
@@ -1404,11 +1404,7 @@ pub(crate) fn rust_heap_copies(
 /// it copies ([`rust_heap_copies`]). Either way the record is a few words
 /// whatever the bound of what it holds, and dereferences to the slice its
 /// borrowed form reads. The typed channel declares the record by it.
-pub(crate) fn rust_row_held(
-    model: &SCXMLModel,
-    machine: &str,
-    event: &str,
-) -> BTreeMap<String, String> {
+pub fn rust_row_held(model: &SCXMLModel, machine: &str, event: &str) -> BTreeMap<String, String> {
     let views = rust_frame_views(model, machine, event);
     if !views.is_empty() {
         return views;
@@ -1422,7 +1418,7 @@ pub(crate) fn rust_row_held(
 /// door reads the record out of text ([`door_lifts`]) lifts the row by, into
 /// the heap where the record holds the member, not into an array of its bound
 /// on the stack. Empty where the record holds nothing on the heap.
-pub(crate) fn rust_heap_reads(
+pub fn rust_heap_reads(
     model: &SCXMLModel,
     machine: &str,
     event: &str,
@@ -1491,10 +1487,10 @@ pub struct C11CouplingRow {
     /// The tag of the event's data.
     pub tag: String,
     /// The machine's function that processes the event with its record lent
-    /// ([`crate::forge::generator::c11_row_lend`]).
+    /// ([`crate::forge::payload_names::c11_row_lend`]).
     pub lend: String,
     /// The machine's function that writes the record as the JSON its event
-    /// carries ([`crate::forge::generator::c11_payload_wire_fn`]).
+    /// carries ([`crate::forge::payload_names::c11_payload_wire_fn`]).
     pub wire: String,
     /// The machine's function that answers whether the record holds what the
     /// pump handed on.
@@ -1576,7 +1572,7 @@ pub struct C11LentOn {
 pub(crate) fn c11_lent_on_fn(sm: &str, event: &str, id: &str) -> String {
     format!(
         "{sm}_lent_on_{}_{id}",
-        crate::forge::generator::c11_event_token(event).to_lowercase()
+        crate::forge::payload_names::c11_event_token(event).to_lowercase()
     )
 }
 
@@ -1591,7 +1587,7 @@ pub struct C11LentBytes {
 /// The most bytes of the byte strings `lent` at once: the sum of their bounds,
 /// which an entry that keeps them end to end holds (docs/adr/0086, section 8,
 /// item 8).
-pub(crate) fn c11_lent_max_len(lent: &[C11LentBytes]) -> u64 {
+pub fn c11_lent_max_len(lent: &[C11LentBytes]) -> u64 {
     lent.iter().map(|bytes| u64::from(bytes.max)).sum()
 }
 
@@ -1628,10 +1624,10 @@ fn c11_lends(id: &str, ty: &ValueType) -> Option<u32> {
 /// item 8). A machine whose own readers read an event's data as JSON is
 /// posted the record as that text, which it lifts into its own buffer of the
 /// field, the view aimed at that
-/// ([`crate::forge::generator::build_c11_event_payload`]); no other machine
+/// (`forge::generator::build_c11_event_payload`); no other machine
 /// holds such a buffer, since none lifts the record of a link's event
 /// ([`door_lifts`]).
-pub(crate) fn c11_lent_bytes(model: &SCXMLModel, event: &str) -> Vec<C11LentBytes> {
+pub fn c11_lent_bytes(model: &SCXMLModel, event: &str) -> Vec<C11LentBytes> {
     if !model.is_link_row(event) {
         return Vec::new();
     }
@@ -1697,10 +1693,12 @@ fn c11_lent(out: &str, input: &str, max: u32, pad: &str, viewed: bool) -> C11Mad
 /// such a row as on a link with no pool.
 ///
 /// The coupling, which writes the post, and the slot of `_event.data`, which
-/// holds nothing of such an event ([`crate::forge::generator::c11_data_slot`]),
+/// holds nothing of such an event (`forge::generator::c11_data_slot`),
 /// both read it here.
-pub(crate) fn c11_frame_held<'m>(model: &'m SCXMLModel, event: &str) -> Option<&'m LinkKind> {
-    if crate::forge::generator::reads_event_wire(model) || c11_lent_bytes(model, event).is_empty() {
+pub fn c11_frame_held<'m>(model: &'m SCXMLModel, event: &str) -> Option<&'m LinkKind> {
+    if crate::forge::payload_names::reads_event_wire(model)
+        || c11_lent_bytes(model, event).is_empty()
+    {
         return None;
     }
     model
@@ -1737,10 +1735,10 @@ pub struct C11CouplingRefusal {
     /// The tag of the event's data.
     pub tag: String,
     /// The machine's function that processes the event with its record lent
-    /// ([`crate::forge::generator::c11_row_lend`]).
+    /// ([`crate::forge::payload_names::c11_row_lend`]).
     pub lend: String,
     /// The machine's function that writes the record as the JSON its event
-    /// carries ([`crate::forge::generator::c11_payload_wire_fn`]).
+    /// carries ([`crate::forge::payload_names::c11_payload_wire_fn`]).
     pub wire: String,
     /// The type the link's pump hands a refusal in.
     pub refusal: String,
@@ -1783,7 +1781,7 @@ pub struct C11CouplingSignal {
     /// The tag of the event's data.
     pub tag: String,
     /// The machine's function that writes the record as the JSON its event
-    /// carries ([`crate::forge::generator::c11_payload_wire_fn`]).
+    /// carries ([`crate::forge::payload_names::c11_payload_wire_fn`]).
     pub wire: String,
     /// The statements that write the handle `instance` into the record at
     /// `_row`, which its holder zeroed.
@@ -1880,7 +1878,7 @@ pub struct C11CouplingTraced {
     /// through.
     pub member: String,
     /// The machine's function that writes the record as the JSON its event
-    /// carries ([`crate::forge::generator::c11_payload_wire_fn`]).
+    /// carries ([`crate::forge::payload_names::c11_payload_wire_fn`]).
     pub wire: String,
 }
 
@@ -1907,7 +1905,7 @@ pub struct C11Coupling {
     /// into it through two functions of its source.
     pub texts: bool,
     /// The machine's own readers read an event's data as JSON
-    /// ([`crate::forge::generator::reads_event_wire`]), so the coupling
+    /// ([`crate::forge::payload_names::reads_event_wire`]), so the coupling
     /// writes the record's beside it in every build; any other machine's
     /// writes none, and its trace port writes the text where it reads it.
     pub wire: bool,
@@ -2000,11 +1998,11 @@ pub fn c11_coupling(
     let sm = format!("{csym_prefix}{}", model.name);
     let maker = C11Maker { sm: &sm, model };
     let sibling = |document: &str| {
-        crate::forge::generator::forge_import_identity(
+        crate::forge::import_identity::forge_import_identity(
             document,
-            &crate::generator::Language::C11,
+            &crate::language::Language::C11,
             false,
-            &crate::ForgeCompileOptions::default(),
+            &crate::compile_options::ForgeCompileOptions::default(),
         )
     };
     let mut kinds = Vec::new();
@@ -2021,7 +2019,7 @@ pub fn c11_coupling(
                 model.name, kind.alias
             ))
         };
-        let link = crate::filters::to_snake_case(kind.link.clone());
+        let link = crate::letter_case::to_snake_case(kind.link.clone());
         let link_upper = link.to_uppercase();
         let mut rows = Vec::with_capacity(kind.rows.len());
         // Every record of a link that names its listeners holds the listener.
@@ -2060,9 +2058,9 @@ pub fn c11_coupling(
                      borrows, and the machine's own readers read typed data (docs/adr/0111, D7)"
                 )));
             }
-            let constant = crate::forge::generator::c11_link_event_constant(event);
-            let value_member = crate::forge::generator::c11_link_value_member(&constant);
-            let member = crate::forge::generator::c11_event_token(event).to_lowercase();
+            let constant = crate::forge::payload_names::c11_event_constant(event);
+            let value_member = crate::forge::payload_names::c11_value_member(&constant);
+            let member = crate::forge::payload_names::c11_event_token(event).to_lowercase();
             let mut made = C11Made::default();
             for (id, ty) in &record.fields {
                 let out = format!("_row->{id}");
@@ -2094,7 +2092,7 @@ pub fn c11_coupling(
                     _ => {
                         let input = format!(
                             "received->value.{value_member}->{}",
-                            crate::filters::to_snake_case(id.clone())
+                            crate::letter_case::to_snake_case(id.clone())
                         );
                         made.push(match c11_lends(id, ty) {
                             Some(max) => {
@@ -2114,11 +2112,11 @@ pub fn c11_coupling(
             rows.push(C11CouplingRow {
                 name: event.clone(),
                 inbound: format!("{link_upper}_INBOUND_{constant}"),
-                event: crate::forge::generator::c11_event_const(&sm, event),
-                payload: crate::forge::generator::c11_payload_struct(&model.name, event),
-                tag: crate::forge::generator::c11_payload_tag(&model.name, event),
-                lend: crate::forge::generator::c11_row_lend(&sm, event),
-                wire: crate::forge::generator::c11_payload_wire_fn(&sm, event),
+                event: crate::forge::payload_names::c11_event_const(&sm, event),
+                payload: crate::forge::payload_names::c11_payload_struct(&model.name, event),
+                tag: crate::forge::payload_names::c11_payload_tag(&model.name, event),
+                lend: crate::forge::payload_names::c11_row_lend(&sm, event),
+                wire: crate::forge::payload_names::c11_payload_wire_fn(&sm, event),
                 fits: format!("{sm}_row_fits_{member}"),
                 make: format!("{sm}_row_make_{member}"),
                 checks: made.checks,
@@ -2146,7 +2144,7 @@ pub fn c11_coupling(
             .as_deref()
             .filter(|_| rows.iter().any(|row| row.framed))
             .map(|pool| {
-                let pool = crate::filters::to_snake_case(pool.to_string());
+                let pool = crate::letter_case::to_snake_case(pool.to_string());
                 C11CouplingFrames {
                     include: format!("#include \"{pool}_over.h\""),
                     inject: format!("{link}_inject_over_fn"),
@@ -2155,7 +2153,7 @@ pub fn c11_coupling(
             });
         kinds.push(C11CouplingKind {
             alias: kind.alias.clone(),
-            name: crate::filters::to_c11_lower_ident(kind.alias.as_str().into()),
+            name: crate::member_spelling::to_c11_lower_ident(kind.alias.as_str().into()),
             capacity: kind.capacity,
             include: sibling(&kind.link).include_stmt,
             received: format!("{link}_received_t"),
@@ -2174,7 +2172,7 @@ pub fn c11_coupling(
             listened,
         });
     }
-    let wire = crate::forge::generator::reads_event_wire(model);
+    let wire = crate::forge::payload_names::reads_event_wire(model);
     let traced = if wire {
         Vec::new()
     } else {
@@ -2357,14 +2355,14 @@ impl C11Maker<'_> {
         event: &str,
         static_enums: &[StaticEnumType],
     ) -> Result<(C11CouplingRefusal, bool), String> {
-        use crate::forge::generator::{
+        use crate::forge::payload_names::{
             c11_event_const, c11_event_token, c11_payload_struct, c11_payload_tag,
             c11_payload_wire_fn, c11_row_lend,
         };
         let (sm, model) = (self.sm, self.model);
         // A refusal is posted through `_post_refused_<link>`, which the rows of
         // a link imported under that very name would be posted through too.
-        let ident = |alias: &str| crate::filters::to_c11_lower_ident(alias.into());
+        let ident = |alias: &str| crate::member_spelling::to_c11_lower_ident(alias.into());
         let name = ident(&kind.alias);
         if let Some(other) = model
             .link_kinds
@@ -2399,7 +2397,7 @@ impl C11Maker<'_> {
                 .find(|(held, _)| held == id)
                 .map(|(_, ty)| ty)
         };
-        let link = crate::filters::to_snake_case(kind.link.clone());
+        let link = crate::letter_case::to_snake_case(kind.link.clone());
         let link_upper = link.to_uppercase();
 
         let mut writes = field(LINK_FIELD)
@@ -2416,7 +2414,7 @@ impl C11Maker<'_> {
             .iter()
             .map(|codec| {
                 (
-                    crate::filters::to_upper_snake_case(codec.clone()),
+                    crate::letter_case::to_upper_snake_case(codec.clone()),
                     codec.as_str(),
                 )
             })
@@ -2555,7 +2553,7 @@ impl C11Maker<'_> {
         event: &str,
         static_enums: &[StaticEnumType],
     ) -> Result<C11CouplingSignal, String> {
-        use crate::forge::generator::{
+        use crate::forge::payload_names::{
             c11_event_const, c11_event_token, c11_payload_struct, c11_payload_tag,
             c11_payload_wire_fn,
         };
@@ -2656,7 +2654,7 @@ impl C11Maker<'_> {
                     made.push(self.made(
                         field,
                         &format!("{out}.{id}"),
-                        &format!("{input}.{}", crate::filters::to_snake_case(id.clone())),
+                        &format!("{input}.{}", crate::letter_case::to_snake_case(id.clone())),
                         depth,
                         pad,
                     )?);

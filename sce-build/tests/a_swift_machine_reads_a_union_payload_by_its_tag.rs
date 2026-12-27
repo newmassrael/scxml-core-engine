@@ -61,7 +61,7 @@ const UNION: &str = "StaticUnionUnionShapeUnion";
 
 /// Pinned by `SwiftComposed::union_def`
 /// (`sce-build/src/forge/composed_lowering/swift.rs`) and by the payload channel
-/// (`swift_composed_payload`, `sce-build/src/forge/generator.rs`).
+/// (`swift_composed_payload`, `sce-build/crates/emit/src/forge/generator.rs`).
 #[test]
 fn the_payload_holds_the_union_in_the_machines_own_enum_built_whole() {
     let code = machine();

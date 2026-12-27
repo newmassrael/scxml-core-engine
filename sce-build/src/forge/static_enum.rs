@@ -31,12 +31,14 @@
 // enum, passed `check` on every backend, and the Rust it generated
 // (`fn status_number(s: Status) -> i64 { return s; }`) did not compile.
 
+use crate::forge::algorithm_types::AlgorithmTypes;
 use crate::forge::error::{ExprError, ForgeError};
 use crate::forge::expr::{
     dotted_path, parse_to_ast, BinOp, ExprKind, Refusal, TypedExpr, OPTIONAL_VALUE,
 };
 use crate::forge::expression_site::ExpressionSite;
-use crate::forge::generator::{AlgorithmTypes, CalleeEnum, ImportContext};
+use crate::forge::import_context::{CalleeEnum, ImportContext};
+
 use crate::forge::model::{AlgorithmModel, AlgorithmStmt, AlgorithmValueType, SceType};
 use crate::forge::type_ctx::INDEXED_ELEMENT;
 use crate::forge::types::{InferredType, TypeCtx};
@@ -67,7 +69,7 @@ pub(crate) struct EnumSlot {
 
 impl EnumSlot {
     /// A slot of a value of the enum `alias`, which is never absent.
-    pub(crate) fn present(alias: impl Into<String>) -> Self {
+    pub fn present(alias: impl Into<String>) -> Self {
         Self {
             alias: alias.into(),
             optional: false,
@@ -146,7 +148,7 @@ pub(crate) fn tree_held(
 /// The path the present value of the optional value at `holder` is read at
 /// (`due` gives `due.value`): where the enum an `optional<enum:…>` holds is
 /// registered, since that path, and not the optional value, is a value of it.
-pub(crate) fn present_value_path(holder: &str) -> String {
+pub fn present_value_path(holder: &str) -> String {
     format!("{holder}.{OPTIONAL_VALUE}")
 }
 
@@ -646,7 +648,7 @@ impl Slot {
 /// keeps for a statechart: an enum value stands only where a value of that enum
 /// is declared — a parameter, a local, a record field or a slot of a call of that
 /// enum, or the return of an algorithm that returns it — and a number never does.
-/// `imports` is the algorithm's own, enriched ([`ImportContext::enum_slots`] names
+/// `imports` is the algorithm's own, enriched ([`crate::forge::import_context::ImportContext::enum_slots`] names
 /// the enum each slot of an imported algorithm holds). Judged once, before any
 /// backend renders the body, so the verdict does not depend on the backend.
 pub(crate) fn check_algorithm(
@@ -681,7 +683,7 @@ pub(crate) fn callee_enums(imports: &[ImportContext], name: &str) -> Option<Call
     let slots = import.enum_slots.as_ref()?;
     // A slot of one algorithm's call of another holds a value of an enum, or an
     // optional value of one (docs/adr/0055), by the alias this body imports it under
-    // ([`crate::forge::generator::CalleeEnumSlots`]).
+    // ([`crate::forge::import_context::CalleeEnumSlots`]).
     let slot = |held: &CalleeEnum| EnumSlot {
         alias: held.alias.clone(),
         optional: held.optional,

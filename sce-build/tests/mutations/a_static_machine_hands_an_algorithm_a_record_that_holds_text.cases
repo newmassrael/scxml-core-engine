@@ -20,7 +20,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test a_static_machine_hands_algorithms_the_state_it_holds
-mutation_targets sce-build/src/forge/type_ctx.rs sce-build/src/forge/static_lowering.rs sce-build/src/forge/static_js_algorithm.rs
+mutation_targets sce-build/src/forge/type_ctx.rs sce-build/src/forge/static_lowering.rs sce-build/crates/emit/src/forge/static_js_algorithm.rs
 mutation_oracles sce-build/tests/a_static_machine_hands_algorithms_the_state_it_holds.rs
 
 mutation_case "a payload that holds text is handed to an algorithm whole" <<'PY'
@@ -36,7 +36,7 @@ edit("sce-build/src/forge/static_lowering.rs",
 PY
 
 mutation_case "the Interpreter writes an algorithm's text to a record without the bound" <<'PY'
-edit("sce-build/src/forge/static_js_algorithm.rs",
+edit("sce-build/crates/emit/src/forge/static_js_algorithm.rs",
      "        Ok(format!(\"{RUNTIME_GLOBAL}.bounded({text}, {bound})\"))",
      "        Ok(text)")
 PY

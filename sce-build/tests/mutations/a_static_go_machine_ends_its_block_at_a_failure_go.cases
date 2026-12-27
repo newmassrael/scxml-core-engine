@@ -40,7 +40,7 @@
 
 mutation_go backends/go/tests ./integration/static_datamodel/
 mutation_targets tools/codegen/templates/go/actions/_native_statement.go.jinja2 tools/codegen/templates/go/actions/if.go.jinja2 tools/codegen/templates/go/actions/send.go.jinja2 tools/codegen/templates/go/entry_exit_actions.go.jinja2 tools/codegen/templates/go/invoke_methods.go.jinja2 tools/codegen/templates/go/process_transition.go.jinja2 sce-build/src/forge/static_lowering.rs
-mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
 mutation_targets_glob 'go-static-datamodel:backends/go/tests/integration/static_datamodel/*/*_sm.go'
 mutation_regen scripts/materialize.sh go-static-datamodel
 mutation_oracles backends/go/tests/integration/static_datamodel/static_scenarios_test.go
@@ -155,7 +155,7 @@ PY
 # round read INCONCLUSIVE for a reason that was not the case's.
 
 mutation_case "a payload's enum field takes a name no variant declares" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "                 return 0, sce.PayloadUnknownVariant(\\\"{id}\\\", name, \\\"{alias}\\\") }}()\",\n",
      "                 return 0, nil /* {id} {alias} */ }}()\",\n")
 PY

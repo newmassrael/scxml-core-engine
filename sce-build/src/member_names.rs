@@ -44,13 +44,13 @@
 //! any of the six, and whether SCE accepts it must not depend on which one a
 //! deployment happens to build.
 
+use crate::member_spelling;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::filters;
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::SCXMLModel;
 
 /// Which of a document's names a collision is between.
@@ -161,19 +161,19 @@ struct Family {
 }
 
 fn cpp_state(name: &str) -> Option<String> {
-    Some(filters::capitalize_state(name.to_string()))
+    Some(member_spelling::capitalize_state(name.to_string()))
 }
 
 fn cpp_event(name: &str) -> Option<String> {
-    Some(filters::to_cpp_event_variant(Cow::Borrowed(name)))
+    Some(member_spelling::to_cpp_event_variant(Cow::Borrowed(name)))
 }
 
 fn pascal_state(name: &str) -> Option<String> {
-    Some(filters::to_state_variant(name.to_string()))
+    Some(member_spelling::to_state_variant(name.to_string()))
 }
 
 fn kotlin_state(name: &str) -> Option<String> {
-    Some(filters::to_state_class_name(name.to_string()))
+    Some(member_spelling::to_state_class_name(name.to_string()))
 }
 
 /// The wildcard entry is a member like any other name: the one an arriving
@@ -181,27 +181,27 @@ fn kotlin_state(name: &str) -> Option<String> {
 /// `wildcard` beside an `event="*"` therefore folds into it, as it does in C++
 /// and C11.
 fn pascal_event(name: &str) -> Option<String> {
-    Some(filters::to_event_variant(name.to_string()))
+    Some(member_spelling::to_event_variant(name.to_string()))
 }
 
 fn python_state(name: &str) -> Option<String> {
-    Some(filters::to_python_const(name.to_string()))
+    Some(member_spelling::to_python_const(name.to_string()))
 }
 
 fn python_event(name: &str) -> Option<String> {
-    Some(filters::to_python_const(name.to_string()))
+    Some(member_spelling::to_python_const(name.to_string()))
 }
 
 fn swift_name(name: &str) -> Option<String> {
-    Some(filters::to_swift_variant(name.to_string()))
+    Some(member_spelling::to_swift_variant(name.to_string()))
 }
 
 fn c11_upper(name: &str) -> Option<String> {
-    Some(filters::to_c11_upper_ident(Cow::Borrowed(name)))
+    Some(member_spelling::to_c11_upper_ident(Cow::Borrowed(name)))
 }
 
 fn c11_lower(name: &str) -> Option<String> {
-    Some(filters::to_c11_lower_ident(Cow::Borrowed(name)))
+    Some(member_spelling::to_c11_lower_ident(Cow::Borrowed(name)))
 }
 
 /// Every family, grouped by backend in [`Language::ALL`] order. Kotlin's
@@ -548,8 +548,8 @@ fn kotlin_event_spelling(model: &SCXMLModel, name: &str, clash: &Clash) -> Optio
     if let Clash::Name(other) = clash {
         let events = |n: &str| model.events.contains(n);
         if events(name) && events(other) {
-            let spelled = filters::to_event_class_name(name.to_string());
-            if spelled == filters::to_event_class_name(other.clone()) {
+            let spelled = member_spelling::to_event_class_name(name.to_string());
+            if spelled == member_spelling::to_event_class_name(other.clone()) {
                 return Some(spelled);
             }
         }
@@ -561,13 +561,13 @@ fn kotlin_event_spelling(model: &SCXMLModel, name: &str, clash: &Clash) -> Optio
 }
 
 /// Kotlin declares one nested type per dot-separated token of an event name
-/// (`door.open` is `Door.Open`, [`crate::kotlin::render_event_tree`]), so two
+/// (`door.open` is `Door.Open`, `kotlin::render_event_tree`), so two
 /// names collide when two tokens under one parent spell one type, or when a
 /// token spells the `Self` member an event that is also a prefix declares.
 /// Each entry is the reported path, what it collides with, and the spelling,
 /// in the order the tree is walked.
 fn kotlin_event_collisions(model: &SCXMLModel) -> Vec<(String, Clash, String)> {
-    let tree = crate::kotlin::build_event_tree(&model.events);
+    let tree = crate::kotlin_event_tree::build_event_tree(&model.events);
     let mut out = Vec::new();
     kotlin_tree_collisions(&tree, "", &mut out);
     out
@@ -592,10 +592,13 @@ fn kotlin_tree_collisions(node: &Value, prefix: &str, out: &mut Vec<(String, Cla
     };
     let mut taken: BTreeMap<String, Option<String>> = BTreeMap::new();
     if is_leaf && !keys.is_empty() {
-        taken.insert(crate::kotlin::EVENT_TREE_SELF_MEMBER.to_string(), None);
+        taken.insert(
+            crate::kotlin_event_tree::EVENT_TREE_SELF_MEMBER.to_string(),
+            None,
+        );
     }
     for key in &keys {
-        let member = crate::kotlin::event_tree_class_name(key);
+        let member = crate::kotlin_event_tree::event_tree_class_name(key);
         match taken.get(&member) {
             Some(Some(other)) => out.push((path(key), Clash::Name(other.clone()), member)),
             Some(None) => out.push((path(key), Clash::Generated, member)),
@@ -610,7 +613,7 @@ fn kotlin_tree_collisions(node: &Value, prefix: &str, out: &mut Vec<(String, Cla
 }
 
 /// Refuse the document when two of its names would be one member of the
-/// generated code. Called from [`crate::analyzer::can_generate_static`], the
+/// generated code. Called from `analyzer::can_generate_static`, the
 /// gate both the library and every `sce-codegen` subcommand share.
 pub fn validate(
     model: &SCXMLModel,

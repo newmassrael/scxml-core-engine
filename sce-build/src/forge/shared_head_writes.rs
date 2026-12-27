@@ -219,7 +219,7 @@ mod tests {
         );
         match crate::forge::parser::parse_forge_with_imports(
             &xml,
-            crate::DocumentLabel::symmetric(name),
+            crate::document_source::DocumentLabel::symmetric(name),
         ) {
             Ok(Some(crate::forge::model::ParsedForge {
                 document: crate::forge::model::ForgeDocument::Codec(codec),

@@ -163,7 +163,7 @@ fn holds(code: &str, lines: &[&str]) {
 /// `C11Composed::bytes_type` and `C11Composed::record_def`
 /// (`sce-build/src/forge/composed_lowering/c11.rs`), by `c11_list_type` and
 /// `c11_list_def` (`sce-build/src/forge/static_lowering.rs`), by
-/// `c11_composed_payload` (`sce-build/src/forge/generator.rs`), and by the
+/// `c11_composed_payload` (`sce-build/crates/emit/src/forge/generator.rs`), and by the
 /// declaration of each record a payload names (`declare_composed_payload`).
 #[test]
 fn the_payload_is_held_in_types_named_by_their_shape_each_declared_once() {
@@ -255,7 +255,7 @@ fn the_lift_reads_each_field_by_the_function_of_its_type() {
 /// `C11Composed::write_optional` and `c11_pairs`
 /// (`sce-build/src/forge/composed_lowering/c11.rs`), `sce_forge_wire_pair_key`
 /// and `sce_forge_wire_refuse` (`sce/c/forge/wire.h`), and the seam
-/// `c11_composed_payload` writes (`sce-build/src/forge/generator.rs`): the seam
+/// `c11_composed_payload` writes (`sce-build/crates/emit/src/forge/generator.rs`): the seam
 /// writes what a host hands it as its JSON part by part, its keys ascending,
 /// each part held to its type as it is written (docs/adr/0086, section 5.4).
 #[test]

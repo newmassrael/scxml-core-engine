@@ -16,17 +16,17 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^static_datamodel_lowered$'
-mutation_targets sce-build/src/forge/static_js/sce_static.js sce-build/src/forge/static_js.rs
+mutation_targets sce-build/crates/emit/src/forge/static_js/sce_static.js sce-build/crates/emit/src/forge/static_js.rs
 mutation_oracles tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp sce-build/tests/fixtures/static_datamodel/static_wire_wide.scxml sce-build/tests/fixtures/static_datamodel/scenarios/static_wire_wide.json
 
 mutation_case "a 64-bit param leaves as the integer and not as its text" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "format!(\"{HELD_STRING}({})\", without_out(value))",
      "value.to_string()")
 PY
 
 mutation_case "digits with a leading zero are read as a number" <<'PY'
-edit("sce-build/src/forge/static_js/sce_static.js",
+edit("sce-build/crates/emit/src/forge/static_js/sce_static.js",
      "/^(0|[1-9][0-9]*)$/",
      "/^[0-9]+$/")
 PY

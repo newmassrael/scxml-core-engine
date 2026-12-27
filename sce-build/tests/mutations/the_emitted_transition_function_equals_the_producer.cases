@@ -26,7 +26,7 @@
 
 mutation_tests -p sce-build --features cli --test the_emitted_transition_function_equals_the_producer
 mutation_targets sce-build/src/transition_function.rs
-mutation_targets sce-build/src/generator.rs
+mutation_targets sce-build/crates/emit/src/generator.rs
 mutation_targets tools/codegen/templates/rust/transition_function.rs.jinja2
 mutation_targets tools/codegen/templates/transition_function.jinja2
 mutation_targets tools/codegen/templates/c/transition_function.h.jinja2
@@ -123,7 +123,7 @@ PY
 # ── The seam every backend's function goes through ──
 
 mutation_case "a backend other than Rust writes the machine without the function it was asked for" <<'PY'
-edit("sce-build/src/generator.rs",
+edit("sce-build/crates/emit/src/generator.rs",
      "    if !model.transition_function_declared || model.emitted_transition_function.is_none() {",
      "    if !model.transition_function_declared\n"
      "        || model.emitted_transition_function.is_none()\n"

@@ -55,7 +55,7 @@ use crate::forge::json_depth;
 use crate::forge::model::SceType;
 use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::{TypeEnv, TypeOf, TypeScope, ValueType};
-use crate::generator::Language;
+use crate::language::Language;
 use crate::model::{Invoke, SCXMLModel, UnsupportedInvokeInfo};
 
 /// Which record of an operation a record's bytes cross in.
@@ -519,7 +519,7 @@ pub fn derive_completions(
         let alias = format!(
             "{}Of{}",
             info.result_schema,
-            crate::filters::to_pascal_case(info.base.field_suffix.clone())
+            crate::letter_case::to_pascal_case(info.base.field_suffix.clone())
         );
         if model.imported_records.contains_key(&alias) {
             return Err(located(
@@ -582,7 +582,11 @@ pub fn derive_completions(
             }),
         };
         let mut schema = result.clone();
-        schema.name = format!("{}_{}", result.name, crate::filters::to_snake_case(suffix));
+        schema.name = format!(
+            "{}_{}",
+            result.name,
+            crate::letter_case::to_snake_case(suffix)
+        );
         schema.event_name = format!("done.invoke.{invoke_id}");
         for field in &mut schema.fields {
             if field.id == op.field {

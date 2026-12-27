@@ -7,7 +7,7 @@
 // runtime fixture). This TU is the always-on static gate that the
 // codegen renders the §16.4 SOMEIP wire shape correctly for BOTH
 // partitions of a partitioned machine — without it, a regression in the
-// liveness-emit branch (sce-build/src/mesh/transport/someip.rs::
+// liveness-emit branch (sce-build/crates/emit/src/mesh/transport/someip.rs::
 // assign_liveness_service_ids or the jinja2 template's SOMEIP-side
 // `someip_liveness_service_id_self_hex` block) would only surface in
 // the runtime test, which is skipped in fresh checkouts and on

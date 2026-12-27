@@ -15,7 +15,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test mesh_causal_cpp_codegen
-mutation_targets tools/codegen/templates/mesh/cpp/mesh_transport.h.jinja2 sce-build/src/mesh/topology.rs sce-build/src/mesh/deploy.rs
+mutation_targets tools/codegen/templates/mesh/cpp/mesh_transport.h.jinja2 sce-build/crates/emit/src/mesh/topology.rs sce-build/crates/emit/src/mesh/deploy.rs
 mutation_oracles sce-build/tests/mesh_causal_cpp_codegen.rs
 
 # ── zenoh_keyexpr: the vector is one more put on the binding's key ───
@@ -37,7 +37,7 @@ edit("tools/codegen/templates/mesh/cpp/mesh_transport.h.jinja2",
 PY
 
 mutation_case "a causal SOME/IP binding without its vector's method is built" <<'PY'
-edit("sce-build/src/mesh/topology.rs",
+edit("sce-build/crates/emit/src/mesh/topology.rs",
      """    if pt.causal.is_some() {
         match per_binding.by_event.get(CAUSAL_VECTOR_EVENT) {""",
      """    if false {
@@ -65,7 +65,7 @@ PY
 # ── A SOME/IP pool: each member on the one instance it serves ───────
 
 mutation_case "a pool member serving several instances is placed on its first" <<'PY'
-edit("sce-build/src/mesh/deploy.rs",
+edit("sce-build/crates/emit/src/mesh/deploy.rs",
      """            Some([instance]) if pool.contains(instance) => members.push(CausalPoolMember {""",
      """            Some([instance, ..]) if pool.contains(instance) => members.push(CausalPoolMember {""")
 PY

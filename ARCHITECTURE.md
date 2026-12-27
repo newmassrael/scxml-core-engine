@@ -178,7 +178,7 @@ Bare-metal / RTOS consumers opt out of `sce_c_runtime_posix` and supply their ow
 
 **Generated C11 code** consumes these tiers via stable headers (`#include <sce/clock.h>` etc.), never via host-relative paths — the headers and their impls are decoupled by the `sce_c_runtime` INTERFACE include path.
 
-**What a machine links** is the generator's statement, not a list kept in the build. Each generated machine states what it needs beyond the header-only tier — `lua` (the Lua 5.4 engine its data model runs in), `dom` (the Lua binding of the XML DOM, `sce_c_scripting`), `http` (the BasicHTTP client a platform tier implements), `clock` (the link-time clock `_sce_clock_now_ms` a machine that schedules delayed events reads, which a platform tier or the host implements), `log` (the seams `_sce_log_write` and `_sce_log_real` a machine's `<log>` and the runtime's own diagnostics are written through, docs/adr/0110, which a platform tier or the host implements), `real` (the seams `_sce_real_text` and `_sce_real_read` a real number crosses text through, which the runtime's text unit or the host implements), `ownership` (the seam `_sce_ownership_trap` a machine that takes a sample reports a violation of the borrow to, `sce/sample.h`, which a platform tier or the host implements) — and includes each requirement's header exactly when it states it (`RuntimeRequirement`, `sce-build/src/generator.rs`). A build asks for the statement with the plan it already asks for (`sce-codegen --plan --plan-requires generate`, read into `<PREFIX>_REQUIRES` by `cmake/SCECodegenPlan.cmake`), or reads it after generating from the manifest's `runtime_requires` (SCE_ERROR_CONTRACT.md §10.1), and links each requirement with the library the runtime registers for it where that library is built (`sce_c_runtime_libraries`, `backends/c/runtime/CMakeLists.txt`); a requirement whose tier a configuration does not build leaves that machine unlinkable there, and one no tier implements is refused. The plan also records the statement against every file its run writes, so a program is linked by `sce_c_link_runtime(<target>)`, which reads at the end of the directory what each generated file among the target's sources requires — whichever route declared the generation (W3C, integration fixture, `sce_codegen_generations`), and however the target names the file — and links that union. A program states only what the generated files cannot: `REQUIRES` what its own code needs (the W3C harness reads the clock; the runner program of a generated test suite makes its log directory, `directory`, which no machine states and which the runtime keeps apart as a requirement only a program's code has, `SCE_C_RUNTIME_PROGRAM_REQUIREMENTS`), `PROVIDES` what it implements itself (a test clock, an HTTP client double), and `EXCLUDES` what its point is to do without (a machine proven to link no Lua fails the configure if its generation starts to require it). No generation of the C11 tests is declared by a command of its own: each is declared from its plan (`sce_codegen_generation`, or the W3C and integration routes), a document of a forge kind included, whose one output is the primary artefact its plan names first. Every C11 test program of a generated machine is linked this way, and `sce-repository-tests/tests/a_c11_program_links_what_its_machines_require.rs` refuses one that names `lua54`, `sce_c_scripting`, `sce_c_base` or `sce_c_runtime_posix` by hand. The W3C conformance runner (`backends/c/tests`) registers every fixture of the conformance registry (`tests/w3c/conformance/fixtures.json`, read through `cmake/SCEW3CRegistry.cmake` as the C++ route reads it), so a datamodel-less machine links neither Lua nor the DOM binding.
+**What a machine links** is the generator's statement, not a list kept in the build. Each generated machine states what it needs beyond the header-only tier — `lua` (the Lua 5.4 engine its data model runs in), `dom` (the Lua binding of the XML DOM, `sce_c_scripting`), `http` (the BasicHTTP client a platform tier implements), `clock` (the link-time clock `_sce_clock_now_ms` a machine that schedules delayed events reads, which a platform tier or the host implements), `log` (the seams `_sce_log_write` and `_sce_log_real` a machine's `<log>` and the runtime's own diagnostics are written through, docs/adr/0110, which a platform tier or the host implements), `real` (the seams `_sce_real_text` and `_sce_real_read` a real number crosses text through, which the runtime's text unit or the host implements), `ownership` (the seam `_sce_ownership_trap` a machine that takes a sample reports a violation of the borrow to, `sce/sample.h`, which a platform tier or the host implements) — and includes each requirement's header exactly when it states it (`RuntimeRequirement`, `sce-build/crates/emit/src/generator.rs`). A build asks for the statement with the plan it already asks for (`sce-codegen --plan --plan-requires generate`, read into `<PREFIX>_REQUIRES` by `cmake/SCECodegenPlan.cmake`), or reads it after generating from the manifest's `runtime_requires` (SCE_ERROR_CONTRACT.md §10.1), and links each requirement with the library the runtime registers for it where that library is built (`sce_c_runtime_libraries`, `backends/c/runtime/CMakeLists.txt`); a requirement whose tier a configuration does not build leaves that machine unlinkable there, and one no tier implements is refused. The plan also records the statement against every file its run writes, so a program is linked by `sce_c_link_runtime(<target>)`, which reads at the end of the directory what each generated file among the target's sources requires — whichever route declared the generation (W3C, integration fixture, `sce_codegen_generations`), and however the target names the file — and links that union. A program states only what the generated files cannot: `REQUIRES` what its own code needs (the W3C harness reads the clock; the runner program of a generated test suite makes its log directory, `directory`, which no machine states and which the runtime keeps apart as a requirement only a program's code has, `SCE_C_RUNTIME_PROGRAM_REQUIREMENTS`), `PROVIDES` what it implements itself (a test clock, an HTTP client double), and `EXCLUDES` what its point is to do without (a machine proven to link no Lua fails the configure if its generation starts to require it). No generation of the C11 tests is declared by a command of its own: each is declared from its plan (`sce_codegen_generation`, or the W3C and integration routes), a document of a forge kind included, whose one output is the primary artefact its plan names first. Every C11 test program of a generated machine is linked this way, and `sce-repository-tests/tests/a_c11_program_links_what_its_machines_require.rs` refuses one that names `lua54`, `sce_c_scripting`, `sce_c_base` or `sce_c_runtime_posix` by hand. The W3C conformance runner (`backends/c/tests`) registers every fixture of the conformance registry (`tests/w3c/conformance/fixtures.json`, read through `cmake/SCEW3CRegistry.cmake` as the C++ route reads it), so a datamodel-less machine links neither Lua nor the DOM binding.
 
 ### C++ Standard Compatibility
 
@@ -346,9 +346,9 @@ Adding a new utility or template group means editing `sce_codegen_assets.cmake` 
 **Build**: `cargo build --bin sce-codegen --features cli -p sce-build`
 
 **Architecture**:
-- **Parser**: `sce-build/src/lib.rs` — Parses SCXML files via roxmltree into intermediate model
-- **Generator**: `sce-build/src/generator.rs` — Multi-language code generation engine
-- **Filters**: `sce-build/src/filters.rs` — minijinja filters for all languages
+- **Parser**: `sce-build/crates/emit/src/lib.rs` — Parses SCXML files via roxmltree into intermediate model
+- **Generator**: `sce-build/crates/emit/src/generator.rs` — Multi-language code generation engine
+- **Filters**: `sce-build/crates/emit/src/filters.rs` — minijinja filters for all languages
 - **Templates**: `tools/codegen/templates/`
   - `state_machine.jinja2` / `state_machine_inl.jinja2` — Main structure (the header, and the policy's methods it writes in the policy's class body)
   - `actions/*.jinja2` — Individual action handlers (send, assign, if, foreach, cancel, etc.)
@@ -472,7 +472,7 @@ A public stability tier (stable / unstable / hidden) will be declared in a futur
 **Automatic Child→Parent Event Collection**:
 - W3C SCXML 6.2: Scans child state machines for `<send target="#_parent" event="xxx"/>`
 - Auto-adds events to parent Event enum for compile-time type safety
-- Implementation: child event collection in `sce-build/src/lib.rs`
+- Implementation: child event collection in `sce-build/crates/emit/src/lib.rs`
 
 ### Code Generation Strategy
 
@@ -558,7 +558,7 @@ actual answer against its row, never the table against itself, so a row flipped 
 turns a suite red.
 
 What the lanes still share: each backend's typed channel (the lift, the inject seam and the send of a
-composed value) is a section of `sce-build/src/forge/generator.rs`, and each `StaticTarget` impl a
+composed value) is a section of `sce-build/crates/emit/src/forge/generator.rs`, and each `StaticTarget` impl a
 section of `sce-build/src/forge/static_lowering.rs`. A lane edits only its own section of each.
 
 ---
@@ -935,7 +935,7 @@ with its own engine's JSON parser:
 | Python | `_json_string`; `json.dumps(..., separators=(",", ":"), ensure_ascii=False)` | `backends/python/tests/json_text/test_string_escape.py` |
 | C11 | `sce_payload_quote_span` | `backends/c/tests/unit/json_text_test.c` |
 | Kotlin | `Json.quote` | `backends/kotlin/tests/.../runtime/JsonTextTest.kt` |
-| codegen | the `escape_json_string` filter | `sce-build/src/filters.rs` |
+| codegen | the `escape_json_string` filter | `sce-build/crates/emit/src/filters.rs` |
 
 Do NOT write a new escaper; call the engine's writer above.
 
@@ -1233,7 +1233,7 @@ held to it:
 | Python | `sce_runtime.document_stem` | `backends/python/tests/document_stem/test_document_stem.py` |
 | C11 | `sce_document_stem` | `backends/c/tests/unit/document_stem_test.c` |
 | Kotlin | `DocumentStem.of` | `backends/kotlin/tests/.../runtime/DocumentStemTest.kt` |
-| Interpreter, lowered document (ECMAScript) | `$SceStatic.candidate` (`sce-build/src/forge/static_js/sce_static.js`) | `tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp` |
+| Interpreter, lowered document (ECMAScript) | `$SceStatic.candidate` (`sce-build/crates/emit/src/forge/static_js/sce_static.js`) | `tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp` |
 
 The last row is the one reader that is not a runtime's `DocumentStem`: a
 `sce-static` document lowered for the Interpreter (docs/SCE_ACCEPTED_SUBSET.md

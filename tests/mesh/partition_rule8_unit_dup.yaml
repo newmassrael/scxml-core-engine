@@ -1,7 +1,7 @@
 # SCE Mesh §14 rule 8 — one unit listed under two partitions.
 #
 # Expected diagnostic: mesh/deploy-partition-unit-duplicate
-# Fires from: sce-build/src/mesh/deploy.rs
+# Fires from: sce-build/crates/emit/src/mesh/deploy.rs
 #             validate_partitions_schema line 1249
 #
 # Each `(machine, region)` unit must belong to exactly one partition.

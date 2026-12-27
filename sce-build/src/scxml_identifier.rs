@@ -684,7 +684,7 @@ const LINE_RECORD_MEMBER: &str = "a member the record of one line of a repeated 
 const HOST_OPERATION_PARAMETER: &str = "a name the generator gives, or a name of the runtime it \
                                         reads, beside the parameters of a host operation";
 
-/// The first backend, in [`crate::generator::Language::ALL`] order, whose host
+/// The first backend, in [`crate::language::Language::ALL`] order, whose host
 /// operation could not take the parameter an `<sce:arg name>` of a host's act
 /// names, with the parameter's identifier there; `None` for any other
 /// attribute, and for an argument of a call of a seam, every action of a
@@ -704,7 +704,7 @@ const HOST_OPERATION_PARAMETER: &str = "a name the generator gives, or a name of
 fn host_operation_parameter(
     node: &roxmltree::Node,
     attr: &str,
-) -> Option<(crate::generator::Language, String)> {
+) -> Option<(crate::language::Language, String)> {
     use crate::forge::model::SCE_NAMESPACE;
     if node.tag_name().namespace() != Some(SCE_NAMESPACE)
         || node.tag_name().name() != "arg"
@@ -724,7 +724,7 @@ fn host_operation_parameter(
 
 /// How every backend spells a member of a codec's value or of a content-line
 /// line record, an author's and the generator's own alike
-/// (`LangCtx::codec_field_id`), in [`crate::generator::Language::ALL`] order:
+/// (`LangCtx::codec_field_id`), in [`crate::language::Language::ALL`] order:
 /// Rust, Python and C11 snake_case, Go Pascal, C++, Kotlin and Swift as
 /// written.
 const CODEC_MEMBER_SPELLING: [crate::reader_names::Case; 7] = [
@@ -737,7 +737,7 @@ const CODEC_MEMBER_SPELLING: [crate::reader_names::Case; 7] = [
     crate::reader_names::Case::Verbatim,
 ];
 
-/// The first backend, in [`crate::generator::Language::ALL`] order, that
+/// The first backend, in [`crate::language::Language::ALL`] order, that
 /// spells the parameter `node`'s attribute `attr` declares as a member the
 /// record of its line already declares for the line's value, with that
 /// spelling; `None` for any other name.
@@ -745,7 +745,7 @@ const CODEC_MEMBER_SPELLING: [crate::reader_names::Case; 7] = [
 /// A parameter of a repeated property is a member of the record each line of
 /// the property is read into (docs/adr/0014), and every backend names the
 /// line's value in that record `value`, or `values` where `sce:separator`
-/// makes it a list (`content_line_codec::entries_context`, `value_member`).
+/// makes it a list (`content_line_unit::entries_context`, `value_member`).
 /// C11 holds a text beside its length and a list beside its length and count
 /// (`codec_content_line.h.jinja2`), so it also declares `value_len` for a
 /// text, and `values_len` and `values_count` for a list. A parameter spelled
@@ -759,7 +759,7 @@ const CODEC_MEMBER_SPELLING: [crate::reader_names::Case; 7] = [
 fn line_record_member(
     node: &roxmltree::Node,
     attr: &str,
-) -> Option<(crate::generator::Language, String)> {
+) -> Option<(crate::language::Language, String)> {
     use crate::forge::model::SCE_NAMESPACE;
     if node.tag_name().namespace() != Some(crate::model::SCXML_NAMESPACE)
         || node.tag_name().name() != "data"
@@ -803,13 +803,13 @@ fn line_record_member(
             ("value", &[])
         };
     let id = node.attribute(attr)?;
-    crate::generator::Language::ALL
+    crate::language::Language::ALL
         .iter()
         .copied()
         .zip(CODEC_MEMBER_SPELLING)
         .find_map(|(language, case)| {
             let spelled = case.spell(id);
-            let beside: &[&str] = if language == crate::generator::Language::C11 {
+            let beside: &[&str] = if language == crate::language::Language::C11 {
                 c11_beside
             } else {
                 &[]
@@ -835,7 +835,7 @@ pub const VARIANT_MEMBER: &str = "body";
 pub const CALLER_TAG_MEMBER: &str = "tag";
 
 /// How every backend spells a flag's accessor, a method of the codec's value
-/// (`flag_getter_name`), in [`crate::generator::Language::ALL`] order. C11's
+/// (`flag_getter_name`), in [`crate::language::Language::ALL`] order. C11's
 /// is a function of the module and never meets a member; its column is unused.
 const FLAG_ACCESSOR_SPELLING: [crate::reader_names::Case; 7] = [
     crate::reader_names::Case::Snake,
@@ -853,7 +853,7 @@ struct VariantValueMember {
     name: &'static str,
     /// Whether only a variant whose caller supplies its tag declares it.
     caller_tag: bool,
-    /// The backends, in [`crate::generator::Language::ALL`] order, whose
+    /// The backends, in [`crate::language::Language::ALL`] order, whose
     /// value holds it in the namespace a codec member is declared in.
     beside_a_member: [bool; 7],
     /// The backends whose value holds it in the namespace a flag's accessor is
@@ -884,7 +884,7 @@ const VARIANT_VALUE_MEMBERS: &[VariantValueMember] = &[
     },
 ];
 
-/// The first backend, in [`crate::generator::Language::ALL`] order, whose
+/// The first backend, in [`crate::language::Language::ALL`] order, whose
 /// value of the codec `node` is declared in holds a member of the variant
 /// ([`VARIANT_MEMBER`], and [`CALLER_TAG_MEMBER`] where the caller supplies
 /// the tag) spelled as the name `node`'s attribute `attr` declares, with that
@@ -902,7 +902,7 @@ const VARIANT_VALUE_MEMBERS: &[VariantValueMember] = &[
 fn variant_member(
     node: &roxmltree::Node,
     attr: &str,
-) -> Option<(crate::generator::Language, String, &'static str)> {
+) -> Option<(crate::language::Language, String, &'static str)> {
     use crate::forge::model::SCE_NAMESPACE;
     let in_sce = node.tag_name().namespace() == Some(SCE_NAMESPACE);
     let flag = match (node.tag_name().name(), attr) {
@@ -943,7 +943,7 @@ fn variant_member(
             } else {
                 member.beside_a_member
             };
-            crate::generator::Language::ALL
+            crate::language::Language::ALL
                 .iter()
                 .copied()
                 .zip(spelling)
@@ -960,7 +960,7 @@ fn variant_member(
 }
 
 /// How each backend spells the name a statechart's `<data id>` declares where
-/// a keyword could equal it, in [`crate::generator::Language::ALL`] order
+/// a keyword could equal it, in [`crate::language::Language::ALL`] order
 /// (docs/adr/0213). Rust writes a `datamodel="sce-static"` variable's name in
 /// snake_case where a host reads it (its reader, and a field of the snapshot's
 /// data, of the values a parent hands and of the deployment's), and Kotlin in
@@ -985,7 +985,7 @@ pub const STATIC_DATA: crate::reader_names::Spellings = [
 
 /// How each backend spells the name `node`'s attribute `attr` declares, for
 /// the reserved-word check — the folds a keyword could equal, in
-/// [`crate::generator::Language::ALL`] order (Rust, C++, Kotlin, Go,
+/// [`crate::language::Language::ALL`] order (Rust, C++, Kotlin, Go,
 /// Python, C11, Swift), and last the ECMAScript document the Interpreter
 /// runs, which writes an identifier from a variable of a static statechart
 /// ([`STATIC_DATA`]) and from a parameter, a local, a constant and what a
@@ -1373,7 +1373,7 @@ pub fn reject_malformed(
                         let spelled = crate::reader_names::Case::Snake.spell(attribute.value());
                         crate::reader_names::python_name_clash(kind, &spelled)?;
                         Some((
-                            crate::generator::Language::Python.canonical_name(),
+                            crate::language::Language::Python.canonical_name(),
                             spelled,
                             None,
                         ))

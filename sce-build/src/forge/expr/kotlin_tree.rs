@@ -121,7 +121,7 @@ impl KotlinLambda {
 /// as it is (`is T`, a value, `else`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KotlinWhenArm {
-    pub(crate) condition: String,
+    pub condition: String,
     pub(crate) body: KotlinExpr,
 }
 

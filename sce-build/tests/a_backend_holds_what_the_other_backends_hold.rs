@@ -58,6 +58,7 @@ use sce_build::conformance::harness_layout;
 use sce_build::forge::codegen_matrix::{lookup, EmitOutcome};
 use sce_build::forge::model::ForgeKind;
 use sce_build::forge::{cbor_codec, content_line_codec};
+use sce_build::generator::LanguageTemplates;
 use sce_build::generator::{lowers_static_datamodel, Language, ScriptEngineTarget};
 use sce_build::mesh::codegen::has_mesh_emitter;
 use sce_build::mesh::transport::{host_core_languages, known_names};

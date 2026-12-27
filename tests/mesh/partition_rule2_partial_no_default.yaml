@@ -1,7 +1,7 @@
 # SCE Mesh §14 rule 2 — partial coverage without `<machine>_default:`.
 #
 # Expected diagnostic: mesh/deploy-partition-partial-coverage-requires-default
-# Fires from: sce-build/src/mesh/partitions.rs
+# Fires from: sce-build/crates/emit/src/mesh/partitions.rs
 #             validate_partitions_against_models line 190
 #
 # motor_partition.scxml declares two orthogonal regions under its

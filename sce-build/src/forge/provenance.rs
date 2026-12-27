@@ -537,7 +537,7 @@ mod tests {
         // codec does not read a `<data>` at all, so this fixture was a
         // codec with no fields whose `sce:type`s meant nothing — which
         // the unread-attribute rule refuses (2026-09-28).
-        let label = crate::DocumentLabel::symmetric("ping_frame.scxml");
+        let label = crate::document_source::DocumentLabel::symmetric("ping_frame.scxml");
         let doc = crate::forge::parser::parse_forge(codec, label)
             .expect("parses cleanly")
             .expect("non-statechart kind");

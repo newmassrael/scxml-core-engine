@@ -603,10 +603,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/gui_structure.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/helpers/tables.rs",
           "symbol": "HistoryRow",
           "kind": "references"
@@ -621,6 +617,10 @@
         },
         {
           "file": "sce-build/crates/diagram/src/diagram/mod.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/gui_structure.rs",
           "kind": "references"
         }
       ],
@@ -905,14 +905,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/kotlin.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/mesh/topology.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/scxml_exhaustiveness.rs",
           "kind": "references"
         },
@@ -1076,22 +1068,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/authoring_profile.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/authoring_profile/names.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/filters.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/design_surface.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/go/runtime/engine.go",
           "symbol": "ResolveEventByName",
           "kind": "implements"
@@ -1210,6 +1186,34 @@
         },
         {
           "file": "backends/python/runtime/sce_runtime/saved_engine.py",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/authoring_profile/names.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/design_surface.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/kotlin.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/mesh/topology.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/kotlin_event_tree.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/member_spelling.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/profile_refusal.rs",
           "kind": "references"
         }
       ],
@@ -1490,11 +1494,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/forge/generator.rs",
-          "symbol": "build_c11_event_payload",
-          "kind": "references"
-        },
-        {
           "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "bindTypedPayload",
           "kind": "references"
@@ -1525,6 +1524,11 @@
         {
           "file": "backends/rust/runtime/src/door.rs",
           "symbol": "admit",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/generator.rs",
+          "symbol": "build_c11_event_payload",
           "kind": "references"
         }
       ],
@@ -1775,10 +1779,6 @@
         },
         {
           "file": "sce-build/src/analyzer.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
           "kind": "references"
         },
         {
@@ -2066,31 +2066,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/forge/generator.rs",
-          "symbol": "build_c11_event_payload",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/forge/generator.rs",
-          "symbol": "build_cpp_event_payload",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/forge/generator.rs",
-          "symbol": "build_go_event_payload",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/forge/generator.rs",
-          "symbol": "build_kotlin_event_payload",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/forge/generator.rs",
-          "symbol": "build_rust_event_payload",
-          "kind": "references"
-        },
-        {
           "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "selectTransitions",
           "kind": "implements"
@@ -2130,10 +2105,6 @@
         },
         {
           "file": "sce-build/src/scxml_semantic.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/gui_structure.rs",
           "kind": "references"
         },
         {
@@ -2180,11 +2151,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/forge/generator.rs",
-          "symbol": "build_swift_event_payload",
-          "kind": "references"
-        },
-        {
           "file": "sce-ttcn3-validator/src/scxml313.rs",
           "kind": "references"
         },
@@ -2201,6 +2167,44 @@
         {
           "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "schedNowUs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/generator.rs",
+          "symbol": "build_c11_event_payload",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/generator.rs",
+          "symbol": "build_cpp_event_payload",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/generator.rs",
+          "symbol": "build_go_event_payload",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/generator.rs",
+          "symbol": "build_kotlin_event_payload",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/generator.rs",
+          "symbol": "build_rust_event_payload",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/generator.rs",
+          "symbol": "build_swift_event_payload",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/gui_structure.rs",
           "kind": "references"
         }
       ],
@@ -2236,6 +2240,10 @@
         },
         {
           "file": "sce-build/src/member_names.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/member_spelling.rs",
           "kind": "references"
         }
       ],
@@ -2408,10 +2416,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/gui_structure.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce/include/parsing/SemanticError.h",
           "symbol": "SemanticUnsupportedDatamodel",
           "kind": "references"
@@ -2428,6 +2432,10 @@
         },
         {
           "file": "sce-build/crates/diagram/src/diagram/layout.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/gui_structure.rs",
           "kind": "references"
         }
       ],
@@ -2711,10 +2719,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/gui_structure.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/helpers/microstep.rs",
           "symbol": "walk_entry",
           "kind": "references"
@@ -2726,6 +2730,10 @@
         },
         {
           "file": "sce-build/crates/diagram/src/diagram/layout.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/gui_structure.rs",
           "kind": "references"
         }
       ],
@@ -4332,11 +4340,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/ecmascript_acceptance.rs",
-          "symbol": "check_action",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/scripting/i_script_engine.rs",
           "symbol": "has_variable",
           "kind": "references"
@@ -4369,6 +4372,11 @@
         },
         {
           "file": "sce-build/src/scxml_content_model.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/ecmascript_acceptance.rs",
+          "symbol": "check_action",
           "kind": "references"
         }
       ],
@@ -4676,10 +4684,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/forge/static_js.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/forge/static_lowering.rs",
           "kind": "references"
         },
@@ -4702,6 +4706,10 @@
         {
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "step",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/static_js.rs",
           "kind": "references"
         }
       ],
@@ -5231,11 +5239,6 @@
         {
           "file": "backends/c/runtime/include/sce/types.h",
           "kind": "references"
-        },
-        {
-          "file": "sce-build/src/filters.rs",
-          "symbol": "w3c_session_name",
-          "kind": "implements"
         },
         {
           "file": "sce/src/events/EventTargetFactoryImpl.cpp",
@@ -5891,6 +5894,11 @@
           "file": "backends/rust/runtime/src/policy.rs",
           "symbol": "REACTIVE_TURN",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "symbol": "w3c_session_name",
+          "kind": "implements"
         }
       ],
       "normative_excerpt": {
@@ -6340,11 +6348,11 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/requirements_report.rs",
+          "file": "sce-build/crates/emit/src/transition_table.rs",
           "kind": "references"
         },
         {
-          "file": "sce-build/src/transition_table.rs",
+          "file": "sce-build/src/requirement_tree.rs",
           "kind": "references"
         }
       ],
@@ -6527,10 +6535,6 @@
         },
         {
           "file": "sce-build/src/analyzer.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
           "kind": "references"
         },
         {
@@ -6826,11 +6830,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/manifest.rs",
-          "symbol": "Manifest",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/model.rs",
           "symbol": "Variable",
           "kind": "references"
@@ -6844,6 +6843,15 @@
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
           "symbol": "declareHandedValue",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/manifest.rs",
+          "symbol": "Manifest",
+          "kind": "references"
         }
       ],
       "normative_excerpt": {
@@ -6903,10 +6911,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/filters.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/helpers/datamodel_init.rs",
           "kind": "references"
         },
@@ -6919,6 +6923,10 @@
           "file": "backends/go/runtime/helpers.go",
           "symbol": "LoadFileContent",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -7009,15 +7017,15 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/requirements_report.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/helpers/datamodel_init.rs",
           "kind": "references"
         },
         {
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/requirement_tree.rs",
           "kind": "references"
         }
       ],
@@ -7102,21 +7110,6 @@
           "kind": "verifies"
         },
         {
-          "file": "sce-build/src/filters.rs",
-          "symbol": "lua_target_that_raises",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/filters.rs",
-          "symbol": "to_lua_assign_content",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/filters.rs",
-          "symbol": "to_author_assign_content",
-          "kind": "references"
-        },
-        {
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/ScxmlScriptEngine.kt",
           "symbol": "assign",
           "kind": "references"
@@ -7124,6 +7117,21 @@
         {
           "file": "sce/src/parsing/ActionParser.cpp",
           "symbol": "SCE::ActionParser::parseActionNode",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "symbol": "lua_target_that_raises",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "symbol": "to_author_assign_content",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "symbol": "to_lua_assign_content",
           "kind": "references"
         }
       ],
@@ -7983,14 +7991,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/requirements_report.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/transition_table.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/unresolved_check.rs",
           "kind": "references"
         },
@@ -8010,6 +8010,18 @@
         },
         {
           "file": "sce-build/crates/facade/cli/mod.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/diagnostic_anchors.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/transition_table.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/requirement_tree.rs",
           "kind": "references"
         }
       ],
@@ -8237,10 +8249,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/filters.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce/include/scripting/LoweringScope.h",
           "symbol": "LoweringScope",
           "kind": "references"
@@ -8279,19 +8287,23 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/forge/static_js.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/forge/static_js_algorithm.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/model.rs",
           "kind": "references"
         },
         {
           "file": "sce/src/runtime/ActionExecutorImpl.h",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/static_js.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/static_js_algorithm.rs",
           "kind": "references"
         }
       ],
@@ -8317,10 +8329,6 @@
       "parent_section": "scxml-5.9",
       "decision_status": "active",
       "bindings": [
-        {
-          "file": "sce-build/src/filters.rs",
-          "kind": "references"
-        },
         {
           "file": "sce-build/src/parser.rs",
           "kind": "references"
@@ -8369,6 +8377,10 @@
           "file": "sce/src/runtime/InvokeExecutor.cpp",
           "symbol": "SCXMLInvokeHandler::startInvokeInternal",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -9001,24 +9013,11 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/filters.rs",
-          "symbol": "static_params_json",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/host_processor_analyzer.rs",
           "kind": "references"
         },
         {
-          "file": "sce-build/src/manifest.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/host_processor.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
           "kind": "references"
         },
         {
@@ -9096,11 +9095,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/lib.rs",
-          "symbol": "ForgeCompileOptions",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/hal.rs",
           "symbol": "now_ticks_ms",
           "kind": "implements"
@@ -9134,11 +9128,6 @@
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "advance_time_ms",
           "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/lib.rs",
-          "symbol": "compile_document_set",
-          "kind": "references"
         },
         {
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/SendHelper.kt",
@@ -9357,6 +9346,33 @@
         },
         {
           "file": "sce-build/crates/facade/cli/mod.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "symbol": "static_params_json",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/language_templates.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/lib.rs",
+          "symbol": "compile_document_set",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/manifest.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/compile_options.rs",
+          "symbol": "ForgeCompileOptions",
           "kind": "references"
         }
       ],
@@ -9705,11 +9721,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "check_actions",
-          "kind": "implements"
-        },
-        {
           "file": "backends/rust/runtime/src/helpers/send.rs",
           "symbol": "mesh_peer",
           "kind": "implements"
@@ -9758,15 +9769,7 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/manifest.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/forge/diagnostic.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/lib.rs",
           "kind": "references"
         },
         {
@@ -9952,10 +9955,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/open_matters.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
           "symbol": "needsParent",
           "kind": "references"
@@ -10027,6 +10026,23 @@
           "file": "backends/python/runtime/sce_runtime/engine.py",
           "symbol": "advance_time_us",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "symbol": "check_actions",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/lib.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/manifest.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/open_matters.rs",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -10079,15 +10095,7 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/generator.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/host_processor_analyzer.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/lib.rs",
           "kind": "references"
         },
         {
@@ -10242,6 +10250,18 @@
         },
         {
           "file": "sce-build/crates/facade/cli/mod.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/lib.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/compile_options.rs",
           "kind": "references"
         }
       ],
@@ -10887,14 +10907,6 @@
         },
         {
           "file": "sce-build/src/analyzer.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/kotlin.rs",
           "kind": "references"
         },
         {
@@ -12048,6 +12060,18 @@
         {
           "file": "sce-build/crates/facade/cli/mod.rs",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/kotlin.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/swift_unlowered.rs",
+          "kind": "references"
         }
       ],
       "normative_excerpt": {
@@ -12106,10 +12130,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/lib.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/model.rs",
           "kind": "references"
         },
@@ -12140,25 +12160,6 @@
           "file": "backends/rust/runtime/src/policy.rs",
           "symbol": "StatePolicy",
           "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/filters.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "tests",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/kotlin.rs",
-          "symbol": "compute_invoke_entries",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/mesh/topology.rs",
-          "symbol": "static_invoke_targets",
-          "kind": "references"
         },
         {
           "file": "sce/include/runtime/InvokeExecutor.h",
@@ -12225,16 +12226,7 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/manifest.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/host_processor.rs",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "StatechartCodegenOptions",
           "kind": "references"
         },
         {
@@ -12288,31 +12280,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "generate_go",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "generate_kotlin",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "generate_python",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "render_c11",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "render_cpp",
-          "kind": "implements"
-        },
-        {
           "file": "sce/include/core/HostProcessor.h",
           "symbol": "HostInvokeRequest",
           "kind": "implements"
@@ -12339,16 +12306,6 @@
         },
         {
           "file": "backends/python/runtime/sce_runtime/host_processor.py",
-          "kind": "references"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "generate_kotlin_for_engine",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "UNSUPPORTED_INVOKE_SCXML",
           "kind": "references"
         },
         {
@@ -12531,11 +12488,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "generate_go_for_module",
-          "kind": "references"
-        },
-        {
           "file": "backends/python/runtime/sce_runtime/engine.py",
           "symbol": "perform_host_invoke",
           "kind": "references"
@@ -12595,17 +12547,93 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "swift_host_invoke_unlowered",
-          "kind": "references"
-        },
-        {
           "file": "sce/include/core/HostInvokeLedger.h",
           "symbol": "startRun",
           "kind": "references"
         },
         {
           "file": "sce-build/crates/facade/cli/mod.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "symbol": "StatechartCodegenOptions",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "symbol": "UNSUPPORTED_INVOKE_SCXML",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "symbol": "generate_go",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "symbol": "generate_go_for_module",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "symbol": "generate_kotlin",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "symbol": "generate_kotlin_for_engine",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "symbol": "generate_python",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "symbol": "render_c11",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "symbol": "render_cpp",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "symbol": "tests",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/kotlin.rs",
+          "symbol": "compute_invoke_entries",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/lib.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/manifest.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/mesh/topology.rs",
+          "symbol": "static_invoke_targets",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/compile_options.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/swift_unlowered.rs",
+          "symbol": "swift_host_invoke_unlowered",
           "kind": "references"
         }
       ],
@@ -13672,10 +13700,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/filters.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/model.rs",
           "kind": "references"
         },
@@ -13894,11 +13918,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "INERT_DESTINATIONS",
-          "kind": "references"
-        },
-        {
           "file": "sce/include/common/DataModelInitHelper.h",
           "symbol": "initializeVariable",
           "kind": "implements"
@@ -13924,6 +13943,19 @@
         },
         {
           "file": "sce/include/common/DoneDataValues.h",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/language_templates.rs",
+          "symbol": "INERT_DESTINATIONS",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/inline_content.rs",
           "kind": "references"
         }
       ],
@@ -14487,11 +14519,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/generator.rs",
-          "symbol": "INERT_DESTINATIONS",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/runtime/src/scripting/i_script_engine.rs",
           "symbol": "set_current_event",
           "kind": "references"
@@ -14582,7 +14609,16 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/filters.rs",
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/language_templates.rs",
+          "symbol": "INERT_DESTINATIONS",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/inline_content.rs",
           "kind": "references"
         }
       ],
@@ -14629,11 +14665,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce-build/src/filters.rs",
-          "symbol": "register_event_wire_filters",
-          "kind": "references"
-        },
-        {
           "file": "sce/src/scripting/LuaEngine.cpp",
           "symbol": "LuaEngine::setCurrentEvent",
           "kind": "references"
@@ -14642,6 +14673,11 @@
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/EngineHeldValue.kt",
           "symbol": "EngineHeldValue",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/crates/emit/src/filters.rs",
+          "symbol": "register_event_wire_filters",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -18374,16 +18410,8 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/forge/generator.rs",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/forge/native_action.rs",
           "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/generator.rs",
-          "kind": "references"
         },
         {
           "file": "sce-build/src/model.rs",
@@ -18435,6 +18463,18 @@
         },
         {
           "file": "sce/src/runtime/StateMachine.cpp",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/generator.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/generator.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/payload_fields.rs",
           "kind": "references"
         }
       ],
@@ -23236,6 +23276,438 @@
       "target_kind": "section",
       "target_id": "scxml-5.9.1",
       "reason": "ADR 0086 section 16.12: the header is removed with no reader left; In() reads the state's bit in the run store"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.10.2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.12.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.12.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.12.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.12.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.12.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.12.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.12.2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.3",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-4.6",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-4.9",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.10",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.3",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.3",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.3.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.3.3",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.4",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.4",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.4",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.8",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.8",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.9.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.9.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.9.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.9.2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2.4",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2.4",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2.4",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2.4",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2.5",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2.5",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4.1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-B-2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-B-2",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-B-2-8-1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-B-2-8-1",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-B-2-9",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-G-7",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-G-7",
+      "reason": "the printers and what stands on them moved to sce-build/crates/emit, a crate of their own (docs/adr/0245), with their citations"
     }
   ],
   "frames": {},

@@ -21,18 +21,18 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-forge-conformance --features alloc --test numerical_conformance --test forge_source_round_trip
-mutation_targets sce-build/src/forge/generator.rs
-mutation_targets sce-build/src/forge/generator/rust_source.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/rust_source.rs
 mutation_oracles tests/forge/conformance/numerical_reference.json
 
 mutation_case "the decode holds no field to its rule" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                    obj.insert("value_check".into(), check.into());''',
      r'''                    let _ = check;''')
 PY
 
 mutation_case "the encode writes a value that breaks a rule" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''                "if {broken} {{
     return Err({});''',
      r'''                "if {broken} && false {{
@@ -40,25 +40,25 @@ edit("sce-build/src/forge/generator/rust_source.rs",
 PY
 
 mutation_case "a range of both ends leaves its most end out" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''Some(format!("!({least}..={most}).contains(&{value})")),''',
      r'''Some(format!("!({least}..{most}).contains(&{value})")),''')
 PY
 
 mutation_case "a range with no most end leaves its least end out" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        (Some(least), None) => Some(format!("{value} < {least}")),''',
      r'''        (Some(least), None) => Some(format!("{value} <= {least}")),''')
 PY
 
 mutation_case "a range with no least end leaves its most end out" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        (None, Some(most)) => Some(format!("{value} > {most}")),''',
      r'''        (None, Some(most)) => Some(format!("{value} >= {most}")),''')
 PY
 
 mutation_case "a byte string of zeros is a byte string" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        ValueRule::NonZero => return Some(format!("{RUNTIME_CODEC}::all_zero({value})")),''',
      r'''        ValueRule::NonZero => return Some(format!("{value}.is_empty() && false")),''')
 PY

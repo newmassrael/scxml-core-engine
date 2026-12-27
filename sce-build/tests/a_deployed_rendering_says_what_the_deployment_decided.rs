@@ -387,8 +387,8 @@ fn nothing_the_builder_leaves_to_serde_can_skip_a_field() {
     // Both files, because reachability crosses them:
     // `ResolvedTarget::retry` is a `deploy::RetryPolicyConfig`.
     let sources = [
-        repo_root().join("sce-build/src/mesh/topology.rs"),
-        repo_root().join("sce-build/src/mesh/deploy.rs"),
+        repo_root().join("sce-build/crates/emit/src/mesh/topology.rs"),
+        repo_root().join("sce-build/crates/emit/src/mesh/deploy.rs"),
     ];
     let mut declared: std::collections::BTreeMap<String, TypeDecl> = Default::default();
     for src in &sources {

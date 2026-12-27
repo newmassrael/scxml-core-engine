@@ -25,12 +25,14 @@
 //! code executes no contract: a condition is typed where the document is read
 //! and judged by the checks that read contracts.
 
+use crate::forge::algorithm_types::AlgorithmTypes;
+use crate::forge::import_context::ImportContext;
 use std::collections::BTreeSet;
 
 use crate::forge::error::{ExprError, ForgeError, ValidationError};
 use crate::forge::expr::{self, parse_to_ast, Expected, ExprKind, Refusal, TypedExpr};
 use crate::forge::expression_site::ExpressionSite;
-use crate::forge::generator::{AlgorithmTypes, ImportContext};
+
 use crate::forge::model::{AlgorithmModel, AlgorithmParam, AlgorithmSignature, ContractClause};
 use crate::forge::seam::WORLD;
 use crate::forge::static_enum::{self, EnumReading, Held};

@@ -45,7 +45,7 @@ use std::fmt;
 
 /// A Swift expression the emitter writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SwiftExpr {
+pub enum SwiftExpr {
     /// Text written as it is that stands as one operand: a literal, a name, a
     /// dotted path, or a fragment its writer made one
     /// ([`super::ExprKind::Raw`]).
@@ -90,14 +90,14 @@ pub(crate) enum SwiftExpr {
 
 /// One argument of a [`SwiftExpr::Call`], with the label it is passed by.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SwiftArg {
-    pub(crate) label: Option<String>,
-    pub(crate) value: SwiftExpr,
+pub struct SwiftArg {
+    pub label: Option<String>,
+    pub value: SwiftExpr,
 }
 
 impl SwiftArg {
     /// An argument passed by position.
-    pub(crate) fn bare(value: SwiftExpr) -> Self {
+    pub fn bare(value: SwiftExpr) -> Self {
         Self { label: None, value }
     }
 
@@ -112,7 +112,7 @@ impl SwiftArg {
 
 /// The prefix operators the emitter writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SwiftUnOp {
+pub enum SwiftUnOp {
     /// `-`
     Neg,
     /// `+`
@@ -136,7 +136,7 @@ impl SwiftUnOp {
 
 /// The infix operators the emitter writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SwiftBinOp {
+pub enum SwiftBinOp {
     Shl,
     Shr,
     Mul,
@@ -271,7 +271,7 @@ impl SwiftExpr {
     }
 
     /// A call of `callee` with `args`.
-    pub(crate) fn call(callee: SwiftExpr, args: Vec<SwiftArg>) -> Self {
+    pub fn call(callee: SwiftExpr, args: Vec<SwiftArg>) -> Self {
         Self::Call {
             callee: Box::new(callee),
             args,
@@ -288,7 +288,7 @@ impl SwiftExpr {
     }
 
     /// The member `name` of this value.
-    pub(crate) fn member(self, name: impl Into<String>) -> Self {
+    pub fn member(self, name: impl Into<String>) -> Self {
         Self::Member {
             base: Box::new(self),
             name: name.into(),

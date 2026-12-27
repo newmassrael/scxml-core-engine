@@ -4,7 +4,7 @@
 //! The Interpreter's spelling of the walks over a composed value ([`super`])
 //! (docs/adr/0086, section 7.1, the Interpreter row), for the ECMAScript
 //! document a `sce-static` statechart is lowered to
-//! ([`crate::forge::static_js`]).
+//! (`forge::static_js`).
 //!
 //! | `list<T>[N]` | `string[N]` / `bytes[N]` | `optional<T>` | record | `union:U` |
 //! |---|---|---|---|---|
@@ -14,7 +14,7 @@
 //! of [`crate::forge::event_schema_check::ComposedLowering::of`], and its row
 //! of the one table is the lowering's own,
 //! [`crate::forge::event_schema_check::ComposedLowering::ECMASCRIPT`], which
-//! its refusals are named by. Its target ([`crate::forge::static_js::JsTarget`])
+//! its refusals are named by. Its target (`forge::static_js::JsTarget`)
 //! answers this spelling where a backend's static target answers its own.
 //!
 //! The data model holds no types, so a type here is the language's own
@@ -50,7 +50,7 @@
 //! so nothing is written for one.
 
 use super::*;
-use crate::forge::static_js::{HELD_ERROR, HELD_STRING, RUNTIME_GLOBAL};
+use crate::forge::js_names::{HELD_ERROR, HELD_STRING, RUNTIME_GLOBAL};
 
 /// The Interpreter's spellings of the walks (section 7.1, the Interpreter
 /// row). One spelling serves a read and a send alike: with no seam a host
@@ -152,7 +152,7 @@ impl ComposedSpelling for JsComposed {
             .iter()
             .map(|(declared, _)| declared.as_str())
             .collect();
-        crate::forge::static_js::variant_list(&names)
+        crate::forge::js_names::variant_list(&names)
     }
     fn read_text(&self, max: u32, _value: &str) -> String {
         format!("{{string: {max}}}")
@@ -474,9 +474,9 @@ impl ComposedSpelling for JsComposed {
 }
 
 /// `text` as a single-quoted ECMAScript string: the one ECMAScript quoter
-/// ([`crate::filters::ecmascript_string_literal`]).
+/// ([`crate::literal_escape::ecmascript_string_literal`]).
 fn js_string(text: &str) -> String {
-    crate::filters::ecmascript_string_literal(text)
+    crate::literal_escape::ecmascript_string_literal(text)
 }
 
 #[cfg(test)]

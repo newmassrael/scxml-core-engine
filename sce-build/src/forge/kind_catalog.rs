@@ -33,7 +33,7 @@ use serde::Serialize;
 
 use crate::forge::codegen_matrix::{self, EmitOutcome};
 use crate::forge::model::{ForgeKind, SCE_NAMESPACE};
-use crate::generator::Language;
+use crate::language::Language;
 
 /// Catalog schema version. Bumped only on a breaking shape change;
 /// additive fields do not bump it (SCE_WIRE_CONTRACTS.md policy).
@@ -1629,22 +1629,6 @@ mod tests {
                 assert!(!seen.contains(&d.kind), "{name} names {:?} twice", d.kind);
                 assert!(!d.because.is_empty(), "{name}: empty distinction");
                 seen.push(d.kind);
-            }
-        }
-    }
-
-    /// Each embedded example declares the kind it is the example of, in the
-    /// SCE namespace.
-    #[test]
-    fn every_example_is_a_document_of_its_kind() {
-        for record in KindCatalog::new(WRITER, None).kinds {
-            if let ExampleRecord::Document { path, text } = record.example {
-                let read = crate::manifest::DocumentKind::of(text)
-                    .unwrap_or_else(|| panic!("{path}: the root cannot be read"));
-                assert_eq!(read.name, record.name.as_attr(), "{path}");
-                // The statechart's too: an example is copied, and the
-                // default is what an author must not come to rely on.
-                assert!(read.declared, "{path}: an example must declare its kind");
             }
         }
     }

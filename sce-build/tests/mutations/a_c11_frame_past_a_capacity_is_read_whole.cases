@@ -18,14 +18,14 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test forge_conformance
-mutation_targets sce-build/src/forge/generator.rs tools/codegen/templates/forge/c/codec.h.jinja2
+mutation_targets sce-build/crates/emit/src/forge/generator.rs tools/codegen/templates/forge/c/codec.h.jinja2
 mutation_oracles sce-build/tests/forge_conformance.rs
 
 # A list answers the capacity at its first entry past it, so a frame cut inside
 # a later entry is refused for the capacity. Killed by "a frame cut inside an
 # entry, after an entry past what is held".
 mutation_case "a C11 list answers a capacity at the entry past it" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      "if ({len} < {capacity}U) {len}++; else _over = true;\\n",
      "if ({len} < {capacity}U) {len}++; else return SCE_FORGE_CODEC_CAPACITY_EXCEEDED;\\n")
 PY
@@ -34,7 +34,7 @@ PY
 # its bound is refused for the capacity. Killed by "a body past its bound,
 # after an entry past what is held".
 mutation_case "a C11 chain answers a capacity at the entry past it" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                "if ({len} < {capacity}U) {len}++; else _over = true;"''',
      r'''                "if ({len} < {capacity}U) {len}++; else return SCE_FORGE_CODEC_CAPACITY_EXCEEDED;"''')
 PY
@@ -55,7 +55,7 @@ PY
 # Bytes past the capacity are copied into an array that cannot hold them.
 # Killed by "a payload past its capacity" (the sanitizer stops the driver).
 mutation_case "a C11 byte string past its capacity is copied whole" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        format!("{len} = sce_forge_codec_hold({dst}, {capacity}U, {src}, _n, &_over);")''',
      r'''        format!("memcpy({dst}, {src}, _n);\n{indent}{len} = _n; (void){capacity}U;")''')
 PY

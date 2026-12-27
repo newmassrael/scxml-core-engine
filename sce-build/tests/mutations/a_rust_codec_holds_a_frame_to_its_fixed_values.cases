@@ -25,8 +25,8 @@
 
 mutation_tests -p sce-forge-conformance --features alloc --test numerical_conformance --test forge_source_round_trip
 mutation_targets tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2
-mutation_targets sce-build/src/forge/generator.rs
-mutation_targets sce-build/src/forge/generator/rust_source.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/rust_source.rs
 mutation_oracles tests/forge/conformance/numerical_reference.json
 
 mutation_case "a decode of fields at their bytes holds none to its fixed value" <<'PY'
@@ -112,25 +112,25 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
 PY
 
 mutation_case "a carrier is held to one of its fixed flags alone" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                format!("({read} {and} 0x{mask:X}{suffix}) != 0x{value:X}{suffix}")''',
      r'''                format!("({read} {and} 0x{:X}{suffix}) != 0x{:X}{suffix}", mask & 0x1, value & 0x1)''')
 PY
 
 mutation_case "a field fixed whole is held to its value less its lowest bit" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Some(value) => format!("{read} != 0x{value:X}{suffix}"),''',
      r'''        Some(value) => format!("({read} | 0x1) != 0x{:X}{suffix}", value | 0x1),''')
 PY
 
 mutation_case "the encode writes what the source presents in a carrier's fixed bits" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''                    format!("({kept} & !0x{:X}) | 0x{:X}", bits.mask, bits.value)''',
      r'''                    format!("({kept} & !0x{:X}) | ({kept} & 0x{:X})", bits.mask, bits.mask)''')
 PY
 
 mutation_case "the encode writes zero for a field fixed whole" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''                    "let {local}: {} = 0x{value:X};",''',
      r'''                    "let {local}: {} = 0x{value:X} & 0;",''')
 PY

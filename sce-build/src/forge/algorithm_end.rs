@@ -23,15 +23,17 @@
 //! backend, the Interpreter's lowering and the formal model, which close such a
 //! body after its last statement ([`ends_unreached`], [`unreached_end_reason`]).
 
+use crate::forge::algorithm_types::AlgorithmTypes;
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::expression_site::WrittenAt;
-use crate::forge::generator::{AlgorithmTypes, ImportContext};
+use crate::forge::import_context::ImportContext;
+
 use crate::forge::model::{AlgorithmModel, AlgorithmStmt};
 use crate::forge::narrowing::{after_algorithm_statement, always_returns, Chain, Facts};
 use crate::forge::value_type::ScopedEnum;
 
 /// An enum a path holds a value of, with the alias the algorithm's tests write
-/// its variants by ([`AlgorithmTypes::held_enum_at`]).
+/// its variants by ([`crate::forge::algorithm_types::AlgorithmTypes::held_enum_at`]).
 pub(crate) type HeldEnum<'s> = (&'s str, &'s ScopedEnum);
 
 /// Whether a subject has no case left where `facts` hold: a path that
@@ -134,7 +136,7 @@ pub fn ends_unreached(m: &AlgorithmModel) -> bool {
 
 /// What the statement that closes the body of the algorithm `name` at its
 /// unreached end says ([`ends_unreached`]), one sentence on every target.
-pub(crate) fn unreached_end_reason(name: &str) -> String {
+pub fn unreached_end_reason(name: &str) -> String {
     format!("{name}: its tests returned on every variant before the end of its body")
 }
 

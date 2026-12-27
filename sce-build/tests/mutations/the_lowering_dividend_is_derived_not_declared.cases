@@ -37,7 +37,7 @@
 # which is why the same reasoning gets a durable casefile on this side.
 
 mutation_tests -p sce-build --features cli --test kotlin_lowering_dividend --test ecma262_scoreboard_contract
-mutation_targets sce-build/src/generator.rs
+mutation_targets sce-build/crates/emit/src/language_templates.rs
 mutation_runtime_targets tests/ecmascript/kotlin_lua_divergences.json docs/SCE_LUA_TRANSLATION_SEAM.md
 
 # ── An entry claims the frontend gets it wrong too ─────────────────
@@ -200,7 +200,7 @@ PY
 # so the anchor is the arm, and the body it delegates to is free to move.
 
 mutation_case "the backend loses the route its list declares" <<'PY'
-edit("sce-build/src/generator.rs",
+edit("sce-build/crates/emit/src/language_templates.rs",
      """            ScriptEngineTarget::Lua => self.can_lower_expressions_on_request(),""",
      """            ScriptEngineTarget::Lua => false,""")
 PY

@@ -48,6 +48,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use sce_build::ecmascript_acceptance::refusals;
+use sce_build::generator::LanguageTemplates;
 use sce_build::generator::{Language, ScriptEngineTarget};
 use sce_build::model::SCXMLModel;
 use sce_build::parser::SCXMLParser;

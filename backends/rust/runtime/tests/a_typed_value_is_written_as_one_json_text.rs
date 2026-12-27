@@ -8,7 +8,7 @@
 //! code in its own shape, which each test here calls the runtime in:
 //!
 //! - the inject seam of a schema of entries (`rust_record_wire_of`,
-//!   `sce-build/src/forge/generator.rs`): one `format_args!` of the fields in
+//!   `sce-build/crates/emit/src/forge/generator.rs`): one `format_args!` of the fields in
 //!   declared order, through `payload_wire`;
 //! - the inject seam of a composed schema (`RustCarrier::Json`): the runtime's
 //!   `record_json`, an integer written by `to_string()`;

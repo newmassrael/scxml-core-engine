@@ -88,8 +88,7 @@ use crate::forge::value_type::MapOrder;
 /// How a key or a value of a map that is no text and no byte string is
 /// spelled as a Rust type, or `None` for a part no Rust algorithm's map holds
 /// ([`RustAlgorithmMaps::of`]).
-pub(crate) type PartSpelling<'a> =
-    &'a dyn Fn(&AlgorithmValueType) -> Result<Option<String>, ForgeError>;
+pub type PartSpelling<'a> = &'a dyn Fn(&AlgorithmValueType) -> Result<Option<String>, ForgeError>;
 
 /// The leaf crate a Rust algorithm's map type and its outcomes are named in,
 /// through the forge runtime's re-export: a unit names no crate but the runtime
@@ -98,7 +97,7 @@ pub(crate) const RUST_ALGORITHM_MAP_CRATE: &str = "::sce_forge_runtime::portable
 
 /// The module whose functions a Rust algorithm's reads of a map call
 /// ([`crate::forge::types::AlgorithmMapReads::Rust`]).
-pub(crate) const RUST_ALGORITHM_MAP_READS: &str = "::sce_forge_runtime::portable::map";
+pub const RUST_ALGORITHM_MAP_READS: &str = "::sce_forge_runtime::portable::map";
 
 /// The storage the destination of a map return is kept in, which the function
 /// is generic over ([`RustAlgorithmMaps::destination`]): the caller's.
@@ -114,10 +113,10 @@ pub(crate) const RUST_ALGORITHM_OUTPUT_ORDER: &str = "OR";
 /// call of it calls, and whether it takes its caller's seed
 /// ([`AlgorithmModel::takes_map_seed`]).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct OrderCallee<'a> {
-    pub(crate) alias: &'a str,
-    pub(crate) call: &'a str,
-    pub(crate) takes_seed: bool,
+pub struct OrderCallee<'a> {
+    pub alias: &'a str,
+    pub call: &'a str,
+    pub takes_seed: bool,
 }
 
 /// The parameter an algorithm that takes its caller's seed takes it in
@@ -127,7 +126,7 @@ pub(crate) const RUST_ALGORITHM_SEED_PARAM: &str = "sce_map_seed";
 
 /// How a map or a set the body holds came to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MapRole {
+pub enum MapRole {
     /// A parameter, the caller's map lent: `&` it, or `&mut` it where it is
     /// written in place.
     Lent { inout: bool },
@@ -139,7 +138,7 @@ pub(crate) enum MapRole {
 
 /// Which bounded type a text or a byte string part of a map is held in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BoundedPart {
+pub enum BoundedPart {
     /// `SceString<N>`.
     Text,
     /// `SceBytes<N>`.
@@ -149,7 +148,7 @@ pub(crate) enum BoundedPart {
 impl BoundedPart {
     /// The part `ty` is, where it is a text or a byte string: what a key or a
     /// value put into a map of it is built as.
-    pub(crate) fn of(ty: &AlgorithmValueType) -> Option<Self> {
+    pub fn of(ty: &AlgorithmValueType) -> Option<Self> {
         match ty {
             AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => Some(Self::Text),
             AlgorithmValueType::Bytes { .. } => Some(Self::Bytes),
@@ -180,7 +179,7 @@ impl BoundedPart {
     /// A value of it built from `from`, held in the same type of a bound the
     /// build proves no greater (a walk's item or key, a record's text field):
     /// the widening is a build error where it does not fit.
-    pub(crate) fn widened(self, bound: &str, from: &str) -> String {
+    pub fn widened(self, bound: &str, from: &str) -> String {
         match self {
             Self::Text => {
                 format!("{RUST_ALGORITHM_MAP_CRATE}::SceString::<{bound}, {RUST_STORAGE}>::widened(&{from})")
@@ -194,7 +193,7 @@ impl BoundedPart {
     /// A value of it built from `from`, a text or a byte string whose length
     /// the build does not know, in a body that declares `may-fail`: one past
     /// the bound fails `capacity-exceeded`, as an append past a buffer's does.
-    pub(crate) fn checked(self, bound: &str, from: &str) -> String {
+    pub fn checked(self, bound: &str, from: &str) -> String {
         let built = match self {
             Self::Text => {
                 format!(
@@ -216,7 +215,7 @@ impl BoundedPart {
 /// A text built from the string literal whose text is `literal`, held in a
 /// `SceString` of the bound `bound`: the literal's length is judged against
 /// the bound at build time, so one that does not fit is a build error.
-pub(crate) fn literal_text(bound: &str, literal: &str) -> String {
+pub fn literal_text(bound: &str, literal: &str) -> String {
     let spelled = format!("{literal:?}");
     format!(
         "{RUST_ALGORITHM_MAP_CRATE}::SceString::<{bound}, {RUST_STORAGE}>::proven::<{{ {spelled}.len() }}>({spelled})"
@@ -225,26 +224,26 @@ pub(crate) fn literal_text(bound: &str, literal: &str) -> String {
 
 /// One map or set the body holds.
 #[derive(Debug, Clone)]
-pub(crate) struct HeldMap {
+pub struct HeldMap {
     /// Its type, its bound in it.
-    pub(crate) ty: String,
+    pub ty: String,
     /// Its key's declared type.
-    pub(crate) key: AlgorithmValueType,
+    pub key: AlgorithmValueType,
     /// Its value's declared type; `None` for a set.
-    pub(crate) value: Option<AlgorithmValueType>,
+    pub value: Option<AlgorithmValueType>,
     /// The bound its key is held to, a number or the name of one the function
     /// takes, where the key is a text or a byte string.
-    pub(crate) key_bound: Option<String>,
+    pub key_bound: Option<String>,
     /// ... and its value's.
-    pub(crate) value_bound: Option<String>,
-    pub(crate) role: MapRole,
+    pub value_bound: Option<String>,
+    pub role: MapRole,
 }
 
 /// Every map and set a Rust algorithm holds, by the name it is declared
 /// under, and what its signature gains for them.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct RustAlgorithmMaps {
-    held: HashMap<String, HeldMap>,
+pub struct RustAlgorithmMaps {
+    pub held: HashMap<String, HeldMap>,
     /// The bounds the function takes from its caller: `const N<i>: usize` for
     /// the map of the parameter at position `i`, `K<i>` and `V<i>` for its
     /// key's and its value's where they are texts or byte strings that state
@@ -258,7 +257,7 @@ pub(crate) struct RustAlgorithmMaps {
     /// that names it, in the order the maps are declared ([`Self::order_defs`]).
     orders: Vec<(String, String)>,
     /// The local the body returns, by its declared name.
-    output: Option<String>,
+    pub output: Option<String>,
     /// What a working local's seed is drawn from: the first map parameter, or
     /// the destination, as the body spells it.
     seed_source: Option<String>,
@@ -271,7 +270,7 @@ pub(crate) struct RustAlgorithmMaps {
     seed_param: bool,
     /// Each imported algorithm the body calls that takes its caller's seed, by
     /// its alias, with the seed the body hands it.
-    call_seeds: HashMap<String, String>,
+    pub call_seeds: HashMap<String, String>,
     /// Each local of an enum, by name, with its alias: what an `outcome` names.
     enum_locals: HashMap<String, String>,
 }
@@ -288,7 +287,7 @@ impl RustAlgorithmMaps {
     /// or byte string states no bound, a map return that is not one local
     /// returned by its name, and an order whose comparison takes its caller's
     /// seed.
-    pub(crate) fn of(
+    pub fn of(
         m: &AlgorithmModel,
         part: PartSpelling<'_>,
         local: &dyn Fn(&str) -> String,
@@ -600,7 +599,7 @@ impl RustAlgorithmMaps {
     /// What the unit declares before its function for the orders its maps
     /// name ([`Self::declare_order`]), each followed by a blank line; nothing
     /// for a body whose maps name none.
-    pub(crate) fn order_defs(&self) -> String {
+    pub fn order_defs(&self) -> String {
         self.orders
             .iter()
             .map(|(_, declared)| declared.as_str())
@@ -619,18 +618,18 @@ impl RustAlgorithmMaps {
     }
 
     /// The map or set declared as `name`, if the body holds one so.
-    pub(crate) fn held(&self, name: &str) -> Option<&HeldMap> {
+    pub fn held(&self, name: &str) -> Option<&HeldMap> {
         self.held.get(name)
     }
 
     /// Whether the body holds a map or a set declared as `name`.
-    pub(crate) fn holds(&self, name: &str) -> bool {
+    pub fn holds(&self, name: &str) -> bool {
         self.held.contains_key(name)
     }
 
     /// The bounds the function takes from its callers, `<const N0: usize>`, or
     /// nothing for a function lent no map that states none.
-    pub(crate) fn generics(&self) -> String {
+    pub fn generics(&self) -> String {
         if self.bounds.is_empty() {
             String::new()
         } else {
@@ -641,7 +640,7 @@ impl RustAlgorithmMaps {
     /// The type of the parameter `name`, a map lent: `&` the map, or `&mut`
     /// it where the algorithm writes it in place. `None` for any other
     /// parameter.
-    pub(crate) fn param_type(&self, name: &str) -> Option<String> {
+    pub fn param_type(&self, name: &str) -> Option<String> {
         match self.held.get(name)? {
             HeldMap {
                 ty,
@@ -662,34 +661,34 @@ impl RustAlgorithmMaps {
 
     /// The parameter the caller's seed is handed in, after the declared ones
     /// and before any destination; `None` for an algorithm that takes none.
-    pub(crate) fn seed_parameter(&self) -> Option<String> {
+    pub fn seed_parameter(&self) -> Option<String> {
         self.seed_param
             .then(|| format!("{RUST_ALGORITHM_SEED_PARAM}: {RUST_ALGORITHM_MAP_CRATE}::MapSeed"))
     }
 
     /// The seed the body hands each call of an imported algorithm that takes
     /// its caller's, by the algorithm's alias.
-    pub(crate) fn call_seeds(&self) -> &HashMap<String, String> {
+    pub fn call_seeds(&self) -> &HashMap<String, String> {
         &self.call_seeds
     }
 
     /// The parameter the caller's destination is, after the declared ones, as
     /// `local` spells the local the body returns; `None` for an algorithm
     /// that returns no map.
-    pub(crate) fn destination(&self, local: &dyn Fn(&str) -> String) -> Option<String> {
+    pub fn destination(&self, local: &dyn Fn(&str) -> String) -> Option<String> {
         let name = self.output.as_deref()?;
         let held = self.held.get(name)?;
         Some(format!("{}: &mut {}", local(name), held.ty))
     }
 
     /// The local the body returns, by its declared name.
-    pub(crate) fn output(&self) -> Option<&str> {
+    pub fn output(&self) -> Option<&str> {
         self.output.as_deref()
     }
 
     /// The alias of the enum the local `name` holds a value of: what a
     /// statement's `outcome` names.
-    pub(crate) fn outcome_alias(&self, name: &str) -> Option<&str> {
+    pub fn outcome_alias(&self, name: &str) -> Option<&str> {
         self.enum_locals.get(name).map(String::as_str)
     }
 
@@ -697,7 +696,7 @@ impl RustAlgorithmMaps {
     /// spelling there: the map behind the reference the parameter or the
     /// destination is, so a read borrows the map itself (`&(*m)`), as it does
     /// a local.
-    pub(crate) fn renames(&self, local: &dyn Fn(&str) -> String) -> Vec<(String, String)> {
+    pub fn renames(&self, local: &dyn Fn(&str) -> String) -> Vec<(String, String)> {
         self.held
             .iter()
             .filter(|(_, held)| matches!(held.role, MapRole::Lent { .. } | MapRole::Output))
@@ -709,13 +708,7 @@ impl RustAlgorithmMaps {
     /// caller's destination emptied, or a working local built empty under its
     /// seed, `mutable` where a statement writes it. `None` for a name that is
     /// no map local.
-    pub(crate) fn declare(
-        &self,
-        pad: &str,
-        name: &str,
-        local: &str,
-        mutable: bool,
-    ) -> Option<String> {
+    pub fn declare(&self, pad: &str, name: &str, local: &str, mutable: bool) -> Option<String> {
         let held = self.held.get(name)?;
         match held.role {
             MapRole::Output => Some(format!("{pad}{local}.clear();\n")),
@@ -861,8 +854,8 @@ fn ordered(ty: &AlgorithmValueType) -> Option<&str> {
 fn order_type(algorithm: &str, alias: &str) -> String {
     format!(
         "{}{}Order",
-        crate::filters::to_pascal_case(algorithm.to_string()),
-        crate::filters::to_pascal_case(alias.to_string())
+        crate::letter_case::to_pascal_case(algorithm.to_string()),
+        crate::letter_case::to_pascal_case(alias.to_string())
     )
 }
 
@@ -943,9 +936,9 @@ fn returned_names(stmts: &[AlgorithmStmt], into: &mut Vec<String>) {
 /// What a statement of a map writes into its `outcome`: the place, and the
 /// document enum's spelling of each variant of the runtime's answer, in the
 /// runtime's order ([`crate::forge::static_lowering::MapOutcomes`]).
-pub(crate) struct Outcome<'a> {
-    pub(crate) place: &'a str,
-    pub(crate) variants: &'a [String],
+pub struct Outcome<'a> {
+    pub place: &'a str,
+    pub variants: &'a [String],
 }
 
 /// `<place> = match <call> { … };`: the runtime's answer, one of `outcomes`,
@@ -964,7 +957,7 @@ fn written_outcome(
         .map(|(variant, spelled)| {
             format!(
                 "{RUST_ALGORITHM_MAP_CRATE}::{runtime}::{} => {spelled}",
-                crate::filters::to_pascal_case((*variant).to_string())
+                crate::letter_case::to_pascal_case((*variant).to_string())
             )
         })
         .collect();
@@ -981,7 +974,7 @@ fn written_outcome(
 /// full. Through the local `through` that holds what a search of the map at
 /// the key made once before found, where there is one (docs/adr/0161, D3), the
 /// put searches nothing itself.
-pub(crate) fn put(
+pub fn put(
     pad: &str,
     map: &str,
     key: &str,
@@ -1015,7 +1008,7 @@ pub(crate) fn put(
 /// probe a remove looks a key up by), made once into the local `local`
 /// before the statement that first makes it (docs/adr/0161, D3); `mut` where
 /// a put goes through it.
-pub(crate) fn find(pad: &str, local: &str, written: bool, map: &str, probe: &str) -> String {
+pub fn find(pad: &str, local: &str, written: bool, map: &str, probe: &str) -> String {
     let binding = if written { "let mut" } else { "let" };
     format!(
         "{pad}{binding} {local} = {map}.find(&{probe});
@@ -1026,7 +1019,7 @@ pub(crate) fn find(pad: &str, local: &str, written: bool, map: &str, probe: &str
 /// `<sce:remove>` of `key` from the map spelled `map`: the outcome written
 /// where the statement names one; a key that is absent leaves the map as it
 /// was.
-pub(crate) fn remove(pad: &str, map: &str, key: &str, outcome: Option<&Outcome<'_>>) -> String {
+pub fn remove(pad: &str, map: &str, key: &str, outcome: Option<&Outcome<'_>>) -> String {
     let call = format!("{map}.remove(&{key})");
     match outcome {
         Some(outcome) => written_outcome(
@@ -1040,7 +1033,7 @@ pub(crate) fn remove(pad: &str, map: &str, key: &str, outcome: Option<&Outcome<'
 }
 
 /// `<sce:clear>` of the map spelled `map`.
-pub(crate) fn clear(pad: &str, map: &str) -> String {
+pub fn clear(pad: &str, map: &str) -> String {
     format!("{pad}{map}.clear();\n")
 }
 
@@ -1054,18 +1047,18 @@ pub(crate) fn clear(pad: &str, map: &str) -> String {
 /// map, each key of a set) and `key` (each key of a map): a number and a
 /// truth value by copy, any other part by a clone of it, so no turn holds a
 /// borrow of the map.
-pub(crate) struct Walk<'a> {
-    pub(crate) held: &'a HeldMap,
-    pub(crate) map: &'a str,
-    pub(crate) item: &'a str,
-    pub(crate) key: Option<&'a str>,
-    pub(crate) copies: bool,
-    pub(crate) depth: usize,
+pub struct Walk<'a> {
+    pub held: &'a HeldMap,
+    pub map: &'a str,
+    pub item: &'a str,
+    pub key: Option<&'a str>,
+    pub copies: bool,
+    pub depth: usize,
 }
 
 impl Walk<'_> {
     /// What opens the walk at `pad`, and what closes it.
-    pub(crate) fn spelled(&self, pad: &str) -> (String, String) {
+    pub fn spelled(&self, pad: &str) -> (String, String) {
         let depth = self.depth;
         let (cursor, at) = (format!("sce_cursor_{depth}"), format!("sce_at_{depth}"));
         let (walked, copy) = if self.copies {
@@ -1111,7 +1104,7 @@ impl Walk<'_> {
 /// Whether a key or a value of type `part` is bound by copy where a walk
 /// reads it: a number and a truth value. An entry of a graph's `edges` is
 /// handed to its expressions the same way.
-pub(crate) fn copied(part: &AlgorithmValueType) -> bool {
+pub fn copied(part: &AlgorithmValueType) -> bool {
     matches!(
         part,
         AlgorithmValueType::Scalar(scalar)
@@ -1311,7 +1304,7 @@ mod tests {
         let stem = file.trim_end_matches(".scxml");
         let parsed = crate::forge::parser::parse_forge_with_imports(
             &text,
-            crate::DocumentLabel::symmetric(stem),
+            crate::document_source::DocumentLabel::symmetric(stem),
         )
         .unwrap_or_else(|e| panic!("{file} does not parse: {e:?}"))
         .expect("an algorithm document");

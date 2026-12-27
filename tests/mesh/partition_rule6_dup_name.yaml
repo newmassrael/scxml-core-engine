@@ -1,7 +1,7 @@
 # SCE Mesh §14 rule 6 — duplicate partition name.
 #
 # Expected diagnostic: mesh/deploy-partition-duplicate-name
-# Fires from: sce-build/src/mesh/deploy.rs
+# Fires from: sce-build/crates/emit/src/mesh/deploy.rs
 #             custom PartitionMap serde visitor, line 1003
 #
 # Partition names are globally unique process identities. The custom

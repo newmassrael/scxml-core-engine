@@ -41,10 +41,7 @@ pub struct RegexpName {
 impl RegexpName {
     /// The name of `ty`, whose outermost bound is `max` where it was taken out of the type (an
     /// algorithm's parameter); `None` for a type that is no regular expression.
-    pub(crate) fn of(
-        ty: &crate::forge::model::AlgorithmValueType,
-        max: Option<&Bound>,
-    ) -> Option<Self> {
+    pub fn of(ty: &crate::forge::model::AlgorithmValueType, max: Option<&Bound>) -> Option<Self> {
         ty.is_regexp().then(|| RegexpName {
             max: max.or_else(|| ty.stated_outer_bound()).cloned(),
             optional: ty.optional_elem().is_some(),
@@ -65,7 +62,7 @@ pub struct RegexpSlots {
 
 impl RegexpSlots {
     /// The slots of `signature`.
-    pub(crate) fn of(signature: &crate::forge::model::AlgorithmSignature) -> Self {
+    pub fn of(signature: &crate::forge::model::AlgorithmSignature) -> Self {
         RegexpSlots {
             params: signature
                 .params

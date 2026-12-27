@@ -30,9 +30,9 @@
 
 mutation_tests -p sce-build --features cli --test a_fixed_value_is_written_checked_and_presented_by_no_one
 mutation_targets tools/codegen/templates/forge/go/codec.go.jinja2
-mutation_targets sce-build/src/forge/generator.rs
-mutation_targets sce-build/src/forge/generator/go_source.rs
-mutation_targets sce-build/src/lib.rs
+mutation_targets sce-build/crates/emit/src/forge/generator.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/go_source.rs
+mutation_targets sce-build/crates/emit/src/lib.rs
 mutation_oracles sce-build/tests/a_fixed_value_is_written_checked_and_presented_by_no_one.rs
 
 # The positional decode reads a fixed field and a carrier and compares neither.
@@ -82,7 +82,7 @@ PY
 # A carrier of two fixed flags is compared on the lowest bit alone. Killed by
 # the frame of codec_fixed whose magic is 0xB.
 mutation_case "a Go carrier is held to one of its fixed flags alone" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                format!("({read} {and} 0x{mask:X}{suffix}) != 0x{value:X}{suffix}")''',
      r'''                format!("({read} {and} 0x{:X}{suffix}) != 0x{:X}{suffix}", mask & 0x1, value & 0x1)''')
 PY
@@ -90,7 +90,7 @@ PY
 # Killed by the frames whose fixed field is one more than its value (version
 # 301, marker 0xCAFF, sync 0xA55B, epoch 301).
 mutation_case "a Go field fixed whole is held to its value less its lowest bit" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Some(value) => format!("{read} != 0x{value:X}{suffix}"),''',
      r'''        Some(value) => format!("({read} | 0x1) != 0x{:X}{suffix}", value | 0x1),''')
 PY
@@ -98,7 +98,7 @@ PY
 # Killed by the frames the driver compares: a carrier that holds every bit
 # clear is written with its fixed flags clear.
 mutation_case "the Go encode writes zero in a carrier's fixed bits" <<'PY'
-edit("sce-build/src/forge/generator/go_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/go_source.rs",
      r'''                    fold_bits(plan, l, field, flag, &format!("0x{value:X}"), &c)''',
      r'''                    fold_bits(plan, l, field, flag, &format!("0x{:X}", value & 0), &c)''')
 PY
@@ -106,7 +106,7 @@ PY
 # Killed by the frames the driver compares: the fixed field holds the number
 # beside the one the document states.
 mutation_case "the Go encode writes another number for a field fixed whole" <<'PY'
-edit("sce-build/src/forge/generator/go_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/go_source.rs",
      r'''                    "\t_d{} := {ty}(0x{value:X})\n",''',
      r'''                    "\t_d{} := {ty}(0x{value:X} ^ 1)\n",''')
 PY
@@ -116,7 +116,7 @@ PY
 # bits than the encode writes. Killed by
 # `a_go_value_answers_a_carrier_with_its_fixed_flag_as_the_frame_carries_it`.
 mutation_case "a Go value answers a carrier without its fixed flag" <<'PY'
-edit("sce-build/src/forge/generator/go_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/go_source.rs",
      r'''                    flag,
                     &format!("0x{value:X}"),
                     "_c",''',
@@ -129,7 +129,7 @@ PY
 # carrier holds no fixed bit, where the body declares a constructor of
 # defaults. Killed by `a_go_default_holds_the_bits_the_document_fixes`.
 mutation_case "a Go parent makes its default arm without the body's fixed bits" <<'PY'
-edit("sce-build/src/lib.rs",
+edit("sce-build/crates/emit/src/lib.rs",
      r'''                    .any(|f| f.flags.iter().any(|fl| fl.constant().is_some()));
                 let inner_has_default_arm = cm''',
      r'''                    .any(|f| f.flags.iter().any(|fl| fl.value.is_some()));
@@ -140,7 +140,7 @@ PY
 # number its local holds. Killed where the driver compiles, and by the text of
 # codec_fixed_sync, which names no conversion.
 mutation_case "the Go encode writes a fixed field of an enum through its conversion" <<'PY'
-edit("sce-build/src/forge/generator/go_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/go_source.rs",
      r'''                let written = fixed_field_as_read(l, field);
                 out.push_str(&write_bytes(&encode_whole_field_read_as(
                     &written,''',
@@ -152,7 +152,7 @@ PY
 # names nowhere. Killed where the driver compiles (Go refuses an import its
 # file does not use), and by the text of codec_fixed_sync.
 mutation_case "a Go file imports an enum it names nowhere" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''            .filter(|i| !i.unspelled && !unheld.contains(&i.alias))
             // docs/adr/0100 §3: nor an enum whose every field the document
             // fixes, which the file names nowhere (`enum_import_unnamed`).
@@ -164,7 +164,7 @@ PY
 # encode, which writes a fixed flag as the value holds it. Killed by
 # `a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name`.
 mutation_case "a Go codec on the template's encode keeps its fixed value" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        Language::Go => go_codec_unlowered(m, imports).into_iter().next(),
         Language::Kotlin => kotlin_source::unlowered(&CodecPlan::of(m, imports), imports),''',
      r'''        Language::Go => None,

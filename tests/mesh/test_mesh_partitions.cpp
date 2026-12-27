@@ -6,8 +6,8 @@
 // SCE Mesh §14 — first-party `partitions:` ctest fixture.
 //
 // Until this fixture landed, every `partitions:` rule (rules 6-10 in
-// `sce-build/src/mesh/deploy.rs`, rules 1/2/11 in
-// `sce-build/src/mesh/partitions.rs`) was covered exclusively by Rust
+// `sce-build/crates/emit/src/mesh/deploy.rs`, rules 1/2/11 in
+// `sce-build/crates/emit/src/mesh/partitions.rs`) was covered exclusively by Rust
 // unit tests. No tree-level deploy.yaml declared a `partitions:` block,
 // so the cross-stage path
 //
@@ -38,7 +38,7 @@
 //
 // The `motor_partition` machine has no `bindings:`, so
 // `compile_mesh_transport` reaches its early-return at
-// `sce-build/src/lib.rs:1092` after partition validation passes and
+// `sce-build/crates/emit/src/lib.rs:1092` after partition validation passes and
 // emits no `transport.h`. That's intentional — this fixture's job is
 // to exercise the §14 path, not to add another transport-router
 // instance to the C++ surface (the existing mesh_*_compile_*

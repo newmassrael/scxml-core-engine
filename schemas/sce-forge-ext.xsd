@@ -4665,7 +4665,7 @@
        validators that read `<sce:per-peer-quota>` against §synth-5-K's
        `peer_table.capacity` (build-time invariant
        `peer_table.capacity × per-peer-quota ≥ slot_count`) run at
-       deploy time (`sce-build/src/mesh/deploy.rs`).
+       deploy time (`sce-build/crates/emit/src/mesh/deploy.rs`).
        ═══════════════════════════════════════════════════════════════ -->
   <xs:element name="max-fragments-per-message">
     <xs:complexType>

@@ -2,7 +2,7 @@
 # in the partition's `machines:` list.
 #
 # Expected diagnostic: mesh/partition-parallel-root-not-in-machines
-# Fires from: sce-build/src/mesh/partitions.rs
+# Fires from: sce-build/crates/emit/src/mesh/partitions.rs
 #             validate_parallel_root_designation — Pass 1 rule-9 shape
 #
 # Partition motor_left lists only [motor_partition] but claims a root

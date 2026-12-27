@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The crates docs/adr/0245 cuts sce-gen-emit into, and the module that goes to each: what layers.toml beside this file
+# held of the core until the printers and all above them left it as one crate. That file says what an entry is and how a
+# module is given its place; crate_layers.py holds the sources to this one as to that one.
+
+root = "sce-build/crates/emit/src/lib.rs"
+
+# What every language's printer uses: the template environment, the walks, the notation.
+[[crate]]
+name = "print"
+step = 7
+modules = [
+    "filters",
+    "forge::diagnostic_records",
+    "forge::generator::admission_plan",
+    "forge::generator::arm_dispatch",
+    "forge::generator::length_guard",
+    "forge::generator::printed_codec",
+    "forge::generator::source_notation",
+    "forge::generator::test_tables",
+    "forge::generator::test_template_walk",
+    "language_templates",
+    "run_time_templates",
+    "template_registry",
+    "test_build_instructions",
+    "test_directory",
+    "test_executable",
+    "test_folds",
+    "test_records",
+]
+
+# The printer of each target language. None of them names another.
+[[crate]]
+name = "print-rust"
+step = 8
+modules = [
+    "forge::generator::rust_codec_door",
+    "forge::generator::rust_source",
+    "forge::generator::rust_table",
+    "forge::generator::rust_test_tables",
+    "forge::generator::rust_test_template",
+    "forge::generator::rust_view",
+]
+
+[[crate]]
+name = "print-cpp"
+step = 8
+modules = [
+    "forge::generator::cpp_admission",
+    "forge::generator::cpp_source",
+    "forge::generator::cpp_test_tables",
+    "forge::generator::cpp_test_template",
+]
+
+[[crate]]
+name = "print-c11"
+step = 8
+modules = [
+    "forge::generator::c11_admission",
+    "forge::generator::c11_scenario_table",
+    "forge::generator::c11_source",
+    "forge::generator::c11_test_tables",
+    "forge::generator::c11_test_template",
+]
+
+[[crate]]
+name = "print-go"
+step = 8
+modules = [
+    "forge::generator::go_admission",
+    "forge::generator::go_source",
+    "forge::generator::go_test_tables",
+    "forge::generator::go_test_template",
+]
+
+[[crate]]
+name = "print-kotlin"
+step = 8
+modules = [
+    "forge::generator::kotlin_admission",
+    "forge::generator::kotlin_source",
+    "forge::generator::kotlin_test_tables",
+    "forge::generator::kotlin_test_template",
+    "kotlin",
+]
+
+[[crate]]
+name = "print-python"
+step = 8
+modules = [
+    "forge::generator::python_admission",
+    "forge::generator::python_source",
+    "forge::generator::python_test_tables",
+    "forge::generator::python_test_template",
+]
+
+[[crate]]
+name = "print-swift"
+step = 8
+modules = [
+    "forge::generator::swift_admission",
+    "forge::generator::swift_codec",
+    "forge::generator::swift_test_tables",
+    "forge::generator::swift_test_template",
+]
+
+# A deployment: its topology, its checks and its transports.
+[[crate]]
+name = "mesh"
+step = 8
+modules = [
+    "mesh",
+]
+
+# What is kept beside a document: requirements, traces, scenarios, reports, tables.
+[[crate]]
+name = "records"
+step = 9
+modules = [
+    "acceptance_record",
+    "acceptance_report",
+    "annotation_overlay",
+    "authoring_profile",
+    "broadcast_history",
+    "design_set",
+    "design_surface",
+    "ecmascript_acceptance",
+    "gui_structure",
+    "manifest",
+    "observed_run",
+    "open_matters",
+    "output_reads",
+    "queue_history",
+    "requirement_manifest",
+    "requirement_set",
+    "requirement_sidecar",
+    "requirements_report",
+    "run_trace",
+    "scenario_closure",
+    "scenario_judge",
+    "scenario_replay",
+    "scenario_set",
+    "source_hash",
+    "transition_table",
+    "w3c_dist_manifest",
+    "w3c_registry",
+    "w3c_suite",
+]
+
+# One generation, from a document and its options to the files, in whichever language.
+[[crate]]
+name = "emit"
+step = 10
+modules = [
+    "crate",
+    "forge::cbor_unit",
+    "forge::codecs_through_the_pipeline",
+    "forge::content_line_unit",
+    "forge::diagnostic_anchors",
+    "forge::generator",
+    "forge::named_units",
+    "forge::grown_schema_machines",
+    "forge::queryables",
+    "forge::set_facts",
+    "forge::static_js",
+    "forge::static_js_algorithm",
+    "forge::variant_default_overlay",
+    "formatter",
+    "generator",
+    "page_surface",
+    "statechart_analysis",
+    "tests",
+    "unreachable_statements",
+]
+
+# The conformance suites the generator writes.
+[[crate]]
+name = "conformance"
+step = 11
+modules = [
+    "conformance",
+]
+
+# The other crates of this repository the sources name, as layers.toml says of those the core names.
+[[linked]]
+name = "sce_gen_core"

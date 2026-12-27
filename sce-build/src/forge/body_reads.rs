@@ -19,7 +19,7 @@
 //! not know which documents import it. It is counted once, here, from the
 //! codecs of the set and the codec each of their imports names
 //! ([`BodyReadSites::count`]), and handed to the generation of each codec
-//! ([`crate::ForgeCompileOptions::body_reads`]). A document generated alone is a
+//! ([`crate::compile_options::ForgeCompileOptions::body_reads`]). A document generated alone is a
 //! set of one, which reads no body of its own.
 //!
 //! Which reads are on a build's hot path is not a fact of the set but of the
@@ -55,6 +55,7 @@
 //! walk of a list is a cold site whatever the body that holds the list: a read
 //! a consumer makes after the frame is read.
 
+use crate::document_source::DocumentLabel;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -68,7 +69,6 @@ use crate::forge::shared_scans::SetScans;
 use crate::forge::shared_view_reads::SetViewReads;
 use crate::forge::size_model::{self, CodecShape, CodecSize, SetShapes, SizeModel};
 use crate::forge::stdlib;
-use crate::DocumentLabel;
 
 /// The sites of a set that read one codec's body, by the function each calls.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -178,7 +178,7 @@ pub struct BodyReadSites {
     shapes: BTreeMap<String, CodecShape>,
     /// The codecs the chains of the set read their bodies by, numbered once
     /// for each entry codec (docs/adr/0225, D7, amendment of 2026-12-20).
-    chain_bodies: SetChainBodies,
+    pub chain_bodies: SetChainBodies,
     /// Whether the module of shared bodies prints the tables of the chains of
     /// the set's codecs (docs/adr/0225, D7, fifth amendment): a set of two
     /// codecs or more, none of which bears the name of that module.
@@ -236,7 +236,7 @@ impl SetChain {
             .and_then(|alias| parent.imports.get(alias))
             .and_then(|name| set.iter().find(|member| &member.codec.name == name));
         let scanned_by_a_table = entry.is_some_and(|entry| {
-            crate::forge::generator::chain_shared_scan(
+            crate::forge::chain_scan::chain_shared_scan(
                 field,
                 &entry.codec.fields,
                 entry.codec.flag_inputs.len(),
@@ -244,7 +244,7 @@ impl SetChain {
             .is_some()
         });
         let unread_in_place = entry.and_then(|entry| {
-            crate::forge::generator::chain_unread_in_place(
+            crate::forge::chain_scan::chain_unread_in_place(
                 field,
                 &entry.codec.fields,
                 entry.codec.flag_inputs.len(),
@@ -524,7 +524,7 @@ impl BodyReadSites {
 
     /// Whether two chains of the set, each named by its codec and its field,
     /// are over one entry codec and state one admission.
-    pub(crate) fn admit_alike(&self, one: (&str, &str), other: (&str, &str)) -> bool {
+    pub fn admit_alike(&self, one: (&str, &str), other: (&str, &str)) -> bool {
         let entry_of =
             |(codec, chain): (&str, &str)| self.chains.get(codec)?.get(chain)?.entry.as_deref();
         entry_of(one).is_some()
@@ -695,14 +695,14 @@ impl BodyReadSites {
     /// The sites of the set that write the codec named `codec`: none where the
     /// set writes it nowhere, or holds no codec of that name
     /// (docs/adr/0219, amendment of 2026-12-13).
-    pub(crate) fn write_sites(&self, codec: &str) -> u32 {
+    pub fn write_sites(&self, codec: &str) -> u32 {
         self.writes.get(codec).copied().unwrap_or_default()
     }
 
     /// The codecs of the set whose heads are written alike with `codec`'s,
     /// itself among them, in the order of their names (docs/adr/0225, D5);
     /// `None` where no other codec of the set's is.
-    pub(crate) fn head_shape_group(&self, codec: &str) -> Option<&BTreeSet<String>> {
+    pub fn head_shape_group(&self, codec: &str) -> Option<&BTreeSet<String>> {
         self.head_writes.group(codec)
     }
 
@@ -713,7 +713,7 @@ impl BodyReadSites {
     /// over `entry` that states an admission reads by; `None` where no chain
     /// over `entry` reads a body, or the set is a set of one, whose codecs
     /// print their own.
-    pub(crate) fn chain_bodies(&self, entry: &str) -> Option<&NumberedBodies> {
+    pub fn chain_bodies(&self, entry: &str) -> Option<&NumberedBodies> {
         self.chain_bodies.of(entry)
     }
 
@@ -721,7 +721,7 @@ impl BodyReadSites {
     /// for the set, which its module of shared bodies prints as one type
     /// (docs/adr/0225, D7, fifth amendment); `None` where no chain of the set
     /// reads a body.
-    pub(crate) fn set_bodies(&self) -> Option<&NumberedBodies> {
+    pub fn set_bodies(&self) -> Option<&NumberedBodies> {
         self.chain_bodies.set()
     }
 
@@ -731,28 +731,28 @@ impl BodyReadSites {
     /// walked by one instance (docs/adr/0225, D7, fifth amendment): `codec`
     /// is of a set of two codecs or more with room for that module. A
     /// document generated alone is a set of one, whose codec prints its own.
-    pub(crate) fn holds_chain_tables(&self, codec: &str) -> bool {
+    pub fn holds_chain_tables(&self, codec: &str) -> bool {
         self.chain_tables && self.holds(codec)
     }
 
     /// The codecs of the set whose views are read alike with `codec`, itself
     /// among them, in the order of their names (docs/adr/0225, D4); `None`
     /// where no other codec of the set is.
-    pub(crate) fn view_shape_group(&self, codec: &str) -> Option<&BTreeSet<String>> {
+    pub fn view_shape_group(&self, codec: &str) -> Option<&BTreeSet<String>> {
         self.view_reads.group(codec)
     }
 
     /// Whether the views of the set read alike with `codec` each hand their
     /// one read the keep of the walk of the chain `chain` of it
     /// ([`SetViewReads::hands_the_keep_of`]).
-    pub(crate) fn hands_the_keep_of(&self, codec: &str, chain: &str) -> bool {
+    pub fn hands_the_keep_of(&self, codec: &str, chain: &str) -> bool {
         self.view_reads.hands_the_keep_of(codec, chain)
     }
 
     /// Whether the views of the set read alike with `codec` may differ in
     /// what the chain `chain` of each admits
     /// ([`SetViewReads::hands_the_admission_of`]).
-    pub(crate) fn hands_the_admission_of(&self, codec: &str, chain: &str) -> bool {
+    pub fn hands_the_admission_of(&self, codec: &str, chain: &str) -> bool {
         self.view_reads.hands_the_admission_of(codec, chain)
     }
 
@@ -765,10 +765,16 @@ impl BodyReadSites {
     /// A document that is no codec, or that cannot be read or parsed, holds no
     /// site: its own generation is what refuses it, and a site the count misses
     /// only leaves a body's read to the compiler.
-    pub fn of_documents(
+    ///
+    /// `rust_facts` answers what the count reads of the Rust generation of the
+    /// codec of one document, read with the directories its fragments are
+    /// expanded from; the generator's own answer is what `of_documents` of this
+    /// module hands in.
+    pub fn of_documents_with(
         documents: &[String],
         include_dirs: &[PathBuf],
         views: impl Fn(&str) -> bool,
+        rust_facts: impl Fn(&Path, &[PathBuf]) -> RustSetFacts,
     ) -> Self {
         struct ReadCodec {
             identity: String,
@@ -796,7 +802,7 @@ impl BodyReadSites {
             if !seen.insert(identity.clone()) {
                 continue;
             }
-            let Ok(loaded) = crate::load_forge_source(&path, include_dirs) else {
+            let Ok(loaded) = crate::document_source::load_forge_source(&path, include_dirs) else {
                 continue;
             };
             let spelled = path.to_string_lossy();
@@ -867,37 +873,34 @@ impl BodyReadSites {
 
 /// What the count of a set reads of the codec of one document, as its Rust
 /// generation answers it, the document and its imports read once.
-pub(crate) struct RustSetFacts {
+pub struct RustSetFacts {
     /// Why no table states the codec (docs/adr/0180, D1), each codec it holds
     /// counted as one a table states: what the size model reads of it
     /// (docs/adr/0203); `None` where one does.
-    pub(crate) table_refused: Option<String>,
+    pub table_refused: Option<String>,
     /// Whether the codec's head is printed apart as a body that names nothing
     /// of the codec ([`SetCodec::head_apart`], docs/adr/0225, D5).
-    pub(crate) head_apart: bool,
+    pub head_apart: bool,
     /// Whether the codec's value holds a type of its own that a read of its
     /// view makes ([`SetCodec::grouped`], docs/adr/0225, D4).
-    pub(crate) grouped: bool,
+    pub grouped: bool,
 }
 
-/// [`RustSetFacts`] of the codec of the document at `path`. A document whose
-/// codec is not read whole is one no table states, so the model counts no
-/// table of it, and whose head no other codec writes by; its view is grouped by
-/// what its model says alone.
-fn rust_facts(path: &Path, include_dirs: &[PathBuf]) -> RustSetFacts {
-    let options = crate::ForgeCompileOptions {
-        include_dirs: include_dirs.to_vec(),
-        ..crate::ForgeCompileOptions::default()
-    };
-    let unread = |why: String| RustSetFacts {
-        table_refused: Some(why),
-        head_apart: false,
-        grouped: false,
-    };
-    match crate::codec_set_facts_file(path, include_dirs, &options) {
-        Ok(Some(facts)) => facts,
-        Ok(None) => unread("its document is no codec".to_string()),
-        Err(refused) => unread(format!("its document is refused: {refused}")),
+#[cfg(test)]
+impl BodyReadSites {
+    /// The count of `documents` and what they import where no printer stands to
+    /// answer for them, which is a test of this crate: each codec is one a table
+    /// states, whose head is printed with it and whose value groups no fields. A
+    /// test of what a printer answers is one of the crate that prints.
+    pub(crate) fn of_codecs_tables_state(
+        documents: &[String],
+        views: impl Fn(&str) -> bool,
+    ) -> Self {
+        Self::of_documents_with(documents, &[], views, |_, _| RustSetFacts {
+            table_refused: None,
+            head_apart: false,
+            grouped: false,
+        })
     }
 }
 
@@ -1245,7 +1248,7 @@ impl BodyReadForms {
     /// Whether a codec printed so and one printed as `other` says are printed
     /// in the same forms: all the two say but the sites that call their entry
     /// points ([`Self::entry`]), which place each codec's own.
-    pub(crate) fn prints_alike(self, other: Self) -> bool {
+    pub fn prints_alike(self, other: Self) -> bool {
         Self {
             entry: other.entry,
             ..self
@@ -1374,7 +1377,7 @@ mod tests {
     fn codec(name: &str) -> CodecModel {
         let path =
             Path::new(crate::PACKAGE_DIR).join(format!("../tests/forge/resources/{name}.scxml"));
-        let loaded = crate::load_forge_source(&path, &[])
+        let loaded = crate::document_source::load_forge_source(&path, &[])
             .unwrap_or_else(|e| panic!("{name} is readable: {e:?}"));
         let spelled = path.to_string_lossy();
         let parsed = crate::forge::parser::parse_forge_with_imports(
@@ -1392,8 +1395,8 @@ mod tests {
     /// Of the documents `documents`, each its codec's name, whether its header
     /// holds a flag beside `Z`, the attributes of its chain over
     /// `codec_walks_entry` and the identities that chain knows, the count, each
-    /// codec generated with its view where `views`. The entry codec, and what
-    /// it reads, are the tree's, the entry's text changed by `entry`.
+    /// codec generated with its view where `views` and one a table states. The
+    /// entry codec, and what it reads, are the tree's, the entry's text changed by `entry`.
     fn sites_of(
         documents: &[(&str, bool, &str, &str)],
         entry: impl Fn(String) -> String,
@@ -1447,7 +1450,7 @@ mod tests {
                 )
             })
             .collect();
-        BodyReadSites::of_documents(&paths, &[], |_| views)
+        BodyReadSites::of_codecs_tables_state(&paths, |_| views)
     }
 
     /// A chain that ends on its entries' flag, admits by the identity its

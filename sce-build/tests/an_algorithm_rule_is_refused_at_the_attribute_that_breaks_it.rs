@@ -1634,7 +1634,7 @@ fn a_record_with_bounded_text_is_accepted_on_every_backend() {
 /// backend that generates algorithms, at the field, by the rule that names the
 /// two values a record's text is written from (SCE_FORGE.md §4.12): one judge
 /// serves them all. Turns red where `judge_text_write`
-/// (`sce-build/src/forge/generator.rs`) takes a choice of literals as a value it
+/// (`sce-build/crates/emit/src/forge/generator.rs`) takes a choice of literals as a value it
 /// can bound.
 #[test]
 fn a_choice_of_texts_is_no_write_of_a_records_text_on_any_backend() {
@@ -1731,7 +1731,7 @@ fn present_read(language: Language) -> Option<&'static str> {
 /// proves it present, is written to a record's `string` field on every backend
 /// that generates algorithms, by the backend's proven read widened as the bare
 /// field is (SCE_FORGE.md §4.12). Turns red where `text_field_read`
-/// (`sce-build/src/forge/generator.rs`) takes `proposal.name.value` for no text
+/// (`sce-build/crates/emit/src/forge/generator.rs`) takes `proposal.name.value` for no text
 /// field of a record, which refuses the write with the shape rule, or where
 /// `lower_text_write` spells the present value as the bare field it may be absent
 /// in.

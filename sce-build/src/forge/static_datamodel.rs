@@ -51,7 +51,7 @@ pub(crate) fn proving<'r, 'c>(
 ///
 /// A `location` names a variable, and reading one is reading it as an
 /// expression: `written` is whichever of the two the param has.
-pub(crate) struct WireParam<'a> {
+pub struct WireParam<'a> {
     pub name: &'a str,
     /// A string literal is folded at build time and crosses as written.
     pub is_static_literal: bool,
@@ -152,7 +152,7 @@ impl<'a> WireParam<'a> {
     /// expr>`. The row and the column are what a refusal is placed by
     /// ([`crate::model::SCXMLModel::locate`]), which labels it with the
     /// document's own file, so none is named here.
-    pub(crate) fn location(&self) -> Option<crate::forge::error::SourceLocation> {
+    pub fn location(&self) -> Option<crate::forge::error::SourceLocation> {
         self.source_location.cloned().or_else(|| {
             self.spelling
                 .map(|spelling| crate::forge::error::SourceLocation {
@@ -209,7 +209,7 @@ impl<'a> WireParam<'a> {
     /// §scxml-5.7 admits exactly one of `expr` and `location` on a donedata
     /// `<param>`; an `expr` that is empty is no expression, and falls to the
     /// `location` the same way [`Self::of_param`] does.
-    pub(crate) fn of_done_param(param: &'a DoneDataParam) -> Self {
+    pub fn of_done_param(param: &'a DoneDataParam) -> Self {
         if let crate::model::PairOrigin::Content { expr, spelling } = &param.origin {
             return Self::of_content_field(
                 &param.name,
@@ -970,7 +970,7 @@ pub fn nested_blocks_proving<'a>(
 pub struct LoopWalk {
     /// The map or set variable the loop walks, and whether it walks a map or a
     /// set held at a key of it; `None` for a loop over a list.
-    pub(crate) map: Option<(String, bool)>,
+    pub map: Option<(String, bool)>,
     /// What each pass's item holds: an element of the list, the value of a
     /// map's entry, or a set's key. `None` for an `array` that names none of
     /// them, which the judge refuses.
@@ -1080,7 +1080,7 @@ pub fn statechart_record_alias(
 /// (docs/adr/0055), however it is parenthesised: what the lowering gives a
 /// place of a known optional type whole as its absent value
 /// ([`crate::forge::static_lowering::StaticTarget::optional_none`]).
-pub(crate) fn is_null_literal(written: &str) -> bool {
+pub fn is_null_literal(written: &str) -> bool {
     crate::forge::expr::parse_to_ast(written.trim())
         .is_ok_and(|ast| matches!(ast.kind, crate::forge::expr::ExprKind::NullLit))
 }
@@ -1574,9 +1574,9 @@ impl crate::forge::value_type::TypeIdentity for StatechartNames<'_> {
 /// the aliases are; two enums where neither scope reads the enum when the
 /// aliases are one. A test template's positions are told apart by the same
 /// reading (`crate::forge::test_template_check`).
-pub(crate) struct ScopedNames<'s> {
-    pub(crate) from: Option<&'s crate::forge::value_type::TypeScope>,
-    pub(crate) to: Option<&'s crate::forge::value_type::TypeScope>,
+pub struct ScopedNames<'s> {
+    pub from: Option<&'s crate::forge::value_type::TypeScope>,
+    pub to: Option<&'s crate::forge::value_type::TypeScope>,
 }
 
 impl crate::forge::value_type::TypeIdentity for ScopedNames<'_> {
@@ -4625,7 +4625,7 @@ impl<'a> Judge<'a> {
     }
 
     /// A `record:<alias>` variable built whole: one `<sce:set>` per field
-    /// of the schema `alias` names ([`crate::forge::generator::order_record_fields`],
+    /// of the schema `alias` names ([`crate::forge::algorithm_types::order_record_fields`],
     /// the rule an algorithm's record local keeps), each value judged against
     /// its field's type.
     fn record(
@@ -4646,7 +4646,7 @@ impl<'a> Judge<'a> {
             };
         };
         let declared: Vec<&str> = schema.fields.iter().map(|f| f.id.as_str()).collect();
-        let ordered = crate::forge::generator::order_record_fields(
+        let ordered = crate::forge::algorithm_types::order_record_fields(
             &var.record_fields,
             &declared,
             alias,
@@ -4765,7 +4765,7 @@ impl<'a> Judge<'a> {
         // record of entries is.
         let given = schema.given_fields();
         let declared: Vec<&str> = given.fields.iter().map(|f| f.id.as_str()).collect();
-        let ordered = crate::forge::generator::order_record_fields(
+        let ordered = crate::forge::algorithm_types::order_record_fields(
             &var.record_fields,
             &declared,
             alias,
@@ -5483,7 +5483,7 @@ impl<'a> Judge<'a> {
             ));
         };
         let declared: Vec<&str> = schema.fields.iter().map(|f| f.id.as_str()).collect();
-        let ordered = crate::forge::generator::order_record_fields(
+        let ordered = crate::forge::algorithm_types::order_record_fields(
             &fields,
             &declared,
             record,
@@ -6186,8 +6186,8 @@ impl<'a> Judge<'a> {
     ) -> Result<(), Located<ForgeError>> {
         let spelling = action.answers_spelling.as_ref();
         let reply = action.eventexpr.trim().is_empty()
-            && crate::mesh::pattern::detect_pattern(&action.event)
-                == Some(crate::mesh::pattern::CommunicationPattern::ServiceResponse);
+            && crate::communication_pattern::detect_pattern(&action.event)
+                == Some(crate::communication_pattern::CommunicationPattern::ServiceResponse);
         let peer = crate::host_processor_analyzer::is_static_mesh_send(action)
             || crate::host_processor_analyzer::is_static_instance_send(action)
             || (crate::host_processor_analyzer::may_name_a_mesh_peer(action)
@@ -8708,7 +8708,7 @@ impl<'a> Judge<'a> {
                 Some(
                     "a name that does not begin `sce_`, which the generated code keeps for its own",
                 )
-            } else if crate::generator::Language::ALL
+            } else if crate::language::Language::ALL
                 .iter()
                 .any(|l| crate::reader_names::is_reserved_word(*l, name))
             {

@@ -267,7 +267,7 @@ fn hold(label_ty: &str, tag_ty: &str, body: &str) -> (tempfile::TempDir, PathBuf
 /// parameter that takes as much, in both forms of the call, and refused where
 /// the parameter takes less, naming both bounds and the limit a name carries,
 /// as a parameter that states its bound is. Red where
-/// `AlgorithmTypes::type_ctx` (`sce-build/src/forge/generator.rs`) puts no
+/// `AlgorithmTypes::type_ctx` (`sce-build/crates/emit/src/forge/generator.rs`) puts no
 /// text local in `TypeCtx::stated_lengths`: every such call was refused as a
 /// string of no bound the build knows.
 #[test]

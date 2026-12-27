@@ -306,7 +306,7 @@ fn entry_identity(entry_label: &str, base_dir: &Path) -> Option<(PathBuf, String
 /// a hook of the document's view is shown the entries of both. Return every
 /// forge document the walk read, sorted — the transitive closure of
 /// `<sce:import>`, which callers surface as
-/// [`crate::generator::GeneratedOutput::deps`] so a build system can
+/// `generator::GeneratedOutput::deps` so a build system can
 /// invalidate on any of them.
 pub fn check(
     parsed: &ParsedForge,

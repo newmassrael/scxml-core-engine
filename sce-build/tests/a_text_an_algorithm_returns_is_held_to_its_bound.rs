@@ -234,7 +234,7 @@ fn compact(source: &str) -> String {
 /// though the algorithm declares no `may-fail`, and holds the text returned
 /// whole to the bound where it is returned. Turns red where the check is not
 /// written (`ReturnChannel::held_text`, and C11's arm of `ReturnChannel::value`,
-/// `sce-build/src/forge/generator.rs`), or where the signature of such an
+/// `sce-build/crates/emit/src/forge/generator.rs`), or where the signature of such an
 /// algorithm answers the text alone (`algorithm_answers_failure`).
 #[test]
 fn a_text_returned_whole_is_held_on_each_lane() {

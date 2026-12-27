@@ -19,6 +19,7 @@
 
 use crate::common;
 
+use sce_build::generator::LanguageTemplates;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 

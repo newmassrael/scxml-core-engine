@@ -18,8 +18,8 @@ use super::*;
 
 /// The identifier of the case `variant` of a union's type: the variant as an
 /// enum's Rust declaration spells it ([`crate::forge::enum_naming::variant_ident`]).
-pub(crate) fn rust_case_ident(variant: &str) -> String {
-    crate::forge::enum_naming::variant_ident(crate::generator::Language::Rust, "", variant)
+pub fn rust_case_ident(variant: &str) -> String {
+    crate::forge::enum_naming::variant_ident(crate::language::Language::Rust, "", variant)
 }
 
 /// The read of the record of the case `variant` where a test proved it, on a
@@ -27,15 +27,18 @@ pub(crate) fn rust_case_ident(variant: &str) -> String {
 pub(crate) fn rust_case_read(variant: &str) -> String {
     format!(
         "proven_{}",
-        crate::filters::to_snake_case(variant.to_string())
+        crate::letter_case::to_snake_case(variant.to_string())
     )
 }
 
 /// The view of the record of the case `variant` on a union's unit
 /// (docs/adr/0092, section 7, the Rust row): `as_<case>(&self) -> Option<&R>`,
 /// `None` in another case, so the unit holds no panic.
-pub(crate) fn rust_case_view(variant: &str) -> String {
-    format!("as_{}", crate::filters::to_snake_case(variant.to_string()))
+pub fn rust_case_view(variant: &str) -> String {
+    format!(
+        "as_{}",
+        crate::letter_case::to_snake_case(variant.to_string())
+    )
 }
 
 /// The forge runtime's read of a case a test of the union's tag proved, over the
@@ -48,7 +51,7 @@ const RUST_UNION_CASE_PROVEN: &str = "sce_forge_runtime::union_case::proven";
 pub(crate) fn rust_shared_read(field: &str) -> String {
     format!(
         "proven_field_{}",
-        crate::filters::to_snake_case(field.to_string())
+        crate::letter_case::to_snake_case(field.to_string())
     )
 }
 
@@ -64,8 +67,8 @@ const RUST_UNION_DERIVED_METHODS: &[&str] = &["clone", "clone_from", "eq", "ne",
 /// is no Rust identifier, one `r#` cannot escape (`self`, `Self`, `super`,
 /// `crate`), and one that would hide a derived method
 /// ([`RUST_UNION_DERIVED_METHODS`]).
-pub(crate) fn rust_union_tag_method(tag: &str) -> Option<String> {
-    let snake = crate::filters::to_snake_case(tag.to_string());
+pub fn rust_union_tag_method(tag: &str) -> Option<String> {
+    let snake = crate::letter_case::to_snake_case(tag.to_string());
     let mut chars = snake.chars();
     let identifier = chars
         .next()
@@ -78,11 +81,13 @@ pub(crate) fn rust_union_tag_method(tag: &str) -> Option<String> {
     {
         return None;
     }
-    Some(if crate::filters::RUST_KEYWORDS.contains(&snake.as_str()) {
-        format!("r#{snake}")
-    } else {
-        snake
-    })
+    Some(
+        if crate::language_words::RUST_KEYWORDS.contains(&snake.as_str()) {
+            format!("r#{snake}")
+        } else {
+            snake
+        },
+    )
 }
 
 /// The Rust spelling of what follows a union's value to read `member` where
@@ -91,7 +96,7 @@ pub(crate) fn rust_union_tag_method(tag: &str) -> Option<String> {
 /// left, read through that case's proven read, a place as a record's field
 /// is; or the accessor of a field several cases share. `Err` as
 /// [`union_member_of`]'s, and for a tag's key no Rust method is named by.
-pub(crate) fn rust_union_member(
+pub fn rust_union_member(
     union: &ScopedUnion,
     left: &[&ScopedCase],
     member: &str,
@@ -161,9 +166,9 @@ pub(crate) fn rust_union_member_place(
 /// narrowing proved is never taken, is `None`. The unit's views are total, so
 /// the one arm no run reaches is the runtime's. A case's record is the payload
 /// type its event schema's unit declares, whose fields are named in snake case
-/// ([`crate::forge::generator::event_schema_field_ident`]). `Err` as
+/// ([`crate::forge::local_spelling::event_schema_field_ident`]). `Err` as
 /// [`unit_union_member_of`]'s, and for a tag's key no Rust method is named by.
-pub(crate) fn rust_unit_union_read(
+pub fn rust_unit_union_read(
     holder: &str,
     ty: &str,
     union: &ScopedUnion,
@@ -171,8 +176,10 @@ pub(crate) fn rust_unit_union_read(
     member: &str,
 ) -> Result<String, String> {
     use crate::forge::expr::rust_tree::{RustArm, RustExpr, RustUnOp};
-    let field =
-        crate::forge::generator::event_schema_field_ident(member, crate::generator::Language::Rust);
+    let field = crate::forge::local_spelling::event_schema_field_ident(
+        member,
+        crate::language::Language::Rust,
+    );
     let held = || RustExpr::atom(holder);
     let read = match unit_union_member_of(union, left, member)? {
         UnionMember::Tag => rust_union_tag_method(member)
@@ -277,7 +284,7 @@ fn rust_script_object(members: &[(String, String)]) -> String {
 /// fields of the case's record (docs/adr/0092, section 2.1), as the runtime's
 /// `union_json` writes the same value.
 fn rust_script_union(held: &Held, ty: &str, tag: &str, arms: &[UnionWriteArm]) -> String {
-    let tag = crate::filters::escape_rust(tag.to_string());
+    let tag = crate::literal_escape::escape_rust(tag.to_string());
     let arms: String = arms
         .iter()
         .map(|arm| {
@@ -285,7 +292,7 @@ fn rust_script_union(held: &Held, ty: &str, tag: &str, arms: &[UnionWriteArm]) -
                 tag.clone(),
                 format!(
                     "{RUST_SCRIPT_VALUE}::String(\"{}\".to_string())",
-                    crate::filters::escape_rust(arm.variant.clone())
+                    crate::literal_escape::escape_rust(arm.variant.clone())
                 ),
             );
             match &arm.fields {
@@ -328,7 +335,7 @@ fn rust_copied(held: &Held) -> String {
 /// forge unit names the same types through the forge runtime's re-export
 /// (`::sce_forge_runtime::portable`, docs/adr/0053, amendment of 2026-12-07);
 /// the two paths are one type.
-pub(crate) const RUST_PORTABLE: &str = "::sce_rust_runtime::portable";
+pub const RUST_PORTABLE: &str = "::sce_rust_runtime::portable";
 
 /// The storage every collection a generated Rust unit holds is named in
 /// (docs/adr/0086, section 16.3): one identifier per module, which a machine
@@ -336,7 +343,7 @@ pub(crate) const RUST_PORTABLE: &str = "::sce_rust_runtime::portable";
 /// schema unit's record, an algorithm and a union that hold a collection take
 /// as their type parameter, so a value crosses between them in the storage its
 /// holder chose.
-pub(crate) const RUST_STORAGE: &str = "SceStorage";
+pub const RUST_STORAGE: &str = "SceStorage";
 
 /// The storage a Rust machine of the platform class `class` declares
 /// [`RUST_STORAGE`] as (docs/adr/0086, section 16.3, item 2): `Heap`, grown as
@@ -344,7 +351,7 @@ pub(crate) const RUST_STORAGE: &str = "SceStorage";
 /// (`ap`); `Inline`, each bound reserved in the machine, on a microcontroller
 /// (`mcu`) and for a machine generated with no deployment, which every target
 /// holds.
-pub(crate) fn rust_machine_storage(class: Option<crate::mesh::deploy::PlatformClass>) -> String {
+pub fn rust_machine_storage(class: Option<crate::platform_class::PlatformClass>) -> String {
     let marker = if rust_machine_keeps_inline(class) {
         "Inline"
     } else {
@@ -359,17 +366,17 @@ pub(crate) fn rust_machine_storage(class: Option<crate::mesh::deploy::PlatformCl
 /// enum is as large as its largest event by design, the bound a build reserves
 /// without allocating (`rust/state_machine.rs.jinja2` allows
 /// `clippy::large_enum_variant` for it, and for no other machine).
-pub(crate) fn rust_machine_keeps_inline(class: Option<crate::mesh::deploy::PlatformClass>) -> bool {
+pub fn rust_machine_keeps_inline(class: Option<crate::platform_class::PlatformClass>) -> bool {
     match class {
-        Some(crate::mesh::deploy::PlatformClass::Ap) => false,
-        Some(crate::mesh::deploy::PlatformClass::Mcu) | None => true,
+        Some(crate::platform_class::PlatformClass::Ap) => false,
+        Some(crate::platform_class::PlatformClass::Mcu) | None => true,
     }
 }
 
 /// The type a Rust machine holds a list of at most `max` values held in `elem`
 /// in, every place alike (docs/adr/0086, section 7.4): a variable, a record's
 /// field and a payload's, so two places of one list type are one Rust type.
-pub(crate) fn rust_bounded_list(elem: &str, max: u32) -> String {
+pub fn rust_bounded_list(elem: &str, max: u32) -> String {
     format!("{RUST_PORTABLE}::BoundedList<{elem}, {max}, {RUST_STORAGE}>")
 }
 
@@ -378,20 +385,20 @@ pub(crate) fn rust_bounded_list(elem: &str, max: u32) -> String {
 /// machine's own ([`RUST_STORAGE`]) where a value is read into a place of the
 /// machine, and the heap where a link's row is lifted into the record a post
 /// would copy it into (docs/adr/0111, amendment of 2026-12-09).
-pub(crate) fn rust_read_text(max: u32, value: &str, storage: &str) -> String {
+pub fn rust_read_text(max: u32, value: &str, storage: &str) -> String {
     format!("{value}.text::<{max}, {storage}>()")
 }
 
 /// [`rust_read_text`] for a regular expression supplied at run time
 /// (docs/adr/0149, D3): the runtime's reader checks the text against
 /// RFC 9485's grammar and the bound `states` of its Thompson automaton.
-pub(crate) fn rust_read_regexp(max: u32, states: u32, value: &str, storage: &str) -> String {
+pub fn rust_read_regexp(max: u32, states: u32, value: &str, storage: &str) -> String {
     format!("{value}.regexp::<{max}, {storage}>({states})")
 }
 
 /// [`rust_read_text`] for a byte string of at most `max` bytes, answered as
 /// the portable `SceBytes` held in `storage`.
-pub(crate) fn rust_read_bytes(max: u32, value: &str, storage: &str) -> String {
+pub fn rust_read_bytes(max: u32, value: &str, storage: &str) -> String {
     format!("{value}.bytes::<{max}, {storage}>()")
 }
 
@@ -403,12 +410,7 @@ pub(crate) fn rust_read_bytes(max: u32, value: &str, storage: &str) -> String {
 /// type that names the comparison the map is walked in
 /// (`StaticTarget::map_order`, docs/adr/0207, D1), written after the storage;
 /// a map of the order its keys were put names none, the runtime's default.
-pub(crate) fn rust_map_type(
-    key: &str,
-    value: Option<&str>,
-    bound: &str,
-    order: Option<&str>,
-) -> String {
+pub fn rust_map_type(key: &str, value: Option<&str>, bound: &str, order: Option<&str>) -> String {
     let order = order.map(|order| format!(", {order}")).unwrap_or_default();
     match value {
         Some(value) => {
@@ -432,19 +434,19 @@ const RUST_MAP_SEEDS: &str = "sce_map_seeds";
 /// seeds it draws where it is built ([`RUST_MAP_SEEDS`]): one spelling for a
 /// map variable and for a map or a set a field of a record variable holds
 /// (docs/adr/0108, D13 item 2), its type the place's.
-pub(crate) fn rust_empty_map() -> String {
+pub fn rust_empty_map() -> String {
     format!("::sce_rust_runtime::FromSeed::from_seed({RUST_MAP_SEEDS}.draw())")
 }
 
 /// The type a Rust machine holds a text of at most `max` bytes in, every place
 /// alike (docs/adr/0086, section 7.4).
-pub(crate) fn rust_text_type(max: u32) -> String {
+pub fn rust_text_type(max: u32) -> String {
     format!("{RUST_PORTABLE}::SceString<{max}, {RUST_STORAGE}>")
 }
 
 /// The type a Rust machine holds a byte string of at most `max` bytes in,
 /// every place alike (docs/adr/0086, section 7.4).
-pub(crate) fn rust_bytes_type(max: u32) -> String {
+pub fn rust_bytes_type(max: u32) -> String {
     format!("{RUST_PORTABLE}::SceBytes<{max}, {RUST_STORAGE}>")
 }
 
@@ -454,7 +456,7 @@ pub(crate) fn rust_bytes_type(max: u32) -> String {
 /// the runtime crate the unit names it through, `::sce_rust_runtime` for a
 /// machine and `::sce_forge_runtime` for a schema's unit; the two paths are one
 /// type, as [`RUST_PORTABLE`]'s are.
-pub(crate) fn rust_json_object_type(
+pub fn rust_json_object_type(
     ty: &crate::forge::value_type::JsonObjectType,
     runtime: &str,
 ) -> String {
@@ -479,7 +481,7 @@ pub(crate) fn rust_read_json_object(
 /// forge runtime (`::sce_forge_runtime::portable::decimal`), its coefficient in
 /// the narrowest of `i32`, `i64` and `i128` that holds every value of the
 /// type, and its precision and scale its parameters, so the type carries them.
-pub(crate) fn rust_decimal_type(decimal: crate::forge::value_type::DecimalType) -> String {
+pub fn rust_decimal_type(decimal: crate::forge::value_type::DecimalType) -> String {
     let carrier = match decimal.precision() {
         0..=9 => "Decimal32",
         10..=18 => "Decimal64",
@@ -494,7 +496,7 @@ pub(crate) fn rust_decimal_type(decimal: crate::forge::value_type::DecimalType) 
 
 /// The empty list a Rust machine starts a list variable at, its element and
 /// bound taken from the place ([`rust_bounded_list`]).
-pub(crate) const RUST_EMPTY_LIST: &str = "::sce_rust_runtime::portable::BoundedList::new()";
+pub const RUST_EMPTY_LIST: &str = "::sce_rust_runtime::portable::BoundedList::new()";
 
 /// The runtime module a Rust machine's saved state is written and read by.
 const RUST_SAVED: &str = "::sce_rust_runtime::saved_state";
@@ -713,7 +715,7 @@ pub(crate) fn rust_regexp_check(
 /// (a reference to the payload's record) at the path of its id: one block of
 /// statements per field that holds a regular expression at any depth, in the
 /// schema's order. Empty for a payload that holds none.
-pub(crate) fn rust_regexp_checks(
+pub fn rust_regexp_checks(
     held: HeldRecord<'_>,
     payload: &str,
     names: (&dyn RecordEnv, &BTreeMap<String, MachineEnum>),
@@ -725,7 +727,7 @@ pub(crate) fn rust_regexp_checks(
         if let Some(check) = rust_regexp_check(
             &field.sce_type,
             Some(held.alias),
-            &format!("\"{}\"", crate::filters::escape_rust(id.clone())),
+            &format!("\"{}\"", crate::literal_escape::escape_rust(id.clone())),
             &format!("&{payload}.{id}"),
             0,
             names,
@@ -739,7 +741,7 @@ pub(crate) fn rust_regexp_checks(
 
 impl ComposedSpelling for RustComposed<'_> {
     fn scalar_type(&self, ty: &SceType) -> String {
-        crate::forge::generator::rust_type(ty).to_string()
+        crate::forge::type_spelling::rust_type(ty).to_string()
     }
     // The portable bounded storage, `N` on the type (docs/adr/0086, section 7.1).
     fn text_type(&self, max: u32) -> String {
@@ -761,7 +763,7 @@ impl ComposedSpelling for RustComposed<'_> {
         format!(
             "{}{}Record",
             self.machine,
-            crate::filters::to_pascal_case(alias.to_string())
+            crate::letter_case::to_pascal_case(alias.to_string())
         )
     }
     // Owned and compared whole, as a record of entries that owns a buffer is;
@@ -813,7 +815,7 @@ impl ComposedSpelling for RustComposed<'_> {
     // handed, named `what`, as `record_field` reads every other field
     // ([`rust_saved_read`]).
     fn saved_field_read(&self, ty: &ValueType, id: &str) -> Option<String> {
-        let key = crate::filters::escape_rust(id.to_string());
+        let key = crate::literal_escape::escape_rust(id.to_string());
         rust_saved_read(
             ty,
             &format!("{RUST_SAVED}::record_member(value, what, \"{key}\")?"),
@@ -831,11 +833,11 @@ impl ComposedSpelling for RustComposed<'_> {
             SceType::Int64 => format!("{value}.signed64()"),
             SceType::Uint8 | SceType::Uint16 | SceType::Uint32 => format!(
                 "{value}.unsigned::<{}>()",
-                crate::forge::generator::rust_type(ty)
+                crate::forge::type_spelling::rust_type(ty)
             ),
             SceType::Int8 | SceType::Int16 | SceType::Int32 => format!(
                 "{value}.signed::<{}>()",
-                crate::forge::generator::rust_type(ty)
+                crate::forge::type_spelling::rust_type(ty)
             ),
             SceType::Float32 => format!("{value}.float32()"),
             SceType::Float64 => format!("{value}.float64()"),
@@ -853,7 +855,7 @@ impl ComposedSpelling for RustComposed<'_> {
             .map(|(declared, ident)| {
                 format!(
                     "\"{}\" => Ok({}::{ident}), ",
-                    crate::filters::escape_rust(declared.clone()),
+                    crate::literal_escape::escape_rust(declared.clone()),
                     held.ty
                 )
             })
@@ -861,7 +863,7 @@ impl ComposedSpelling for RustComposed<'_> {
         format!(
             "{value}.name().and_then(|name| match name {{ {arms}other => \
              Err({value}.unknown_variant(other, \"{}\")) }})",
-            crate::filters::escape_rust(held.alias.clone())
+            crate::literal_escape::escape_rust(held.alias.clone())
         )
     }
     // The runtime's reader answers the portable `SceString<N>` itself, the one
@@ -913,7 +915,7 @@ impl ComposedSpelling for RustComposed<'_> {
             |json| {
                 format!(
                     "Some(\"{}\")",
-                    crate::filters::escape_rust(json.to_string())
+                    crate::literal_escape::escape_rust(json.to_string())
                 )
             },
         );
@@ -1108,7 +1110,7 @@ impl ComposedSpelling for RustComposed<'_> {
     }
 
     // A record's unit names its fields in snake case
-    // ([`crate::forge::generator::event_schema_field_ident`]), and holds a
+    // ([`crate::forge::local_spelling::event_schema_field_ident`]), and holds a
     // number, a `bool`, a text, a byte string, and a list or an optional value
     // of them, in the machine's own types: the portable crate's bounded
     // storage, which the unit names as `::sce_forge_runtime::portable` and the
@@ -1119,9 +1121,9 @@ impl ComposedSpelling for RustComposed<'_> {
         Some(format!(
             "{}.{}",
             held.text,
-            crate::forge::generator::event_schema_field_ident(
+            crate::forge::local_spelling::event_schema_field_ident(
                 field,
-                crate::generator::Language::Rust
+                crate::language::Language::Rust
             )
         ))
     }
@@ -1144,8 +1146,8 @@ impl ComposedSpelling for RustComposed<'_> {
     // (`StaticTarget::enum_crossing`): exhaustive, so a variant either side
     // gains is a build error.
     fn unit_enum(&self, machine: &MachineEnum, document: &str, held: &Held) -> Option<String> {
-        use crate::generator::Language;
-        let unit = crate::forge::generator::enum_qualified_type(document, Language::Rust);
+        use crate::language::Language;
+        let unit = crate::forge::unit_names::enum_qualified_type(document, Language::Rust);
         let arms: Vec<String> = machine
             .variants
             .iter()
@@ -1177,12 +1179,12 @@ impl ComposedSpelling for RustComposed<'_> {
         union: &ScopedUnion,
         arms: &[UnitUnionArm],
     ) -> Option<String> {
-        use crate::generator::Language;
-        let unit = crate::forge::generator::union_unit_type(&union.name, Language::Rust);
+        use crate::language::Language;
+        let unit = crate::forge::unit_names::union_unit_type(&union.name, Language::Rust);
         let arms: String = arms
             .iter()
             .map(|arm| {
-                let case = crate::forge::generator::algorithm_union_case(
+                let case = crate::forge::algorithm_types::algorithm_union_case(
                     Language::Rust,
                     &unit,
                     &arm.variant,
@@ -1231,7 +1233,7 @@ impl ComposedSpelling for RustComposed<'_> {
         format!(
             "{}{}Union",
             self.machine,
-            crate::filters::to_pascal_case(name.to_string())
+            crate::letter_case::to_pascal_case(name.to_string())
         )
     }
     fn union_case_ident(&self, variant: &str) -> String {
@@ -1251,13 +1253,13 @@ impl ComposedSpelling for RustComposed<'_> {
     // `unreachable!()`, the one place they are written (as a proven optional
     // is read through the runtime's one `proven`, docs/adr/0055, section 5).
     fn union_def(&self, def: &UnionDef) -> String {
-        let name = crate::filters::escape_rust(def.name.clone());
+        let name = crate::literal_escape::escape_rust(def.name.clone());
         let others = |covered: usize, variant: &str| {
             if covered < def.cases.len() {
                 format!(
                     "            _ => unreachable!(\"a value of {{}} read as {{}} is in another \
                      case\", \"{name}\", \"{}\"),\n",
-                    crate::filters::escape_rust(variant.to_string())
+                    crate::literal_escape::escape_rust(variant.to_string())
                 )
             } else {
                 String::new()
@@ -1368,7 +1370,7 @@ impl ComposedSpelling for RustComposed<'_> {
             .collect();
         format!(
             "{value}.union(\"{}\", |v| {}, |sce_case, v| match sce_case {{ {arms}}})",
-            crate::filters::escape_rust(read.tag.to_string()),
+            crate::literal_escape::escape_rust(read.tag.to_string()),
             read.tag_reader
         )
     }
@@ -1378,11 +1380,11 @@ impl ComposedSpelling for RustComposed<'_> {
         if self.carrier == RustCarrier::ScriptValue {
             return rust_script_union(held, ty, tag, arms);
         }
-        let tag = crate::filters::escape_rust(tag.to_string());
+        let tag = crate::literal_escape::escape_rust(tag.to_string());
         let arms: String = arms
             .iter()
             .map(|arm| {
-                let variant = crate::filters::escape_rust(arm.variant.clone());
+                let variant = crate::literal_escape::escape_rust(arm.variant.clone());
                 match &arm.fields {
                     Some(fields) => {
                         let members: Vec<String> = fields
@@ -1449,7 +1451,7 @@ mod tests {
     fn the_rust_row_lowers_every_composed_position_and_holds_a_union() {
         use crate::forge::event_schema_check::ComposedLowering;
         assert_eq!(
-            ComposedLowering::of(crate::generator::Language::Rust),
+            ComposedLowering::of(crate::language::Language::Rust),
             ComposedLowering {
                 name: "rust",
                 reads: true,

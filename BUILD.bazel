@@ -15,8 +15,8 @@ load("//tools/bazel/trees:runtime_swift.bzl", "RUNTIME_SWIFT")
 # The members of the generator's witness that are in this package
 # (`WITNESS_FILES` and `WITNESS_TREES` of sce-build/src/generator_witness.rs),
 # which sce-build's build script reads to name the generator by its sources, and
-# those of its core (//sce-build/src) and its judges (//sce-build/crates/formal)
-# copy for their libraries to compile in. A member the script is not given would
+# those of its core (//sce-build/src), its printers (//sce-build/crates/emit) and its
+# judges (//sce-build/crates/formal) copy for their libraries to compile in. A member the script is not given would
 # leave the binary unnamed (`unavailable`), so the parity test
 # (sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs) holds
 # every member to a filegroup that gives it.
@@ -89,21 +89,26 @@ filegroup(
     ] + glob(["stdlib/**"]),
     visibility = [
         "//sce-build:__pkg__",
+        "//sce-build/crates/emit:__pkg__",
         "//sce-build/crates/formal:__pkg__",
         "//sce-build/src:__pkg__",
     ],
 )
 
-# The run-time files the core's build script compiles in beside the witness: the
-# template tree (`RUN_TIME_TREE`) and the schemas a run validates against
-# (`RUN_TIME_SCHEMAS`).
+# The run-time files the generator compiles in beside the witness: the template
+# tree (`RUN_TIME_TREE`), which the printers' build script embeds and the core's reads
+# names off, and the schemas a run validates against (`RUN_TIME_SCHEMAS`), which
+# the core's embeds and the printers' digests beside the tree.
 filegroup(
     name = "run_time",
     srcs = glob(["tools/codegen/templates/**/*.jinja2"]) + [
         "schemas/sce-forge-ext.xsd",
         "schemas/sce-forge.xsd",
     ],
-    visibility = ["//sce-build/src:__pkg__"],
+    visibility = [
+        "//sce-build/crates/emit:__pkg__",
+        "//sce-build/src:__pkg__",
+    ],
 )
 
 # The generated trees, each declared by a file of tools/bazel/trees and named as

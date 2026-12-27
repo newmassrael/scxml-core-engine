@@ -58,7 +58,7 @@ fn holds(text: &str, needle: &str) {
 
 const SHAPE: &str = "union_shape_minimal_t";
 
-/// Pinned by `render_union_c11` (`sce-build/src/forge/generator.rs`) and
+/// Pinned by `render_union_c11` (`sce-build/crates/emit/src/forge/generator.rs`) and
 /// `tools/codegen/templates/forge/c/union.h.jinja2`, over the spellings a C11
 /// machine's union is named by (`composed_lowering/c11.rs`).
 #[test]
@@ -95,7 +95,7 @@ fn a_c11_unit_holds_a_union_as_a_struct_of_its_tag_and_its_cases() {
 
 /// Pinned by `c11_unit_union_read` (`sce-build/src/forge/composed_lowering/c11.rs`),
 /// its arm in `lower_union_reads` (`sce-build/src/forge/expr.rs`) and the C11
-/// arm of `unreached_end` (`sce-build/src/forge/generator.rs`).
+/// arm of `unreached_end` (`sce-build/crates/emit/src/forge/generator.rs`).
 #[test]
 fn a_c11_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
     let (file, text) = unit("algorithm_shape_extent.scxml");
@@ -122,7 +122,7 @@ fn a_c11_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
 /// `sce/portability.h` for the `SCE_UNREACHED` that closes the body, as no
 /// union's unit does it here. Pinned by `algorithm_end::check_algorithm`, the
 /// C11 arm of `unreached_end` and `ends_unreached` in the context of the
-/// algorithm's template (`sce-build/src/forge/generator.rs`,
+/// algorithm's template (`sce-build/crates/emit/src/forge/generator.rs`,
 /// `tools/codegen/templates/forge/c/algorithm.h.jinja2`).
 #[test]
 fn a_c11_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
@@ -139,7 +139,7 @@ fn a_c11_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
 }
 
 /// Pinned by the C11 arms of `algorithm_union_case` and of the union local's
-/// lowering (`lower_algorithm_stmt`, `sce-build/src/forge/generator.rs`), and
+/// lowering (`lower_algorithm_stmt`, `sce-build/crates/emit/src/forge/generator.rs`), and
 /// by `c11_returned_in_place`.
 #[test]
 fn a_c11_algorithm_returns_a_union_it_was_given_or_built() {

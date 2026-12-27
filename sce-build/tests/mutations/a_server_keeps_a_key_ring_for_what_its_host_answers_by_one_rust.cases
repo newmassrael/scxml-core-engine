@@ -16,13 +16,13 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-gen-core --lib mesh::server_program
-mutation_targets sce-build/src/mesh/server_program.rs
+mutation_tests -p sce-gen-emit --lib mesh::server_program
+mutation_targets sce-build/crates/emit/src/mesh/server_program.rs
 mutation_targets sce-build/src/forge/standard_host.rs
-mutation_oracles sce-build/src/mesh/server_program.rs
+mutation_oracles sce-build/crates/emit/src/mesh/server_program.rs
 
 mutation_case "a server keeps a ring only to seal and to sign" <<'PY'
-edit("sce-build/src/mesh/server_program.rs",
+edit("sce-build/crates/emit/src/mesh/server_program.rs",
      r'''signed || by_key_ring || exchanging,''',
      r'''signed || (signed && by_key_ring) || exchanging,''')
 PY

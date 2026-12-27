@@ -25,7 +25,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build -p sce-gen-core --lib --test a_key_written_twice_is_refused --test a_sidecar_is_refused_unless_it_is_its_manifests_own
-mutation_targets sce-build/src/strict_json.rs sce-build/src/scenario_set.rs sce-build/src/scenario_judge.rs sce-build/src/authoring_profile.rs sce-build/src/acceptance_record.rs sce-build/src/requirement_manifest.rs sce-build/src/requirement_sidecar.rs
+mutation_targets sce-build/src/strict_json.rs sce-build/crates/emit/src/scenario_set.rs sce-build/crates/emit/src/scenario_judge.rs sce-build/crates/emit/src/authoring_profile.rs sce-build/crates/emit/src/acceptance_record.rs sce-build/crates/emit/src/requirement_manifest.rs sce-build/crates/emit/src/requirement_sidecar.rs
 mutation_oracles sce-build/src/strict_json.rs sce-build/tests/a_key_written_twice_is_refused.rs sce-build/tests/a_sidecar_is_refused_unless_it_is_its_manifests_own.rs
 
 # ── The refusal itself ──────────────────────────────────────────────
@@ -57,37 +57,37 @@ PY
 # ── Each reader of an owner's file goes through it ──────────────────
 
 mutation_case "the scenario set is read without the refusal" <<'PY'
-edit("sce-build/src/scenario_set.rs",
+edit("sce-build/crates/emit/src/scenario_set.rs",
      "            crate::strict_json::from_str(raw).map_err(|source| ScenarioSetError::Parse {",
      "            serde_json::from_str(raw).map_err(|source| ScenarioSetError::Parse {")
 PY
 
 mutation_case "the observation trace is read without the refusal" <<'PY'
-edit("sce-build/src/scenario_judge.rs",
+edit("sce-build/crates/emit/src/scenario_judge.rs",
      "            crate::strict_json::from_str(raw).map_err(|source| TraceError::Parse {",
      "            serde_json::from_str(raw).map_err(|source| TraceError::Parse {")
 PY
 
 mutation_case "the authoring profile is read without the refusal" <<'PY'
-edit("sce-build/src/authoring_profile.rs",
+edit("sce-build/crates/emit/src/authoring_profile.rs",
      "        let document: serde_json::Value = crate::strict_json::from_str(text).map_err(shape)?;",
      "        let document: serde_json::Value = serde_json::from_str(text).map_err(shape)?;")
 PY
 
 mutation_case "the acceptance record is read without the refusal" <<'PY'
-edit("sce-build/src/acceptance_record.rs",
+edit("sce-build/crates/emit/src/acceptance_record.rs",
      "            crate::strict_json::from_str(text).map_err(|e| RecordError::Format {",
      "            serde_json::from_str(text).map_err(|e| RecordError::Format {")
 PY
 
 mutation_case "the requirement manifest is read without the refusal" <<'PY'
-edit("sce-build/src/requirement_manifest.rs",
+edit("sce-build/crates/emit/src/requirement_manifest.rs",
      "            crate::strict_json::from_str(raw).map_err(|source| ManifestError::Parse {",
      "            serde_json::from_str(raw).map_err(|source| ManifestError::Parse {")
 PY
 
 mutation_case "the requirement sidecar is read without the refusal" <<'PY'
-edit("sce-build/src/requirement_sidecar.rs",
+edit("sce-build/crates/emit/src/requirement_sidecar.rs",
      "            crate::strict_json::from_str(raw).map_err(|source| SidecarError::Parse {",
      "            serde_json::from_str(raw).map_err(|source| SidecarError::Parse {")
 PY

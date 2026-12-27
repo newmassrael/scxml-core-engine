@@ -107,7 +107,7 @@ use crate::forge::model::{EntryType, SceType};
 use crate::forge::term::{Atom, Term};
 use crate::nesting::{Depth, TooDeep};
 
-mod json_object;
+pub mod json_object;
 mod node_bound;
 
 pub use json_object::{
@@ -3371,7 +3371,7 @@ pub fn json_object_unserved(place: &str, lane: &str) -> String {
 }
 
 /// [`json_object_unserved`] for the backend `lang`.
-pub fn json_object_unserved_on(place: &str, lang: crate::generator::Language) -> String {
+pub fn json_object_unserved_on(place: &str, lang: crate::language::Language) -> String {
     json_object_unserved(
         place,
         &format!(
@@ -3506,7 +3506,7 @@ pub const DECIMAL_LANES: &str = "docs/adr/0162, D12";
 /// [`crate::forge::codegen_matrix::DECIMAL_BACKENDS`] lists, named here from
 /// that one table. One wording for every lane's refusal, as
 /// [`union_unlowered`] is for a union.
-pub fn decimal_unserved_on(place: &str, lang: crate::generator::Language) -> String {
+pub fn decimal_unserved_on(place: &str, lang: crate::language::Language) -> String {
     decimal_unserved(
         place,
         &format!(

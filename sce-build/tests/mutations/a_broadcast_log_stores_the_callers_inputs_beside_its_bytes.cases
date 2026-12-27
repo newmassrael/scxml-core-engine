@@ -13,8 +13,8 @@
 # `1 + CONTEXT_WORDS + ceil(MAX_ENCODED_BYTES / 8)` words. The numbers are decided once, in
 # Rust, and every language's template reads them:
 #
-# - `BroadcastLogElementFacts::flag_words` and `context_words` (`sce-build/src/lib.rs`);
-# - `broadcast_log_context_value` (`sce-build/src/forge/generator.rs`), which turns them into
+# - `BroadcastLogElementFacts::flag_words` and `context_words` (`sce-build/crates/emit/src/lib.rs`);
+# - `broadcast_log_context_value` (`sce-build/crates/emit/src/forge/generator.rs`), which turns them into
 #   the `word`, `shift`, `tag_word`, `payload_start` and `present` a template prints, and
 #   the word width each renderer passes it;
 # - the words the C11 renderer counts to refuse an entry its 32-bit count cannot hold.
@@ -38,7 +38,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test broadcast_log_kind
-mutation_targets sce-build/src/lib.rs sce-build/src/forge/generator.rs
+mutation_targets sce-build/src/compile_options.rs sce-build/crates/emit/src/forge/generator.rs
 
 # --- How many words the context takes ---
 
@@ -49,7 +49,7 @@ mutation_targets sce-build/src/lib.rs sce-build/src/forge/generator.rs
 # `(0, 0)`; and by `rust_stores_the_flag_inputs_an_element_asks_its_caller_for`, which holds
 # `pub const CONTEXT_WORDS: usize = 1;`.
 mutation_case "the flag words are the flags divided by the word width and rounded down" <<'PY'
-edit("sce-build/src/lib.rs",
+edit("sce-build/src/compile_options.rs",
      r'''(self.caller_flag_inputs.len() as u32).div_ceil(word_bits)''',
      r'''(self.caller_flag_inputs.len() as u32) / word_bits''')
 PY
@@ -59,7 +59,7 @@ PY
 # Killed by the same unit test: its row of 64 flags expects one flag word and gets two
 # (`(64 + 1).div_ceil(64)`).
 mutation_case "a word that holds exactly as many flags as it has bits is two words" <<'PY'
-edit("sce-build/src/lib.rs",
+edit("sce-build/src/compile_options.rs",
      r'''(self.caller_flag_inputs.len() as u32).div_ceil(word_bits)''',
      r'''((self.caller_flag_inputs.len() as u32) + 1).div_ceil(word_bits)''')
 PY
@@ -71,7 +71,7 @@ PY
 # `rust_stores_the_flags_and_the_tag_of_an_element_in_context_words_of_their_own`, which
 # holds `pub const CONTEXT_WORDS: usize = 2;`.
 mutation_case "the context words do not count the word that holds the tag" <<'PY'
-edit("sce-build/src/lib.rs",
+edit("sce-build/src/compile_options.rs",
      r'''self.flag_words(word_bits) + u32::from(self.caller_variant_tag)''',
      r'''self.flag_words(word_bits)''')
 PY
@@ -85,7 +85,7 @@ PY
 # flags and a tag hold `entry[1 + 1] = u64::from(EventRecord::tag_of(element));` and
 # `let tag = entry[1 + 1] as u8;`, and the mutant prints `entry[1 + 0]` for both.
 mutation_case "the tag is stored at the first context word, over the flags" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        tag_word => flag_words,''',
      r'''        tag_word => 0,''')
 PY
@@ -96,7 +96,7 @@ PY
 # (`entry[1 + 0] = u64::from(EventRecord::tag_of(element));`, which the mutant prints as
 # `entry[1 + 1]`).
 mutation_case "the tag is stored one word after the context words" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        tag_word => flag_words,''',
      r'''        tag_word => context_words,''')
 PY
@@ -107,7 +107,7 @@ PY
 # `entry[2 + index / 8] |= u64::from(*byte)` and gets `entry[1 + index / 8]`, and by every
 # `*_stores_*` test of the other languages.
 mutation_case "the payload starts at the first context word" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        payload_start => 1 + context_words,''',
      r'''        payload_start => 1,''')
 PY
@@ -117,7 +117,7 @@ PY
 # `rust_stores_the_flags_and_the_tag_of_an_element_in_context_words_of_their_own`: the
 # bytes of two flags and a tag start at word 3, and the mutant prints `entry[2 + index / 8]`.
 mutation_case "the payload starts before the word that holds the tag" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        payload_start => 1 + context_words,''',
      r'''        payload_start => 1 + flag_words,''')
 PY
@@ -127,7 +127,7 @@ PY
 # `the_narrow_row_stores_the_context_in_32_bit_words`, which holds
 # `entry[1 + 1] |= u32::from(flags.f32) << 0;` (the mutant prints `entry[1 + 0]`).
 mutation_case "a flag's word is its index modulo the word width" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                word => index / word_bits,''',
      r'''                word => index % word_bits,''')
 PY
@@ -139,7 +139,7 @@ PY
 # `rust_stores_the_flags_and_the_tag_of_an_element_in_context_words_of_their_own`
 # (`... flags.t) << 1;`).
 mutation_case "a flag's bit is its index divided by the word width" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''                shift => index % word_bits,''',
      r'''                shift => index / word_bits,''')
 PY
@@ -151,7 +151,7 @@ PY
 # `a_tag_alone_is_one_context_word_and_the_signature_takes_no_flags`
 # (`pub const CONTEXT_WORDS: usize = 1;`).
 mutation_case "a context of a tag alone is not a context" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        present => context_words > 0,''',
      r'''        present => !element.caller_flag_inputs.is_empty(),''')
 PY
@@ -164,7 +164,7 @@ PY
 # `the_narrow_row_stores_the_context_in_32_bit_words`, which holds
 # `pub const CONTEXT_WORDS: usize = 3;`.
 mutation_case "the narrow row lays its context out for 64-bit words" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        log_name => &m.name,
         context => broadcast_log_context_value(&inputs.element, word_bits, true),''',
      r'''        log_name => &m.name,
@@ -177,7 +177,7 @@ PY
 # `c11_the_narrow_row_stores_the_context_in_32_bit_words`, which holds
 # `#define EVENT_RING_CONTEXT_WORDS ((uint32_t)3u)`.
 mutation_case "the C11 narrow row lays its context out for 64-bit words" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        context => broadcast_log_context_value(&inputs.element, word_bits, element_printed),
         ownership_only =>''',
      r'''        context => broadcast_log_context_value(&inputs.element, 64, element_printed),
@@ -191,7 +191,7 @@ PY
 # `inline constexpr std::size_t CONTEXT_WORDS = 3;`. The key is the last of its context, which
 # is what tells this call from the other renderers' that pass the same argument.
 mutation_case "the C++ narrow row lays its context out for 64-bit words" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        context => broadcast_log_context_value(&inputs.element, word_bits, element_printed),
     };''',
      r'''        context => broadcast_log_context_value(&inputs.element, word_bits.max(64), element_printed),
@@ -207,7 +207,7 @@ PY
 # bytes must be refused with `which is 4294967296 64-bit words`; the mutant counts
 # 4294967295 words and generates it.
 mutation_case "the C11 count of an entry's words leaves out its context words" <<'PY'
-edit("sce-build/src/forge/generator.rs",
+edit("sce-build/crates/emit/src/forge/generator.rs",
      r'''        + u64::from(inputs.element.context_words(word_bits))''',
      r'''        + 0u64''')
 PY

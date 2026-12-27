@@ -32,7 +32,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^static_datamodel_lowered$'
-mutation_targets sce/src/runtime/StateMachine.cpp sce-build/src/forge/static_js/sce_static.js sce-build/src/forge/static_js.rs
+mutation_targets sce/src/runtime/StateMachine.cpp sce-build/crates/emit/src/forge/static_js/sce_static.js sce-build/crates/emit/src/forge/static_js.rs
 mutation_oracles tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp sce-build/tests/fixtures/static_datamodel/static_payload_bytes.scxml sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_bytes.json sce-build/tests/fixtures/static_datamodel/sync_client.scxml sce-build/tests/fixtures/static_datamodel/scenarios/sync_client.json sce-build/tests/fixtures/event_schema/statechart_lifted.scxml sce-build/tests/fixtures/static_datamodel/static_composed_payload.scxml
 
 mutation_case "the engine never asks the door" <<'PY'
@@ -54,31 +54,31 @@ edit("sce/src/runtime/StateMachine.cpp",
 PY
 
 mutation_case "the library lets a refused delivery in" <<'PY'
-edit("sce-build/src/forge/static_js/sce_static.js",
+edit("sce-build/crates/emit/src/forge/static_js/sce_static.js",
      "      return '`' + String(event.name) + '` payload: ' + String(why);",
      "      return '';")
 PY
 
 mutation_case "the library's reader reads no field of the record" <<'PY'
-edit("sce-build/src/forge/static_js/sce_static.js",
+edit("sce-build/crates/emit/src/forge/static_js/sce_static.js",
      "    var door = doors[event.name];",
      "    return '';")
 PY
 
 mutation_case "a document under another data model is given no door" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "        return install_doors(text, model).map_err(refuse);",
      "        return Ok(text.to_string());")
 PY
 
 mutation_case "an event whose schema holds a composed value is given no door" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "        if let Some(descriptor) = composed.get(event) {",
      "        if let Some(descriptor) = composed.get(event).filter(|_| false) {")
 PY
 
 mutation_case "a composed door lets its delivery in unread" <<'PY'
-edit("sce-build/src/forge/static_js/sce_static.js",
+edit("sce-build/crates/emit/src/forge/static_js/sce_static.js",
      "        kept = { name: event.name, value: payload(event.data, door.type) };",
      "        kept = null;")
 PY

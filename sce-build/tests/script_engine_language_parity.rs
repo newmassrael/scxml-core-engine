@@ -47,6 +47,7 @@ use std::process::Command;
 
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;
+use sce_build::generator::LanguageTemplates;
 use sce_build::generator::{Language, ScriptEngineTarget};
 use sce_build::manifest::{
     SCRIPT_ENGINE_LANGUAGES, SCRIPT_ENGINE_LANGUAGE_ECMASCRIPT, SCRIPT_ENGINE_LANGUAGE_LUA,

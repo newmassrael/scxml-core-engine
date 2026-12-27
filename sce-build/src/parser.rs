@@ -5,10 +5,11 @@
 // Parses W3C SCXML files into SCXMLModel for code generation.
 
 use crate::attribute_spelling::AttributeSpelling;
+use crate::document_source::DocumentLabel;
 use crate::forge::delay_count::DelayUnit;
 use crate::model::*;
 use crate::scxml_semantic::{ScxmlSemanticError, UnsupportedDatamodelKind};
-use crate::DocumentLabel;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -24,25 +25,15 @@ use std::sync::LazyLock;
 ///
 /// # Single source of truth
 ///
-/// The template is the authoritative source. On first access this
-/// `LazyLock` scans the template text for literal `using {Id}Type =`
-/// aliases and publishes the lowercased prefixes as the reserved
-/// list. Adding a new `using FooType = ...` line to the template is
+/// The template is the authoritative source. The build script reads the
+/// literal `using {Id}Type =` aliases off it and writes the lowercased prefixes
+/// as the reserved list
+/// ([`crate::template_names::context_ids_reserved_by`] says which it reads).
+/// Adding a new `using FooType = ...` line to the template is
 /// therefore sufficient to reserve `foo` — there is no parallel
 /// const to update, and no drift can exist between the template's
 /// alias set and the reserved list because they are mechanically
 /// the same set.
-///
-/// # Regex extraction shape
-///
-/// `using\s+([A-Z][A-Za-z0-9_]*)Type\s*=` captures only literal
-/// identifier aliases. Jinja2 expressions such as
-/// `using {{ ctx.id | capitalize }}Type = ...` begin with `{`, which
-/// does not match the leading `[A-Z]`, so per-context aliases that
-/// come from user SCXML are excluded automatically. Conditional
-/// template blocks (`{% if ... %}using FooType = ...{% endif %}`)
-/// are still visible in the source — reserving a future-enabled
-/// alias's id from day one is the correct behaviour.
 ///
 /// # Comparison semantics
 ///
@@ -57,25 +48,9 @@ use std::sync::LazyLock;
 /// The reserved list is published as `&'static [&'static str]` so
 /// [`crate::forge::error::ValidationError::ReservedContextId`]'s
 /// `reserved: &'static [&'static str]` field accepts it without
-/// conversion — the diagnostic wire format stays unchanged. Leaking
-/// is bounded by the template size (static), so the leak does not
-/// grow at runtime.
-pub static RESERVED_CONTEXT_IDS: LazyLock<&'static [&'static str]> = LazyLock::new(|| {
-    const TEMPLATE_SRC: &str = checkout_file!("tools/codegen/templates/state_machine.jinja2");
-    let re = regex::Regex::new(r"using\s+([A-Z][A-Za-z0-9_]*)Type\s*=")
-        .expect("RESERVED_CONTEXT_IDS regex must compile");
-    let mut ids: Vec<String> = re
-        .captures_iter(TEMPLATE_SRC)
-        .map(|c| c[1].to_ascii_lowercase())
-        .collect();
-    ids.sort();
-    ids.dedup();
-    let leaked: Vec<&'static str> = ids
-        .into_iter()
-        .map(|s| &*Box::leak(s.into_boxed_str()))
-        .collect();
-    Box::leak(leaked.into_boxed_slice())
-});
+/// conversion — the diagnostic wire format stays unchanged.
+pub static RESERVED_CONTEXT_IDS: &[&str] =
+    include!(concat!(env!("OUT_DIR"), "/reserved_context_ids.rs"));
 
 pub struct SCXMLParser {
     document_order_counter: u32,
@@ -167,9 +142,11 @@ impl InlineOrigin {
     /// record raised against the child names until it is placed on a row its
     /// author wrote, and what its positions are keyed by.
     fn label(&self) -> String {
-        crate::inline_child_label(
+        crate::inline_child::inline_child_label(
             &self.document,
-            &self.invoke_path.join(crate::INLINE_INVOKE_PATH_SEPARATOR),
+            &self
+                .invoke_path
+                .join(crate::inline_child::INLINE_INVOKE_PATH_SEPARATOR),
         )
     }
 }
@@ -3143,9 +3120,9 @@ fn is_annotation_element(node: &roxmltree::Node) -> bool {
 /// one (S2, 2026-09-15); a site that destructures this struct cannot
 /// forget a field without the compiler saying so.
 pub(crate) struct Traceability {
-    pub(crate) req: Vec<crate::provenance::RequirementId>,
-    pub(crate) provenance: Vec<crate::provenance::SpecProvenance>,
-    pub(crate) unresolved: Vec<crate::provenance::UnresolvedMarker>,
+    pub req: Vec<crate::provenance::RequirementId>,
+    pub provenance: Vec<crate::provenance::SpecProvenance>,
+    pub unresolved: Vec<crate::provenance::UnresolvedMarker>,
 }
 
 /// Read every §2.10 annotation `node` carries. See [`Traceability`].
@@ -3539,7 +3516,7 @@ impl SCXMLParser {
     /// child's model identifier (synth name, extension-free, drives
     /// template symbols) and diagnostic file label (synth name + `.scxml`,
     /// matches the pre-refactor on-disk-synth byte goldens) are both
-    /// authoritative without crossing the [`DocumentLabel::symmetric`]
+    /// authoritative without crossing the [`crate::document_source::DocumentLabel::symmetric`]
     /// contract.
     ///
     /// `base_dir` is the directory the text's relative references resolve
@@ -3685,7 +3662,7 @@ impl SCXMLParser {
     /// consume. Returns `(event_schemas_by_stem, enums_by_stem)`.
     ///
     /// Mirrors the build orchestrator's forge-doc parse — file stem as
-    /// [`DocumentLabel::identifier`], so a parsed model's `name` equals
+    /// [`crate::document_source::DocumentLabel::identifier`], so a parsed model's `name` equals
     /// its stem — then hands the registries to the canonical resolvers so
     /// the stem→event-name and stem→alias resolution keeps a single
     /// source of truth.
@@ -4093,7 +4070,7 @@ impl SCXMLParser {
                 return Err(Located::new(
                     crate::forge::error::ValidationError::WrongPipeline {
                         kind,
-                        pipeline: crate::Pipeline::Scxml,
+                        pipeline: crate::pipeline::Pipeline::Scxml,
                     }
                     .into(),
                     diag_label,
@@ -5467,7 +5444,7 @@ impl SCXMLParser {
         let identifier = format!("{machine_name}_{id}");
         let forge = crate::forge::parser::parse_inline_forge(
             data,
-            crate::DocumentLabel {
+            crate::document_source::DocumentLabel {
                 identifier: &identifier,
                 diagnostic_label: source_name,
             },
@@ -8202,7 +8179,7 @@ impl SCXMLParser {
         //     the datamodel at runtime — script engine required).
         //   - `<content>text</content>` → InlineText, under every data model,
         //     which takes the one reading inline content has
-        //     (`filters::inline_content_reading`): under ECMAScript an
+        //     (`inline_content::inline_content_reading`): under ECMAScript an
         //     expression if it is one (`21` yields number 21, `'foo'` yields
         //     string "foo", which W3C tests 529 and 294 require), and
         //     otherwise the XML as written or the string. Emitting it as an
@@ -8777,7 +8754,7 @@ impl SCXMLParser {
                 return Err(Located::new(
                     ValidationError::ReservedContextId {
                         id: ctx_id,
-                        reserved: *RESERVED_CONTEXT_IDS,
+                        reserved: RESERVED_CONTEXT_IDS,
                     }
                     .into(),
                     source_name,
@@ -9381,9 +9358,9 @@ fn transform_kt_code_with_named_contexts(
     restore_context_strings(&result, &literals)
 }
 
-/// Convert snake_case/kebab-case identifier to camelCase (delegates to filters::to_camel_case).
+/// Convert snake_case/kebab-case identifier to camelCase (delegates to letter_case::to_camel_case).
 fn id_to_camel_case(name: &str) -> String {
-    crate::filters::to_camel_case(name.to_string())
+    crate::letter_case::to_camel_case(name.to_string())
 }
 
 /// Protect string literals in Named Context code transforms.
@@ -9502,7 +9479,7 @@ fn automatic_finalize_actions(namelist: &str, params: &[Param]) -> Vec<Action> {
 ///
 /// Statements are joined by one space; a `<log>` label is written as a string
 /// literal, so a quote in it is text.
-pub(crate) fn finalize_script(actions: &[Action]) -> Result<String, &Action> {
+pub fn finalize_script(actions: &[Action]) -> Result<String, &Action> {
     let mut statements = Vec::new();
     for action in actions {
         match action.action_type.as_str() {
@@ -10681,7 +10658,7 @@ fn machine_name_of(path: &str) -> String {
 /// The machine name of the child an `<invoke>` starts from a document it
 /// carries — written in-line, or a standard statechart named by `src`: the
 /// name of the machine that starts it joined to the invoke's id by
-/// [`crate::mesh::deploy::SYNTH_INVOKE_INFIX`] (SCE_MESH.md §9.6.6 rule 1).
+/// [`crate::inline_child::SYNTH_INVOKE_INFIX`] (SCE_MESH.md §9.6.6 rule 1).
 /// The id is joined as its identifier, `field_suffix`
 /// ([`crate::model::invoke_identifier`]), so a generated `_invoke_N` gives
 /// `invoke_N` and every name of a document's children differs where their ids
@@ -10697,7 +10674,7 @@ fn machine_name_of(path: &str) -> String {
 fn synthesised_child_name(parent: &str, field_suffix: &str) -> String {
     format!(
         "{parent}{}{field_suffix}",
-        crate::mesh::deploy::SYNTH_INVOKE_INFIX
+        crate::inline_child::SYNTH_INVOKE_INFIX
     )
 }
 
@@ -10751,7 +10728,7 @@ struct InlineDocument {
 /// The prologue an inline child's text is wrapped in
 /// ([`ScxmlInvokeInfo::inline_child_xml`]), which is no part of the element it
 /// was cut from.
-pub(crate) const INLINE_CHILD_DECLARATION: &str = "<?xml version=\"1.0\"?>\n\n";
+pub const INLINE_CHILD_DECLARATION: &str = "<?xml version=\"1.0\"?>\n\n";
 
 impl InlineDocument {
     const DECLARATION: &'static str = INLINE_CHILD_DECLARATION;
@@ -11105,7 +11082,7 @@ pub fn escape_xml_attribute(value: &str) -> String {
 }
 
 /// §scxml-5.9.2: Check if expression is pure In() predicate
-pub(crate) fn is_pure_in_predicate(cond: &str) -> bool {
+pub fn is_pure_in_predicate(cond: &str) -> bool {
     static RE_IN_CALL: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r#"In\(['"][^'"]+['"]\)"#).unwrap());
 
@@ -11170,7 +11147,7 @@ fn convert_in_to_kotlin(cond: &str) -> String {
 /// Rust `if 1 {`, `cond="x"` became `if x {`, and `cond="Math.abs(1)"`
 /// reached the backend without ever passing the frontend that owns the
 /// name `Math`. All three generated cleanly and reported nothing.
-pub(crate) fn check_expression_needs(cond: &str) -> (bool, bool) {
+pub fn check_expression_needs(cond: &str) -> (bool, bool) {
     if cond.trim().is_empty() {
         return (false, false);
     }
@@ -11573,6 +11550,24 @@ impl SCXMLParser {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    /// The ids the build script wrote into this generator are the ones the template
+    /// of the checkout reserves. Turns red if the list loses or misspells one on its
+    /// way in, and if the script read another template.
+    #[test]
+    fn the_reserved_context_ids_are_those_the_template_declares() {
+        let templates = crate::template_tree::templates();
+        let (_, policy) = templates
+            .iter()
+            .find(|(name, _)| *name == crate::template_names::CPP_POLICY_TEMPLATE)
+            .expect("the template of the C++ policy");
+        let read = crate::template_names::context_ids_reserved_by(policy);
+        assert!(read.contains("policy"), "{read:?}");
+        assert_eq!(
+            RESERVED_CONTEXT_IDS,
+            read.iter().map(String::as_str).collect::<Vec<_>>()
+        );
+    }
 
     /// A document outside the folder a caller confined the generator to is answered as one that is
     /// not there: `parse_file` reads the one named on the command line, a child an `invoke` names

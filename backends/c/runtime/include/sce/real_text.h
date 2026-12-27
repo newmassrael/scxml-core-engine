@@ -18,7 +18,7 @@
  * `strtod`. A bare-metal deployment links that unit with its C library, or
  * defines them itself. A machine that writes or reads no real references
  * neither, and a machine that may states the `real` requirement
- * (`RuntimeRequirement::Real`, sce-build/src/generator.rs).
+ * (`RuntimeRequirement::Real`, sce-build/crates/emit/src/generator.rs).
  */
 #ifndef SCE_REAL_TEXT_H
 #define SCE_REAL_TEXT_H

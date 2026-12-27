@@ -11,7 +11,7 @@
 //! The set is written to a scratch folder: a pair of two numbers, a once of
 //! two numbers, and a byte of one, each a body two parents hold; the pair and
 //! the byte are held by both parents, the once by the first alone. Its sites
-//! are counted as a build counts them ([`BodyReadSites::of_documents`]).
+//! are counted as a build counts them (`body_reads::of_documents`).
 
 use std::path::Path;
 
@@ -115,7 +115,7 @@ fn generated(dir: &Path, set: &[(String, String)], as_a_set: bool) -> Vec<(Strin
         })
         .collect();
     let body_reads = if as_a_set {
-        BodyReadSites::of_documents(&paths, &[], |_| false)
+        sce_build::forge::body_reads::of_documents(&paths, &[], |_| false)
     } else {
         BodyReadSites::default()
     };

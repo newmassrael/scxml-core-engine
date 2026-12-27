@@ -16,7 +16,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test forge_conformance
-mutation_targets sce-build/src/forge/codec_totality.rs sce-build/src/forge/codec_roles.rs sce-build/src/forge/generator/rust_source.rs
+mutation_targets sce-build/src/forge/codec_totality.rs sce-build/src/forge/codec_roles.rs sce-build/crates/emit/src/forge/generator/rust_source.rs
 mutation_oracles sce-build/tests/forge_conformance.rs
 
 mutation_case "a chain closed by an entry flag has no fewest entries" <<'PY'
@@ -32,7 +32,7 @@ edit("sce-build/src/forge/codec_roles.rs",
 PY
 
 mutation_case "an entry is not held to the flag its chain hands it" <<'PY'
-edit("sce-build/src/forge/generator/rust_source.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''        for check in &self.encode.input_checks {
             self.input_check(check, derived, lines);
         }''',

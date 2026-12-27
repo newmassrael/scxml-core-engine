@@ -65,7 +65,7 @@ pub(super) enum RowType {
 pub(crate) struct Judged {
     pub(crate) tree: TypedExpr,
     /// Why it may fail, where it may.
-    pub(crate) may_fail: Option<String>,
+    pub may_fail: Option<String>,
     /// The most bytes of the text it denotes, where it is a text the build
     /// bounds.
     pub(crate) text_bound: Option<u64>,

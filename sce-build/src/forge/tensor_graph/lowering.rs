@@ -31,6 +31,11 @@
 //! failure, the failure an algorithm reports for an input outside its domain
 //! (`SCE_FORGE.md` §3.4.1), and its outputs otherwise.
 
+use crate::forge::import_context::ImportContext;
+use crate::forge::lang_ctx::LangCtx;
+use crate::forge::local_spelling::forge_local_id;
+use crate::forge::unit_names::forge_algorithm_symbol;
+use crate::letter_case;
 use std::collections::{BTreeMap, BTreeSet};
 
 use sce_tensor_graph_reference::admission::Role;
@@ -45,21 +50,21 @@ use super::{
     perms, resize_mode_of, rounding_of, value_named, values_named, Constants, ConvWindow,
     PoolWindow,
 };
-use crate::filters;
+
 use crate::forge::error::{ForgeError, GenerateError};
-use crate::forge::generator::{forge_algorithm_symbol, forge_local_id, ImportContext, LangCtx};
+
 use crate::forge::model::{TensorGraphModel, TensorOp, TensorPort};
-use crate::generator::Language;
+use crate::language::Language;
 use crate::rust_derive_policy::RustDeriveCategory;
 
 /// The unit of the tensor graph `model` in `language`, from the constants
-/// `options` carries ([`crate::ForgeCompileOptions::tensor_graph`]), rendered
+/// `options` carries ([`crate::compile_options::ForgeCompileOptions::tensor_graph`]), rendered
 /// by the lane's template `tensor_graph`.
-pub(crate) fn render(
+pub fn render(
     env: &minijinja::Environment,
     model: &TensorGraphModel,
     imports: &[ImportContext],
-    options: &crate::ForgeCompileOptions,
+    options: &crate::compile_options::ForgeCompileOptions,
     language: Language,
 ) -> Result<String, ForgeError> {
     let refused = |why: String| -> ForgeError {
@@ -219,7 +224,7 @@ fn local_spelling(name: &str, language: Language) -> String {
 /// exported, so the caller's package reads it.
 fn field_spelling(name: &str, language: Language) -> String {
     match language {
-        Language::Go => filters::to_pascal_case(name.to_string()),
+        Language::Go => letter_case::to_pascal_case(name.to_string()),
         Language::Rust
         | Language::C11
         | Language::Cpp
@@ -234,10 +239,13 @@ fn field_spelling(name: &str, language: Language) -> String {
 /// prefix, since C has one scope for every header a unit includes.
 fn outputs_spelling(graph: &str, language: Language) -> String {
     match language {
-        Language::C11 => format!("{}_outputs_t", filters::to_snake_case(graph.to_string())),
+        Language::C11 => format!(
+            "{}_outputs_t",
+            letter_case::to_snake_case(graph.to_string())
+        ),
         Language::Swift => "Outputs".to_string(),
         Language::Rust | Language::Cpp | Language::Go | Language::Kotlin | Language::Python => {
-            format!("{}Outputs", filters::to_pascal_case(graph.to_string()))
+            format!("{}Outputs", letter_case::to_pascal_case(graph.to_string()))
         }
     }
 }
@@ -253,7 +261,7 @@ fn module_spelling(graph: &str, upper: String, language: Language) -> String {
         Language::C11 | Language::Cpp => {
             format!(
                 "{}_{upper}",
-                filters::to_upper_snake_case(graph.to_string())
+                letter_case::to_upper_snake_case(graph.to_string())
             )
         }
         Language::Go => format!("sce_{upper}"),
@@ -349,7 +357,7 @@ impl Names {
         for port in &model.inputs {
             let elements = checked_elements(port);
             if elements.iter().any(Option::is_some) && uniform(&elements).is_none() {
-                let upper = filters::to_upper_snake_case(port.name.clone());
+                let upper = letter_case::to_upper_snake_case(port.name.clone());
                 let (least, most) = (
                     module_spelling(&model.name, format!("SCE_LEAST_{upper}"), language),
                     module_spelling(&model.name, format!("SCE_MOST_{upper}"), language),
@@ -400,7 +408,7 @@ impl Names {
 /// case, held apart from the constants the unit names itself, which begin
 /// `SCE_`.
 fn constant_spelling(name: &str) -> String {
-    let upper = filters::to_upper_snake_case(name.to_string());
+    let upper = letter_case::to_upper_snake_case(name.to_string());
     if upper.trim_end_matches('_').starts_with("SCE_") {
         format!("{upper}_")
     } else {
@@ -452,7 +460,7 @@ fn size_of(shape: &[usize]) -> Result<usize, String> {
 
 /// Where a lane holds a value of the graph, and by what name.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Source {
+pub struct Source {
     /// The parameter, the constant or the local.
     pub ident: String,
     /// `parameter` for a graph input, `constant` for the output of a CONST
@@ -470,7 +478,7 @@ pub(crate) struct Source {
 /// modulus are the same in every language, and a reversed term is never
 /// below 0.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Part {
+pub struct Part {
     pub variable: &'static str,
     pub divisor: usize,
     pub modulus: Option<usize>,
@@ -485,7 +493,7 @@ pub(crate) struct Part {
 /// (PAD's and CONCAT's, the offset of the element before the input's first,
 /// and a pool's, the padding before its input).
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Read {
+pub struct Read {
     pub from: Source,
     pub held: &'static str,
     pub offset: Vec<Part>,
@@ -502,7 +510,7 @@ fn is_zero(value: &i64) -> bool {
 /// element's coordinate along it, `index`, is of the input where it is at
 /// least `least` and below `below`, each where it is given.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Within {
+pub struct Within {
     pub index: Part,
     pub least: Option<usize>,
     pub below: Option<usize>,
@@ -512,14 +520,14 @@ pub(crate) struct Within {
 /// below `below` that no input before it holds, every one left for the last,
 /// which has no `below`.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Piece {
+pub struct Piece {
     pub below: Option<usize>,
     pub input: Read,
 }
 
 /// An operand of MATMUL and its zero point, which is subtracted from it.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Operand {
+pub struct Operand {
     pub read: Read,
     pub zero_point: i64,
 }
@@ -527,7 +535,7 @@ pub(crate) struct Operand {
 /// A number of RESCALE each channel may have its own of: `one` where every
 /// channel has the same, and the channels' own in `each`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct PerChannel {
+pub struct PerChannel {
     pub one: Option<i64>,
     pub each: Vec<i64>,
 }
@@ -550,7 +558,7 @@ impl PerChannel {
 /// truncation where the output is read unsigned).
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub(crate) enum RescaleOutput {
+pub enum RescaleOutput {
     /// The result plus the zero point, zero-extended, is kept where its bits
     /// under `low_bits` read unsigned are below `most`, and is `most`
     /// otherwise; then truncated to the output's width.
@@ -579,7 +587,7 @@ pub(crate) enum RescaleOutput {
 /// is a channel and no modulus is given; where every number is one, no
 /// channel is read.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Rescale {
+pub struct Rescale {
     pub input: Read,
     pub mask: Option<i64>,
     pub input_zp: i64,
@@ -595,7 +603,7 @@ pub(crate) struct Rescale {
 /// The check of an input's domain at the function's entry (D7).
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub(crate) enum Check {
+pub enum Check {
     /// Every element from `least` to `most`; `least_narrows` and
     /// `most_narrows` say which of them is within the type the element is
     /// held in, the other being that type's own.
@@ -616,7 +624,7 @@ pub(crate) enum Check {
 /// What a step computes, each element of its value at the offset `o`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub(crate) enum Compute {
+pub enum Compute {
     /// Every element `value`, read from no argument.
     Fill { value: i64 },
     /// A copy of the array of `from`.
@@ -743,7 +751,7 @@ pub(crate) enum Compute {
 /// `least`, the padding before the input, and below `below`, that and the
 /// input's extent, each given where a window reaches past it.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Span {
+pub struct Span {
     pub start: Option<Part>,
     pub kernel: usize,
     pub least: Option<usize>,
@@ -753,7 +761,7 @@ pub(crate) struct Span {
 /// How a pooling step folds the elements of its window the input holds.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub(crate) enum PoolFold {
+pub enum PoolFold {
     /// The greatest, from `least`, the least value of the type (MAX_POOL2D).
     Max { least: i64 },
     /// The sum of the elements less `input_zp`, times the multiplier, plus
@@ -780,7 +788,7 @@ pub(crate) enum PoolFold {
 /// window holds, `input` read at the coordinates `y` and `x` of the
 /// padded input, its `base` moving them back by the padding before it.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Pool {
+pub struct Pool {
     pub input: Read,
     pub rows: Span,
     pub columns: Span,
@@ -797,7 +805,7 @@ pub(crate) struct Pool {
 /// and a multiple of `every`, TRANSPOSE_CONV2D's stride, where it is
 /// above 1; each term is left out where it is 0.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Reach {
+pub struct Reach {
     pub name: &'static str,
     pub start: Option<Part>,
     pub shift: usize,
@@ -817,7 +825,7 @@ pub(crate) struct Reach {
 /// partial sum and the result values of `out_t`, which `accumulator`
 /// holds.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Conv {
+pub struct Conv {
     pub input: Operand,
     pub weight: Operand,
     pub bias: Read,
@@ -838,7 +846,7 @@ pub(crate) struct Conv {
 /// the quotient may be 0 (`lift`), and a coordinate at `cap`, the input's
 /// last, where it may pass it.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Sample {
+pub struct Sample {
     pub name: &'static str,
     pub start: Option<Part>,
     pub add: usize,
@@ -854,7 +862,7 @@ pub(crate) struct Sample {
 /// `sce_x1`, each by its weight in `accumulator`, the mode's `out_t`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub(crate) enum ResizeRead {
+pub enum ResizeRead {
     Nearest {
         input: Read,
     },
@@ -867,7 +875,7 @@ pub(crate) enum ResizeRead {
 /// RESIZE's step: its rows and its columns sampled on the input's, and
 /// what it reads at the samples.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Resize {
+pub struct Resize {
     pub rows: Sample,
     pub columns: Sample,
     pub read: ResizeRead,
@@ -877,7 +885,7 @@ pub(crate) struct Resize {
 /// greater, the lesser, the sum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum Fold {
+pub enum Fold {
     All,
     Any,
     Max,
@@ -902,7 +910,7 @@ impl Fold {
 /// from its pair of types and `input_unsigned`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "name", rename_all = "kebab-case")]
-pub(crate) enum Conversion {
+pub enum Conversion {
     /// An integer to `bool_t`: whether it is not 0.
     ToBool,
     /// A `bool_t` to an integer: 1 or 0.
@@ -944,7 +952,7 @@ impl Conversion {
 /// which a lane writes as the two's complement of the type it is held in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "name", rename_all = "kebab-case")]
-pub(crate) enum Operation {
+pub enum Operation {
     /// `first + second`.
     Add,
     /// `first - second`.
@@ -1014,7 +1022,7 @@ pub(crate) enum Operation {
 /// 63 is written with `pre` 1, `round` `1 << 61` and `shift` 62, so the sum
 /// stays within 64 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(crate) struct Scale {
+pub struct Scale {
     pub pre: i64,
     pub round: i64,
     pub shift: i64,
@@ -1034,7 +1042,7 @@ impl Scale {
 
 /// A parameter of the function, a graph input.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Param {
+pub struct Param {
     pub name: String,
     pub ident: String,
     pub held: &'static str,
@@ -1047,7 +1055,7 @@ pub(crate) struct Param {
 /// A constant of the unit: a CONST's tensor, or the least or the most value
 /// of each element of an input whose elements' domains differ.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Table {
+pub struct Table {
     pub ident: String,
     pub held: &'static str,
     pub size: usize,
@@ -1058,7 +1066,7 @@ pub(crate) struct Table {
 /// One operator the function computes, in the order the document writes
 /// them.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Step {
+pub struct Step {
     pub name: String,
     pub ident: String,
     pub operator: &'static str,
@@ -1069,7 +1077,7 @@ pub(crate) struct Step {
 
 /// A field of the outputs, a graph output, and the value it is.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Field {
+pub struct Field {
     pub name: String,
     pub ident: String,
     pub held: &'static str,
@@ -1081,7 +1089,7 @@ pub(crate) struct Field {
 
 /// The unit of a graph, as a lane's template spells it.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Unit {
+pub struct Unit {
     pub graph: String,
     pub function: String,
     pub outputs_type: String,
@@ -2623,7 +2631,7 @@ fn rescale<'m>(
 
 impl Unit {
     /// The unit of `model` in `language`, whose constants are `constants`.
-    pub(crate) fn lower(
+    pub fn lower(
         model: &TensorGraphModel,
         constants: &Constants,
         language: Language,
@@ -2828,7 +2836,7 @@ mod tests {
         let label = format!("{name}.scxml");
         let parsed = crate::forge::parser::parse_forge_with_imports(
             text,
-            crate::DocumentLabel {
+            crate::document_source::DocumentLabel {
                 identifier: name,
                 diagnostic_label: &label,
             },

@@ -9,7 +9,7 @@
 //! conversion of a type to itself is what `clippy::useless_conversion` refuses,
 //! and a consumer lints a generated unit with its own crate. The generator prints
 //! every such conversion through `rust_widened` of
-//! `sce-build/src/forge/generator.rs`, which asks the type; here each place is
+//! `sce-build/crates/emit/src/forge/generator.rs`, which asks the type; here each place is
 //! generated at carriers of 8, 16, 32 and 64 bits.
 //!
 //! The tag a body holds is of the body's own type, so the carrier that takes

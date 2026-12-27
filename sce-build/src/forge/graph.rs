@@ -50,7 +50,7 @@ pub const ORDER_OUTCOME_DOCUMENT: &str = "sce:std/graph/order_outcome.scxml";
 /// The type an arc's weight is summed in (docs/adr/0165, D2 and D6), the
 /// widest an unsigned integer of the language is: what a `weight` is judged
 /// and lowered as, a weight of a narrower type being a value of it.
-pub(crate) const WEIGHT: InferredType = InferredType::Int {
+pub const WEIGHT: InferredType = InferredType::Int {
     signed: false,
     bits: 64,
 };
@@ -390,7 +390,7 @@ pub fn first_statement(model: &SCXMLModel) -> Option<(Search, &Action)> {
 /// caller asks whether its lane is one
 /// ([`crate::forge::codegen_matrix::GRAPH_BACKENDS`]); this answers for the
 /// document. `Ok` for a document that holds neither.
-pub(crate) fn unlowered(model: &SCXMLModel, lane: &str) -> Result<(), GenerateError> {
+pub fn unlowered(model: &SCXMLModel, lane: &str) -> Result<(), GenerateError> {
     if let Some((search, action)) = first_statement(model) {
         let graph = action
             .graph_statement
@@ -417,7 +417,7 @@ pub(crate) fn unlowered(model: &SCXMLModel, lane: &str) -> Result<(), GenerateEr
 /// where it holds none. Asked before the lane reads the algorithm's maps, so
 /// that the algorithm is refused for the graph on every lane that lowers none,
 /// as a statechart is. `Ok` for an algorithm that holds neither.
-pub(crate) fn algorithm_unlowered(
+pub fn algorithm_unlowered(
     m: &crate::forge::model::AlgorithmModel,
     lane: &str,
 ) -> Result<(), GenerateError> {
@@ -443,7 +443,7 @@ pub(crate) fn algorithm_unlowered(
 
 /// The refusal of the statement `search` of an algorithm on the lane `lane`,
 /// where it is written.
-pub(crate) fn algorithm_statement_unlowered(
+pub fn algorithm_statement_unlowered(
     search: &crate::forge::model::GraphSearchStmt,
     lane: &str,
 ) -> GenerateError {

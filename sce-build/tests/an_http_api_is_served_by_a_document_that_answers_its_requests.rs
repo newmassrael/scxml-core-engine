@@ -8,7 +8,7 @@
 // its record of an answer. The build writes the binding and how much of a request the machine's
 // record holds into the peer table, and refuses a document that would leave the client unanswered
 // or be told a request in another shape, and a deployment that leaves the binding nothing to serve.
-// Each value a key refuses is held by the unit tests of sce-build/src/mesh/http_api.rs.
+// Each value a key refuses is held by the unit tests of sce-build/crates/emit/src/mesh/http_api.rs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

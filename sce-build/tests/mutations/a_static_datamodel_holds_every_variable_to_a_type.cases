@@ -15,7 +15,7 @@ mutation_tests -p sce-build --features cli --test a_static_datamodel_holds_every
 # evidence a mutation reached what ran is the file differing on disk while
 # the tests ran.
 mutation_targets sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs
-mutation_runtime_targets sce-build/src/forge/static_datamodel.rs sce-build/src/forge/static_lowering.rs sce-build/src/forge/static_js.rs sce-build/src/forge/type_ctx.rs sce-build/src/kotlin.rs sce-build/src/model.rs sce-build/src/parser.rs sce-build/src/script_engine_analyzer.rs sce-build/src/generator.rs tools/codegen/templates/python/actions/send.py.jinja2 tools/codegen/templates/kotlin/actions/send.kt.jinja2 tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/go/entry_exit_actions.go.jinja2 tools/codegen/templates/rust/entry_exit_actions.rs.jinja2 tools/codegen/templates/rust/final_entry.rs.jinja2 tools/codegen/templates/python/entry_exit_actions.py.jinja2 tools/codegen/templates/kotlin/entry_exit_actions.kt.jinja2 tools/codegen/templates/entry_exit_actions.jinja2
+mutation_runtime_targets sce-build/src/forge/static_datamodel.rs sce-build/src/forge/static_lowering.rs sce-build/crates/emit/src/forge/static_js.rs sce-build/src/forge/type_ctx.rs sce-build/crates/emit/src/kotlin.rs sce-build/src/model.rs sce-build/src/parser.rs sce-build/src/script_engine_analyzer.rs sce-build/crates/emit/src/generator.rs tools/codegen/templates/python/actions/send.py.jinja2 tools/codegen/templates/kotlin/actions/send.kt.jinja2 tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/go/entry_exit_actions.go.jinja2 tools/codegen/templates/rust/entry_exit_actions.rs.jinja2 tools/codegen/templates/rust/final_entry.rs.jinja2 tools/codegen/templates/python/entry_exit_actions.py.jinja2 tools/codegen/templates/kotlin/entry_exit_actions.kt.jinja2 tools/codegen/templates/entry_exit_actions.jinja2
 
 # A transition's condition stops being judged as a bool: `cond="count + 1"`
 # generates, and every backend emits a guard of an integer.
@@ -117,7 +117,7 @@ PY
 # answers an empty string for a value outside the set, which is a send of the default
 # processor.
 mutation_case "the Interpreter's type is held with the helper for a target" <<'PY'
-edit("sce-build/src/forge/static_js.rs",
+edit("sce-build/crates/emit/src/forge/static_js.rs",
      "\"{RUNTIME_GLOBAL}.processor({native_type}, [{}])\"",
      "\"{RUNTIME_GLOBAL}.route({native_type}, [{}])\"")
 PY
@@ -231,8 +231,8 @@ PY
 # generated machine shows it.
 mutation_case "a send content is left for an engine to evaluate" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "                action.native_content = crate::filters::static_content_wire(&action.content);\n",
-     "                let _ = crate::filters::static_content_wire;\n")
+     "                action.native_content = crate::inline_content::static_content_wire(&action.content);\n",
+     "                let _ = crate::inline_content::static_content_wire;\n")
 PY
 
 # Python's native arm for the content is the one that stops reading it through
@@ -278,8 +278,8 @@ PY
 
 mutation_case "a donedata content is left for an engine to evaluate" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "                done.native_content = crate::filters::static_content_wire(text);\n",
-     "                let _ = (text, crate::filters::static_content_wire);\n")
+     "                done.native_content = crate::inline_content::static_content_wire(text);\n",
+     "                let _ = (text, crate::inline_content::static_content_wire);\n")
 PY
 
 mutation_case "a Go donedata content is read by the engine again" <<'PY'
@@ -448,7 +448,7 @@ edit("sce-build/src/forge/static_datamodel.rs",
 PY
 
 mutation_case "a Go machine's imports are not read from its text" <<'PY'
-edit("sce-build/src/generator.rs",
+edit("sce-build/crates/emit/src/generator.rs",
      "    if unimported.is_empty() && named.len() == base_imports.len() {\n        return Ok(first);\n    }\n",
      "    if true {\n        return Ok(first);\n    }\n")
 PY
@@ -577,13 +577,13 @@ edit("sce-build/src/forge/static_lowering.rs",
 PY
 
 mutation_case "a Kotlin host invoke is not told the body it was lowered to" <<'PY'
-edit("sce-build/src/kotlin.rs",
+edit("sce-build/crates/emit/src/kotlin.rs",
      "                    \"native_content\": ui.native_content.as_str(),\n",
      "                    \"native_content\": \"\",\n")
 PY
 
 mutation_case "a Kotlin host invoke is not told the source it was lowered to" <<'PY'
-edit("sce-build/src/kotlin.rs",
+edit("sce-build/crates/emit/src/kotlin.rs",
      "                    \"native_src\": ui.native_src.as_str(),\n",
      "                    \"native_src\": \"\",\n")
 PY
@@ -664,7 +664,7 @@ edit("sce-build/src/forge/static_datamodel.rs",
 PY
 
 mutation_case "a backend that writes no invoke idlocation is not refused" <<'PY'
-edit("sce-build/src/generator.rs",
+edit("sce-build/crates/emit/src/generator.rs",
      "            if child_session && !invoke.base().idlocation.is_empty() {",
      "            if false && child_session && !invoke.base().idlocation.is_empty() {")
 PY

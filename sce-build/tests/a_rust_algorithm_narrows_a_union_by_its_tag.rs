@@ -106,7 +106,7 @@ fn an_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
 /// variant, two of them by one `||` and one written variant first, leaves none
 /// after the chain, and the body is closed where no path reaches. Pinned by
 /// `algorithm_end::check_algorithm`, which admits the body, and the Rust arm of
-/// `unreached_end` (`sce-build/src/forge/generator.rs`).
+/// `unreached_end` (`sce-build/crates/emit/src/forge/generator.rs`).
 #[test]
 fn an_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
     let (_, text) = unit("algorithm_kind_corners.scxml");

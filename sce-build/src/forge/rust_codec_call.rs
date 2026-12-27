@@ -35,7 +35,7 @@ const RUNTIME: &str = "sce_forge_runtime::algorithm";
 /// The value the codec whose unit declares `ty` reads from the whole of the
 /// byte string `bytes`, an expression of a `&[u8]`: what a record local of
 /// the codec is initialised from. Fails as the algorithm's `codec`.
-pub(crate) fn decoded(ty: &str, bytes: &str) -> String {
+pub fn decoded(ty: &str, bytes: &str) -> String {
     format!("{RUNTIME}::decode_whole({bytes}, {ty}::decode)?")
 }
 
@@ -45,7 +45,7 @@ pub(crate) fn decoded(ty: &str, bytes: &str) -> String {
 /// `&mut Destination` (docs/adr/0210, D8): the call, whose `Result` the
 /// append statement that makes it reads. `may_fail` says whether the codec's
 /// encode can refuse a value.
-pub(crate) fn encoded(value: &str, buffer: &str, may_fail: bool) -> String {
+pub fn encoded(value: &str, buffer: &str, may_fail: bool) -> String {
     if may_fail {
         format!("{RUNTIME}::append_encoded(&mut *{buffer}, |sce_sink| {value}.encode(sce_sink))")
     } else {

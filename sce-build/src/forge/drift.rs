@@ -464,7 +464,7 @@ pub struct ClosureOptions<'a> {
     /// the machine (`--platform-class`, docs/adr/0086, section 16.3): it
     /// chooses where a Rust machine keeps its collections, so a tree built for
     /// one class does not pass for the tree built for the other.
-    pub platform_class: Option<crate::mesh::deploy::PlatformClass>,
+    pub platform_class: Option<crate::platform_class::PlatformClass>,
 }
 
 /// The one `source:` a file generated from every document of a directory
@@ -898,7 +898,7 @@ impl ClosureReader {
 
     /// The platform class the run was given, under its canonical key, where it
     /// was given one: a tree built for no class has the digest it always had.
-    fn fold_platform_class(&mut self, class: Option<crate::mesh::deploy::PlatformClass>) {
+    fn fold_platform_class(&mut self, class: Option<crate::platform_class::PlatformClass>) {
         if let Some(class) = class {
             self.entries.insert(
                 PathBuf::from(PLATFORM_CLASS_ENTRY),

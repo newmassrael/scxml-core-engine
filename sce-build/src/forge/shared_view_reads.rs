@@ -65,7 +65,7 @@ fn hands_its_identities(codec: &CodecModel, field: &CodecField, entry: &CodecMod
             ..
         }
     ) && entry.flag_inputs.is_empty()
-        && crate::forge::generator::chain_has_values(&codec.fields, &field.id).is_empty()
+        && crate::forge::chain_scan::chain_has_values(&codec.fields, &field.id).is_empty()
         // The codec holds no group, which a shape's codecs do not
         // ([`SetViewReads::count`]).
         && !crate::forge::codec_totality::held_by_its_first_entry(field, &codec.fields, &[])
@@ -259,7 +259,7 @@ impl SetViewReads {
                 else {
                     return false;
                 };
-                let scanned = crate::forge::generator::chain_shared_scan(
+                let scanned = crate::forge::chain_scan::chain_shared_scan(
                     field,
                     &entry.codec.fields,
                     entry.codec.flag_inputs.len(),
@@ -324,7 +324,7 @@ impl SetViewReads {
     /// of the walk of the chain `chain` (docs/adr/0225, D4, amendment of
     /// 2026-12-26): one of them keeps an entry or a body of it, and which is
     /// each view's own.
-    pub(crate) fn hands_the_keep_of(&self, codec: &str, chain: &str) -> bool {
+    pub fn hands_the_keep_of(&self, codec: &str, chain: &str) -> bool {
         self.handed.get(&(codec.to_string(), chain.to_string())) == Some(&true)
     }
 
@@ -332,7 +332,7 @@ impl SetViewReads {
     /// the walk what it admits (docs/adr/0225, D4, amendment of 2026-12-26):
     /// the views may then admit otherwise and be one shape still. Every other
     /// chain of a shape admits alike in each of its views.
-    pub(crate) fn hands_the_admission_of(&self, codec: &str, chain: &str) -> bool {
+    pub fn hands_the_admission_of(&self, codec: &str, chain: &str) -> bool {
         self.handed
             .contains_key(&(codec.to_string(), chain.to_string()))
     }
@@ -363,7 +363,10 @@ mod tests {
   </datamodel>
 </scxml>"#
         );
-        match crate::forge::parser::parse_forge(&xml, crate::DocumentLabel::symmetric(name)) {
+        match crate::forge::parser::parse_forge(
+            &xml,
+            crate::document_source::DocumentLabel::symmetric(name),
+        ) {
             Ok(Some(crate::forge::model::ForgeDocument::Codec(codec))) => codec,
             other => panic!("{name} is no codec: {other:?}"),
         }
@@ -384,9 +387,9 @@ mod tests {
     fn the_arms_of_the_declaration_are_grouped_by_what_they_read() {
         let declare = std::path::Path::new(crate::PACKAGE_DIR)
             .join("../tests/forge/resources/codec_zenoh_declare.scxml");
-        let sites = crate::forge::body_reads::BodyReadSites::of_documents(
+        // No shape is read of the Rust generation, so no fact of it is asked.
+        let sites = crate::forge::body_reads::BodyReadSites::of_codecs_tables_state(
             &[declare.display().to_string()],
-            &[],
             |_| true,
         );
         let group = |name: &str| {
@@ -460,7 +463,7 @@ mod tests {
                 path.display().to_string()
             })
             .collect();
-        crate::forge::body_reads::BodyReadSites::of_documents(&paths, &[], |_| true)
+        crate::forge::body_reads::BodyReadSites::of_codecs_tables_state(&paths, |_| true)
     }
 
     /// The identities a chain knows, what its view keeps of them, the codec

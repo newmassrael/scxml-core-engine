@@ -37,14 +37,14 @@
 //! `sce-build/tests/reader_names.rs` renders real documents in every
 //! backend and checks that each member the output defines is reserved.
 
+use crate::{language_words, letter_case};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Serialize;
 
-use crate::filters;
-use crate::generator::Language;
+use crate::language::Language;
 use crate::template_lexing::{classify, Syntax};
 pub use crate::template_names::{code_only, Reserved};
 use crate::template_names::{
@@ -254,7 +254,7 @@ const PYTHON_KEYWORDS: &[&str] = &[
 /// being a keyword.
 ///
 /// A decoder's locals are not on this list. They are the generator's to keep
-/// apart from an author's names (`forge::generator::python_field_local`), and
+/// apart from an author's names (`local_spelling::python_field_local`), and
 /// a wire specification's `len`, `bytes`, `body`, `value` and `raw` all work.
 /// What follows are the names that cannot be kept apart, because the author's
 /// name IS the public name: a field is the dataclass attribute, a flag is an
@@ -856,7 +856,7 @@ const ECMASCRIPT_RESERVED: &[&str] = &[
 
 /// Whether `spelled` is a name the document the Interpreter runs cannot
 /// declare as a variable ([`ECMASCRIPT_RESERVED`]).
-pub(crate) fn is_ecmascript_reserved_word(spelled: &str) -> bool {
+pub fn is_ecmascript_reserved_word(spelled: &str) -> bool {
     ECMASCRIPT_RESERVED.contains(&spelled)
 }
 
@@ -900,7 +900,7 @@ fn row_of<T>(rows: &'static [(&'static str, T)], language: Language) -> &'static
 ///
 /// Read from what the generator writes, never listed: every C-family template
 /// of the backend, its comments, its literals and its template tags blanked
-/// ([`crate::template_names`]), and the type [`crate::forge::generator`]
+/// ([`crate::template_names`]), and the type `forge::generator`
 /// spells each scalar `sce:type` as. A type a template or the spelling comes
 /// to write is held here with no edit, and
 /// `every_type_name_a_c_output_writes_unqualified_is_held`
@@ -911,8 +911,8 @@ pub fn c_type_names(language: Language) -> &'static BTreeSet<String> {
     static NAMES: LazyLock<BTreeMap<&'static str, BTreeSet<String>>> = LazyLock::new(|| {
         // Each C-family backend with the spelling of a scalar type it writes.
         let spellings: [(Language, ScalarSpelling); 2] = [
-            (Language::C11, crate::forge::generator::c_type),
-            (Language::Cpp, crate::forge::generator::cpp_type),
+            (Language::C11, crate::forge::type_spelling::c_type),
+            (Language::Cpp, crate::forge::type_spelling::cpp_type),
         ];
         spellings
             .into_iter()
@@ -959,7 +959,7 @@ pub(crate) fn is_c_type_name(language: &str, spelled: &str) -> bool {
 /// Whether `spelled` is a word `language` reserves — a keyword it gives no
 /// way to declare as a plain name. One list per language, shared by the
 /// reader spelling above and by the forge code-identifier rule.
-pub(crate) fn is_reserved_word(language: Language, spelled: &str) -> bool {
+pub fn is_reserved_word(language: Language, spelled: &str) -> bool {
     // `_` is not a name in Rust (the wildcard pattern: a parameter of that name
     // is not read back), Kotlin (an unnamed parameter), Go (the blank
     // identifier, which discards what it is given) or Swift (the wildcard, which
@@ -984,10 +984,10 @@ pub(crate) fn is_reserved_word(language: Language, spelled: &str) -> bool {
         return true;
     }
     match language {
-        Language::Rust => filters::RUST_KEYWORDS.contains(&spelled),
+        Language::Rust => language_words::RUST_KEYWORDS.contains(&spelled),
         Language::Kotlin => KOTLIN_HARD_KEYWORDS.contains(&spelled),
         Language::Python => PYTHON_KEYWORDS.contains(&spelled),
-        Language::Go => filters::GO_KEYWORDS.contains(&spelled),
+        Language::Go => language_words::GO_KEYWORDS.contains(&spelled),
         // The storage parameter of a schema unit's record or union is a name of
         // its struct's scope, which no member and no case may take
         // (docs/adr/0086, section 16.12).
@@ -1056,15 +1056,15 @@ pub(crate) fn reader_meets_a_member(language: Language, spelled: &str, machine: 
 pub enum Case {
     /// As written.
     Verbatim,
-    /// [`filters::to_snake_case`].
+    /// [`crate::letter_case::to_snake_case`].
     Snake,
-    /// [`filters::to_pascal_case`].
+    /// [`crate::letter_case::to_pascal_case`].
     Pascal,
-    /// [`filters::to_camel_case`].
+    /// [`crate::letter_case::to_camel_case`].
     Camel,
-    /// [`filters::to_upper_snake_case`].
+    /// [`crate::letter_case::to_upper_snake_case`].
     UpperSnake,
-    /// [`filters::to_lower_pascal_case`]: unlike [`Case::Camel`], which keeps
+    /// [`crate::letter_case::to_lower_pascal_case`]: unlike [`Case::Camel`], which keeps
     /// the first word as written, it lowers the first letter of the Pascal
     /// fold, so `Map` and `map_` come out `map`.
     LowerPascal,
@@ -1075,11 +1075,11 @@ impl Case {
     pub fn spell(self, name: &str) -> String {
         match self {
             Case::Verbatim => name.to_string(),
-            Case::Snake => filters::to_snake_case(name.to_string()),
-            Case::Pascal => filters::to_pascal_case(name.to_string()),
-            Case::Camel => filters::to_camel_case(name.to_string()),
-            Case::UpperSnake => filters::to_upper_snake_case(name.to_string()),
-            Case::LowerPascal => filters::to_lower_pascal_case(name.to_string()),
+            Case::Snake => letter_case::to_snake_case(name.to_string()),
+            Case::Pascal => letter_case::to_pascal_case(name.to_string()),
+            Case::Camel => letter_case::to_camel_case(name.to_string()),
+            Case::UpperSnake => letter_case::to_upper_snake_case(name.to_string()),
+            Case::LowerPascal => letter_case::to_lower_pascal_case(name.to_string()),
         }
     }
 }
@@ -1178,14 +1178,14 @@ pub fn reserved(language: Language) -> &'static Reserved {
                     // A local `<invoke>`'s child machine is
                     // `<parent>__sce_synth_invoke__<id>`, and C11 has one
                     // namespace for the parent's functions and the child's.
-                    let infix = crate::mesh::deploy::SYNTH_INVOKE_INFIX;
+                    let infix = crate::inline_child::SYNTH_INVOKE_INFIX;
                     reserved
                         .prefixes
                         .insert(infix.strip_prefix('_').unwrap_or(infix).to_string());
                     // A machine's transition function is
                     // `<machine>_transition_function_<name>`, in the same
                     // namespace as the machine's `<machine>_<reader>`.
-                    let infix = crate::generator::TRANSITION_FUNCTION_C_INFIX;
+                    let infix = crate::machine_unit::TRANSITION_FUNCTION_C_INFIX;
                     reserved
                         .prefixes
                         .insert(infix.strip_prefix('_').unwrap_or(infix).to_string());
@@ -1197,18 +1197,12 @@ pub fn reserved(language: Language) -> &'static Reserved {
     &RESERVED[language.canonical_name()]
 }
 
-/// The members `language`'s generator defines for `model` beside its
-/// templates ([`crate::generator::emitted_beside_templates`]), read the way
-/// [`rendered_members`] reads a generated file.
-///
-/// [`reserved`] reads the templates, and cannot see a member spelled in Rust
-/// — the typed payload channel's, a native action interface's, a typed
-/// host-run invoke's. Those are built from the document, so they are
-/// reserved for the document rather than for every machine.
-pub fn emitted_members(language: Language, model: &crate::model::SCXMLModel) -> BTreeSet<String> {
-    let code = crate::generator::emitted_beside_templates(model, language);
-    rendered_members(language, &code, &format!("{}_", model.name))
-}
+/// Which members a language's generator defines for a document beside its
+/// templates, asked of whoever analyses the document: the names are the
+/// printers' own, spelled for a member built from the document, and what names a
+/// reader stands below every printer (`emitted_members` is the generator's
+/// answer).
+pub type EmittedMembers<'a> = &'a dyn Fn(Language, &crate::model::SCXMLModel) -> BTreeSet<String>;
 
 /// Whether a generated Kotlin machine already holds a property named `name`: one
 /// the engine it extends declares for a subclass to see, or one its own template
@@ -1314,9 +1308,11 @@ pub(crate) fn is_identifier(name: &str) -> bool {
 /// can.
 fn spell(id: &str, language: Language) -> Spelling {
     let base = match language {
-        Language::Rust | Language::Python | Language::C11 => filters::to_snake_case(id.to_string()),
-        Language::Go => filters::to_pascal_case(id.to_string()),
-        Language::Kotlin | Language::Swift => filters::to_camel_case(id.to_string()),
+        Language::Rust | Language::Python | Language::C11 => {
+            letter_case::to_snake_case(id.to_string())
+        }
+        Language::Go => letter_case::to_pascal_case(id.to_string()),
+        Language::Kotlin | Language::Swift => letter_case::to_camel_case(id.to_string()),
         // C++ keeps the author's spelling, as it always has; only the two
         // delimiters an XML name allows and an identifier does not change.
         Language::Cpp => id.replace(['.', '-'], "_"),
@@ -1328,7 +1324,7 @@ fn spell(id: &str, language: Language) -> Spelling {
         Language::Rust if RUST_UNRAWABLE.contains(&base.as_str()) => {
             Spelling::Refused(UnreadableReason::Keyword, base)
         }
-        Language::Rust if filters::RUST_KEYWORDS.contains(&base.as_str()) => {
+        Language::Rust if language_words::RUST_KEYWORDS.contains(&base.as_str()) => {
             Spelling::Name(format!("r#{base}"))
         }
         Language::Kotlin if KOTLIN_HARD_KEYWORDS.contains(&base.as_str()) => {
@@ -1365,12 +1361,13 @@ fn declared(name: &str) -> &str {
 /// refused in any backend is refused in all of them, and the first backend
 /// in [`Language::ALL`] order to refuse it is the one recorded. `model` is the
 /// document: its `name` is what some backends build members from, and what
-/// it declares decides the members the generator adds beside the templates
-/// ([`emitted_members`]).
+/// it declares decides the members the generator adds beside the templates,
+/// which `emitted` answers ([`EmittedMembers`]).
 pub fn assign(
     candidates: Vec<crate::model::Variable>,
     model: &crate::model::SCXMLModel,
     refused: &mut Vec<UnreadableVariable>,
+    emitted: EmittedMembers<'_>,
 ) -> Vec<crate::model::Variable> {
     let machine = model.name.as_str();
     let emitted: BTreeMap<&'static str, BTreeSet<String>> = if candidates.is_empty() {
@@ -1378,7 +1375,7 @@ pub fn assign(
     } else {
         Language::ALL
             .iter()
-            .map(|&language| (language.canonical_name(), emitted_members(language, model)))
+            .map(|&language| (language.canonical_name(), emitted(language, model)))
             .collect()
     };
     let mut named: Vec<(crate::model::Variable, ReaderNames)> = Vec::new();
@@ -1831,7 +1828,7 @@ mod tests {
         // By backend: each fixed half, and whether the id follows it in Pascal
         // case.
         let mut halves: BTreeMap<&'static str, BTreeSet<(String, bool)>> = BTreeMap::new();
-        let templates = crate::template_registry::scope_of("");
+        let templates = crate::template_tree::templates();
         for &(template, text) in &templates {
             let lane = machine_lane(template);
             // C++ ends a data member in `_`, so its id is last but for that.
@@ -2009,9 +2006,9 @@ mod tests {
     }
 
     /// The names the build script wrote into this generator are the ones its
-    /// scans read off the templates the generator carries and the runtimes
-    /// beside it. Turns red if a table loses or misspells a name on its way in,
-    /// and if the build script read another text than the one compiled in.
+    /// scans read off the templates and the runtimes of the checkout. Turns red if
+    /// a table loses or misspells a name on its way in, and if the build script
+    /// read another text than the checkout holds.
     #[test]
     fn the_names_the_build_wrote_are_those_the_templates_hold() {
         use crate::template_names::{self, Sources, TemplateNames};
@@ -2021,7 +2018,7 @@ mod tests {
             std::fs::read_to_string(workspace.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
         };
         let read = TemplateNames::read(&Sources {
-            templates: &crate::template_registry::scope_of(""),
+            templates: &crate::template_tree::templates(),
             rust_policy: &source(template_names::RUST_RUNTIME_POLICY),
             kotlin_engine: &source(template_names::KOTLIN_RUNTIME_ENGINE),
             python_policy: &source(template_names::PYTHON_RUNTIME_POLICY),
@@ -2082,9 +2079,10 @@ mod tests {
                 continue;
             }
             let template = crate::template_names::transition_function_template(*language);
-            let (_, source) = crate::template_registry::embedded_templates_for(*language)
+            let path = std::path::Path::new(language.template_subdir()).join(template);
+            let (_, source) = crate::template_tree::templates()
                 .into_iter()
-                .find(|(name, _)| *name == template)
+                .find(|(name, _)| std::path::Path::new(name) == path)
                 .unwrap_or_else(|| panic!("{language:?} has no template named {template}"));
             let classes =
                 crate::template_lexing::classify_template(source, Syntax::of_language(*language));

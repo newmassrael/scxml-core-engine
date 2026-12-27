@@ -97,7 +97,7 @@ row_C1() {
 # the repair happened per-site instead is `action.label` still reaching a Go
 # string literal with no escaper while `action.expr` beside it has one.
 row_C2() {
-    sce_grep -qE 'string_literal|literal_text' sce-build/src/generator.rs 2>/dev/null || return 1
+    sce_grep -qE 'string_literal|literal_text' sce-build/crates/emit/src/generator.rs 2>/dev/null || return 1
     ! grep -qE '\{\{ *action\.label *(\| *default\([^)]*\) *)?\}\}' \
         tools/codegen/templates/go/actions/log.go.jinja2 2>/dev/null
 }
@@ -162,7 +162,7 @@ row_C5() {
 # a pin without one is an acceptance of an unnamed thing.
 row_G1() {
     sce_grep -qE 'acceptance_record|AcceptanceRecord' sce-build/src/ sce-build/crates/ 2>/dev/null || return 1
-    sce_grep -qE '\bvariant\b' sce-build/src/acceptance_report.rs 2>/dev/null
+    sce_grep -qE '\bvariant\b' sce-build/crates/emit/src/acceptance_report.rs 2>/dev/null
 }
 
 # G2 — the visualizer renders the annotation family, drawing the SAME
@@ -750,7 +750,7 @@ row_S1() {
 # builds the action with defaults, and the shared walk never visits the
 # global scripts at all.
 row_S2() {
-    grep -qE 'global_scripts' sce-build/src/requirements_report.rs 2>/dev/null || return 1
+    grep -qE 'global_scripts' sce-build/crates/emit/src/requirements_report.rs 2>/dev/null || return 1
     ! grep -q '\.\.Default::default()' \
         <<<"$(awk '/model\.global_scripts\.push\(Action \{/,/\}\);/' sce-build/src/parser.rs 2>/dev/null)"
 }

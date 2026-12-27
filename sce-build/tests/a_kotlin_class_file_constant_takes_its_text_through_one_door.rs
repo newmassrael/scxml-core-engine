@@ -11,7 +11,7 @@
 //! writes the string into an attribute: the `ConstantValue` attribute of a
 //! `const val`'s field, and an annotation's argument. The evidence, class and
 //! method names of the compiler the build pins, is written at
-//! `kotlin_string_val` in `sce-build/src/filters.rs`, which is the one place
+//! `kotlin_string_val` in `sce-build/crates/emit/src/filters.rs`, which is the one place
 //! a text no generator bounds may enter either.
 //!
 //! So this census finds every such place the Kotlin backend writes a value
@@ -31,7 +31,8 @@
 //!
 //! - A Rust format string spread over several source lines is read one line
 //!   at a time; every one the generator writes today is on one line.
-//! - Rust test modules (`#[cfg(test)] mod … { … }`) are skipped: what they
+//! - Rust test modules are skipped, one in the file of what it tests
+//!   (`#[cfg(test)] mod … { … }`) and one in a file of its own: what they
 //!   write is a test's expectation, not generated Kotlin.
 //! - A literal in a function body or a property initializer, which kotlinc
 //!   cuts itself; `backends/kotlin/tests/fixtures/jvm_long_text/` is the
@@ -166,7 +167,7 @@ const FIXED_VOCABULARY: &[Fixed] = &[
                  document's `<sce:progress>` was read into",
     },
     Fixed {
-        file: "sce-build/src/forge/generator.rs",
+        file: "sce-build/crates/emit/src/forge/generator.rs",
         name: "{name}",
         attribute: Attribute::ConstVal,
         reason: "a scalar `<sce:const>`: `const_fold::ConstValue` holds integers, \
@@ -194,7 +195,7 @@ const NOT_KOTLIN: &[Fixed] = &[Fixed {
 
 /// The door itself: `kotlin_string_val` writes a `const val` only once
 /// `jvm_constant_chunks` found the text to be one piece.
-const THE_DOOR: (&str, &str) = ("sce-build/src/filters.rs", "{name}");
+const THE_DOOR: (&str, &str) = ("sce-build/src/literal_escape.rs", "{name}");
 
 /// Every file under `dir`, recursively, sorted.
 fn files_under(dir: &Path) -> Vec<PathBuf> {
@@ -383,11 +384,10 @@ fn read_rust(root: &Path, reading: &mut Reading) {
         Regex::new(r"const\s+val\s+(\S+?)\s*(?::\s*([^=]+?))?\s*=\s*(.*)").expect("static regex");
     let annotation =
         Regex::new(r"@(?:[a-z]+:)?([A-Za-z_][A-Za-z0-9_.]*)\(([^()]*)\)").expect("static regex");
-    for path in common::generator_sources::files(root) {
-        let rel = relative(root, &path);
-        let src = std::fs::read_to_string(&path).expect("a Rust file reads as UTF-8");
+    for source in common::test_only_modules::compiled_outside_tests(root) {
+        let rel = relative(root, &source.path);
         reading.rust_files += 1;
-        for (line, text) in production_lines(&src) {
+        for (line, text) in production_lines(&source.text) {
             let text = text.replace("\\\"", "\"");
             if let Some(m) = const_val.captures(&text) {
                 let declared = m.get(2).map(|t| t.as_str().trim());
@@ -490,7 +490,7 @@ fn every_text_a_class_file_attribute_takes_goes_through_the_door() {
         "a value reaches a class-file attribute kotlinc does not cut \
          (65,535 bytes of modified UTF-8 at most):\n  {}\n\n\
          Write a text constant as `{{{{ kotlin_string_val(\"NAME\", text) }}}}` \
-         (sce-build/src/filters.rs), which writes a `val` built at class init \
+         (sce-build/crates/emit/src/filters.rs), which writes a `val` built at class init \
          past the limit. Name it in FIXED_VOCABULARY only when its value is a \
          closed vocabulary, with the reason.",
         unbounded.join("\n  ")

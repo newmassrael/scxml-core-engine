@@ -17,13 +17,14 @@
 //! write of a head is handed each field as its value.
 //!
 //! The generation of each codec hands up the items of the module it names
-//! ([`SharedItem`], [`crate::generator::GeneratedOutput::shared`]), each
+//! ([`SharedItem`], `generator::GeneratedOutput::shared`), each
 //! named by the digest of its text; the set's module is the items its codecs
 //! name, each once ([`SharedItems::of`]), which
-//! [`crate::compile_rust_shared_bodies`] prints. No codec prints a body
+//! `compile_rust_shared_bodies` prints. No codec prints a body
 //! another reads, so each codec compiles beside the module and its own imports
 //! whatever other codec of the set a build leaves out.
 
+use crate::forge::use_lines::NamedUse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest as _, Sha256};
@@ -31,7 +32,6 @@ use sha2::{Digest as _, Sha256};
 use crate::forge::body_reads::SetCodec;
 use crate::forge::chain_tables::{ChainTableEntry, ChainTableKind, ChainTableSet};
 use crate::forge::error::{ChainSiteCollision, ForgeError, GenerateError, ManifestError};
-use crate::forge::generator::NamedUse;
 
 /// The name of the module of a set's shared bodies, beside the codec modules:
 /// a codec names an item of it as `super::shared_bodies::<item>`.
@@ -48,7 +48,7 @@ pub fn file_name() -> String {
 /// room for the module beside its codecs, and shares no body.
 pub(crate) fn names_the_module(set: &[SetCodec<'_>]) -> bool {
     set.iter()
-        .any(|member| crate::filters::to_snake_case(member.codec.name.clone()) == MODULE)
+        .any(|member| crate::letter_case::to_snake_case(member.codec.name.clone()) == MODULE)
 }
 
 /// The first 64 bits of the SHA-256 of `text`, in lower-case hexadecimal: the
@@ -56,7 +56,7 @@ pub(crate) fn names_the_module(set: &[SetCodec<'_>]) -> bool {
 /// Each name writes it in the case its kind of item is named in: a function's
 /// name in snake case, as it is here; a static's and a type's in upper case
 /// ([`upper_digest`]).
-pub(crate) fn digest(text: &str) -> String {
+pub fn digest(text: &str) -> String {
     use std::fmt::Write as _;
     let mut hex = String::with_capacity(16);
     for byte in Sha256::digest(text.as_bytes()).iter().take(8) {
@@ -75,19 +75,19 @@ pub(crate) fn upper_digest(text: &str) -> String {
 /// (docs/adr/0225, D4): `ShapedView` and the upper-case digest of the item's
 /// text, a Rust type name in upper camel case. The read is the type's
 /// `read_with`.
-pub(crate) fn view_type_name(digest_of_text: &str) -> String {
+pub fn view_type_name(digest_of_text: &str) -> String {
     format!("ShapedView{}", digest_of_text.to_ascii_uppercase())
 }
 
 /// The name of the one write of the heads of a set written alike
 /// (docs/adr/0225, D5): `write_shaped_` and the lower-case digest of its
 /// text, a Rust function name in snake case.
-pub(crate) fn head_function_name(digest_of_text: &str) -> String {
+pub fn head_function_name(digest_of_text: &str) -> String {
     format!("write_shaped_{}", digest_of_text.to_ascii_lowercase())
 }
 
 /// The path a codec module names an item of the set's shared module by.
-pub(crate) fn path_of(item: &str) -> String {
+pub fn path_of(item: &str) -> String {
     format!("super::{MODULE}::{item}")
 }
 
@@ -97,12 +97,12 @@ pub(crate) fn path_of(item: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedItem {
     /// The item's name, which holds the digest of its text.
-    pub(crate) name: String,
+    pub name: String,
     /// The item's text, as the module prints it.
-    pub(crate) text: String,
+    pub text: String,
     /// The `use` lines the codec that printed it brings bare names in by,
     /// each kept in the module where an item names one of its names.
-    pub(crate) uses: Vec<NamedUse>,
+    pub uses: Vec<NamedUse>,
     /// Whether the item is a type and the impl of it, inside which `Self` is
     /// that type; a function names no `Self`.
     holds_self: bool,
@@ -128,7 +128,7 @@ pub(crate) struct NamedChain {
 impl SharedItem {
     /// A function of the module, `text` its item, named `name`, which carries
     /// no `use` line yet.
-    pub(crate) fn function(name: String, text: String) -> Self {
+    pub fn function(name: String, text: String) -> Self {
         Self {
             name,
             text,
@@ -141,7 +141,7 @@ impl SharedItem {
 
     /// A type of the module and the impl of it, `text` the two items, named
     /// `name`, which carries no `use` line yet.
-    pub(crate) fn with_impl(name: String, text: String) -> Self {
+    pub fn with_impl(name: String, text: String) -> Self {
         Self {
             name,
             text,
@@ -156,7 +156,7 @@ impl SharedItem {
     /// amendment): named by its table and the digest of its expression, its
     /// text that expression, which names the tables as `Self` and the runtime
     /// by its path, so it carries no `use` line.
-    pub(crate) fn chain_table(entry: &ChainTableEntry) -> Self {
+    pub fn chain_table(entry: &ChainTableEntry) -> Self {
         Self {
             name: entry.name(),
             text: entry.expr.clone(),
@@ -172,7 +172,7 @@ impl SharedItem {
     /// by a full stop, which is no name of an item the module prints, so two
     /// chains are two items. Its text names nothing, so it carries no `use`
     /// line.
-    pub(crate) fn chain_site(codec: &str, field: &str) -> Self {
+    pub fn chain_site(codec: &str, field: &str) -> Self {
         let text = format!("{codec}.{field}");
         Self {
             name: text.clone(),
@@ -193,13 +193,13 @@ impl SharedItem {
     /// the module of shared bodies does not hold, so the item does not compile
     /// there. `None` where the item names only what it carries, its own
     /// items, and paths (docs/adr/0225, D6).
-    pub(crate) fn foreign_name(&self, module: &str) -> Option<String> {
+    pub fn foreign_name(&self, module: &str) -> Option<String> {
         // The names of a chain are text and no code.
         if self.site.is_some() {
             return None;
         }
-        let code = crate::forge::generator::naming_code(&self.text);
-        if !self.holds_self && crate::filters::names_word(&code, "Self") {
+        let code = crate::forge::use_lines::naming_code(&self.text);
+        if !self.holds_self && crate::language_words::names_word(&code, "Self") {
             return Some("Self".to_string());
         }
         let carried: Vec<&str> = self
@@ -210,7 +210,7 @@ impl SharedItem {
         module_names(module)
             .into_iter()
             .filter(|name| !carried.contains(&name.as_str()))
-            .find(|name| name == "*" || crate::filters::names_word(&code, name))
+            .find(|name| name == "*" || crate::language_words::names_word(&code, name))
     }
 
     /// The item's name: the type or the function the codecs that share it
@@ -228,7 +228,7 @@ impl SharedItem {
 /// The `use` line every Rust codec module opens with, the runtime's names its
 /// code names bare (`forge/rust/codec.rs.jinja2`), which each item a codec
 /// hands up carries.
-pub(crate) fn codec_runtime_use() -> NamedUse {
+pub fn codec_runtime_use() -> NamedUse {
     NamedUse {
         gate: String::new(),
         path: "sce_forge_runtime::codec".to_string(),
@@ -350,7 +350,7 @@ pub struct SharedItems {
     /// The entries of the tables of the set's chains the items hold
     /// ([`SharedItem::chain_table`]), which the module prints as one type
     /// ([`crate::forge::chain_tables::SET_TABLES`]).
-    tables: ChainTableSet,
+    pub tables: ChainTableSet,
     /// The chains whose names the items are ([`SharedItem::chain_site`]), which
     /// the module's one function answers by the numbers of their sites.
     sites: BTreeSet<NamedChain>,
@@ -421,7 +421,7 @@ impl SharedItems {
     /// The chains the module's one function answers the names of
     /// ([`SharedItem::chain_site`]), each its codec's document name and the id
     /// of its field, in the order of those names.
-    pub(crate) fn sites(&self) -> impl Iterator<Item = (&str, &str)> {
+    pub fn sites(&self) -> impl Iterator<Item = (&str, &str)> {
         self.sites
             .iter()
             .map(|chain| (chain.codec.as_str(), chain.field.as_str()))
@@ -429,7 +429,7 @@ impl SharedItems {
 
     /// The entries of the tables of the set's chains, which the module prints
     /// as one type ([`crate::forge::chain_tables::SET_TABLES`]).
-    pub(crate) fn tables(&self) -> &ChainTableSet {
+    pub fn tables(&self) -> &ChainTableSet {
         &self.tables
     }
 
@@ -440,7 +440,7 @@ impl SharedItems {
 
     /// Every `use` line an item may need, each once, in the order the items
     /// name them.
-    pub(crate) fn uses(&self) -> Vec<NamedUse> {
+    pub fn uses(&self) -> Vec<NamedUse> {
         let mut uses: Vec<NamedUse> = Vec::new();
         for named_use in self.items.iter().flat_map(|item| &item.uses) {
             if !uses.contains(named_use) {

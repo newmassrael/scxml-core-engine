@@ -6389,7 +6389,7 @@ mod tests {
 </scxml>"#;
         let doc = crate::forge::parser::parse_forge(
             xml,
-            crate::DocumentLabel {
+            crate::document_source::DocumentLabel {
                 identifier: "tx_pool",
                 diagnostic_label: "tx_pool.scxml",
             },
@@ -6412,7 +6412,7 @@ mod tests {
         let owner = xml.replace("  <sce:sharing>shared</sce:sharing>\n", "");
         let doc = crate::forge::parser::parse_forge(
             &owner,
-            crate::DocumentLabel {
+            crate::document_source::DocumentLabel {
                 identifier: "tx_pool",
                 diagnostic_label: "tx_pool.scxml",
             },
@@ -6636,7 +6636,7 @@ mod tests {
 </scxml>"#;
         let doc = crate::forge::parser::parse_forge(
             xml,
-            crate::DocumentLabel {
+            crate::document_source::DocumentLabel {
                 identifier: "item_changed",
                 diagnostic_label: "item_changed.scxml",
             },

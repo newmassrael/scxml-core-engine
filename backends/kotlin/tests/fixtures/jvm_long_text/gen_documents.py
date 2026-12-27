@@ -8,7 +8,7 @@ UTF-8 (JVM Specification, section 4.4.7): U+0001 to U+007F take one byte,
 U+0000 and up to U+07FF two, up to U+FFFF three, and a character past U+FFFF
 six, the two halves of its UTF-16 pair three each. kotlinc cuts a longer
 string written as an expression into pieces that each fit
-(`sce-build/src/filters.rs`, at `kotlin_string_val`, states where in the
+(`sce-build/crates/emit/src/filters.rs`, at `kotlin_string_val`, states where in the
 compiler), and these documents put such a text at every place the Kotlin
 backend writes document text as an expression, so the Kotlin lane compiles
 the machines and `JvmLongTextTest` runs them and reads each text back.

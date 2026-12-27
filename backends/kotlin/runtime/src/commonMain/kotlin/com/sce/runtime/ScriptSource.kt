@@ -15,7 +15,7 @@ package com.sce.runtime
  * Which language a string handed to a script engine is written in.
  *
  * The spellings match the `script_engine_language` wire vocabulary
- * (`sce-build/src/manifest.rs`, `SCRIPT_ENGINE_LANGUAGES`) so the manifest a
+ * (`sce-build/crates/emit/src/manifest.rs`, `SCRIPT_ENGINE_LANGUAGES`) so the manifest a
  * host reads and the tag an engine is handed cannot drift into two names for
  * one answer. [wireName] is that spelling; the enum constants are Kotlin's.
  */

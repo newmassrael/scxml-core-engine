@@ -736,12 +736,13 @@ sce/
 #   sce_scripting → + QuickJS/Lua engines (static hybrid AOT)
 #   sce_runtime   → + Parser, StateMachine (full interpreter)
 
-sce-build/               # Code generator (Rust + minijinja)
-├── src/cli/mod.rs          # CLI commands (generate, generate-w3c, orchestrate, check)
-├── src/bin/sce_codegen.rs  # The `sce-codegen` binary over them
-├── src/lib.rs              # Library API (SCXML parser + model)
-├── src/generator.rs        # Multi-language code generation engine
-└── src/filters.rs          # minijinja filters for all languages
+sce-build/                           # Code generator (Rust + minijinja)
+├── crates/facade/lib.rs             # Library API, what a consumer names
+├── crates/facade/cli/mod.rs         # CLI commands (generate, generate-w3c, orchestrate, check)
+├── crates/facade/bin/sce_codegen.rs # The `sce-codegen` binary over them
+├── crates/emit/src/generator.rs     # Multi-language code generation engine
+├── crates/emit/src/filters.rs       # minijinja filters for all languages
+└── src/                             # What they stand on: SCXML parser, model, checks
 tools/codegen/templates/ # Shared Jinja2 templates (C++/Kotlin/Rust/Go)
 
 # Python Bindings (pybind11):

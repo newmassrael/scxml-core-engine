@@ -167,10 +167,10 @@ fn refused(result: Result<GeneratedOutput, Located<ForgeError>>) -> (DiagnosticC
 }
 
 /// What the Rust checker holds. Turns red where `listed_record_fields`
-/// (`sce-build/src/lib.rs`) takes no list of records, where
+/// (`sce-build/crates/emit/src/lib.rs`) takes no list of records, where
 /// `AlgorithmTypes::collect` types no item over one, and where the list field is
 /// held to no element a list parameter of records fits
-/// (`sce-build/src/forge/generator.rs`).
+/// (`sce-build/crates/emit/src/forge/generator.rs`).
 #[test]
 fn a_rust_algorithm_walks_measures_and_lends_a_records_list_of_records() {
     let (_dir, path) = fixture(&importing_checker());
@@ -283,7 +283,7 @@ fn the_rust_of_a_records_list_of_records_compiles_and_runs() {
 /// An algorithm that does not import the schema of the list's element has no
 /// name to read an element by, and is refused at the parameter, naming the
 /// field and the schema. Pinned by `record_import_alias` in the record bindings
-/// of `AlgorithmTypes::collect` (`sce-build/src/forge/generator.rs`).
+/// of `AlgorithmTypes::collect` (`sce-build/crates/emit/src/forge/generator.rs`).
 #[test]
 fn a_list_of_records_of_a_schema_the_algorithm_does_not_import_is_refused() {
     let (_dir, path) = fixture(&checker("", r#"    <sce:return expr="a.id &gt; 3"/>"#));
@@ -300,7 +300,7 @@ fn a_list_of_records_of_a_schema_the_algorithm_does_not_import_is_refused() {
 /// Every other backend that generates algorithms refuses the checker by name:
 /// its record holds a list, which no algorithm of it holds yet, named with the
 /// field and the backend that does. Pinned by `listed_record_unlowered` and its
-/// gate on `ALGORITHM_LISTED_RECORD_BACKENDS` (`sce-build/src/lib.rs`).
+/// gate on `ALGORITHM_LISTED_RECORD_BACKENDS` (`sce-build/crates/emit/src/lib.rs`).
 #[test]
 fn every_other_backend_refuses_a_records_list_of_records_by_name() {
     let (_dir, path) = fixture(&importing_checker());

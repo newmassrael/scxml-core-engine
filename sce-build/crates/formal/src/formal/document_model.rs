@@ -12099,16 +12099,17 @@ topology:
         read_document(&stray, Reading::default()).expect("the document is read as written");
         let refused = read_document(&stray, deployed)
             .expect_err("the deployment places no machine on the document");
+        let unplaced = match &refused.error {
+            ForgeError::Mesh(carried) => carried.downcast_ref::<crate::mesh::error::MeshError>(),
+            _ => None,
+        };
         assert!(
             matches!(
-                &refused.error,
-                ForgeError::Mesh(unplaced) if matches!(
-                    &**unplaced,
-                    crate::mesh::error::MeshError::Topology(not_found) if matches!(
-                        &**not_found,
-                        crate::mesh::error::TopologyError::MachineNotFound { machine, .. }
-                            if machine == "stray"
-                    )
+                unplaced,
+                Some(crate::mesh::error::MeshError::Topology(not_found)) if matches!(
+                    &**not_found,
+                    crate::mesh::error::TopologyError::MachineNotFound { machine, .. }
+                        if machine == "stray"
                 )
             ),
             "{refused:?}"

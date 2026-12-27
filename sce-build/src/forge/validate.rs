@@ -418,7 +418,7 @@ mod tests {
   </state>
   <final id="d"/>
 </scxml>"#;
-        let label = crate::DocumentLabel {
+        let label = crate::document_source::DocumentLabel {
             identifier: "probe",
             diagnostic_label: "probe.scxml",
         };
@@ -463,7 +463,7 @@ mod tests {
   </state>
   <final id="d"/>
 </scxml>"#;
-        let label = crate::DocumentLabel {
+        let label = crate::document_source::DocumentLabel {
             identifier: "probe",
             diagnostic_label: "probe.scxml",
         };

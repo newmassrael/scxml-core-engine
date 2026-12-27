@@ -149,7 +149,7 @@ pub fn go_reads_a_test_file(file_name: &str) -> bool {
 /// the generator's own (`_sm`) shields any stem.
 ///
 /// The escape is a SHIFT decided by the stem without its trailing underscores,
-/// as [`crate::forge::generator::go_local_spelling`]'s is: an author's own
+/// as [`crate::forge::local_spelling::go_local_spelling`]'s is: an author's own
 /// `codec_at_arm_` is `codec_at_arm__.go`, so no two stems meet in one name.
 ///
 /// A name the go tool would skip, one that begins with `_` or `.` (or a stem

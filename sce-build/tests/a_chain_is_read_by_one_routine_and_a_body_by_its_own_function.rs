@@ -25,7 +25,7 @@
 
 use std::path::PathBuf;
 
-use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
+use sce_build::forge::body_reads::{ColdCodecs, InlineDecode};
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
@@ -208,7 +208,7 @@ fn a_unit_imports_only_what_its_code_names_in_either_form() {
             .join(format!("{name}.scxml"))
             .display()
             .to_string();
-        let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
+        let sites = sce_build::forge::body_reads::of_documents(&[document], &[], |_| true);
         let none_hot = sites
             .hot_codecs(core::iter::empty::<&str>())
             .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
