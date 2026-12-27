@@ -408,16 +408,14 @@ fn paged_first_due(parameter: bool) -> Vec<(&'static str, String)> {
 }
 
 /// docs/adr/0194, D4 and D6: a machine holds a view read by pages by its first page,
-/// as it holds a view cut at its bound; one that declares a parameter has a page per
-/// value of it, which a machine does not read yet, and is refused by its name. Red if
-/// the parameter is dropped and the machine told a page of every row.
+/// as it holds a view cut at its bound, and its observer reads any page of it. Red
+/// if the variable is given no value, or a host has no page to read.
 #[test]
-fn the_rust_machine_refuses_a_view_held_whose_rows_a_parameter_selects() {
-    let doc = board();
+fn a_view_held_that_is_read_by_pages_is_its_first_page_and_a_host_reads_the_others() {
     let (ok, out, written) = run_beside(
         &["generate", "-l", "rust"],
         true,
-        &doc,
+        &board(),
         &paged_first_due(false),
     );
     assert!(ok, "the Rust machine holds the first page:\n{out}");
@@ -425,18 +423,31 @@ fn the_rust_machine_refuses_a_view_held_whose_rows_a_parameter_selects() {
         written.contains("self.sce_publish_view_board();"),
         "{written}"
     );
+    assert!(written.contains("fn view_board("), "{written}");
+    assert!(!written.contains("        params: &<"), "{written}");
+}
 
-    let (ok, out, _) = run_beside(
-        &["check", "-l", "rust"],
-        false,
-        &doc,
-        &paged_first_due(true),
-    );
+/// docs/adr/0194, D1 and D6: a view that declares a parameter has a page per value of
+/// it, so the machine publishes none and a host reads each by the values it names.
+/// An expression that reads the variable is refused by name. Red if the parameter is
+/// dropped and the machine told a page of every row.
+#[test]
+fn a_view_held_whose_rows_a_parameter_selects_is_read_by_a_host_alone() {
+    let paged = paged_first_due(true);
+    let (ok, out, _) = run_beside(&["check", "-l", "rust"], false, &board(), &paged);
     assert!(
         !ok && out.contains("generate/unsupported-feature")
-            && out.contains("the view 'first_due' declares parameters"),
-        "the parameter is refused by name:\n{out}"
+            && out.contains("the view declares parameters")
+            && out.contains("'seen'"),
+        "the expression that reads the variable is refused by name:\n{out}"
     );
+
+    let unread = board().replace(r#"expr="board.total""#, r#"expr="1""#);
+    let (ok, out, written) = run_beside(&["generate", "-l", "rust"], true, &unread, &paged);
+    assert!(ok, "the Rust machine keeps every binding's rows:\n{out}");
+    assert!(written.contains("fn view_board("), "{written}");
+    assert!(written.contains("        params: &<"), "{written}");
+    assert!(!written.contains("sce_publish_view_board"), "{written}");
 }
 
 /// docs/adr/0151, D7 and D10: `sce-codegen model --self-composed` writes the

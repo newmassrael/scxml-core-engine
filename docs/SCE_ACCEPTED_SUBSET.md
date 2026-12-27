@@ -901,9 +901,8 @@ evaluator answers it, and `sce-codegen view eval --param NAME=JSON --after JSON
 --page-limit N` prints it. On Rust the circuit of a view read by pages keeps every
 binding's rows in an ordered, counted arrangement and its `page(params, after, limit)`
 reads one by descents in it (ADR 0194, D5), its `value` the first page where the view
-declares no parameter; a machine that holds a view with a parameter is refused by name
-(`generate/unsupported-feature`) until it reads a page (D6). Every other backend refuses
-a view by name (`view/backend-unsupported`).
+declares no parameter; a Rust host reads one from a machine that holds the view (D6, below).
+Every other backend refuses a view by name (`view/backend-unsupported`).
 
 A `sce-static` statechart holds a view's value in a variable (docs/adr/0151, D9).
 Amended by: ADR 0151 (D8, D9 and D10, steps 6, 7 and 8 of its order of work):
@@ -928,7 +927,14 @@ a saved state holds it. A Rust host holds a viewer through the machine's observe
 `release_<name>(hold)`, each refusing as `ForeignHold` a hold another machine gave, or
 this machine before a restore; at most `max_viewers` viewers are kept, a bound the build gives
 with no default (`--limit max_viewers=N`, a machine given none refused by that name),
-and a viewer past it is refused with no viewer kept evicted. A view with a
+and a viewer past it is refused with no viewer kept evicted. A view read by pages
+(docs/adr/0194, D6) is read there a page at a time, `view_<name>(&params, after, limit)`,
+after the hold where it has a viewer (`view_<name>(&hold, &params, after, limit)`) and
+without `params` where it declares no parameter; the read changes nothing the machine
+holds. The value of a view with parameters is one per binding of them, so, as with a
+viewer, it is no variable of the machine and an expression that reads it is refused
+(`generate/unsupported-feature`); one read by pages with neither is its first page in the
+variable. A view with a
 viewer has rows with an audience, and its construct requires its property
 (docs/adr/0169, D3): `sce-codegen formal obligations` refuses a statechart that holds
 one where no `properties` document of the statechart among the documents it is given

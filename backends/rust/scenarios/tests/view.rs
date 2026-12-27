@@ -28,6 +28,17 @@
 // - `a_viewer_past_max_viewers_is_refused_and_no_kept_viewer_is_evicted`: two viewers
 //   held, a third is refused with the bound, the two keep their values, a second hold
 //   of a viewer kept is taken, and a viewer let go makes room for the third.
+//
+// `open` and `own` of `sce-build/tests/fixtures/view_machine/held_pages.scxml` are
+// views read by pages whose rows a parameter selects (docs/adr/0194, D6), `own` with a
+// viewer: no variable holds the value of either, and a host reads a page of one through
+// `HeldPagesObserve`.
+//
+// - `a_host_walks_a_view_by_pages`: a walk reads each task of the project it names
+//   once, by the key each page gives for the next, through a change between two reads.
+// - `a_page_tells_a_viewer_of_its_own_rows_alone`: two viewers of two projects read and
+//   count no task of the other's, with the other's key given as the one to read after.
+// - `a_restored_machine_answers_the_page_it_answered`: the circuits are never saved.
 
 use std::mem::MaybeUninit;
 
@@ -453,5 +464,193 @@ mod with_a_viewer {
         release!(one, two);
         release!(one, three);
         release!(other, from_other);
+    }
+}
+
+/// docs/adr/0194, D6: the machine that holds two views read by pages.
+mod by_pages {
+    use std::mem::MaybeUninit;
+
+    use sce_rust_runtime::saved_state::{PersistentPolicy, StateRefusal};
+    use sce_rust_runtime::{Engine, SceClock};
+    use sce_rust_scenarios::integration::static_datamodel_large::held_pages_sm::{
+        HeldPagesObserve, HeldPagesPolicy as Policy,
+    };
+    use sce_rust_scenarios::integration::static_datamodel_large::paged_after::PagedAfterPayload;
+    use sce_rust_scenarios::integration::static_datamodel_large::paged_open::PagedOpenParams;
+    use sce_rust_scenarios::integration::static_datamodel_large::paged_own::PagedOwnParams;
+
+    /// A page as the test compares it: each task's key, the count of every row and
+    /// the seek key of the next page.
+    macro_rules! read {
+        ($page:expr) => {{
+            let page = $page;
+            let tasks: Vec<u64> = page.rows.as_slice().iter().map(|row| row.task).collect();
+            let next = page.next.as_ref().map(|after| (after.due, after.task));
+            (tasks, u64::from(page.total), next)
+        }};
+    }
+
+    /// The policy written into `slot`, as a host builds it.
+    fn built(slot: &mut MaybeUninit<Policy>) -> Result<&mut Policy, StateRefusal> {
+        Ok(Policy::new_in_place(slot))
+    }
+
+    /// Raise `event` with `data`, and run the machine to quiescence.
+    fn raise(engine: &mut Engine<Policy>, event: &str, data: &str) {
+        engine.raise_external_by_name(event, data);
+        engine.step();
+    }
+
+    /// Put the task `key` of `project`, due at `due`, into the table every reader
+    /// reads and into the one each viewer reads its own of, by the event of each.
+    fn put(engine: &mut Engine<Policy>, key: u64, project: u8, due: u32) {
+        let task = format!(r#"{{"key":{key},"project":{project},"due":{due},"title":"t{key}"}}"#);
+        raise(engine, "page.task_put", &task);
+        raise(engine, "page.own_put", &task);
+    }
+
+    /// A started machine of five tasks of project 1 and two of project 2, person 1 a
+    /// viewer of project 1 and person 2 of project 2.
+    fn started() -> Box<Engine<Policy>> {
+        let mut engine = Engine::new_boxed_with(built)
+            .unwrap_or_else(|refusal| panic!("the machine is built: {refusal}"));
+        assert!(engine.initialize().is_ok(), "the machine starts");
+        for (project, person) in [(1, 1), (2, 2)] {
+            raise(
+                &mut engine,
+                "page.granted",
+                &format!(r#"{{"project":{project},"person":{person}}}"#),
+            );
+        }
+        for (key, project, due) in [
+            (10, 1, 50),
+            (11, 1, 20),
+            (12, 1, 40),
+            (13, 1, 20),
+            (14, 1, 30),
+            (20, 2, 25),
+            (21, 2, 35),
+        ] {
+            put(&mut engine, key, project, due);
+        }
+        engine
+    }
+
+    /// The seek key `(due, task)`.
+    fn after((due, task): (u32, u64)) -> PagedAfterPayload {
+        PagedAfterPayload { due, task }
+    }
+
+    #[test]
+    fn a_host_walks_a_view_by_pages() {
+        let mut engine = started();
+        let project = PagedOpenParams { project: 1 };
+        assert_eq!(
+            read!(engine.view_open(&project, None, 2)),
+            (vec![11, 13], 5, Some((20, 13))),
+            "the two due first, told apart by their keys, of five"
+        );
+        assert_eq!(
+            read!(engine.view_open(&project, None, 9)).0,
+            vec![11, 13],
+            "a page holds no more rows than the bound of the view"
+        );
+        // A task put before the key read after is on no page still to come, and
+        // the one taken out is not on one either.
+        put(&mut engine, 15, 1, 5);
+        raise(&mut engine, "task.removed", r#"{"key":12}"#);
+        assert_eq!(
+            read!(engine.view_open(&project, Some(&after((20, 13))), 2)),
+            (vec![14, 10], 5, None),
+            "the walk goes on after the key, whatever came before it"
+        );
+        assert_eq!(
+            read!(engine.view_open(&project, None, 0)),
+            (vec![], 5, None),
+            "a limit of 0 reads the count alone"
+        );
+        assert_eq!(
+            read!(engine.view_open(&PagedOpenParams { project: 7 }, None, 2)),
+            (vec![], 0, None),
+            "a project of no task has an empty page"
+        );
+    }
+
+    #[test]
+    fn a_page_tells_a_viewer_of_its_own_rows_alone() {
+        let mut engine = started();
+        let one = engine
+            .hold_own(&1)
+            .unwrap_or_else(|full| panic!("person 1 is held: {full}"));
+        let two = engine
+            .hold_own(&2)
+            .unwrap_or_else(|full| panic!("person 2 is held: {full}"));
+        macro_rules! own {
+            ($hold:expr, $project:expr, $after:expr) => {
+                read!(engine
+                    .view_own($hold, &PagedOwnParams { project: $project }, $after, 2)
+                    .unwrap_or_else(|foreign| panic!("the machine gave the hold: {foreign}")))
+            };
+        }
+        assert_eq!(own!(&one, 1, None), (vec![11, 13], 5, Some((20, 13))));
+        assert_eq!(own!(&two, 2, None), (vec![20, 21], 2, None));
+        let none = (vec![], 0, None);
+        assert_eq!(own!(&one, 2, None), none, "not one row, nor their count");
+        assert_eq!(own!(&two, 1, None), none);
+        // The key is what a client says: a row of the other project is a place in
+        // the order and nothing else.
+        let of_the_other = after((25, 20));
+        assert_eq!(
+            own!(&one, 1, Some(&of_the_other)),
+            (vec![14, 12], 5, Some((40, 12)))
+        );
+        assert_eq!(own!(&one, 2, Some(&of_the_other)), none);
+
+        // A change after the holds reaches the page of whom it is for.
+        put(&mut engine, 22, 2, 1);
+        assert_eq!(own!(&two, 2, None), (vec![22, 20], 3, Some((25, 20))));
+        raise(&mut engine, "page.own_removed", r#"{"key":20}"#);
+        assert_eq!(own!(&two, 2, None), (vec![22, 21], 2, None));
+        assert_eq!(own!(&one, 1, None).1, 5);
+
+        let other = started();
+        assert!(
+            other
+                .view_own(&one, &PagedOwnParams { project: 1 }, None, 2)
+                .is_err(),
+            "a machine reads no page for a hold another machine gave"
+        );
+        for hold in [one, two] {
+            engine
+                .release_own(hold)
+                .unwrap_or_else(|foreign| panic!("the machine gave the hold: {foreign}"));
+        }
+    }
+
+    #[test]
+    fn a_restored_machine_answers_the_page_it_answered() {
+        let engine = started();
+        let saved = <Policy as PersistentPolicy>::save_at(&engine, 0)
+            .unwrap_or_else(|refusal| panic!("the machine saves: {refusal}"));
+        drop(engine);
+        let mut restored =
+            <Policy as PersistentPolicy>::restore_boxed(built, &saved, SceClock::Manual(0), 0)
+                .unwrap_or_else(|refusal| panic!("the machine restores: {refusal}"));
+        let project = PagedOpenParams { project: 2 };
+        assert_eq!(
+            read!(restored.view_open(&project, None, 2)),
+            (vec![20, 21], 2, None)
+        );
+        let two = restored
+            .hold_own(&2)
+            .unwrap_or_else(|full| panic!("person 2 is held: {full}"));
+        let page = restored
+            .view_own(&two, &PagedOwnParams { project: 2 }, None, 2)
+            .unwrap_or_else(|foreign| panic!("the machine gave the hold: {foreign}"));
+        assert_eq!(read!(page), (vec![20, 21], 2, None));
+        restored
+            .release_own(two)
+            .unwrap_or_else(|foreign| panic!("the machine gave the hold: {foreign}"));
     }
 }

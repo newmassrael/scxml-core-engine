@@ -3,8 +3,9 @@
 A view that declares a `<sce:page>` was planned and read by `sce-codegen view eval`, and refused on Rust. Its unit is now
 written: a circuit that keeps every row of the view in its order and reads one page of it by a seek.
 
-The feature is not complete: a state machine does not read a page yet, so a view with parameters is of use only to a
-host that keeps the generated circuit itself and gives it every change of its tables.
+The feature is not complete with this entry alone: a state machine refuses a view with parameters, so one is of use
+only to a host that keeps the generated circuit itself and gives it every change of its tables. The entry of ADR 0194,
+D6, lifts that.
 
 ## Who it concerns
 

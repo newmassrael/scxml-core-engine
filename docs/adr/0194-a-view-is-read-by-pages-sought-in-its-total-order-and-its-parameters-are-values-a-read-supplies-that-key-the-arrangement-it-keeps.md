@@ -588,8 +588,20 @@ Step 5, on Rust (2026-12-27):
 20. **A read of a page changes nothing.** `page` borrows the circuit and adds its work to a `ViewWork` the reader
     gives, so a guard, or a host between two macrosteps, reads one from a machine it only observes (D6), and the work
     of a read is told apart from the work of the changes, which the circuit counts.
-21. **A machine holds a paged view with no parameter by its first page**, as it holds a view cut at its bound, and
-    refuses one that declares a parameter by its name until D6's read of a page is built (step 6).
+21. **A machine holds a paged view with no parameter by its first page**, as it holds a view cut at its bound.
+
+Step 6, on Rust, the host's read (2026-12-27):
+
+22. **A view with parameters is no variable of the machine**, as one with a viewer is not (ADR 0151 D9): it has a value
+    per binding, so neither the snapshot nor a saved state holds one, and an expression that reads the variable is
+    refused by name until D6's `.page` is built. The machine keeps the circuit and builds it again after a restore.
+23. **The machine names a page's types through the circuit.** The view's unit implements `PagedView` of the runtime for
+    its circuit, whose three types are the struct of the parameters' values, the `after` record and the page record, and
+    the observer's method is written over it: the machine asks nothing of how a record of another document is spelled.
+    The struct of the parameters stands beside the circuit and not, as D6 says, beside the machine, since two machines
+    may hold one view.
+24. **The model still refuses a view read by pages by name** (D9 is step 4 of the order): a first page would be the
+    value it judges, and a host now reads every other one.
 
 ## Amendment of 2026-12-27: whose a read is, and what a request reaches
 

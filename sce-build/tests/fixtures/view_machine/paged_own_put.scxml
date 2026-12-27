@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The task held_pages puts at a key of the tasks a viewer reads its own of. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="paged_own_put"
+       sce:event-name="page.own_put">
+  <datamodel>
+    <data id="key" sce:type="uint64" sce:direction="in"/>
+    <data id="project" sce:type="uint8" sce:direction="in"/>
+    <data id="due" sce:type="uint32" sce:direction="in"/>
+    <data id="title" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

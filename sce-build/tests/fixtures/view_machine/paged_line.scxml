@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A row of a page of the tasks of one project. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="paged_line"
+       sce:event-name="page.line">
+  <datamodel>
+    <data id="task" sce:type="uint64" sce:direction="in"/>
+    <data id="due" sce:type="uint32" sce:direction="in"/>
+    <data id="title" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -160,6 +160,20 @@ arguments = [
 place = "backends/rust/scenarios/src/integration/static_datamodel_large"
 keep = ["*.rs"]
 
+# docs/adr/0194, D6: a machine that holds two views read by pages whose rows a
+# parameter selects, one of them with a viewer, so a generation of its own
+# beside the machine above for the same reason: its `max_viewers` is given
+# here. backends/rust/scenarios/tests/view.rs drives it.
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/view_machine/held_pages.scxml",
+    "--limit", "max_viewers=2",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/scenarios/src/integration/static_datamodel_large"
+keep = ["*.rs"]
+
 # docs/adr/0165, D1 to D3: a machine that keeps a router's table and declares
 # graphs over it, each statement over one lowered to the library of the forge
 # runtime, a lane only Rust serves (every other lane refuses a graph and its

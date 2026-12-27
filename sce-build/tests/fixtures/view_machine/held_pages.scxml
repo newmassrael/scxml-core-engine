@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0194, D6): a machine that holds two views read
+  by pages, whose rows a parameter selects. `open` is the view paged_open over
+  the map `open_tasks`, which every reader reads, and `own` the view paged_own
+  over the map `own_tasks` and the set `tuples`, which each viewer a host holds
+  reads the tasks of its projects of. No variable holds the value of either and
+  no expression reads one: a host reads a page through the machine's observer,
+  naming the project, the key it reads after and how many rows it takes.
+
+  The two maps hold what two events of their own put into them. One map bound to
+  both views would leave the machine through the first unfiltered, and one event
+  that puts a task into both would tell in the first what the second hides, whether
+  the task was put among them; the build refuses each (docs/adr/0151, D10).
+
+  A machine of the Rust lane alone, the lane that prints a view's circuit.
+  backends/rust/scenarios/tests/view.rs drives it.
+
+  `page.task_put` puts a task at its key into `open_tasks` and `task.removed` takes
+  the one at a key out, as `page.own_put` and `page.own_removed` do of `own_tasks`,
+  and `page.granted` makes a person a viewer of a project.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="running" datamodel="sce-static" name="held_pages">
+  <sce:import kind="event-schema" src="paged_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="paged_line.scxml" as="Line"/>
+  <sce:import kind="event-schema" src="paged_task_put.scxml" as="TaskPut"/>
+  <sce:import kind="event-schema" src="held_task_removed.scxml" as="TaskRemoved"/>
+  <sce:import kind="event-schema" src="paged_own_put.scxml" as="OwnPut"/>
+  <sce:import kind="event-schema" src="paged_own_removed.scxml" as="OwnRemoved"/>
+  <sce:import kind="event-schema" src="paged_granted.scxml" as="Granted"/>
+  <sce:import kind="event-schema" src="../formal_properties/view_desk_tuple.scxml" as="Tuple"/>
+  <sce:import kind="view" src="paged_open.scxml" as="OpenTasks"/>
+  <sce:import kind="view" src="paged_own.scxml" as="OwnTasks"/>
+  <datamodel>
+    <data id="open_tasks" sce:type="map&lt;uint64, record:Task&gt;[paged_tasks=16]"/>
+    <data id="own_tasks" sce:type="map&lt;uint64, record:Task&gt;[paged_tasks=16]"/>
+    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[desk_tuples=2]"/>
+    <data id="draft" sce:type="record:Task">
+      <sce:set name="project" expr="0"/>
+      <sce:set name="due" expr="0"/>
+      <sce:set name="title" expr="''"/>
+    </data>
+    <data id="own_draft" sce:type="record:Task">
+      <sce:set name="project" expr="0"/>
+      <sce:set name="due" expr="0"/>
+      <sce:set name="title" expr="''"/>
+    </data>
+    <data id="grant" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="0"/>
+      <sce:set name="relation" expr="'viewer'"/>
+      <sce:set name="subject_type" expr="'person'"/>
+      <sce:set name="subject_id" expr="0"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="open" sce:view="OpenTasks">
+      <sce:bind table="tasks" expr="open_tasks"/>
+    </data>
+    <data id="own" sce:view="OwnTasks">
+      <sce:bind table="tasks" expr="own_tasks"/>
+      <sce:bind view="Access" table="tuples" expr="tuples"/>
+    </data>
+  </datamodel>
+  <state id="running">
+    <transition event="page.task_put" type="internal">
+      <assign location="draft.project" expr="_event.data.project"/>
+      <assign location="draft.due" expr="_event.data.due"/>
+      <assign location="draft.title" expr="_event.data.title"/>
+      <sce:put target="open_tasks" key="_event.data.key" expr="draft"/>
+    </transition>
+    <transition event="task.removed" type="internal">
+      <sce:remove target="open_tasks" key="_event.data.key"/>
+    </transition>
+    <transition event="page.own_put" type="internal">
+      <assign location="own_draft.project" expr="_event.data.project"/>
+      <assign location="own_draft.due" expr="_event.data.due"/>
+      <assign location="own_draft.title" expr="_event.data.title"/>
+      <sce:put target="own_tasks" key="_event.data.key" expr="own_draft"/>
+    </transition>
+    <transition event="page.own_removed" type="internal">
+      <sce:remove target="own_tasks" key="_event.data.key"/>
+    </transition>
+    <transition event="page.granted" type="internal">
+      <assign location="grant.object_id" expr="_event.data.project"/>
+      <assign location="grant.subject_id" expr="_event.data.person"/>
+      <sce:put target="tuples" key="grant"/>
+    </transition>
+  </state>
+</scxml>

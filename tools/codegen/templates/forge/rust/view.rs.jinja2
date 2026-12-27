@@ -67,6 +67,14 @@ impl Default for {{ struct_name }} {
     }
 }
 
+{% if page %}
+impl<SceStorage: ::sce_forge_runtime::portable::ListStorage> vm::PagedView<SceStorage> for {{ struct_name }} {
+    type Params = {% if page.params %}{{ struct_name }}Params{% if page.generic %}<SceStorage>{% endif %}{% else %}(){% endif %};
+    type After = {{ page.after }};
+    type Page = {{ page.record }};
+}
+
+{% endif %}
 {# The circuit's methods are its API, read or not (see the enum's template). #}
 #[allow(dead_code)]
 impl {{ struct_name }} {

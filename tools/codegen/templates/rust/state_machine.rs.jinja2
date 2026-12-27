@@ -1427,6 +1427,7 @@ pub trait {{ machine_name }}Observe {
         ::sce_forge_runtime::view_maintenance::ViewersFull,
     >;
 
+{% if not view.page %}
     /// docs/adr/0151, D9: the value of the view `{{ view.id }}` for the viewer
     /// `hold` holds, as the tables are now: the first rows it may read and the
     /// count of them all. No variable of the machine holds it. Refused where
@@ -1440,6 +1441,7 @@ pub trait {{ machine_name }}Observe {
         ::sce_forge_runtime::view_maintenance::ForeignHold,
     >;
 
+{% endif %}
     /// docs/adr/0151, D9: give `hold` back; its viewer's value is no longer kept
     /// where no other hold keeps it. Refused, and handed back with nothing let
     /// go, where this machine did not give `hold`.
@@ -1452,6 +1454,40 @@ pub trait {{ machine_name }}Observe {
             ::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
         >,
     >;
+{% endif %}
+{% if view.page %}
+
+    /// docs/adr/0194, D4 and D6: a page of the view `{{ view.id }}`{% if view.page.params %} of the rows the
+    /// values `params` select{% endif %}, as the tables are now: at most `limit` rows after the row
+    /// whose seek key is `after`, or the first ones, the count of every row, and
+    /// the seek key the next page is read after where a row follows. It changes
+    /// nothing the machine holds.
+{% if view.viewer %}
+    /// The rows are those the viewer `hold` holds may read, and so is their
+    /// count. Refused where this machine did not give `hold`: another machine,
+    /// or this one before a restore.
+    fn {{ view.page.view }}(
+        &self,
+        hold: &::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
+{% if view.page.params %}
+        params: &<{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::Params,
+{% endif %}
+        after: Option<&<{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::After>,
+        limit: u32,
+    ) -> Result<
+        <{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::Page,
+        ::sce_forge_runtime::view_maintenance::ForeignHold,
+    >;
+{% else %}
+    fn {{ view.page.view }}(
+        &self,
+{% if view.page.params %}
+        params: &<{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::Params,
+{% endif %}
+        after: Option<&<{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::After>,
+        limit: u32,
+    ) -> <{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::Page;
+{% endif %}
 {% endif %}
 {% endfor %}
 }
@@ -1495,6 +1531,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Observe for Engine<{{ machine_n
         Ok(hold)
     }
 
+{% if not view.page %}
     fn {{ view.viewer.view }}(
         &self,
         hold: &::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
@@ -1509,6 +1546,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Observe for Engine<{{ machine_n
             .value::<{{ machine_name }}Storage>(viewer))
     }
 
+{% endif %}
     fn {{ view.viewer.release }}(
         &mut self,
         hold: ::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
@@ -1524,6 +1562,57 @@ impl{{ policy_generics_decl }} {{ machine_name }}Observe for Engine<{{ machine_n
         }
         Ok(())
     }
+{% endif %}
+{% if view.page %}
+
+{% if view.viewer %}
+    fn {{ view.page.view }}(
+        &self,
+        hold: &::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
+{% if view.page.params %}
+        params: &<{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::Params,
+{% endif %}
+        after: Option<&<{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::After>,
+        limit: u32,
+    ) -> Result<
+        <{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::Page,
+        ::sce_forge_runtime::view_maintenance::ForeignHold,
+    > {
+        let policy = self.policy();
+        let viewer = policy.{{ view.viewer.field }}.viewer_of(hold)?;
+        Ok(policy
+            .{{ view.circuit_field }}
+            .page::<{{ machine_name }}Storage>(
+                viewer,
+{% if view.page.params %}
+                params,
+{% endif %}
+                after,
+                limit,
+                &mut ::sce_forge_runtime::view_maintenance::ViewWork::default(),
+            ))
+    }
+{% else %}
+    fn {{ view.page.view }}(
+        &self,
+{% if view.page.params %}
+        params: &<{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::Params,
+{% endif %}
+        after: Option<&<{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::After>,
+        limit: u32,
+    ) -> <{{ view.circuit_type }} as ::sce_forge_runtime::view_maintenance::PagedView<{{ machine_name }}Storage>>::Page {
+        self.policy()
+            .{{ view.circuit_field }}
+            .page::<{{ machine_name }}Storage>(
+{% if view.page.params %}
+                params,
+{% endif %}
+                after,
+                limit,
+                &mut ::sce_forge_runtime::view_maintenance::ViewWork::default(),
+            )
+    }
+{% endif %}
 {% endif %}
 {% endfor %}
 }
@@ -2271,6 +2360,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Persist for Engine<{{ machine_n
                         // docs/adr/0151, D9: the circuit is never saved, so it is
                         // built again from the tables restored, and keeps again
                         // each viewer still held.
+{% elif not view.publish %}
+                        // docs/adr/0151, D9: the circuit is never saved, so it is
+                        // built again from the tables restored.
 {% else %}
                         // docs/adr/0151, D9: the circuit is never saved, so it is
                         // built again from the tables restored, and the value it
@@ -4234,6 +4326,11 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// machine is built, given its parameters and restored, and after a
     /// statement that writes a table other than by a put or a remove of its
     /// variable.
+{% elif not view.publish %}
+    /// docs/adr/0151, D9: the circuit of the view `{{ view.id }}` holds built again
+    /// from every row of its tables: where the machine is built, given its
+    /// parameters and restored, and after a statement that writes a table other
+    /// than by a put or a remove of its variable.
 {% else %}
     /// docs/adr/0151, D9: the circuit of the view `{{ view.id }}` holds built again
     /// from every row of its tables, and its value published: where the machine
@@ -4257,10 +4354,12 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
         for viewer in self.{{ view.viewer.field }}.kept() {
             let _ = self.{{ view.circuit_field }}.keep(viewer.clone());
         }
-    }
-{% else %}
+{% endif %}
+{% if view.publish %}
         self.{{ view.publish }}();
+{% endif %}
     }
+{% if view.publish %}
 
     /// docs/adr/0151, D2 and D9: the value the circuit of `{{ view.id }}` keeps,
     /// written into the variable: its first rows, each the machine's record of

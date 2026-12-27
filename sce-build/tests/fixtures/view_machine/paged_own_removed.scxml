@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The key of the task held_pages takes out of those a viewer reads its own of. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="paged_own_removed"
+       sce:event-name="page.own_removed">
+  <datamodel>
+    <data id="key" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+</scxml>

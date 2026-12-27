@@ -5969,10 +5969,12 @@ impl<'m> Writer<'m> {
                 if view
                     .resolved
                     .as_ref()
-                    .is_some_and(|resolved| resolved.viewer)
+                    .is_some_and(|resolved| !resolved.has_one_value())
                 {
                     // docs/adr/0151, D9: a value per viewer, which is no field
-                    // of the data; a self-composition reads its plan.
+                    // of the data; a self-composition reads its plan. One of a
+                    // view with parameters is per binding (docs/adr/0194, D1),
+                    // which the translation of its plan refuses by name.
                     viewed.push(view);
                     if let Some(statics) = self.statics.as_mut() {
                         statics.viewed.insert(variable.id.clone());

@@ -83,7 +83,11 @@ pub fn certify(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<Forge
     let viewed: Vec<&HeldView> = model
         .views
         .iter()
-        .filter(|held| held.resolved.as_ref().is_some_and(|view| view.viewer))
+        .filter(|held| {
+            held.resolved
+                .as_ref()
+                .is_some_and(|view| !view.has_one_value())
+        })
         .collect();
     if filtered.is_empty() && viewed.is_empty() {
         return Ok(());
@@ -95,18 +99,24 @@ pub fn certify(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<Forge
     flows.content();
     flows.control();
     // D9: the value of a view with a viewer is one per viewer kept, read
-    // through a hold; nothing of the machine reads it, so its point is the
-    // source of no flow.
+    // through a hold, and that of a view with parameters one per binding of
+    // them, a page a host reads (docs/adr/0194, D6); nothing of the machine
+    // reads either, so its point is the source of no flow.
     for held in viewed {
         let point = flows.var(&held.id);
         if let Some(edge) = flows.out[point].first() {
             let at = held.source_location.as_ref();
+            let why = if held.resolved.as_ref().is_some_and(|view| view.viewer) {
+                "the view has a viewer, whose value is one per viewer kept and read through a \
+                 hold, so no expression of the machine reads it (docs/adr/0151, D9)"
+            } else {
+                "the view declares parameters, whose value is one per binding of them and read \
+                 by a host as pages, so no expression of the machine reads it (docs/adr/0194, D6)"
+            };
             return Err(Located::new(
                 GenerateError::unsupported_at(
                     format!(
-                        "<data id=\"{}\" sce:view=\"{}\">: the view has a viewer, whose value is \
-                         one per viewer kept and read through a hold, so no expression of the \
-                         machine reads it (docs/adr/0151, D9); it flows into {} ({})",
+                        "<data id=\"{}\" sce:view=\"{}\">: {why}; it flows into {} ({})",
                         held.id,
                         held.view,
                         flows.describe(edge.to),

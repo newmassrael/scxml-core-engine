@@ -77,6 +77,9 @@ pub struct ResolvedView {
     /// Whether the view declares parameters (docs/adr/0194, D1): a value per
     /// binding of them, which no subscription names (D10).
     pub parameters: bool,
+    /// Whether the view is read by pages (docs/adr/0194, D4), which a host asks
+    /// of the machine by the values, the seek key and the limit it names (D6).
+    pub paged: bool,
     /// The type of a viewer's identity, where it has a viewer: a tuple's
     /// `subject_id` in the first document of relations it or a view it reads
     /// reads ([`viewer_identity`]); `None` where it has none, and where it
@@ -89,6 +92,15 @@ pub struct ResolvedView {
     /// ([`super::reference::plan`]), or why it has none: what the machine's
     /// model translates the view from (docs/adr/0151, step 4 of its order).
     pub reference: Result<sce_view_reference::plan::Plan, String>,
+}
+
+impl ResolvedView {
+    /// Whether the view has one value, which the variable that holds it is: it has
+    /// no viewer, whose value is one per viewer kept (docs/adr/0151, D9), and
+    /// no parameter, whose value is one per binding (docs/adr/0194, D1).
+    pub fn has_one_value(&self) -> bool {
+        !self.viewer && !self.parameters
+    }
 }
 
 /// A table of a view a machine holds and the variable bound to it.
@@ -332,6 +344,7 @@ fn resolve_one(
             viewer: typed.plan.viewer.is_some(),
             key: query.result.key.clone(),
             parameters: !query.parameters.is_empty(),
+            paged: query.page.is_some(),
             viewer_identity: typed
                 .plan
                 .viewer
@@ -684,9 +697,8 @@ pub(crate) fn site_named(block: &ContentBlock<'_>) -> String {
 /// Refuse `model` on `lane` where it holds a view the lane does not keep: a
 /// view with a viewer on every lane, whose value is published to each viewer
 /// kept (D9) and whose viewers are persons (docs/adr/0116); a view on any lane
-/// but Rust's, the one that prints a view's circuit (D11); a view that declares
-/// parameters, whose pages a machine does not read yet (docs/adr/0194, D6); and
-/// a view the build did not resolve, read without its imports.
+/// but Rust's, the one that prints a view's circuit (D11); and a view the build
+/// did not resolve, read without its imports.
 pub fn refuse_unkept(model: &SCXMLModel, lane: HostLane) -> Result<(), GenerateError> {
     model.views.iter().try_for_each(|held| unkept(held, lane))
 }
@@ -708,17 +720,6 @@ fn unkept(held: &HeldView, lane: HostLane) -> Result<(), GenerateError> {
             view: view.document.clone(),
             language: lane.wire_name().to_string(),
         });
-    }
-    if view.parameters {
-        return Err(GenerateError::unsupported_at(
-            format!(
-                "{construct}: the view '{}' declares parameters, so its value is a page of the \
-                 rows of the values a read supplies, and a machine reads no page yet \
-                 (docs/adr/0194, D6)",
-                view.document
-            ),
-            held.source_location.clone(),
-        ));
     }
     if !view.viewer {
         return Ok(());

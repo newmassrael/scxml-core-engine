@@ -17,6 +17,8 @@
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
+use sce_portable_bytes::ListStorage;
+
 use super::atom::Atom;
 use super::cut::{SortKey, Term};
 use super::delta::{Changes, Update};
@@ -135,6 +137,18 @@ impl Asked {
         self.after = Some(key.into_iter().collect());
         self
     }
+}
+
+/// What a read of a view by pages takes and gives (docs/adr/0194, D4), the types of
+/// the view's own documents, which the circuit names over the storage `S` its
+/// reader keeps them in: a machine that holds the circuit writes them through it.
+pub trait PagedView<S: ListStorage> {
+    /// The values of the view's parameters; `()` where it declares none.
+    type Params;
+    /// The seek key a page is read after.
+    type After;
+    /// A page: its rows, the count of every row and the seek key of the next.
+    type Page;
 }
 
 /// The page a read is answered with: its rows in their order, the count of

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, D4, with docs/adr/0151, D6: for each person, the tasks of the
+     project a read names, where the person may view it, read by pages of two: a
+     view with a viewer the machine held_pages holds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="paged_own">
+  <sce:import kind="event-schema" src="paged_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="paged_line.scxml" as="Line"/>
+  <sce:import kind="event-schema" src="paged_after.scxml" as="After"/>
+  <sce:import kind="event-schema" src="paged_lines.scxml" as="Lines"/>
+  <sce:import kind="view" src="../formal_properties/view_desk_access.scxml" as="Access"/>
+  <sce:viewer of="person"/>
+  <sce:param name="project" type="uint8"/>
+  <sce:table name="tasks" type="map&lt;uint64, record:Task&gt;[paged_tasks=16]">
+    <sce:visible relations="Access" relation="viewer" object="row.project"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:where cond="t.row.project === $project"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+      <sce:field name="due" expr="t.row.due"/>
+      <sce:field name="title" expr="t.row.title"/>
+    </sce:select>
+    <sce:order by="due asc"/>
+  </sce:query>
+  <sce:result type="record:Line" key="task" bound="paged_rows=2"/>
+  <sce:page type="record:Lines" after="record:After"/>
+</scxml>

@@ -2425,7 +2425,7 @@ pub struct ViewFeed {
     pub set: bool,
     /// The machine's function that writes the circuit's value into the
     /// variable that holds the view ([`StaticView::publish`]); `None` for a
-    /// view with a viewer, whose values are read through the holds.
+    /// view with a viewer or with parameters, whose values a host reads.
     pub publish: Option<String>,
     /// The function a value of the map crosses through into the type the
     /// circuit takes a row in ([`StaticViewTable::crossed`]).
@@ -2450,12 +2450,11 @@ pub struct StaticView {
     /// The circuit's type, through the unit of the view's document.
     pub circuit_type: String,
     /// The function that builds the circuit again from the tables and
-    /// publishes its value.
+    /// publishes its value where it has one.
     pub rebuild: String,
-    /// The function that writes the circuit's value into [`Self::field`]; for
-    /// a view with a viewer, which no field holds, a function that is never
-    /// declared.
-    pub publish: String,
+    /// The function that writes the circuit's value into [`Self::field`];
+    /// `None` for a view with a viewer or with parameters, which no field holds.
+    pub publish: Option<String>,
     /// The field of the value that holds its first rows.
     pub rows: String,
     /// The field of the value that holds the count of its rows.
@@ -2471,6 +2470,21 @@ pub struct StaticView {
     /// Its viewers, where it has a viewer (D9): its value is one per viewer
     /// kept, read through a hold, and no field of the machine holds it.
     pub viewer: Option<StaticViewer>,
+    /// How a host reads its pages, where it is read by pages (docs/adr/0194,
+    /// D6).
+    pub page: Option<StaticViewPage>,
+}
+
+/// How a host reads the pages of a [`StaticView`] (docs/adr/0194, D6): the
+/// observer's method, whose values, seek key and page are the types the
+/// circuit names (the runtime's `PagedView`). It takes the place of the
+/// method that reads a viewer's value, which is the first page.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StaticViewPage {
+    /// The observer's method that reads a page.
+    pub view: String,
+    /// Whether the view declares parameters, whose values the method takes.
+    pub params: bool,
 }
 
 /// The viewers of a [`StaticView`] with a viewer (docs/adr/0151, D8 and D9):
@@ -2490,7 +2504,8 @@ pub struct StaticViewer {
     pub value_type: String,
     /// The observer's method that holds a viewer.
     pub hold: String,
-    /// The observer's method that reads a held viewer's value.
+    /// The observer's method that reads a held viewer's value, where the
+    /// view is not read by pages ([`StaticView::page`]).
     pub view: String,
     /// The observer's method that lets a hold go.
     pub release: String,
@@ -10103,7 +10118,9 @@ impl StaticTarget for RustTarget<'_> {
             circuit_field: format!("sce_view_{stem}"),
             circuit_type: format!("{}::{}", identity.module, identity.type_name),
             rebuild: format!("sce_rebuild_view_{stem}"),
-            publish: format!("sce_publish_view_{stem}"),
+            publish: view
+                .has_one_value()
+                .then(|| format!("sce_publish_view_{stem}")),
             rows: self.record_field(crate::forge::view::held::ROWS),
             total: self.record_field(crate::forge::view::held::TOTAL),
             row,
@@ -10111,6 +10128,10 @@ impl StaticTarget for RustTarget<'_> {
             field,
             tables,
             viewer,
+            page: view.paged.then(|| StaticViewPage {
+                view: format!("view_{stem}"),
+                params: view.parameters,
+            }),
         })
     }
     fn row_crossing_def(&self, name: &str, ty: &str, unit: &str, value: &str) -> Option<String> {
@@ -13590,15 +13611,20 @@ pub fn lower(
     target: &dyn StaticTarget,
 ) -> Result<StaticLowering, GenerateError> {
     // docs/adr/0151, D9: a view with a viewer is one value per viewer kept,
-    // which its circuit holds and the machine's observer reads through a hold:
-    // no field of the machine holds it, so neither a saved state nor a
-    // snapshot carries it, and the certification refused every expression that
-    // reads it (`forge::view::flows`). The model is the clone this lowering
-    // renders.
+    // which its circuit holds and the machine's observer reads through a hold,
+    // and one with parameters a value per binding of them, read as pages
+    // (docs/adr/0194, D6): no field of the machine holds either, so neither a
+    // saved state nor a snapshot carries it, and the certification refused every
+    // expression that reads it (`forge::view::flows`). The model is the clone
+    // this lowering renders.
     let viewed: Vec<String> = model
         .views
         .iter()
-        .filter(|held| held.resolved.as_ref().is_some_and(|view| view.viewer))
+        .filter(|held| {
+            held.resolved
+                .as_ref()
+                .is_some_and(|view| !view.has_one_value())
+        })
         .map(|held| held.id.clone())
         .collect();
     if !viewed.is_empty() {
@@ -14187,7 +14213,7 @@ pub fn lower(
                     circuit: view.circuit_field.clone(),
                     method: table.method.clone(),
                     set: table.set,
-                    publish: view.viewer.is_none().then(|| view.publish.clone()),
+                    publish: view.publish.clone(),
                     crossed: table.crossed.clone(),
                 });
             let rebuilds = view_rebuilds.entry(table.variable.clone()).or_default();

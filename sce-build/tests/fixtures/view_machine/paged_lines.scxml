@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A page of the tasks of one project (docs/adr/0194, D4). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="paged_lines"
+       sce:event-name="page.lines">
+  <sce:import kind="event-schema" src="paged_line.scxml" as="Line"/>
+  <sce:import kind="event-schema" src="paged_after.scxml" as="After"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:Line&gt;[paged_rows=2]" sce:direction="in"/>
+    <data id="total" sce:type="uint8" sce:direction="in"/>
+    <data id="next" sce:type="optional&lt;record:After&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>
