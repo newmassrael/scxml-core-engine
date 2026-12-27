@@ -3106,6 +3106,85 @@ fn a_failing_build_reaches_the_gate_log_through_the_helper() {
     );
 }
 
+/// What the build's progress reader prints for the output of `writer`, a bash
+/// command, with `cgroup` as the cgroup it reads: its last argument, empty for
+/// a run that is in none.
+fn build_progress(writer: &str, cgroup: &str) -> String {
+    let script = format!(
+        "source '{}/scripts/gates/lib.sh'\n\
+         SCE_GATE_SLUG=probe\n\
+         {{ {writer}; }} | _sce_gate_build_progress 4 '{cgroup}'\n",
+        repo_root().display()
+    );
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(&script)
+        .env("SCE_GATE_BUILD_PROGRESS_S", "0")
+        .current_dir(repo_root())
+        .output()
+        .expect("run the build's progress reader");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "the reader failed:\n{stderr}");
+    stderr
+}
+
+/// A build says what it held in memory: the most of its readings and not the
+/// last, of what its processes hold and not of the files the kernel keeps for
+/// them. It reads while the build writes nothing, since one large compile is
+/// silent for as long as it runs, and a line it caught half written is still
+/// one line.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_build_says_the_most_memory_it_held() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let stat = dir.path().join("memory.stat");
+    let hold = |mib: u64| {
+        format!(
+            "printf 'anon %d\\nfile %d\\nshmem %d\\n' {} {} {} >'{}'",
+            (mib - 512) << 20,
+            9_u64 << 30,
+            512_u64 << 20,
+            stat.display()
+        )
+    };
+    let writer = format!(
+        "{}; printf '[1/2 0s] Buil'; sleep 2.2; {}; sleep 2.2; {}; sleep 1.2; \
+         printf 'ding one.o\\n'",
+        hold(1024),
+        hold(3 * 1024 + 256),
+        hold(2 * 1024),
+    );
+    let said = build_progress(&writer, &dir.path().display().to_string());
+    assert!(
+        said.contains(
+            "[probe] build memory: 4 job(s) at a time held at most 3.2 GiB at once, of the "
+        ),
+        "the most of the readings, 3.25 GiB, is not what was said:\n{said}"
+    );
+    assert!(
+        said.contains(" [1/2 0s] Building one.o\n"),
+        "a line written in two parts is not said as one:\n{said}"
+    );
+}
+
+/// Where no cgroup counts the run's memory, the line says so: a figure that is
+/// missing without a word would be read as one that was not looked for.
+#[test]
+fn a_build_in_no_cgroup_says_that_its_memory_was_not_read() {
+    let said = build_progress("echo '[1/1 0s] Building one.o'", "");
+    assert!(
+        said.contains(
+            "[probe] build memory: 4 job(s) at a time; this run is in no cgroup that says what \
+             it held"
+        ),
+        "nothing was said of the memory:\n{said}"
+    );
+    assert!(
+        said.contains(" [1/1 0s] Building one.o\n"),
+        "the build's line is not said:\n{said}"
+    );
+}
+
 /// The script a CI job runs to put the rev-pinned validator on the runner.
 const MNEMOSYNE_INSTALLER: &str = "scripts/install_mnemosyne_cli.sh";
 

@@ -579,6 +579,11 @@ sce_gate_step() {
 # it holds every step the build finished (scripts/lib/build_time_report.py
 # reads it).
 #
+# WHAT IT HELD IN MEMORY is said when it ends, with the jobs it was asked for
+# and what the machine has (`_sce_gate_build_progress`): the job count is the
+# processors alone (scripts/lib/sce_build_jobs.sh), and whether that many
+# compiles fit beside one another is otherwise found out by the kill of one.
+#
 # Usage: sce_gate_build <build-dir> [extra cmake --build args...]
 #        || sce_gate_fail "<what was being built>"
 # `--parallel` is supplied here so the job-count rule stays in one place.
@@ -586,7 +591,8 @@ sce_gate_build() {
     local dir="$1"
     shift
     local log="$dir/sce_gate_build.${SCE_GATE_SLUG:-gate}.log"
-    local statuses=()
+    local statuses=() jobs
+    jobs="$(sce_build_jobs)"
     # A tree that does not exist cannot hold its log, and its build fails;
     # the output is kept for the failure report all the same.
     if [[ ! -d "$dir" ]]; then
@@ -601,8 +607,8 @@ sce_gate_build() {
     _sce_gate_build_note "$log"
     {
         NINJA_STATUS="${NINJA_STATUS:-[%f/%t %es] }" \
-            cmake --build "$dir" "$@" --parallel "$(sce_build_jobs)" 2>&1 \
-            | tee "$log" | _sce_gate_build_progress
+            cmake --build "$dir" "$@" --parallel "$jobs" 2>&1 \
+            | tee "$log" | _sce_gate_build_progress "$jobs" "$(_sce_gate_own_cgroup)"
         statuses=("${PIPESTATUS[@]}")
     } || true
     _sce_gate_build_note ""
@@ -654,19 +660,101 @@ _sce_gate_build_note() {
     return 0
 }
 
+# The directory of the cgroup this run is in, where the kernel counts its
+# memory there, and nothing elsewhere: a machine without cgroup v2, or a run in
+# the root of it. In an image that is the container's own, so it holds the
+# compile cache's server, which runs the compiles, and no other run.
+_sce_gate_own_cgroup() {
+    local line dir
+    [[ -r /proc/self/cgroup ]] || return 0
+    while IFS= read -r line; do
+        [[ "$line" == 0::* ]] || continue
+        dir="/sys/fs/cgroup${line#0::}"
+        dir="${dir%/}"
+        if [[ -r "$dir/memory.current" && -r "$dir/memory.stat" ]]; then
+            printf '%s\n' "$dir"
+        fi
+        return 0
+    done </proc/self/cgroup
+}
+
+# The memory, in MiB, the processes of the cgroup `$1` hold and cannot be made
+# to give back: anonymous and shared pages. Not `memory.peak`, which counts the
+# files read and written as well: the kernel drops those when memory is short,
+# and on a machine with room it keeps every object file of a build, so that
+# figure comes near the machine's own for a build that fits many times over.
+_sce_gate_memory_held() {
+    local key value held=0
+    while read -r key value; do
+        case "$key" in
+            anon | shmem) held=$(( held + value )) ;;
+        esac
+    done <"$1/memory.stat"
+    printf '%d\n' $(( held / 1048576 ))
+}
+
+# MiB as GiB with one digit after the point.
+_sce_gate_gib() {
+    printf '%d.%d' $(( $1 / 1024 )) $(( $1 % 1024 * 10 / 1024 ))
+}
+
 # The build's progress lines from its output on stdin: the first, and then one
 # whenever `SCE_GATE_BUILD_PROGRESS_S` seconds (60 unless set) have passed,
 # each with the time it was printed.
+#
+# And at the end what the build held in memory: the most that the cgroup `$2`
+# held at a reading, one a second, with the jobs `$1` it was asked for. So a
+# line is waited for no longer than that where there is a cgroup to read. What
+# `read` gives back when its time is over is the start of a line that is still
+# being written, kept for the rest of it. Without a cgroup it waits as long as
+# it takes (the bash of macOS does not say a timeout from the end of the
+# input) and the end says that nothing was read.
 _sce_gate_build_progress() {
-    local every="${SCE_GATE_BUILD_PROGRESS_S:-60}" line
+    local jobs="$1" cgroup="${2:-}"
+    local every="${SCE_GATE_BUILD_PROGRESS_S:-60}" line start="" status
     local last=$(( SECONDS - every ))
-    while IFS= read -r line; do
+    local limit=() read_at=-1 held=0 most=0
+    [[ -n "$cgroup" ]] && limit=(-t 1)
+    while true; do
+        status=0
+        IFS= read -r ${limit[@]+"${limit[@]}"} line || status=$?
+        if [[ -n "$cgroup" ]] && (( SECONDS != read_at )); then
+            read_at=$SECONDS
+            held="$(_sce_gate_memory_held "$cgroup")" || held=0
+            (( held > most )) && most=$held
+        fi
+        if (( status > 128 )); then
+            start+="$line"
+            continue
+        fi
+        (( status == 0 )) || break
+        line="$start$line"
+        start=""
         [[ "$line" == \[*\]\ * ]] || continue
         (( SECONDS - last >= every )) || continue
         last=$SECONDS
         printf '  [%s] %s %s\n' "${SCE_GATE_SLUG:-gate}" "$(date -u +%H:%M:%SZ)" \
             "${line:0:200}" >&2
     done
+    _sce_gate_build_memory "$jobs" "$cgroup" "$most"
+}
+
+# One line of what a build held in memory: `$1` jobs, the most `$3` MiB the
+# cgroup `$2` held.
+_sce_gate_build_memory() {
+    local slug="${SCE_GATE_SLUG:-gate}" key value machine=0
+    if [[ -z "$2" ]]; then
+        printf '  [%s] build memory: %s job(s) at a time; this run is in no cgroup that says what it held\n' \
+            "$slug" "$1" >&2
+        return 0
+    fi
+    while read -r key value _; do
+        [[ "$key" == MemTotal: ]] || continue
+        machine=$(( value / 1024 ))
+        break
+    done </proc/meminfo
+    printf '  [%s] build memory: %s job(s) at a time held at most %s GiB at once, of the %s GiB this machine has\n' \
+        "$slug" "$1" "$(_sce_gate_gib "$3")" "$(_sce_gate_gib "$machine")" >&2
 }
 
 # ── A gate's build tree is a build cache of the checkout ──
