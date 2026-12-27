@@ -6,3 +6,9 @@ commit = "2763112e8aedf7ee040d10dcc4bf47c69c2d1ed4"
 base = "ad61dcb3539005451757fed2ebdaa3ea7c34de98"
 machine = "mf977c53d872e"
 at = 1798337917
+
+[return]
+reason = "unmeasured"
+detail = "unmeasurable: judged 3 time(s), each held for the machines the same way with nothing it was judged under changed (item 1050 on ad61dcb35390, release 7f00ff41b01037c4f0443971c7c7949f9e083df7, machines hkl001, hkl002, pc2, pc3-win, pc4), the last for: nothing of its judgment worked for 30m, and nothing said what it waited for: a fault of bx's, none of its items'; it was ended with nothing named and 9 more left (docs/rfc/0104, 4.6b); a judgment again ends the same way (docs/rfc/0024, 4.6d)"
+report = ""
+at = 1798350025
