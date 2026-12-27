@@ -746,13 +746,14 @@ row_S1() {
 
 # S2 — a top-level <script> carries its annotations, and the walk reaches them.
 #
-# Both halves, because either alone leaves the annotation unread: the parser
-# builds the action with defaults, and the shared walk never visits the
-# global scripts at all.
+# Both halves, because either alone leaves the annotation unread: a parser that
+# builds the action with defaults, and a shared walk that never visits the
+# global scripts at all. The parser takes an action's annotations from
+# `stamped_action`, so the row asks that the script is built by it.
 row_S2() {
-    grep -qE 'global_scripts' sce-build/crates/emit/src/requirements_report.rs 2>/dev/null || return 1
-    ! grep -q '\.\.Default::default()' \
-        <<<"$(awk '/model\.global_scripts\.push\(Action \{/,/\}\);/' sce-build/src/parser.rs 2>/dev/null)"
+    grep -qE 'global_scripts' sce-build/src/requirement_tree.rs 2>/dev/null || return 1
+    grep -qF 'stamped_action("script",' \
+        <<<"$(awk '/fn parse_global_scripts\(/,/^    }$/' sce-build/src/parser.rs 2>/dev/null)"
 }
 
 # S3 — the dead constant is gone from every site that carried it, and
