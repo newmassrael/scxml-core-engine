@@ -2526,14 +2526,42 @@ impl<'a> Circuit<'a> {
         })
     }
 
+    /// The keys of the order `by` an arrangement keeps its rows in, each the
+    /// column of a row that holds it (docs/adr/0194, D5).
+    fn order_keys(&self, node: &PlanNode, by: &[PlanOrderKey]) -> Result<String, String> {
+        let shape = self.shape(node)?;
+        let mut keys = Vec::with_capacity(by.len());
+        for key in by {
+            let column = column_of(key)?;
+            let (at, _) = shape.resolve(&[column.to_string()])?;
+            let [at] = at[..] else {
+                return Err(format!(
+                    "the key '{column}' of an order reads a part of a column"
+                ));
+            };
+            keys.push(format!(
+                "vm::OrderKey {{ column: {at}, descending: {}, absent_first: {} }}",
+                key.descending, key.absent_first
+            ));
+        }
+        Ok(format!("&[{}]", keys.join(", ")))
+    }
+
     /// The line that gives the change `input` to the operator `at`, which keeps
-    /// its rows in the order `by`: a cut, or an arrangement.
+    /// its rows in the order `by`: a cut, which is given their places, or an
+    /// arrangement, which holds the keys of its order.
     fn kept_in_order(
         &self,
         at: OperatorId,
         by: &[PlanOrderKey],
         input: &str,
     ) -> Result<String, String> {
+        if self.arranged(at) {
+            return Ok(format!(
+                "let d{at} = self.op{at}.apply({input}, {}, &mut self.work);",
+                self.key(at)?
+            ));
+        }
         let shape = self.shape(&self.query.operators[at])?;
         let mut printer = Printer::new(&shape);
         let order = printer.order(by)?;
@@ -2572,7 +2600,8 @@ impl<'a> Circuit<'a> {
                 // Without parameters its value is its first page, whose change
                 // it gives; with them it gives the change of its rows
                 // (docs/adr/0194, D4).
-                Operator::Order { .. } if self.arranged(at) => {
+                Operator::Order { by, .. } if self.arranged(at) => {
+                    let keys = self.order_keys(node, by)?;
                     let fixed = self.query.page.as_ref().map_or(0, |page| page.fixed);
                     let first = if self.query.parameters.is_empty() {
                         self.query.result.bound.max.to_string()
@@ -2581,7 +2610,7 @@ impl<'a> Circuit<'a> {
                     };
                     (
                         "vm::Arrangement",
-                        format!("vm::Arrangement::new({fixed}, {first})"),
+                        format!("vm::Arrangement::new({keys}, {fixed}, {first})"),
                     )
                 }
                 // The filter of a table of a view of the same viewer holds

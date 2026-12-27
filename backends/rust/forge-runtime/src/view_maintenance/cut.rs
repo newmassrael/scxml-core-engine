@@ -40,6 +40,11 @@ impl Term {
         }
     }
 
+    /// The value of the key.
+    pub(super) fn value(&self) -> &Atom {
+        &self.value
+    }
+
     /// Whether the key is descending.
     pub(super) fn is_descending(&self) -> bool {
         self.descending
@@ -50,25 +55,31 @@ impl Term {
 /// places it, and two present ones by D2's comparison, reversed where the key
 /// is descending.
 fn by_term(a: &Term, b: &Term) -> Ordering {
-    match (a.value.is_present(), b.value.is_present()) {
+    by_value(&a.value, &b.value, a.descending, a.absent_first)
+}
+
+/// [`by_term`] of two values of a key that is `descending` or not, an absent value
+/// first where `absent_first`.
+pub(super) fn by_value(a: &Atom, b: &Atom, descending: bool, absent_first: bool) -> Ordering {
+    match (a.is_present(), b.is_present()) {
         (false, false) => Ordering::Equal,
         (false, true) => {
-            if a.absent_first {
+            if absent_first {
                 Ordering::Less
             } else {
                 Ordering::Greater
             }
         }
         (true, false) => {
-            if a.absent_first {
+            if absent_first {
                 Ordering::Greater
             } else {
                 Ordering::Less
             }
         }
         (true, true) => {
-            let order = compare(&a.value, &b.value);
-            if a.descending {
+            let order = compare(a, b);
+            if descending {
                 order.reverse()
             } else {
                 order
@@ -87,18 +98,6 @@ impl SortKey {
     /// The place of the values `terms`, the first key first.
     pub fn of(terms: impl IntoIterator<Item = Term>) -> Self {
         Self(terms.into_iter().collect())
-    }
-
-    /// Its first `count` keys.
-    pub(super) fn first(&self, count: usize) -> Vec<&Term> {
-        self.0.iter().take(count).collect()
-    }
-
-    /// How its first keys, as many as `keys`, stand to `keys`: equal where the
-    /// place begins with them.
-    pub(super) fn begins(&self, keys: &[&Term]) -> Ordering {
-        let of = keys.len().min(self.0.len());
-        list(of, keys.len(), |at| by_term(&self.0[at], keys[at]))
     }
 }
 

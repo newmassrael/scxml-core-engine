@@ -59,7 +59,7 @@ mod relations;
 mod viewers;
 mod work;
 
-pub use arrangement::{Arrangement, Asked, PagedView, SeekOp, Shown};
+pub use arrangement::{Arrangement, Asked, OrderKey, PagedView, SeekOp, Shown};
 pub use atom::{bytes_in, compare, count, json_object_in, list_in, text_in, unproven, Atom};
 pub use cut::{Cut, Cuts, SortKey, Term};
 pub use delta::{map, scan, Changes, Update, Updates};

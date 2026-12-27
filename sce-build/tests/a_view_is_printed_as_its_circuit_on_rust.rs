@@ -195,7 +195,9 @@ fn rust_prints_the_arrangement_of_a_view_read_by_pages() {
     assert_holds(
         &unit,
         &[
-            "vm::Arrangement::new(1, usize::MAX)",
+            // The rows are compared by their own columns: the resource, the time, the
+            // newest first, and the event, whose key decides between equal ones.
+            "vm::Arrangement::new(&[vm::OrderKey { column: 0, descending: false, absent_first: true }, vm::OrderKey { column: 2, descending: true, absent_first: false }, vm::OrderKey { column: 1, descending: false, absent_first: true }], 1, usize::MAX)",
             "pub struct ResourceEventsParams<SceStorage: ::sce_forge_runtime::portable::ListStorage> {",
             "pub until: u64,",
             "pub fn page<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&self, params: &ResourceEventsParams<SceStorage>, after: Option<&super::event_after::EventAfterPayload::<SceStorage>>, limit: u32, work: &mut vm::ViewWork) -> super::event_page::EventPagePayload::<SceStorage> {",
@@ -205,6 +207,7 @@ fn rust_prints_the_arrangement_of_a_view_read_by_pages() {
         ],
     );
     assert!(!unit.contains("vm::Cut"), "{unit}");
+    assert!(!unit.contains("vm::SortKey"), "{unit}");
     assert!(!unit.contains("ResourceEventsValue"), "{unit}");
     assert!(!unit.contains("pub fn value"), "{unit}");
 
@@ -225,7 +228,7 @@ fn rust_reads_the_first_page_as_the_value_of_a_view_with_no_parameter() {
     assert_holds(
         &unit,
         &[
-            "vm::Arrangement::new(0, 100)",
+            "vm::Arrangement::new(&[vm::OrderKey { column: 1, descending: true, absent_first: false }, vm::OrderKey { column: 0, descending: false, absent_first: true }], 0, 100)",
             "pub struct LatestEventsValue<",
             "vm::Asked::first([], 100)",
             "pub fn page<",
@@ -242,7 +245,7 @@ fn rust_seeks_a_page_of_a_viewer_by_the_viewer_first() {
     assert_holds(
         &unit,
         &[
-            "vm::Arrangement::new(2, usize::MAX)",
+            "vm::Arrangement::new(&[vm::OrderKey { column: 0, descending: false, absent_first: true }, vm::OrderKey { column: 1, descending: false, absent_first: true }, vm::OrderKey { column: 4, descending: false, absent_first: true }, vm::OrderKey { column: 2, descending: false, absent_first: true }], 2, usize::MAX)",
             "pub struct ProjectTasksParams {",
             "(&self, viewer: &Atom, params: &ProjectTasksParams, after: Option<&super::task_due_after::TaskDueAfterPayload>, limit: u32, work: &mut vm::ViewWork)",
             "vm::Asked::first([vm::Term::new(viewer.clone(), false, ",

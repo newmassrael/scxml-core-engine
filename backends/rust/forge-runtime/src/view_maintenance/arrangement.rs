@@ -7,7 +7,9 @@
 //!
 //! A row's place is its viewer, where the view has one, then its lookups'
 //! columns, then its seek key, so the rows of a binding stand together and a
-//! seek bound keeps one run of them (D2). A read finds where that run begins
+//! seek bound keeps one run of them (D2). Each of these is a column of the row
+//! ([`OrderKey`]), so the row is held alone and compared by them: a place kept
+//! beside it would say again what it holds. A read finds where that run begins
 //! and where it ends, each by one descent, and where the page begins by one
 //! more: the count between the first two is `total`, and no row between the
 //! run's first and the page's is read. The ends are of the binding, whose first
@@ -17,19 +19,42 @@
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
+use sce_portable_bytes::compare::list;
 use sce_portable_bytes::ListStorage;
 
 use super::atom::Atom;
-use super::cut::{SortKey, Term};
+use super::cut::{by_value, Term};
 use super::delta::{Changes, Update};
 use super::ranked::Ranked;
 use super::work::ViewWork;
 
-/// A row and its place in the order.
-#[derive(Debug, Clone)]
-struct Placed {
-    place: SortKey,
-    row: Atom,
+/// One key of the order of an arrangement: the column of its rows that holds it,
+/// the first being 0, whether it is descending, and whether an absent value stands
+/// first, `descending` applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OrderKey {
+    pub column: usize,
+    pub descending: bool,
+    pub absent_first: bool,
+}
+
+impl OrderKey {
+    /// How `row` stands to the value `value` of this key.
+    fn stands(&self, row: &Atom, value: &Atom) -> Ordering {
+        by_value(
+            row.part(self.column),
+            value,
+            self.descending,
+            self.absent_first,
+        )
+    }
+}
+
+/// How the row `a` stands to the row `b` by `keys`, the first key first.
+fn by_keys(keys: &[OrderKey], a: &Atom, b: &Atom) -> Ordering {
+    list(keys.len(), keys.len(), |at| {
+        keys[at].stands(a, b.part(keys[at].column))
+    })
 }
 
 /// The comparison of a seek bound, the column on its left (docs/adr/0194, D2).
@@ -174,32 +199,35 @@ impl<'a> Shown<'a> {
 /// The rows of every binding of a view read by pages, in the view's order.
 #[derive(Debug, Clone)]
 pub struct Arrangement {
+    /// The keys of the order. The build completes them by the key of the rows
+    /// (docs/adr/0151, D2), so no two rows are equal by them all.
+    keys: &'static [OrderKey],
     /// How many keys of the order a binding fixes.
     fixed: usize,
     /// How many rows of a binding its value holds, the first page: the change
     /// an arrangement gives is of them.
     first: usize,
-    rows: Ranked<Placed>,
+    rows: Ranked<Atom>,
 }
 
 impl Arrangement {
-    /// No row, of an order whose first `fixed` keys a binding fixes, giving the
+    /// No row, of the order `keys`, whose first `fixed` a binding fixes, giving the
     /// change of the `first` rows of each binding, or of every row for
     /// `usize::MAX`.
-    pub const fn new(fixed: usize, first: usize) -> Self {
+    pub const fn new(keys: &'static [OrderKey], fixed: usize, first: usize) -> Self {
         Self {
+            keys,
             fixed,
             first,
             rows: Ranked::new(),
         }
     }
 
-    /// Take in the changes `input`, `order` giving each row's place and `key`
-    /// the key of a row, and give the change of the first rows of each binding.
+    /// Take in the changes `input`, `key` giving the key of a row, and give the
+    /// change of the first rows of each binding.
     pub fn apply(
         &mut self,
         input: Vec<Update>,
-        order: impl Fn(&Atom) -> SortKey,
         key: impl Fn(&Atom) -> Atom,
         work: &mut ViewWork,
     ) -> Vec<Update> {
@@ -208,13 +236,8 @@ impl Arrangement {
         // step may give the place of one row to another.
         let mut coming = Vec::new();
         for update in input {
-            let old = update.old.map(|row| order(&row));
-            let new = update.new.map(|row| Placed {
-                place: order(&row),
-                row,
-            });
-            match (old, new) {
-                (Some(old), Some(new)) if old == new.place => {
+            match (update.old, update.new) {
+                (Some(old), Some(new)) if by_keys(self.keys, &old, &new) == Ordering::Equal => {
                     self.replace(new, &key, &mut changes, work);
                 }
                 (old, new) => {
@@ -268,12 +291,7 @@ impl Arrangement {
             }
         };
         let shown = asked.limit.min(end - from);
-        let rows: Vec<&Atom> = self
-            .rows
-            .run(from, from + shown)
-            .into_iter()
-            .map(|placed| &placed.row)
-            .collect();
+        let rows: Vec<&Atom> = self.rows.run(from, from + shown);
         work.count_read(shown as u64);
         Shown {
             rows,
@@ -293,27 +311,38 @@ impl Arrangement {
         self.rows.is_empty()
     }
 
-    /// The count of the rows before those whose places begin with `keys`, and of
+    /// The count of the rows before those whose first keys are `values`, and of
     /// those as well where `reach` is past them.
-    fn descend(&self, keys: &[&Term], reach: Reach) -> usize {
-        self.rows
-            .partition_point(|placed| match placed.place.begins(keys) {
+    fn descend(&self, values: &[&Term], reach: Reach) -> usize {
+        let keys = &self.keys[..values.len().min(self.keys.len())];
+        self.rows.partition_point(|row| {
+            let stands = list(keys.len(), values.len(), |at| {
+                keys[at].stands(row, values[at].value())
+            });
+            match stands {
                 Ordering::Less => true,
                 Ordering::Equal => reach == Reach::Past,
                 Ordering::Greater => false,
-            })
+            }
+        })
     }
 
-    /// Where the row of `place` stands, or would.
-    fn rank(&self, place: &SortKey, work: &mut ViewWork) -> usize {
+    /// Where `row` stands, or would.
+    fn rank(&self, row: &Atom, work: &mut ViewWork) -> usize {
         work.count_read(1);
-        self.rows.partition_point(|placed| placed.place < *place)
+        self.rows
+            .partition_point(|held| by_keys(self.keys, held, row) == Ordering::Less)
     }
 
-    /// Whether the row at `rank`, whose place is `place`, is among the first rows
-    /// of its binding, and the rank of the first row after those; every row is,
-    /// and none is after them, where the arrangement gives the change of all.
-    fn among_first(&self, rank: usize, place: &SortKey, work: &mut ViewWork) -> Option<usize> {
+    /// The keys a binding fixes.
+    fn binding(&self) -> &'static [OrderKey] {
+        &self.keys[..self.fixed.min(self.keys.len())]
+    }
+
+    /// Whether `row`, at `rank`, is among the first rows of its binding, and the
+    /// rank of the first row after those; every row is, and none is after them,
+    /// where the arrangement gives the change of all.
+    fn among_first(&self, rank: usize, row: &Atom, work: &mut ViewWork) -> Option<usize> {
         if self.first == usize::MAX {
             return Some(usize::MAX);
         }
@@ -321,41 +350,49 @@ impl Arrangement {
             0
         } else {
             work.count_read(1);
-            self.descend(&place.first(self.fixed), Reach::Before)
+            let binding = self.binding();
+            self.rows
+                .partition_point(|held| by_keys(binding, held, row) == Ordering::Less)
         };
         (rank - start < self.first).then(|| start.saturating_add(self.first))
     }
 
-    /// The row at `rank` where it is of the binding of `place`.
-    fn of_binding(&self, rank: usize, place: &SortKey) -> Option<&Atom> {
+    /// The row at `rank` where it is of the binding of `row`.
+    fn of_binding(&self, rank: usize, row: &Atom) -> Option<&Atom> {
         self.rows
             .get(rank)
-            .filter(|placed| placed.place.begins(&place.first(self.fixed)) == Ordering::Equal)
-            .map(|placed| &placed.row)
+            .filter(|held| by_keys(self.binding(), held, row) == Ordering::Equal)
     }
 
-    /// The row at `place` leaves; where it was among the first rows, the one
-    /// after them takes a place among them.
+    /// The row at `rank` where it stands in the place of `row`.
+    fn in_place_of(&self, rank: usize, row: &Atom) -> Option<&Atom> {
+        self.rows
+            .get(rank)
+            .filter(|held| by_keys(self.keys, held, row) == Ordering::Equal)
+    }
+
+    /// The row in the place of `old` leaves; where it was among the first rows,
+    /// the one after them takes a place among them.
     fn take_out(
         &mut self,
-        place: &SortKey,
+        old: &Atom,
         key: &impl Fn(&Atom) -> Atom,
         changes: &mut Changes,
         work: &mut ViewWork,
     ) {
-        let rank = self.rank(place, work);
-        if !matches!(self.rows.get(rank), Some(placed) if placed.place == *place) {
+        let rank = self.rank(old, work);
+        if self.in_place_of(rank, old).is_none() {
             return;
         }
-        let past = self.among_first(rank, place, work);
+        let past = self.among_first(rank, old, work);
         let Some(left) = self.rows.take(rank) else {
             return;
         };
         let Some(past) = past else { return };
-        changes.remove(key(&left.row), left.row);
+        changes.remove(key(&left), left);
         if past != usize::MAX {
             work.count_read(1);
-            if let Some(row) = self.of_binding(past - 1, place) {
+            if let Some(row) = self.of_binding(past - 1, old) {
                 changes.insert(key(row), row.clone());
             }
         }
@@ -365,19 +402,19 @@ impl Arrangement {
     /// last of them leaves them.
     fn put(
         &mut self,
-        new: Placed,
+        new: Atom,
         key: &impl Fn(&Atom) -> Atom,
         changes: &mut Changes,
         work: &mut ViewWork,
     ) {
-        let rank = self.rank(&new.place, work);
-        let past = self.among_first(rank, &new.place, work);
+        let rank = self.rank(&new, work);
+        let past = self.among_first(rank, &new, work);
         if let Some(past) = past {
-            changes.insert(key(&new.row), new.row.clone());
+            changes.insert(key(&new), new.clone());
             if past != usize::MAX {
                 // The last of the first rows, which `new` pushes past them.
                 work.count_read(1);
-                if let Some(row) = self.of_binding(past - 1, &new.place) {
+                if let Some(row) = self.of_binding(past - 1, &new) {
                     changes.remove(key(row), row.clone());
                 }
             }
@@ -389,19 +426,19 @@ impl Arrangement {
     /// order does not hold.
     fn replace(
         &mut self,
-        new: Placed,
+        new: Atom,
         key: &impl Fn(&Atom) -> Atom,
         changes: &mut Changes,
         work: &mut ViewWork,
     ) {
-        let rank = self.rank(&new.place, work);
-        if !matches!(self.rows.get(rank), Some(placed) if placed.place == new.place) {
+        let rank = self.rank(&new, work);
+        if self.in_place_of(rank, &new).is_none() {
             return;
         }
-        let shown = self.among_first(rank, &new.place, work).is_some();
-        let row = shown.then(|| new.row.clone());
+        let shown = self.among_first(rank, &new, work).is_some();
+        let row = shown.then(|| new.clone());
         if let (Some(left), Some(row)) = (self.rows.replace(rank, new), row) {
-            changes.remove(key(&left.row), left.row);
+            changes.remove(key(&left), left);
             changes.insert(key(&row), row);
         }
     }
@@ -409,8 +446,8 @@ impl Arrangement {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arrangement, Asked, SeekOp};
-    use crate::view_maintenance::{Atom, SortKey, Term, Update, ViewWork};
+    use super::{Arrangement, Asked, OrderKey, SeekOp};
+    use crate::view_maintenance::{Atom, Term, Update, ViewWork};
     use alloc::collections::BTreeMap;
     use alloc::vec;
     use alloc::vec::Vec;
@@ -436,16 +473,24 @@ mod tests {
         Term::new(Atom::Integer(at), true, false)
     }
 
-    fn place(row: &Atom) -> SortKey {
-        let [viewer, resource, at, id, _] = event(row);
-        SortKey::of([
-            ascending(viewer),
-            ascending(resource),
-            ascending(resource),
-            newest(at),
-            ascending(id),
-        ])
+    /// The key of the order that is the column `column`, `descending` or not.
+    const fn by(column: usize, descending: bool) -> OrderKey {
+        OrderKey {
+            column,
+            descending,
+            absent_first: !descending,
+        }
     }
+
+    /// The order of the events: a column twice where a lookup takes one the order
+    /// names as well.
+    const ORDER: &[OrderKey] = &[
+        by(0, false),
+        by(1, false),
+        by(1, false),
+        by(2, true),
+        by(3, false),
+    ];
 
     /// The key of a row: its viewer, its resource and its id.
     fn key(row: &Atom) -> Atom {
@@ -494,7 +539,7 @@ mod tests {
     #[test]
     fn a_page_is_the_rows_after_its_key_of_its_binding_and_its_bounds() {
         let mut state = 0x2545_f491_4f6c_dd1d;
-        let mut arrangement = Arrangement::new(2, usize::MAX);
+        let mut arrangement = Arrangement::new(ORDER, 2, usize::MAX);
         let mut rows: BTreeMap<[i128; 3], Event> = BTreeMap::new();
         let mut work = ViewWork::default();
         let mut walked = 0;
@@ -517,7 +562,7 @@ mod tests {
                 Some(new) => rows.insert(key_of, new),
                 None => rows.remove(&key_of),
             };
-            let given = arrangement.apply(vec![change(old, new)], place, key, &mut work);
+            let given = arrangement.apply(vec![change(old, new)], key, &mut work);
             let expected = if old == new {
                 vec![]
             } else {
@@ -563,15 +608,55 @@ mod tests {
         assert!(walked > 500, "the pages read {walked} rows");
     }
 
+    /// Rows equal in every column but their key, which alone decides their order: a
+    /// walk of pages reads each once whatever order they came in, and one that goes
+    /// or is written again is that one and no other.
+    #[test]
+    fn rows_equal_in_every_column_shown_are_told_apart_by_their_key() {
+        const ROWS: i128 = 40;
+        let mut arrangement = Arrangement::new(ORDER, 2, usize::MAX);
+        let mut work = ViewWork::default();
+        let row = |id: i128, name: i128| [1, 1, 5, id, name];
+        // 7 and 40 have no common divisor, so each comes once, out of order.
+        let coming = (0..ROWS).map(|at| change(None, Some(row(at * 7 % ROWS, 0))));
+        arrangement.apply(coming.collect(), key, &mut work);
+        let walk = |arrangement: &Arrangement| {
+            let mut read: Vec<Event> = Vec::new();
+            loop {
+                let mut asked = Asked::first([ascending(1), ascending(1)], 3);
+                if let Some(last) = read.last() {
+                    asked = asked.after([ascending(1), newest(last[2]), ascending(last[3])]);
+                }
+                let shown = arrangement.read(&asked);
+                assert_eq!(shown.total, arrangement.len());
+                read.extend(shown.rows.iter().map(|row| event(row)));
+                if !shown.more {
+                    return read;
+                }
+            }
+        };
+        let mut expected: Vec<Event> = (0..ROWS).map(|id| row(id, 0)).collect();
+        assert_eq!(walk(&arrangement), expected);
+
+        let step = vec![
+            change(Some(row(17, 0)), None),
+            change(Some(row(18, 0)), Some(row(18, 9))),
+        ];
+        assert_eq!(arrangement.apply(step, key, &mut work).len(), 2);
+        expected[18][4] = 9;
+        expected.remove(17);
+        assert_eq!(walk(&arrangement), expected);
+    }
+
     #[test]
     fn a_page_costs_its_rows_and_not_those_of_other_bindings() {
         let cost = |others: i128| {
-            let mut arrangement = Arrangement::new(2, usize::MAX);
+            let mut arrangement = Arrangement::new(ORDER, 2, usize::MAX);
             let mut work = ViewWork::default();
             let of_others =
                 (0..others).map(|id| change(None, Some([1 + id % 7, id % 5, id, id, 0])));
             let own = (0..30).map(|id| change(None, Some([4, 9, id, id, 0])));
-            arrangement.apply(of_others.chain(own).collect(), place, key, &mut work);
+            arrangement.apply(of_others.chain(own).collect(), key, &mut work);
             let shown = arrangement.read(
                 &Asked::first([ascending(4), ascending(9)], 5)
                     .seek(SeekOp::Le, [ascending(9)], newest(25))
@@ -581,7 +666,6 @@ mod tests {
             let work = shown.work;
             let changed = arrangement.apply(
                 vec![change(Some([4, 9, 3, 3, 0]), Some([4, 9, 60, 3, 0]))],
-                place,
                 key,
                 &mut ViewWork::default(),
             );
@@ -598,7 +682,7 @@ mod tests {
     fn the_change_of_the_first_rows_of_each_binding_is_their_difference() {
         let mut state = 0x1234_5678_9abc_def1;
         for first in [1, 3] {
-            let mut arrangement = Arrangement::new(1, first);
+            let mut arrangement = Arrangement::new(ORDER, 1, first);
             let mut rows: BTreeMap<[i128; 3], Event> = BTreeMap::new();
             let mut work = ViewWork::default();
             // The first rows of each viewer, by their keys.
@@ -641,7 +725,7 @@ mod tests {
                         change(old, new)
                     })
                     .collect();
-                let given = arrangement.apply(input, place, key, &mut work);
+                let given = arrangement.apply(input, key, &mut work);
                 let mut held = before.clone();
                 for update in &given {
                     assert_eq!(held.get(&update.key), update.old.as_ref(), "a row before");
@@ -665,19 +749,17 @@ mod tests {
             old: old.map(atom),
             new: new.map(atom),
         };
-        let mut arrangement = Arrangement::new(2, usize::MAX);
+        let mut arrangement = Arrangement::new(ORDER, 2, usize::MAX);
         let mut work = ViewWork::default();
         let (a, b) = ([1, 1, 5, 1, 70], [1, 1, 6, 2, 80]);
         arrangement.apply(
             vec![named(None, Some(a)), named(None, Some(b))],
-            place,
             name,
             &mut work,
         );
         let (a_there, b_there) = ([1, 1, 6, 2, 70], [1, 1, 5, 1, 80]);
         arrangement.apply(
             vec![named(Some(a), Some(a_there)), named(Some(b), Some(b_there))],
-            place,
             name,
             &mut work,
         );
