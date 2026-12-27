@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use sce_rust_crypto::Zeroizing;
 use sce_rust_host_features::destination::IpNetwork;
 use sce_rust_mesh::https::principal::{
-    Challenge, IdentityProof, ProofError, ProofRefused, SignIn, Unjudged,
+    Awaited, IdentityProof, ProofError, ProofRefused, SignIn, Unjudged,
 };
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_session_store::Person;
@@ -57,7 +57,8 @@ pub struct Settings {
     pub client_secret: Zeroizing<String>,
     /// The address the provider sends the person back to, as the page gave it.
     pub redirect: String,
-    /// The oldest authentication taken, in seconds.
+    /// The oldest authentication taken, in seconds, of one from before the offer it is brought for:
+    /// one made since is taken however long the person took. With 0 everyone authenticates anew.
     pub max_age_s: u64,
     /// The claim that is the person's subject: `sub`, or another the provider never gives to a
     /// second person.
@@ -342,7 +343,7 @@ impl OpenIdConnect {
         })
     }
 
-    fn judge(&self, proof: &[u8], challenge: &Challenge, now_ms: u64) -> Result<Person, Fault> {
+    fn judge(&self, proof: &[u8], awaited: &Awaited<'_>, now_ms: u64) -> Result<Person, Fault> {
         let carried = Carried::read(proof).ok_or(ProofRefused::Malformed)?;
         let issuer = self.settings.issuer.as_str();
         if carried.issuer.as_deref().is_some_and(|said| said != issuer) {
@@ -364,7 +365,8 @@ impl OpenIdConnect {
             &Expected {
                 issuer,
                 client_id: &self.settings.client_id,
-                nonce: &challenge.text(),
+                nonce: &awaited.challenge.text(),
+                awaited,
                 max_age_ms: self.settings.max_age_s.saturating_mul(1000),
                 subject: &self.settings.subject,
             },
@@ -407,7 +409,17 @@ impl OpenIdConnect {
     /// `fault` as the port answers it, said where an operator reads it when it is theirs.
     fn told(&self, fault: Fault, now_ms: u64) -> ProofError {
         let (answer, says) = match fault {
-            Fault::Refused(refused) => return ProofError::Refused(refused),
+            Fault::Refused(refused) => {
+                // The person is refused, and only an operator can have the provider ask again.
+                if refused == ProofRefused::NotFresh {
+                    self.say_once_a_minute(
+                        "it answered for an authentication older than it was asked for, and asked \
+                         the person nothing",
+                        now_ms,
+                    );
+                }
+                return ProofError::Refused(refused);
+            }
             Fault::Unjudged(Unjudged::Busy) => return ProofError::Unavailable(Unjudged::Busy),
             Fault::Unjudged(Unjudged::Unreachable) => (Unjudged::Unreachable, "it did not answer"),
             Fault::Unjudged(Unjudged::ClientRefused) => (
@@ -420,6 +432,12 @@ impl OpenIdConnect {
             ),
             Fault::Lacking(lacking) => (Unjudged::ProviderInvalid, lacking.says()),
         };
+        self.say_once_a_minute(says, now_ms);
+        ProofError::Unavailable(answer)
+    }
+
+    /// Say why the provider had no proof bind a person, `says` at most once a minute.
+    fn say_once_a_minute(&self, says: &'static str, now_ms: u64) {
         let due = {
             let mut said_ms = self.said_ms.lock().unwrap_or_else(PoisonError::into_inner);
             let due = said_ms.get(says).is_none_or(|last_ms| {
@@ -432,11 +450,10 @@ impl OpenIdConnect {
         };
         if due {
             (self.say)(&format!(
-                "no proof of a person is judged by the identity provider {}: {says}",
+                "no person signs in by the identity provider {}: {says}",
                 self.settings.issuer
             ));
         }
-        ProofError::Unavailable(answer)
     }
 }
 
@@ -454,10 +471,10 @@ impl IdentityProof for OpenIdConnect {
     fn verify(
         &self,
         proof: &[u8],
-        challenge: &Challenge,
+        awaited: &Awaited<'_>,
         now_ms: u64,
     ) -> Result<Person, ProofError> {
-        self.judge(proof, challenge, now_ms)
+        self.judge(proof, awaited, now_ms)
             .map_err(|fault| self.told(fault, now_ms))
     }
 

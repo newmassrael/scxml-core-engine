@@ -97,7 +97,7 @@ use super::{
     decode_install_secret, draw_epoch, entity_tag, incarnation_of, install_digest, is_epoch,
     is_path_segment, split_sequence, LinkEvent, ACK_HEADER, BEARER_SCHEME, CONTENT_TYPE,
     EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER, INSTALL_SCHEME,
-    JOINING_PROOF, LOGIN_PATH, PATH_ROOT,
+    JOINING_FRESH_PROOF, JOINING_PROOF, LOGIN_PATH, PATH_ROOT,
 };
 use crate::endpoint::{Sending, Transport, TransportFailure};
 use crate::frame::{self, LinkVersion};
@@ -1697,9 +1697,9 @@ async fn sign_in(shared: &Arc<Shared>, method: &Method, machine: &str) -> Answer
 /// What the exchange of an instance of an open machine asks of its membership (docs/adr/0113,
 /// D4), read through the signed table ([`Field::read`]).
 enum Asked {
-    /// A join: no incarnation named, the nonce its offer is kept for, and whether it says a proof
-    /// of a person follows (docs/adr/0116, D2).
-    Join { nonce: String, proof: bool },
+    /// A join: no incarnation named, the nonce its offer is kept for, and what it says follows: an
+    /// exchange, or a proof of a person (docs/adr/0116, D2), and whether of a new authentication.
+    Join { nonce: String, joining: Joining },
     /// An exchange made under `incarnation`, carrying the low-water mark `mark`.
     Under { incarnation: u64, mark: u64 },
 }
@@ -1715,12 +1715,13 @@ fn asked(request: &Request<Incoming>, name: &str) -> Result<Option<Asked>, ()> {
     let field = |header: &str| header_field(request.headers(), header);
     let Some(tag) = Field::IfMatch.read(&field) else {
         let nonce = Field::Nonce.read(&field).ok_or(())?;
-        let proof = match Field::Joining.read(&field) {
-            None => false,
-            Some(joining) if joining.trim() == JOINING_PROOF => true,
+        let joining = match Field::Joining.read(&field).as_deref().map(str::trim) {
+            None => Joining::Exchange,
+            Some(JOINING_PROOF) => Joining::Proof,
+            Some(JOINING_FRESH_PROOF) => Joining::FreshProof,
             Some(_) => return Err(()),
         };
-        return Ok(Some(Asked::Join { nonce, proof }));
+        return Ok(Some(Asked::Join { nonce, joining }));
     };
     let incarnation = incarnation_of(&tag).ok_or(())?;
     let mark = Field::Mark
@@ -1778,6 +1779,10 @@ fn offered(shared: &Shared, incarnation: u64, answered: Option<&Answered>) -> An
 /// An exchange that names an offer waiting for a proof of a person carried none, or one the port
 /// refused: nobody was bound, and the offer stands, until it runs out, for a good one.
 const INVALID_PROOF: &str = "invalid_proof";
+/// The proof the exchange carried is good, and of an authentication from before the one its offer,
+/// or the oldest age taken, asks for (docs/adr/0117, point 9 of the amendment of 2026-12-27):
+/// nobody was bound, and the offer stands for a new one.
+const NOT_FRESH: &str = "not_fresh";
 /// A join announced no proof of a person where every instance acts for one: nothing was offered.
 const PROOF_REQUIRED: &str = "proof_required";
 
@@ -1821,6 +1826,7 @@ fn outcome_of(proved: &Proved) -> Option<PersonProofOutcome> {
             ProofRefused::Audience => PersonProofOutcome::Audience,
             ProofRefused::Issuer => PersonProofOutcome::Issuer,
             ProofRefused::Time => PersonProofOutcome::Time,
+            ProofRefused::NotFresh => PersonProofOutcome::NotFresh,
             ProofRefused::Code => PersonProofOutcome::Code,
         },
         Proved::Unavailable(why) => match why {
@@ -2423,7 +2429,8 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
             let member = name.clone();
             let now = unix_millis();
             match asked {
-                Asked::Join { nonce, proof } => {
+                Asked::Join { nonce, joining } => {
+                    let proof = joining.awaits_a_proof();
                     if !body.is_empty() || (proof && (people.is_none() || signed_by.is_none())) {
                         return answer(ResponseStatus::BadRequest);
                     }
@@ -2451,13 +2458,14 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                                 &machine,
                                 &instance,
                                 &nonce,
+                                joining == Joining::FreshProof,
                                 holds.as_deref(),
                                 now,
                             ),
                             None => {
                                 let join = Join {
                                     nonce: &nonce,
-                                    joining: Joining::Exchange,
+                                    joining,
                                     credential: holds.as_deref(),
                                 };
                                 store.offer_as(&member, &join, terms.provisional_ms, now)
@@ -2638,9 +2646,22 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                         // docs/adr/0116, D2: the offer waits for a proof this exchange did not
                         // carry, or the port refused the one it did: nothing was written, and the
                         // offer stands, until it runs out, for a good one.
+                        // It is told no more than that, but for a proof that is good and of too old
+                        // an authentication, which the page mends by another sign-in.
+                        Ok(Ok((Proved::Refused(ProofRefused::NotFresh), _, _))) => {
+                            return unproved(&shared, NOT_FRESH);
+                        }
                         Ok(Ok((
                             Proved::Judged(sce_rust_session_store::Admission::Unproved)
-                            | Proved::Refused(_),
+                            | Proved::Refused(
+                                ProofRefused::Malformed
+                                | ProofRefused::Challenge
+                                | ProofRefused::Signature
+                                | ProofRefused::Audience
+                                | ProofRefused::Issuer
+                                | ProofRefused::Time
+                                | ProofRefused::Code,
+                            ),
                             _,
                             _,
                         ))) => return unproved(&shared, INVALID_PROOF),
@@ -5852,7 +5873,9 @@ mod tests {
         );
     }
 
-    use super::super::principal::{Challenge, Offering, PersonProof, ProofError, Unjudged};
+    use super::super::principal::{
+        Awaited, Challenge, Offering, PersonProof, ProofError, Unjudged,
+    };
     use super::super::principal_conformance::TestProof;
 
     /// The key the identity provider a server's [`TestProof`] trusts signs its proofs under, and
@@ -5967,9 +5990,14 @@ mod tests {
 
         /// A join of `phone/a1` that says a proof follows: the incarnation it is offered.
         fn join(&self) -> u64 {
+            self.join_saying(JOINING_PROOF)
+        }
+
+        /// A join of `phone/a1` that says `joining`: the incarnation it is offered.
+        fn join_saying(&self, joining: &str) -> u64 {
             use super::super::JOINING_HEADER;
 
-            let offered = self.send(Vec::new(), &[(JOINING_HEADER, JOINING_PROOF.to_string())]);
+            let offered = self.send(Vec::new(), &[(JOINING_HEADER, joining.to_string())]);
             assert_eq!(offered.status, 200, "a join is offered");
             offered
                 .header(ETAG_HEADER)
@@ -5980,6 +6008,11 @@ mod tests {
         /// A proof of `subject` the trusted identity provider makes now for the offer of
         /// `incarnation` to `phone/a1` and its key.
         fn proof(&self, subject: &str, incarnation: u64) -> Vec<u8> {
+            self.proof_made_at(unix_millis(), subject, incarnation)
+        }
+
+        /// As [`Self::proof`], of an authentication made at `made_ms`.
+        fn proof_made_at(&self, made_ms: u64, subject: &str, incarnation: u64) -> Vec<u8> {
             let key = RequestSigner::new(self.key.clone()).key_id().to_string();
             TestProof::make(
                 &PROOF_KEY,
@@ -5993,9 +6026,54 @@ mod tests {
                     key: &key,
                     incarnation,
                 }),
-                unix_millis(),
+                made_ms,
             )
         }
+    }
+
+    /// docs/adr/0117, point 9 of the amendment of 2026-12-27, at the server's edge: an offer whose
+    /// join announced a new authentication refuses a good proof from before it by a name of its
+    /// own, counted apart, and stands for one made since; a join that says something else is no
+    /// join. Red if whoever signed out is let in by what their provider still knew, or if the page
+    /// is not told that the provider asked nobody.
+    #[test]
+    fn a_proof_from_before_an_offer_that_asks_a_new_one_is_told_as_not_fresh() {
+        let proving = Proving::new(Arc::new(TestProof::new(
+            PROOF_KEY, ISSUER, OPEN.name, 60_000,
+        )));
+        let before = unix_millis() - 5_000;
+        let offer = proving.join_saying(JOINING_FRESH_PROOF);
+        let under = under_offer(offer);
+        let refused = proving.send(proving.proof_made_at(before, "alice", offer), &under);
+        assert_eq!(refused.status, 401);
+        assert_eq!(
+            refused.header("WWW-Authenticate"),
+            Some("SCE-Signature error=\"not_fresh\"")
+        );
+        assert_eq!(proving.proofs(PersonProofOutcome::NotFresh), 1);
+        assert_eq!(proving.proofs(PersonProofOutcome::Time), 0);
+        assert_eq!(
+            proving.send(proving.proof("alice", offer), &under).status,
+            200,
+            "the offer stood for a new one"
+        );
+
+        let next = proving.join();
+        assert_eq!(
+            proving
+                .send(
+                    proving.proof_made_at(before, "alice", next),
+                    &under_offer(next)
+                )
+                .status,
+            200,
+            "a join that asks for no new one takes it, as old as its port allows"
+        );
+        let other = proving.send(
+            Vec::new(),
+            &[(super::super::JOINING_HEADER, "proof-of-old".to_string())],
+        );
+        assert_eq!(other.status, 400);
     }
 
     /// docs/adr/0116, the amendment of 2026-12-27: where every instance acts for a person, a join
@@ -6076,6 +6154,7 @@ mod tests {
             Proved::Refused(ProofRefused::Audience),
             Proved::Refused(ProofRefused::Issuer),
             Proved::Refused(ProofRefused::Time),
+            Proved::Refused(ProofRefused::NotFresh),
             Proved::Refused(ProofRefused::Code),
             Proved::Unavailable(Unjudged::Busy),
             Proved::Unavailable(Unjudged::Unreachable),
@@ -6198,11 +6277,11 @@ mod tests {
             fn verify(
                 &self,
                 proof: &[u8],
-                challenge: &Challenge,
+                awaited: &Awaited<'_>,
                 now_ms: u64,
             ) -> Result<sce_rust_session_store::Person, ProofError> {
                 self.1.fetch_add(1, Ordering::SeqCst);
-                self.0.verify(&proof[1..], challenge, now_ms)
+                self.0.verify(&proof[1..], awaited, now_ms)
             }
         }
 
@@ -6274,7 +6353,7 @@ mod tests {
             fn verify(
                 &self,
                 _: &[u8],
-                _: &Challenge,
+                _: &Awaited<'_>,
                 _: u64,
             ) -> Result<sce_rust_session_store::Person, ProofError> {
                 panic!("no proof is judged for a page")
@@ -6350,13 +6429,13 @@ mod tests {
         fn verify(
             &self,
             proof: &[u8],
-            challenge: &Challenge,
+            awaited: &Awaited<'_>,
             now_ms: u64,
         ) -> Result<sce_rust_session_store::Person, ProofError> {
             if !self.answers.load(Ordering::SeqCst) {
                 return Err(ProofError::Unavailable(Unjudged::Unreachable));
             }
-            self.proofs.verify(proof, challenge, now_ms)
+            self.proofs.verify(proof, awaited, now_ms)
         }
     }
 

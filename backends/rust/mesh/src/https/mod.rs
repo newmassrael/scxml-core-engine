@@ -113,12 +113,17 @@ pub const IF_MATCH_HEADER: &str = "If-Match";
 pub const ETAG_HEADER: &str = "ETag";
 
 /// The request header of a join that says a proof of a person follows it (docs/adr/0116, D2), with
-/// the value [`JOINING_PROOF`]: its offer waits `login_ms`, and only an exchange whose body is a
-/// proof of a person for it confirms it.
+/// the value [`JOINING_PROOF`] or [`JOINING_FRESH_PROOF`]: its offer waits `login_ms`, and only an
+/// exchange whose body is a proof of a person for it confirms it.
 pub const JOINING_HEADER: &str = "Sce-Mesh-Joining";
 
-/// The one value [`JOINING_HEADER`] takes.
+/// The value of [`JOINING_HEADER`] of a join that says a proof follows.
 pub const JOINING_PROOF: &str = "proof";
+
+/// The value of [`JOINING_HEADER`] of a join that says a proof of a new authentication follows
+/// (docs/adr/0117, point 9 of the amendment of 2026-12-27): one from before the offer is refused as
+/// `not_fresh`.
+pub const JOINING_FRESH_PROOF: &str = "fresh-proof";
 
 /// The request header naming an instance's low-water mark (docs/adr/0113, D5): the lowest number
 /// of its incarnation whose answer it has not, in decimal. Carried with `If-Match`.

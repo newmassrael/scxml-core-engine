@@ -5,7 +5,7 @@
 //! what of its claims is judged (section 3.1.3.7).
 
 use base64ct::{Base64UrlUnpadded, Encoding as _};
-use sce_rust_mesh::https::principal::ProofRefused;
+use sce_rust_mesh::https::principal::{Awaited, ProofRefused};
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_session_store::Person;
 
@@ -37,6 +37,7 @@ pub(super) struct Expected<'a> {
     pub(super) issuer: &'a str,
     pub(super) client_id: &'a str,
     pub(super) nonce: &'a str,
+    pub(super) awaited: &'a Awaited<'a>,
     pub(super) max_age_ms: u64,
     /// The claim that is the person's subject.
     pub(super) subject: &'a str,
@@ -93,18 +94,23 @@ impl<'a> Token<'a> {
         // `max_age` must state it. A provider that does not would have everyone refused.
         let proved_ms = self.moment("auth_time")?.ok_or(Lacking::AuthTime)?;
         let latest_ms = now_ms.saturating_add(SKEW_MS);
-        let oldest_ms = expected.max_age_ms.saturating_add(SKEW_MS);
         if now_ms >= expires_ms.saturating_add(SKEW_MS)
             || [issued_ms, from_ms, proved_ms]
                 .iter()
                 .any(|moment_ms| *moment_ms > latest_ms)
-            || now_ms >= proved_ms.saturating_add(oldest_ms)
         {
             return Err(ProofRefused::Time.into());
         }
         let subject = claim(expected.subject)
             .filter(|subject| (1..=255).contains(&subject.len()))
             .ok_or(Lacking::Subject)?;
+        // Last: a proof that is of too old an authentication is told apart only where it is good.
+        if !expected
+            .awaited
+            .takes(proved_ms, expected.max_age_ms, SKEW_MS, now_ms)
+        {
+            return Err(ProofRefused::NotFresh.into());
+        }
         Ok(Person {
             issuer: expected.issuer.to_string(),
             subject: subject.to_string(),

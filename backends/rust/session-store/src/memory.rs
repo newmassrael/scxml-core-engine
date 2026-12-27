@@ -1756,6 +1756,7 @@ impl MembershipStore for MemoryStore {
                 incarnation: offered.incarnation,
                 nonce: join.nonce.to_string(),
                 expires_ms: offered.expires_ms,
+                offered_ms: moment(now_ms),
                 joining: join.joining,
                 credential,
                 judged: 0,
@@ -1819,7 +1820,7 @@ impl MembershipStore for MemoryStore {
         let mut records = self.records();
         let judged = judge::one_more_proof(records.offers.get(member), incarnation, most, now_ms);
         match judged {
-            OfferJudged::Count { number } => {
+            OfferJudged::Count { number, .. } => {
                 if let Some(offer) = records.offers.get_mut(member) {
                     offer.judged = number;
                 }

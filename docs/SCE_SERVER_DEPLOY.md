@@ -668,7 +668,13 @@ program reads it once at its start, from the JSON file its one argument names:
   - Register the server at the provider as a confidential client with that `redirect`, and have its ID tokens state
     `auth_time`: some providers do so only for a client set up to.
   - `max_age_s` is the oldest authentication taken, and `person_ttl_ms` how long an instance then acts for the person:
-    past it the person signs in again.
+    past it the person signs in again. An authentication made since the person was sent to the provider is taken
+    however long they took over it.
+  - **Where several people share a device, set `max_age_s` to 0**: everyone authenticates anew at every sign-in, by the
+    server's own judgement. The provider remembers the last person of a browser for hours. Whoever left without signing
+    out, their time over, is answered for by the provider when the next one presses "sign in", without a word, and the
+    next one works under the name of the last. A sign-out asks a new authentication of the next sign-in by itself, so it
+    is those who only walk away that this is for.
   - `subject` is the claim that names the person. `sub` is the only one the standard promises; another, as a directory's
     object id, is right only where the provider never gives one value to a second person.
   - A provider within the operator's own network needs two members more: `authorities`, a PEM file of who vouches for its
@@ -890,8 +896,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
 - **Many saves and many leases at a stop** (ADR 0248, D6). `Pool::stop` saves up to 250 sessions in one transaction and
   gives their leases back in the next (`SessionStore::release_many`), each lease judged alone. Section 4.1 says when it
   ends.
-- **Its layout.** The database's `user_version` names the layout, `27` today. A file of layout `1` to `26` is brought to
-  `27` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+- **Its layout.** The database's `user_version` names the layout, `28` today. A file of layout `1` to `27` is brought to
+  `28` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
   earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of; layout 13
   keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said for nobody;
@@ -916,9 +922,11 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   layout 26 counts the proofs of a person judged for an offer in the offer's row (ADR 0116, the amendment of
   2026-12-27), and none is counted for an offer of an earlier file;
   layout 27 keeps the values of the deployment the store holds its servers to (the same amendment), and an earlier file
-  holds none, so the first start over it keeps its own.
+  holds none, so the first start over it keeps its own;
+  layout 28 keeps when an offer was made and whether its join asked a new authentication (ADR 0117, the amendment of
+  2026-12-27), and the proof for an offer of an earlier file is held to its age alone.
   A file of a layout this build does not know, or one that holds tables the store did not make, is refused. A later
-  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 27 refuses
+  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 28 refuses
   a file this one opened.
 - **The tables of a session** (ADR 0249, D3, D4 and D6). A session may keep a table, a `map` or a `set` its document
   declares, by its rows beside its state, so that a write costs what it moved and not what the session holds. What a
@@ -1040,6 +1048,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | 25, what seals a published value's row and a subscription (ADR 0109, D8) | `value_rows` gains `sealed_key` and `sealed`, what the write that keeps a row gives beside its key, which a removal's marker keeps, and beside its bytes, which end with them; `subscriptions` gains `sealed`, what the subscriber's write gives beside the names; empty in a store left clear and for a row of an earlier file | each a record: of the row's key, of its bytes and its blobs' addresses, and of a subscription's names, bound to the row or the subscription |
 | 26, the proofs judged for an offer (ADR 0116, the amendment of 2026-12-27) | `member_offers` gains `judged`: how many proofs of a person were judged for the offer, counted before each is; 0 in a row of an earlier file | none: a number |
 | 27, the values of the deployment that are settled (ADR 0116, the amendment of 2026-12-27) | `settled_values` (`name`, `value`), a value of the deployment the store holds every server to by the name it is settled under, and `settled_machines` (`name`, `machine`), each machine whose sessions are made under it, as its sessions and as its stream of the journal are kept | none: the deployment's own values, which name no person, and the names of its machines |
+| 28, when an offer was made (ADR 0117, the amendment of 2026-12-27) | `member_offers` gains `offered_ms`, the moment of the host's clock the offer was made at, which the proof of a person is held to, and `fresh`, whether its join announced a proof of a new authentication; an offer of an earlier file has the latest moment there is, so that its proof is held to its age alone, and no `fresh` | none: a moment and a flag |
 
 Every moment is milliseconds since the Unix epoch.
 
@@ -1667,7 +1676,7 @@ value.
 | `sce_server_held_exchanges` | gauge | none | an exchange held open while its client's mailbox is empty, from its first wait until it is answered or its connection drops |
 | `sce_server_sheds_total` | counter | `reason`: `rate`, `concurrency`, `max_clients`, `max_connections`, `max_connections_per_address`, `durability`, `unanswered`, `store`, `stopping`, `random_source`, `max_instances`, `identity_provider` | each `429` and each `503` a server answered of its own, and each connection it closed at accept, by why (below) |
 | `sce_server_authentication_failures_total` | counter | `authenticator`: `bearer`, `install`, `mtls`, `key` | each `401`, by the authenticator that refused it |
-| `sce_server_person_proofs_total` | counter | `outcome`: `accepted`, `required`, `malformed`, `challenge`, `signature`, `audience`, `issuer`, `time`, `code`, `busy`, `unreachable`, `client_refused`, `provider_invalid` | each proof of a person an instance brought (docs/adr/0116): bound to its incarnation, refused and why, or not judged and why; and each join that announced none where one is `required`. An exchange that carries no proof for an offer that waits for one counts here as nothing. No series names a person |
+| `sce_server_person_proofs_total` | counter | `outcome`: `accepted`, `required`, `malformed`, `challenge`, `signature`, `audience`, `issuer`, `time`, `not_fresh`, `code`, `busy`, `unreachable`, `client_refused`, `provider_invalid` | each proof of a person an instance brought (docs/adr/0116): bound to its incarnation, refused and why, or not judged and why; and each join that announced none where one is `required`. An exchange that carries no proof for an offer that waits for one counts here as nothing. No series names a person |
 | `sce_pool_live_sessions` | gauge | none | a session brought into memory, and one dropped from it (finished, evicted, lost, stopped) |
 | `sce_pool_loads_total` | counter | none | each session brought into memory, started or restored |
 | `sce_pool_restores_total` | counter | `checkpoint`: `clean`, `not_clean` | each session restored from its last durable checkpoint; a `not_clean` one is told what SCE_MESH.md section 16.7 row 17 says of its peers (`restored`) |
@@ -1756,7 +1765,9 @@ the same names, and chooses its own buckets.
 - **People who cannot sign in**: `sce_server_person_proofs_total` by `outcome`. `client_refused` is a client secret that
   ran out or was changed at the identity provider; `provider_invalid` is a provider set up without something the server
   asks for, which the server's log names; `unreachable` is a provider that is away; `code` alone is mostly a page sent
-  again after its sign-in was used.
+  again after its sign-in was used; `not_fresh` is a provider that answered for an authentication older than it was
+  asked for without asking the person again, which the server's log says too: where it goes on, the provider does not
+  heed `prompt` and `max_age`, and the way out is to sign out there.
 - **Guessing**: `sce_server_authentication_failures_total` with `sce_server_sheds_total{reason="rate"}`.
 
 ### 10.4 Readiness and liveness

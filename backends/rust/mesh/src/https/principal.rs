@@ -108,6 +108,30 @@ impl Challenge {
     }
 }
 
+/// What an offer that waits for a proof of a person takes: what a port judges the proof for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Awaited<'a> {
+    /// The challenge the proof was made for.
+    pub challenge: &'a Challenge,
+    /// When the offer was made, by the server's clock.
+    pub offered_ms: u64,
+    /// Whether the join announced a new authentication (`fresh-proof`, docs/adr/0117, point 9 of
+    /// the amendment of 2026-12-27).
+    pub fresh: bool,
+}
+
+impl Awaited<'_> {
+    /// Whether an authentication made at `proved_ms` is new enough at `now_ms` for a port that
+    /// takes one of `max_age_ms` at most, its issuer's clock and the server's at most `skew_ms`
+    /// apart. One that is not from before the offer always is, however long the person took over
+    /// it; one from before it is where the age allows it and no new one was announced.
+    pub fn takes(&self, proved_ms: u64, max_age_ms: u64, skew_ms: u64, now_ms: u64) -> bool {
+        let since_the_offer = proved_ms.saturating_add(skew_ms) >= self.offered_ms;
+        let oldest_ms = max_age_ms.saturating_add(skew_ms);
+        since_the_offer || (!self.fresh && now_ms < proved_ms.saturating_add(oldest_ms))
+    }
+}
+
 impl fmt::Debug for Challenge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Challenge({})", self.text())
@@ -130,6 +154,10 @@ pub enum ProofRefused {
     Issuer,
     /// It is not good at the moment it was judged: made later, or no longer good.
     Time,
+    /// It is good, and of an authentication from before the one that was asked for
+    /// ([`Awaited::takes`]). The one reason whoever sent the proof is told, as `not_fresh`: it is
+    /// said only of a proof that is good for the offer they hold.
+    NotFresh,
     /// The identity provider did not redeem the code it carries: spent, run out, or never given.
     Code,
 }
@@ -143,6 +171,7 @@ impl fmt::Display for ProofRefused {
             Self::Audience => "the proof was made for another audience",
             Self::Issuer => "the proof's issuer is not trusted",
             Self::Time => "the proof is not good at this moment",
+            Self::NotFresh => "the proof is of an older authentication than was asked for",
             Self::Code => "the identity provider did not redeem the proof's code",
         })
     }
@@ -246,15 +275,15 @@ impl SignIn {
 /// `principal_conformance`. With OpenID Connect the server's program is the confidential client
 /// and exchanges the code, so a browser holds no token of the identity provider.
 pub trait IdentityProof: Send + Sync {
-    /// The person `proof` proves, when it is a proof the port trusts, made for `challenge` and
-    /// for this server's audience, and good at `now_ms`: their issuer and subject, when and how they
-    /// proved it. Otherwise why it answers none: [`ProofError::Refused`] when it judged the proof
+    /// The person `proof` proves, when it is a proof the port trusts, made for the challenge of
+    /// `awaited` and for this server's audience, good at `now_ms`, and of an authentication as new
+    /// as `awaited` asks ([`Awaited::takes`]): their issuer and subject, when and how they proved it. Otherwise why it answers none: [`ProofError::Refused`] when it judged the proof
     /// and refused it, and [`ProofError::Unavailable`] only when it could not judge it, as when the
     /// identity provider it exchanges a code with does not answer.
     fn verify(
         &self,
         proof: &[u8],
-        challenge: &Challenge,
+        awaited: &Awaited<'_>,
         now_ms: u64,
     ) -> Result<Person, ProofError>;
 
@@ -337,21 +366,26 @@ pub struct Edge<'a, S: ?Sized, P: ?Sized> {
 }
 
 impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
-    /// Answer a join of `instance` of `machine` that carries `nonce`, says a proof follows and
-    /// brings `credential` ([`Join::credential`]), at `now_ms`: an offer that waits `login_ms` for
-    /// the exchange that carries one, offered again to a repeat of the join while it stands; or that
+    /// Answer a join of `instance` of `machine` that carries `nonce`, says a proof follows, of a new
+    /// authentication where `fresh`, and brings `credential` ([`Join::credential`]), at `now_ms`: an
+    /// offer that waits `login_ms` for the exchange that carries one, offered again to a repeat of the join while it stands; or that
     /// another credential holds the instance's name ([`Joined::Held`]).
     pub fn join(
         &self,
         machine: &str,
         instance: &str,
         nonce: &str,
+        fresh: bool,
         credential: Option<&str>,
         now_ms: u64,
     ) -> Result<Joined, Failure> {
         let join = Join {
             nonce,
-            joining: Joining::Proof,
+            joining: if fresh {
+                Joining::FreshProof
+            } else {
+                Joining::Proof
+            },
             credential,
         };
         self.store.offer_as(
@@ -397,17 +431,19 @@ impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
         if exchange.proof.is_empty() {
             return self.admitted(exchange, None, now_ms).map(Proved::Judged);
         }
-        match self.store.judge_offer(
+        let (offered_ms, fresh) = match self.store.judge_offer(
             &instance_peer(exchange.machine, exchange.instance),
             exchange.incarnation,
             PROOFS_AN_OFFER,
             now_ms,
         )? {
-            Judging::Counted { .. } => {}
+            Judging::Counted {
+                offered_ms, fresh, ..
+            } => (offered_ms, fresh),
             Judging::Nothing => {
                 return self.admitted(exchange, None, now_ms).map(Proved::Judged);
             }
-        }
+        };
         let challenge = Challenge::of(&Offering {
             server: self.server,
             machine: exchange.machine,
@@ -415,7 +451,12 @@ impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
             key: exchange.key,
             incarnation: exchange.incarnation,
         });
-        let person = match self.port.verify(exchange.proof, &challenge, now_ms) {
+        let awaited = Awaited {
+            challenge: &challenge,
+            offered_ms,
+            fresh,
+        };
+        let person = match self.port.verify(exchange.proof, &awaited, now_ms) {
             Ok(person) => person,
             // A code is redeemed once: another server of the store that was asked the same may have
             // redeemed it, and bound its person, while this one was refused it.
@@ -492,7 +533,7 @@ mod tests {
     /// What `edge` offered the join of `phone/a1` at `now_ms`, its name held by `key-a`.
     fn joined<P: IdentityProof>(edge: &Edge<'_, MemoryStore, P>, now_ms: u64) -> Offered {
         match edge
-            .join("phone", "a1", "n1", Some("key-a"), now_ms)
+            .join("phone", "a1", "n1", false, Some("key-a"), now_ms)
             .expect("a join")
         {
             Joined::Offered(offered) => offered,
@@ -635,7 +676,7 @@ mod tests {
     struct Unanswered;
 
     impl IdentityProof for Unanswered {
-        fn verify(&self, _: &[u8], _: &Challenge, _: u64) -> Result<Person, ProofError> {
+        fn verify(&self, _: &[u8], _: &Awaited<'_>, _: u64) -> Result<Person, ProofError> {
             Err(ProofError::Unavailable(Unjudged::Unreachable))
         }
     }
@@ -746,7 +787,7 @@ mod tests {
     }
 
     impl IdentityProof for Refusing<'_> {
-        fn verify(&self, proof: &[u8], _: &Challenge, now_ms: u64) -> Result<Person, ProofError> {
+        fn verify(&self, proof: &[u8], _: &Awaited<'_>, now_ms: u64) -> Result<Person, ProofError> {
             self.asked.fetch_add(1, Ordering::Relaxed);
             if let Some(store) = self.elsewhere {
                 let port = port();

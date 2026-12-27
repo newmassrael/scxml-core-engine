@@ -14,7 +14,7 @@ use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use sce_rust_crypto::{ed25519, Zeroizing};
 use sce_rust_host_features::{HttpRequest, HttpResponse, TransportFailure};
 use sce_rust_mesh::https::conformance::TestAuthority;
-use sce_rust_mesh::https::principal::Offering;
+use sce_rust_mesh::https::principal::{Challenge, Offering};
 use sce_rust_mesh::https::principal_conformance::{self as kit, Made, ProofHarness};
 
 use super::*;
@@ -231,6 +231,15 @@ fn challenge() -> Challenge {
     })
 }
 
+/// The offer whose challenge is `challenge`, made at `offered_ms`, that asks no new authentication.
+fn awaited(challenge: &Challenge, offered_ms: u64) -> Awaited<'_> {
+    Awaited {
+        challenge,
+        offered_ms,
+        fresh: false,
+    }
+}
+
 fn proof(code: &str) -> Vec<u8> {
     format!(r#"{{"code":"{code}","code_verifier":"{VERIFIER}"}}"#).into_bytes()
 }
@@ -246,7 +255,7 @@ fn judged(
         .expect("held")
         .codes
         .insert("c1".to_string(), text);
-    port.verify(&proof("c1"), &challenge(), now_ms)
+    port.verify(&proof("c1"), &awaited(&challenge(), now_ms), now_ms)
 }
 
 fn good(now_ms: u64) -> BTreeMap<&'static str, String> {
@@ -321,6 +330,7 @@ fn it_passes_the_kit_of_the_port() {
     kit::a_proof_for_another_audience_is_refused(&harness);
     kit::a_proof_of_another_issuer_is_refused(&harness);
     kit::a_proof_out_of_its_time_is_refused(&harness);
+    kit::a_proof_from_before_a_fresh_offer_is_refused(&harness);
     kit::bytes_that_are_no_proof_are_refused(&harness);
 }
 
@@ -390,7 +400,7 @@ fn each_claim_is_judged() {
         (
             "auth_time",
             seconds(NOW_MS - 120_000),
-            Err(ProofRefused::Time),
+            Err(ProofRefused::NotFresh),
         ),
         (
             "auth_time",
@@ -414,6 +424,63 @@ fn each_claim_is_judged() {
         refused(ProofRefused::Challenge),
         "a token of no challenge is no proof of this offer"
     );
+}
+
+/// docs/adr/0117, point 9 of the amendment of 2026-12-27: an authentication made since the offer is
+/// new enough whatever the person's time over it and whatever age is taken, and one from before it
+/// where the age allows that and the join announced no new one. What is refused for it is told by
+/// name, and once a minute to the operator, with nothing of the person in it. Under an age of 0 the
+/// page asks everybody's provider to ask them again. Red if a person who took long is refused, or
+/// if a device several people share signs the next one in as the last.
+#[test]
+fn an_authentication_is_measured_from_the_offer() {
+    let id = id();
+    let of_age = |max_age_s| {
+        verifier(
+            &id,
+            Settings {
+                max_age_s,
+                ..settings()
+            },
+        )
+    };
+    let (minute, said) = of_age(60);
+    let (always, _) = of_age(0);
+    let at = |port: &OpenIdConnect, proved_ms: u64, fresh, now_ms| {
+        let mut claims = good(NOW_MS);
+        claims.insert("auth_time", (proved_ms / 1000).to_string());
+        id.lock()
+            .expect("held")
+            .codes
+            .insert("c1".to_string(), signed_by("one", &KEY, &claims));
+        let challenge = challenge();
+        let awaited = Awaited {
+            fresh,
+            ..awaited(&challenge, NOW_MS)
+        };
+        port.verify(&proof("c1"), &awaited, now_ms).map(|_| ())
+    };
+    let not_fresh = Err(ProofError::Refused(ProofRefused::NotFresh));
+    // Ten minutes at the provider, past the age either takes.
+    let late_ms = NOW_MS + 600_000;
+    for port in [&minute, &always] {
+        for fresh in [false, true] {
+            assert_eq!(at(port, NOW_MS, fresh, late_ms), Ok(()));
+        }
+    }
+    // An authentication from before the offer, by more than two clocks may differ.
+    let before_ms = NOW_MS - 61_000;
+    assert_eq!(at(&minute, before_ms, false, NOW_MS), Ok(()));
+    assert_eq!(at(&minute, before_ms, true, NOW_MS), not_fresh);
+    assert_eq!(at(&always, before_ms, false, NOW_MS), not_fresh);
+    assert_eq!(at(&always, before_ms, true, NOW_MS), not_fresh);
+    let said = said.lock().expect("held");
+    assert_eq!(said.len(), 1);
+    assert!(said[0].contains(ISSUER) && said[0].contains("older than it was asked for"));
+    assert!(!said[0].contains("alice") && !said[0].contains("c1"));
+
+    let page = always.sign_in(NOW_MS).expect("known").expect("a page's");
+    assert!(page.parameters.contains(&("max_age", "0".to_string())));
 }
 
 /// The numbers of an RSA key as `rcgen` writes it, a DER sequence of a modulus of 2048 bits and
@@ -579,14 +646,14 @@ fn a_proof_of_another_shape_costs_the_provider_nothing() {
         of("c1", VERIFIER, r#","iss":1"#),
     ] {
         assert_eq!(
-            port.verify(other.as_bytes(), &challenge(), NOW_MS),
+            port.verify(other.as_bytes(), &awaited(&challenge(), NOW_MS), NOW_MS),
             refused(ProofRefused::Malformed),
             "{other}"
         );
     }
     let another = of("c1", VERIFIER, r#","iss":"https://another.example""#);
     assert_eq!(
-        port.verify(another.as_bytes(), &challenge(), NOW_MS),
+        port.verify(another.as_bytes(), &awaited(&challenge(), NOW_MS), NOW_MS),
         refused(ProofRefused::Issuer)
     );
     assert!(id.lock().expect("held").asked.is_empty());
@@ -615,7 +682,9 @@ fn an_issuer_the_provider_states_is_asked_for() {
     );
     let carried =
         format!(r#"{{"code":"c1","code_verifier":"{VERIFIER}","iss":"{ISSUER}"}}"#).into_bytes();
-    assert!(port.verify(&carried, &challenge(), NOW_MS).is_ok());
+    assert!(port
+        .verify(&carried, &awaited(&challenge(), NOW_MS), NOW_MS)
+        .is_ok());
 }
 
 /// The code is redeemed by the confidential client: with the verifier and the redirect address, and
@@ -703,7 +772,7 @@ fn an_answer_that_is_no_token_is_told_apart() {
     ] {
         id.lock().expect("held").answers = Some((status, body.to_string()));
         assert_eq!(
-            port.verify(&proof("c1"), &challenge(), NOW_MS),
+            port.verify(&proof("c1"), &awaited(&challenge(), NOW_MS), NOW_MS),
             expected,
             "{status} {body}"
         );
@@ -759,7 +828,7 @@ fn a_provider_that_lacks_what_is_asked_judges_nobody_and_says_which() {
         }
         let (port, said) = verifier(&id, settings());
         assert_eq!(
-            port.verify(&proof("c1"), &challenge(), NOW_MS),
+            port.verify(&proof("c1"), &awaited(&challenge(), NOW_MS), NOW_MS),
             invalid(),
             "{name}: {value:?}"
         );
@@ -899,7 +968,7 @@ fn a_provider_that_is_away_is_asked_again() {
     id.lock().expect("held").away = true;
     let (port, _) = verifier(&id, settings());
     assert_eq!(
-        port.verify(&proof("c1"), &challenge(), NOW_MS),
+        port.verify(&proof("c1"), &awaited(&challenge(), NOW_MS), NOW_MS),
         Err(ProofError::Unavailable(Unjudged::Unreachable))
     );
     assert_eq!(port.sign_in(NOW_MS), Err(Unjudged::Unreachable));
@@ -1074,7 +1143,7 @@ fn a_provider_of_an_intranet_is_reached_where_the_configuration_says_so() {
         Ok(Some(format!("{issuer}/authorize")))
     );
     assert_eq!(
-        reached.verify(&proof("c1"), &challenge(), NOW_MS),
+        reached.verify(&proof("c1"), &awaited(&challenge(), NOW_MS), NOW_MS),
         invalid(),
         "a redirect of the token endpoint is not followed"
     );

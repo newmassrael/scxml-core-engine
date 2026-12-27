@@ -2025,8 +2025,11 @@ fn config_schema(
                     "$ref": "#/$defs/text",
                 },
                 "max_age_s": {
-                    "description": "The oldest authentication taken, in seconds.",
-                    "$ref": "#/$defs/count",
+                    "description": "The oldest authentication taken, in seconds. With 0 everyone \
+                                    authenticates anew at every sign-in, as is right for devices \
+                                    several people share.",
+                    "type": "integer",
+                    "minimum": 0,
                 },
                 "person_ttl_ms": {
                     "description": "How long an instance acts for the person it proved, in \

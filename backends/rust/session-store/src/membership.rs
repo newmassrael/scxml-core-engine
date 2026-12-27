@@ -168,6 +168,21 @@ pub enum Joining {
     /// The exchange that confirms the offer carries a proof of a person, made for it: the offer
     /// waits for one, `login_ms` and no longer, and no exchange without one confirms it.
     Proof,
+    /// As [`Self::Proof`], and the person proves who they are anew: a proof of an authentication
+    /// from before the offer is none for it (docs/adr/0117, point 9 of the amendment of 2026-12-27).
+    /// Whether it is so is the port's to judge; the store keeps what was said, and when the offer
+    /// was made ([`Judging::Counted`]).
+    FreshProof,
+}
+
+impl Joining {
+    /// Whether the offer waits for a proof of a person.
+    pub fn awaits_a_proof(self) -> bool {
+        match self {
+            Self::Exchange => false,
+            Self::Proof | Self::FreshProof => true,
+        }
+    }
 }
 
 /// A person as an identity provider proved them (ADR 0116, D2 and D3): what the host's port of
@@ -276,6 +291,10 @@ pub struct Offer {
     /// The nonce of the join it answers.
     pub nonce: String,
     pub expires_ms: u64,
+    /// When it was made, by the host's clock. A repeat of the join is answered by the offer and
+    /// moves it in nothing. One kept before this was has the latest moment a store holds, which no
+    /// authentication is after.
+    pub offered_ms: u64,
     /// What the join said follows it: an exchange, or an exchange with a proof of a person.
     pub joining: Joining,
     /// The credential the name is held by while the offer stands ([`Join::credential`]), as the
@@ -288,8 +307,14 @@ pub struct Offer {
 /// Whether an offer is to be judged by one more proof ([`MembershipStore::judge_offer`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Judging {
-    /// It waits for one, and this is the `number`-th judged for it, kept before it is judged.
-    Counted { number: u32 },
+    /// It waits for one, and this is the `number`-th judged for it, kept before it is judged. It
+    /// was made at `offered_ms` ([`Offer::offered_ms`]), and `fresh` says whether its join
+    /// announced a new authentication ([`Joining::FreshProof`]).
+    Counted {
+        number: u32,
+        offered_ms: u64,
+        fresh: bool,
+    },
     /// No offer of that incarnation waits for a proof, now that this was asked: there is nothing to
     /// judge.
     Nothing,
@@ -772,13 +797,13 @@ pub(crate) mod judge {
         let Some(offer) = offered.filter(|offer| {
             offer.incarnation == exchange.incarnation
                 && stands(offer.expires_ms, now_ms)
-                && !(terms.proof_required && offer.joining == Joining::Exchange)
+                && (offer.joining.awaits_a_proof() || !terms.proof_required)
         }) else {
             return fenced;
         };
         // ADR 0116, D2: an offer made for a proof is confirmed by the exchange that carries one,
         // and by no other, so that an incarnation never acts for nobody before its person.
-        if offer.joining == Joining::Proof && exchange.delegation.is_none() {
+        if offer.joining.awaits_a_proof() && exchange.delegation.is_none() {
             return Judged::Refuse(Admission::Unproved);
         }
         if others >= terms.max_members {
@@ -801,8 +826,12 @@ pub(crate) mod judge {
     /// What counting one more proof for an offer writes.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum OfferJudged {
-        /// The count.
-        Count { number: u32 },
+        /// The count, and what the offer says of the proof that is judged.
+        Count {
+            number: u32,
+            offered_ms: u64,
+            fresh: bool,
+        },
         /// The offer is ended: as many were judged for it as may be.
         End,
         /// Nothing.
@@ -812,7 +841,15 @@ pub(crate) mod judge {
     impl OfferJudged {
         pub(crate) fn judging(self) -> Judging {
             match self {
-                Self::Count { number } => Judging::Counted { number },
+                Self::Count {
+                    number,
+                    offered_ms,
+                    fresh,
+                } => Judging::Counted {
+                    number,
+                    offered_ms,
+                    fresh,
+                },
                 Self::End | Self::Nothing => Judging::Nothing,
             }
         }
@@ -828,11 +865,13 @@ pub(crate) mod judge {
     ) -> OfferJudged {
         match offered.filter(|offer| {
             offer.incarnation == incarnation
-                && offer.joining == Joining::Proof
+                && offer.joining.awaits_a_proof()
                 && stands(offer.expires_ms, now_ms)
         }) {
             Some(offer) if offer.judged < most => OfferJudged::Count {
                 number: offer.judged + 1,
+                offered_ms: offer.offered_ms,
+                fresh: offer.joining == Joining::FreshProof,
             },
             Some(_) => OfferJudged::End,
             None => OfferJudged::Nothing,
@@ -1005,6 +1044,7 @@ mod tests {
             incarnation,
             nonce: "n1".to_string(),
             expires_ms,
+            offered_ms: 40,
             joining: Joining::Exchange,
             credential: None,
             judged: 0,
@@ -1151,6 +1191,18 @@ mod tests {
         assert!(
             !repeated(Some(&offered), "n1", Joining::Proof, 449),
             "a join that says a proof follows is another join"
+        );
+        assert!(
+            !repeated(
+                Some(&Offer {
+                    joining: Joining::Proof,
+                    ..offered
+                }),
+                "n1",
+                Joining::FreshProof,
+                449
+            ),
+            "so is one that says a new authentication does"
         );
     }
 
@@ -1549,11 +1601,21 @@ mod tests {
             judged,
             ..offer(9, 450)
         };
+        let counted = |number, fresh| OfferJudged::Count {
+            number,
+            offered_ms: 40,
+            fresh,
+        };
         let at = |offer: &Offer, incarnation, now_ms| {
             one_more_proof(Some(offer), incarnation, 2, now_ms)
         };
-        assert_eq!(at(&waiting(0), 9, 449), OfferJudged::Count { number: 1 });
-        assert_eq!(at(&waiting(1), 9, 449), OfferJudged::Count { number: 2 });
+        assert_eq!(at(&waiting(0), 9, 449), counted(1, false));
+        assert_eq!(at(&waiting(1), 9, 449), counted(2, false));
+        let fresh = Offer {
+            joining: Joining::FreshProof,
+            ..waiting(0)
+        };
+        assert_eq!(at(&fresh, 9, 449), counted(1, true));
         assert_eq!(at(&waiting(2), 9, 449), OfferJudged::End);
         assert_eq!(at(&waiting(0), 9, 450), OfferJudged::Nothing, "it ran out");
         assert_eq!(at(&waiting(2), 8, 449), OfferJudged::Nothing, "another's");
@@ -1571,10 +1633,16 @@ mod tests {
             joining: Joining::Proof,
             ..offer(9, 450)
         };
-        assert_eq!(
-            admit(None, Some(&waiting), 0, &exchange(9, 1), TERMS, 400).admission(&[]),
-            Admission::Unproved
-        );
+        for joining in [Joining::Proof, Joining::FreshProof] {
+            let offered = Offer {
+                joining,
+                ..waiting.clone()
+            };
+            assert_eq!(
+                admit(None, Some(&offered), 0, &exchange(9, 1), TERMS, 400).admission(&[]),
+                Admission::Unproved
+            );
+        }
         let bound = delegation("alice", 5_000);
         let proved = Exchange {
             incarnation: 9,

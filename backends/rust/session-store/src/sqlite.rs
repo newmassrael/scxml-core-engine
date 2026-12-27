@@ -69,7 +69,7 @@ use turns::{Asks, Turn, Turns};
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 27;
+const LAYOUT_VERSION: i64 = 28;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -644,6 +644,14 @@ const LAYOUT_27: &str = "
     ) WITHOUT ROWID;
 ";
 
+/// What layout 28 adds to layout 27: when an offer was made, and whether its join announced a proof
+/// of a new authentication (docs/adr/0117, point 9 of the amendment of 2026-12-27). An offer of
+/// layout 27 has the latest moment there is, so that its proof is held to its age alone.
+const LAYOUT_28: &str = "
+    ALTER TABLE member_offers ADD COLUMN offered_ms INTEGER NOT NULL DEFAULT 9223372036854775807;
+    ALTER TABLE member_offers ADD COLUMN fresh INTEGER NOT NULL DEFAULT 0;
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -954,11 +962,11 @@ fn end_read(connection: &Connection) -> rusqlite::Result<()> {
 /// the database is waited for `within` at most.
 fn lay_out(file: &mut SharedFile, within: Duration) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 27] = [
+    const ADDITIONS: [&str; 28] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
         LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22, LAYOUT_23, LAYOUT_24, LAYOUT_25,
-        LAYOUT_26, LAYOUT_27,
+        LAYOUT_26, LAYOUT_27, LAYOUT_28,
     ];
     let transaction = file.begin(within)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1833,19 +1841,20 @@ fn subscription_of(
 fn offer_of(connection: &Connection, member: &str) -> rusqlite::Result<Option<Offer>> {
     connection
         .prepare_cached(
-            "SELECT incarnation, nonce, expires_ms, proof, credential, judged FROM member_offers \
-             WHERE member = ?1",
+            "SELECT incarnation, nonce, expires_ms, proof, credential, judged, offered_ms, fresh \
+             FROM member_offers WHERE member = ?1",
         )?
         .query_row((member,), |row| {
-            let proof: bool = row.get(3)?;
+            let (proof, fresh): (bool, bool) = (row.get(3)?, row.get(7)?);
             Ok(Offer {
                 incarnation: row.get(0)?,
                 nonce: row.get(1)?,
                 expires_ms: row.get(2)?,
-                joining: if proof {
-                    Joining::Proof
-                } else {
-                    Joining::Exchange
+                offered_ms: row.get(6)?,
+                joining: match (proof, fresh) {
+                    (false, _) => Joining::Exchange,
+                    (true, false) => Joining::Proof,
+                    (true, true) => Joining::FreshProof,
                 },
                 credential: row.get(4)?,
                 judged: row.get(5)?,
@@ -3221,16 +3230,18 @@ impl MembershipStore for SqliteStore {
         transaction
             .prepare_cached(
                 "INSERT OR REPLACE INTO member_offers \
-                 (member, incarnation, nonce, expires_ms, proof, credential) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                 (member, incarnation, nonce, expires_ms, proof, credential, offered_ms, fresh) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?
             .execute((
                 member,
                 offered.incarnation,
                 join.nonce,
                 offered.expires_ms,
-                join.joining == Joining::Proof,
+                join.joining.awaits_a_proof(),
                 credential,
+                moment(now_ms),
+                join.joining == Joining::FreshProof,
             ))?;
         transaction.commit()?;
         Ok(Joined::Offered(offered))
@@ -3294,7 +3305,7 @@ impl MembershipStore for SqliteStore {
         let offer = offer_of(&transaction, member)?;
         let judged = judge::one_more_proof(offer.as_ref(), incarnation, most, now_ms);
         match judged {
-            OfferJudged::Count { number } => {
+            OfferJudged::Count { number, .. } => {
                 transaction
                     .prepare_cached("UPDATE member_offers SET judged = ?2 WHERE member = ?1")?
                     .execute((member, number))?;

@@ -301,6 +301,7 @@ pub fn a_join_offers_and_the_exchange_that_names_it_confirms(harness: &impl Memb
                 incarnation: offered.incarnation,
                 nonce: "n1".to_string(),
                 expires_ms: 1_100,
+                offered_ms: 100,
                 joining: Joining::Exchange,
                 credential: None,
                 judged: 0,
@@ -1669,6 +1670,7 @@ pub fn an_offer_for_a_proof_is_confirmed_by_one_alone(harness: &impl MembershipH
                 incarnation: waiting.incarnation,
                 nonce: "n1".to_string(),
                 expires_ms: 5_100,
+                offered_ms: 100,
                 joining: Joining::Proof,
                 credential: None,
                 judged: 0,
@@ -1712,20 +1714,19 @@ pub fn an_offer_is_judged_by_as_many_proofs_as_may_be(harness: &impl MembershipH
             .judge_offer(PHONE, incarnation, 2, now_ms)
             .expect("a count")
     };
+    let counted = |number, offered_ms| Judging::Counted {
+        number,
+        offered_ms,
+        fresh: false,
+    };
     let waiting = offer_for_a_proof(&store, PHONE, "n1", 5_000, 100);
-    assert_eq!(
-        judged(&store, waiting.incarnation, 200),
-        Judging::Counted { number: 1 }
-    );
+    assert_eq!(judged(&store, waiting.incarnation, 200), counted(1, 100));
     assert_eq!(
         offer_for_a_proof(&other, PHONE, "n1", 5_000, 200),
         waiting,
         "a repeated join is offered it again"
     );
-    assert_eq!(
-        judged(&other, waiting.incarnation, 300),
-        Judging::Counted { number: 2 }
-    );
+    assert_eq!(judged(&other, waiting.incarnation, 300), counted(2, 100));
     assert_eq!(held(&store, PHONE).offer.map(|offer| offer.judged), Some(2));
     assert_eq!(
         judged(&store, waiting.incarnation + 1, 300),
@@ -1748,10 +1749,7 @@ pub fn an_offer_is_judged_by_as_many_proofs_as_may_be(harness: &impl MembershipH
     );
 
     let next = offer_for_a_proof(&store, PHONE, "n2", 5_000, 600);
-    assert_eq!(
-        judged(&store, next.incarnation, 700),
-        Judging::Counted { number: 1 }
-    );
+    assert_eq!(judged(&store, next.incarnation, 700), counted(1, 600));
     assert!(matches!(
         admit_as(&store, PHONE, next.incarnation, 1, &alice, 800),
         Admission::Confirmed { .. }
@@ -1770,6 +1768,38 @@ pub fn an_offer_is_judged_by_as_many_proofs_as_may_be(harness: &impl MembershipH
         "an offer no proof was announced for waits for none"
     );
     assert!(held(&store, OTHER).offer.is_some());
+
+    let anew = Join {
+        nonce: "n3",
+        joining: Joining::FreshProof,
+        credential: None,
+    };
+    let fresh = |handle: &dyn MembershipStore, now_ms| match handle
+        .offer_as(PHONE, &anew, 5_000, now_ms)
+        .expect("a join is answered")
+    {
+        Joined::Offered(offered) => offered.incarnation,
+        Joined::Held => panic!("a join that brings no credential was refused for it"),
+    };
+    let incarnation = fresh(&store, 1_000);
+    assert_eq!(
+        fresh(&other, 1_100),
+        incarnation,
+        "a repeated join is offered it again"
+    );
+    assert_eq!(
+        admit(&store, PHONE, incarnation, 1, 1_100),
+        Admission::Unproved
+    );
+    assert_eq!(
+        judged(&other, incarnation, 1_200),
+        Judging::Counted {
+            number: 1,
+            offered_ms: 1_000,
+            fresh: true,
+        },
+        "whoever judges is told that a new authentication was announced, and when the offer was made"
+    );
 }
 
 /// A join of `member` with `nonce` that brings `credential`, answered at `now_ms`.

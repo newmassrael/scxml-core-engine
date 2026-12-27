@@ -3,8 +3,9 @@
 
 //! What every adapter of the port of proofs ([`IdentityProof`]) is held to (docs/adr/0116, D8): a
 //! good proof names its person, and a proof made for another challenge, signed by a key the port
-//! does not trust, made for another audience, by another issuer, or judged out of its time, is
-//! refused, each by its name ([`ProofError::Refused`]); bytes that are no proof are refused too.
+//! does not trust, made for another audience, by another issuer, judged out of its time, or from
+//! before an offer that asks a new authentication, is refused, each by its name
+//! ([`ProofError::Refused`]); bytes that are no proof are refused too.
 //!
 //! An adapter runs these functions from its own `#[test]`s, with a harness that makes proofs as the
 //! identity provider it trusts would, and as one wrong in one part would ([`ProofHarness`]). The
@@ -23,7 +24,7 @@ use sce_rust_crypto::equal::same_secret;
 use sce_rust_crypto::mac::{hmac_sha256, TAG_BYTES};
 use sce_rust_session_store::Person;
 
-use super::principal::{Challenge, IdentityProof, Offering, ProofError, ProofRefused};
+use super::principal::{Awaited, Challenge, IdentityProof, Offering, ProofError, ProofRefused};
 
 /// How a harness makes a proof: as the identity provider the port trusts would, or wrong in one
 /// part.
@@ -49,7 +50,9 @@ pub trait ProofHarness {
     /// The issuer a good proof names.
     fn issuer(&self) -> String;
 
-    /// How long after it was made the port takes a proof: one judged that long after is refused.
+    /// How long after it was made the port takes a proof made before the offer it is judged for: one
+    /// judged that long after is refused. More than two seconds past how far the port lets its
+    /// issuer's clock and the server's stand apart.
     fn valid_ms(&self) -> u64;
 
     /// A proof of `subject` for `challenge`, made at `made_ms`, as `made` says. `made_ms` is a whole
@@ -79,6 +82,16 @@ fn challenges() -> (Challenge, Challenge) {
     )
 }
 
+/// The offer whose challenge is `challenge`, made as the proofs are, that asks no new
+/// authentication.
+fn awaited(challenge: &Challenge) -> Awaited<'_> {
+    Awaited {
+        challenge,
+        offered_ms: MADE_MS,
+        fresh: false,
+    }
+}
+
 /// A good proof, made for the challenge it is judged against and judged a second after it was
 /// made, names its person: the issuer the port trusts, the subject it was made for, and the
 /// moment it was made.
@@ -87,7 +100,7 @@ pub fn a_good_proof_names_its_person(harness: &impl ProofHarness) {
     let proof = harness.proof("alice", &challenge, MADE_MS, Made::Good);
     let person = harness
         .port()
-        .verify(&proof, &challenge, MADE_MS + 1_000)
+        .verify(&proof, &awaited(&challenge), MADE_MS + 1_000)
         .unwrap_or_else(|error| panic!("a good proof was given no person: {error:?}"));
     assert_eq!(person.issuer, harness.issuer());
     assert_eq!(person.subject, "alice");
@@ -100,7 +113,9 @@ pub fn a_proof_of_another_challenge_is_refused(harness: &impl ProofHarness) {
     let (challenge, next) = challenges();
     let proof = harness.proof("alice", &next, MADE_MS, Made::Good);
     assert_eq!(
-        harness.port().verify(&proof, &challenge, MADE_MS + 1_000),
+        harness
+            .port()
+            .verify(&proof, &awaited(&challenge), MADE_MS + 1_000),
         Err(ProofError::Refused(ProofRefused::Challenge))
     );
 }
@@ -110,7 +125,9 @@ pub fn a_proof_signed_by_another_key_is_refused(harness: &impl ProofHarness) {
     let (challenge, _) = challenges();
     let proof = harness.proof("alice", &challenge, MADE_MS, Made::SignedByAnother);
     assert_eq!(
-        harness.port().verify(&proof, &challenge, MADE_MS + 1_000),
+        harness
+            .port()
+            .verify(&proof, &awaited(&challenge), MADE_MS + 1_000),
         Err(ProofError::Refused(ProofRefused::Signature))
     );
 }
@@ -120,7 +137,9 @@ pub fn a_proof_for_another_audience_is_refused(harness: &impl ProofHarness) {
     let (challenge, _) = challenges();
     let proof = harness.proof("alice", &challenge, MADE_MS, Made::ForAnotherAudience);
     assert_eq!(
-        harness.port().verify(&proof, &challenge, MADE_MS + 1_000),
+        harness
+            .port()
+            .verify(&proof, &awaited(&challenge), MADE_MS + 1_000),
         Err(ProofError::Refused(ProofRefused::Audience))
     );
 }
@@ -130,28 +149,72 @@ pub fn a_proof_of_another_issuer_is_refused(harness: &impl ProofHarness) {
     let (challenge, _) = challenges();
     let proof = harness.proof("alice", &challenge, MADE_MS, Made::ByAnotherIssuer);
     assert_eq!(
-        harness.port().verify(&proof, &challenge, MADE_MS + 1_000),
+        harness
+            .port()
+            .verify(&proof, &awaited(&challenge), MADE_MS + 1_000),
         Err(ProofError::Refused(ProofRefused::Issuer))
     );
 }
 
-/// A proof judged as long after it was made as the port takes one, or judged that long before, is
-/// refused. Each judgement is of a proof made for it, since a port may take a proof once.
+/// A proof judged as long after it was made as the port takes one, for an offer made only then, or
+/// judged that long before, is refused: the first as one that ran out ([`ProofRefused::Time`]) or as
+/// one of an older authentication than was asked for ([`ProofRefused::NotFresh`]), as the port
+/// measures. Each judgement is of a proof made for it, since a port may take a proof once.
 pub fn a_proof_out_of_its_time_is_refused(harness: &impl ProofHarness) {
     let (challenge, _) = challenges();
     let port = harness.port();
     let stale = harness.proof("alice", &challenge, MADE_MS, Made::Good);
-    assert_eq!(
-        port.verify(&stale, &challenge, MADE_MS + harness.valid_ms()),
-        Err(ProofError::Refused(ProofRefused::Time)),
+    let late = Awaited {
+        offered_ms: MADE_MS + harness.valid_ms(),
+        ..awaited(&challenge)
+    };
+    assert!(
+        matches!(
+            port.verify(&stale, &late, late.offered_ms),
+            Err(ProofError::Refused(
+                ProofRefused::Time | ProofRefused::NotFresh
+            ))
+        ),
         "no longer good"
     );
     let early = harness.proof("alice", &challenge, MADE_MS, Made::Good);
     assert_eq!(
-        port.verify(&early, &challenge, MADE_MS - harness.valid_ms()),
+        port.verify(&early, &awaited(&challenge), MADE_MS - harness.valid_ms()),
         Err(ProofError::Refused(ProofRefused::Time)),
         "made later than it is judged"
     );
+}
+
+/// A good proof from before an offer that asks a new authentication is refused by the name that says
+/// so, where the same offer without that takes it; one made since the offer is taken (docs/adr/0117,
+/// point 9 of the amendment of 2026-12-27). Red where whoever signed out is let in again by what
+/// their provider still knew.
+pub fn a_proof_from_before_a_fresh_offer_is_refused(harness: &impl ProofHarness) {
+    let (challenge, _) = challenges();
+    let port = harness.port();
+    let judged = |awaited: &Awaited<'_>, now_ms| {
+        let proof = harness.proof("alice", &challenge, MADE_MS, Made::Good);
+        port.verify(&proof, awaited, now_ms)
+    };
+    let offered_ms = MADE_MS + harness.valid_ms() - 1_000;
+    let before = Awaited {
+        offered_ms,
+        ..awaited(&challenge)
+    };
+    assert!(judged(&before, offered_ms).is_ok(), "none was asked for");
+    let fresh = Awaited {
+        fresh: true,
+        ..before
+    };
+    assert_eq!(
+        judged(&fresh, offered_ms),
+        Err(ProofError::Refused(ProofRefused::NotFresh))
+    );
+    let since = Awaited {
+        offered_ms: MADE_MS,
+        ..fresh
+    };
+    assert!(judged(&since, MADE_MS + 1_000).is_ok(), "it is a new one");
 }
 
 /// Bytes that are no proof are refused.
@@ -160,7 +223,7 @@ pub fn bytes_that_are_no_proof_are_refused(harness: &impl ProofHarness) {
     assert_eq!(
         harness
             .port()
-            .verify(b"no proof", &challenge, MADE_MS + 1_000),
+            .verify(b"no proof", &awaited(&challenge), MADE_MS + 1_000),
         Err(ProofError::Refused(ProofRefused::Malformed))
     );
 }
@@ -250,7 +313,7 @@ impl IdentityProof for TestProof {
     fn verify(
         &self,
         proof: &[u8],
-        challenge: &Challenge,
+        awaited: &Awaited<'_>,
         now_ms: u64,
     ) -> Result<Person, ProofError> {
         let signed_length = proof
@@ -268,11 +331,14 @@ impl IdentityProof for TestProof {
         if fields.audience != self.audience {
             return Err(ProofRefused::Audience.into());
         }
-        if fields.challenge != challenge.text() {
+        if fields.challenge != awaited.challenge.text() {
             return Err(ProofRefused::Challenge.into());
         }
         if now_ms < fields.made_ms || now_ms >= fields.made_ms.saturating_add(self.valid_ms) {
             return Err(ProofRefused::Time.into());
+        }
+        if !awaited.takes(fields.made_ms, self.valid_ms, 0, now_ms) {
+            return Err(ProofRefused::NotFresh.into());
         }
         Ok(Person {
             issuer: fields.issuer,
@@ -351,7 +417,7 @@ mod tests {
         fn verify(
             &self,
             proof: &[u8],
-            challenge: &Challenge,
+            awaited: &Awaited<'_>,
             now_ms: u64,
         ) -> Result<Person, ProofError> {
             if !self.judged.lock().expect("held").insert(proof.to_vec()) {
@@ -360,7 +426,7 @@ mod tests {
             let (_, made) = proof
                 .split_first_chunk::<8>()
                 .ok_or(ProofRefused::Malformed)?;
-            self.proofs.verify(made, challenge, now_ms)
+            self.proofs.verify(made, awaited, now_ms)
         }
     }
 
@@ -413,6 +479,7 @@ mod tests {
         super::a_proof_for_another_audience_is_refused(&harness);
         super::a_proof_of_another_issuer_is_refused(&harness);
         super::a_proof_out_of_its_time_is_refused(&harness);
+        super::a_proof_from_before_a_fresh_offer_is_refused(&harness);
         super::bytes_that_are_no_proof_are_refused(&harness);
     }
 
@@ -444,6 +511,11 @@ mod tests {
     #[test]
     fn a_proof_out_of_its_time_is_refused() {
         super::a_proof_out_of_its_time_is_refused(&OverTestProof);
+    }
+
+    #[test]
+    fn a_proof_from_before_a_fresh_offer_is_refused() {
+        super::a_proof_from_before_a_fresh_offer_is_refused(&OverTestProof);
     }
 
     #[test]

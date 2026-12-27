@@ -45,12 +45,19 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 27;
+const LAYOUT: i64 = 28;
 
 /// What each layout brought a file to, undone in a file this build made, the latest layout first:
 /// undoing every one after a layout leaves the file as a build of that layout left it
 /// ([`left_by_layout`]). A layout that is not here is undone with the one before it.
-const UNDONE: [(i64, &str); 21] = [
+const UNDONE: [(i64, &str); 22] = [
+    // When an offer was made, and whether a new authentication was announced for it
+    // (docs/adr/0117, the amendment of 2026-12-27).
+    (
+        28,
+        "ALTER TABLE member_offers DROP COLUMN fresh; ALTER TABLE member_offers DROP COLUMN \
+         offered_ms;",
+    ),
     // The values of the deployment that are settled (ADR 0116, the amendment of 2026-12-27).
     (
         27,
@@ -1914,7 +1921,12 @@ mod members {
             store
                 .judge_offer("phone/a1", offered.incarnation, 1, 200)
                 .expect("a count"),
-            Judging::Counted { number: 1 }
+            Judging::Counted {
+                number: 1,
+                offered_ms: LATEST_MOMENT,
+                fresh: false,
+            },
+            "nor is it known when it was made, so its proof is held to its age alone"
         );
         let reopened = SqliteStore::open(scratch.database()).expect("opening it again");
         assert_eq!(

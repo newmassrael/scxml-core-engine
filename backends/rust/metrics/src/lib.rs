@@ -684,6 +684,9 @@ label_set! {
         Issuer => "issuer",
         /// It is not good at the moment it was judged.
         Time => "time",
+        /// It is good, and of an older authentication than was asked for: the identity provider
+        /// asked the person nothing. The one refusal whoever sent it is told by its name.
+        NotFresh => "not_fresh",
         /// The identity provider did not redeem its code.
         Code => "code",
         /// Not judged: as many are judged as may be at once.

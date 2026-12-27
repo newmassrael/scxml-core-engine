@@ -72,7 +72,8 @@ pub struct IdentityConfiguration {
     pub client_secret: SecretSource,
     /// `redirect`: the address the provider sends the person back to, as it is registered there.
     pub redirect: String,
-    /// `max_age_s`: the oldest authentication taken, in seconds.
+    /// `max_age_s`: the oldest authentication taken, in seconds. With 0 everyone authenticates anew
+    /// at every sign-in (docs/adr/0117, point 9 of the amendment of 2026-12-27).
     pub max_age_s: u64,
     /// `person_ttl_ms`: how long an incarnation acts for the person it proved.
     pub person_ttl_ms: u64,
@@ -294,6 +295,16 @@ impl<'a> At<'a> {
         }
     }
 
+    /// A whole number, 0 among them.
+    fn whole(&self) -> Result<u64, ConfigurationError> {
+        let Value::Number(spelling) = self.value else {
+            return self.refuse("is not a number");
+        };
+        spelling
+            .parse::<u64>()
+            .or_else(|_| self.refuse("is not a whole number"))
+    }
+
     /// A count of at least 1.
     fn count(&self) -> Result<u64, ConfigurationError> {
         let Value::Number(spelling) = self.value else {
@@ -509,7 +520,7 @@ fn identity_of(at: &At<'_>, directory: &Path) -> Result<IdentityConfiguration, C
         client_id: members.require("client_id")?.text()?,
         client_secret: members.require("client_secret")?.secret(directory)?,
         redirect: members.require("redirect")?.text()?,
-        max_age_s: members.require("max_age_s")?.count()?,
+        max_age_s: members.require("max_age_s")?.whole()?,
         person_ttl_ms: members.require("person_ttl_ms")?.count()?,
         subject: members.require("subject")?.text()?,
         authorities: members
@@ -1123,6 +1134,19 @@ mod tests {
         };
         let configuration = read(&text(&stated), &PROVED).expect("a whole configuration");
         assert_eq!(configuration.identity, Some(least.clone()));
+        // The age alone may be none at all: everyone is asked anew.
+        for (member, taken) in [("max_age_s", true), ("person_ttl_ms", false)] {
+            let nought: Vec<(&str, &str)> = stated
+                .iter()
+                .map(|(name, value)| (*name, if *name == member { "0" } else { value }))
+                .collect();
+            let read = read(&text(&nought), &PROVED);
+            assert_eq!(read.is_ok(), taken, "{member}");
+            if let Ok(configuration) = read {
+                let identity = configuration.identity.expect("a provider");
+                assert_eq!(identity.max_age_s, 0);
+            }
+        }
         let mut own = stated.to_vec();
         own.push(("authorities", r#""ca.pem""#));
         own.push(("reaching", r#"["10.0.0.0/8"]"#));
