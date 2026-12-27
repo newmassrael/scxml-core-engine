@@ -194,7 +194,8 @@ impl<E> Outbound<E> {
     }
 
     /// Let go of what waits for the target, oldest first, which is not sent: the instance it was
-    /// written for ended its incarnation (docs/adr/0116, D1). The target's readiness is as it was.
+    /// written for ended its incarnation (docs/adr/0116, D1), or the target left for good. The
+    /// target's readiness is as it was.
     pub(crate) fn let_go(&mut self) -> Vec<E> {
         self.queue.drain(..).map(|queued| queued.envelope).collect()
     }

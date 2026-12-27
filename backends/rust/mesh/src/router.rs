@@ -314,6 +314,28 @@ impl Peer {
     fn outlived(&self, under: Option<u64>) -> bool {
         under.is_some() && under != self.under
     }
+
+    /// Hold no more what was written for the peer, which is `name`, and was never handed to its
+    /// link: what waits for the link (§mesh-10.10) and what `persist` holds for a checkpoint to be
+    /// durable, in the order they were produced. Where the peer has an outbox
+    /// ([`Router::bound_window`]) what waits for a checkpoint stays: the write that keeps the
+    /// checkpoint gives it to the outbox, which decides of it and tells what it did not take.
+    fn let_go_unsent(&mut self, name: &str, persist: Option<&mut Persist>) -> Vec<Vec<u8>> {
+        let mut unsent: Vec<Vec<u8>> = self
+            .outbound
+            .let_go()
+            .into_iter()
+            .map(|waiting| waiting.bytes)
+            .collect();
+        if let Some(persist) = persist.filter(|_| self.window.is_none()) {
+            let mut unreleased = persist.let_go(name);
+            if let Some(out) = self.durable_out.as_mut() {
+                out.waiting = out.waiting.saturating_sub(unreleased.len());
+            }
+            unsent.append(&mut unreleased);
+        }
+        unsent
+    }
 }
 
 /// A sender's side of durable receipt for one peer.
@@ -1132,7 +1154,8 @@ impl Router {
             if self.is_store_session(&unreleased.peer) {
                 continue;
             }
-            // A peer unbound since took what was produced for it.
+            // One unbound since has an outbox, which tells what it did not take: what was held for
+            // any other was told as it was unbound ([`Self::let_go_of`]).
             let Some(bound) = self.peers.get_mut(&unreleased.peer) else {
                 continue;
             };
@@ -2094,27 +2117,16 @@ impl Router {
             .as_mut()
             .map(DurableOut::let_go_all)
             .unwrap_or_default();
-        waited.extend(
-            bound
-                .outbound
-                .let_go()
-                .into_iter()
-                .map(|waiting| waiting.bytes),
-        );
-        if let Some(persist) = self.persist.as_mut() {
-            let mut unreleased = persist.let_go(peer);
-            if let Some(out) = bound.durable_out.as_mut() {
-                out.waiting = out.waiting.saturating_sub(unreleased.len());
-            }
-            waited.append(&mut unreleased);
-        }
-        let mut undone: Vec<Effect> = waited
-            .iter()
-            .filter_map(|envelope| undelivered(peer, bound, envelope, ENDED_PERSON))
-            .collect();
         let mut effects = self.lose_requests(peer);
         effects.append(&mut unknown_outcomes(peer, &[], &sent));
-        effects.append(&mut undone);
+        if let Some(bound) = self.peers.get_mut(peer) {
+            waited.append(&mut bound.let_go_unsent(peer, self.persist.as_mut()));
+            effects.extend(
+                waited
+                    .iter()
+                    .filter_map(|envelope| undelivered(peer, bound, envelope, ENDED_PERSON)),
+            );
+        }
         Ok(effects)
     }
 
@@ -2166,14 +2178,40 @@ impl Router {
             })
     }
 
-    /// Unbind `peer`, which has left for good. What waited for its link is let go as when its link
-    /// is lost (each request waiting on it is §mesh-16.7 row 5, and what the outbound buffer held
-    /// is dropped), its receive state is forgotten, and a send to it afterwards is to a peer that
-    /// is not bound. The effects are what a link lost raises; none when `peer` was not bound.
+    /// Unbind `peer`, which has left for good. What is held for it is let go of, and the effects tell
+    /// the machine of each: the rows of §mesh-16.7 for a link lost (1 and 5), row 2 for an envelope
+    /// that never left and row 20 for one it was sent with durable receipt and did not acknowledge.
+    /// Its receive state is forgotten, and a send to it afterwards is to a peer that is not bound. No
+    /// effect when `peer` was not bound.
     pub fn remove_peer(&mut self, peer: &str) -> Vec<Effect> {
-        let effects = self.peer_not_ready(peer).unwrap_or_default();
+        let effects = self.let_go_of(peer);
         self.peers.remove(peer);
         self.inbound.forget(peer);
+        effects
+    }
+
+    /// Hold nothing for `peer` any longer, which leaves for good, and tell the machine of each: the
+    /// link that was ready is row 1 of §mesh-16.7, each request waiting on it row 5, and each other
+    /// envelope that was not handed to its link row 2, whether it waited for the link or for a
+    /// checkpoint to be durable; what the peer's outbox tells is left to it. What a binding with
+    /// durable receipt held to be acknowledged is row 20: a checkpoint does not say whether it was
+    /// sent before, so nothing here knows. The peer stays bound, so that the rows name its binding.
+    pub(crate) fn let_go_of(&mut self, peer: &str) -> Vec<Effect> {
+        if !self.has_peer(peer) {
+            return Vec::new();
+        }
+        let mut effects = self.peer_not_ready(peer).unwrap_or_default();
+        if let Some(bound) = self.peers.get_mut(peer) {
+            if let Some((sent, held)) = bound.durable_out.as_mut().map(DurableOut::let_go_all) {
+                effects.append(&mut unknown_outcomes(peer, &[], &[sent, held].concat()));
+            }
+            let unsent = bound.let_go_unsent(peer, self.persist.as_mut());
+            effects.extend(
+                unsent
+                    .iter()
+                    .filter_map(|envelope| undelivered(peer, bound, envelope, UNBOUND)),
+            );
+        }
         effects
     }
 
@@ -3238,9 +3276,13 @@ pub(crate) const ENDED_INCARNATION: &str =
 pub(crate) const ENDED_PERSON: &str =
     "whoever this was sent for acts here no more, and it is carried for nobody else";
 
-/// The row of `envelope`, written for an incarnation that ended and never sent, for the reason
-/// `why`: §mesh-16.7 row 2. The incarnation is of the instance `peer_name` (docs/adr/0116, D1), or
-/// this machine's own at it (docs/adr/0117). None when the peer's outbox tells it, which the store
+/// Why an envelope is given up whose peer was unbound before it was carried
+/// ([`Router::remove_peer`]): the member that the peer is ended, or the host removed it.
+pub(crate) const UNBOUND: &str = "the peer this was sent to left for good before it was carried";
+
+/// The row of `envelope`, which was never sent and never will be, for the reason `why`: §mesh-16.7
+/// row 2. It was written for an incarnation that ended, of the instance `peer_name` (docs/adr/0116,
+/// D1) or this machine's own at it (docs/adr/0117), or for a peer that was unbound. None when the peer's outbox tells it, which the store
 /// did not append it to, and none for a request, whose own row says that it was lost.
 fn undelivered(peer_name: &str, peer: &Peer, envelope: &[u8], why: &str) -> Option<Effect> {
     (peer.window.is_none() && !is_request(envelope)).then(|| Effect::Raise {
@@ -5528,6 +5570,124 @@ mod tests {
             cloud.peer_ready("phone/a1", 1).unwrap().is_empty(),
             "nothing waits for the next incarnation"
         );
+    }
+
+    /// What waits for a peer that is unbound is told and sent to nobody: for its link, and for a
+    /// checkpoint, a sealed one or the next. The instance bound again by its next exchange is given
+    /// none of it. Where the instance has an outbox what waits for a checkpoint is not told here, since
+    /// the write that keeps the checkpoint has the outbox judge it. Red if `remove_peer` lets the
+    /// queue go in silence, or `durable` passes over what it held for a peer unbound since.
+    #[test]
+    fn what_waits_for_a_peer_that_left_is_told_and_sent_to_nobody() {
+        struct Free;
+        impl Window for Free {
+            fn reserve(&self) -> Result<(), u32> {
+                Ok(())
+            }
+        }
+        for (checkpoints, outbox, told) in [(false, false, 2), (true, false, 2), (true, true, 0)] {
+            let mut cloud = https_server();
+            cloud
+                .open_machine(
+                    "phone",
+                    PeerConfig {
+                        transport: "https",
+                        responders: Responders::Instance,
+                        ..UNORDERED
+                    },
+                    4,
+                )
+                .unwrap();
+            if checkpoints {
+                cloud.enable_checkpoints();
+            }
+            if outbox {
+                cloud
+                    .open_windows(
+                        "phone",
+                        Arc::new(|_: &str| {
+                            let free: Arc<dyn Window> = Arc::new(Free);
+                            Some(free)
+                        }),
+                    )
+                    .unwrap();
+            }
+            assert!(cloud.stand("phone/a1", standing(7)).is_empty());
+            assert!(reminded(&mut cloud, 1).is_empty(), "it waits");
+            if checkpoints {
+                cloud.seal(1, CLOCKS).unwrap();
+            }
+            assert!(reminded(&mut cloud, 2).is_empty(), "it waits");
+
+            let left = cloud.remove_peer("phone/a1");
+            assert_eq!(
+                left,
+                alloc::vec![
+                    Effect::Raise {
+                        peer: Some("phone/a1".to_string()),
+                        signal: Signal::SendFailed {
+                            transport_error: Some(UNBOUND.to_string()),
+                        },
+                    };
+                    told
+                ],
+                "{checkpoints} {outbox}"
+            );
+            assert!(cloud.remove_peer("phone/a1").is_empty(), "told once");
+            assert_eq!(cloud.holds_for_durability(), outbox);
+
+            if checkpoints {
+                let state = cloud.seal(2, CLOCKS).unwrap();
+                assert_eq!(state.unreleased.len(), if outbox { 2 } else { 0 });
+                assert!(cloud.durable(2, 1).unwrap().is_empty());
+            }
+            assert!(cloud.stand("phone/a1", standing(9)).is_empty());
+            assert!(cloud.peer_ready("phone/a1", 2).unwrap().is_empty());
+        }
+    }
+
+    /// What a binding with durable receipt held for a peer to acknowledge is of unknown outcome once
+    /// the peer is unbound: one handed to its link, and one a restore holds, which may have been. Red
+    /// if `remove_peer` drops them, or tells one as never sent.
+    #[test]
+    fn what_a_peer_that_left_did_not_acknowledge_is_of_unknown_outcome() {
+        let bound = || {
+            let mut ecu = requester(None);
+            ecu.enable_checkpoints();
+            ecu.send_durably("hmi", DurableSend::default()).unwrap();
+            ecu
+        };
+        let unknown = [Effect::Raise {
+            peer: Some("hmi".to_string()),
+            signal: Signal::OutcomeUnknown {
+                invoke_id: None,
+                envelope_id: Some(rpc::uuid_text(&[1; 16])),
+            },
+        }];
+        let mut ecu = bound();
+        ecu.peer_ready("hmi", 0).unwrap();
+        let note = request("#hmi", "status.changed", "");
+        assert!(ecu.send(&note, [1; 16], 10).unwrap().is_empty());
+        ecu.seal(1, CLOCKS).unwrap();
+        transmitted(ecu.durable(1, 20));
+        let state = ecu.seal(2, CLOCKS).unwrap();
+        let left = ecu.remove_peer("hmi");
+        let [Effect::Raise {
+            signal: Signal::TransportUnavailable,
+            ..
+        }, rest @ ..] = left.as_slice()
+        else {
+            panic!("expected the link's end first, got {left:?}");
+        };
+        assert_eq!(rest, unknown);
+        assert!(!ecu.holds_for_durability(), "nothing is sent again");
+
+        let mut restored = bound();
+        assert!(restored
+            .restore(&state, &[], 2, true, CLOCKS)
+            .unwrap()
+            .is_empty());
+        assert_eq!(restored.remove_peer("hmi"), unknown);
     }
 
     /// docs/formal/OpenInstances.tla, `OpenInstances_without_durable_mark` and `SCrash`: the

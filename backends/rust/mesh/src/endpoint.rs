@@ -36,7 +36,7 @@ use crate::checkpoint::{Checkpoint, CheckpointError, Clocks, EndpointSection, Re
 use crate::outbound::{AfterFailure, Attempts};
 use crate::router::{
     is_request, Effect, Invoked, Router, RouterError, Standing, StoredRefusal, ENDED_INCARNATION,
-    ENDED_PERSON,
+    ENDED_PERSON, UNBOUND,
 };
 use crate::signal::Signal;
 
@@ -1048,14 +1048,17 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         self.router.open_machine(machine, config, max_instances)
     }
 
-    /// Unbind `peer`, which has left for good: its link's state, what waited for it, what it
-    /// forbids and what is queued to retry to it are let go, and the machine is told what a lost
-    /// link tells it. A peer that is not bound is left as it is.
+    /// Unbind `peer`, which has left for good: its link's state and what it forbids are let go, and
+    /// so is everything held for it, of which the machine is told (see [`Router::remove_peer`]). A
+    /// transmission that waits out its backoff is given up with the attempts made of it. A peer that
+    /// is not bound is left as it is.
     pub fn remove_peer(&mut self, peer: &str) {
-        let effects = self.router.remove_peer(peer);
-        self.retries.retain(|retry| retry.peer != peer);
-        self.forbidden.remove(peer);
+        self.give_up_retries(peer, UNBOUND);
+        // The rows name the binding, which the router knows only while it holds the peer.
+        let effects = self.router.let_go_of(peer);
         self.apply(Ok(effects));
+        self.router.remove_peer(peer);
+        self.forbidden.remove(peer);
     }
 
     /// Whether `peer` is bound.
@@ -2711,6 +2714,65 @@ mod tests {
             let rows = usize::from(!retryable);
             assert_eq!(calls.len(), ended + rows, "{calls:?}");
         }
+    }
+
+    /// A transmission that waits out its backoff ends when the member it was for does, told with the
+    /// attempts made of it and the binding it was for, and is not made at its backoff to whoever is
+    /// bound there by then. Red if `remove_peer` lets the retries go in silence: the document takes the
+    /// reminder for sent.
+    #[test]
+    fn a_transmission_waiting_out_its_backoff_is_told_when_its_member_ends() {
+        let mut cloud = open_cloud(Some(RetryPolicy {
+            max_retries: 3,
+            initial_backoff_ms: 100,
+            backoff_multiplier: 1.0,
+            max_backoff_ms: 100,
+            jitter_pct: 0,
+        }));
+        cloud.stand("phone/a1", standing(7));
+        cloud.transport.failures.push_back(failure(true));
+        cloud.send(&to_a1("remind"));
+        assert!(raised(&mut cloud).is_empty(), "it waits out its backoff");
+
+        cloud.end_member("phone/a1", 7);
+        let events = raised(&mut cloud);
+        let [event] = events.as_slice() else {
+            panic!("expected one row, got {events:?}");
+        };
+        let data = &event.metadata.data;
+        for said in [
+            r#""reason":"deliveryExhausted""#,
+            r#""attempts":1"#,
+            r#""transport":"https""#,
+            r#""target":"phone/a1""#,
+            UNBOUND,
+        ] {
+            assert!(data.contains(said), "{said}: {data}");
+        }
+        cloud.stand("phone/a1", standing(9));
+        cloud.environment.now = 100;
+        cloud.tick();
+        assert!(cloud.transport.sent.is_empty(), "sent to the next");
+    }
+
+    /// The rows of what a peer held when it was unbound name its binding, a declared peer's as an
+    /// instance's. Red if they are raised once the router holds the peer no longer.
+    #[test]
+    fn the_rows_of_a_peer_that_left_name_its_binding() {
+        let mut ecu = endpoint("ecu", "hmi", None);
+        ecu.router.peer_interrupted("hmi").unwrap();
+        ecu.send(&send("go", "s-1"));
+        assert!(raised(&mut ecu).is_empty(), "it waits for the link");
+        ecu.remove_peer("hmi");
+        let events = raised(&mut ecu);
+        let [event] = events.as_slice() else {
+            panic!("expected one row, got {events:?}");
+        };
+        let data = &event.metadata.data;
+        for said in [r#""reason":"sendFailed""#, r#""transport":"wss""#, UNBOUND] {
+            assert!(data.contains(said), "{said}: {data}");
+        }
+        assert!(!ecu.has_peer("hmi"));
     }
 
     /// docs/adr/0113, D4: the end of an incarnation unbinds the instance that stood under it, and

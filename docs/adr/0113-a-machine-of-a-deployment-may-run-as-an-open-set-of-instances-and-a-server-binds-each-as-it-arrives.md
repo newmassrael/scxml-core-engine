@@ -10,6 +10,7 @@
   Rust one generated `--no-std`, in storage the host lends; each decision is dated in "D7, amended 2026-12-05".
   Amended 2026-12-09, in D4 and D6: a session's bindings of instances are checked against the store when the session
   is loaded, and an instance the store no longer holds is unbound there; told in "D4 and D6, amended 2026-12-09".
+  Amended 2026-12-28, there as well: what a session still held for an instance that is unbound is told to its document.
 - Amended by: ADR 0116 (D1, D6 and D7): who an incarnation acts for, the "for whom" D1 left to a record of its own, is
   a delegation the membership holds from the confirmation that bound it to the incarnation's end, ended by D5's
   condition of the write and the fence as every incarnation is; a fact a session says and an audit entry a run appends
@@ -353,6 +354,13 @@ has not.
   session's next load unbinding the instance.
 - **Unchanged.** A member that stands is judged by its completion records and the store's mark as D5 says, by the run
   that takes its envelope. An instance's outbox ends with its membership as D4 says, whether or not a session binds it.
+- **What the session still held for the instance is told** (amended 2026-12-28). A session's router and endpoint may
+  hold envelopes an instance was sent and never given: one that waits for its link or for the checkpoint that holds it
+  to be durable, and one that waits out its backoff after a transmission that failed. They went with the binding in
+  silence, so a document took for sent what nobody was given, while the next incarnation's start told them (ADR 0116,
+  D1). `Endpoint::remove_peer` tells each now: §16.7 row 2, or row 3 with the attempts made of it where the binding has
+  a retry policy; a request is row 5, as it was. What waits for its checkpoint under `receipt: durable` is not told
+  here: the checkpoint's write gives it to the outbox, which takes none of it and tells it as row 15.
 - **What a store keeps for it** is a function of the membership conformance kit,
   `an_ended_member_is_ended_to_every_handle`: a member that ended is ended to every handle of the store, removed by a
   sweep or by a revocation, and one that ran out and was not yet removed is answered with the end it ran out at.
