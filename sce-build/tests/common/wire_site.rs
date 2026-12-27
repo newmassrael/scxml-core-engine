@@ -150,6 +150,16 @@ pub fn record_misplaced(record: &serde_json::Value, text: &str) -> Option<Mispla
     locate_at(text, line, col, actual).err()
 }
 
+/// The text of the file a record names (`location.file`, §2.2), opened as a
+/// consumer opens it: a standard document by the library's own name of it
+/// (`sce:std/...`), which no path of the repository spells, and any other
+/// under `root`, the directory the run was made in. The generator's own
+/// resolver decides which it is, so what a test reads is what the run read.
+pub fn named_text(root: &std::path::Path, named: &str) -> std::io::Result<String> {
+    use sce_build::forge::stdlib;
+    stdlib::read_to_string(&stdlib::resolve(root, named))
+}
+
 /// Whether §2.3 exempts a record's own `actual` from §3.1.1: it names the
 /// call site a preprocessor assembled the value from, and proposes no
 /// substitution — see [`record_misplaced`].

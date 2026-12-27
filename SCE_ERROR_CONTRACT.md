@@ -872,6 +872,7 @@ references against a real document and drift silently.
 | `codegen/standard-host-bound-relation` | `generate` | no | ADR 0109 D17 |
 | `codegen/standard-host-type-not-served` | `generate` | no |  |
 | `codegen/text-codec-not-served` | `generate` | no | ADR 0185 D8 |
+| `codegen/text-facility-not-served` | `generate` | no | ADR 0149 D6 |
 | `collection/capacity-unresolved` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.L |
 | `collection/element-type-not-a-kind` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.L |
 | `collection/index-by-field-missing` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.L |

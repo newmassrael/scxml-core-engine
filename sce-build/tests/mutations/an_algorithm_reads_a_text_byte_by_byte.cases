@@ -34,8 +34,8 @@ PY
 # A lane whose text is no array of its UTF-8 bytes is handed the read.
 mutation_case "every lane reads a byte of a text" <<'PY'
 edit("sce-build/src/forge/expr.rs",
-     "        if matches!(object.kind, ExprKind::BytesView { .. }) {\n            let lane = match target.language() {\n",
-     "        if false && matches!(object.kind, ExprKind::BytesView { .. }) {\n            let lane = match target.language() {\n")
+     "        if matches!(object.kind, ExprKind::BytesView { .. }) {\n            return Err(\n",
+     "        if false && matches!(object.kind, ExprKind::BytesView { .. }) {\n            return Err(\n")
 PY
 
 # The read is no longer proved inside the text, so the algorithm that declares

@@ -482,8 +482,7 @@ fn token_violation(
     col: Option<usize>,
     actual: &str,
 ) -> Option<String> {
-    let path = root.join(named);
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = wire_site::named_text(root, named) else {
         return Some(format!(
             "{site} names location.file={named} which does not \
              open — §2.2: \"A consumer opens it to apply a fix\".",
@@ -774,7 +773,7 @@ fn a_synthesised_value_names_the_call_site_that_chose_it() {
 
     let mut violations: Vec<String> = Vec::new();
     for rec in &records {
-        let Ok(text) = std::fs::read_to_string(root.join(&rec.call_file)) else {
+        let Ok(text) = wire_site::named_text(&root, &rec.call_file) else {
             violations.push(format!(
                 "[{} / {}] {} names expanded_from.file={} which does not \
                  open.",
@@ -832,8 +831,7 @@ fn a_synthesised_value_names_the_call_site_that_chose_it() {
             )),
             Some(file) => {
                 // And the row it names must exist in that file.
-                if let (Ok(text), Some(line)) = (std::fs::read_to_string(root.join(file)), rec.line)
-                {
+                if let (Ok(text), Some(line)) = (wire_site::named_text(&root, file), rec.line) {
                     let count = text.lines().count();
                     if line > count {
                         violations.push(format!(

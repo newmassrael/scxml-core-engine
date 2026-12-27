@@ -51,10 +51,10 @@ document's; ADR 0183 D9 keeps it out of the host, which hashes the bytes it is g
 - **The password request's field is a `string[1024]`** (`sce:std/host/password_hash_request`), marked secret. The
   requester's rule is to normalise first and refuse a text past 1024 bytes after it (ADR 0183, "What the requester
   fixed").
-- **The refusal of a text facility on a lane that does not serve it is `expression/unsupported-construct`**, of exit
-  status 4, until ADR 0149 step 8 moves it to `codegen/text-facility-not-served`. A tree of every lane generates
-  every fixture of `sce-build/tests/fixtures/static_datamodel`, and only a `generate/*` refusal (exit status 7)
-  declines a member there.
+- **The refusal of a text facility on a lane that does not serve it was `expression/unsupported-construct`**, of exit
+  status 4, when this record was written; it is `codegen/text-facility-not-served`, of exit status 7. A
+  tree of every lane generates every fixture of `sce-build/tests/fixtures/static_datamodel`, and only a refusal of
+  exit status 7 declines a member there.
 
 ## The textbook structure
 
@@ -134,14 +134,14 @@ decomposition of an assigned code point is assigned code points.
 
 - **Rust, native and wasm32**: the five operations.
 - **Every other lane and the Interpreter** refuse a call of any of them by name before their emitter is reached, as
-  for `matches` and `search` (ADR 0149, "Decided while building step 5", item 9): `expression/unsupported-construct`
-  naming the operation, the lane and the lanes that serve it, until ADR 0149 step 8 moves the four functions of that
-  record and the three of this one to `codegen/text-facility-not-served`.
-- **Where a machine that normalises is generated.** Its refusal on the other lanes is of exit status 4, which no
-  tree declines, so such a fixture is not one of `sce-build/tests/fixtures/static_datamodel`, which every lane's tree
-  generates. It is one of `sce-build/tests/fixtures/normal_forms`, generated into the Rust tree by a generation of
-  its own, as the fixtures of `in_place` are (ADR 0175), and driven by tests of the Rust lane. Once ADR 0149 step 8
-  lands, a refusal of exit status 7 lets such a fixture stand among the ones every lane's tree generates.
+  for `matches` and `search` (ADR 0149, "Decided while building step 5", item 9): `codegen/text-facility-not-served`
+  naming the operation, the lane and the lanes that serve it, of exit status 7.
+- **Where a machine that normalises is generated.** Its refusal on the other lanes was of exit status 4, which no
+  tree declines, when this record was written, so such a fixture is not one of
+  `sce-build/tests/fixtures/static_datamodel`, which every lane's tree generates. It is one of
+  `sce-build/tests/fixtures/normal_forms`, generated into the Rust tree by a generation of its own, as the fixtures
+  of `in_place` are (ADR 0175), and driven by tests of the Rust lane. A refusal of exit status 7 lets such a fixture
+  stand among the ones every lane's tree generates.
 - **A lane joins** by linking its own normaliser at the same pin and passing the tests of D7 with it.
 
 ### D6. The bound of a normal form

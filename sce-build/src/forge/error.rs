@@ -8670,6 +8670,19 @@ pub enum ExprError {
         bound: usize,
     },
 
+    /// A facility of a text on a lane that does not serve it
+    /// (`codegen/text-facility-not-served`, docs/adr/0149, D6): a test of a
+    /// text against a regular language, a normal form of one, a byte of one
+    /// read at an index, a regular expression an algorithm makes of one.
+    ///
+    /// The refusal of one lane and never of the document, which another lane
+    /// generates (SCE_ERROR_CONTRACT.md §10.3.1), so it is no
+    /// [`ExprError::UnsupportedConstruct`], which every lane refuses alike.
+    ///
+    /// Boxed, as [`ExprError::UnionReadUnproven`] is.
+    #[error(transparent)]
+    TextFacilityNotServed(Box<TextFacilityNotServed>),
+
     /// A conditional expression the Go emitter cannot give a result type.
     /// Go lowers `c ? a : b` to a typed function literal, so it needs a type
     /// it can spell; neither the slot the value flows into nor the
@@ -8679,6 +8692,27 @@ pub enum ExprError {
         "cannot lower this conditional expression to Go: neither the value it flows into nor its branches have a type Go can name"
     )]
     GoTernary,
+}
+
+/// The facility of a text [`ExprError::TextFacilityNotServed`] refuses: what it
+/// is, the lane that does not serve it and those that do.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{facility}, on the {lane} lane: the lanes that serve it are {} ({record})",
+    .served.join(", ")
+)]
+pub struct TextFacilityNotServed {
+    /// The facility, as the refusal names it.
+    pub facility: String,
+    /// The lane the document was generated or lowered for.
+    pub lane: &'static str,
+    /// The lanes that serve the facility.
+    pub served: Vec<&'static str>,
+    /// The record that says which lanes serve it (`docs/adr/0149, D6`).
+    pub record: &'static str,
+    /// The name the author wrote for the facility, which the wire reports as
+    /// `actual`; `None` for a read, which no one name stands for.
+    pub observed: Option<String>,
 }
 
 /// The read [`ExprError::UnionReadUnproven`] refuses (docs/adr/0092, section
@@ -10431,6 +10465,11 @@ impl ForgeError {
                 1
             }
             ForgeError::Validation(_) => 3,
+            // A facility of a text a lane does not serve is the lane's
+            // refusal, `codegen/text-facility-not-served`, and exits as
+            // `codegen/*` does (SCE_ERROR_CONTRACT.md §6): a caller that reads
+            // 7 as "this backend does not lower it" passes over the backend.
+            ForgeError::Expression(ExprError::TextFacilityNotServed(_)) => 7,
             ForgeError::Expression(_) => 4,
             ForgeError::Import(_) => 5,
             ForgeError::Manifest(_) => 6,

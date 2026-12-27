@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use sce_build::forge::codegen_matrix::{emitting_in_part, ALGORITHM_TEXT_BYTE_READ_BACKENDS};
+use sce_build::forge::diagnostic::DiagnosticCode;
 use sce_build::forge::model::ForgeKind;
 use sce_build::forge::static_js::lower_algorithm_document;
 use sce_build::generator::Language;
@@ -129,10 +130,10 @@ fn every_other_lane_refuses_the_read_by_name() {
             (true, true) => {}
             (true, false) => failures.push(format!("{name}: refused: {}", said.join("; "))),
             (false, _) => {
-                if !said
-                    .iter()
-                    .any(|message| message.contains(&refusal_on(name)))
-                {
+                if !check.diagnostics.iter().any(|d| {
+                    d.code == DiagnosticCode::CodegenTextFacilityNotServed
+                        && d.message.contains(&refusal_on(name))
+                }) {
                     failures.push(format!(
                         "{name}: the read is not refused by name: {}",
                         said.join("; ")

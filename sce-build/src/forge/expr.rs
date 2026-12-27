@@ -58,7 +58,7 @@
 //   so `>>>` maps to `>>`. SCXML authors must ensure operands are unsigned or
 //   use explicit masking. Kotlin has `ushr` and Python promotes to big-int.
 
-use crate::forge::error::{ExprError, Spanned};
+use crate::forge::error::{ExprError, Spanned, TextFacilityNotServed};
 use crate::forge::normal_form::{self, NormalForm};
 use crate::forge::regexp_literal;
 use crate::forge::ring_ops::{self, TotalOp};
@@ -5702,6 +5702,14 @@ fn regexp_refusal(
     }
 }
 
+/// The lane `target` lowers for, as a refusal of one lane names it.
+fn lane_of(target: ExprTarget) -> &'static str {
+    match target.language() {
+        Some(language) => language.canonical_name(),
+        None => "Interpreter",
+    }
+}
+
 /// Refuse `matches` and `search` on a lane that does not serve them (docs/adr/0149, D6): the
 /// automaton the build prints and its walk are Rust's, native and wasm32. So too a normal form of a
 /// text and each test of one (docs/adr/0149, D5; docs/adr/0188, D5): the pinned Unicode data they
@@ -5711,34 +5719,25 @@ fn reject_unserved_text_tests(expr: &TypedExpr, target: ExprTarget) -> Result<()
         return Ok(());
     }
     if let ExprKind::Call { callee, .. } = &expr.kind {
-        let lane = || match target.language() {
-            Some(language) => language.canonical_name().to_string(),
-            None => "Interpreter".to_string(),
+        let unserved = |name: &str, what: &str, record: &'static str| {
+            ExprError::TextFacilityNotServed(Box::new(TextFacilityNotServed {
+                facility: format!("`{name}`, {what}"),
+                lane: lane_of(target),
+                served: vec![lane_of(ExprTarget::Rust)],
+                record,
+                observed: Some(name.to_string()),
+            }))
+            .at(callee.span.clone())
         };
         if let Some(form) = normal_form_of(callee) {
-            let name = form.name();
-            return Err(ExprError::UnsupportedConstruct {
-                construct: format!(
-                    "`{name}`, {}, on the {} lane: the lanes that serve it are rust ({})",
-                    form.what(),
-                    lane(),
-                    form.record()
-                ),
-                observed: Some(name.to_string()),
-            }
-            .at(callee.span.clone()));
+            return Err(unserved(form.name(), form.what(), form.record()));
         }
         if let Some(test) = text_test(callee) {
-            let lane = lane();
-            let name = regexp_literal::test_name(test);
-            return Err(ExprError::UnsupportedConstruct {
-                construct: format!(
-                    "`{name}`, a test of a text against a regular language, on the {lane} lane: \
-                     the lanes that serve it are rust (docs/adr/0149, D6)"
-                ),
-                observed: Some(name.to_string()),
-            }
-            .at(callee.span.clone()));
+            return Err(unserved(
+                regexp_literal::test_name(test),
+                "a test of a text against a regular language",
+                "docs/adr/0149, D6",
+            ));
         }
     }
     for child in expr.children() {
@@ -5762,23 +5761,19 @@ fn reject_unserved_text_reads(expr: &TypedExpr, target: ExprTarget) -> Result<()
     }
     if let ExprKind::Index { object, .. } = &expr.kind {
         if matches!(object.kind, ExprKind::BytesView { .. }) {
-            let lane = match target.language() {
-                Some(language) => language.canonical_name().to_string(),
-                None => "Interpreter".to_string(),
-            };
-            let served: Vec<&'static str> = ALGORITHM_TEXT_BYTE_READ_BACKENDS
-                .iter()
-                .map(|language| language.canonical_name())
-                .collect();
-            return Err(ExprError::UnsupportedConstruct {
-                construct: format!(
-                    "a byte of a text read at an index, on the {lane} lane: the lanes that \
-                     serve it are {}",
-                    served.join(", ")
-                ),
-                observed: None,
-            }
-            .at(expr.span.clone()));
+            return Err(
+                ExprError::TextFacilityNotServed(Box::new(TextFacilityNotServed {
+                    facility: "a byte of a text read at an index".to_string(),
+                    lane: lane_of(target),
+                    served: ALGORITHM_TEXT_BYTE_READ_BACKENDS
+                        .iter()
+                        .map(|language| language.canonical_name())
+                        .collect(),
+                    record: "docs/adr/0166",
+                    observed: None,
+                }))
+                .at(expr.span.clone()),
+            );
         }
     }
     for child in expr.children() {
@@ -12997,20 +12992,20 @@ fn lower_regexp_makes(
         }
         return Ok(());
     }
-    let lane = match target.language() {
-        Some(language) => language.canonical_name().to_string(),
-        None => "Interpreter".to_string(),
-    };
+    let lane = lane_of(target);
     if !ctx.proves_operations && !matches!(target, ExprTarget::Rust | ExprTarget::Js) {
-        return Err(ExprError::UnsupportedConstruct {
-            construct: format!(
-                "`regexp(t)` of a text that is no literal in an algorithm on the {lane} lane: \
-                 the lanes that make one in an algorithm are rust and the Interpreter, and a \
-                 statechart makes one on every lane (docs/adr/0149, D3)"
-            ),
-            observed: Some(REGEXP_MADE.to_string()),
-        }
-        .at(callee.span.clone()));
+        return Err(
+            ExprError::TextFacilityNotServed(Box::new(TextFacilityNotServed {
+                facility: "`regexp(t)` of a text that is no literal, made in an algorithm where \
+                           a statechart makes one on every lane"
+                    .to_string(),
+                lane,
+                served: vec![lane_of(ExprTarget::Rust), lane_of(ExprTarget::Js)],
+                record: "docs/adr/0149, D3",
+                observed: Some(REGEXP_MADE.to_string()),
+            }))
+            .at(callee.span.clone()),
+        );
     }
     let bound = match target {
         ExprTarget::Rust | ExprTarget::C => {
@@ -21869,10 +21864,8 @@ mod tests {
             .unwrap_err()
             .to_string();
             assert!(
-                refused.contains("in an algorithm on the")
-                    && refused.contains(
-                        "the lanes that make one in an algorithm are rust and the Interpreter"
-                    ),
+                refused.contains("made in an algorithm")
+                    && refused.contains("the lanes that serve it are rust, Interpreter"),
                 "{target:?}: {refused}"
             );
         }

@@ -455,8 +455,9 @@ Each a reading of the record where it left the form open; none changes what a te
    (D2). A second argument that is no string literal is `expression/unsupported-construct` until step 6 admits a
    value of `regexp[N]`.
 9. **Every lane but Rust refuses the tests by name** before its emitter is reached, the Interpreter's lowering among
-   them, as `expression/unsupported-construct` naming the test, the lane and the lanes that serve it (D6); step 8
-   moves the refusal to `codegen/text-facility-not-served` and holds it lane by lane.
+   them, as `codegen/text-facility-not-served` naming the test, the lane and the lanes that serve it (D6). It was
+   `expression/unsupported-construct` until 2026-12-27, a code of the document's axis (SCE_ERROR_CONTRACT.md
+   §10.3.1): a `check` of every lane stopped at the first that refused, and called a sound document unbuildable.
 10. **The tests are the vocabulary's by name**, as `len` and `round` are: `matches` and `search` join the builtins,
     so a callable a document declares under either name is refused where it is declared (`forge::namespace`), and a
     value of that name, `<data id="matches">`, is not.

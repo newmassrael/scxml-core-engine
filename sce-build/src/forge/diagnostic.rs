@@ -2035,6 +2035,12 @@ pub enum DiagnosticCode {
     /// (docs/adr/0185, D8) — see [`GenerateError::CodegenTextCodecNotServed`].
     #[serde(rename = "codegen/text-codec-not-served")]
     CodegenTextCodecNotServed,
+    /// An expression that uses a facility of a text, a test against a regular
+    /// language, a normal form, a byte read at an index, a regular expression
+    /// an algorithm makes, on a lane that does not serve it (docs/adr/0149, D6)
+    /// — see [`ExprError::TextFacilityNotServed`].
+    #[serde(rename = "codegen/text-facility-not-served")]
+    CodegenTextFacilityNotServed,
     /// A C11 algorithm's call made for nothing but its failure of an algorithm
     /// that builds the value it returns where its caller's place stands
     /// (docs/adr/0175, D11) — see
@@ -5490,6 +5496,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         CodegenInlineChainNotWalkable,
         // ADR 0185, D8: a text codec on a lane that holds no printer
         CodegenTextCodecNotServed,
+        // ADR 0149, D6: a facility of a text on a lane that does not serve it
+        CodegenTextFacilityNotServed,
         // ADR 0175, D11: a C11 value with no place to be built, and an
         // assignment whose place an argument lent by address reads
         CodegenC11UnkeptValueHasNoPlace,
@@ -6483,6 +6491,9 @@ impl DiagnosticCode {
 
             // ── A text codec on a lane that holds no printer (docs/adr/0185) ──
             CodegenTextCodecNotServed => Some("ADR 0185 D8"),
+
+            // ── A facility of a text on a lane without it (docs/adr/0149) ──
+            CodegenTextFacilityNotServed => Some("ADR 0149 D6"),
 
             // ── What C11 holds in no frame (docs/adr/0175, D11) ──
             CodegenC11UnkeptValueHasNoPlace | CodegenC11WideAssignmentAliasesArgument => {
@@ -7778,6 +7789,7 @@ impl DiagnosticCode {
             | CodegenInlineDecodeCodecAmbiguous
             | CodegenInlineChainNotWalkable
             | CodegenTextCodecNotServed
+            | CodegenTextFacilityNotServed
             | CodegenC11UnkeptValueHasNoPlace
             | CodegenC11WideAssignmentAliasesArgument
             | GenerateExternNotImportable
@@ -8574,6 +8586,7 @@ impl DiagnosticCode {
             CodegenInlineDecodeCodecAmbiguous => "codegen/inline-decode-codec-ambiguous",
             CodegenInlineChainNotWalkable => "codegen/inline-chain-not-walkable",
             CodegenTextCodecNotServed => "codegen/text-codec-not-served",
+            CodegenTextFacilityNotServed => "codegen/text-facility-not-served",
             CodegenC11UnkeptValueHasNoPlace => "codegen/c11-unkept-value-has-no-place",
             CodegenC11WideAssignmentAliasesArgument => {
                 "codegen/c11-wide-assignment-aliases-argument"
@@ -16144,6 +16157,17 @@ fn expression_fields(e: &ExprError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![regexp.clone(), states.to_string(), bound.to_string()],
         },
+        // The generation stage's record though an expression raises it: the
+        // document is right, and the lane does not serve what it uses. No fix:
+        // the repair is the build's choice of lane.
+        ExprError::TextFacilityNotServed(refused) => DiagnosticPayload {
+            code: DiagnosticCode::CodegenTextFacilityNotServed,
+            stage: Stage::Generate,
+            expected: None,
+            actual: refused.observed.clone(),
+            fix: None,
+            key_fragments: vec![refused.facility.clone(), refused.lane.to_string()],
+        },
         ExprError::GoTernary => DiagnosticPayload {
             code: DiagnosticCode::ExpressionGoTernaryUnsupported,
             stage: Stage::Expression,
@@ -22485,6 +22509,22 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:a980a56beaa31e2e","code":"codegen/text-codec-not-served","stage":"generate","spec":"ADR 0185 D8","message":"<sce:print schema=\"Answer\"> is a text codec (docs/adr/0163, D16), which the go lane does not serve: it is served on rust"}"#,
             ),
             (
+                // A text read at an index for a lane whose text is no array
+                // of its UTF-8 bytes (docs/adr/0149, D6; docs/adr/0166).
+                "codegen/text-facility-not-served",
+                ExprError::TextFacilityNotServed(Box::new(
+                    crate::forge::error::TextFacilityNotServed {
+                        facility: "a byte of a text read at an index".into(),
+                        lane: "kotlin",
+                        served: vec!["rust"],
+                        record: "docs/adr/0166",
+                        observed: None,
+                    },
+                ))
+                .into(),
+                r#"{"v":1,"id":"fnv1a:12bb5eddf5d71364","code":"codegen/text-facility-not-served","stage":"generate","spec":"ADR 0149 D6","message":"a byte of a text read at an index, on the kotlin lane: the lanes that serve it are rust (docs/adr/0166)"}"#,
+            ),
+            (
                 // A C11 call made for nothing of an algorithm that builds the
                 // value it returns where its caller's place stands
                 // (docs/adr/0175, D11).
@@ -28593,6 +28633,8 @@ mod tests {
             // ADR 0185, D8: the repair is the build's choice of lane, not a closed
             // candidate set.
             | CodegenTextCodecNotServed
+            // ADR 0149, D6: the same.
+            | CodegenTextFacilityNotServed
             // ADR 0175, D11: the repair is where the author holds the value, a
             // local, an assignment or a return, which no closed set names.
             | CodegenC11UnkeptValueHasNoPlace
@@ -30392,6 +30434,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // scenario builds a print for a lane that holds no printer
             // (docs/adr/0185, D8).
             | CodegenTextCodecNotServed
+            // Raised where an expression is lowered, in a `sce-static`
+            // statechart or an algorithm; no scenario generates one that uses a
+            // facility of a text for a lane without it (docs/adr/0149, D6).
+            | CodegenTextFacilityNotServed
             // Raised on an algorithm's statement, a Forge document, which holds
             // no provenance; no scenario generates such an algorithm for C11
             // (docs/adr/0175, D11).

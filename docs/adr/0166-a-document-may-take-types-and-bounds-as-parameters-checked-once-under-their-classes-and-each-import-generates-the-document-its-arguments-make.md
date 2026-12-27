@@ -1394,7 +1394,7 @@ Each fork was decided by the textbook structure above and is recorded here, numb
     is of (`int_ranges::collection_name_of`). A byte and not a character: a decoder reads bytes, and a lane's
     character is a code unit on one lane and a code point on another. A statechart's text is still indexed nowhere.
     Rust reads it from `str::as_bytes`; every other lane and the Interpreter refuse the read by name where its
-    expression is lowered (`codegen_matrix::ALGORITHM_TEXT_BYTE_READ_BACKENDS`, `expression/unsupported-construct`),
+    expression is lowered (`codegen_matrix::ALGORITHM_TEXT_BYTE_READ_BACKENDS`, `codegen/text-facility-not-served`),
     as they refuse a normal form of a text, since a text there is no array of its UTF-8 bytes;
     `sce-build/tests/an_algorithm_reads_a_text_byte_by_byte.rs`.
 

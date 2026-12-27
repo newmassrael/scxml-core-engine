@@ -12,7 +12,7 @@
 // survived only inside a string literal in the generated source, where
 // its one reader was whoever later ran the machine.
 //
-// Six claims are pinned here, and none follows from the others:
+// Seven claims are pinned here, and none follows from the others:
 //
 //   1. **Reported, and still generated.** The diagnostic is on stderr,
 //      the manifest is on stdout, the exit is `0`, and the artifact is
@@ -52,6 +52,13 @@
 //      it. The row used to be the expanded text's, so the record named the
 //      including file at its closing tag, with an `actual` that row does
 //      not hold (measured 2026-09-24).
+//   7. **A facility of one lane refuses no document.** An expression that
+//      reads a byte of a text, or tests or normalises one, is served by
+//      the lanes a list of the generator's names. On any other it is that
+//      lane's refusal, `codegen/text-facility-not-served`, a verdict among
+//      `languages` where no backend is named. It was an `expression/*` one,
+//      so a server's machine, whose directory is ordered byte by byte, read
+//      as a document no backend can build.
 
 mod common;
 
@@ -59,7 +66,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sce_build::forge::codegen_matrix::emitting;
+use sce_build::forge::codegen_matrix::{
+    emitting, language_wire_name, ALGORITHM_TEXT_BYTE_READ_BACKENDS,
+};
 use sce_build::forge::model::ForgeKind;
 use sce_build::generator::Language;
 
@@ -151,7 +160,7 @@ fn records(stderr: &str) -> Vec<serde_json::Value> {
         let Some(named) = record["location"]["file"].as_str() else {
             continue;
         };
-        let text = std::fs::read_to_string(repo_root().join(named))
+        let text = common::wire_site::named_text(&repo_root(), named)
             .unwrap_or_else(|e| panic!("{named} does not open ({e}): {record}"));
         if let Some(why) = common::wire_site::record_misplaced(record, &text) {
             panic!(
@@ -729,6 +738,54 @@ fn every_authored_document_is_free_of_refused_expressions() {
         carrying.is_empty(),
         "authored document(s) carry a refused expression:\n{}",
         carrying.join("\n")
+    );
+}
+
+/// A document whose algorithm only some lanes serve is a sound document.
+///
+/// `provider.scxml` orders its directory through a standard algorithm that
+/// reads a text byte by byte, which the lanes of
+/// `ALGORITHM_TEXT_BYTE_READ_BACKENDS` serve. With no backend named the run
+/// succeeds and each lane answers for itself; with one that does not serve
+/// it, the refusal is that lane's and names the standard document by the
+/// library's name of it, which `records` opens. Red if the refusal is an
+/// `expression/*` one, which stops the whole check at the first such lane.
+#[test]
+fn a_facility_of_one_lane_is_that_lanes_verdict_and_not_the_documents() {
+    const DOCUMENT: &str = "stdlib/scim/provider.scxml";
+    const CODE: &str = "codegen/text-facility-not-served";
+
+    let swept = run(&["check", DOCUMENT, "--error-format=json"]);
+    assert_eq!(swept.exit, Some(0), "stderr:\n{}", swept.stderr);
+    let manifest: serde_json::Value =
+        serde_json::from_str(swept.stdout.trim()).expect("stdout is one manifest line");
+    for language in emitting(ForgeKind::Statechart) {
+        let wire = language_wire_name(language);
+        let verdict = manifest["languages"]
+            .as_array()
+            .expect("languages")
+            .iter()
+            .find(|verdict| verdict["language"] == wire)
+            .unwrap_or_else(|| panic!("no verdict for {wire}: {manifest}"));
+        let status = if ALGORITHM_TEXT_BYTE_READ_BACKENDS.contains(&language) {
+            "ok"
+        } else {
+            "rejected"
+        };
+        assert_eq!(verdict["status"], status, "{verdict}");
+    }
+
+    let named = run(&["check", DOCUMENT, "-l", "cpp", "--error-format=json"]);
+    assert_eq!(named.exit, Some(7), "stderr:\n{}", named.stderr);
+    let refused = records(&named.stderr);
+    let record = refused
+        .iter()
+        .find(|record| record["code"] == CODE)
+        .unwrap_or_else(|| panic!("no {CODE} in {}", named.stderr));
+    assert_eq!(record["stage"], "generate");
+    assert_eq!(
+        record["location"]["file"], "sce:std/text/text_before.scxml",
+        "{record}"
     );
 }
 

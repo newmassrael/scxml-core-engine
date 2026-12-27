@@ -314,6 +314,7 @@
         "codegen/inline-decode-codec-ambiguous",
         "codegen/inline-chain-not-walkable",
         "codegen/text-codec-not-served",
+        "codegen/text-facility-not-served",
         "codegen/c11-unkept-value-has-no-place",
         "codegen/c11-wide-assignment-aliases-argument",
         "queue/storage-not-exactly-one",

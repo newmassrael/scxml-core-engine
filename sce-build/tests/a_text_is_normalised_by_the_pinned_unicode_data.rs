@@ -198,6 +198,7 @@ fn a_lane_that_serves_no_normal_form_refuses_one_by_name() {
             } else {
                 assert!(
                     !ok && said.contains(&format!("`{name}`"))
+                        && said.contains("\"code\":\"codegen/text-facility-not-served\"")
                         && said.contains("the lanes that serve it are rust")
                         && said.contains(record),
                     "{lane} refuses {name} by name:\n{said}"
