@@ -18,6 +18,7 @@
 //! - [`configuration`]: what belongs to the one place the process runs in, read from one file;
 //! - [`SeamWorld`]: what a deployment implements below a seam, and [`ExchangingWorld`] below one
 //!   whose calls reach another system by the outbound exchange, [`Exchange`];
+//! - [`identity`]: the proof of a person, judged by OpenID Connect;
 //! - `failpoints` (the feature of that name): the points a test stops a server at.
 
 #![forbid(unsafe_code)]
@@ -31,6 +32,7 @@ mod exchange;
 pub mod exit;
 #[cfg(feature = "failpoints")]
 pub mod failpoints;
+pub mod identity;
 pub mod observe;
 mod pace;
 mod pools;

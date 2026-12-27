@@ -4565,10 +4565,13 @@ dependencies = [
 name = "sce-rust-server"
 version = "0.1.0"
 dependencies = [
+ "base64ct",
  "bytes",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "rcgen",
+ "rustls",
  "rustls-pki-types",
  "sce-rust-crypto",
  "sce-rust-host-features",

@@ -51,10 +51,18 @@ bytes = "1"
 rustls-pki-types = "1"
 # The thumbprint a client certificate is held to.
 sha2.workspace = true
+# The text of a token, of a key and of a client's credentials towards the identity provider
+# (`identity`): the encoder `sce-rust-crypto` links. The signatures run on the TLS provider's own
+# verifiers, so no library of JOSE is linked.
+base64ct = { version = "1.8", features = ["alloc"] }
 
 [dev-dependencies]
 # The test authority the TLS of a server under test is issued by.
 sce-rust-mesh = { path = "../mesh", features = ["https-conformance"] }
+# The identity provider of the tests of `identity`: the keys it signs tokens by, and the TLS it is
+# reached over.
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 
 [lints]
 workspace = true
