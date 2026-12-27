@@ -324,8 +324,7 @@ impl<K: MapKey, V, const N: usize, O: MapOrder<K>> BoundedMap<K, V, N, Rows, O> 
         let mut marks: Vec<Mark> = Vec::new();
         let mut unplaced = Vec::new();
         let mut last: Option<u64> = None;
-        let mut given = 0;
-        for row in rows {
+        for (given, row) in rows.into_iter().enumerate() {
             let (key, place, value) = row?;
             if last.is_some_and(|last| place <= last) {
                 return Err(RowsRefused::OutOfPlace.into());
@@ -334,7 +333,6 @@ impl<K: MapKey, V, const N: usize, O: MapOrder<K>> BoundedMap<K, V, N, Rows, O> 
                 return Err(RowsRefused::PastBound { bound: N }.into());
             }
             last = Some(place);
-            given += 1;
             if O::PLACES {
                 unplaced.push((key, place, value));
             } else {
@@ -562,10 +560,11 @@ mod tests {
                     assert_eq!(outcome, model.put(key, step));
                 }
                 12..=14 => {
-                    for map_value in [table.get_mut(&key), model.get_mut(&key)] {
-                        if let Some(value) = map_value {
-                            *value = step;
-                        }
+                    for value in [table.get_mut(&key), model.get_mut(&key)]
+                        .into_iter()
+                        .flatten()
+                    {
+                        *value = step;
                     }
                 }
                 15..=20 => assert_eq!(table.remove(&key), model.remove(&key)),
@@ -722,11 +721,12 @@ mod tests {
     #[test]
     fn rows_that_are_no_table_are_refused() {
         type Table<O> = Result<BoundedMap<u16, u32, 2, Rows, O>, RowsRefused>;
-        fn refused<O: MapOrder<u16>>(rows: &[(u16, u64, u32)]) -> Option<RowsRefused> {
+        type Given<'a> = &'a [(u16, u64, u32)];
+        fn refused<O: MapOrder<u16>>(rows: Given) -> Option<RowsRefused> {
             let table: Table<O> = BoundedMap::from_rows(SEED, rows.iter().copied().map(Ok));
             table.err()
         }
-        let cases: [(&[(u16, u64, u32)], Option<RowsRefused>); 5] = [
+        let cases: [(Given, Option<RowsRefused>); 5] = [
             (&[(4, 0, 0), (3, 9, 0)], None),
             (&[(4, 0, 0), (4, 1, 0)], Some(RowsRefused::KeyTwice)),
             (&[(4, 1, 0), (3, 1, 0)], Some(RowsRefused::OutOfPlace)),
