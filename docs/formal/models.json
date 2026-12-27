@@ -1161,17 +1161,17 @@
         {
           "config": "BrowserPerson.cfg",
           "expect": "holds",
-          "states": 0
+          "states": 2137584
         },
         {
           "config": "BrowserPerson_two_pages.cfg",
           "expect": "holds",
-          "states": 0
+          "states": 8621588
         },
         {
           "config": "BrowserPerson_live.cfg",
           "expect": "holds",
-          "states": 0
+          "states": 482730
         },
         {
           "config": "BrowserPerson_live_without_fairness.cfg",
