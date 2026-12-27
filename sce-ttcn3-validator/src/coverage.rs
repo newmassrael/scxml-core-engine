@@ -136,14 +136,8 @@ pub fn entries(documents: &Documents, witness: &Witness) -> Vec<Violation> {
     for document in &documents.documents {
         for node in &document.nodes {
             for rule in rules::required(node.kind, &node.facts) {
-                let key = (
-                    Construct {
-                        document: document.name.clone(),
-                        node: node.node.clone(),
-                        line: node.line,
-                    },
-                    rule,
-                );
+                let construct = Construct::new(&document.name, &node.node, node.row.as_ref());
+                let key = (construct, rule);
                 if !counted.contains_key(&key) {
                     let (construct, rule) = key;
                     violations.push(Violation::ConstructMissing { construct, rule });

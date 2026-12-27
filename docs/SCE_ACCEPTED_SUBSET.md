@@ -2085,6 +2085,14 @@ path lets a fragment be referenced by bare name independent of
 the including file's directory depth; the C++ runtime mirrors the
 same precedence via `PugiXMLDocument::setIncludeDirs`.
 
+An export of a test suite searches the include directories for what
+the `test-suite` itself includes. A `test-component` the suite reaches
+is read without them: an `href` it writes is found beside the including
+file or from the working directory, and one that only an include
+directory holds is `xml/xinclude-not-found`. No other document of a
+suite is expanded, and one that holds an `<xi:include>` is refused
+(`xml/preprocessor-not-run`).
+
 Unsupported W3C XInclude features are rejected explicitly rather
 than silently ignored — accepting them at build time would
 produce state machines diverging from runtime parse:

@@ -24,8 +24,9 @@
 
 use std::collections::BTreeMap;
 
+use super::tree::Element;
 use super::{
-    attribute, children, is_element, row, sce_attribute, Detail, Document, SCE_NAMESPACE,
+    as_written, attribute, children, sce_attribute, Detail, Document, Row, SCE_NAMESPACE,
     SCXML_NAMESPACE,
 };
 use crate::rules::{Action, Kind};
@@ -171,46 +172,43 @@ struct Reader {
 
 /// The ids a state's default entry names, and those each of its
 /// transitions targets, with the transition's row.
-type Pending = (Vec<String>, Vec<(Vec<String>, u32)>);
+type Pending = (Vec<String>, Vec<(Vec<String>, Row)>);
 
 /// Name the constructs of the component whose root is `root`, and the facts
 /// its statechart fixes; its statechart.
-pub(super) fn read(
-    root: roxmltree::Node<'_, '_>,
-    document: &mut Document,
-) -> Result<Statechart, InputError> {
-    if let Some(refused) = root.descendants().find(|node| {
+pub(super) fn read(root: &Element, document: &mut Document) -> Result<Statechart, InputError> {
+    if let Some(refused) = root.find(&|element| {
         REFUSED
             .iter()
-            .any(|local| is_element(node, SCXML_NAMESPACE, local))
+            .any(|local| element.is(SCXML_NAMESPACE, local))
     }) {
         return Err(InputError::Document {
             document: document.name.clone(),
             reason: format!(
-                "it holds a <{}> on row {}, which a test component does not hold \
+                "it holds a <{}> on {}, which a test component does not hold \
                  (docs/SCE_TEST_PROFILE.md section 8.2) and this validator does not read",
-                refused.tag_name().name(),
-                row(&refused)
+                refused.name(),
+                refused.row()
             ),
         });
     }
     document.push("scxml".to_string(), None, Kind::Component);
     for port in children(root, SCE_NAMESPACE, "test-port") {
-        let id = attribute(&port, "id").unwrap_or_default();
-        let port_type = attribute(&port, "type").unwrap_or_default();
+        let id = attribute(port, "id").unwrap_or_default();
+        let port_type = attribute(port, "type").unwrap_or_default();
         document.push_detailed(
             format!("sce:test-port '{id}'"),
-            Some(row(&port)),
+            Some(port.row()),
             Kind::Port,
             Detail::Port { id, port_type },
         );
     }
     for timer in children(root, SCE_NAMESPACE, "test-timer") {
-        let id = attribute(&timer, "id").unwrap_or_default();
-        let duration = attribute(&timer, "duration");
+        let id = attribute(timer, "id").unwrap_or_default();
+        let duration = attribute(timer, "duration");
         document.push_detailed(
             format!("sce:test-timer '{id}'"),
-            Some(row(&timer)),
+            Some(timer.row()),
             Kind::Timer,
             Detail::Timer { id, duration },
         );
@@ -220,7 +218,7 @@ pub(super) fn read(
     for child in state_children(root) {
         reader.state(child, None, document)?;
     }
-    let initial = match attribute(&root, "initial") {
+    let initial = match attribute(root, "initial") {
         Some(written) => ids(Some(written.as_str())),
         None => reader
             .states
@@ -235,33 +233,28 @@ pub(super) fn read(
 }
 
 /// The child states of `element`.
-fn state_children<'a, 'input>(
-    element: roxmltree::Node<'a, 'input>,
-) -> Vec<roxmltree::Node<'a, 'input>> {
+fn state_children(element: &Element) -> Vec<&Element> {
     element
         .children()
-        .filter(|child| {
-            is_element(child, SCXML_NAMESPACE, "state")
-                || is_element(child, SCXML_NAMESPACE, "final")
-        })
+        .filter(|child| child.is(SCXML_NAMESPACE, "state") || child.is(SCXML_NAMESPACE, "final"))
         .collect()
 }
 
 /// The variables `element`'s `<datamodel>` declares, each one that is a
 /// module parameter said so.
-fn datamodel(element: roxmltree::Node<'_, '_>, document: &mut Document) {
+fn datamodel(element: &Element, document: &mut Document) {
     for model in children(element, SCXML_NAMESPACE, "datamodel") {
         for data in children(model, SCXML_NAMESPACE, "data") {
-            let id = attribute(&data, "id").unwrap_or_default();
-            let ty = sce_attribute(&data, "type");
+            let id = attribute(data, "id").unwrap_or_default();
+            let ty = sce_attribute(data, "type");
             let index = document.push_detailed(
                 format!("data '{id}'"),
-                Some(row(&data)),
+                Some(data.row()),
                 Kind::Variable,
                 Detail::Variable { id, ty },
             );
             document.nodes[index].facts.module_parameter = matches!(
-                sce_attribute(&data, "module-parameter").as_deref(),
+                sce_attribute(data, "module-parameter").as_deref(),
                 Some("true" | "1")
             );
         }
@@ -272,26 +265,39 @@ impl Reader {
     /// The state `element`, child of `parent`, and every state below it.
     fn state(
         &mut self,
-        element: roxmltree::Node<'_, '_>,
+        element: &Element,
         parent: Option<usize>,
         document: &mut Document,
     ) -> Result<(), InputError> {
-        let tag = element.tag_name().name();
-        let id = attribute(&element, "id")
+        let tag = element.name();
+        let id = attribute(element, "id")
             .filter(|id| !id.is_empty())
             .ok_or_else(|| InputError::Document {
                 document: document.name.clone(),
                 reason: format!(
-                    "the <{tag}> on row {} has no id, and a state is named by its id",
-                    row(&element)
+                    "the <{tag}> on {} has no id, and a state is named by its id",
+                    element.row()
                 ),
             })?;
+        // An id is unique in the document, once its includes are expanded,
+        // and a construct is named by it.
+        if let Some(held) = self.states.iter().find(|state| state.id == id) {
+            let first = document.nodes[held.node].row.as_ref();
+            return Err(InputError::Document {
+                document: document.name.clone(),
+                reason: format!(
+                    "the <{tag}> on {} has the id '{id}', which the state on {} has",
+                    element.row(),
+                    first.map(Row::to_string).unwrap_or_default()
+                ),
+            });
+        }
         let node = if tag == "final" {
             format!("final '{id}'")
         } else {
             format!("state '{id}'")
         };
-        let line = Some(row(&element));
+        let row = Some(element.row());
         let inner = state_children(element);
         let top_level_final = parent.is_none() && tag == "final";
         let kind = if top_level_final {
@@ -301,7 +307,7 @@ impl Reader {
         } else {
             Kind::CompoundState
         };
-        let index = document.push(node.clone(), line, kind);
+        let index = document.push(node.clone(), row, kind);
 
         datamodel(element, document);
         let mut onentry = Vec::new();
@@ -310,7 +316,7 @@ impl Reader {
             .enumerate()
         {
             let prefix = format!("{node} / onentry {}", position + 1);
-            onentry.extend(actions(&element_children(block), &prefix, line, document));
+            onentry.extend(actions(&element_children(block), &prefix, row, document));
         }
         let mut onexit = Vec::new();
         for (position, block) in children(element, SCXML_NAMESPACE, "onexit")
@@ -318,7 +324,7 @@ impl Reader {
             .enumerate()
         {
             let prefix = format!("{node} / onexit {}", position + 1);
-            onexit.extend(actions(&element_children(block), &prefix, line, document));
+            onexit.extend(actions(&element_children(block), &prefix, row, document));
         }
         let mut initial_ids = Vec::new();
         let mut initial_content = Vec::new();
@@ -328,26 +334,26 @@ impl Reader {
                 initial_content.extend(actions(
                     &element_children(transition),
                     &prefix,
-                    line,
+                    row,
                     document,
                 ));
-                initial_ids.extend(ids(transition.attribute("target")));
+                initial_ids.extend(ids(transition.attribute(None, "target")));
             }
         }
         if initial_ids.is_empty() {
-            initial_ids = ids(element.attribute("initial"));
+            initial_ids = ids(element.attribute(None, "initial"));
         }
         let mut invokes = Vec::new();
         for invoke in children(element, SCXML_NAMESPACE, "invoke") {
-            if attribute(&invoke, "type").as_deref() != Some(TEST_COMPONENT_INVOKE) {
+            if attribute(invoke, "type").as_deref() != Some(TEST_COMPONENT_INVOKE) {
                 continue;
             }
             document.links.invokes = true;
-            let invoke_id = attribute(&invoke, "id").unwrap_or_default();
-            let src = attribute(&invoke, "src").unwrap_or_default();
+            let invoke_id = attribute(invoke, "id").unwrap_or_default();
+            let src = attribute(invoke, "src").unwrap_or_default();
             invokes.push(document.push_detailed(
                 format!("invoke '{invoke_id}'"),
-                Some(row(&invoke)),
+                Some(invoke.row()),
                 Kind::Invoke,
                 Detail::Invoke { id: invoke_id, src },
             ));
@@ -364,7 +370,10 @@ impl Reader {
                 &format!("{node} / transition {}", position + 1),
                 document,
             ));
-            targets.push((ids(transition.attribute("target")), row(&transition)));
+            targets.push((
+                ids(transition.attribute(None, "target")),
+                transition.row().clone(),
+            ));
         }
         let at = self.states.len();
         self.states.push(ChartState {
@@ -451,10 +460,10 @@ impl Reader {
                 )?
             };
             let mut transitions = Vec::with_capacity(targets.len());
-            for (written, line) in targets {
+            for (written, row) in targets {
                 transitions.push(resolve(
                     written.as_slice(),
-                    format!("the <transition> on row {line}"),
+                    format!("the <transition> on {row}"),
                 )?);
             }
             resolved.push((default, transitions));
@@ -484,31 +493,27 @@ fn stored_fields(written: &str) -> Vec<(String, String)> {
 type Resolved = (Vec<usize>, Vec<Vec<usize>>);
 
 /// The transition `element`, named `node`, its targets left to resolve.
-fn transition(
-    element: roxmltree::Node<'_, '_>,
-    node: &str,
-    document: &mut Document,
-) -> ChartTransition {
-    let line = Some(row(&element));
-    let event = attribute(&element, "event").unwrap_or_default();
-    let receive = sce_attribute(&element, "receive");
-    let timeout = sce_attribute(&element, "timeout");
-    let template = sce_attribute(&element, "test-template");
-    let args: Vec<String> = sce_attribute(&element, "template-args")
+fn transition(element: &Element, node: &str, document: &mut Document) -> ChartTransition {
+    let row = Some(element.row());
+    let event = attribute(element, "event").unwrap_or_default();
+    let receive = sce_attribute(element, "receive");
+    let timeout = sce_attribute(element, "timeout");
+    let template = sce_attribute(element, "test-template");
+    let args: Vec<String> = sce_attribute(element, "template-args")
         .map(|args| args.split_whitespace().map(str::to_string).collect())
         .unwrap_or_default();
     let profile_branch =
         receive.is_some() || timeout.is_some() || template.is_some() || !args.is_empty();
     if receive.is_some() && template.is_some() {
-        document.received.insert(row(&element));
+        document.received.insert(element.row().clone());
     }
-    let guarded = attribute(&element, "cond").is_some_and(|cond| !cond.is_empty());
+    let guarded = attribute(element, "cond").is_some_and(|cond| !cond.is_empty());
     let trigger = match (receive, timeout, event.strip_prefix(DONE_INVOKE)) {
         (Some(port), _, _) => Some(Trigger::Receive {
             port,
             template,
             args,
-            stored: sce_attribute(&element, "value-redirect")
+            stored: sce_attribute(element, "value-redirect")
                 .map(|written| stored_fields(&written))
                 .unwrap_or_default(),
         }),
@@ -520,15 +525,15 @@ fn transition(
     };
     let index = document.push_detailed(
         node.to_string(),
-        line,
+        row,
         Kind::Transition,
         Detail::Transition { trigger, guarded },
     );
-    let content = actions(&element_children(element), node, line, document);
+    let content = actions(&element_children(element), node, row, document);
     ChartTransition {
         node: index,
         targets: Vec::new(),
-        internal: attribute(&element, "type").as_deref() == Some("internal"),
+        internal: attribute(element, "type").as_deref() == Some("internal"),
         eventless: event.is_empty() && !profile_branch,
         guarded,
         branch: profile_branch || event.starts_with(DONE_INVOKE),
@@ -536,19 +541,17 @@ fn transition(
     }
 }
 
-/// The element children of `node`.
-fn element_children<'a, 'input>(
-    node: roxmltree::Node<'a, 'input>,
-) -> Vec<roxmltree::Node<'a, 'input>> {
-    node.children().filter(|child| child.is_element()).collect()
+/// The elements `element` holds.
+fn element_children(element: &Element) -> Vec<&Element> {
+    element.children().collect()
 }
 
 /// The element `element` is as executable content: the name its node gives
 /// it, the rule that translates it and what it writes, or `None` for an
 /// element that is no content.
-fn action(element: &roxmltree::Node<'_, '_>) -> Option<(String, Action, Detail)> {
-    let name = element.tag_name().name();
-    match element.tag_name().namespace() {
+fn action(element: &Element) -> Option<(String, Action, Detail)> {
+    let name = element.name();
+    match element.namespace() {
         Some(SCXML_NAMESPACE) => Some(match name {
             "send" => (
                 name.to_string(),
@@ -572,7 +575,7 @@ fn action(element: &roxmltree::Node<'_, '_>) -> Option<(String, Action, Detail)>
                 name.to_string(),
                 Action::Log,
                 Detail::Log {
-                    label: element.attribute("label").unwrap_or_default().to_string(),
+                    label: as_written(element, "label"),
                     expr: attribute(element, "expr").is_some_and(|expr| !expr.is_empty()),
                 },
             ),
@@ -589,7 +592,7 @@ fn action(element: &roxmltree::Node<'_, '_>) -> Option<(String, Action, Detail)>
                 Action::Setverdict,
                 Detail::Setverdict {
                     value: attribute(element, "value").unwrap_or_default(),
-                    reason: element.attribute("reason").is_some(),
+                    reason: element.attribute(None, "reason").is_some(),
                 },
             )),
             "start-timer" => Some((
@@ -619,11 +622,11 @@ fn action(element: &roxmltree::Node<'_, '_>) -> Option<(String, Action, Detail)>
 }
 
 /// The content `elements`, each named after `prefix` by its kind and its
-/// position from 1 among them, on `line`.
+/// position from 1 among them, on `row`.
 fn actions(
-    elements: &[roxmltree::Node<'_, '_>],
+    elements: &[&Element],
     prefix: &str,
-    line: Option<u32>,
+    row: Option<&Row>,
     document: &mut Document,
 ) -> Vec<Content> {
     let mut content = Vec::new();
@@ -634,7 +637,7 @@ fn actions(
         };
         position += 1;
         let node = format!("{prefix} / {name} {position}");
-        let index = document.push_detailed(node.clone(), line, Kind::Action(action), detail);
+        let index = document.push_detailed(node.clone(), row, Kind::Action(action), detail);
         let mut item = Content {
             node: index,
             then: Vec::new(),
@@ -642,7 +645,7 @@ fn actions(
             otherwise: Vec::new(),
         };
         if action == Action::If {
-            conditional(*element, &node, line, document, &mut item);
+            conditional(element, &node, row, document, &mut item);
         }
         content.push(item);
     }
@@ -653,21 +656,21 @@ fn actions(
 /// content up to its first `<elseif>` or `<else>`, each `<elseif>` and its
 /// content, and the content of its `<else>`.
 fn conditional(
-    element: roxmltree::Node<'_, '_>,
+    element: &Element,
     node: &str,
-    line: Option<u32>,
+    row: Option<&Row>,
     document: &mut Document,
     item: &mut Content,
 ) {
     let mut then = Vec::new();
-    let mut elseifs: Vec<Vec<roxmltree::Node<'_, '_>>> = Vec::new();
+    let mut elseifs: Vec<Vec<&Element>> = Vec::new();
     let mut otherwise = Vec::new();
     let mut in_else = false;
     for child in element_children(element) {
-        if is_element(&child, SCXML_NAMESPACE, "elseif") {
+        if child.is(SCXML_NAMESPACE, "elseif") {
             elseifs.push(Vec::new());
             in_else = false;
-        } else if is_element(&child, SCXML_NAMESPACE, "else") {
+        } else if child.is(SCXML_NAMESPACE, "else") {
             in_else = true;
         } else if in_else {
             otherwise.push(child);
@@ -677,14 +680,14 @@ fn conditional(
             then.push(child);
         }
     }
-    item.then = actions(&then, node, line, document);
+    item.then = actions(&then, node, row, document);
     for (position, part) in elseifs.iter().enumerate() {
         let branch = format!("{node} / elseif {}", position + 1);
-        let index = document.push(branch.clone(), line, Kind::Elseif);
-        let block = actions(part, &branch, line, document);
+        let index = document.push(branch.clone(), row, Kind::Elseif);
+        let block = actions(part, &branch, row, document);
         item.elseifs.push((index, block));
     }
-    item.otherwise = actions(&otherwise, &format!("{node} / else"), line, document);
+    item.otherwise = actions(&otherwise, &format!("{node} / else"), row, document);
 }
 
 /// The constructs of `content`, every one of them: each element, and the
@@ -863,9 +866,33 @@ pub(crate) mod tests {
             .unwrap_or_else(|| panic!("no node {name}"))
     }
 
+    /// The row of `node` in its document.
+    fn line(node: &Node) -> Option<u32> {
+        node.row.as_ref().map(|row| row.line)
+    }
+
     fn rules(documents: &Documents, name: &str) -> Vec<Rule> {
         let node = node(documents, name);
         required(node.kind, &node.facts)
+    }
+
+    /// An id is one state's: a second state with it, which an include may
+    /// bring, would be named as the first is, and is refused on both rows.
+    #[test]
+    fn a_state_with_the_id_of_another_is_refused() {
+        for second in [
+            "<state id=\"passed\"/>",
+            "<state id=\"s\"><final id=\"passed\"/></state>",
+        ] {
+            let refused = suite_of(&COMPONENT.replace("</scxml>", &format!("{second}\n</scxml>")));
+            assert!(
+                matches!(&refused, Err(InputError::Document { document, reason })
+                    if document == "c.scxml"
+                        && reason.contains("on row 39 has the id 'passed'")
+                        && reason.contains("the state on row 37 has")),
+                "{refused:?}"
+            );
+        }
     }
 
     /// The declarations: the component's E4 and E5 always, a port and a
@@ -873,9 +900,9 @@ pub(crate) mod tests {
     #[test]
     fn a_components_declarations_are_named() {
         let documents = documents();
-        assert_eq!(node(&documents, "scxml").line, None);
+        assert_eq!(node(&documents, "scxml").row, None);
         assert_eq!(rules(&documents, "scxml"), [Rule::E4, Rule::E5]);
-        assert_eq!(node(&documents, "sce:test-port 'sut'").line, Some(4));
+        assert_eq!(line(node(&documents, "sce:test-port 'sut'")), Some(4));
         assert_eq!(rules(&documents, "sce:test-timer 'deadline'"), [Rule::E4]);
         assert!(rules(&documents, "data 'limit'").is_empty());
         assert_eq!(rules(&documents, "data 'n'"), [Rule::E4]);
@@ -926,7 +953,7 @@ pub(crate) mod tests {
     fn content_is_named_under_its_block() {
         let documents = documents();
         let transition = node(&documents, "state 'asking' / transition 1");
-        assert_eq!(transition.line, Some(18));
+        assert_eq!(line(transition), Some(18));
         for name in [
             "state 'asking' / transition 1 / assign 1",
             "state 'asking' / transition 1 / if 2",
@@ -935,21 +962,23 @@ pub(crate) mod tests {
             "state 'asking' / transition 1 / if 2 / elseif 1 / log 1",
             "state 'asking' / transition 1 / if 2 / else / sce_setverdict 1",
         ] {
-            assert_eq!(node(&documents, name).line, Some(18), "{name}");
+            assert_eq!(line(node(&documents, name)), Some(18), "{name}");
             assert_eq!(rules(&documents, name).len(), 1, "{name}");
         }
         let entry = node(&documents, "state 'asking' / onentry 1 / sce_start_timer 2");
-        assert_eq!(entry.line, Some(13), "the row of the state that holds it");
+        assert_eq!(line(entry), Some(13), "the row of the state that holds it");
         assert!(rules(&documents, "state 'asking' / onentry 1 / send 1").is_empty());
         assert!(documents.holds(&crate::witness::Construct {
             document: "c.scxml".to_string(),
             node: "received reply".to_string(),
             line: Some(18),
+            file: None,
         }));
         assert!(!documents.holds(&crate::witness::Construct {
             document: "c.scxml".to_string(),
             node: "received reply".to_string(),
             line: Some(29),
+            file: None,
         }));
     }
 

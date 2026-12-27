@@ -259,6 +259,7 @@ mod tests {
             document: "c.scxml".to_string(),
             node: "state 'a'".to_string(),
             line: Some(3),
+            file: None,
         };
         let violations = [
             Violation::PlaceUnnamed {

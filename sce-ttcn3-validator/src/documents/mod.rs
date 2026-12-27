@@ -27,41 +27,46 @@
 //! `sce:test-port 'sut'`), a child by its kind and its position from 1 under
 //! one (`state 'requesting' / transition 1 / send 3`), and a document a rule
 //! translates whole by its root, `scxml`. Its row is the row of the node's
-//! start tag, with three exceptions the witness states: a component's root
-//! and a feature keep none, and an element of executable content takes the
-//! row of the state or the transition whose block holds it.
+//! start tag, in the file it is written in, with three exceptions the witness
+//! states: a component's root and a feature keep none, and an element of
+//! executable content takes the row of the state or the transition whose
+//! block holds it.
 //!
 //! Beside its name, each construct keeps what the second check of §9.4 reads
 //! of it ([`Detail`]), each document what its rule translates whole
 //! ([`Form`]), and a test component its statechart ([`Statechart`]), which
-//! the third check computes the exit and entry sets over. A document is read
-//! as it is written: one that holds an `<xi:include>` or an `<sce:use>`,
-//! which the export expands before it reads the document, is not read, and
-//! says so by name.
+//! the third check computes the exit and entry sets over. A suite and a test
+//! component are read with their `<xi:include>`s expanded (`tree`): a
+//! construct an include brings is one of the document that includes it, and
+//! its row names the file it is written in. A document that holds an
+//! `<sce:use>`, which the export expands too, is not read, and says so by
+//! name.
 
+mod confinement;
 mod statechart;
+mod tree;
 
 #[cfg(test)]
 pub(crate) use statechart::tests as statechart_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
+pub use confinement::{Confinement, FOLDER};
 pub use statechart::{ChartState, ChartTransition, Content, Statechart, Trigger};
+pub use tree::Row;
 
 use crate::rules::{Facts, Kind};
 use crate::witness::Construct;
 use crate::InputError;
+use tree::Element;
 
 /// The SCXML namespace.
 pub const SCXML_NAMESPACE: &str = "http://www.w3.org/2005/07/scxml";
 
 /// SCE's namespace, of `sce:kind`, `sce:import` and the profile's elements.
 pub const SCE_NAMESPACE: &str = "http://sce.dev/ext";
-
-/// The XInclude namespace, of `<xi:include>`.
-const XINCLUDE_NAMESPACE: &str = "http://www.w3.org/2001/XInclude";
 
 /// The scheme of a document of the standard library.
 const STANDARD: &str = "sce:std/";
@@ -74,23 +79,145 @@ pub trait Files {
     /// The one identity of the document `name`, the same for every name of
     /// one document.
     fn identity(&self, name: &str) -> String;
+
+    /// The file the `href` of an `<xi:include>` in the file `from` names:
+    /// the first that is there of the one beside `from`, those in the include
+    /// directories, where the include is `searched` for in them, and the one
+    /// in the working directory. Here the one beside `from` alone.
+    fn included(&self, from: &str, href: &str, searched: bool) -> io::Result<Included> {
+        let _ = searched;
+        let name = fold(&joined(directory(from), href));
+        let text = self.text(&name)?;
+        Ok(Included { name, text })
+    }
 }
 
-/// The documents of a directory, the suite's.
+/// A file an `<xi:include>` names, once read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Included {
+    /// Its path relative to the suite's directory.
+    pub name: String,
+    pub text: String,
+}
+
+/// The documents of a directory, the suite's, read as the export reads them.
 #[derive(Debug, Clone)]
 pub struct Directory {
     root: PathBuf,
+    include_dirs: Vec<PathBuf>,
+    confinement: Confinement,
 }
 
 impl Directory {
+    /// The directory `root`, with no include directory, files read where the
+    /// environment lets them be ([`FOLDER`]).
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            include_dirs: Vec::new(),
+            confinement: Confinement::of_the_environment(),
+        }
     }
+
+    /// This directory with the include directories `dirs`, in the order they
+    /// are searched.
+    #[must_use]
+    pub fn searching(mut self, dirs: &[PathBuf]) -> Self {
+        self.include_dirs = dirs.to_vec();
+        self
+    }
+
+    /// This directory with files read where `confinement` lets them be.
+    #[must_use]
+    pub fn confined(mut self, confinement: Confinement) -> Self {
+        self.confinement = confinement;
+        self
+    }
+
+    /// The name of the file `path`: as the path is written where it leads
+    /// from the suite's directory, and otherwise the way from that directory
+    /// to the file, both as the file system resolves them. So it is never
+    /// absolute, and says which file was read wherever it was found.
+    fn name(&self, path: &Path) -> String {
+        if let Ok(below) = path.strip_prefix(&self.root) {
+            if below.is_relative() {
+                return fold(&spelled(below));
+            }
+        }
+        let real = |path: &Path| {
+            std::fs::canonicalize(if path.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                path
+            })
+        };
+        let found = path
+            .file_name()
+            .zip(path.parent().and_then(|parent| real(parent).ok()))
+            .map(|(file, parent)| parent.join(file));
+        match (real(&self.root), found) {
+            (Ok(root), Some(found)) => spelled(&way(&root, &found)),
+            _ => fold(&spelled(path)),
+        }
+    }
+}
+
+/// `path` with `/` its separator.
+fn spelled(path: &Path) -> String {
+    let mut text = String::new();
+    for part in path.components() {
+        match part {
+            Component::RootDir => text.push('/'),
+            other => {
+                if !text.is_empty() && !text.ends_with('/') {
+                    text.push('/');
+                }
+                text.push_str(&other.as_os_str().to_string_lossy());
+            }
+        }
+    }
+    text
+}
+
+/// The way from the directory `from` to `to`, both canonical.
+fn way(from: &Path, to: &Path) -> PathBuf {
+    let shared = from
+        .components()
+        .zip(to.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut way = PathBuf::new();
+    for _ in from.components().skip(shared) {
+        way.push("..");
+    }
+    for part in to.components().skip(shared) {
+        way.push(part);
+    }
+    way
 }
 
 impl Files for Directory {
     fn text(&self, name: &str) -> io::Result<String> {
-        std::fs::read_to_string(self.root.join(name))
+        self.confinement.text(&self.root.join(name))
+    }
+
+    /// The working directory is the last place looked in, as the export looks
+    /// (docs/SCE_ACCEPTED_SUBSET.md §2.7).
+    fn included(&self, from: &str, href: &str, searched: bool) -> io::Result<Included> {
+        let including = self.root.join(from);
+        let mut places = vec![including.with_file_name("").join(href)];
+        if searched {
+            places.extend(self.include_dirs.iter().map(|dir| dir.join(href)));
+        }
+        places.push(PathBuf::from(href));
+        let path = places
+            .into_iter()
+            .find(|path| self.confinement.holds(path))
+            .ok_or_else(|| io::Error::from_raw_os_error(2))?;
+        Ok(Included {
+            text: self.confinement.text(&path)?,
+            name: self.name(&path),
+        })
     }
 
     fn identity(&self, name: &str) -> String {
@@ -183,7 +310,8 @@ impl DocumentKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub node: String,
-    pub line: Option<u32>,
+    /// Where it is written, where it keeps a row.
+    pub row: Option<Row>,
     pub kind: Kind,
     pub facts: Facts,
     pub detail: Detail,
@@ -472,29 +600,29 @@ pub struct Document {
     pub statechart: Option<Statechart>,
     /// A component: the row of each receive branch that matches with a
     /// template, at which the local the message is stored in is named.
-    received: BTreeSet<u32>,
+    received: BTreeSet<Row>,
     imports: Vec<Import>,
     links: Links,
 }
 
 impl Document {
-    /// The construct `node` on `line`, of `kind`; its index.
-    fn push(&mut self, node: String, line: Option<u32>, kind: Kind) -> usize {
-        self.push_detailed(node, line, kind, Detail::Bare)
+    /// The construct `node` on `row`, of `kind`; its index.
+    fn push(&mut self, node: String, row: Option<&Row>, kind: Kind) -> usize {
+        self.push_detailed(node, row, kind, Detail::Bare)
     }
 
-    /// The construct `node` on `line`, of `kind`, whose element writes
+    /// The construct `node` on `row`, of `kind`, whose element writes
     /// `detail`; its index.
     fn push_detailed(
         &mut self,
         node: String,
-        line: Option<u32>,
+        row: Option<&Row>,
         kind: Kind,
         detail: Detail,
     ) -> usize {
         self.nodes.push(Node {
             node,
-            line,
+            row: row.cloned(),
             kind,
             facts: Facts::default(),
             detail,
@@ -505,11 +633,15 @@ impl Document {
     /// The construct `index` names, as the witness names it.
     pub fn construct(&self, index: usize) -> Construct {
         let node = &self.nodes[index];
-        Construct {
-            document: self.name.clone(),
-            node: node.node.clone(),
-            line: node.line,
-        }
+        Construct::new(&self.name, &node.node, node.row.as_ref())
+    }
+
+    /// The position of the node `construct` names, where it is one of the
+    /// document's.
+    fn position(&self, construct: &Construct) -> Option<usize> {
+        self.nodes
+            .iter()
+            .position(|node| node.node == construct.node && construct.is_on(node.row.as_ref()))
     }
 
     /// Whether the component invokes a PTC.
@@ -840,11 +972,7 @@ impl Documents {
     /// documents hold it as a node of their own.
     pub fn node(&self, construct: &Construct) -> Option<(&Document, usize)> {
         let document = self.document(&construct.document)?;
-        let index = document
-            .nodes
-            .iter()
-            .position(|node| node.node == construct.node && node.line == construct.line)?;
-        Some((document, index))
+        Some((document, document.position(construct)?))
     }
 
     /// The kind of `construct`, where the documents hold it.
@@ -869,11 +997,7 @@ impl Documents {
         let Some(document) = self.document(&construct.document) else {
             return false;
         };
-        if document
-            .nodes
-            .iter()
-            .any(|node| node.node == construct.node && node.line == construct.line)
-        {
+        if document.position(construct).is_some() {
             return true;
         }
         document.kind == DocumentKind::TestComponent
@@ -881,9 +1005,10 @@ impl Documents {
                 .node
                 .strip_prefix("received ")
                 .is_some_and(is_identifier)
-            && construct
-                .line
-                .is_some_and(|line| document.received.contains(&line))
+            && document
+                .received
+                .iter()
+                .any(|row| construct.is_on(Some(row)))
     }
 }
 
@@ -976,62 +1101,42 @@ fn joined(directory: &str, src: &str) -> String {
     }
 }
 
-/// The row of `node`'s start tag.
-fn row(node: &roxmltree::Node<'_, '_>) -> u32 {
-    node.document().text_pos_at(node.range().start).row
-}
-
-/// Whether `node` is the element `local` of `namespace`.
-fn is_element(node: &roxmltree::Node<'_, '_>, namespace: &str, local: &str) -> bool {
-    node.is_element()
-        && node.tag_name().namespace() == Some(namespace)
-        && node.tag_name().name() == local
-}
-
-/// The children of `node` that are the element `local` of `namespace`.
-fn children<'a, 'input>(
-    node: roxmltree::Node<'a, 'input>,
-    namespace: &str,
-    local: &str,
-) -> Vec<roxmltree::Node<'a, 'input>> {
-    node.children()
-        .filter(|child| is_element(child, namespace, local))
+/// The children of `element` that are the element `local` of `namespace`.
+fn children<'e>(element: &'e Element, namespace: &str, local: &str) -> Vec<&'e Element> {
+    element
+        .children()
+        .filter(|child| child.is(namespace, local))
         .collect()
 }
 
-/// The value of `node`'s attribute `name`, trimmed, where it is written.
-fn attribute(node: &roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
-    node.attribute(name).map(|value| value.trim().to_string())
+/// The value of `element`'s attribute `name`, trimmed, where it is written.
+fn attribute(element: &Element, name: &str) -> Option<String> {
+    element
+        .attribute(None, name)
+        .map(|value| value.trim().to_string())
 }
 
-/// The value of `node`'s `sce:` attribute `local`, trimmed, where it is
+/// The value of `element`'s attribute `name` as it is written, empty where
+/// it is not.
+fn as_written(element: &Element, name: &str) -> String {
+    element
+        .attribute(None, name)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The value of `element`'s `sce:` attribute `local`, trimmed, where it is
 /// written.
-fn sce_attribute(node: &roxmltree::Node<'_, '_>, local: &str) -> Option<String> {
-    node.attribute((SCE_NAMESPACE, local))
+fn sce_attribute(element: &Element, local: &str) -> Option<String> {
+    element
+        .attribute(Some(SCE_NAMESPACE), local)
         .map(|value| value.trim().to_string())
 }
 
 /// The document `name`, read and its constructs named.
 fn read_document(files: &impl Files, name: &str) -> Result<Document, InputError> {
-    let text = files.text(name).map_err(|error| InputError::Read {
-        path: name.to_string(),
-        reason: error.to_string(),
-    })?;
-    let xml = roxmltree::Document::parse(&text).map_err(|error| InputError::Xml {
-        document: name.to_string(),
-        reason: error.to_string(),
-    })?;
-    let root = xml.root_element();
-    if let Some((element, line)) = unexpanded(root) {
-        return Err(InputError::Document {
-            document: name.to_string(),
-            reason: format!(
-                "it holds an <{element}> on row {line}, which the export expands before it reads \
-                 the document and this validator does not: it reads a document as it is written"
-            ),
-        });
-    }
-    let written = sce_attribute(&root, "kind").ok_or_else(|| InputError::Document {
+    let root = &tree::read(files, name)?;
+    let written = sce_attribute(root, "kind").ok_or_else(|| InputError::Document {
         document: name.to_string(),
         reason: "it declares no sce:kind: a statechart, which no rule of section 9.2 translates"
             .to_string(),
@@ -1045,7 +1150,7 @@ fn read_document(files: &impl Files, name: &str) -> Result<Document, InputError>
         .map(|import| Import {
             kind: attribute(import, "kind").unwrap_or_default(),
             alias: attribute(import, "as").unwrap_or_default(),
-            src: import.attribute("src").unwrap_or_default().to_string(),
+            src: as_written(import, "src"),
             target: None,
             bound: None,
         })
@@ -1061,7 +1166,7 @@ fn read_document(files: &impl Files, name: &str) -> Result<Document, InputError>
         links: Links::default(),
     };
     if kind == DocumentKind::Codec {
-        let encoding = sce_attribute(&root, "encoding").unwrap_or_default();
+        let encoding = sce_attribute(root, "encoding").unwrap_or_default();
         if !matches!(encoding.as_str(), "cbor" | "content-line") {
             return Err(InputError::Document {
                 document: name.to_string(),
@@ -1087,28 +1192,8 @@ fn read_document(files: &impl Files, name: &str) -> Result<Document, InputError>
     Ok(document)
 }
 
-/// The first element below `root` that a preprocessor of the generator
-/// expands, `<xi:include>` (or an `<include>` of no namespace, which the
-/// expander takes as one) or `<sce:use>`, as it is spelled, and its row.
-fn unexpanded(root: roxmltree::Node<'_, '_>) -> Option<(&'static str, u32)> {
-    root.descendants().find_map(|node| {
-        let name = node.tag_name();
-        if !node.is_element() {
-            return None;
-        }
-        let include = name.name() == "include"
-            && (name.namespace() == Some(XINCLUDE_NAMESPACE) || name.namespace().is_none());
-        if include {
-            return Some(("xi:include", row(&node)));
-        }
-        is_element(&node, SCE_NAMESPACE, "use").then(|| ("sce:use", row(&node)))
-    })
-}
-
 /// The `<data>` children of `element`'s `<datamodel>`s.
-fn data_children<'a, 'input>(
-    element: roxmltree::Node<'a, 'input>,
-) -> Vec<roxmltree::Node<'a, 'input>> {
+fn data_children(element: &Element) -> Vec<&Element> {
     children(element, SCXML_NAMESPACE, "datamodel")
         .into_iter()
         .flat_map(|model| children(model, SCXML_NAMESPACE, "data"))
@@ -1116,7 +1201,7 @@ fn data_children<'a, 'input>(
 }
 
 /// `data`, a `<data>`, as the name and the `sce:type` it declares.
-fn typed(data: &roxmltree::Node<'_, '_>) -> Typed {
+fn typed(data: &Element) -> Typed {
     Typed {
         name: attribute(data, "id").unwrap_or_default(),
         ty: sce_attribute(data, "type").unwrap_or_default(),
@@ -1125,13 +1210,13 @@ fn typed(data: &roxmltree::Node<'_, '_>) -> Typed {
 
 /// `param`, an `<sce:map-param>`, as the parameter it names and the one place
 /// it reads its value (docs/SCE_TEST_PROFILE.md §11.6).
-fn map_param(param: &roxmltree::Node<'_, '_>) -> MapParam {
+fn map_param(param: &Element) -> MapParam {
     MapParam {
         name: attribute(param, "name").unwrap_or_default(),
         given: match attribute(param, "module-parameter") {
             Some(id) => Given::ModuleParameter(id),
             // Not trimmed: a text's spaces are its characters.
-            None => Given::Value(param.attribute("value").unwrap_or_default().to_string()),
+            None => Given::Value(as_written(param, "value")),
         },
     }
 }
@@ -1139,17 +1224,19 @@ fn map_param(param: &roxmltree::Node<'_, '_>) -> MapParam {
 /// What a document a rule translates whole writes, by its kind: an event
 /// schema's fields are the `<data>` of its data model; a template's formal
 /// parameters the `<data sce:direction="in">` with no `expr` of its (§11.4).
-fn form(root: roxmltree::Node<'_, '_>, kind: DocumentKind) -> Form {
+fn form(root: &Element, kind: DocumentKind) -> Form {
     match kind {
-        DocumentKind::EventSchema => Form::Record(data_children(root).iter().map(typed).collect()),
+        DocumentKind::EventSchema => {
+            Form::Record(data_children(root).into_iter().map(typed).collect())
+        }
         DocumentKind::Enum => Form::Enumerated(
             data_children(root)
                 .into_iter()
                 .flat_map(|data| children(data, SCE_NAMESPACE, "variant"))
                 .map(|variant| {
                     (
-                        attribute(&variant, "name").unwrap_or_default(),
-                        attribute(&variant, "value").unwrap_or_default(),
+                        attribute(variant, "name").unwrap_or_default(),
+                        attribute(variant, "value").unwrap_or_default(),
                     )
                 })
                 .collect(),
@@ -1164,7 +1251,7 @@ fn form(root: roxmltree::Node<'_, '_>, kind: DocumentKind) -> Form {
                     .and_then(|data| sce_attribute(data, "type"))
                     .unwrap_or_default(),
                 cases: tag
-                    .map(|data| children(*data, SCE_NAMESPACE, "case"))
+                    .map(|data| children(data, SCE_NAMESPACE, "case"))
                     .unwrap_or_default()
                     .iter()
                     .map(|case| {
@@ -1177,8 +1264,8 @@ fn form(root: roxmltree::Node<'_, '_>, kind: DocumentKind) -> Form {
             }
         }
         DocumentKind::Codec => Form::Codec(CodecView {
-            encoding: sce_attribute(&root, "encoding").unwrap_or_default(),
-            format: sce_attribute(&root, "codec-format").unwrap_or_default(),
+            encoding: sce_attribute(root, "encoding").unwrap_or_default(),
+            format: sce_attribute(root, "codec-format").unwrap_or_default(),
             entries: data_children(root)
                 .iter()
                 .filter(|data| {
@@ -1198,12 +1285,12 @@ fn form(root: roxmltree::Node<'_, '_>, kind: DocumentKind) -> Form {
                 .collect(),
         }),
         DocumentKind::TestTemplate => Form::Template {
-            ty: sce_attribute(&root, "type").unwrap_or_default(),
+            ty: sce_attribute(root, "type").unwrap_or_default(),
             parameters: data_children(root)
-                .iter()
+                .into_iter()
                 .filter(|data| {
                     sce_attribute(data, "direction").as_deref() == Some("in")
-                        && data.attribute("expr").is_none()
+                        && data.attribute(None, "expr").is_none()
                 })
                 .map(typed)
                 .collect(),
@@ -1236,8 +1323,8 @@ fn form(root: roxmltree::Node<'_, '_>, kind: DocumentKind) -> Form {
                     component: attribute(map, "component").unwrap_or_default(),
                     port: attribute(map, "port").unwrap_or_default(),
                     system_port: attribute(map, "system-port").unwrap_or_default(),
-                    params: children(*map, SCE_NAMESPACE, "map-param")
-                        .iter()
+                    params: children(map, SCE_NAMESPACE, "map-param")
+                        .into_iter()
                         .map(map_param)
                         .collect(),
                 })
@@ -1250,18 +1337,18 @@ fn form(root: roxmltree::Node<'_, '_>, kind: DocumentKind) -> Form {
 /// The constructs of a document of the profile that is no component: its
 /// root, and the module parameters and executes of a suite, the features of
 /// a feature model and the system ports of a configuration.
-fn profile_document(root: roxmltree::Node<'_, '_>, document: &mut Document) {
-    document.push("scxml".to_string(), Some(row(&root)), document.kind.root());
+fn profile_document(root: &Element, document: &mut Document) {
+    document.push("scxml".to_string(), Some(root.row()), document.kind.root());
     document.form = form(root, document.kind);
     match document.kind {
         DocumentKind::TestSuite => {
             for parameter in children(root, SCE_NAMESPACE, "module-parameter") {
-                let id = attribute(&parameter, "id").unwrap_or_default();
-                let ty = attribute(&parameter, "type").unwrap_or_default();
-                let has_default = attribute(&parameter, "value").is_some();
+                let id = attribute(parameter, "id").unwrap_or_default();
+                let ty = attribute(parameter, "type").unwrap_or_default();
+                let has_default = attribute(parameter, "value").is_some();
                 document.push_detailed(
                     format!("sce:module-parameter '{id}'"),
-                    Some(row(&parameter)),
+                    Some(parameter.row()),
                     Kind::ModuleParameter,
                     Detail::ModuleParameter {
                         id,
@@ -1271,29 +1358,29 @@ fn profile_document(root: roxmltree::Node<'_, '_>, document: &mut Document) {
                 );
             }
             for execute in children(root, SCE_NAMESPACE, "execute") {
-                let test_case = attribute(&execute, "test-case").unwrap_or_default();
+                let test_case = attribute(execute, "test-case").unwrap_or_default();
                 document.push_detailed(
                     format!("sce:execute '{test_case}'"),
-                    Some(row(&execute)),
+                    Some(execute.row()),
                     Kind::Execute,
                     Detail::Execute {
                         test_case: test_case.clone(),
-                        guard: attribute(&execute, "guard"),
-                        requires: attribute(&execute, "requires").is_some(),
+                        guard: attribute(execute, "guard"),
+                        requires: attribute(execute, "requires").is_some(),
                     },
                 );
                 document.links.executes.push(test_case);
             }
             for binding in children(root, SCE_NAMESPACE, "codec-binding") {
                 document.links.bindings.push((
-                    attribute(&binding, "type").unwrap_or_default(),
-                    attribute(&binding, "ttcn3-module").unwrap_or_default(),
+                    attribute(binding, "type").unwrap_or_default(),
+                    attribute(binding, "ttcn3-module").unwrap_or_default(),
                 ));
             }
         }
         DocumentKind::FeatureModel => {
             for feature in children(root, SCE_NAMESPACE, "feature") {
-                let name = attribute(&feature, "name").unwrap_or_default();
+                let name = attribute(feature, "name").unwrap_or_default();
                 document.push_detailed(
                     format!("sce:feature '{name}'"),
                     None,
@@ -1304,11 +1391,11 @@ fn profile_document(root: roxmltree::Node<'_, '_>, document: &mut Document) {
         }
         DocumentKind::TestConfiguration => {
             for port in children(root, SCE_NAMESPACE, "system-port") {
-                let id = attribute(&port, "id").unwrap_or_default();
-                let port_type = attribute(&port, "type").unwrap_or_default();
+                let id = attribute(port, "id").unwrap_or_default();
+                let port_type = attribute(port, "type").unwrap_or_default();
                 document.push_detailed(
                     format!("sce:system-port '{id}'"),
-                    Some(row(&port)),
+                    Some(port.row()),
                     Kind::SystemPort,
                     Detail::Port { id, port_type },
                 );
@@ -1318,12 +1405,12 @@ fn profile_document(root: roxmltree::Node<'_, '_>, document: &mut Document) {
                     document
                         .links
                         .components
-                        .extend(attribute(&component, "type"));
+                        .extend(attribute(component, "type"));
                 }
             }
         }
         DocumentKind::TestCase => {
-            document.links.configuration = sce_attribute(&root, "configuration");
+            document.links.configuration = sce_attribute(root, "configuration");
         }
         _ => {}
     }
@@ -1417,6 +1504,7 @@ pub(crate) mod tests {
             document: document.to_string(),
             node: node.to_string(),
             line,
+            file: None,
         }
     }
 
@@ -1504,13 +1592,11 @@ pub(crate) mod tests {
         ));
     }
 
-    /// A document that holds what the generator's preprocessors expand, an
-    /// `<xi:include>` or an `<sce:use>`, is not read as it is written, and
-    /// says so by name. An `<include>` undeclared to `xmlns=""` is not one:
-    /// roxmltree does not read it as of no namespace, so the generator's
-    /// test, which this reader's repeats, does not expand it either.
+    /// A document that is no suite and no test component holds no
+    /// `<xi:include>`, which the export refuses there, and none holds an
+    /// `<sce:use>`: each is refused by name.
     #[test]
-    fn a_document_the_export_would_expand_is_refused_by_name() {
+    fn a_document_whose_includes_the_export_does_not_expand_is_refused_by_name() {
         for (written, named) in [
             (
                 r#"<xi:include xmlns:xi="http://www.w3.org/2001/XInclude" href="part.xml"/>"#,

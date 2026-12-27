@@ -189,7 +189,7 @@ in each program's usage. Design choice: a change to one is announced as a change
 | Program | Contract |
 |---|---|
 | `sce-codegen export-ttcn3` | writes the two modules, the manifest and the witness of one suite, all or nothing (TP §9.5) |
-| `sce-ttcn3-validate <suite.scxml> <export directory>` | exit 0 with no violation, 1 with one or more, 2 when an input is not read (TP §9.4) |
+| `sce-ttcn3-validate [-I <dir>]... <suite.scxml> <export directory>` (`-I` as the export was given it) | exit 0 with no violation, 1 with one or more, 2 when an input is not read (TP §9.4) |
 | `sce-codegen check-trace <suite> <trace>` (S1, design choice) | refuses a trace that does not fit the suite (§10.2), every refusal a `test-profile/trace-*` record: exit 0 when the trace fits, writing nothing; 1 when it does not; any other status is the one `SCE_ERROR_CONTRACT.md` §6 gives the record that says an input was not read (the suite refused, a file not read, the command line) |
 | each backend's runner of a generated suite (S1; in place on all seven backends) | runs every test case a world selects against its trace and writes each one's canonical log (TP §12.5, §10.5), on the command line below |
 

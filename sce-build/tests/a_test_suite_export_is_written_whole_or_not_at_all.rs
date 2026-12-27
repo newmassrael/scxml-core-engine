@@ -5,14 +5,16 @@
 //! its behaviour module and the correspondence witness of the two modules,
 //! the text the library exports, each module under the header every
 //! generated source carries, or, when the suite or the document is refused,
-//! no file at all (docs/SCE_TEST_PROFILE.md §9.4, §9.5).
+//! no file at all (docs/SCE_TEST_PROFILE.md §9.4, §9.5). What a file outside
+//! the folder `SCE_FILE_ROOT` names is answered with is one such refusal.
 
 use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use common::profile_suite::write_suite_of_enum;
+use common::profile_suite::{write_file, write_suite_of_enum, write_suite_that_includes};
+use sce_ttcn3_validator::documents::{Confinement, Directory, Documents};
 
 fn job_suite() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile/job_suite.scxml")
@@ -150,4 +152,64 @@ fn a_document_that_is_no_suite_writes_nothing() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(listing(out.path()), Vec::<String>::new());
+}
+
+/// A file an include names outside the folder `SCE_FILE_ROOT` names is
+/// answered as one that is not there, by the command and by the validator of
+/// its export (docs/SCE_TEST_PROFILE.md §9.4) alike: neither says that it is.
+/// Inside the folder it is read.
+#[test]
+fn an_include_out_of_the_folder_is_answered_as_a_missing_file_by_both_readers() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    write_file(
+        dir.path(),
+        "outside/settled.xml",
+        "<fragment xmlns=\"http://www.w3.org/2005/07/scxml\">\n\
+         <state id=\"settled\"><transition target=\"done\"/></state>\n</fragment>\n",
+    );
+    let inside = dir.path().join("suites");
+    std::fs::create_dir(&inside).expect("the suite's directory");
+    let said = |href: &str, folder: &Path| {
+        let suite =
+            write_suite_that_includes(&inside, &format!("  <xi:include href=\"{href}\"/>\n"));
+        let out = tempfile::tempdir().expect("a scratch directory");
+        let output = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+            .env("SCE_FILE_ROOT", folder)
+            .args(["--error-format", "json", "export-ttcn3"])
+            .arg(&suite)
+            .arg("--output-dir")
+            .arg(out.path())
+            .output()
+            .expect("the generator runs");
+        let directory =
+            Directory::new(&inside).confined(Confinement::named(Some(folder.as_os_str())));
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+            Documents::read(&directory, "probe_suite.scxml")
+                .err()
+                .map(|error| error.to_string()),
+        )
+    };
+    // The folder that holds both directories lets the file be read.
+    let (exported, stderr, refusal) = said("../outside/settled.xml", dir.path());
+    assert!(exported, "{stderr}");
+    assert_eq!(refusal, None);
+
+    let (exported, stderr, outside) = said("../outside/settled.xml", &inside);
+    assert!(
+        !exported && stderr.contains("xml/xinclude-not-found"),
+        "{stderr}"
+    );
+    let outside = outside.expect("a file outside the folder");
+    let (exported, stderr, missing) = said("../outside/missing.xml", &inside);
+    assert!(
+        !exported && stderr.contains("xml/xinclude-not-found"),
+        "{stderr}"
+    );
+    assert_eq!(
+        outside.replace("settled.xml", "missing.xml"),
+        missing.expect("a file that is not there"),
+        "the validator says of a file outside the folder what it says of none"
+    );
 }

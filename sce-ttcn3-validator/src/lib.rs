@@ -19,7 +19,7 @@
 //!   binds to a consumer's module, and its feature model, and names each construct as the
 //!   witness does: the document by its path relative to the suite's
 //!   directory, the node by its kind and id or its position, the row of the
-//!   node.
+//!   node and, where an `<xi:include>` brought it, the file of that row.
 //! - [`witness`] reads the witness, of the one shape this crate knows.
 //! - [`ttcn3`] reads the TTCN-3 the export writes, and nothing beyond it,
 //!   into a tree each of whose definitions and statements is a place of the
@@ -162,17 +162,27 @@ fn located(suite: &Path) -> Result<(PathBuf, String), InputError> {
     Ok((directory, file.to_string()))
 }
 
-/// Validate `export`, the export of the suite whose document is `suite`.
-pub fn validate(suite: &Path, export: &Export<'_>) -> Result<Vec<Violation>, InputError> {
+/// Validate `export`, the export of the suite whose document is `suite`,
+/// written with the include directories `include_dirs`, in their order: the
+/// `--include-dir`s of `sce-codegen export-ttcn3`.
+pub fn validate(
+    suite: &Path,
+    include_dirs: &[PathBuf],
+    export: &Export<'_>,
+) -> Result<Vec<Violation>, InputError> {
     let (directory, file) = located(suite)?;
-    let documents = Documents::read(&Directory::new(directory), &file)?;
+    let documents = Documents::read(&Directory::new(directory).searching(include_dirs), &file)?;
     check(&documents, export)
 }
 
 /// Validate the export the directory `export_dir` holds of the suite whose
 /// document is `suite`: `S_Types.ttcn`, `S.ttcn` and `S.witness.json`, `S`
-/// the suite's unit name.
-pub fn validate_directory(suite: &Path, export_dir: &Path) -> Result<Vec<Violation>, InputError> {
+/// the suite's unit name. `include_dirs` as [`validate`] takes them.
+pub fn validate_directory(
+    suite: &Path,
+    include_dirs: &[PathBuf],
+    export_dir: &Path,
+) -> Result<Vec<Violation>, InputError> {
     let (directory, file) = located(suite)?;
     let unit = unit_name(stem(&file));
     let read = |name: String| {
@@ -185,7 +195,7 @@ pub fn validate_directory(suite: &Path, export_dir: &Path) -> Result<Vec<Violati
     let types_module = read(format!("{}.ttcn", types_module(&unit)))?;
     let behaviour_module = read(format!("{unit}.ttcn"))?;
     let witness = read(format!("{unit}.witness.json"))?;
-    let documents = Documents::read(&Directory::new(directory), &file)?;
+    let documents = Documents::read(&Directory::new(directory).searching(include_dirs), &file)?;
     check(
         &documents,
         &Export {

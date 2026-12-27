@@ -14,7 +14,11 @@ use crate::common;
 
 use std::path::{Path, PathBuf};
 
-use common::profile_suite::{write_event_schema, write_suite_of_component};
+use common::profile_suite::{
+    write_event_schema, write_file, write_suite_of_component, write_suite_of_shared_states,
+    write_suite_that_includes, SETTLING,
+};
+use sce_build::forge::diagnostic::ToDiagnostics;
 use sce_build::ttcn3_export::{export_suite, ExportError, Ttcn3Export};
 use sce_ttcn3_validator::coverage::{self, ModulePlaces};
 use sce_ttcn3_validator::documents::{Directory, Documents};
@@ -137,6 +141,7 @@ fn violations(
 ) -> Vec<Violation> {
     validate(
         suite,
+        &[],
         &Export {
             types_module,
             behaviour_module,
@@ -289,7 +294,7 @@ fn an_export_written_to_a_directory_is_validated_from_it() {
         std::fs::write(dir.path().join(&name), text)
             .unwrap_or_else(|e| panic!("write {name}: {e}"));
     }
-    let found = validate_directory(&suite, dir.path())
+    let found = validate_directory(&suite, &[], dir.path())
         .unwrap_or_else(|error| panic!("{} is not validated: {error}", suite.display()));
     assert!(found.is_empty(), "{}", lines(&found));
 }
@@ -1230,4 +1235,440 @@ fn an_import_of_a_consumer_module_is_held_to_the_bindings() {
     );
     let found = codecs_changed(("", ""), ("import from beacon_types all;\n", ""));
     assert_eq!(codes(&found), ["location-dangling"], "{}", lines(&found));
+}
+
+/// A suite whose components hold the states of one file by an
+/// `<xi:include>`, and which includes a module parameter itself, is read
+/// with the meaning the export reads it with: its export has no violation.
+#[test]
+fn an_export_of_states_two_components_include_has_no_violation() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let suite = write_suite_of_shared_states(dir.path());
+    let export = exported(&suite);
+    let found = violations(
+        &suite,
+        &export.types_module,
+        &export.behaviour_module,
+        &export.witness,
+    );
+    assert!(found.is_empty(), "{}", lines(&found));
+}
+
+/// An export wrong in what an include brought is found as one wrong
+/// anywhere else, and named by the component that includes it, the row and
+/// the file it is written in: here the second component does not log what the
+/// entry of the shared state logs, and the first does.
+#[test]
+fn a_statement_of_an_included_state_left_out_of_one_component_is_found() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let suite = write_suite_of_shared_states(dir.path());
+    let export = exported(&suite);
+    let logged = "log(\"settling\");\n";
+    assert_eq!(
+        export.behaviour_module.matches(logged).count(),
+        2,
+        "{}",
+        export.behaviour_module
+    );
+    let second = export
+        .behaviour_module
+        .find("function f_second_tester")
+        .expect("the second component's function");
+    let at = second
+        + export.behaviour_module[second..]
+            .find(logged)
+            .expect("the statement");
+    let changed = format!(
+        "{}{}",
+        &export.behaviour_module[..at],
+        &export.behaviour_module[at + logged.len()..]
+    );
+    let found = violations(&suite, &export.types_module, &changed, &export.witness);
+    let row = SETTLING
+        .lines()
+        .position(|line| line.contains("<state id=\"settling\""))
+        .expect("the state")
+        + 1;
+    let named = format!(
+        "second_tester.scxml state 'settling' / onentry 1 / log 1 (row {row} of \
+         shared/settling.xml)"
+    );
+    assert!(lines(&found).contains(&named), "{}", lines(&found));
+    assert!(!lines(&found).contains("probe_tester"), "{}", lines(&found));
+}
+
+/// A part of one state that ends the case of [`write_suite_that_includes`],
+/// its default namespace the SCXML one.
+const SETTLED: &str = r#"<fragment xmlns="http://www.w3.org/2005/07/scxml">
+  <state id="settled"><transition target="done"/></state>
+</fragment>
+"#;
+
+/// The export's code for the refusal of `suite`, exported with
+/// `include_dirs`.
+fn export_refusal(suite: &Path, include_dirs: &[PathBuf]) -> String {
+    match export_suite(suite, include_dirs) {
+        Err(ExportError::Refused(refused)) => {
+            let records = refused.to_diagnostics();
+            let record =
+                serde_json::to_value(records[0].written_by(sce_build::GENERATOR_SOURCE_DIGEST))
+                    .expect("a record is JSON");
+            record["code"].as_str().expect("a code").to_string()
+        }
+        Err(ExportError::NotASuite(what)) => panic!("{what}"),
+        Ok(_) => panic!("{} is exported", suite.display()),
+    }
+}
+
+/// What the validator says of the documents of the suite `probe_suite.scxml`
+/// in `directory`, which it does not read.
+fn reading_refusal(directory: &Directory) -> String {
+    match Documents::read(directory, "probe_suite.scxml") {
+        Ok(_) => panic!("the suite is read"),
+        Err(error) => error.to_string(),
+    }
+}
+
+/// The names the witness of `export` gives the files of the constructs an
+/// include brought, each once.
+fn included_files(export: &Ttcn3Export) -> Vec<String> {
+    let mut files: Vec<String> = witness_of(export)["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .filter_map(|entry| entry["construct"].get("file"))
+        .map(|file| file.as_str().expect("a file is a text").to_string())
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    files
+}
+
+/// Each form of an include the subset does not accept
+/// (docs/SCE_ACCEPTED_SUBSET.md §2.7) is refused by the export and, by a
+/// reader that shares nothing with it, by the validator, which names the row
+/// and what is wrong there.
+#[test]
+fn an_include_the_subset_does_not_accept_is_refused_by_both_readers() {
+    let chain = |files: usize| -> Vec<(String, String)> {
+        (1..=files)
+            .map(|at| {
+                let text = if at == files {
+                    SETTLED.to_string()
+                } else {
+                    format!(
+                        "<fragment xmlns:xi=\"http://www.w3.org/2001/XInclude\">\
+                         <xi:include href=\"{}.xml\"/></fragment>",
+                        at + 1
+                    )
+                };
+                (format!("{at}.xml"), text)
+            })
+            .collect()
+    };
+    let part = |name: &str, text: &str| vec![(name.to_string(), text.to_string())];
+    let settled = || part("part.xml", SETTLED);
+    let cases: Vec<(&str, Vec<(String, String)>, &str, &str)> = vec![
+        (
+            "<xi:include/>",
+            settled(),
+            "xml/xinclude-missing-href",
+            "has no href",
+        ),
+        (
+            "<xi:include href=\"\"/>",
+            settled(),
+            "xml/xinclude-missing-href",
+            "has no href",
+        ),
+        (
+            "<xi:include href=\"part.xml\" parse=\"text\"/>",
+            settled(),
+            "xml/xinclude-unsupported",
+            "has parse=\"text\"",
+        ),
+        (
+            "<xi:include href=\"part.xml\" xpointer=\"element(/1/1)\"/>",
+            settled(),
+            "xml/xinclude-unsupported",
+            "has an xpointer",
+        ),
+        (
+            "<xi:include href=\"part.xml\"><xi:fallback/></xi:include>",
+            settled(),
+            "xml/xinclude-unsupported",
+            "holds an <xi:fallback>",
+        ),
+        (
+            "<xi:include href=\"part.xml\"/>",
+            part("part.xml", "<state id=\"alone\"/>"),
+            "xml/xinclude-unsupported",
+            "<state>, which holds none",
+        ),
+        (
+            "<xi:include href=\"absent.xml\"/>",
+            settled(),
+            "xml/xinclude-not-found",
+            "the file 'absent.xml' of an <xi:include> cannot be read",
+        ),
+        (
+            "<xi:include href=\"parts\"/>",
+            part("parts/part.xml", SETTLED),
+            "xml/xinclude-read-error",
+            "the file 'parts' of an <xi:include> cannot be read",
+        ),
+        (
+            "<xi:include href=\"part.xml\"/>",
+            part("part.xml", "<fragment><state></fragment>"),
+            "xml/xinclude-malformed",
+            "part.xml",
+        ),
+        (
+            "<xi:include href=\"part.xml\"/>",
+            part(
+                "part.xml",
+                "<fragment xmlns:xi=\"http://www.w3.org/2001/XInclude\">\
+                 <xi:include href=\"part.xml\"/></fragment>",
+            ),
+            "xml/xinclude-cycle",
+            "includes 'part.xml', which includes it",
+        ),
+        (
+            "<xi:include href=\"1.xml\"/>",
+            chain(10),
+            "xml/xinclude-too-deep",
+            "the last of 9 files included one inside another",
+        ),
+    ];
+    for (written, files, code, said) in cases {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let suite = write_suite_that_includes(dir.path(), &format!("  {written}\n"));
+        for (name, text) in &files {
+            write_file(dir.path(), name, text);
+        }
+        assert_eq!(export_refusal(&suite, &[]), code, "{written}: {files:?}");
+        let refusal = reading_refusal(&Directory::new(dir.path()));
+        assert!(refusal.contains(said), "{written}: {refusal}");
+    }
+}
+
+/// The export expands the includes of a suite and of a test component, and
+/// of no other document: one in a port type is refused by both readers.
+#[test]
+fn an_include_in_a_document_of_another_kind_is_refused_by_both_readers() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let suite = write_suite_that_includes(dir.path(), "");
+    write_file(dir.path(), "part.xml", SETTLED);
+    let port = dir.path().join("probe_port.scxml");
+    let text = std::fs::read_to_string(&port).expect("the port type");
+    std::fs::write(
+        &port,
+        text.replacen(
+            "</scxml>",
+            "  <xi:include xmlns:xi=\"http://www.w3.org/2001/XInclude\" href=\"part.xml\"/>\n</scxml>",
+            1,
+        ),
+    )
+    .expect("the port type is written");
+    assert_eq!(export_refusal(&suite, &[]), "xml/preprocessor-not-run");
+    let refusal = reading_refusal(&Directory::new(dir.path()));
+    assert!(
+        refusal.contains("probe_port.scxml") && refusal.contains("it holds an <xi:include>"),
+        "{refusal}"
+    );
+}
+
+/// Each form of an include the subset accepts is read by both readers with
+/// one meaning: the export has no violation, and the witness names the file
+/// that was read by its way from the suite's directory.
+#[test]
+fn an_include_the_subset_accepts_is_read_by_both_readers() {
+    let xi = "xmlns:xi=\"http://www.w3.org/2001/XInclude\"";
+    let held = |dir: &Path, include_dirs: &[PathBuf], suite: &Path| {
+        let export = export_suite(suite, include_dirs).unwrap_or_else(|refused| match refused {
+            ExportError::Refused(e) => panic!("{} is refused: {e:?}", dir.display()),
+            ExportError::NotASuite(what) => panic!("{what}"),
+        });
+        let found = validate(
+            suite,
+            include_dirs,
+            &Export {
+                types_module: &export.types_module,
+                behaviour_module: &export.behaviour_module,
+                witness: &export.witness,
+            },
+        )
+        .unwrap_or_else(|error| panic!("{} is not validated: {error}", suite.display()));
+        assert!(found.is_empty(), "{}", lines(&found));
+        included_files(&export)
+    };
+
+    // One inside another, as many as are read; `parse` as it is by default; a
+    // part that names no namespace, which its place gives it.
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let suite = write_suite_that_includes(
+        dir.path(),
+        "  <xi:include href=\"parts/1.xml\" parse=\"xml\"/>\n",
+    );
+    for at in 1..9 {
+        write_file(
+            dir.path(),
+            &format!("parts/{at}.xml"),
+            &format!(
+                "<fragment {xi}><xi:include href=\"{}.xml\"/></fragment>",
+                at + 1
+            ),
+        );
+    }
+    write_file(
+        dir.path(),
+        "parts/9.xml",
+        "<fragment>\n<state id=\"settled\"><transition target=\"done\"/></state></fragment>",
+    );
+    assert_eq!(held(dir.path(), &[], &suite), ["parts/9.xml"]);
+
+    // Out of the suite's directory, by a relative path and by an absolute one.
+    for absolute in [false, true] {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        write_file(dir.path(), "common/settled.xml", SETTLED);
+        let href = if absolute {
+            dir.path().join("common/settled.xml").display().to_string()
+        } else {
+            "../common/settled.xml".to_string()
+        };
+        let below = dir.path().join("suites");
+        std::fs::create_dir(&below).expect("the suite's directory");
+        let suite =
+            write_suite_that_includes(&below, &format!("  <xi:include href=\"{href}\"/>\n"));
+        assert_eq!(
+            held(&below, &[], &suite),
+            ["../common/settled.xml"],
+            "{href}"
+        );
+    }
+
+    // From the working directory, where nothing nearer has the file: the
+    // witness names the file that was read, not the name it was asked by.
+    let fixture = "tests/fixtures/ttcn3_export/shared/settled.xml";
+    assert!(
+        Path::new(fixture).is_file(),
+        "the tests run in the directory of their package"
+    );
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let suite =
+        write_suite_that_includes(dir.path(), &format!("  <xi:include href=\"{fixture}\"/>\n"));
+    let files = held(dir.path(), &[], &suite);
+    let [file] = files.as_slice() else {
+        panic!("{files:?}");
+    };
+    assert!(
+        file.starts_with("../") && file.ends_with(&format!("/{fixture}")),
+        "{file}"
+    );
+}
+
+/// The include directories of an export are searched for what the suite
+/// includes and for nothing a component does, by both readers.
+#[test]
+fn an_include_directory_is_searched_for_the_suite_alone_by_both_readers() {
+    let common = tempfile::tempdir().expect("a scratch directory");
+    write_file(
+        common.path(),
+        "limits.xml",
+        "<fragment xmlns:sce=\"http://sce.dev/ext\">\n\
+         <sce:module-parameter id=\"limit\" type=\"uint8\" value=\"1\"/></fragment>\n",
+    );
+    write_file(common.path(), "settled.xml", SETTLED);
+    let include_dirs = [common.path().to_path_buf()];
+
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let suite = write_suite_that_includes(dir.path(), "");
+    let text = std::fs::read_to_string(&suite).expect("the suite");
+    std::fs::write(
+        &suite,
+        text.replacen(
+            "  <sce:execute",
+            "  <xi:include xmlns:xi=\"http://www.w3.org/2001/XInclude\" href=\"limits.xml\"/>\n  \
+             <sce:execute",
+            1,
+        ),
+    )
+    .expect("the suite is written");
+    let export = export_suite(&suite, &include_dirs)
+        .unwrap_or_else(|_| panic!("{} is exported", suite.display()));
+    let export_of = |export: &Ttcn3Export| {
+        validate(
+            &suite,
+            &include_dirs,
+            &Export {
+                types_module: &export.types_module,
+                behaviour_module: &export.behaviour_module,
+                witness: &export.witness,
+            },
+        )
+    };
+    let found = export_of(&export).expect("the suite is validated");
+    assert!(found.is_empty(), "{}", lines(&found));
+    assert!(
+        export.behaviour_module.contains("limit"),
+        "{}",
+        export.behaviour_module
+    );
+    assert_eq!(export_refusal(&suite, &[]), "xml/xinclude-not-found");
+    let alone = Directory::new(dir.path());
+    assert!(reading_refusal(&alone).contains("'limits.xml'"));
+
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let suite = write_suite_that_includes(dir.path(), "  <xi:include href=\"settled.xml\"/>\n");
+    assert_eq!(
+        export_refusal(&suite, &include_dirs),
+        "xml/xinclude-not-found"
+    );
+    let refusal = reading_refusal(&Directory::new(dir.path()).searching(&include_dirs));
+    assert!(refusal.contains("'settled.xml'"), "{refusal}");
+}
+
+/// A witness that names an included state by the document alone, by another
+/// file or by another row names no construct of the suite, and leaves the
+/// one it should have named without its entry.
+#[test]
+fn a_witness_wrong_in_where_an_included_state_is_written_is_found() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let suite = write_suite_of_shared_states(dir.path());
+    let export = exported(&suite);
+    type Change = fn(&mut serde_json::Value);
+    let changes: [(&str, Change); 3] = [
+        ("no file", |construct| {
+            construct
+                .as_object_mut()
+                .expect("a construct")
+                .remove("file")
+                .expect("the file of an included state");
+        }),
+        ("another file", |construct| {
+            construct["file"] = serde_json::json!("settling.xml");
+        }),
+        ("another row", |construct| {
+            let line = construct["line"].as_u64().expect("a row");
+            construct["line"] = serde_json::json!(line + 1);
+        }),
+    ];
+    for (what, change) in changes {
+        let mut witness = witness_of(&export);
+        let entry = position(&witness, "state 'settling'", "E6");
+        change(&mut witness["entries"][entry]["construct"]);
+        let text = serde_json::to_string_pretty(&witness).expect("a witness is JSON");
+        let found = violations(
+            &suite,
+            &export.types_module,
+            &export.behaviour_module,
+            &text,
+        );
+        let codes = codes(&found);
+        assert!(
+            codes.contains(&"construct-dangling") && codes.contains(&"construct-missing"),
+            "{what}:\n{}",
+            lines(&found)
+        );
+    }
 }

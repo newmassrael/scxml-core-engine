@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A state a component includes by a path from the working directory, where a run of the tests stands (docs/SCE_ACCEPTED_SUBSET.md, section 2.7: the last place an include is looked for). -->
+<fragment xmlns="http://www.w3.org/2005/07/scxml">
+  <state id="settled">
+    <transition target="done"/>
+  </state>
+</fragment>

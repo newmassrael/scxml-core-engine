@@ -613,20 +613,29 @@ a top-level `<final>` are E12's, and are not among them. The witness states the 
 trust it: it computes the order from P3 and the two sets from §scxml-3.13 over the documents, and compares.
 
 **The validator.** It is the crate `sce-ttcn3-validator/` and its command
-`sce-ttcn3-validate <suite.scxml> <export directory>`, which prints each violation on a line of its own, its code
-first, and exits 0 when there is none, 1 when there is one or more, and 2 when an input is not read. It shares no
+`sce-ttcn3-validate [-I <dir>]... <suite.scxml> <export directory>`, which prints each violation on a line of its own,
+its code first, and exits 0 when there is none, 1 when there is one or more, and 2 when an input is not read. It shares no
 code with the exporter: it depends on no crate of SCE, and reads each of its inputs with a reader of its own, the
 suite's documents with `roxmltree` and named as **Constructs** names them, the witness into a model of its own, and
 the two modules with a tokenizer and a recursive descent over exactly the TTCN-3 §9.5 writes, each definition and
 statement a place as **Places** names it. So a defect of the exporter's reading is not shared by the reading that
 checks it. A construct of a module outside that TTCN-3 is a `parse` violation, never a place left out. A document
 the validator does not read as written is not read, and is named: a document of the standard library; one that
-holds an `<xi:include>` or an `<sce:use>`, which the export expands before it reads the document; a codec named as
-a message type, bound to no consumer's module, that is neither a CBOR nor a content-line codec, whose record view
-the types module does not write before step 8 of docs/adr/0102; and a
-`test-component` that holds a `<parallel>`, a `<history>`, a `<script>`, a `<donedata>`, a `<raise>` or a
-`<cancel>`, which the profile's check refuses (§8.2) and the third check could not compute the sets of. It holds the
-three checks:
+holds an `<sce:use>`, which the export expands before it reads the document; one of another kind than a `test-suite`
+or a `test-component` that holds an `<xi:include>`, which the export refuses too; one two of whose states have one
+id; a codec named as a message type, bound to no consumer's module, that is neither a CBOR nor a content-line codec,
+whose record view the types module does not write before step 8 of docs/adr/0102; and a `test-component` that holds
+a `<parallel>`, a `<history>`, a `<script>`, a `<donedata>`, a `<raise>` or a `<cancel>`, which the profile's check
+refuses (§8.2) and the third check could not compute the sets of.
+
+It expands the `<xi:include>`s of the suite and of its components itself, on their elements where the exporter
+splices their text, and accepts and refuses the forms docs/SCE_ACCEPTED_SUBSET.md §2.7 does, each refusal naming the
+row and the file of the include. `-I` names an include directory the export was written with, in the same order, and
+as there it is searched for what the suite includes alone. Where `SCE_FILE_ROOT` names a folder, the validator reads
+a document or an included file inside it or not at all, and says of one outside it what it says of one that is not
+there.
+
+It holds the three checks:
 
 1. **Places and entries** (`sce-ttcn3-validator/src/coverage.rs`):
    - every place of the two modules is named by exactly one location (`place-unnamed`, `place-named-twice`, and

@@ -14,6 +14,7 @@ use std::fmt;
 
 use serde::Deserialize;
 
+use crate::documents::Row;
 use crate::place::Segment;
 use crate::rules::Rule;
 use crate::InputError;
@@ -44,22 +45,45 @@ pub struct Entry {
 }
 
 /// A construct of a document: the document by its path relative to the
-/// suite's directory, the node, and the row of the node where the documents
-/// keep one.
+/// suite's directory, the node, the row of the node where the documents keep
+/// one, and the file of that row where it is not the document, for a
+/// construct an `<xi:include>` of the document brings.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Construct {
     pub document: String,
     pub node: String,
     pub line: Option<u32>,
+    #[serde(default)]
+    pub file: Option<String>,
+}
+
+impl Construct {
+    /// The construct `node` of `document`, written on `row`.
+    pub fn new(document: &str, node: &str, row: Option<&Row>) -> Self {
+        Self {
+            document: document.to_string(),
+            node: node.to_string(),
+            line: row.map(|row| row.line),
+            file: row.and_then(|row| row.file.clone()),
+        }
+    }
+
+    /// Whether the construct names `row`, and the file it is in.
+    pub fn is_on(&self, row: Option<&Row>) -> bool {
+        self.line == row.map(|row| row.line)
+            && self.file.as_deref() == row.and_then(|row| row.file.as_deref())
+    }
 }
 
 impl fmt::Display for Construct {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} {}", self.document, self.node)?;
-        match self.line {
-            Some(line) => write!(f, " (row {line})"),
-            None => f.write_str(" (no row)"),
+        match (self.line, &self.file) {
+            (Some(line), None) => write!(f, " (row {line})"),
+            (Some(line), Some(file)) => write!(f, " (row {line} of {file})"),
+            (None, None) => f.write_str(" (no row)"),
+            (None, Some(file)) => write!(f, " (no row of {file})"),
         }
     }
 }
