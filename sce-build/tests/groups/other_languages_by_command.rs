@@ -16,6 +16,8 @@ mod a_kotlin_algorithm_holds_every_optional_element;
 mod a_kotlin_machine_holds_an_optional_record;
 #[path = "../a_kotlin_machine_reads_a_composed_payload_at_any_depth.rs"]
 mod a_kotlin_machine_reads_a_composed_payload_at_any_depth;
+#[path = "../a_no_heap_image_reads_its_declarations_in_a_held_size.rs"]
+mod a_no_heap_image_reads_its_declarations_in_a_held_size;
 #[path = "../a_python_machine_reads_a_composed_payload_at_any_depth.rs"]
 mod a_python_machine_reads_a_composed_payload_at_any_depth;
 #[path = "../a_rust_machine_names_its_states_and_events_in_their_id_order.rs"]

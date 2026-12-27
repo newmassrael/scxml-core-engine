@@ -200,12 +200,16 @@ mlua = { workspace = true }
 tempfile = "3"
 # ELF writer — synthesises the fixture binaries the `addr2sce --pc`
 # tests resolve against, so the suite carries no checked-in blob and
-# the symbol layout under test is written next to the assertion.
+# the symbol layout under test is written next to the assertion. The size test of an
+# image reads the archive of its static library by it, whose members start at any
+# even byte (`unaligned`).
 object = { version = "0.36", default-features = false, features = [
+    "archive",
     "read_core",
     "write",
     "elf",
     "std",
+    "unaligned",
 ] }
 # What the tests read of a document, of a printed source and of a deployment with, and what
 # they hold a regular expression of a document to: the crates the core itself reads them by.

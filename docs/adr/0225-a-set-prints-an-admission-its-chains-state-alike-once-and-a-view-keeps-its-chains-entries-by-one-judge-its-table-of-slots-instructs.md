@@ -65,7 +65,9 @@
   its chains gone).
 - Amended: 2026-12-26 (D4 and D6: arms that know other identities are read by one body; what a chain knows and what a
   view keeps of it are handed to the shape's read, and a read that names a codec some builds leave out is shared by
-  none, at a downstream consumer's request for one read of its undeclarations alike).
+  none, at a downstream consumer's request for one read of its undeclarations alike). Amended 2026-12-27: what the
+  shared bodies weigh in an image with no heap, the three causes for which such an image had grown, and the test that
+  holds its size.
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -367,6 +369,37 @@ none now, and it is not what was asked.
 
 What a read answers does not move, as above. An arm that hands a keep makes it where its read made it, and the one
 body reads it through a pointer as the walk does.
+
+Amendment of 2026-12-27: a downstream consumer's image with no heap grew by 1,056 bytes between a base before the
+amendment of 2026-12-26 and one after it, though that amendment was made to have its arms read by fewer bodies, and a
+consumer that takes no build that grows stayed on the older base. The bytes were counted by symbol on an image of the
+tree's own of the same form: a declaration of nine arms, three of them declarations of one shape and four
+undeclarations of another, read by one function by the document's own set, on x86_64 with `opt-level = 3`, one codegen
+unit, fat LTO and no unwinding. The code of the program, the runtime and the core library, in bytes:
+
+| what the image reads | before | after | repaired |
+|---|---:|---:|---:|
+| the declaration, its build naming a chain (D7, fifteenth amendment) | 6,427 | 6,999 | 6,264 |
+| the declaration, its build naming none | 6,078 | 6,186 | 5,810 |
+| one declaration alone | 2,575 | 2,928 | 2,758 |
+| one undeclaration alone | 2,614 | 2,682 | 2,682 |
+
+- **The shared bodies were not the cause.** An image that reaches every arm holds each of them once where it held three
+  or four reads, and is smaller for it. Three other things stood in it twice, and each is gone:
+  - the read and the judgement of the body of the entry a named chain reads in place, a copy of the step every walk
+    calls: 346 bytes (D7, fifteenth amendment, amended 2026-12-27, which says what the copy had bought);
+  - the check of a text by words, which held routines of its own for lengths core's check, linked beside it, answers
+    as well: 251 bytes over core's check alone, and 59 now (docs/adr/0128, amended 2026-12-27);
+  - the default of a body made in the place of an arm and then overwritten whole by the read of its shape, 154 to 167
+    bytes for three arms (docs/adr/0227, amendment of 2026-12-27).
+- **An image that reaches one reader of a shape pays for the shape.** Its one body is out of line all the same
+  (`#[inline(never)]`), so the call, and the value it answers by, are bytes the arm's own read did not have: 68 and 183.
+  The generator does not see which arms a program reaches, and the compiler, which does, is given no word that says
+  "in line where there is one caller": with the hint, with no attribute and with `#[inline(always)]` the image that
+  reaches every arm grew by 43 to 490 bytes. The body stays out of line, for the image that reads what was shared.
+- **The size is held.** `sce-build/tests/a_no_heap_image_reads_its_declarations_in_a_held_size.rs` builds the four
+  images and holds each to its figure, 32 bytes either way, and the two that reach every arm to no more than they
+  weighed before. A change that moves one says what the bytes bought.
 
 ### D5. The heads of a set written alike are written by one body
 
@@ -1619,6 +1652,10 @@ No verdict moves, and no byte a codec reads or writes.
   the feature and without it, and shares no read that names a codec the feature gates; and each arm's frames are
   judged by its own identities, shown at its own site and kept in its own view.
 
+- `sce-build/tests/a_no_heap_image_reads_its_declarations_in_a_held_size.rs` (D4, amendment of 2026-12-27; D7,
+  fifteenth amendment, amended 2026-12-27): an image with no heap that reads a declaration of nine arms, in a build that
+  names a chain and in one that names none, and an image that reads one arm alone, each weigh what they are measured
+  at (`the_code_that_reads_a_declaration_is_held_to_its_measure`).
 - `backends/rust/forge-runtime/src/chain.rs`, `tests`: the keep keeps the last entry of each named identity in
   its slot and nothing of another; it keeps by the identity whole, its mandatory mark among its bits; two keeps with
   different tables keep by one function; the keep of the first entry keeps a chain's first entry once.
