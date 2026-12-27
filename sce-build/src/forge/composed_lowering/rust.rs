@@ -350,7 +350,7 @@ pub const RUST_STORAGE: &str = "SceStorage";
 /// (docs/adr/0249, D2): one identifier per module, as [`RUST_STORAGE`] is, which
 /// only such a machine declares. A map or a set a table, a record or a payload
 /// holds is held in [`RUST_STORAGE`], as every map of any other machine is.
-pub(crate) const RUST_TABLE_STORAGE: &str = "SceTableStorage";
+pub const RUST_TABLE_STORAGE: &str = "SceTableStorage";
 
 /// The storage a Rust machine of the platform class `class` declares
 /// [`RUST_STORAGE`] as (docs/adr/0086, section 16.3, item 2): `Heap`, grown as
