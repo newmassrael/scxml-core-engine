@@ -47,6 +47,17 @@
 # symbols the interpreter cannot resolve (`__dso_handle`, `__cxa_atexit`, and a
 # word-by-word `memcpy`, for the reason above).
 #
+# WHAT A LANE KEEPS (docs/adr/0250). On its own this gate makes every run and
+# reads no other's answer. The hosted lane names a directory of the checkout in
+# SCE_GENMC_QUEUE_KEPT, and the gate then runs in one of two ways:
+#
+#   * to PLAN, with no SCE_GENMC_QUEUE_PART: every run is named with its key,
+#     one the store (`store/`) answers is judged from the output kept there,
+#     and the rest are shared out into parts (`plan/`). GenMC is not started.
+#   * as a PART, SCE_GENMC_QUEUE_PART its number: the runs of
+#     `plan/part-<number>` are made and judged, and each that ended in an
+#     answer is left as a record (`made/`).
+#
 # Run on a host that has GenMC (`scripts/install_genmc.sh`); the pinned
 # revision's install path derives from the pin, so a host with another
 # revision has no install at all rather than one mistaken for current.
@@ -74,6 +85,19 @@ CXX_SHIM="$CXX_HARNESS_DIR/genmc_cxx_shim.h"
 CXX_MUTATED_HEADERS=(queue.h queue_segmented.h broadcast_log.h)
 UNROLL=20
 WORK="$(mktemp -d)"
+
+# How the gate runs, as the header says: whole, plan or part.
+KEPT_RUNS=scripts/lib/kept_runs.py
+KEPT="${SCE_GENMC_QUEUE_KEPT:-}"
+PART="${SCE_GENMC_QUEUE_PART:-}"
+if [[ -z "$KEPT" ]]; then
+    [[ -z "$PART" ]] || sce_gate_fail "SCE_GENMC_QUEUE_PART names part $PART and SCE_GENMC_QUEUE_KEPT no directory its plan is in"
+    MODE=whole
+elif [[ -z "$PART" ]]; then
+    MODE=plan
+else
+    MODE=part
+fi
 
 # On the way out, end the GenMC runs still going (a failure before the final
 # `wait` leaves them; see THE RUNS, SIDE BY SIDE), then remove the work tree.
@@ -171,19 +195,121 @@ CXX_MUTANTS=(
     "all|s/std::memory_order_acq_rel/std::memory_order_relaxed/g;s/std::memory_order_acquire/std::memory_order_relaxed/g;s/std::memory_order_release/std::memory_order_relaxed/g;s/std::memory_order_seq_cst/std::memory_order_relaxed/g"
 )
 
+# ── THE KEY OF A RUN (docs/adr/0250, D1) ──────────────────────────
+#
+# What a run's answer is a function of: GenMC and the clang it compiles with,
+# each by its version and the digest of the program this gate starts; GenMC's
+# options and the language's standard; and the text the preprocessor makes of
+# the source with the gate's own flags. So a header moves the runs that read what
+# changed in it and no other, and a comment moves none. `__FILE__` and
+# `__LINE__`, which an `assert` writes into that text, are made the same
+# everywhere: they say where a failure stands and not whether there is one, and
+# the file is one of `$WORK`.
+#
+# GenMC gives clang flags of its own beside these. They are a function of its
+# version, and what they can turn is a source that asks for a macro GenMC defines,
+# which the text above would not show, so no source here may ask for one.
+if [[ "$MODE" != whole ]]; then
+    CLANG="${GENMC_CLANG:-/usr/lib/llvm-${GENMC_LLVM_MAJOR:-19}/bin/clang}"
+    [[ -x "$CLANG" ]] || sce_gate_cannot_run "no clang at $CLANG, which names a run by the text it reads"
+    if grep -rnE '^[[:space:]]*#.*__(CONFIG_)?GENMC' "$HARNESS_DIR" "$CXX_HARNESS_DIR" \
+        backends/c/forge-runtime/include backends/c/runtime/include "$CXX_INCLUDE_DIR"; then
+        sce_gate_fail "a source asks for a macro of GenMC's, which the key of a run does not hold"
+    fi
+    GENMC_DIGEST="$(sha256sum "$GENMC")"
+    CLANG_DIGEST="$(sha256sum "$CLANG")"
+    CLANG_VERSION="$("$CLANG" --version | sed -n '1p')"
+    RUN_TOOLS=(--tool "genmc=$GENMC_REV@${GENMC_DIGEST%% *}" --tool "clang=$CLANG_VERSION@${CLANG_DIGEST%% *}")
+fi
+
+# The name the harness loops below gave the run that is being made (`start_run`).
+RUN_ID=""
+
+# The key of `$RUN_ID`, into `$RUN_KEY`: `$1` its source, `$2` the language and its
+# standard, further arguments the compiler flags GenMC is given.
+RUN_KEY=""
+name_run() {
+    local source="$1" standard="$2" text="$WORK/$RUN_ID.i"
+    shift 2
+    "$CLANG" -E -P -D__LINE__=0 '-D__FILE__=""' -Wno-builtin-macro-redefined \
+        "$@" "$source" -o "$text" || sce_gate_fail "$RUN_ID: clang could not read $source"
+    # Where a comment stood the preprocessor leaves the empty line it was on.
+    sed -i '/^[[:space:]]*$/d' "$text"
+    RUN_KEY="$(python3 "$KEPT_RUNS" key "${RUN_TOOLS[@]}" "${GENMC_OPTIONS[@]/#/--argument=}" \
+        "--argument=$standard" --file "source=$text")" || sce_gate_fail "$RUN_ID: the run has no key"
+}
+
+# Whether the log `$1` holds an answer, GenMC having ended with `$GENMC_STATUS`:
+# it explored and found no error, or it explored and named one. Everything else
+# (a source that does not compile, an internal failure, a run that was ended) is
+# no answer, and no record is made of it.
+is_an_answer() {
+    grep -q 'Transformation complete' "$1" || return 1
+    if (( GENMC_STATUS == 0 )); then
+        grep -q 'No errors were detected' "$1"
+    else
+        grep -qE 'Error: ' "$1"
+    fi
+}
+
+# Leaves the run just made as a record, after `$2` seconds, its log `$1`. One that
+# is made again though the store answers it is held to its record first: how it
+# ended, the error it named and the executions it explored.
+keep_run() {
+    local log="$1" seconds="$2" answer="$WORK/$RUN_ID.answer"
+    is_an_answer "$log" || return 0
+    { grep -oE 'Error: [^!]*' "$log" || true
+      grep -E '^Number of (complete|blocked) executions' "$log" || true; } >"$answer"
+    if [[ -e "$KEPT/plan/again/$RUN_KEY.json" ]]; then
+        python3 "$KEPT_RUNS" same --store "$KEPT/plan/again" --key "$RUN_KEY" --status "$GENMC_STATUS" \
+            --answer "$answer" --into "$KEPT/made" \
+            || sce_gate_fail "$RUN_ID: made again, the run did not answer what its record says"
+        echo "  $RUN_ID: made again, and answered what its record says"
+    fi
+    python3 "$KEPT_RUNS" keep --into "$KEPT/made" --key "$RUN_KEY" --name "$RUN_ID" --status "$GENMC_STATUS" \
+        --seconds "$seconds" --workers 1 --answer "$answer" --output "$log" \
+        || sce_gate_fail "$RUN_ID: the run could not be kept"
+}
+
 # Runs GenMC on `$1` into `$2` and leaves GenMC's exit status in `$GENMC_STATUS`.
 # `$3` names the language, `c` or `cxx`; any further arguments are compiler flags
 # placed BEFORE the language's own, which is how a C++ mutant's copy of the
 # headers is found ahead of the real ones.
+#
+# A gate that plans starts no GenMC: a run the store answers is read into `$2` as
+# if it had just been made, and of one it does not answer this returns 1: there is
+# nothing to judge, and the run is named as missing.
 run_genmc() {
-    local source="$1" log="$2" language="$3"
+    local source="$1" log="$2" language="$3" standard started kept
+    local -a flags
     shift 3
-    GENMC_STATUS=0
     case "$language" in
-        c)   "$GENMC" "${GENMC_OPTIONS[@]}" -- "$@" "${INCLUDES[@]}" "$source" >"$log" 2>&1 || GENMC_STATUS=$? ;;
-        cxx) "$GENMC" "${GENMC_OPTIONS[@]}" -- "$@" "${CXX_FLAGS[@]}" "$source" >"$log" 2>&1 || GENMC_STATUS=$? ;;
+        c)   standard=c; flags=("$@" "${INCLUDES[@]}") ;;
+        cxx) standard="$CXX_STANDARD"; flags=("$@" "${CXX_FLAGS[@]}") ;;
         *)   sce_gate_fail "run_genmc: unknown language '$language'" ;;
     esac
+    if [[ "$MODE" != whole ]]; then
+        name_run "$source" "$standard" "${flags[@]}"
+        echo "$RUN_KEY" >"$RUN_DIR/$RUN_ID.key"
+    fi
+    if [[ "$MODE" == plan ]]; then
+        if ! kept="$(python3 "$KEPT_RUNS" read --store "$KEPT/store" --key "$RUN_KEY" --output "$log")"; then
+            : >"$RUN_DIR/$RUN_ID.missing"
+            return 1
+        fi
+        GENMC_STATUS="${kept%% *}"
+        echo "  $RUN_ID: read, it was made at ${kept#* }"
+        return 0
+    fi
+    if [[ "$MODE" == part && "$RUN_KEY" != "${PART_KEYS[$RUN_ID]}" ]]; then
+        sce_gate_fail "$RUN_ID: the plan named ${PART_KEYS[$RUN_ID]} and this part reads $RUN_KEY: the two are not of one tree and one image"
+    fi
+    GENMC_STATUS=0
+    started="$SECONDS"
+    "$GENMC" "${GENMC_OPTIONS[@]}" -- "${flags[@]}" "$source" >"$log" 2>&1 || GENMC_STATUS=$?
+    if [[ "$MODE" == part ]]; then
+        keep_run "$log" "$((SECONDS - started))"
+    fi
 }
 
 # The name a harness is reported under: the C ones by their file's stem, as they
@@ -217,7 +343,7 @@ check_baseline() {
     threads="$(sed -n 's/^\/\* THREADS: \([0-9]*\) \*\/$/\1/p' "$harness")"
     [[ -n "$threads" ]] || sce_gate_fail "$harness has no '/* THREADS: n */' line naming the threads it makes"
 
-    run_genmc "$harness" "$WORK/$name.log" "$language" "$@"
+    run_genmc "$harness" "$WORK/$name.log" "$language" "$@" || return 0
     (( GENMC_STATUS == 0 )) || { cat "$WORK/$name.log"; sce_gate_fail "$name: GenMC found an error in the runtime (status $GENMC_STATUS)"; }
     require_threads "$WORK/$name.log" "$threads"
     grep -q 'No errors were detected' "$WORK/$name.log" || sce_gate_fail "$name: GenMC did not say it found no errors"
@@ -289,39 +415,42 @@ mkdir -p "$RUN_DIR"
 RUN_IDS=()
 PARALLEL="$(sce_build_jobs)"
 
-# ── IN PARTS (ADR 0120, D3) ───────────────────────────────────────
+# ── IN PARTS (docs/adr/0250, D5) ──────────────────────────────────
 #
-# When SCE_GENMC_QUEUE_SHARD names `k/N`, as the lane's jobs and a landing's
-# units do, this gate starts the runs whose place in the order below is k modulo
-# N, and judges everything else as it does whole: every harness is read and every
-# mutant's program is checked to match, in every part. The order is the one the
-# loops below name the runs in, over harnesses listed in the C locale's order
-# (`LC_COLLATE` above), so every part counts the same runs the same way, and the
-# parts are every run once. Whole, the 189 runs took 1006 s of a 1236 s job on
-# a hosted runner, two or three at a time (job 138783228903, 2026-11-24), and
-# one run is seconds, so a part is a third of that.
-SHARD_INDEX=0
-SHARD_COUNT=0
-if [[ -n "${SCE_GENMC_QUEUE_SHARD:-}" ]]; then
-    [[ "$SCE_GENMC_QUEUE_SHARD" =~ ^([0-9]+)/([0-9]+)$ ]] \
-        && (( BASH_REMATCH[1] >= 1 && BASH_REMATCH[1] <= BASH_REMATCH[2] )) \
-        || sce_gate_fail "SCE_GENMC_QUEUE_SHARD is k/N with 1 <= k <= N, got '$SCE_GENMC_QUEUE_SHARD'"
-    SHARD_INDEX="${BASH_REMATCH[1]}"
-    SHARD_COUNT="${BASH_REMATCH[2]}"
-fi
+# A part makes the runs its plan gave it, by name, and judges everything else as
+# the gate does whole: every harness is read and every mutant's program is
+# checked to match, in every part and in the plan. A name of the part that no
+# harness here gives is a red, below.
 RUNS_NAMED=0
+declare -A PART_KEYS=()
+if [[ "$MODE" == part ]]; then
+    [[ -f "$KEPT/plan/part-$PART" ]] || sce_gate_fail "there is no part $PART in $KEPT/plan"
+    while read -r key id; do
+        PART_KEYS["$id"]="$key"
+    done <"$KEPT/plan/part-$PART"
+fi
 
 start_run() {
     local id="$1"
     shift
     RUNS_NAMED=$((RUNS_NAMED + 1))
-    if (( SHARD_COUNT > 0 && (RUNS_NAMED - 1) % SHARD_COUNT != SHARD_INDEX - 1 )); then
+    if [[ "$MODE" == part && -z "${PART_KEYS[$id]:-}" ]]; then
         return 0
     fi
     RUN_IDS+=("$id")
+    # Read by what the run calls, in the subshells started below.
+    RUN_ID="$id"
     while (( $(jobs -pr | wc -l) >= PARALLEL )); do
         wait -n || true
     done
+    if [[ "$MODE" == plan ]]; then
+        {
+            rc=0
+            ( "$@" ) >"$RUN_DIR/$id.out" 2>&1 || rc=$?
+            echo "$rc" >"$RUN_DIR/$id.rc"
+        } &
+        return 0
+    fi
     echo "  $id: started (run $RUNS_NAMED)"
     {
         rc=0
@@ -340,11 +469,15 @@ start_run() {
 mutant_run() {
     local harness="$1" label="$2" source="$3" log="$4" language="$5"
     shift 5
-    run_genmc "$source" "$log" "$language" "$@"
+    run_genmc "$source" "$log" "$language" "$@" || return 0
     judge_mutant "$harness" "$label" "$log"
 }
 
-sce_gate_step "running the GenMC harnesses and their mutants, $PARALLEL at a time"
+if [[ "$MODE" == plan ]]; then
+    sce_gate_step "naming the runs of the GenMC harnesses and their mutants, and reading what is kept"
+else
+    sce_gate_step "running the GenMC harnesses and their mutants, $PARALLEL at a time"
+fi
 
 checked=0
 
@@ -435,11 +568,40 @@ for id in "${RUN_IDS[@]}"; do
     cat "$RUN_DIR/$id.out"
     [[ "$(cat "$RUN_DIR/$id.rc" 2>/dev/null)" == 0 ]] || failed+=("$id")
 done
+
+# The plan is written before a red of what was read is said, so the parts make
+# what is missing beside it.
+if [[ "$MODE" == plan ]]; then
+    mkdir -p "$KEPT/plan"
+    for list in named missing read; do
+        : >"$KEPT/plan/$list"
+    done
+    for id in "${RUN_IDS[@]}"; do
+        [[ -s "$RUN_DIR/$id.key" ]] || sce_gate_fail "$id: the run could not be named, so nothing is planned"
+        run="$(cat "$RUN_DIR/$id.key") $id"
+        echo "$run" >>"$KEPT/plan/named"
+        if [[ -e "$RUN_DIR/$id.missing" ]]; then
+            echo "$run" >>"$KEPT/plan/missing"
+        else
+            echo "$run" >>"$KEPT/plan/read"
+        fi
+    done
+    python3 "$KEPT_RUNS" plan --missing "$KEPT/plan/missing" --read "$KEPT/plan/read" \
+        --store "$KEPT/store" --into "$KEPT/plan" || sce_gate_fail "the missing runs could not be shared out"
+fi
+
 (( ${#failed[@]} == 0 )) || sce_gate_fail "${#failed[@]} of ${#RUN_IDS[@]} GenMC run(s) failed: ${failed[*]}"
 
-if (( SHARD_COUNT > 0 )); then
-    (( ${#RUN_IDS[@]} > 0 )) || sce_gate_fail "part $SHARD_INDEX of $SHARD_COUNT started none of the $RUNS_NAMED run(s)"
-    echo "genmc-queue: part $SHARD_INDEX of $SHARD_COUNT, ${#RUN_IDS[@]} of the $RUNS_NAMED run(s) of $checked harness(es), pass and catch every required mutant"
-else
-    echo "genmc-queue: $checked harness(es) pass and every required mutant is caught"
-fi
+case "$MODE" in
+    whole)
+        echo "genmc-queue: $checked harness(es) pass and every required mutant is caught"
+        ;;
+    plan)
+        echo "genmc-queue: $checked harness(es), $RUNS_NAMED run(s) named; what was read passes and catches every required mutant"
+        ;;
+    part)
+        (( ${#RUN_IDS[@]} == ${#PART_KEYS[@]} )) \
+            || sce_gate_fail "part $PART names ${#PART_KEYS[@]} run(s) and the harnesses give ${#RUN_IDS[@]} of them"
+        echo "genmc-queue: part $PART, ${#RUN_IDS[@]} of the $RUNS_NAMED run(s) of $checked harness(es), pass and catch every required mutant"
+        ;;
+esac

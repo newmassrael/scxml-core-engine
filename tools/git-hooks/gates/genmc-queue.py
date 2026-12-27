@@ -18,11 +18,13 @@
 {
     "workflows": ["genmc-queue.yml"],
     "runner_workflow": True,
-    # Its script starts every N-th of its runs when SCE_GENMC_QUEUE_SHARD
-    # names `k/N` ("IN PARTS" in scripts/gates/genmc-queue.sh), as the lane's
-    # three jobs do: whole, the 189 runs took 1006 s on a hosted runner (job
-    # 138783228903). A plan makes one unit per part (`shard_count`).
-    "shard_env": "SCE_GENMC_QUEUE_SHARD",
+    # What its lane sets for it, handed into the image (`container_env`): the
+    # directory of the runs the lane keeps, the part a job makes of the ones it
+    # lacks and the run of the lane that makes them ("WHAT A LANE KEEPS" in
+    # scripts/gates/genmc-queue.sh, docs/adr/0250). Not a `shard_env`: how many
+    # parts there are is the lane's plan of that run, so the gate anywhere else
+    # makes every run.
+    "container_env": ["SCE_GENMC_QUEUE_KEPT", "SCE_GENMC_QUEUE_PART", "SCE_KEPT_RUNS_AT"],
     # What the gate reads, and no wider: the runtime headers GenMC compiles
     # (the C11 inbox's among them), the harnesses, and the hosted atomics
     # every C harness includes whole.
@@ -47,8 +49,11 @@
         "backends/cpp/forge-runtime/include/sce/forge/queue.h",
         "backends/cpp/forge-runtime/include/sce/forge/queue_segmented.h",
         "backends/cpp/forge-runtime/include/sce/forge/broadcast_log.h",
+        "backends/cpp/forge-runtime/include/sce/forge/queue_rings.h",
         "backends/cpp/forge-runtime/tests/genmc/**",
         "scripts/install_genmc.sh",
+        # What names, reads and keeps a run.
+        "scripts/lib/kept_runs.py",
     ],
     "ci_only": "72s measured 2026-10-10 on a host that has GenMC, and the "
                "host is the constraint: GenMC is built from source at the "

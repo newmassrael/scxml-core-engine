@@ -1,8 +1,8 @@
 # ADR 0250 — A run of a model checker is judged once for what it reads: a lane keeps the runs of main by a key of the run and not of the judge, says each answer it reads with the run it came from, and shares out only what is missing
 
-- Status: Accepted (2026-12-27), with what the review asked written into D1, D3 and the order. Nothing is built. The
-  two commits beside this record make each run say that it starts, that it ends and how long it took, which every
-  figure below that is missing needs.
+- Status: Accepted (2026-12-27), with what the review asked written into D1, D3 and the order. Built: each run of the
+  two lanes says that it starts, that it ends and how long it took, and `genmc-queue` keeps its runs
+  (`scripts/lib/kept_runs.py`, `scripts/gates/genmc-queue.sh`). Not built: the same of `formal-models`.
 - Date: 2026-12-27
 - Amends, when built: ADR 0230 D2 (what a key holds) and D5 ("no lane reads the store"), for the store of a lane alone;
   ADR 0120 D3 (parts of a fixed count) for the two lanes named here.
@@ -42,7 +42,11 @@ admitted by, so a key says which tool answered. That a kept output is judged by 
 a stored output that passes turns red when the reading of it is changed, and no checker is started for it.
 
 For GenMC the staged file is the text `clang -E -P` gives of the harness or mutant with the gate's flags, so a header
-moves the runs that read what changed in it, and a comment moves none.
+moves the runs that read what changed in it, and a comment moves none. An `assert` writes its file and its line into
+that text, which would make a new key of every directory the gate works in and of every line added above, so both are
+one constant in the text a run is named by. GenMC gives clang flags of its own, which its version fixes; a source that
+asked for a macro of GenMC's could read them and the key would not show it, so the gate refuses one. The digest of
+GenMC and of clang is that of the program the gate starts.
 
 A run that is asked for a graph, whose answer is not its output alone, is made every time.
 

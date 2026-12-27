@@ -84,6 +84,10 @@
         # vendors nothing.
         "scripts/gates/web-vendor-licenses.sh",
         "scripts/gates/codegen-build.sh",
+        # The gate `a_lane_keeps_the_runs_it_made` runs over a checkout of its
+        # own, and what names, reads and keeps the runs of a model checker.
+        "scripts/gates/genmc-queue.sh",
+        "scripts/lib/kept_runs.py",
         "docs/SCE_ACCEPTED_SUBSET.md",
         "schemas/**",
         "apis/**",

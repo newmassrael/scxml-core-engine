@@ -118,6 +118,10 @@ on:
       # vendors nothing.
       - 'scripts/gates/web-vendor-licenses.sh'
       - 'scripts/gates/codegen-build.sh'
+      # The gate `a_lane_keeps_the_runs_it_made` runs over a checkout of its
+      # own, and what names, reads and keeps the runs of a model checker.
+      - 'scripts/gates/genmc-queue.sh'
+      - 'scripts/lib/kept_runs.py'
       # The Kotlin runtime jars the statechart smoke tests compile against
       # are built here with Gradle, whose version catalog, wrapper and
       # settings live at the root rather than under backends/.
@@ -500,6 +504,10 @@ on:
       # vendors nothing.
       - 'scripts/gates/web-vendor-licenses.sh'
       - 'scripts/gates/codegen-build.sh'
+      # The gate `a_lane_keeps_the_runs_it_made` runs over a checkout of its
+      # own, and what names, reads and keeps the runs of a model checker.
+      - 'scripts/gates/genmc-queue.sh'
+      - 'scripts/lib/kept_runs.py'
       # The Kotlin runtime jars the statechart smoke tests compile against
       # are built here with Gradle, whose version catalog, wrapper and
       # settings live at the root rather than under backends/.
