@@ -15,9 +15,9 @@
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-forge-conformance --features alloc --test forge_source_round_trip
+mutation_tests -p sce-forge-conformance --features alloc --test forge_source_round_trip --test numerical_conformance
 mutation_targets sce-build/crates/emit/src/forge/generator/rust_source.rs sce-build/src/forge/encode_plan.rs
-mutation_oracles backends/rust/forge-conformance/tests/forge_source_round_trip.rs
+mutation_oracles backends/rust/forge-conformance/tests/forge_source_round_trip.rs tests/forge/conformance/numerical_reference.json
 
 mutation_case "an input is read with the wrong polarity" <<'PY'
 edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
@@ -38,7 +38,8 @@ PY
 # A round reported the case INCONCLUSIVE for that reason (run 41415818510).
 
 # A value that says nothing of an input disagrees with nothing (§6 R4e). Refused
-# instead, every chain with a unit or a number entry refuses a frame it decoded.
+# instead, `codec_some_arms_say_parent` refuses every value of its plain arm,
+# whose bytes the catalog holds.
 mutation_case "a value that says nothing of an input is refused" <<'PY'
 edit("sce-build/crates/emit/src/forge/generator/rust_source.rs",
      r'''                format!("{read}.is_some_and(|_s| _s != {value})")''',

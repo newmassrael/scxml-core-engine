@@ -13387,7 +13387,9 @@ fn the_generated_codecs_document_with_no_broken_link() {
 /// The growable profile holds a field in a type that names `{ usize::MAX }` as
 /// its bound. Full debug info describes a type's arguments, so a type that
 /// carried that bound as an array would stop every consumer on cargo's default
-/// dev profile while a build at reduced debug info compiled it.
+/// dev profile while a build at reduced debug info compiled it. A generated
+/// codec is written over any profile, so the types are laid out only where a
+/// consumer names `Heap`: the function below that decodes at it.
 #[test]
 fn a_growable_field_compiles_at_the_debug_info_a_consumer_builds_with() {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -13398,15 +13400,15 @@ fn a_growable_field_compiles_at_the_debug_info_a_consumer_builds_with() {
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).expect("mkdir fixture");
-    for (file, kind) in [
-        ("codec_growable_bytes.scxml", "bytes"),
-        ("codec_growable_text.scxml", "string"),
+    for (name, kind) in [
+        ("codec_growable_bytes", "bytes"),
+        ("codec_growable_text", "string"),
     ] {
         let source = format!(
             r#"<?xml version="1.0"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big">
+       sce:kind="codec" sce:default-endian="big" name="{name}">
   <datamodel>
     <sce:field id="len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
     <sce:field id="payload" sce:type="{kind}" sce:byte="1" sce:bit-size="length-ref"
@@ -13414,14 +13416,27 @@ fn a_growable_field_compiles_at_the_debug_info_a_consumer_builds_with() {
   </datamodel>
 </scxml>"#
         );
-        std::fs::write(dir.join(file), source).expect("write fixture");
+        std::fs::write(dir.join(format!("{name}.scxml")), source).expect("write fixture");
     }
     let set = ["codec_growable_bytes.scxml", "codec_growable_text.scxml"];
+    const CONSUMER: &str = r#"// Injected by a_growable_field_compiles_at_the_debug_info_a_consumer_builds_with.
+use crate::codec_growable_bytes::CodecGrowableBytesIn;
+use crate::codec_growable_text::CodecGrowableTextIn;
+use ::sce_forge_runtime::codec::{CodecError, Heap, SceCursor};
+
+pub fn bytes(frame: &[u8]) -> Result<CodecGrowableBytesIn<Heap>, CodecError> {
+    CodecGrowableBytesIn::<Heap>::decode(&mut SceCursor::new(frame))
+}
+
+pub fn text(frame: &[u8]) -> Result<CodecGrowableTextIn<Heap>, CodecError> {
+    CodecGrowableTextIn::<Heap>::decode(&mut SceCursor::new(frame))
+}
+"#;
 
     rustc_run_codec_set(
         &dir,
         &set,
-        &[],
+        &[("growing_consumer.rs", CONSUMER)],
         "growable_full_debug_info",
         "build",
         RustcProfile::AllocFullDebugInfo,

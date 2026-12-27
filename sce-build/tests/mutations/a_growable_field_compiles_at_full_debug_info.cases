@@ -8,7 +8,8 @@
 # carried `N` as a marker array compiles at reduced debug info, which is what a
 # build machine and the disk-bound CI lane use, and is refused at the full debug
 # info of cargo's default dev profile. The test states that level itself, so its
-# verdict does not depend on who runs it.
+# verdict does not depend on who runs it, and decodes each codec at `Heap` in a
+# function of its own: a codec written over any profile lays out neither type.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
