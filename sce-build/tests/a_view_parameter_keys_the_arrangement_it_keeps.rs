@@ -405,6 +405,20 @@ fn a_parameter_states_who_may_name_a_value_of_it() {
     )
     .expect_err("the parameter is of its column's type");
     assert_eq!(code_of(&refusal), DiagnosticCode::ViewParameterTypeMismatch);
+    // Of its column's type and not of a tuple's object's, it is the object of none.
+    let due = std::fs::read_to_string(fixture("seated_tasks.scxml"))
+        .expect("the fixture reads")
+        .replace(
+            "<sce:param name=\"project\" type=\"uint64\">",
+            "<sce:param name=\"project\" type=\"uint32\">",
+        )
+        .replace("t.row.project === $project", "t.row.due === $project");
+    let refusal = read_text(&due, &fixture("seated_tasks.scxml"))
+        .expect_err("a due date is the object of no tuple");
+    assert!(
+        refusal.error.to_string().contains("a tuple's object"),
+        "{refusal:?}"
+    );
     // Nobody stands in a relation of a view with no viewer.
     let public = std::fs::read_to_string(fixture("seated_tasks.scxml"))
         .expect("the fixture reads")
