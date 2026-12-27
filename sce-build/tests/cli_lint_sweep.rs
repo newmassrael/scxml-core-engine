@@ -225,6 +225,25 @@ fn wire_codes(stderr: &str) -> Vec<String> {
         .collect()
 }
 
+/// The classes of platform a deployment places a machine on (`--platform-class`,
+/// docs/adr/0086, section 16.3). No sweep knows which one a document is of, and a
+/// document whose event holds more than a stack does is of an application
+/// processor's alone, whose machine keeps its collections on the heap.
+const PLATFORM_CLASSES: [&str; 2] = ["ap", "mcu"];
+
+/// Whether a backend generates `document` for a machine of some class of platform.
+fn accepted_on_a_platform(document: &str) -> bool {
+    PLATFORM_CLASSES.iter().any(|class| {
+        let out = Command::new(sce_codegen_bin())
+            .args(["check", document, "--error-format=json", "--platform-class"])
+            .arg(class)
+            .current_dir(common::corpus::repo_root())
+            .output()
+            .expect("spawn sce-codegen");
+        verdicts(&String::from_utf8_lossy(&out.stdout)).1
+    })
+}
+
 fn check(document: &str, lint: bool) -> Run {
     let mut args = vec!["check", document, "--error-format=json"];
     if lint {
@@ -243,7 +262,7 @@ fn check(document: &str, lint: bool) -> Run {
 }
 
 /// A machine this repository authors passes its own lints, and at least
-/// one backend accepts it.
+/// one backend accepts it, on the platform of some deployment.
 ///
 /// ⚠ THE SECOND HALF IS NOT IMPLIED BY THE FIRST. Without `--language`
 /// the per-backend verdict rides the manifest and the exit stays 0
@@ -309,7 +328,8 @@ fn every_authored_machine_is_lint_clean() {
                                     )),
                                 }
                             } else {
-                                let (refused, accepted) = verdicts(&linted.stdout);
+                                let (refused, unplaced) = verdicts(&linted.stdout);
+                                let accepted = unplaced || accepted_on_a_platform(document);
                                 let listed = REFUSED_BY_EVERY_BACKEND
                                     .iter()
                                     .find(|(path, _, _)| *path == document);
@@ -332,7 +352,8 @@ fn every_authored_machine_is_lint_clean() {
                                         }
                                     }
                                     None if !accepted => found.push(format!(
-                                        "{document}: no backend accepts it\n{}",
+                                        "{document}: no backend accepts it, on any class of \
+                                         platform; on none named:\n{}",
                                         refusals(document, &refused)
                                     )),
                                     None => {}
