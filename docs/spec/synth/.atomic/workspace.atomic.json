@@ -4855,11 +4855,6 @@
         },
         {
           "file": "sce-build/src/forge/diagnostic.rs",
-          "symbol": "must_be_listed",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/forge/diagnostic.rs",
           "symbol": "non_overlap_class",
           "kind": "implements"
         },
@@ -6173,11 +6168,6 @@
         {
           "file": "sce-build/src/forge/diagnostic.rs",
           "symbol": "cli_golden_entries",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/forge/diagnostic.rs",
-          "symbol": "must_be_listed",
           "kind": "implements"
         },
         {
@@ -8506,6 +8496,18 @@
       "target_kind": "section",
       "target_id": "synth-6.2.6",
       "reason": "the command line and the C interface moved to sce-build/crates/facade, the library of sce-build (docs/adr/0245), with their citations"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "The helper left diagnostic.rs: the list of codes is held to the enum's declaration by all_diagnostic_codes_is_exhaustive"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-6.2.6",
+      "reason": "The helper left diagnostic.rs: the list of codes is held to the enum's declaration by all_diagnostic_codes_is_exhaustive"
     }
   ],
   "frames": {},
