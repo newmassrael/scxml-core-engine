@@ -8,6 +8,8 @@
 //! page is never told a variable the machine keeps to itself. What a node does with it is held
 //! by `sce-rust-mesh`'s `page` module and the browser node's kit.
 
+use crate::common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -20,10 +22,7 @@ fn fixtures() -> PathBuf {
 }
 
 fn scratch(label: &str) -> PathBuf {
-    let dir =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{label}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let dir = common::scratch::directory(label);
     dir
 }
 

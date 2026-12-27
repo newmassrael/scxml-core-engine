@@ -16,7 +16,7 @@
 //! * A text past the bound of `ascii_lower` is refused and not cut.
 //! * The order asks for no failure: every index it reads is proved.
 
-mod common;
+use crate::common;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

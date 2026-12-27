@@ -11,7 +11,7 @@
 //! one table of what is lowered holds no union (`ComposedLowering::of`)
 //! refuses the variable by its own name.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

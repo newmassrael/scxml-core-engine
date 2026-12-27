@@ -25,7 +25,8 @@
 //
 //   * Does every target that needs the binary say so? That is the
 //     manifest, and getting it wrong costs a run-time death or a false
-//     pass.
+//     pass. It is asked of each test file, whose target is the group that
+//     names it (`tests/groups`): a target needs what its files do.
 //   * Does every command that reaches such a target turn the feature on?
 //     That is the lanes, and it is the cost of fixing the first: cargo
 //     drops a target whose `required-features` are unmet WITHOUT
@@ -53,8 +54,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
-mod common;
+use crate::common;
 use common::gate_selectors::repo_root;
+use common::test_groups::TestFile;
 
 // `code_only` is called by its full path rather than imported. The mutation
 // that matters here is the one that stops stripping prose, and with a `use`
@@ -96,104 +98,64 @@ const COMMAND_TREES: &[&str] = &["scripts", ".github/workflows"];
 /// Command-carrying files that are not inside those trees.
 const COMMAND_FILES: &[&str] = &["tools/git-hooks/pre-push"];
 
-/// Integration-test sources of this package, as `(target name, text)`.
-///
-/// The target name of an auto-discovered test is its file stem, and the
-/// explicit `[[test]]` entries in the manifest use the same spelling, so
-/// one name joins the two sides.
-fn test_sources() -> Vec<(String, String)> {
-    let dir = repo_root().join("sce-build/tests");
-    let mut out: Vec<(String, String)> = fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("read {}: {}", dir.display(), e))
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-        .map(|p| {
-            let stem = p
-                .file_stem()
-                .expect("a source file has a stem")
-                .to_string_lossy()
-                .into_owned();
-            let text =
-                fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {}", p.display(), e));
-            (stem, text)
-        })
-        .collect();
-    out.sort();
-    assert!(
-        out.len() > 100,
-        "found {} integration source(s); the directory read is broken, not the tree",
-        out.len()
-    );
-    out
-}
-
-/// Targets whose code — not whose prose — reaches the binary.
+/// Test files of this package whose code, and not whose prose, reaches the
+/// binary.
 ///
 /// Comments are stripped first. Several of these files explain the
 /// feature gate in a comment that names the env var, and a scan that
 /// counted those would be reading the explanation instead of the code,
 /// which is the mistake `common::rust_source` exists to prevent.
-fn binary_driven_targets() -> BTreeSet<String> {
+fn binary_driven_files() -> BTreeSet<String> {
     let call = without_spaces(&binary_macro_call());
-    test_sources()
+    let files = files_of_this_package();
+    assert!(
+        files.len() > 100,
+        "found {} integration source(s); the reading of the tests is broken, not the tree",
+        files.len()
+    );
+    files
         .into_iter()
-        .filter(|(_, text)| without_spaces(&common::rust_source::code_only(text)).contains(&call))
-        .map(|(name, _)| name)
+        .filter(|file| {
+            let text = fs::read_to_string(&file.path)
+                .unwrap_or_else(|e| panic!("read {}: {}", file.path.display(), e));
+            without_spaces(&common::rust_source::code_only(&text)).contains(&call)
+        })
+        .map(|file| file.name.clone())
+        .collect()
+}
+
+/// The integration tests of this package, each with the target that runs it.
+fn files_of_this_package() -> Vec<&'static TestFile> {
+    common::test_groups::files()
+        .iter()
+        .filter(|file| file.package == env!("CARGO_PKG_NAME"))
+        .collect()
+}
+
+/// Whether the target that runs `file` declares that it needs the feature.
+///
+/// The features are cargo's reading of the manifest, and they are a target's:
+/// the files a target compiles as its modules have them alike.
+fn is_gated(file: &TestFile) -> bool {
+    file.required_features.iter().any(|f| f == FEATURE)
+}
+
+/// Test files a target the manifest declares as needing the feature runs.
+fn declared_files() -> BTreeSet<String> {
+    files_of_this_package()
+        .into_iter()
+        .filter(|file| is_gated(file))
+        .map(|file| file.name.clone())
         .collect()
 }
 
 /// Targets the manifest declares as needing the feature.
-///
-/// Parsed rather than pattern-matched over the whole file so that a
-/// `required-features` belonging to a `[[bin]]` or `[[bench]]` cannot be
-/// read as a test's.
 fn declared_targets() -> BTreeSet<String> {
-    let path = repo_root().join("sce-build/Cargo.toml");
-    let manifest =
-        fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-
-    let mut out = BTreeSet::new();
-    let mut in_test = false;
-    let mut name: Option<String> = None;
-    let mut gated = false;
-
-    let close = |name: &mut Option<String>, gated: &mut bool, out: &mut BTreeSet<String>| {
-        if let Some(n) = name.take() {
-            if *gated {
-                out.insert(n);
-            }
-        }
-        *gated = false;
-    };
-
-    for line in manifest.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') {
-            close(&mut name, &mut gated, &mut out);
-            in_test = trimmed == "[[test]]";
-            continue;
-        }
-        if !in_test {
-            continue;
-        }
-        if let Some(rest) = trimmed.strip_prefix("name") {
-            if let Some((_, value)) = rest.split_once('=') {
-                name = Some(value.trim().trim_matches('"').to_string());
-            }
-        }
-        if let Some(rest) = trimmed.strip_prefix("required-features") {
-            if let Some((_, value)) = rest.split_once('=') {
-                gated = value.split(',').any(|f| {
-                    f.trim().trim_matches(|c: char| {
-                        c == '[' || c == ']' || c == '"' || c.is_whitespace()
-                    }) == FEATURE
-                });
-            }
-        }
-    }
-    close(&mut name, &mut gated, &mut out);
-    out
+    files_of_this_package()
+        .into_iter()
+        .filter(|file| is_gated(file))
+        .map(|file| file.target.clone())
+        .collect()
 }
 
 /// Every tracked file under the command trees, plus the named ones.
@@ -520,18 +482,19 @@ fn sweeps_the_package(cmd: &str) -> bool {
 
 #[test]
 fn every_target_that_spawns_the_binary_declares_the_feature() {
-    let driven = binary_driven_targets();
-    let declared = declared_targets();
+    let driven = binary_driven_files();
+    let declared = declared_files();
     assert!(
         !driven.is_empty(),
-        "no target was found to spawn the binary — the scan is broken, not the tree"
+        "no test was found to spawn the binary — the scan is broken, not the tree"
     );
 
     let undeclared: Vec<&String> = driven.difference(&declared).collect();
     assert!(
         undeclared.is_empty(),
-        "{} of {} target(s) that spawn `sce-codegen` do not declare \
-         `required-features = [\"{FEATURE}\"]` in sce-build/Cargo.toml.\n\
+        "{} of {} test file(s) that spawn `sce-codegen` are run by a target \
+         that does not declare `required-features = [\"{FEATURE}\"]` in \
+         sce-build/Cargo.toml.\nName each in a group that does (`tests/groups`). \
          Without it cargo builds the target with the binary absent, so the \
          target dies on `NotFound` — or passes on a stale binary left by an \
          earlier build, which is how this stayed unseen.\n{}",
@@ -547,19 +510,20 @@ fn every_target_that_spawns_the_binary_declares_the_feature() {
 
 #[test]
 fn no_target_declares_the_feature_it_does_not_need() {
-    let driven = binary_driven_targets();
-    let declared = declared_targets();
+    let driven = binary_driven_files();
+    let declared = declared_files();
 
     let spurious: Vec<&String> = declared.difference(&driven).collect();
     assert!(
         spurious.is_empty(),
-        "{} declared target(s) require `{FEATURE}` without reaching \
-         `{BIN_ENV}`.\n\
+        "{} test file(s) are run by a target that requires `{FEATURE}` \
+         and do not reach `{BIN_ENV}`.\n\
+         Name each in a group that requires nothing (`tests/groups`). \
          A declaration cargo cannot justify is not free: an unmet feature \
          drops the target silently, so a target gated for no reason is one \
          that stops running the moment a lane spells its features \
          differently.\n\
-         If a target genuinely needs the feature for something other than \
+         If a test genuinely needs the feature for something other than \
          the binary — a `cfg(feature)` item in the library, say — then this \
          gate has a second kind of member and must learn to name it, rather \
          than being given an exemption list.\n{}",

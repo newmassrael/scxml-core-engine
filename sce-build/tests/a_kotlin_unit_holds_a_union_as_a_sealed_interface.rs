@@ -20,7 +20,7 @@
 //! A case whose Kotlin class would be another's, and a case that holds a
 //! record no unit declares a class for, are refused by name.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

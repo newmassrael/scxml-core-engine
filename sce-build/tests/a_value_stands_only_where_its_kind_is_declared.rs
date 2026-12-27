@@ -35,7 +35,7 @@
 //! which a count reads as "takes none": the rule refused the one correct
 //! call and admitted no wrong one.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

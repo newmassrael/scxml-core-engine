@@ -18,7 +18,7 @@
 //! up rustc and catches the template-layer regressions that matter
 //! for codegen correctness.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};

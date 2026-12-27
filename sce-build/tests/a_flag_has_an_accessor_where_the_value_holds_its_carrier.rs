@@ -22,7 +22,7 @@
 //! where the value holds no length, and a field a gate decides has none on any
 //! backend, since the value holds an optional number of it. Swift prints none.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -17,7 +17,7 @@
 // expected to install every backend's toolchain; local dev machines
 // without one toolchain should not be blocked.
 
-mod common;
+use crate::common;
 
 use sce_build::toolchain;
 use std::path::{Path, PathBuf};

@@ -21,7 +21,7 @@
 // backend's toolchain; local dev machines without one toolchain
 // should not be blocked.
 
-mod common;
+use crate::common;
 
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;

@@ -14,25 +14,21 @@
 // printed via `eprintln!` instead of routed through
 // `ErrorFormat::emit_and_exit`) surfaces loudly.
 
+use crate::common;
+
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
 }
-
-static SCRATCH_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Scoped scratch directory under `target/`. Holds the SCXML + deploy.yaml
 /// side-files for a single test and deletes them on drop.
 struct ScratchDir(PathBuf);
 impl ScratchDir {
     fn new(label: &str) -> Self {
-        let id = SCRATCH_ID.fetch_add(1, Ordering::SeqCst);
-        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-        let dir = root.join(format!("{label}-{}-{id}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let dir = common::scratch::directory(label);
         ScratchDir(dir)
     }
     fn path(&self) -> &std::path::Path {

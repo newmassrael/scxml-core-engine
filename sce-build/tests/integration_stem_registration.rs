@@ -29,7 +29,7 @@
 //! which stems a backend drives reads the same table, and a copy of it in
 //! this file would be a second answer.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

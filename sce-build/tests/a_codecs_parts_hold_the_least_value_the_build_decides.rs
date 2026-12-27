@@ -14,7 +14,7 @@
 //! body and whose default arm holds the pair of a tag and a body whose arm the
 //! bits of the tag name, so its least value is the default arm's.
 
-mod common;
+use crate::common;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

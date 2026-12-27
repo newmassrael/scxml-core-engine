@@ -19,7 +19,7 @@
 //! message text: the code is what a consumer dispatches on, and the row is
 //! what lets an author find the line.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

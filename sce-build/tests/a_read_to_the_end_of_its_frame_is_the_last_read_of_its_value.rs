@@ -9,7 +9,7 @@
 //! Kotlin, the Go, the Python and the Swift printer print both; every other
 //! backend refuses a codec whose encode makes the test by name.
 
-mod common;
+use crate::common;
 
 use sce_build::forge::error::{ForgeError, GenerateError};
 use sce_build::generator::Language;

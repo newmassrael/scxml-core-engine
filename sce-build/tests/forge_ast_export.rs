@@ -33,7 +33,7 @@
 // coverage given how few constraints the schema actually carries
 // beyond `additionalProperties: true` at inner-shape level).
 
-mod common;
+use crate::common;
 
 use sce_build::forge::ast_export::{
     write_envelope, ForgeAstEnvelope, FORGE_AST_SCHEMA_STATUS, FORGE_AST_WIRE_VERSION,

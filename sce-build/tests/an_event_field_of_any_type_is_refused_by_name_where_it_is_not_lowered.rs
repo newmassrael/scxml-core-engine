@@ -30,7 +30,7 @@
 //!   optional such record, by its row's `records`, and a variable that lists
 //!   such records, by its row's `record_lists`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

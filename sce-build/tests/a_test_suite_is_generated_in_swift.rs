@@ -18,7 +18,7 @@
 //! `swift-static-datamodel`, which the package's build writes) and runs the suite through
 //! `SceTestProfile.runSuite`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

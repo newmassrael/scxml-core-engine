@@ -35,7 +35,7 @@
 //! and a reader of a record's bytes with the two units the writer calls, and
 //! the generics a test writes itself over `common::generic_documents`.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;

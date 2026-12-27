@@ -26,7 +26,7 @@
 // program that does name the table and in which both are found, so the
 // measurement is one that can fail.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

@@ -110,7 +110,7 @@
 //! seams and the machines that tree compiles the bodies of the seams with
 //! ([`the_bazel_smoke_generates_the_seams_its_bodies_define`]).
 
-mod common;
+use crate::common;
 
 use common::cmake_text::cmake_code;
 

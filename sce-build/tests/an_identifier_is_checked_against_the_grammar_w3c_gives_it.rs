@@ -34,7 +34,7 @@
 //!    grammar refuses nothing here" is re-measured against the tree rather
 //!    than carried as a number in a document.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

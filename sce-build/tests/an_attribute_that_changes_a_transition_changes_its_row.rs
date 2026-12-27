@@ -31,7 +31,7 @@
 //! moves with it and the rule would be asked about nodes the mutation did not
 //! touch.
 
-mod common;
+use crate::common;
 
 use common::row_oracle::{at, parse, parse_fixture, sites, SCXML_NS};
 use sce_build::transition_table::{transition_table, TransitionRow};

@@ -17,7 +17,7 @@
 //! `scripts/materialize.sh kotlin-static-datamodel`) and runs the suite through
 //! `com.sce.runtime.test.runSuite`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

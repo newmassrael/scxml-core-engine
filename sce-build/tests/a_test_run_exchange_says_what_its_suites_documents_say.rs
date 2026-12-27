@@ -13,7 +13,7 @@
 //! configuration's maps hand the system adapter. The names a refusal gives, and
 //! what a run says crossed, are held to the same documents.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

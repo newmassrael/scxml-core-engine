@@ -15,7 +15,7 @@
 //!
 //! The generated text is read by the first test. The second compiles it and runs it.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::Command;

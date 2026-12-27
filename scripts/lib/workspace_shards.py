@@ -79,7 +79,9 @@
 # HOW THE UNITS ARE SPREAD. Longest first, each to the shard with the least
 # work so far (the longest-processing-time rule), by the seconds the last
 # measurement gave each unit; one it did not see is given the median of those it
-# did. A stale cost moves a unit to another shard and changes nothing about which
+# did. A target that compiles several test files (scripts/lib/test_groups.py)
+# and that no run has measured is given the sum of its files' seconds, which is
+# the most it can take: its files' tests share its threads. A stale cost moves a unit to another shard and changes nothing about which
 # units run, so the tables below are a matter of balance only. Re-measure after a
 # change of the suite's shape with `--measure` on a job log of the unsharded
 # lane, or on the logs of every shard of a sharded one put together.
@@ -108,11 +110,15 @@ from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_groups  # noqa: E402  (the sibling helper)
+
 # The script that runs the regeneration's steps, as an action of bx.toml names it.
 REGEN_SCRIPT = "scripts/regen_all_committed_trees.sh"
 
 # Seconds per unit, from the run of 293defb01c (job 132834013098, 2026-11-15),
-# the units of a minute or more. `core` is the library and binary unit tests of
+# the units of a minute or more. A test file that has since become a module of a
+# group keeps the seconds it took as a target of its own (`cost_of_tests`). `core` is the library and binary unit tests of
 # every package together.
 MEASURED_SECONDS: dict[str, float] = {
     "a_cpp_kind_keeps_an_authors_names_apart_from_its_own": 1574,
@@ -259,6 +265,27 @@ def unit_name(unit: str) -> str:
 
 def cost_by(table: dict[str, float], unmeasured: float) -> Cost:
     return lambda unit: table.get(unit_name(unit), unmeasured)
+
+
+def cost_of_tests(table: dict[str, float], unmeasured: float,
+                  files: dict[str, list[str]]) -> Cost:
+    """The cost of a test target, `files` naming the files of each that compiles
+    several: what the table says of the target, or of its files together."""
+    def cost(unit: str) -> float:
+        name = unit_name(unit)
+        if name in table:
+            return table[name]
+        return sum(table.get(file, unmeasured) for file in files.get(name, [name]))
+    return cost
+
+
+def files_of_groups(metadata: dict) -> dict[str, list[str]]:
+    """The files of each target of the workspace that compiles several."""
+    found: dict[str, list[str]] = {}
+    for _, targets in test_groups.packages(metadata).items():
+        for file, (target, _) in targets[1].items():
+            found.setdefault(target, []).append(file)
+    return found
 
 
 def cargo_metadata(features: str | None) -> dict:
@@ -564,7 +591,7 @@ def measure(log_path: str) -> dict[str, float]:
             if match:
                 at = datetime.datetime.fromisoformat(match.group(1)[:26])
                 what = match.group(2)
-                unit = what[len("tests/"):-len(".rs")] \
+                unit = Path(what).stem \
                     if what.startswith("tests/") and what.endswith(".rs") else CORE
                 marks.append((at, unit))
     for (at, unit), (after, _) in zip(marks, marks[1:]):
@@ -618,6 +645,10 @@ def self_test() -> int:
     spread = shards(suite, 4, package)
     check(not any(CORE in s and "test w3c" in s for s in spread),
           "the two largest units of sce-rust-tests go to two shards")
+    grouped = cost_of_tests({"long": 90, "read": 5}, 0.5,
+                            {"group": ["long", "short"], "read": ["long"]})
+    check([grouped(f"test {n}") for n in ("group", "read", "long", "alone")]
+          == [90.5, 5, 90, 0.5], "a group costs its files, unless a run measured it")
     check(unit_name("test w3c") == "w3c" and unit_name("step specs") == "specs"
           and unit_name(CORE) == CORE, "a unit's name is read past its kind")
 
@@ -643,7 +674,7 @@ def self_test() -> int:
     hygiene = REPO_ROOT / "scripts/gates/tree-hygiene.sh"
     if hygiene.is_file():
         named = gate_targets(hygiene.read_text(encoding="utf-8"))
-        check("test hook_ci_parity" in named and len(named) > 50,
+        check("test hook_ci_parity" in named and len(named) > 20,
               f"tree-hygiene.sh names {len(named)} target(s); the reading broke")
         gate_cost = cost_by(GATE_SECONDS["scripts/gates/tree-hygiene.sh"],
                             GATE_UNMEASURED_SECONDS)
@@ -734,7 +765,6 @@ def self_test() -> int:
                   == sorted(action.get("outputs", [])),
                   f"the outputs of [actions.{name}] are each of one of its steps {named}")
 
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         from ctest_shards import verify  # noqa: E402  (the sibling helper)
 
         plan = plan_of(regen, 3, regen_cost)
@@ -778,12 +808,14 @@ def self_test() -> int:
             "    Regenerating the forge conformance goldens: 374s",
             "2026-11-25T01:26:36.1000000Z      Running unittests src/lib.rs (target/x)",
             "2026-11-25T01:26:46.1000000Z      Running tests/w3c.rs (target/y)",
-            "2026-11-25T01:26:50.1000000Z      Running tests/zz.rs (target/z)",
+            "2026-11-25T01:26:50.1000000Z      Running tests/groups/names.rs (target/z)",
+            "2026-11-25T01:26:53.1000000Z      Running tests/zz.rs (target/z)",
         ]) + "\n", encoding="utf-8")
         seconds = measure(str(log))
         check(seconds.get("runtime-kotlin") == 4 and seconds.get("forge-goldens") == 374,
               f"the stages of each step are summed: {seconds}")
-        check(seconds.get(CORE) == 10 and seconds.get("w3c") == 4,
+        check(seconds.get(CORE) == 10 and seconds.get("w3c") == 4
+              and seconds.get("names") == 3,
               f"a binary runs until the next one starts: {seconds}")
 
     print(f"workspace_shards self-test: {checks} checks passed")
@@ -851,7 +883,8 @@ def main() -> int:
         if not script.is_file():
             parser.error(f"--gate-targets {args.gate_targets}: no such gate script")
         every = gate_targets(script.read_text(encoding="utf-8"), args.gate_targets)
-        cost = cost_by(GATE_SECONDS.get(args.gate_targets, {}), GATE_UNMEASURED_SECONDS)
+        cost = cost_of_tests(GATE_SECONDS.get(args.gate_targets, {}), GATE_UNMEASURED_SECONDS,
+                             files_of_groups(test_groups.metadata()))
     elif args.regen:
         every = regen_steps()
         cost = cost_by(REGEN_SECONDS, statistics.median(REGEN_SECONDS.values()))
@@ -860,8 +893,9 @@ def main() -> int:
         cost = cost_by(PACKAGE_SECONDS.get(args.package, {}),
                        PACKAGE_UNMEASURED_SECONDS.get(args.package, UNMEASURED_SECONDS))
     elif args.features:
-        every = units(cargo_metadata(args.features))
-        cost = cost_by(MEASURED_SECONDS, UNMEASURED_SECONDS)
+        metadata = cargo_metadata(args.features)
+        every = units(metadata)
+        cost = cost_of_tests(MEASURED_SECONDS, UNMEASURED_SECONDS, files_of_groups(metadata))
     else:
         parser.error("--features is required, the features the suite enables "
                      "(or --package, --regen, --gate-targets or --unittest-modules)")

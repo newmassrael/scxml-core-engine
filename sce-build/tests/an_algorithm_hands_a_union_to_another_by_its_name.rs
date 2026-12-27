@@ -25,7 +25,7 @@
 //! host alone, so a consumer's algorithm that resolves a date expression it
 //! takes (`sce:std/time/resolve_date`) was refused on every backend.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -28,7 +28,7 @@
 // does not exist. That would be a compile failure in generated code — loud,
 // but late and far from its cause. Here it fails at its cause.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

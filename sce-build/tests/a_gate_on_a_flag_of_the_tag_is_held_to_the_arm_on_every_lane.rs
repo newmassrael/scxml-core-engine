@@ -20,7 +20,7 @@
 //! its own. The C value has no member for the tag, so its decode reads the flag
 //! of all four off the tag it read.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

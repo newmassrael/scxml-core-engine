@@ -2026,7 +2026,7 @@ fn every_target_the_workspace_suite_runs_is_in_exactly_one_shard() {
     let features = shard_helper_features(&with_names_read(&read(WORKSPACE_GATE)));
     let expected = units_the_whole_suite_runs(&features);
     assert!(
-        expected.len() > 500,
+        expected.len() > 300,
         "cargo metadata names only {} unit(s) of the workspace suite; the reading broke",
         expected.len()
     );
@@ -2586,18 +2586,18 @@ fn every_target_the_tree_hygiene_gate_names_is_in_exactly_one_shard() {
         })
         .collect();
     assert!(
-        expected.contains("test hook_ci_parity") && expected.len() > 50,
+        expected.contains("test hook_ci_parity") && expected.len() > 20,
         "{gate_path} names {} target(s) in its cargo command, without `hook_ci_parity` \
-         or under the fifty it has held since it was split; the reading broke",
+         or under the twenty it has held since it was split; the reading broke",
         expected.len()
     );
     let seen = units_of_each_shard(args, count);
     assert_the_shards_are_the_suite(lane_path, count, &seen, &expected);
     let of_the_generator = |unit: &str| {
         unit.strip_prefix("test ").is_some_and(|name| {
-            repo_root()
-                .join(format!("sce-build/tests/{name}.rs"))
-                .is_file()
+            common::test_groups::files()
+                .iter()
+                .any(|file| file.package == "sce-build" && file.target == name)
         })
     };
     assert!(

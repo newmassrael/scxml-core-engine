@@ -13,7 +13,7 @@
 //! line break was written unescaped into a C++ and a Go string literal, so
 //! the emitted source did not compile.
 
-mod common;
+use crate::common;
 
 use common::hostile_document::{backends, code_structure, document, generate, repo_root, MARKER};
 use common::source_lexing::language_of;

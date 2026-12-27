@@ -14,7 +14,7 @@
 //! This reads the CMake text, and generates each fixture as its registration
 //! does, so it runs on a host with no C toolchain.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

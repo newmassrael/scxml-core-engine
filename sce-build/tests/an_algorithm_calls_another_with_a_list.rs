@@ -33,7 +33,7 @@
 //! host alone, and a record whose schema holds a list was refused by every
 //! generated lane where an algorithm named it, though `check` accepted it.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

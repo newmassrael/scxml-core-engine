@@ -34,7 +34,7 @@
 //! to be the list the body returns, so a body that returned an enum could hold
 //! no list, and no algorithm could hand a list it computed to another.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

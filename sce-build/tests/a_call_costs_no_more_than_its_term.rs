@@ -23,7 +23,7 @@
 //! multiplied by its length, a branch read as its smaller arm, a loop's passes
 //! dropped, a callee read at its own bound) turns a count past its term.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

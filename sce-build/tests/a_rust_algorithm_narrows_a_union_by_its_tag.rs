@@ -25,7 +25,7 @@
 //! of `ALGORITHM_UNION_BACKENDS` generates the algorithm, and one not listed
 //! refuses it by name.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

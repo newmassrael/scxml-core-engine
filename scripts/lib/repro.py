@@ -1569,7 +1569,7 @@ def self_test(fixtures: Path) -> int:
     # selector names the package and target, libtest's list the test, and the
     # features the package does not have are left out of a -p run.
     inv = Invocation(["cargo", "test", "--workspace", "--features", "cli,sce-rust-mesh/wss",
-                      "--no-fail-fast", "--test", "a_kotlin_kind_keeps_an_authors_names_apart_from_its_own",
+                      "--no-fail-fast", "--test", "forge_conformance",
                       "--test", "every_ledger_binding_names_what_its_file_holds"])
     got = commands(cargo_test_entries(inv, _fixture(fixtures, "cargo_test_workspace_shard.txt"), meta))
     check(got == ["cargo test --features cli -p sce-build --test "

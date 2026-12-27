@@ -26,7 +26,7 @@
 //! general walk computes for that transition, and the tables that carry them
 //! pass the runtime's check too.
 
-mod common;
+use crate::common;
 
 use std::mem::MaybeUninit;
 

@@ -48,7 +48,7 @@
 //! crashing verdict as a working one — which is the same defect, in the
 //! exit-status alphabet, as reading a quiet zero as an answer.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::fs;

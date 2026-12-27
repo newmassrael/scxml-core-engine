@@ -34,7 +34,7 @@
 //! comparing the stripped text against the authored one and by nothing
 //! else.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

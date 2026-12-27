@@ -23,9 +23,9 @@
 // registered in `workflow_trigger_coverage`'s tree-wide gate list and runs
 // from an unfiltered workflow.
 
-mod common;
+use crate::common;
 
-use common::generator_sources::test_targets;
+use common::generator_sources::test_sources;
 use common::workflow::{gate_slugs_invoked, job_text, split_workflow, workflow_texts};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -3287,7 +3287,7 @@ fn resolves_the_pinned_validator(text: &str) -> bool {
 /// This file matches its own signature, and must: two of its tests drive the
 /// staged citation stage as a subprocess, and both fail without the binary.
 fn targets_that_need_the_pinned_validator() -> Vec<String> {
-    let mut out: Vec<String> = test_targets(&repo_root())
+    let mut out: Vec<String> = test_sources(&repo_root())
         .into_iter()
         .filter(|p| {
             let text = std::fs::read_to_string(p)
@@ -3305,7 +3305,8 @@ fn targets_that_need_the_pinned_validator() -> Vec<String> {
     out
 }
 
-/// What a run script can execute: the integration test targets it names, plus
+/// What a run script can execute: the test files of the integration targets it
+/// names ([`common::test_groups::files_of`]), plus
 /// whether it sweeps the workspace, which runs every one of them, named or
 /// not. A `cargo test --workspace` sweeps only when its target selection takes
 /// the integration tests ([`selects_every_integration_target`]).
@@ -3338,7 +3339,7 @@ fn joined_commands(text: &str) -> String {
     out
 }
 
-/// Every target the mutation corpus can hand its runner, read from the
+/// Every test file the mutation corpus can hand its runner, read from the
 /// casefiles' own `mutation_tests` declarations.
 ///
 /// The rounds gate takes one casefile per run and the corpus decides which,
@@ -3805,7 +3806,9 @@ fn reach_of(text: &str, root: &Path, depth: usize) -> Reach {
     }
     let commands = joined_commands(text);
     for line in code_lines(&commands) {
-        reach.named.extend(named_test_targets(line));
+        for target in named_test_targets(line) {
+            reach.named.extend(common::test_groups::files_of(&target));
+        }
         // Each `cargo test` the line spells is read as a command of its own:
         // `--workspace` counts when it is that command's word, and the sweep
         // reaches the integration targets only when its selection takes them.
@@ -3971,14 +3974,19 @@ fn the_reach_of_a_command_follows_its_target_selection() {
             "cargo test --workspace --features cli ${SCE_GATE_NO_FAIL_FAST:+--no-fail-fast} --doc",
             false,
         ),
-        // A target by name is reached without a sweep, and only that one.
+        // A target by name is reached without a sweep, and only that one: the
+        // group whose module the suite is, and no neighbour of it.
         (
-            "cargo test -p sce-build --features cli --test gate_registry_contract",
+            "cargo test -p sce-build --features cli --test tree_wide",
             true,
         ),
         (
-            "cargo test -p sce-build --features cli --test=gate_registry_contract",
+            "cargo test -p sce-build --features cli --test=tree_wide",
             true,
+        ),
+        (
+            "cargo test -p sce-build --features cli --test tree_wide_by_command",
+            false,
         ),
         (
             "cargo test -p sce-build --features cli --test b9_drift_detection",
@@ -4131,7 +4139,7 @@ fn consults_the_require_tools_switch(text: &str) -> bool {
 /// for an absent tool, and the lenient one returns `ok` while measuring
 /// nothing — invisible from outside the process.
 fn targets_that_degrade_without_their_tool() -> Vec<String> {
-    let mut out: Vec<String> = test_targets(&repo_root())
+    let mut out: Vec<String> = test_sources(&repo_root())
         .into_iter()
         .filter(|p| {
             let text = std::fs::read_to_string(p)

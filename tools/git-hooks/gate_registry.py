@@ -115,6 +115,7 @@ from trigger_globs import (  # noqa: E402
     cargo_path_deps,
     cargo_reads_beside,
     cargo_run_reads,
+    cargo_test_root,
     cargo_workspace_manifests,
     clippy_config,
     compiles_the_generator,
@@ -1179,8 +1180,7 @@ def generator_build_beside_its_check(
     tracked = set(tracked_paths(repo_root))
     builds = False
     for name in named:
-        owners = [m for m in members if f"{m}/tests/{name}.rs" in tracked
-                  or f"{m}/tests/{name}/main.rs" in tracked]
+        owners = [m for m in members if cargo_test_root(repo_root, m, name) in tracked]
         if len(owners) != 1:
             failures.append(f"the test target {name} of the first command is "
                             f"one of {owners or 'no member'}, and it is to "
@@ -17211,8 +17211,10 @@ def self_test(repo_root: Path) -> int:
             (in_order.format(first="forge_queue", features="cli"),
              "for the test target forge_queue of backends/rust/forge-conformance, "
              "beside the build"),
+            (in_order.format(first="tree_wide", features="cli"),
+             "for the test target tree_wide of sce-build, beside the build"),
             (in_order.format(first="workflow_trigger_coverage", features="cli"),
-             "for the test target workflow_trigger_coverage of sce-build, beside the build"),
+             "one of no member"),
             (in_order.format(first="keyring", features="cli"),
              "no build script of what the first command compiles links"),
             (in_order.format(first="no_crate_has_this_test", features="cli"),
@@ -17225,6 +17227,32 @@ def self_test(repo_root: Path) -> int:
         if bool(said) != (want is not None) or want and want not in " ".join(said):
             failures.append(f"built-before-checked: {script!r} gave {said}, and "
                             f"{want!r} was to be told")
+    # The root of a target is the `path` of its table, whichever key stands first,
+    # and a file beside it is a target only where cargo takes the files of
+    # `tests/` for targets.
+    cases += 1
+    tabled = ('[[test]]\nname = "group"\npath = "tests/groups/group.rs"\n\n'
+              '[[test]]\npath = "tests/other.rs"\nname = "turned"\n\n'
+              '[[test]]\nname = "bare"\nrequired-features = ["cli"]\n')
+    with tempfile.TemporaryDirectory() as scratch:
+        for crate, package in (("named", "autotests = false\n"), ("found", "")):
+            home = Path(scratch, crate, "tests", "folder")
+            home.mkdir(parents=True)
+            (home / "main.rs").write_text("", encoding="utf-8")
+            (home.parent / "file.rs").write_text("", encoding="utf-8")
+            Path(scratch, crate, "Cargo.toml").write_text(
+                f'[package]\nname = "{crate}"\n{package}\n{tabled}', encoding="utf-8")
+        for crate, name, want in (
+                ("named", "group", "named/tests/groups/group.rs"),
+                ("named", "turned", "named/tests/other.rs"),
+                ("named", "file", None), ("named", "folder", None),
+                ("found", "group", "found/tests/groups/group.rs"),
+                ("found", "file", "found/tests/file.rs"),
+                ("found", "folder", "found/tests/folder/main.rs"),
+                ("found", "gone", None)):
+            if (told := cargo_test_root(Path(scratch), crate, name)) != want:
+                failures.append(f"test-target-roots: the root of {name} of {crate} is "
+                                f"{want}, and {told} was told")
     # A manifest with no such table, with one that says something else, and with
     # `debug` in the table after it, which is another table's.
     for manifest, stated in (

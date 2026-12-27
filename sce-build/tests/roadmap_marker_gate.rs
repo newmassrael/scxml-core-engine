@@ -16,7 +16,7 @@
 // requires a token suffix (a digit-led token, a single letter, or
 // a letter+digit token after the separator).
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};

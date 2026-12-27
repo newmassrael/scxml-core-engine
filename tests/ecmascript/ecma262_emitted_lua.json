@@ -4,7 +4,7 @@
     "ecma262_semantics.json, in the same order, cross-checked by `source`.",
     "",
     "GENERATED. Regenerate with:",
-    "  UPDATE_EXPECT=1 cargo test -p sce-build --test ecmascript_semantics",
+    "  UPDATE_EXPECT=1 cargo test -p sce-build --test tree_wide -- ecmascript_semantics::",
     "",
     "It exists because a backend that runs Lua never sees the ECMAScript:",
     "the translation happens at build time, so Go, Python and C11 cannot",

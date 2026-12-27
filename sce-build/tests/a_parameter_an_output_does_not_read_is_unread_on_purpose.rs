@@ -17,7 +17,7 @@
 //! outputs each read one input, and a third reads a sibling, which forwards
 //! every parameter and so reads them all.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

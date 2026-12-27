@@ -53,7 +53,7 @@
 //! wrote correctly. Both are answers about the two halves; neither is
 //! answered by comparing less.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 

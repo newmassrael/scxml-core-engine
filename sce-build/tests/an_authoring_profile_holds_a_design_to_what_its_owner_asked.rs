@@ -21,6 +21,8 @@
 //! differs in one thing, so a subcommand that refused everything, or judged
 //! nothing, fails here as surely as one that did the other.
 
+use crate::common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -73,10 +75,7 @@ const OTHER_PROFILE: &str =
 const EMPTY_PROFILE: &str = r#"{"record":"sce-authoring-profile","v":1}"#;
 
 fn scratch(label: &str) -> PathBuf {
-    let dir =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{label}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("create scratch dir");
+    let dir = common::scratch::directory(label);
     dir
 }
 

@@ -32,7 +32,7 @@
 //! `sce_runtime.testprofile.run_suite`, `run_suite_with_traces` and the
 //! suite's runner program.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

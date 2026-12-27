@@ -33,20 +33,22 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-mod common;
-use common::generator_sources::{packages, rust_files_under, source_root, test_targets};
+use crate::common;
+use common::generator_sources::{packages, rust_files_under, source_root, test_sources};
 use common::rust_source::{code_mask, code_only, continues_ident};
 
-/// Test targets whose input set outgrows any path filter.
+/// Test files whose input set outgrows any path filter.
 ///
 /// `roadmap_marker_gate` and `codegen_binary_resolution` read every
 /// tracked file; this test and `hook_ci_parity` read every workflow;
 /// `cmake_option_guard_scope` reads every tracked CMake file, and a
 /// directory acquiring a `CMakeLists.txt` is exactly the change a glob
 /// list written today would not cover.
-/// Adding an entry is a claim that the target's inputs cannot be
+/// Adding an entry is a claim that the test's inputs cannot be
 /// enumerated as globs — and it obliges the unfiltered workflow to run
-/// that target by name.
+/// the target that holds it by name: the file's own, or the group the file
+/// is a module of (`tests/groups`), which for such a file is one of the
+/// groups that hold no other.
 const UNFILTERABLE_GATES: &[&str] = &[
     // Asks `git ls-files` for every tracked source file in six languages and
     // lexes each one, so that a standards designation reaching a position
@@ -123,6 +125,11 @@ const UNFILTERABLE_GATES: &[&str] = &[
     // file carries one, so the file that spells it wrongly next is a file
     // that does not exist today, in any directory.
     "the_licence_expression_names_its_exception_as_an_addition",
+    // Reads every tracked text for a command that asks cargo for a test file
+    // by its name although the file is a module of a group, which has no
+    // target of that name. The command is written next in a script, a message
+    // or a comment of any language, in any directory.
+    "each_test_file_stands_in_one_target",
     // Sweeps every tracked file under `scripts/` for a second spelling of the
     // parallel-jobs rule, so a script added anywhere under that tree changes
     // what it reads — and a NEW script carrying its own copy is the case the
@@ -531,21 +538,30 @@ fn declares_path_filter(on: &str) -> bool {
         .any(|l| l == "paths:" || l == "paths-ignore:")
 }
 
-/// Whether a workflow runs `target` **by name**.
+/// Whether a workflow runs a target that holds the test file `file` **by
+/// name**: the group the file is a module of, or the file itself.
 ///
 /// A workspace sweep (`cargo test --workspace`) also executes the target,
 /// but coverage acquired that way is bound to the sweep's own trigger —
 /// which is exactly the filter this gate exists to escape. Counting only
 /// `--test <name>` keeps the coverage declared rather than incidental.
-fn runs_target_by_name(text: &str, target: &str) -> bool {
-    // `run:` bodies wrap with trailing backslashes; join them so a
-    // continuation does not hide the flag from a line-wise scan.
-    let joined = text.replace("\\\n", " ");
-    let flag = format!("--test {target}");
-    if joined
-        .lines()
-        .any(|l| l.contains("cargo test") && l.contains(&flag))
-    {
+fn runs_by_name(text: &str, file: &str) -> bool {
+    let targets = common::test_groups::targets_of(file);
+    let names_one = |script: &str| {
+        // `run:` bodies wrap with trailing backslashes; join them so a
+        // continuation does not hide the flag from a line-wise scan.
+        script
+            .replace("\\\n", " ")
+            .lines()
+            .filter(|line| line.contains("cargo test"))
+            .any(|line| {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                words
+                    .windows(2)
+                    .any(|pair| pair[0] == "--test" && targets.contains(pair[1]))
+            })
+    };
+    if names_one(text) {
         return true;
     }
 
@@ -554,20 +570,14 @@ fn runs_target_by_name(text: &str, target: &str) -> bool {
     // following the delegation would read "no workflow runs this gate"
     // off a workflow that runs exactly it — the reading that made this
     // test red the first time a lane was converted.
-    for line in joined.lines() {
+    for line in text.replace("\\\n", " ").lines() {
         let Some(rest) = line.split("scripts/gate ").nth(1) else {
             continue;
         };
         for slug in rest.split_whitespace() {
             let script = repo_root().join(format!("scripts/gates/{slug}.sh"));
-            if let Ok(body) = fs::read_to_string(&script) {
-                let joined = body.replace("\\\n", " ");
-                if joined
-                    .lines()
-                    .any(|l| l.contains("cargo test") && l.contains(&flag))
-                {
-                    return true;
-                }
+            if fs::read_to_string(&script).is_ok_and(|body| names_one(&body)) {
+                return true;
             }
         }
     }
@@ -1116,7 +1126,7 @@ fn shared_module_sources() -> Vec<(String, String)> {
     let mut crate_root_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     let mut roots: BTreeSet<PathBuf> = BTreeSet::new();
     let mut declaring = 0usize;
-    for path in test_targets(&checkout) {
+    for path in test_sources(&checkout) {
         let src =
             fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
         let names = declared_submodules(&path, &code_mask(&src));
@@ -1312,14 +1322,14 @@ fn reaches_a_library_reader(src: &str, library: &BTreeSet<LibraryFn>) -> bool {
     library.iter().any(|helper| reaches(&site, &said, helper))
 }
 
-/// Every integration target of the generator and of the repository, by the
-/// name `--test` selects it by, with its source.
+/// Every file of integration tests of the generator and of the repository, by
+/// its name, with its source.
 ///
-/// The name is all a lane or this registry says of a target, so two targets of
-/// one name are refused: running one would read as running the other.
+/// The name is all this registry says of a test, so two files of one name are
+/// refused: running one would read as running the other.
 fn integration_test_sources() -> Vec<(String, String)> {
     let mut out: BTreeMap<String, String> = BTreeMap::new();
-    for path in test_targets(&repo_root()) {
+    for path in test_sources(&repo_root()) {
         let stem = path
             .file_stem()
             .expect("a .rs file has a stem")
@@ -1329,7 +1339,7 @@ fn integration_test_sources() -> Vec<(String, String)> {
             .unwrap_or_else(|err| panic!("read {}: {}", path.display(), err));
         assert!(
             out.insert(stem.clone(), text).is_none(),
-            "two integration targets are named {stem}, so `--test {stem}` says nothing of which \
+            "two files of integration tests are named {stem}, so the name says nothing of which \
              of them a lane runs"
         );
     }
@@ -1346,7 +1356,7 @@ fn unfiltered_carriers(gate: &str) -> Vec<String> {
     workflows()
         .into_iter()
         .filter(|(name, text)| {
-            runs_target_by_name(text, gate) && !declares_path_filter(&on_block(name, text))
+            runs_by_name(text, gate) && !declares_path_filter(&on_block(name, text))
         })
         .map(|(name, _)| name)
         .collect()
@@ -1502,7 +1512,7 @@ fn every_unfilterable_gate_runs_in_a_workflow_without_a_path_filter() {
         if unfiltered_carriers(gate).is_empty() {
             let filtered: Vec<String> = workflows()
                 .into_iter()
-                .filter(|(_, text)| runs_target_by_name(text, gate))
+                .filter(|(_, text)| runs_by_name(text, gate))
                 .map(|(name, _)| name)
                 .collect();
             unbacked.push(format!(
@@ -1520,8 +1530,9 @@ fn every_unfilterable_gate_runs_in_a_workflow_without_a_path_filter() {
         unbacked.is_empty(),
         "gate(s) whose inputs span the tree are triggered by a narrower filter, \
          so a change outside it is judged by the gate but never starts CI:\n{}\n\
-         Fix by running the target from a workflow with no `paths:` key \
-         (.github/workflows/tree-hygiene.yml), not by widening a filter — \
+         Fix by moving the file to a group a workflow with no `paths:` key \
+         runs (`tree_wide` and its neighbours in sce-build/tests/groups, \
+         .github/workflows/tree-hygiene.yml), not by widening a filter — \
          no glob list is both correct and narrower than the tree.",
         unbacked.join("\n")
     );
@@ -1606,7 +1617,7 @@ fn the_pre_push_hook_runs_every_unfilterable_gate() {
 
     let unrun: Vec<&&str> = UNFILTERABLE_GATES
         .iter()
-        .filter(|gate| !runs_target_by_name(&gate_bodies, gate))
+        .filter(|gate| !runs_by_name(&gate_bodies, gate))
         .collect();
     assert!(
         unrun.is_empty(),

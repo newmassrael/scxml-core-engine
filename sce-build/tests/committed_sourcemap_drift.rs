@@ -27,7 +27,7 @@
 // `source_hash` depends on the input directory the caller names and
 // belongs to the drift-hash axis, which has its own gate.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

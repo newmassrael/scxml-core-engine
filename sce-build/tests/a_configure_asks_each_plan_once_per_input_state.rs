@@ -26,7 +26,7 @@
 // path with a backslash would not survive.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::fs;

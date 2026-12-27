@@ -16,7 +16,7 @@
 //!   that writes one deletes the entry, and an entry beside a driver says the stem is unasserted
 //!   while a test asserts it.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::process::Command;

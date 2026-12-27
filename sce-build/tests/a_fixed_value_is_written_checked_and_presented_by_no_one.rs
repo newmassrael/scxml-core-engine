@@ -16,7 +16,7 @@
 //! for a codec each prints from its plan, refusing by name one whose plan it
 //! does not lower: every backend writes a codec that fixes a value.
 
-mod common;
+use crate::common;
 
 use sce_build::forge::codec_roles::{self, Derivation, ElementId};
 use sce_build::forge::codec_totality;

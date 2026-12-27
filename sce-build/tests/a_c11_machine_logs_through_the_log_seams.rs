@@ -14,7 +14,7 @@
 //! linked with the host's seams, which are the lines the tests that read a
 //! machine's log read.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

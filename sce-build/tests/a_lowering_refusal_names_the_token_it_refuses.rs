@@ -32,7 +32,7 @@
 //! which is the property `diagnostic_fix_is_applicable.rs` enforces over the
 //! tracked corpus, asserted here for documents that corpus does not hold.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

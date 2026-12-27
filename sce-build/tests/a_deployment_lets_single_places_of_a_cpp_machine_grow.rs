@@ -16,7 +16,7 @@
 //! the machine does not hold, `grown` on a machine that allocates nothing, and either
 //! key for a machine of another language.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

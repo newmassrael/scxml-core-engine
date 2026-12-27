@@ -13,7 +13,7 @@
 //! only by a checked factory. Every other codec keeps the template's encode
 //! whole, and the printer names the first form it does not lower.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

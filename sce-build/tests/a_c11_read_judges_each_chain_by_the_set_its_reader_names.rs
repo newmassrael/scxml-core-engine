@@ -11,7 +11,7 @@
 //! the entry each kept identity's member names. What each read answers, frame by frame, the C11 conformance harness
 //! holds against `tests/forge/conformance/binary_model.py`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

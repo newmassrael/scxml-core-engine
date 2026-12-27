@@ -13,7 +13,7 @@
 //! and whichever build does, so a tree that leaves the repository next is held
 //! without a line here.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;

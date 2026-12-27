@@ -26,7 +26,7 @@
 //! 4. No committed document is refused by it, which is what separates a rule
 //!    that finds a defect from one that makes a new one.
 
-mod common;
+use crate::common;
 
 use sce_build::forge::declared_names::SCOPES;
 use sce_build::forge::diagnostic::ToDiagnostics;

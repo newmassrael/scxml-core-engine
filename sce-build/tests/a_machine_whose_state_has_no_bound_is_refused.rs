@@ -25,7 +25,7 @@
 //! taken by the same handler while the internal queue is not empty, without
 //! end.
 
-mod common;
+use crate::common;
 
 use sce_build::forge::diagnostic::{DiagnosticCode, Stage, ToDiagnostics};
 use sce_build::generator::Language;

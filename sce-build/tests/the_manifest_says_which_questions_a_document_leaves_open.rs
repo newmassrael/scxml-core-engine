@@ -19,12 +19,10 @@
 //! in one shape. These cases hold it to the document, to the command that
 //! already lists them, and to the wire schema a consumer reads it with.
 
+use crate::common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-/// Which scratch directory a call asked for, so that two calls never share one.
-static SCRATCH_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
@@ -43,13 +41,7 @@ fn repo_root() -> PathBuf {
 /// began by removing whatever the others had written, so a run passed or
 /// failed on how the threads happened to interleave.
 fn scratch(label: &str) -> PathBuf {
-    let call = SCRATCH_CALLS.fetch_add(1, Ordering::Relaxed);
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("{label}-{}-{call}", std::process::id()));
-    // A recycled process id can leave the last run's directory behind.
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+    common::scratch::directory(label)
 }
 
 /// The manifest `sce-codegen <subcommand> <document> -l rust` writes for

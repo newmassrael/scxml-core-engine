@@ -22,7 +22,7 @@
 //! * What Rust does not lower yet stays refused by name on Rust too: a
 //!   statechart's variable of a record that holds a list (`static_list_payload`).
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

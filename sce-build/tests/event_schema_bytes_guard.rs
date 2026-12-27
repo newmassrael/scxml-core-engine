@@ -28,7 +28,7 @@
 // generated TU under the strict freestanding MCU profile so the
 // bounded-buffer + memcmp lowering builds with no hosted-libc guarantee.
 
-mod common;
+use crate::common;
 
 use sce_build::toolchain;
 use std::path::PathBuf;

@@ -17,9 +17,10 @@
 // start with `{`, so anything grepping for JSON in human output breaks
 // loudly instead of silently mis-parsing.
 
+use crate::common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Resolve the integration binary cargo built for this crate.
 ///
@@ -31,18 +32,12 @@ fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
 }
 
-/// Per-process counter so parallel tests never share a scratch dir.
-static SCRATCH_ID: AtomicU64 = AtomicU64::new(0);
-
 /// Scoped scratch directory under `target/`. Dropping removes the
 /// directory and any fixtures it held.
 struct ScratchDir(PathBuf);
 impl ScratchDir {
     fn new(label: &str) -> Self {
-        let id = SCRATCH_ID.fetch_add(1, Ordering::SeqCst);
-        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-        let dir = root.join(format!("{label}-{}-{id}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let dir = common::scratch::directory(label);
         ScratchDir(dir)
     }
     fn path(&self) -> &std::path::Path {

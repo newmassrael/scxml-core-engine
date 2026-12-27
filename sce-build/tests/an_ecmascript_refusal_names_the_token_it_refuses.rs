@@ -29,7 +29,7 @@
 //! for the ECMAScript datamodel: one rule places both
 //! (`sce_build::forge::expression_site::ExpressionSite::locate`).
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

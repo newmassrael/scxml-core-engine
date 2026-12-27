@@ -25,7 +25,7 @@
 //! flag's two bits in both builds (docs/adr/0100 §1.2), which it states
 //! (`sce:encode-may-fail`).
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

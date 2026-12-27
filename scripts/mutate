@@ -320,6 +320,13 @@ MUTATION_RUNNER_ARGS=()
 # What a cargo selector hands the test binaries themselves, read out of
 # MUTATION_RUNNER_ARGS by `mutation_cargo_test_args`.
 MUTATION_TEST_ARGS=()
+# The selector as cargo takes it, and the test files it names that are modules
+# of a group: `<root of the target>` to `<file> <file>`. Both are filled by
+# `mutation_cargo_selector`. And the root of the target each resolved
+# executable is, by which its files are found again.
+MUTATION_CARGO_ARGS=()
+declare -A MUTATION_CARGO_FILES=()
+declare -A MUTATION_ARTIFACT_ROOT=()
 MUTATION_BUILD_DIR=""
 MUTATION_TARGET_FILES=()
 MUTATION_RUNTIME_FILES=()
@@ -547,6 +554,12 @@ mutation_declare_runner() {
 # `cargo test` (`mutation_cargo_test_args`). Choose the binaries so that the
 # filter selects tests in each of them: a binary it selects none in is
 # refused, which is failure mode 2 above.
+#
+# `--test` names the test FILE, also where a package compiles its files as the
+# modules of a few targets (`sce-build/tests/groups`): the file is what holds
+# the assertions a verdict rests on, and the target is a matter of how they are
+# linked (`mutation_cargo_selector`). Of such a target the tests of the named
+# file run and no other, and a filter chooses among them.
 mutation_tests() { mutation_declare_runner cargo "$@"; }
 
 # The cargo suite named by `mutation_tests` is judged by Miri, not by its test
@@ -873,9 +886,10 @@ mutation_resolve_tree_targets() {
 
     if [[ "$MUTATION_MODE" == "run" && "$MUTATION_RUNNER" == "cargo" ]]; then
         local json
-        json="$(cargo test --no-run --message-format=json "${MUTATION_RUNNER_ARGS[@]}" 2>/dev/null)" || {
+        mutation_cargo_selector || return 1
+        json="$(cargo test --no-run --message-format=json "${MUTATION_CARGO_ARGS[@]}" 2>/dev/null)" || {
             red "build failed while resolving the trees a <tree>:<path> target names"
-            cargo test --no-run "${MUTATION_RUNNER_ARGS[@]}" 2>&1 | tail -30
+            cargo test --no-run "${MUTATION_CARGO_ARGS[@]}" 2>&1 | tail -30
             return 1
         }
         mapfile -t out_dirs < <(printf '%s\n' "$json" | python3 -c '
@@ -1327,7 +1341,9 @@ mutation_cargo_oracles() {
 #
 # One row per package (`P<TAB>name`) and one per test target
 # (`T<TAB>package<TAB>target<TAB>path`), in the order cargo reports them, which
-# is the order the lookup above reports them in. A failure is remembered as
+# is the order the lookup above reports them in. A test file that is a module of
+# a group has a row of its own, the same as a target's: the oracle of a casefile
+# is the file it names and not the program that runs it. A failure is remembered as
 # well as a success: outside a cargo workspace — the selection fixture is one —
 # every casefile would otherwise retry a read that cannot work.
 #
@@ -1378,6 +1394,10 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.join(sys.argv[2], "scripts", "lib"))
+sys.dont_write_bytecode = True
+import test_groups
+
 meta = json.load(open(sys.argv[1]))
 root = sys.argv[2]
 for p in meta["packages"]:
@@ -1385,6 +1405,8 @@ for p in meta["packages"]:
     for t in p["targets"]:
         if "test" in t["kind"]:
             print("T\t%s\t%s\t%s" % (p["name"], t["name"], os.path.relpath(t["src_path"], root)))
+            for name, path in test_groups.members(t["src_path"]).items():
+                print("T\t%s\t%s\t%s" % (p["name"], name, os.path.relpath(path, root)))
 PY
     then
         rm -f "$table"
@@ -1649,19 +1671,74 @@ mutation_cargo_test_args() {
     fi
 }
 
+# Read the casefile's selector into the one cargo takes: a `--test` that names a
+# file of a group becomes the group's, once, and the file is kept beside the
+# group's root for the run. `scripts/lib/test_groups.py` answers it, refusing a
+# name that is neither a target nor a file, and a group named for its files.
+mutation_cargo_selector() {
+    local read_as kind first second
+    read_as="$(python3 -I scripts/lib/test_groups.py select -- "${MUTATION_RUNNER_ARGS[@]}")" || return 1
+    MUTATION_CARGO_ARGS=()
+    MUTATION_CARGO_FILES=()
+    while IFS=$'\t' read -r kind first second; do
+        case "$kind" in
+            arg) MUTATION_CARGO_ARGS+=("$first") ;;
+            file) MUTATION_CARGO_FILES[$first]+="$second " ;;
+        esac
+    done <<<"$read_as"
+}
+
+# The tests of the executable `$1` that are of the files `$2` (names, apart by
+# spaces) and that the casefile's own filter keeps, one a line. Asked of the
+# executable, which reads a filter as it does in a run: a filter of libtest
+# keeps what holds ANY of its words, so a file and a filter together cannot be
+# one.
+mutation_cargo_tests_of_files() {
+    local exe="$1" files="$2" listed name file
+    listed="$("$exe" --list --format terse \
+        ${MUTATION_TEST_ARGS[@]+"${MUTATION_TEST_ARGS[@]}"} 2>/dev/null)" || return 1
+    while IFS= read -r name; do
+        [[ "$name" == *": test" ]] || continue
+        for file in $files; do
+            [[ "$name" == "$file::"* ]] && printf '%s\n' "${name%: test}"
+        done
+    done <<<"$listed"
+    return 0
+}
+
 # Resolve the test executables the selector names. Doing this once, and
 # then running the binaries directly, is what lets the run hold each binary
 # to the tests it was meant to run: one that the selector's filter leaves
 # with none is refused instead of reporting `ok`.
 mutation_cargo_resolve() {
-    local json
+    local json exe root word
+    mutation_cargo_selector || exit 2
     mapfile -t MUTATION_TEST_ARGS < <(mutation_cargo_test_args "${MUTATION_RUNNER_ARGS[@]}")
-    json="$(cargo test --no-run --message-format=json "${MUTATION_RUNNER_ARGS[@]}" 2>/dev/null)" || {
+    if (( ${#MUTATION_CARGO_FILES[@]} )); then
+        if [[ -n "$MUTATION_UNDER_MIRI" ]]; then
+            red "Miri runs a whole target, and the selector names a file of a group:"
+            red "${MUTATION_RUNNER_ARGS[*]}"
+            exit 2
+        fi
+        for word in ${MUTATION_TEST_ARGS[@]+"${MUTATION_TEST_ARGS[@]}"}; do
+            [[ "$word" == -* ]] || continue
+            red "a selector that names a file of a group takes filters and no option"
+            red "of the test binary, and it holds $word: ${MUTATION_RUNNER_ARGS[*]}"
+            exit 2
+        done
+    fi
+    json="$(cargo test --no-run --message-format=json "${MUTATION_CARGO_ARGS[@]}" 2>/dev/null)" || {
         red "build failed while resolving test executables"
-        cargo test --no-run "${MUTATION_RUNNER_ARGS[@]}" 2>&1 | tail -30
+        cargo test --no-run "${MUTATION_CARGO_ARGS[@]}" 2>&1 | tail -30
         exit 2
     }
-    mapfile -t MUTATION_ARTIFACTS < <(printf '%s\n' "$json" | python3 -c '
+    MUTATION_ARTIFACTS=()
+    MUTATION_ARTIFACT_ROOT=()
+    while IFS=$'\t' read -r exe root; do
+        [[ -n "$exe" ]] || continue
+        MUTATION_ARTIFACTS+=("$exe")
+        MUTATION_ARTIFACT_ROOT[$exe]="$root"
+    done < <(printf '%s\n' "$json" | python3 -c '
 import json, sys
 for line in sys.stdin:
     line = line.strip()
@@ -1672,7 +1749,7 @@ for line in sys.stdin:
     except ValueError:
         continue
     if rec.get("reason") == "compiler-artifact" and rec.get("executable") and rec.get("profile", {}).get("test"):
-        print(rec["executable"])
+        print("%s\t%s" % (rec["executable"], rec["target"]["src_path"]))
 ')
     if [[ ${#MUTATION_ARTIFACTS[@]} -eq 0 ]]; then
         red "the selector matched no test executables: ${MUTATION_RUNNER_ARGS[*]}"
@@ -1715,7 +1792,7 @@ for line in sys.stdin:
 # mtime, cargo's fingerprint log, and the source on disk are all merely
 # proxies for.
 mutation_cargo_build_and_hash() {
-    cargo test --no-run "${MUTATION_RUNNER_ARGS[@]}" >"$MUTATION_BUILD_LOG" 2>&1 || return 1
+    cargo test --no-run "${MUTATION_CARGO_ARGS[@]}" >"$MUTATION_BUILD_LOG" 2>&1 || return 1
     mutation_hash_artifacts
 }
 
@@ -1737,7 +1814,8 @@ mutation_hash_artifacts() {
 
 # Run every executable; print "<tests_run> <failed>" totalled across them.
 mutation_cargo_run() {
-    local exe out rc run failed total_run=0 total_failed=0 timed_out=0
+    local exe out rc run failed total_run=0 total_failed=0 timed_out=0 files
+    local -a chosen=()
     if [[ -n "$MUTATION_UNDER_MIRI" ]]; then
         mutation_miri_run
         return
@@ -1751,9 +1829,22 @@ mutation_cargo_run() {
         # leaves the binary spinning at tens of thousands of iterations a
         # second forever: without this the round never reaches its next case,
         # and the author reads a hung terminal rather than a verdict.
+        files="${MUTATION_CARGO_FILES[${MUTATION_ARTIFACT_ROOT[$exe]}]-}"
+        if [[ -n "$files" ]]; then
+            mapfile -t chosen < <(mutation_cargo_tests_of_files "$exe" "$files")
+            if (( ${#chosen[@]} == 0 )); then
+                printf '%s (ran no test: %s`%s` selects none in it)\n' \
+                    "$(basename "$exe")" "$files" "${MUTATION_TEST_ARGS[*]-}" >> "$MUTATION_FAILING"
+                total_failed=$((total_failed + 1))
+                continue
+            fi
+            chosen=(--exact "${chosen[@]}")
+        else
+            chosen=(${MUTATION_TEST_ARGS[@]+"${MUTATION_TEST_ARGS[@]}"})
+        fi
         rc=0
         out="$(timeout "$MUTATION_ARTIFACT_TIMEOUT" "$exe" \
-            ${MUTATION_TEST_ARGS[@]+"${MUTATION_TEST_ARGS[@]}"} 2>&1)" || rc=$?
+            ${chosen[@]+"${chosen[@]}"} 2>&1)" || rc=$?
         if [[ "$rc" == "124" ]]; then
             # Reported as a field rather than a global: this function runs in a
             # command substitution, and a variable set in that subshell never
@@ -1818,7 +1909,7 @@ mutation_miri_run() {
     : > "$MUTATION_FAILING"
     : > "$MUTATION_FAILURE_DETAIL"
     out="$(MIRIFLAGS="${MIRIFLAGS:+$MIRIFLAGS }-Zmiri-many-seeds-keep-going" \
-        timeout "$MUTATION_ARTIFACT_TIMEOUT" cargo miri test "${MUTATION_RUNNER_ARGS[@]}" 2>&1)" || rc=$?
+        timeout "$MUTATION_ARTIFACT_TIMEOUT" cargo miri test "${MUTATION_CARGO_ARGS[@]}" 2>&1)" || rc=$?
     if [[ "$rc" == "124" ]]; then
         timed_out=1
         printf 'cargo miri test (did not terminate within %ss)\n' \
@@ -3775,7 +3866,8 @@ mutation_check_template_bridge() {
 mutation_cargo_selector_embeds_templates() {
     local meta="$WORK/cargo-metadata-embeds.json"
     cargo metadata --no-deps --format-version 1 >"$meta" 2>/dev/null || return 0
-    python3 - "$meta" "$MUTATION_TEMPLATE_EMBEDDING_PACKAGE" "${MUTATION_RUNNER_ARGS[@]}" <<'PY'
+    mutation_cargo_selector 2>/dev/null || return 0
+    python3 - "$meta" "$MUTATION_TEMPLATE_EMBEDDING_PACKAGE" "${MUTATION_CARGO_ARGS[@]}" <<'PY'
 import json
 import sys
 
@@ -3845,7 +3937,8 @@ mutation_cargo_check_selector() {
         red "cargo metadata failed — the selector cannot be checked"
         return 1
     }
-    python3 - "$meta" "${MUTATION_RUNNER_ARGS[@]}" <<'PY'
+    mutation_cargo_selector || return 1
+    python3 - "$meta" "${MUTATION_CARGO_ARGS[@]}" <<'PY'
 import json
 import sys
 

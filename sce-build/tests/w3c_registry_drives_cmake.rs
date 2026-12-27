@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 
 use sce_build::w3c_registry::{W3cRegistry, W3C_REGISTRY_RELATIVE_PATH};
 
-mod common;
+use crate::common;
 
 use common::cmake_text::{cmake_code, strings_blanked};
 

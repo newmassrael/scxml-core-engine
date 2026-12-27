@@ -467,7 +467,7 @@ fn passes_cargo_feature(src: &str, feature: &str) -> bool {
 #[test]
 fn a_named_feature_is_not_a_passed_feature() {
     for passed in [
-        "cargo test -p sce-build --features cli,ffi \\\n    --test roadmap_marker_gate\n",
+        "cargo test -p sce-build --features cli,ffi \\\n    --test tree_wide\n",
         "cargo build --features=cli,ffi\n",
         "cargo build -F ffi\n",
         "  cargo test --features \"cli ffi\"\n",

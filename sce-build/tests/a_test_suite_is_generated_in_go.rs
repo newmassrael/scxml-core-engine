@@ -28,7 +28,7 @@
 //! `scripts/materialize.sh go-static-datamodel`) and runs the suite through
 //! `testprofile.RunSuite`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

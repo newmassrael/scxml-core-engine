@@ -22,7 +22,7 @@
 //! are read through each arm so its hook is shown the entry at that arm's own
 //! site.
 
-mod common;
+use crate::common;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

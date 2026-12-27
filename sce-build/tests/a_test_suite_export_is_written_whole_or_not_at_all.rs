@@ -7,7 +7,7 @@
 //! generated source carries, or, when the suite or the document is refused,
 //! no file at all (docs/SCE_TEST_PROFILE.md §9.4, §9.5).
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

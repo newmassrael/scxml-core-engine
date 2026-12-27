@@ -26,7 +26,7 @@
 // itself, which the `w3c-c11` lane exercises through fixtures that read
 // `_sessionid` from documents.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

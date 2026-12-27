@@ -12,7 +12,7 @@
 // names were all lower case never showed it; one that wrote `mem.hF` for the
 // stored hour of a refuel did, and only when it was built into a product.
 
-mod common;
+use crate::common;
 
 use sce_build::toolchain;
 use std::path::PathBuf;

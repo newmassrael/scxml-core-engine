@@ -14,7 +14,7 @@
 //! arguments, the port and the specificity of a template it uses, the PTC it
 //! invokes); the declaration kinds' are not this file's.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

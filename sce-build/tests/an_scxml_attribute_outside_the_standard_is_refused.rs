@@ -25,7 +25,7 @@
 //! * The mistake that happened is refused where it is written, through both
 //!   parsers and through the binary, with the element that was meant.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

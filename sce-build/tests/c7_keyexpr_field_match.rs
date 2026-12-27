@@ -21,7 +21,7 @@
 //! drives the projection is resolved from `element_type_candidates` —
 //! only the multi-doc orchestrator carries it.
 
-mod common;
+use crate::common;
 
 use sce_build::toolchain;
 use std::fs;

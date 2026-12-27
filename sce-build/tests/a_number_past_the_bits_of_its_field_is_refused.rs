@@ -19,7 +19,7 @@
 //! value states, what no value presents, an enum's variant, a range beside the
 //! bits, and the codec whose encode a backend keeps from its template.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -45,7 +45,7 @@
 //! having exited every state. Past [`MOST_CONFIGURATIONS`] reached the walk
 //! stops, so for a larger document this is a sample.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeSet, VecDeque};
 

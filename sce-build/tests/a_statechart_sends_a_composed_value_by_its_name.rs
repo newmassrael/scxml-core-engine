@@ -33,7 +33,7 @@
 //! * A value that names no place is refused, and so is one read through an
 //!   index, whose read can fail where the send cannot say so.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

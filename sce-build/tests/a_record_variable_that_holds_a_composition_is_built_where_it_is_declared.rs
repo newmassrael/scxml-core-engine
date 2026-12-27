@@ -15,7 +15,7 @@
 //! (`scenarios/static_union.json`) replays its start, a guard's read of it, a
 //! lift into it and its restore on every lane and the Interpreter.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

@@ -34,7 +34,7 @@
 //! same rule, and not for the fourth, which knows no identity; and every arm
 //! reads every frame as in the build that names none.
 
-mod common;
+use crate::common;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

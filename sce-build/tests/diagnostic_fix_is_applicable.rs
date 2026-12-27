@@ -55,7 +55,7 @@
 // not the producer's proposal. `ROUNDTRIPS_PERFORMED_MIN` keeps the
 // substitution half from silently emptying out.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

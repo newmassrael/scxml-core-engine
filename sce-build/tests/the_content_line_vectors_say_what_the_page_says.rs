@@ -22,7 +22,7 @@
 //! `tests/forge/conformance/content_line_model.py`, which holds each to itself;
 //! this file holds the result to the page and the fixture.
 
-mod common;
+use crate::common;
 
 use sce_build::forge::codec_failure::CodecFailure;
 use sce_build::forge::import_source::enum_model;

@@ -19,7 +19,7 @@
 // with an action cache of the test's own, so that a result kept by an earlier
 // run on this machine cannot stand in for one this generator produces.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

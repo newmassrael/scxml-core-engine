@@ -17,7 +17,7 @@
 //! read by `walk_chain`, and the rule says why. What the routines do, frame by frame,
 //! is held by their unit tests in `backends/rust/forge-runtime/src/chain.rs`.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 

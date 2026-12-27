@@ -42,7 +42,7 @@
 // is what moved Kotlin INTO the population on 2026-08-30 without anyone
 // editing an array.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

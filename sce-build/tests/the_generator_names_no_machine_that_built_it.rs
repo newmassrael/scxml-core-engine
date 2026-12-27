@@ -16,7 +16,7 @@
 // it with, which this suite is run without, so the gates alone judge it.
 #![cfg(target_os = "linux")]
 
-mod common;
+use crate::common;
 
 use common::probe_gate::{self, Ended};
 use std::path::{Path, PathBuf};

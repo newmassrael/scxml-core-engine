@@ -33,25 +33,23 @@ mutation_targets sce-build/tests/cli_feature_gating.rs
 mutation_runtime_targets sce-build/Cargo.toml scripts/gates/drift-suites.sh
 mutation_runtime_targets scripts/gates/clippy.sh
 
-# The defect itself, put back one target at a time. `rust_derive_ssot` is the
-# one whose clean-target run was measured above.
+# The defect itself, put back at the target that holds `rust_derive_ssot`, the
+# file whose clean-target run was measured above.
 mutation_case "a target that spawns the binary loses its declaration" <<'PY'
 edit("sce-build/Cargo.toml",
-     'name = "rust_derive_ssot"\npath = "tests/rust_derive_ssot.rs"\nrequired-features = ["cli"]',
-     'name = "rust_derive_ssot"\npath = "tests/rust_derive_ssot.rs"')
+     'path = "tests/groups/other_languages_by_command.rs"\nrequired-features = ["cli"]',
+     'path = "tests/groups/other_languages_by_command.rs"')
 PY
 
 # The other direction. A declaration cargo cannot justify is not harmless: the
 # target stops running the moment a lane spells its features differently, and
-# nothing says so. `integration_stem_registration` reaches no binary and is
-# named by `tree-hygiene.sh`, which passes `--features cli,ffi` — so this case
-# can only redden the manifest question, not the lane one.
+# nothing says so. No file of the group `names` reaches the binary, and no lane
+# names the group — so this case can only redden the manifest question, not the
+# lane one.
 mutation_case "a target that needs no binary is declared as if it did" <<'PY'
 edit("sce-build/Cargo.toml",
-     '[[test]]\nname = "addr2sce_pc"',
-     '[[test]]\nname = "integration_stem_registration"\n'
-     'path = "tests/integration_stem_registration.rs"\n'
-     'required-features = ["cli"]\n\n[[test]]\nname = "addr2sce_pc"')
+     'path = "tests/groups/names.rs"',
+     'path = "tests/groups/names.rs"\nrequired-features = ["cli"]')
 PY
 
 # The cost of the fix, made real. `b9_drift_detection` is gated, and this lane
@@ -85,8 +83,8 @@ PY
 # this one first came back.
 mutation_case "the reader counts the prose that explains the macro" <<'PY'
 edit("sce-build/tests/cli_feature_gating.rs",
-     "without_spaces(&common::rust_source::code_only(text)).contains(&call)",
-     "without_spaces(text).contains(&call)")
+     "without_spaces(&common::rust_source::code_only(&text)).contains(&call)",
+     "without_spaces(&text).contains(&call)")
 PY
 
 # The same reading on the shell/YAML side, from the other direction: comments

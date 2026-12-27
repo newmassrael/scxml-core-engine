@@ -39,7 +39,7 @@
 //! * A statechart's call of a codec is refused by name where its expression is
 //!   judged, on every lane, until its lowering lands (D7).
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::Command;

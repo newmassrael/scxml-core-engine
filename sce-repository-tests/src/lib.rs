@@ -35,6 +35,7 @@ pub mod probe_gate;
 pub mod repository;
 pub mod rust_source;
 pub mod sourced;
+pub mod test_groups;
 pub mod third_party;
 pub mod workflow;
 

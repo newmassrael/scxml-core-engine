@@ -14,7 +14,7 @@
 //! field where it is clear; and where the flag is clear, which is where a value
 //! starts. Each is generated with its view, compiled with rustc and read.
 
-mod common;
+use crate::common;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

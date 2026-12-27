@@ -31,7 +31,7 @@
 // `forge::symbol_mangling`; this gate decodes it with `demangle` rather
 // than restating it [[feedback-declared-coverage-is-not-coverage]].
 
-mod common;
+use crate::common;
 
 use sce_build::forge::sourcemap::Sourcemap;
 use sce_build::forge::symbol_mangling::demangle;

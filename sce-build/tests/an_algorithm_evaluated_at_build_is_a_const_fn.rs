@@ -19,7 +19,7 @@
 //! * A construct no constant evaluates, and a call of an algorithm that is not
 //!   evaluated at build, are refused by name (D5).
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

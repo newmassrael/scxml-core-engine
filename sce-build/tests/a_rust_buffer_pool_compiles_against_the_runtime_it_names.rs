@@ -8,7 +8,7 @@
 //! alone, and these runs carry the flags that find the runtime crates
 //! (`common::rust_runtime`).
 
-mod common;
+use crate::common;
 
 use sce_build::generator::Language;
 use sce_build::{compile_forge_from_string, DocumentLabel};

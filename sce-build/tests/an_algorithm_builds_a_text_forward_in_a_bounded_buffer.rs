@@ -24,7 +24,7 @@
 //!   is encoded and what an append past the bound leaves.
 //! * Every backend builds such an algorithm, and none refuses it.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -45,7 +45,7 @@
 //!   hostile document ([`common::hostile_document`]) and differ in the hazards
 //!   they put into it.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

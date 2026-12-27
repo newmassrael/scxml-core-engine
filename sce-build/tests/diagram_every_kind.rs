@@ -18,6 +18,8 @@
 //!   names followed by the field table, and a second run writes the same
 //!   bytes (`--assert-unchanged` agrees).
 
+use crate::common;
+
 use sce_build::forge::model::ForgeKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -103,10 +105,7 @@ const PICTURES: &[(&str, &[&str])] = &[
 const STATECHART_FIGURES: &[&str] = &["statechart", "test-component"];
 
 fn scratch(label: &str) -> PathBuf {
-    let dir =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{label}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let dir = common::scratch::directory(label);
     dir
 }
 

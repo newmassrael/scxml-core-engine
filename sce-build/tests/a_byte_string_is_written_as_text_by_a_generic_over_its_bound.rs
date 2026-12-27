@@ -24,7 +24,7 @@
 //! * A byte string past an encoder's bound is refused, not cut: the text of
 //!   N + 1 bytes is longer than the text of N.
 
-mod common;
+use crate::common;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

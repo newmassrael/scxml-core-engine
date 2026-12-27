@@ -25,7 +25,7 @@
 //! walk that stopped looking does not pass as one that found every document
 //! clean.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::Path;

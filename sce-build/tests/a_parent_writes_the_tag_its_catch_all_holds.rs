@@ -31,7 +31,7 @@
 //! a catch-all of each tag of [`HELD_TAGS`], and hold the encode to the frame
 //! of the one the flag has and to refusing the others with no byte written.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

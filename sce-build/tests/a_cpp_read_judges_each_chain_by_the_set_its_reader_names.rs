@@ -11,7 +11,7 @@
 //! each read answers, frame by frame, the C++ conformance harness holds against
 //! `tests/forge/conformance/binary_model.py`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

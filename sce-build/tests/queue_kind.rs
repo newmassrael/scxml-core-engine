@@ -21,8 +21,6 @@
 //! module is parsed through `syn`, then checked for the shape that matters,
 //! which here is the runtime type the table chose and the ring it sized.
 
-mod common;
-
 use std::fs;
 use std::path::{Path, PathBuf};
 

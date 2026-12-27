@@ -26,7 +26,7 @@
 //!   files it writes, and plans the stub's own generation, which writes the
 //!   stub's machine: what the route declares, read from the generator.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

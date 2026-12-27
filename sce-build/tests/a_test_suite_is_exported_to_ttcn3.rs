@@ -17,7 +17,7 @@
 //! is written, and a type it has no TTCN-3 form for, are refused on documents
 //! each test writes for itself.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

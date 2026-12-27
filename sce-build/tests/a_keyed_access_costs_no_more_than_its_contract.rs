@@ -24,7 +24,7 @@
 //! and an index's absent lookup in the full map reaches `KeyedAccess` exactly,
 //! so the runs are the worst case and not one the contract holds by luck.
 
-mod common;
+use crate::common;
 
 use std::process::Command;
 

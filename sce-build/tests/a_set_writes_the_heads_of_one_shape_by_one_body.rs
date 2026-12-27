@@ -23,7 +23,7 @@
 //! compiled beside the shared module alone, as a build that gates the other
 //! under a feature of its own compiles it.
 
-mod common;
+use crate::common;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

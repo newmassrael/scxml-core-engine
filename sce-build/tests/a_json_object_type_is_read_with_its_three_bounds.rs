@@ -13,7 +13,7 @@
 //! What it holds is not here: its reader and its canonical text are the
 //! runtime's (`tests/json_text/json_object.json`).
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

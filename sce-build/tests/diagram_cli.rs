@@ -10,6 +10,8 @@
 //! in `sce_build::diagram`, on the model rather than on pixels. These
 //! cases hold the command's side of it.
 
+use crate::common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -27,10 +29,7 @@ const LOCK: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1
 </scxml>"##;
 
 fn scratch(label: &str) -> PathBuf {
-    let dir =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{label}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let dir = common::scratch::directory(label);
     dir
 }
 

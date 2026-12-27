@@ -17,7 +17,7 @@
 //! (`a_set_reads_the_views_of_one_shape_by_one_body.rs` and
 //! `backends/rust/forge-conformance/tests/forge_chain_admission_sets.rs`).
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

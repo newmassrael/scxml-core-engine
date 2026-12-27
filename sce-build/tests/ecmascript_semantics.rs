@@ -28,7 +28,7 @@
 //! `nil` and `false`. Nothing failed — the guard just took the other
 //! branch. The table's "truthiness" group is that defect, pinned.
 
-mod common;
+use crate::common;
 
 use sce_build::ecmascript::{
     resolve, to_lua_condition, to_lua_script, to_lua_value, DocumentScope, ExprError,
@@ -316,7 +316,7 @@ fn the_chunked_embed_answers_what_ecmascript_answers() {
 /// edited:
 ///
 /// ```text
-/// UPDATE_EXPECT=1 cargo test -p sce-build --test ecmascript_semantics
+/// UPDATE_EXPECT=1 cargo test -p sce-build --test tree_wide -- ecmascript_semantics::
 /// ```
 ///
 /// and the assertion below is what keeps a stale copy from reporting green on
@@ -351,7 +351,7 @@ fn the_emitted_lua_every_backend_reads_is_what_this_frontend_emits() {
             "ecma262_semantics.json, in the same order, cross-checked by `source`.",
             "",
             "GENERATED. Regenerate with:",
-            "  UPDATE_EXPECT=1 cargo test -p sce-build --test ecmascript_semantics",
+            "  UPDATE_EXPECT=1 cargo test -p sce-build --test tree_wide -- ecmascript_semantics::",
             "",
             "It exists because a backend that runs Lua never sees the ECMAScript:",
             "the translation happens at build time, so Go, Python and C11 cannot",
@@ -380,7 +380,8 @@ fn the_emitted_lua_every_backend_reads_is_what_this_frontend_emits() {
     let committed = std::fs::read_to_string(&path).unwrap_or_else(|err| {
         panic!(
             "cannot read {}: {err}\nRegenerate it with \
-             `UPDATE_EXPECT=1 cargo test -p sce-build --test ecmascript_semantics`",
+             `UPDATE_EXPECT=1 cargo test -p sce-build --test tree_wide -- \
+             ecmascript_semantics::`",
             path.display()
         )
     });
@@ -391,7 +392,8 @@ fn the_emitted_lua_every_backend_reads_is_what_this_frontend_emits() {
          measure their runtimes, so a stale copy does not fail here — it reports \
          green on three backends while they evaluate Lua the frontend stopped \
          emitting. Regenerate with \
-         `UPDATE_EXPECT=1 cargo test -p sce-build --test ecmascript_semantics`."
+         `UPDATE_EXPECT=1 cargo test -p sce-build --test tree_wide -- \
+         ecmascript_semantics::`."
     );
 }
 

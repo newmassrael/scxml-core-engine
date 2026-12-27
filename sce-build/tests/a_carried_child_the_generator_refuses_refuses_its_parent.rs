@@ -21,7 +21,7 @@
 //! a refusal of the whole child, which names no row of it, on the child's
 //! root element.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

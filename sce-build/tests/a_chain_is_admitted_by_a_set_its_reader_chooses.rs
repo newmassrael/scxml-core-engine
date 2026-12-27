@@ -16,7 +16,7 @@
 //! does with each set, frame by frame, is held by `chain::tests` in the runtime
 //! and by the document vectors of `forge_conformance.rs`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 
@@ -263,8 +263,8 @@ fn a_known_identity_states_the_mandatory_mark_its_entries_bear() {
 /// docs/adr/0199, amendment of 2026-12-10: a `<sce:known>` that states no
 /// mandatory mark is refused: by the grammar where the build checks it, and
 /// by the parser, which names the element and the attribute, where it does
-/// not (`cargo test -p sce-build --no-default-features --test
-/// a_chain_is_admitted_by_a_set_its_reader_chooses`).
+/// not (`cargo test -p sce-build --no-default-features --test codec_sets --
+/// a_chain_is_admitted_by_a_set_its_reader_chooses::`).
 ///
 /// Turns red where `parse_tlv_admission` of `parser.rs` reads a missing
 /// `mandatory` as a default, or where the grammar's `known` element leaves
@@ -345,8 +345,8 @@ fn a_set_named_twice_is_refused() {
 
 /// A set whose rule is no word it takes: the grammar refuses it first where it
 /// runs, and the parser in its own words where it does not (the browser build,
-/// `cargo test -p sce-build --no-default-features --test
-/// a_chain_is_admitted_by_a_set_its_reader_chooses`).
+/// `cargo test -p sce-build --no-default-features --test codec_sets --
+/// a_chain_is_admitted_by_a_set_its_reader_chooses::`).
 #[test]
 fn a_rule_of_a_set_that_is_no_word_it_takes_is_refused() {
     let sets = r#"<sce:admission-set name="strict" unread-body="maybe"/>"#;

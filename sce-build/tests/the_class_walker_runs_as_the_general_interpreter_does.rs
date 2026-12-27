@@ -25,7 +25,7 @@
 //! each answered, every exit, every transition's content, every entry), must
 //! be the same.
 
-mod common;
+use crate::common;
 
 use sce_build::document_tables::DocumentTables;
 use sce_rust_runtime::helpers::microstep::{

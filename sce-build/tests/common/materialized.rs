@@ -41,7 +41,8 @@ pub fn jobs() -> String {
 /// The directory `tree` was materialized into by `codegen` (the
 /// `sce-codegen` binary of the suite, `env!("CARGO_BIN_EXE_sce-codegen")`),
 /// written the first time a test of this binary asks for it and reused
-/// after. Panics, with what the generator said, when the tree is not
+/// after, by every file of its group: a test reads the tree and writes
+/// nothing into it. Panics, with what the generator said, when the tree is not
 /// written.
 pub fn tree(codegen: &str, name: &str) -> PathBuf {
     static WRITTEN: OnceLock<Mutex<BTreeMap<String, PathBuf>>> = OnceLock::new();

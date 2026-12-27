@@ -15,7 +15,7 @@
 //! Python); the run tests compile each backend's codecs where its toolchain is
 //! present and hold the encode of every decoded frame to the frame.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

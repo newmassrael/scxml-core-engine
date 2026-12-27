@@ -106,8 +106,8 @@ func loadCases(t *testing.T) ([]ecmaCase, []ecmaEmission) {
 	}
 	if len(table.Cases) != len(emitted.Cases) {
 		t.Fatalf("the table holds %d case(s) and the emission %d — regenerate the "+
-			"emission with `UPDATE_EXPECT=1 cargo test -p sce-build --test "+
-			"ecmascript_semantics`", len(table.Cases), len(emitted.Cases))
+			"emission with `UPDATE_EXPECT=1 cargo test -p sce-build --test tree_wide "+
+			"-- ecmascript_semantics::`", len(table.Cases), len(emitted.Cases))
 	}
 	for i := range table.Cases {
 		if table.Cases[i].Source != emitted.Cases[i].Source {

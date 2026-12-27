@@ -20,7 +20,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-mod common;
+use crate::common;
 
 use common::composed_lowering::lowering;
 use sce_build::forge::event_schema_check::ComposedLowering;

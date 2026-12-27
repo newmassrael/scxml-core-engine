@@ -41,7 +41,7 @@
 // deployment gives, is named in `REFUSED_BY_EVERY_BACKEND` with the code each
 // language refuses it by, and held both ways as a probe is.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::process::Command;

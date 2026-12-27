@@ -22,7 +22,7 @@
 //! procedure `&sce_engine_<name>`, the C++ machine
 //! `&::SCE::Engine::sce_engine_<name>`.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

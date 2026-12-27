@@ -25,7 +25,7 @@
 //! entirely. Both are answers about the tree; neither is a reason to
 //! widen the table without reading why.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

@@ -17,7 +17,7 @@
 //! which compiles them from the same fixtures and runs the suite through
 //! `sce_test_run_suite`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

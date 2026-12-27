@@ -71,7 +71,7 @@ def _load_cases() -> List[Tuple[Dict[str, Any], Dict[str, str]]]:
     assert len(cases) == len(emitted), (
         f"the table holds {len(cases)} case(s) and the emission {len(emitted)} — "
         "regenerate the emission with `UPDATE_EXPECT=1 cargo test -p sce-build "
-        "--test ecmascript_semantics`"
+        "--test tree_wide -- ecmascript_semantics::`"
     )
     for index, (case, emission) in enumerate(zip(cases, emitted)):
         assert case["source"] == emission["source"], (

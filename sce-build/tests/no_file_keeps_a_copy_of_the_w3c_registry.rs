@@ -50,7 +50,7 @@
 //! tree-wide gates (`UNFILTERABLE_GATES` in `workflow_trigger_coverage`):
 //! the next copy can be written in a file that does not exist today.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;

@@ -26,7 +26,7 @@
 //! purpose — anything the analyzer can move is something a rendering
 //! must take from before the move, or not at all.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

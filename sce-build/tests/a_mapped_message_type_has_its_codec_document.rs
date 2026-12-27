@@ -18,7 +18,7 @@
 //! composition, and the test holds it to have no codec document yet, so a
 //! record cannot stay on the list once its document exists.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::Path;

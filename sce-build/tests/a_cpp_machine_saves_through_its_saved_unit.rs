@@ -14,7 +14,7 @@
 // toolchain; where g++ is on the path, the machines are compiled each way, alone
 // and through their saved units with every member of the save API called.
 
-mod common;
+use crate::common;
 
 use sce_build::toolchain;
 use std::path::{Path, PathBuf};

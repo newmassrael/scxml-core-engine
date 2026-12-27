@@ -42,7 +42,7 @@
 //! and Swift in its `BoundedCollectionUnitTests`. An entry is told apart by its
 //! handle: an evicted entry's handle reads nothing.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};

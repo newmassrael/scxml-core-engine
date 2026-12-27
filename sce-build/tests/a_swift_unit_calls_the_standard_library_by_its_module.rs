@@ -23,7 +23,7 @@
 //! writes Swift is read whole, so a template that comes to call one more of them
 //! bare fails here by its file and line.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-mod common;
+use crate::common;
 
 use sce_build::forge::codegen_matrix::language_wire_name;
 use sce_build::generator::Language;

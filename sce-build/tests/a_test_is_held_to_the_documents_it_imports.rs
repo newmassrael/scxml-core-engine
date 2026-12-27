@@ -14,7 +14,7 @@
 //! the accepted set, the components and port types the refusals combine, and
 //! one `refused_*` document per refusal, named for what it refuses.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

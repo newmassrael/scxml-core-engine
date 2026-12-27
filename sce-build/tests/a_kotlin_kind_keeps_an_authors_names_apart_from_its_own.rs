@@ -23,7 +23,7 @@
 //! renaming whose file it names. Each renaming is its own package, so none can
 //! see another.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

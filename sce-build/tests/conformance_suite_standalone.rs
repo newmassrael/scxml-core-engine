@@ -35,7 +35,7 @@
 //! (`scripts/gates/w3c-{go,python,kotlin}.sh`), which is where a machine
 //! without a JVM stops being this test's problem.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

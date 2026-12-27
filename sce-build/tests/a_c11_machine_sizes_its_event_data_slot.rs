@@ -14,7 +14,7 @@
 //! value at its longest spelling (a text of `B` bytes at `2 + 6B`, a `uint8` at
 //! 3, a `uint32` at 10), and a comma between each two members.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

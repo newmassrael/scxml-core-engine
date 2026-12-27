@@ -19,7 +19,7 @@
 //! codecs as a consumer does and is held to the one table. Swift does not print
 //! the construct, and answers the document with a refusal by name.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -29,7 +29,7 @@
 //! * A payload that holds a union is read on Python, which holds a union in a
 //!   class of the machine (docs/adr/0092, section 7).
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

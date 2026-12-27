@@ -46,7 +46,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use common::gate_selectors::{gate_shell, mutation_rounds_selectors, selectors_in, GATE_SCRIPT};
-use common::generator_sources::test_targets;
+use common::generator_sources::test_sources;
 use common::rust_source::code_only;
 use sce_repository_tests as common;
 
@@ -236,7 +236,7 @@ fn a_scenario_can_still_set_a_selector_it_means() {
 /// The second element is the file's CODE — prose removed, line numbering
 /// untouched, so the line a caller reports is still the file's own.
 fn files_that_drive_the_gate() -> Vec<(PathBuf, String)> {
-    test_targets(&repo_root())
+    test_sources(&repo_root())
         .into_iter()
         .filter_map(|path| {
             let code = code_only(&fs::read_to_string(&path).ok()?);

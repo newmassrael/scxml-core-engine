@@ -23,7 +23,7 @@
 //! * They compile under `kotlinc -Werror` beside the union's unit and the units
 //!   it names, with a file that calls the first two.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

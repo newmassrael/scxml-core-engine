@@ -42,7 +42,7 @@
 //! `an_attribute_that_changes_a_transition_changes_its_row`, which uses the
 //! same oracle; a state's own attributes are not held by either.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 

@@ -34,7 +34,7 @@
 //! makes this catch the loss nobody has met yet; a list of the ones that
 //! are known would go green the moment a new carrier was added.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

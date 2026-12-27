@@ -14,7 +14,7 @@
 // backend's templates lower it, generation refuses it for that backend
 // rather than handing forge-language expressions to a script engine.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

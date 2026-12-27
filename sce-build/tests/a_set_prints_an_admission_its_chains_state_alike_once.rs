@@ -32,7 +32,7 @@
 //! those that read no body among them, is walked by one instance of the
 //! runtime's walker.
 
-mod common;
+use crate::common;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

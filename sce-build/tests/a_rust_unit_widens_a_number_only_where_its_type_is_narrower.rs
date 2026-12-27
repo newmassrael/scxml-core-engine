@@ -17,7 +17,7 @@
 //! bits in the tag's type and casts what is left. The units of that shape are
 //! compiled and run here as well.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::process::Command;

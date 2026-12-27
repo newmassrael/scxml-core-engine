@@ -11,7 +11,7 @@
 //! machine generated against a changed document does not, the compiler's message naming the
 //! document. A statechart on another lane refuses the mapping by name.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

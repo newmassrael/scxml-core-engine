@@ -37,7 +37,7 @@
 //!   cuts itself; `backends/kotlin/tests/fixtures/jvm_long_text/` is the
 //!   document the Kotlin lane compiles and runs to hold that.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

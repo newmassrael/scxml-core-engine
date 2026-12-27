@@ -15,7 +15,7 @@
 //! failure under `deny(warnings)`, once the machine's file stopped allowing
 //! unused variables.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

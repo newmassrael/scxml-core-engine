@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use common::generator_sources::{packages, test_targets};
+use common::generator_sources::{packages, test_sources};
 use common::rust_source::{code_mask, code_only, continues_ident};
 
 /// Tests that name nothing of the generator and stand with it, each with why.
@@ -114,7 +114,7 @@ fn a_test_of_the_generators_package_names_the_generator() {
 
     let mut apart = BTreeSet::new();
     let mut with_the_generator = 0;
-    for path in test_targets(&root) {
+    for path in test_sources(&root) {
         if !path.starts_with(&directory) {
             continue;
         }

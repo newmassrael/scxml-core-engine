@@ -25,7 +25,7 @@
 //! workspace tests. The crates are not compiled to code: `--emit=metadata`
 //! type-checks and borrow-checks, which is what a name can break.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

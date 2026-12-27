@@ -17,7 +17,7 @@
 //! check once is tested on (step 3), and an import's generic is written beside
 //! its importer in a directory of its own.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::Path;

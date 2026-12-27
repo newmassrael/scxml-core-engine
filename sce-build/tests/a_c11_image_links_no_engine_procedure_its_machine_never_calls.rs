@@ -25,7 +25,7 @@
 //! ones the budget names (`<MACHINE>_ENGINE_UNITS`, docs/adr/0224, section
 //! 11), which the gate holds on the target by reading each image's map file.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};

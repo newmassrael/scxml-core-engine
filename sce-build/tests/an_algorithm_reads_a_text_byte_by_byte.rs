@@ -14,7 +14,7 @@
 //!   the read by name where its expression is lowered
 //!   (`codegen_matrix::ALGORITHM_TEXT_BYTE_READ_BACKENDS`).
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::process::Command;

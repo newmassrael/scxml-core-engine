@@ -100,31 +100,33 @@ pub fn files(checkout: &Path) -> Vec<PathBuf> {
 /// the repository's.
 const TEST_DIRECTORIES: [&str; 2] = ["sce-build/tests", "sce-repository-tests/tests"];
 
-/// The root file of each integration test of the generator and of the repository, sorted. Each
-/// directory gives at least one, as each package of [`files`] does.
-pub fn test_targets(checkout: &Path) -> Vec<PathBuf> {
-    let mut targets = Vec::new();
+/// Each file of integration tests of the generator and of the repository, sorted: the root of a
+/// target, or a module of a group of them (`crate::test_groups`). Each directory gives at least
+/// one, as each package of [`files`] does.
+pub fn test_sources(checkout: &Path) -> Vec<PathBuf> {
+    let mut sources = Vec::new();
     for directory in TEST_DIRECTORIES {
         let directory = checkout.join(directory);
-        let before = targets.len();
-        targets.extend(
+        let before = sources.len();
+        sources.extend(
             std::fs::read_dir(&directory)
                 .unwrap_or_else(|e| panic!("read {}: {e}", directory.display()))
                 .map(|entry| entry.expect("a directory entry").path())
                 .filter(|path| path.extension().is_some_and(|extension| extension == "rs")),
         );
         assert!(
-            targets.len() > before,
+            sources.len() > before,
             "{} holds no test, so a check of the tests would pass without reading them",
             directory.display()
         );
     }
-    targets.sort();
-    targets
+    sources.sort();
+    sources
 }
 
-/// Every Rust file of those tests, sorted: their root files and what they share, which is
-/// `sce-build/tests/common` and the library of `sce-repository-tests`.
+/// Every Rust file of those tests, sorted: the tests themselves, the roots of the groups that
+/// compile them, and what they share, which is `sce-build/tests/common` and the library of
+/// `sce-repository-tests`.
 pub fn test_files(checkout: &Path) -> Vec<PathBuf> {
     let mut files = rust_files_under(&checkout.join("sce-build/tests"));
     files.extend(rust_files_under(&checkout.join("sce-repository-tests")));

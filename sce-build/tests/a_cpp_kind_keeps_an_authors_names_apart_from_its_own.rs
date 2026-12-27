@@ -29,7 +29,7 @@
 //! needs a list of exceptions that would be the thing to go stale. The compiler
 //! is asked instead, by this oracle, which names break the build.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

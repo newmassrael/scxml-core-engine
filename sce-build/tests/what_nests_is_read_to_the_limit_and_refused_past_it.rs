@@ -8,7 +8,7 @@
 //! generated and runs as it is written, and far past it the refusal is still
 //! what stops the generator, never the end of its stack.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

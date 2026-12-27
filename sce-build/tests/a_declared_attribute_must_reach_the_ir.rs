@@ -36,7 +36,7 @@
 //! otherwise satisfy this file by measuring nothing at all, which is the
 //! shape this repository has been bitten by before.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

@@ -36,7 +36,7 @@
 //!   the same; and every element the table defines refuses one child it does
 //!   not take, at that child, naming itself.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

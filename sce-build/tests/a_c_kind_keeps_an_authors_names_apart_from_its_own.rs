@@ -29,7 +29,7 @@
 //! the function of a document it imports hides it: those candidates are counted
 //! and not asked (`imported_function`), and said in the totals.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

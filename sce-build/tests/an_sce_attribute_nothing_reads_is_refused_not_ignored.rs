@@ -32,7 +32,7 @@
 //! whoever reads the value; and an element inside an SCE element is that
 //! element's reader's. Neither is this parse's claim.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

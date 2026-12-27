@@ -55,7 +55,7 @@
 //! having never been asked -- the same false-clean, one level below where the
 //! gate was looking for it.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

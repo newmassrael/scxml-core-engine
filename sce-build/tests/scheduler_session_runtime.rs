@@ -15,6 +15,8 @@
 //!   the host reads, and a deploy that states no block emits nothing, so every
 //!   existing output stays byte-identical.
 
+use crate::common;
+
 use sce_build::forge::generator::render_machine_session_runtime_artifacts;
 use sce_build::generator::Language;
 use sce_build::mesh::deploy::{parse_deploy_str, SessionDriveProfile, SessionRuntimeProfile};
@@ -22,7 +24,6 @@ use sce_build::mesh::error::{DeployError, RxBusyPollFault, WorkerThreadsFault};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 fn template_root() -> PathBuf {
     let mut cursor = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -375,15 +376,10 @@ fn a_backend_without_a_tokio_host_emits_nothing() {
 
 // ── through the orchestrator ──────────────────────────────────
 
-static SCRATCH_ID: AtomicU64 = AtomicU64::new(0);
-
 struct ScratchDir(PathBuf);
 impl ScratchDir {
     fn new(label: &str) -> Self {
-        let id = SCRATCH_ID.fetch_add(1, Ordering::SeqCst);
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("{label}-{}-{id}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let dir = common::scratch::directory(label);
         ScratchDir(dir)
     }
     fn path(&self) -> &Path {

@@ -11,7 +11,7 @@
 // refusal here is one an enum value would otherwise have walked past into
 // generated code that does not compile.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

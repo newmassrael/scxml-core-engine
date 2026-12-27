@@ -14,7 +14,7 @@
 //! `tests/integration/ATestSuiteRunsEndToEndTest.cpp`, which compiles them from
 //! the same fixtures and runs the suite through `SCE::Test::runSuite`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

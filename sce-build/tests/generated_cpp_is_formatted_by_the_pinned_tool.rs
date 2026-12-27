@@ -24,7 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-mod common;
+use crate::common;
 
 fn codegen() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))

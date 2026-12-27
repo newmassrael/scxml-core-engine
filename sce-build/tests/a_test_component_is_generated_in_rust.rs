@@ -25,7 +25,7 @@
 //! the same fixtures (the tree `rust-static-datamodel`, which the build script
 //! of `sce-rust-scenarios` writes).
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

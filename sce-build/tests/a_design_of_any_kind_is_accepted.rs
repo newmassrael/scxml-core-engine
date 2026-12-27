@@ -20,6 +20,8 @@
 //! the record pins what the document imports and lapses when it moves,
 //! and a figure is the kind's own picture beside the table of its values.
 
+use crate::common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -28,10 +30,7 @@ fn sce_codegen_bin() -> PathBuf {
 }
 
 fn scratch(label: &str) -> PathBuf {
-    let dir =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{label}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let dir = common::scratch::directory(label);
     dir.canonicalize().expect("canonical scratch dir")
 }
 

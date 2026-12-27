@@ -24,7 +24,7 @@
 //!    and must be refused for that row. A row nothing can reach reads as
 //!    protection and is none.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 

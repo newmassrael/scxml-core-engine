@@ -20,7 +20,7 @@
 //! documents are those of `common::generic_documents`, which the condition
 //! of data independence (D7) is read of too.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

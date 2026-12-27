@@ -36,7 +36,7 @@
 // fixture below is chosen for its expressions, not for its datamodel
 // string.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};

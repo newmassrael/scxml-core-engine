@@ -15,7 +15,7 @@
 //! each named for what it refuses. Each of them parses: what refuses it is the
 //! check that reads its imports.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

@@ -15,6 +15,8 @@
 //   - `sce-codegen-build` runs this program as a build script would, and
 //     takes it as the generator of the checkout the crate is built from.
 
+use crate::common;
+
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -54,10 +56,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(label: &str) -> Self {
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("{label}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("a scratch directory");
+        let dir = common::scratch::directory(label);
         Self(dir)
     }
 

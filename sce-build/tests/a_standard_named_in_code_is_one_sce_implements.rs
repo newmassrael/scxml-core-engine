@@ -106,7 +106,7 @@
 //! text, and no floor here would catch it. That is a reviewer's job, and
 //! saying so is better than a check that implies otherwise.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

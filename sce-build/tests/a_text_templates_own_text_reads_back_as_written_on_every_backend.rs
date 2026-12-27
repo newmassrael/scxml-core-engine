@@ -19,7 +19,7 @@
 //! where the template ends it, and read back through the escapes its
 //! language's compiler reads (`common::string_literal`).
 
-mod common;
+use crate::common;
 
 use common::string_literal::{literal_value, Escapes};
 use sce_build::compile_forge_from_string;

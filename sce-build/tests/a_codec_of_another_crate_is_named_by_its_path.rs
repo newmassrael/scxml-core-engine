@@ -18,7 +18,7 @@ use sce_build::forge::document_digest;
 use sce_build::generator::Language;
 use sce_build::ForgeCompileOptions;
 
-mod common;
+use crate::common;
 
 /// The codec of the crate `codecs`: two numbers, one byte and two bytes big-endian.
 const POINT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

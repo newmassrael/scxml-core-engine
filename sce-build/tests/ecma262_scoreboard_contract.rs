@@ -42,7 +42,7 @@
 //!   answer only while the suite that holds it still opens it, so that is
 //!   the condition, and `readers_of` carries the reasoning.
 
-mod common;
+use crate::common;
 
 use sce_build::generator::{Language, ScriptEngineTarget};
 use std::collections::BTreeSet;

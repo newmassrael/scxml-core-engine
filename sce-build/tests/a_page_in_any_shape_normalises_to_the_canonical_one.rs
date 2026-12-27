@@ -40,7 +40,7 @@
 //! Both are answers about the pair, and neither is answered by
 //! measuring fewer documents.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 

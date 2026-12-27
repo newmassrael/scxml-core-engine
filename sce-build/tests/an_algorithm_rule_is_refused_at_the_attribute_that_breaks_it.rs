@@ -31,7 +31,7 @@
 //! `actual` must also occur on the row the record names, read off the
 //! document rather than off the fixture's claim.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

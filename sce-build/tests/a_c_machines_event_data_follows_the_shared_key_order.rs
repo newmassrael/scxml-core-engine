@@ -22,7 +22,7 @@
 // `backends/c/tests/unit/forge_wire_repeat_test.c` holds the writer to the table's
 // case. An object or array value is not a value a `sce-static` variable holds.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

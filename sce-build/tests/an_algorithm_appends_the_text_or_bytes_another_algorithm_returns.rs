@@ -43,7 +43,7 @@
 //!   one that returns a text, whose failure it receives nowhere, and it takes a
 //!   byte string by a copy.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

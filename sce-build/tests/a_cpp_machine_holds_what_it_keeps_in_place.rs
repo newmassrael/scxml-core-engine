@@ -11,7 +11,7 @@
 //! One machine names each of them, and a host asks it what it holds and where. It is
 //! compiled with every warning an error by `g++` as the toolchain module finds it.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::Command;

@@ -241,7 +241,8 @@ class LoweredEcma262Test {
         assertTrue(
             file.isFile,
             "the frontend's emission is missing at ${file.absolutePath}. Regenerate it " +
-                "with `UPDATE_EXPECT=1 cargo test -p sce-build --test ecmascript_semantics`.",
+                "with `UPDATE_EXPECT=1 cargo test -p sce-build --test tree_wide " +
+                "-- ecmascript_semantics::`.",
         )
         val root = Json.parseToJsonElement(file.readText()).jsonObject
         val emitted = root.getValue("cases").jsonArray.map { entry ->
@@ -257,7 +258,7 @@ class LoweredEcma262Test {
             emitted.size == cases.size,
             "the shared table holds ${cases.size} case(s) and $EMISSION_PATH ${emitted.size} " +
                 "— regenerate the emission with `UPDATE_EXPECT=1 cargo test -p sce-build " +
-                "--test ecmascript_semantics`",
+                "--test tree_wide -- ecmascript_semantics::`",
         )
         cases.forEachIndexed { index, case ->
             assertTrue(

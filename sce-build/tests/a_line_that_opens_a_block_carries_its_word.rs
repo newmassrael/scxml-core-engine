@@ -29,7 +29,7 @@
 //! case on the day it is written, without anybody remembering to come
 //! back here.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 

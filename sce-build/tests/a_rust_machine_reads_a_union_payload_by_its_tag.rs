@@ -20,7 +20,7 @@
 //! `backends/rust/tests/tests/a_union_payload_is_read_by_its_tag.rs` over the
 //! committed machine.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

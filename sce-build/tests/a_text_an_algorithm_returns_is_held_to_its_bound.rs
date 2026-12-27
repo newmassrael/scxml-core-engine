@@ -17,7 +17,7 @@
 //!   conformance harness runs Swift beside every other lane, over
 //!   `algorithm_text_whole` and `algorithm_text_joined`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

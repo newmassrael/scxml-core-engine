@@ -36,7 +36,7 @@
 //!   plan states
 //!   ([`the_module_declares_a_hyphenated_statechart_by_its_machine_name`]).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

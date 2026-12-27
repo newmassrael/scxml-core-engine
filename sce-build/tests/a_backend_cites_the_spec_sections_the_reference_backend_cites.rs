@@ -41,7 +41,7 @@
 // is not an entry: where a backend implements a section and does not say so,
 // the fix is the citation.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;

@@ -24,7 +24,7 @@
 //! * `sce:scale` and `sce:offset` on a decimal are refused, and
 //!   `sce:quantity` is read.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

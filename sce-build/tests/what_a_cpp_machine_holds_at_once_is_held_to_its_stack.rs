@@ -14,7 +14,7 @@
 //! Each part of a sum is read here off a document that has it, and one machine runs on a
 //! thread whose stack is its sum and not a byte more.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

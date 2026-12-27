@@ -24,7 +24,7 @@
 //! package this test does not know fails, so a template that starts naming a new
 //! library is held here the day it does.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

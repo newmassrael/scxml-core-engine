@@ -36,9 +36,10 @@
 // document and requires the six to carry the same reading — in whichever
 // language that backend evaluates.
 
+use crate::common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;
@@ -62,17 +63,11 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-static SCRATCH_ID: AtomicU64 = AtomicU64::new(0);
-
 struct ScratchDir(PathBuf);
 
 impl ScratchDir {
     fn new(label: &str) -> Self {
-        let id = SCRATCH_ID.fetch_add(1, Ordering::SeqCst);
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("{label}-{}-{id}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let dir = common::scratch::directory(label);
         ScratchDir(dir)
     }
 

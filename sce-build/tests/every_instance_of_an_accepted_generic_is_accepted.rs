@@ -25,7 +25,7 @@
 //! The seed is [`SEED`] unless `SCE_GENERIC_SEED` names another, and each
 //! failure names the seed it was found at.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

@@ -23,7 +23,7 @@
 //! unit declares a type for, and a tag whose key would hide a derived method
 //! are refused by name.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

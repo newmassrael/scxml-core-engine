@@ -46,7 +46,7 @@
 //! a digit) because a spelling that is wrong for a shape is wrong for every
 //! author who writes in it.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

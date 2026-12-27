@@ -25,7 +25,7 @@
 //!   union (docs/adr/0092, section 7), and refused by name on each backend
 //!   that holds none.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

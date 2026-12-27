@@ -20,7 +20,7 @@
 //!   such a list, by a list parameter whose element is a value of the same
 //!   enum.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

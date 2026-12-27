@@ -46,7 +46,7 @@
 //! (`render_header`) and the stub it writes (`stub_document`), so a rule of the
 //! helper that drifts from the generator's own spelling fails here.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

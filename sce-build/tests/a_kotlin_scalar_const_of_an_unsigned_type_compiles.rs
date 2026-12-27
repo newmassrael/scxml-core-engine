@@ -12,7 +12,7 @@
 //! committed output held the fixture, so nothing compiled it; the Kotlin name
 //! oracle found it as a control that did not build.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

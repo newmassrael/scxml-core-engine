@@ -31,7 +31,7 @@
 //! `sce:req` annotations — small, and a silent wrong answer rather
 //! than a crash.
 
-mod common;
+use crate::common;
 
 use sce_build::parser::SCXMLParser;
 use sce_build::requirement_manifest::{classify, Outcome, RequirementManifest};

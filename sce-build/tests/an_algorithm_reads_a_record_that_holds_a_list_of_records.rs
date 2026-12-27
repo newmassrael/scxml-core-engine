@@ -21,7 +21,7 @@
 //! What was wrong: a record whose list held records, not numbers or `bool`s,
 //! was refused on every backend as a list an algorithm does not lower yet.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

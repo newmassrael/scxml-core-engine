@@ -19,6 +19,8 @@
 //! writes it under the head line, and a basis that contradicts the
 //! document is refused in both pipelines with one code.
 
+use crate::common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -42,10 +44,7 @@ fn run(args: &[&str], document: &Path) -> Output {
 }
 
 fn scratch(label: &str, body: &str) -> PathBuf {
-    let dir =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{label}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let dir = common::scratch::directory(label);
     let path = dir.join(format!("{label}.scxml"));
     std::fs::write(&path, body).expect("write fixture");
     path

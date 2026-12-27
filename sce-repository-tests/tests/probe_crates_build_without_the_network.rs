@@ -214,7 +214,7 @@ fn every_suite_that_invokes_cargo_routes_it_through_the_helper() {
     let mut routed: Vec<String> = Vec::new();
     let mut offenders: Vec<String> = Vec::new();
 
-    for path in common::generator_sources::test_targets(&common::repository::root()) {
+    for path in common::generator_sources::test_sources(&common::repository::root()) {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())

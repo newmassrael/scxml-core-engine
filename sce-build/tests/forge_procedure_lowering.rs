@@ -19,9 +19,10 @@
 //
 // Measured 2026-09-17 at `9d82f0d4f299`.
 
+use crate::common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
@@ -34,17 +35,11 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-static SCRATCH: AtomicU64 = AtomicU64::new(0);
-
 struct Out(PathBuf);
 
 impl Out {
     fn new(label: &str) -> Self {
-        let id = SCRATCH.fetch_add(1, Ordering::SeqCst);
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("{label}-{}-{id}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let dir = common::scratch::directory(label);
         Out(dir)
     }
 

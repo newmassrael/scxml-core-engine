@@ -10,7 +10,7 @@
 //! changed in one place, in its modules or in its witness, is found, and
 //! named by the code of what changed.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

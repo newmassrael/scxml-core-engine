@@ -16,7 +16,7 @@
 //! map walked in the order of a comparison names the comparison by its
 //! document (docs/adr/0207, D1).
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

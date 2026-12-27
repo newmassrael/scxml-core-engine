@@ -19,7 +19,7 @@
 //! is of sixteen and holds eight in a frame, and [`PAST_A_LONG`], whose tag is a
 //! number of sixty-four bits and no flag of one.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

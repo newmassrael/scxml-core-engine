@@ -24,7 +24,7 @@
 //! written; `an_algorithm_appends_the_text_or_bytes_another_algorithm_returns.rs`
 //! holds the call.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

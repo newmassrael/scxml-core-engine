@@ -745,3 +745,43 @@ rechecks all 81 with the library they share.
 
 **What was not taken.** A module of `sce-build` that its tests of the tree would share with the generator's: cargo
 divides what it compiles again by package, and a directory divides nothing.
+
+## Amendment (2026-12-27): the integration tests of the generator are the modules of a few programs
+
+Cargo makes a program of every file directly under `tests/`, and each program is linked with the generator whole.
+`sce-build` had 862 such files. A build of the suite in the profile `dev` took 2,642 CPU seconds and wrote 80 GB of
+programs; the same tests as the modules of 24 programs took 922 CPU seconds and wrote 3.9 GB. So two thirds of what a
+build of the tests did was the linking of one library into hundreds of programs.
+
+**Decision.** `sce-build/Cargo.toml` turns the search of the directory off (`autotests = false`) and names the targets.
+A group is a target whose root, in `sce-build/tests/groups`, lists the files of one subject as its modules. No test file
+moves, none is rewritten but for the path of the module they share, and a casefile, a gate's registry and a person go
+on naming the file. There are 32 groups, of 2 to 43 files.
+
+- *What divides them.* The subject, then two things cargo and the lanes need: the files that start `sce-codegen` stand
+  in groups that require the feature `cli` (named `..._by_command`), and the files whose input is the whole tree stand
+  in `tree_wide`, `tree_wide_by_command` and two more, which the lane of no path filter runs.
+- *What stands alone.* 16 files keep a target of their own. A file that changes its process or judges it as a whole (its
+  environment, its working directory, its panic hook, its allocator, a program started again from its own path, a time
+  it measures) has to; the others are the tests that a script or a lane names one by one, or that a change of the
+  generator is most often read by.
+- *How a file is run.* `cargo test -p sce-build --test <group> -- <file>::`, which
+  `python3 scripts/lib/test_groups.py command <file>` prints with the features it needs (`sce-build/tests/README.md`).
+  `scripts/mutate` takes `--test <file>` as before and runs that file's tests of the group. The name of a group where one
+  file is meant, and a name nothing has, are refused by name.
+- *How the lanes divide them.* A part of a sharded lane holds whole targets, so the longest group bounds it. The cost of
+  a group no run has measured is the sum of its files' (`scripts/lib/workspace_shards.py`).
+
+**What holds it.** `each_test_file_stands_in_one_target`: every file in one target and no other; a root that names its
+files in order and nothing else; no file whose name another's of the group ends in, since libtest finds a filter
+anywhere in a name; no file that changes its process in a group, found by what it calls; no scratch directory that two
+files of one group name alike; and no command in the tree that still names a file as a target.
+`cli_feature_gating` holds each file that starts the program to a target that requires the feature.
+
+**What it costs.** One file that does not compile hides the verdict of its group until it does, where it hid its own
+alone. A change of one test file compiles and links its group, so a mutation round whose test is one short file spends
+more on each mutant than it did.
+
+**What was not taken.** One program for all of them: it is the least to link, and a change of one line then waits for
+the compile of every file. The files moved into directories by group: a move breaks every record, casefile and branch
+that names one, and cargo does not need it.

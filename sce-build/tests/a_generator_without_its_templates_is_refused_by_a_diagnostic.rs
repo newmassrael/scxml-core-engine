@@ -12,6 +12,8 @@
 // tree: the source tree is on the machine this test runs on, and a named
 // directory is the one place looked.
 
+use crate::common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -74,7 +76,9 @@ fn check_is_refused_by_a_diagnostic() {
 
 #[test]
 fn generate_is_refused_by_a_diagnostic_on_both_pipelines() {
-    let out = std::env::temp_dir().display().to_string();
+    let out = common::scratch::directory("no-templates")
+        .display()
+        .to_string();
     let forge = fixture("static_datamodel/algorithm_take_generation.scxml");
     for document in [scxml(), forge.display().to_string()] {
         refused(&[

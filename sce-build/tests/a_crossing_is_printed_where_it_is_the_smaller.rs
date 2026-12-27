@@ -14,8 +14,8 @@
 //! alike is held by `forge_crossed_arm.rs` and `forge_crossed_arm_by_table.rs`
 //! of `sce-forge-conformance`, in both builds.
 //!
-//! `cargo test -p sce-build --test a_crossing_is_printed_where_it_is_the_smaller
-//! -- --nocapture` prints the figures and each lowering's text of the unit.
+//! `cargo test -p sce-build --test codecs --
+//! a_crossing_is_printed_where_it_is_the_smaller:: --nocapture` prints the figures and each lowering's text of the unit.
 
 use std::path::{Path, PathBuf};
 

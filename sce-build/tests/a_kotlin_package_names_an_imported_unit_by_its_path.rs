@@ -11,7 +11,7 @@
 //! the two units compiles under `kotlinc -Werror`; the same importer generated against a
 //! changed document does not, and the compiler names the digest it looked for.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

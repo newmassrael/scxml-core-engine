@@ -32,7 +32,7 @@
 //!    (`needs_mesh_router`) and carry the type in its output, so a request
 //!    the lowering lost cannot pass as one it served.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

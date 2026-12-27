@@ -42,7 +42,7 @@
 //! * Where the target toolchain is present, the generated code is RUN and the
 //!   value it returns is `E7301`, not merely well formed.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

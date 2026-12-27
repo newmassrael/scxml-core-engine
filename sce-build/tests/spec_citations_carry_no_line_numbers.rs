@@ -23,7 +23,7 @@
 // the target; the pattern is anchored on a spec citation, so only a line
 // number attached to one is rejected.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

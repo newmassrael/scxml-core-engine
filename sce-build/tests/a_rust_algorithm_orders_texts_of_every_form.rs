@@ -55,7 +55,7 @@
 //!   side and as a part of a concatenation by a generated transform, compiled
 //!   and run under `flag` true and false.
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::path::Path;

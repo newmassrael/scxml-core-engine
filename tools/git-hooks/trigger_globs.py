@@ -537,6 +537,40 @@ def cargo_manifest_lines(repo_root: Path, crate: str):
     return lines
 
 
+def cargo_test_root(repo_root: Path, crate: str, name: str):
+    """The root file of the integration test target `name` of `crate`, from the
+    repository root, by cargo's rules ("Configuring a target"): the `path` of the
+    `[[test]]` table of that name, else `tests/<name>.rs` or
+    `tests/<name>/main.rs`, which cargo takes for a target by itself unless
+    `[package] autotests` is `false`: the files of such a package are modules of
+    the targets it names (docs/adr/0245, the amendment of 2026-12-27 on the
+    groups). `None` for a name that is no target."""
+    named = path = None
+    found_by_itself = True
+    declared: dict[str, str] = {}
+    for table, line in cargo_manifest_lines(repo_root, crate) or ():
+        if table == "package" and re.match(r"autotests\s*=\s*false\b", line):
+            found_by_itself = False
+        value = _CARGO_TARGET_FIELD.match(line.strip())
+        if table != "test" or not value:
+            continue
+        # A table holds each key once, so a key read again is the next table's.
+        if value.group(1) == "name":
+            named, path = value.group(2), path if named is None else None
+        elif value.group(1) == "path":
+            named, path = named if path is None else None, value.group(2)
+        if named is not None and path is not None:
+            declared[named] = path
+            named = path = None
+    if name in declared:
+        return posixpath.normpath(f"{crate}/{declared[name]}")
+    if found_by_itself:
+        for root in (f"{crate}/tests/{name}.rs", f"{crate}/tests/{name}/main.rs"):
+            if (repo_root / root).is_file():
+                return root
+    return None
+
+
 def cargo_library_root(repo_root: Path, crate: str) -> str:
     """The root file of the library of `crate`: the `path` of its `[lib]` table,
     and `src/lib.rs`, where cargo looks for it, when the table names none."""
@@ -2302,8 +2336,8 @@ def crate_named_files(repo_root: Path, crate: str, tests=(),
     (`crate_test_sources`); then the library and the binaries are read as a
     build that is not a test compiles them, for what they compile in alone,
     and each named target as its own module tree, for what it compiles in and
-    opens. A name with no `tests/<name>.rs` or `tests/<name>/main.rs` reads
-    every target, as no name does. `ordered` is every tracked path, sorted,
+    opens. A name that is no target (`cargo_test_root`) reads every target, as
+    no name does. `ordered` is every tracked path, sorted,
     for a caller that holds them."""
     ordered = sorted(tracked_paths(repo_root)) if ordered is None else ordered
     known = set(ordered)
@@ -2381,9 +2415,8 @@ def crate_test_sources(repo_root: Path, crate: str, tests, known):
     compiled without `cfg(test)`, so what an inline `#[cfg(test)]` module of
     it names is not read (`without_test_modules`); what the rest of it opens
     by the crate's directory is, since the test may call any function of it.
-    `None` when a name has no root of its own here (`tests/<name>.rs` or
-    `tests/<name>/main.rs`), which a `[[test]]` table that names its `path`
-    would give: the caller then reads every target."""
+    `None` when a name is no target of the crate (`cargo_test_root`): the
+    caller then reads every target."""
     _, declared = cargo_build_targets(repo_root, crate)
     roots = list(declared)
     for found in (f"{crate}/src/lib.rs", f"{crate}/src/main.rs"):
@@ -2395,12 +2428,10 @@ def crate_test_sources(repo_root: Path, crate: str, tests, known):
                       or (p.count("/") == depth + 1 and p.endswith("/main.rs"))))
     targets = []
     for name in tests:
-        for root in (f"{crate}/tests/{name}.rs", f"{crate}/tests/{name}/main.rs"):
-            if root in known:
-                targets.append(root)
-                break
-        else:
+        root = cargo_test_root(repo_root, crate, name)
+        if root not in known:
             return None
+        targets.append(root)
     _, built = rust_module_walk(repo_root, sorted(dict.fromkeys(roots)))
     _, walked = rust_module_walk(repo_root, targets, test=True)
     return ([(p, False) for p in built if p in known]

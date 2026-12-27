@@ -26,7 +26,7 @@
 // its own target the unfiltered workflow runs one test rather than
 // that file's whole suite. See `workflow_trigger_coverage.rs`.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

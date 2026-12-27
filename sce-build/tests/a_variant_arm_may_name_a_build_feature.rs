@@ -19,8 +19,8 @@
 //! false`) parses without it, where the parser's own refusals are the only
 //! ones. So those two cases are asserted per build: the grammar's
 //! `xml/schema-validation` in the default one, and the parser's typed code in
-//! `cargo test -p sce-build --no-default-features --test
-//! a_variant_arm_may_name_a_build_feature`.
+//! `cargo test -p sce-build --no-default-features --test codecs --
+//! a_variant_arm_may_name_a_build_feature::`.
 
 use sce_build::forge::diagnostic::SingleDiagnostic;
 use sce_build::forge::error::{ForgeError, Located, ValidationError};

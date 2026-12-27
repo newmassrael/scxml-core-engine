@@ -28,7 +28,7 @@
 // See `memory/codegen_template_strategy.md` for the rationale against
 // an AST emitter migration — this harness is the chosen gate instead.
 
-mod common;
+use crate::common;
 
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;

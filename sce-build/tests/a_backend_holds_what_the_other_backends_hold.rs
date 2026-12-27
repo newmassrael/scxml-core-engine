@@ -46,7 +46,7 @@
 // a question of what a runtime's tests load and is judged by changing a
 // fixture and watching the runtime's test go red, not by reading a table.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;

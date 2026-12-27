@@ -60,11 +60,10 @@
 //      so a server's machine, whose directory is ordered byte by byte, read
 //      as a document no backend can build.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use sce_build::forge::codegen_matrix::{
     emitting, language_wire_name, ALGORITHM_TEXT_BYTE_READ_BACKENDS,
@@ -83,17 +82,11 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-static SCRATCH_ID: AtomicU64 = AtomicU64::new(0);
-
 struct ScratchDir(PathBuf);
 
 impl ScratchDir {
     fn new(label: &str) -> Self {
-        let id = SCRATCH_ID.fetch_add(1, Ordering::SeqCst);
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("{label}-{}-{id}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let dir = common::scratch::directory(label);
         ScratchDir(dir)
     }
 
