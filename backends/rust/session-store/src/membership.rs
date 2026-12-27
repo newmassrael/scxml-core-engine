@@ -1214,7 +1214,7 @@ mod tests {
             !repeated(
                 Some(&Offer {
                     joining: Joining::Proof,
-                    ..offered
+                    ..offer(9, 450)
                 }),
                 "n1",
                 Joining::FreshProof,
