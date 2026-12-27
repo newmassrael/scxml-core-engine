@@ -101,6 +101,11 @@ fn write<P: PersistentPolicy>(engine: &mut Engine<P>) -> Written {
     }
 }
 
+/// The id of the request `n` of an endpoint, and so of what it makes.
+fn request_id(n: usize) -> String {
+    format!("00000000-0000-4000-8000-{n:012x}")
+}
+
 /// The id of the account `n`, and of the group `n`: as long as one the endpoint draws, and in the
 /// order of the numbers.
 fn account_id(n: usize) -> String {
@@ -124,6 +129,9 @@ fn members_of(g: usize, size: Size) -> impl Iterator<Item = usize> {
 struct Endpoint {
     engine: Box<Engine<ProviderPolicy>>,
     answered: Arc<Mutex<Vec<Value>>>,
+    /// The requests it was asked, each of which has an id of its own as a door gives it one: what a
+    /// request makes is kept under it.
+    asked: usize,
 }
 
 impl Endpoint {
@@ -163,7 +171,11 @@ impl Endpoint {
         if state.is_none() {
             assert!(engine.initialize().is_ok());
         }
-        Endpoint { engine, answered }
+        Endpoint {
+            engine,
+            answered,
+            asked: 0,
+        }
     }
 
     /// Ask `method` of the resource at `path`, which is answered `status`, and answer the id of the
@@ -199,11 +211,12 @@ impl Endpoint {
             "body_read": read,
             "body": nodes,
         });
+        self.asked += 1;
         self.engine.raise_external_by_name_with_meta(
             "service.request.http",
             &EventMetadata {
                 data: sce_string_from_str(&data.to_string()),
-                invoke_id: sce_string_from_str("00000000-0000-4000-8000-000000000001"),
+                invoke_id: sce_string_from_str(&request_id(self.asked)),
                 ..EventMetadata::default()
             },
         );
