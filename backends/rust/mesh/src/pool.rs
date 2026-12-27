@@ -903,8 +903,9 @@ enum Input {
         receipt: Receipt,
         /// For an instance of an open machine whose edge judged it, the incarnation it took the
         /// envelope in under and the store's answer for its member then (docs/adr/0113, D4 and
-        /// D5).
-        judged: Option<(u64, Standing)>,
+        /// D5); boxed, as the person beside it is, so that whom the member's incarnation acts for
+        /// (`Standing::behind`) makes no other input larger.
+        judged: Option<Box<(u64, Standing)>>,
         /// For an instance whose incarnation acts for a person, the person, as the edge read the
         /// delegation its store holds (docs/adr/0116, D1 and D3); boxed, as an event's person is,
         /// so that an envelope said for nobody costs its inbox one pointer.
@@ -1987,7 +1988,7 @@ where
                     peer: peer.to_string(),
                     bytes,
                     receipt: receipt.clone(),
-                    judged,
+                    judged: judged.map(Box::new),
                     acting: acting.map(Box::new),
                     after,
                 };
@@ -3169,7 +3170,7 @@ where
         else {
             return;
         };
-        let under = made_under(judged);
+        let under = made_under(judged.map(|judged| *judged));
         let refusal = Refusal::unavailable(match &why {
             Unposted::Full(full) => {
                 self.metrics().count(
@@ -4227,10 +4228,11 @@ where
                         peer,
                         bytes,
                         receipt,
-                        judged: Some((made_under, standing)),
+                        judged: Some(judged),
                         acting,
                         ..
                     } => {
+                        let (made_under, standing) = *judged;
                         match endpoint.receive_member_for(
                             &peer,
                             made_under,
@@ -5151,7 +5153,12 @@ where
                     receipt,
                     judged,
                     ..
-                } => (peer, made_under(judged), bytes, receipt),
+                } => (
+                    peer,
+                    made_under(judged.map(|judged| *judged)),
+                    bytes,
+                    receipt,
+                ),
                 // docs/adr/0114, D4: an entry no session took in is handed again by the reader;
                 // docs/adr/0182, D3: so is an envelope of a queue.
                 Input::Followed(entry) => {
