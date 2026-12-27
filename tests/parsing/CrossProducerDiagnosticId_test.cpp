@@ -187,8 +187,8 @@ const std::map<std::string, std::string> &exemptLeaves() {
          "Stage composition, measured: the Rust pipeline validates against the XSD first and "
          "answers `xml/schema-validation` for a non-`<scxml>` root. Its own root check is "
          "defence-in-depth for a build with no schema to validate against, and this build always "
-         "has one — `find_schema_path` falls back to the compiled-in repository path, so even "
-         "`SCE_SCHEMAS_DIR` pointed at an empty directory still validates (probed). The C++ "
+         "has one — `find_schema_path` finds the schemas of the tree it runs in, and a run that "
+         "`SCE_SCHEMAS_DIR` points at a directory without them is refused. The C++ "
          "runtime parser has no schema stage at all, which is why it reaches its root check."},
         {"ParseNoRootElement", "Same measured stage difference, on a comment-only document: Rust answers "
                                "`xml/schema-validation` (\"The document has no document element.\") before its own "

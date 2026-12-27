@@ -92,10 +92,11 @@ const RUN_ROOT: &str = ".";
 /// would otherwise find from its binary, which a key cannot name:
 /// - where the run reads the generator's run-time files. A generator whose
 ///   checkout holds its sources ([`RunTime::InInputRoot`]) is given
-///   `SCE_TEMPLATE_DIR`, the template tree of the checkout. Without it the
-///   generator finds its templates from where its binary is, which can be
-///   outside the checkout (a target directory linked elsewhere), and a read
-///   there has no place in a key. A generator that serves another checkout
+///   `SCE_TEMPLATE_DIR` and `SCE_SCHEMAS_DIR`, the template tree and the
+///   schemas of the checkout. Without them the generator searches for them
+///   from where it runs and from where its binary is, which can be outside the
+///   checkout (a target directory linked elsewhere), and a read there has no
+///   place in a key. A generator that serves another checkout
 ///   ([`RunTime::CompiledIn`]), which holds no templates, is given
 ///   [`crate::run_time_files::VARIABLE`] instead, and reads the copies
 ///   compiled into it, which the identity names.
@@ -108,19 +109,23 @@ const RUN_ROOT: &str = ".";
 ///   had every such run refused as reading outside the checkout.
 fn base_environment(run_time: &RunTime) -> BTreeMap<String, String> {
     let run_time_files = match run_time {
-        RunTime::InInputRoot => (
-            "SCE_TEMPLATE_DIR".to_string(),
-            crate::generator_witness::RUN_TIME_TREE.to_string(),
-        ),
-        RunTime::CompiledIn(_) => (
-            crate::run_time_files::VARIABLE.to_string(),
-            crate::run_time_files::COMPILED_IN.to_string(),
-        ),
+        RunTime::InInputRoot => vec![
+            ("SCE_TEMPLATE_DIR", crate::generator_witness::RUN_TIME_TREE),
+            (
+                "SCE_SCHEMAS_DIR",
+                crate::generator_witness::run_time_schema_directory(),
+            ),
+        ],
+        RunTime::CompiledIn(_) => vec![(
+            crate::run_time_files::VARIABLE,
+            crate::run_time_files::COMPILED_IN,
+        )],
     };
-    BTreeMap::from([
-        run_time_files,
-        ("SCE_WORKSPACE_ROOT".to_string(), RUN_ROOT.to_string()),
-    ])
+    run_time_files
+        .into_iter()
+        .chain([("SCE_WORKSPACE_ROOT", RUN_ROOT)])
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
 }
 
 impl Generation {
@@ -1074,15 +1079,19 @@ mod tests {
     }
 
     /// A generator whose checkout holds its sources tells each run where the
-    /// checkout's template tree is; one that serves another checkout tells
-    /// each run to read the files compiled into it, and names no template
-    /// directory the checkout does not hold. Both name the root alike.
+    /// checkout's template tree and schemas are; one that serves another
+    /// checkout tells each run to read the files compiled into it, and names
+    /// no directory the checkout does not hold. Both name the root alike.
     #[test]
     fn a_serving_run_is_told_to_read_the_files_compiled_in() {
         let hosted = base_environment(&RunTime::InInputRoot);
         assert_eq!(
             hosted.get("SCE_TEMPLATE_DIR").map(String::as_str),
             Some(crate::generator_witness::RUN_TIME_TREE)
+        );
+        assert_eq!(
+            hosted.get("SCE_SCHEMAS_DIR").map(String::as_str),
+            Some("schemas")
         );
         assert!(!hosted.contains_key(crate::run_time_files::VARIABLE));
 
@@ -1094,6 +1103,7 @@ mod tests {
             Some(crate::run_time_files::COMPILED_IN)
         );
         assert!(!served.contains_key("SCE_TEMPLATE_DIR"));
+        assert!(!served.contains_key("SCE_SCHEMAS_DIR"));
         for environment in [&hosted, &served] {
             assert_eq!(
                 environment.get("SCE_WORKSPACE_ROOT").map(String::as_str),

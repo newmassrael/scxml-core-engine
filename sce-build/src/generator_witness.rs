@@ -292,6 +292,15 @@ pub const FORGE_EXTENSION_SCHEMA: &str = "schemas/sce-forge-ext.xsd";
 /// much else no run reads.
 pub const RUN_TIME_SCHEMAS: &[&str] = &[FORGE_SCHEMA, FORGE_EXTENSION_SCHEMA];
 
+/// The directory of [`FORGE_SCHEMA`] and of the one it imports from beside it,
+/// relative to the workspace root: what `SCE_SCHEMAS_DIR` names for a run on a
+/// checkout of the generator's sources.
+pub fn run_time_schema_directory() -> &'static str {
+    FORGE_SCHEMA
+        .rsplit_once('/')
+        .map_or("", |(directory, _)| directory)
+}
+
 /// The witness members whose presence says that a checkout holds the
 /// generator's sources: the manifest and the build script of the generator's
 /// own package.

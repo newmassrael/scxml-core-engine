@@ -1777,6 +1777,61 @@ machines.
 
 *Rollback*: revert. The tree is generated and compiled by both crates again.
 
+## Amendment (2026-12-27): a key names every file, feature and variable its run has
+
+The store of this ADR is about to be read by runs that did not write it: a landing's judgement would take what a run
+of an unlanded branch recorded. That is right only where the key holds all that decided the result. Read against the
+code, the key left out three things.
+
+- **The schemas.** A run on a checkout of the generator's sources searched for `schemas/sce-forge.xsd` and listed it
+  nowhere, the debt the amendment of 2026-11-29 names. An edit of a schema that refuses a document was answered by the
+  result of the run that accepted it. Such a run is now told where the schemas are (`SCE_SCHEMAS_DIR`, beside
+  `SCE_TEMPLATE_DIR`), and each schema it validated a document against is among the files it read, in its list of reads
+  and in its depfile. A run told of a directory that holds no schema is refused, where it used to search elsewhere.
+- **The features.** `sce.generator.features` was a constant. A generator built without `xsd` accepts what the schema
+  refuses, and one built without `swift-reader` refuses what the other writes, and each recorded under the name of the
+  build that has both. The generator now says of itself what it is built with (`sce_build::GENERATOR_FEATURES`), by the
+  same name as before for the build every route of the repository makes.
+- **The profile** was a constant too. It is `debug` where the generator asserts and `release` where it does not.
+
+**What a key then holds**, for a run on a checkout of the generator's sources:
+
+- the digest of the generator's sources, its features and its profile, the compiler and the operating system;
+- the command and every variable the run is given. It is given no other but `PATH` and `SCE_TOOL_<NAME>`, which decide
+  which binary a tool's name means, and the version of each tool the run used is in the key;
+- the bytes of each file it read, and the path of each file it looked for and did not find.
+
+So a branch writes under the digest of its own generator and of its own files, and what it recorded answers a landing
+only where both are the landing's.
+
+**What was recorded before** is not found under a new key. The generator's sources moved with this amendment, and their
+digest is in every key, of a run on a checkout of the sources and of one on another checkout. The command moved beside
+it, by the variable that names the schemas.
+
+**What holds it.** `every_declared_tree_is_the_same_from_two_runs` ran each action twice on the checkout, where a file
+the key leaves out is there both times. The second run now has a directory that holds the files its key names and no
+other, and a copy of the generator outside the checkout, so a search finds nothing either. The files it writes and its
+key have to be those of the first. It covers every generation of every manifest in `tools/codegen/trees`, committed or
+not, read from the directory and not from a list, but the members a backend declines by name, which write nothing. It
+does not cover a format pass, whose inputs are the files it is given, nor what a build script generates in its own
+process, which the store holds nothing of. Beside it `a_depfile_names_the_schemas_the_document_was_validated_against`,
+`a_named_directory_without_the_forge_schema_is_refused` and
+`every_feature_of_the_generator_is_judged_for_its_name`. What no such run can show is a file that was looked for, was
+absent and is not listed: the run in the smaller directory misses it as the first did. That a run lists it is still
+held by its own word.
+
+The second run found four more things on its first pass, each repaired with this amendment:
+
+- the template of a host's peer table, which lies outside the directory of its language's loader and was in no list of
+  reads: every template a run reads from the checkout is now listed where it is read;
+- the document a conformance fixture names by a path outside `tests/forge/resources`, with what it imports;
+- the sourcemap of an instance, which named its generic by the absolute path of the checkout (ADR 0166, item 34);
+- the project files of a W3C suite that stands alone, which name the checkout they build against. They are for a caller
+  who asks for such a suite, and no tree keeps them, so the comparison is of the files the tree keeps, and a recorded
+  result holds the others as one checkout wrote them.
+
+*Rollback*: revert. The keys of the results are the older ones again.
+
 ## Amendment (2026-12-28): the goldens are compared by a package of their own
 
 The goldens of `tests/forge/expected` are oracles as section 8 decides, and what compares them is `forge_goldens` of the

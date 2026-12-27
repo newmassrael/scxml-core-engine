@@ -975,6 +975,60 @@ fn manifest_artefacts(manifest: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+/// The schemas a document was validated against are files the run read, on
+/// both pipelines: an edit of one can refuse the document, which a build that
+/// was not told of it would not hear. A run told where they are reads them
+/// there and nowhere else, so a directory that holds none refuses the run.
+#[test]
+fn a_depfile_names_the_schemas_the_document_was_validated_against() {
+    let schemas = repo_root().join("schemas");
+    for pipeline in [Pipeline::Statechart, Pipeline::Forge] {
+        let label = pipeline.label();
+        let work = TempDir::new().expect("tempdir");
+        let doc = write_sources(work.path(), pipeline);
+        let depfile = work.path().join("probe.d");
+        let run = |schemas: &Path| {
+            Command::new(codegen_bin())
+                .arg("generate")
+                .arg(&doc)
+                .arg("-o")
+                .arg(work.path().join("out"))
+                .arg("-l")
+                .arg("rust")
+                .arg("--write-deps")
+                .arg(&depfile)
+                .env("SCE_TEMPLATE_DIR", template_root())
+                .env("SCE_SCHEMAS_DIR", schemas)
+                .output()
+                .expect("sce-codegen is runnable")
+        };
+        let accepted = run(&schemas);
+        assert!(
+            accepted.status.success(),
+            "{label}: {}",
+            String::from_utf8_lossy(&accepted.stderr)
+        );
+        let named = depfile_prerequisites(&depfile);
+        for schema in ["sce-forge.xsd", "sce-forge-ext.xsd"] {
+            assert!(
+                named.contains(&schemas.join(schema)),
+                "{label}: the depfile does not name {schema}: {named:?}"
+            );
+        }
+
+        let none = work.path().join("no-schemas");
+        std::fs::create_dir(&none).expect("a directory with no schema");
+        let refused = run(&none);
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            !refused.status.success()
+                && said.contains(&none.display().to_string())
+                && said.contains("holds no sce-forge.xsd"),
+            "{label}: {said}"
+        );
+    }
+}
+
 /// The targets a Make-style depfile names, left of the first `: `.
 ///
 /// Colon-space, not a bare colon: the targets are absolute paths.

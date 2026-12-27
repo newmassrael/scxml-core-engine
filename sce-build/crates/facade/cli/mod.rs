@@ -12058,6 +12058,10 @@ fn depfile_prerequisites(entry: &DepfileEntry) -> Vec<PathBuf> {
     // program are rendered from a template outside it.
     deps.extend(crate::run_time_templates::templates_read());
 
+    // The schemas the run's documents were validated against: an edit of one
+    // can refuse a document the run accepted.
+    deps.extend(crate::forge::xsd_validator::schemas_read());
+
     // Drop anything this invocation wrote. Its own artefacts as well as
     // the side-effect writes: both are outputs of this build edge, and
     // an edge that lists its own output as a prerequisite is a cycle,

@@ -490,6 +490,15 @@ fn placed_in<'a>(placed: &'a BTreeSet<String>, dir: &'a str) -> impl Iterator<It
     })
 }
 
+impl PlacedGeneration {
+    /// Whether the tree keeps the file a run wrote at `relative` in its output.
+    /// What it does not keep it reads nothing of: no other file is placed or
+    /// compared.
+    pub fn keeps(&self, relative: &str) -> bool {
+        kept(&self.keep, relative)
+    }
+}
+
 /// Whether a file at `relative` in a generation's output is one the tree
 /// keeps: every file when `keep` is empty, else one some pattern matches
 /// component by component.

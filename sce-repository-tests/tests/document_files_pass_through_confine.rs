@@ -798,7 +798,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "src/forge/xsd_validator.rs",
         Why::Installation,
-        &[("find_schema_path", 1)],
+        &[("schema_of", 1)],
     ),
     (
         "crates/emit/src/mesh/deploy.rs",

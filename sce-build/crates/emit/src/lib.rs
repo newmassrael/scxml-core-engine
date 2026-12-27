@@ -237,7 +237,7 @@ pub use crate::inline_child::{
     inline_child_label, inline_child_provenance, INLINE_INVOKE_PATH_SEPARATOR,
 };
 pub use crate::pipeline::Pipeline;
-pub use crate::run_time_templates::GENERATOR_RUN_TIME_DIGEST;
+pub use crate::run_time_templates::{GENERATOR_FEATURES, GENERATOR_RUN_TIME_DIGEST};
 /// Where a machine a document carries was written, which places every record
 /// raised against it ([`carried_children`]).
 pub use model::CarriedOrigin;

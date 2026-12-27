@@ -20,18 +20,20 @@ use std::process::Command;
 use super::reapi::Property;
 use crate::generator_witness;
 
-/// The features `sce-codegen` is built with: the crate's defaults and `cli`,
-/// the build `scripts/lib/sce_codegen.sh` and every route that builds the
-/// generator uses (`cargo build --bin sce-codegen --features cli -p
-/// sce-build`). The defaults themselves are in `sce-build/Cargo.toml`, a
-/// witness member, so a change to them moves the source digest.
-pub const GENERATOR_FEATURES: &str = "default,cli";
+/// The features this generator is built with. The defaults themselves are in
+/// `sce-build/Cargo.toml`, a witness member, so a change to them moves the
+/// source digest.
+pub use crate::GENERATOR_FEATURES;
 
-/// The profile the generator is built in: debug, the profile every build path
-/// of this repository produces and the one the locators look in first
-/// (`scripts/lib/sce_codegen.sh`). Named because `debug_assertions` differ
-/// between profiles and can change what a run does.
-pub const GENERATOR_PROFILE: &str = "debug";
+/// The profile this generator is built in, by the one thing of a profile that
+/// can change what a run does, whether it asserts: `debug` for the build every
+/// path of this repository makes and the locators look for first
+/// (`scripts/lib/sce_codegen.sh`), `release` for one without debug assertions.
+pub const GENERATOR_PROFILE: &str = if cfg!(debug_assertions) {
+    "debug"
+} else {
+    "release"
+};
 
 /// The value of the `sce.generator.run-time` property for a generator whose
 /// runs read its run-time files from the checkout ([`RunTime::InInputRoot`]).

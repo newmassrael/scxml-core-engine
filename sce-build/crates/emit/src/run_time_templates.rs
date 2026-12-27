@@ -200,6 +200,30 @@ pub fn file_names_in(dir: &Path) -> Vec<String> {
 /// (`action::identity::RunTime`, ADR 0097, amendment of 2026-11-29).
 pub const GENERATOR_RUN_TIME_DIGEST: &str = env!("SCE_GENERATOR_RUN_TIME_DIGEST");
 
+/// The features the generator is built with, as an action names them
+/// (`action::identity`, ADR 0097): `default,cli` for the build every route of
+/// this repository makes (`cargo build --bin sce-codegen --features cli -p
+/// sce-build`), and another name for each build that writes or refuses
+/// otherwise. Without `xsd` a document the schema refuses is generated from;
+/// without `swift-reader` a Swift output for every build of a product line is
+/// refused. A result recorded under one name is never the answer to another.
+///
+/// Each is said by the crate that does what the feature decides, since cargo
+/// gives a crate the features of everything that asks for it and a package above
+/// cannot say what those are: the core whether it validates, this one whether it
+/// writes the output. The other features of `sce-build` change neither what a run
+/// writes nor what it refuses, so a build with them has the name of the one
+/// without.
+pub const GENERATOR_FEATURES: &str = match (
+    crate::forge::xsd_validator::VALIDATES,
+    cfg!(feature = "swift-reader"),
+) {
+    (true, true) => "default,cli",
+    (true, false) => "cli,xsd",
+    (false, true) => "cli,swift-reader",
+    (false, false) => "cli",
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +249,31 @@ mod tests {
                 .collect::<Vec<_>>(),
         }
         .says_only_what_the_tree_determines();
+    }
+
+    /// Every feature of the two crates a generation runs has a place in the name an
+    /// action gives the generator ([`GENERATOR_FEATURES`]): a new one that changes
+    /// what a run writes would otherwise share its results with a build that lacks
+    /// it.
+    #[test]
+    fn every_feature_of_the_generator_is_judged_for_its_name() {
+        for manifest in ["src/Cargo.toml", "crates/emit/Cargo.toml"] {
+            let text = std::fs::read_to_string(Path::new(crate::PACKAGE_DIR).join(manifest))
+                .unwrap_or_else(|e| panic!("{manifest}: {e}"));
+            let features: Vec<&str> = text
+                .lines()
+                .skip_while(|line| *line != "[features]")
+                .skip(1)
+                .take_while(|line| !line.starts_with('['))
+                .filter(|line| !line.starts_with('#'))
+                .filter_map(|line| line.split_once(" = ").map(|(name, _)| name))
+                .collect();
+            assert_eq!(
+                features,
+                ["default", "xsd", "swift-reader"],
+                "{manifest}: say in GENERATOR_FEATURES what a build with the new feature is called"
+            );
+        }
     }
 
     /// A compiled-in run names a template directory by its path under the

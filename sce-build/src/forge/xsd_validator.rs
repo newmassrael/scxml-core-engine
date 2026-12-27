@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use crate::generator_witness::FORGE_SCHEMA;
+use crate::generator_witness::{FORGE_SCHEMA, RUN_TIME_SCHEMAS};
 use crate::run_time_files::RunTimeFiles;
 
 // libxml2 is linked only under the `xsd` feature; see `validate_or_skip`.
@@ -157,6 +157,10 @@ impl std::fmt::Display for XsdErrors {
     }
 }
 
+/// Whether this build holds a document to the schema: the feature `xsd`, which
+/// is what links libxml2. An action names the generator by it (ADR 0097).
+pub const VALIDATES: bool = cfg!(feature = "xsd");
+
 /// Resolve the absolute path of `schemas/sce-forge.xsd`.
 ///
 /// Resolution order:
@@ -164,7 +168,10 @@ impl std::fmt::Display for XsdErrors {
 ///    ([`RunTimeFiles::CompiledIn`]) reads the compiled-in schemas, placed
 ///    where libxml2 can resolve the forge schema's import
 ///    ([`crate::run_time_files::compiled_in_schema_root`]), and nothing else.
-/// 2. `SCE_SCHEMAS_DIR` environment variable (for tests / overrides)
+/// 2. `sce-forge.xsd` of the directory `SCE_SCHEMAS_DIR` names, and of no
+///    other: a directory that holds none is an `Err`. A run told where its
+///    schemas are that searched for others would check a document against a
+///    file nobody named, and an action could not name it either (ADR 0097).
 /// 3. `schemas/sce-forge.xsd` of the tree the run works in
 ///    ([`crate::source_tree::find`]), never of the tree the binary was
 ///    compiled in
@@ -196,14 +203,51 @@ pub fn find_schema_path() -> Result<Option<PathBuf>, String> {
                 )
             });
     }
-    if let Ok(dir) = std::env::var("SCE_SCHEMAS_DIR") {
-        let p = Path::new(&dir).join("sce-forge.xsd");
-        if p.exists() {
-            return Ok(Some(p));
-        }
+    if let Some(dir) = std::env::var_os("SCE_SCHEMAS_DIR") {
+        return schema_of(Path::new(&dir)).map(Some);
     }
     let schema = Path::new(FORGE_SCHEMA);
     Ok(crate::source_tree::find(schema).map(|root| root.join(schema)))
+}
+
+/// The forge schema of `dir`, the directory `SCE_SCHEMAS_DIR` names; one that
+/// holds none is refused.
+fn schema_of(dir: &Path) -> Result<PathBuf, String> {
+    let schema = dir.join(file_of(FORGE_SCHEMA));
+    if schema.is_file() {
+        Ok(schema)
+    } else {
+        Err(format!(
+            "SCE_SCHEMAS_DIR names '{}', which holds no {}",
+            dir.display(),
+            file_of(FORGE_SCHEMA)
+        ))
+    }
+}
+
+/// The name of `schema`, one of [`RUN_TIME_SCHEMAS`], in the directory that
+/// holds them.
+fn file_of(schema: &str) -> &str {
+    schema.rsplit_once('/').map_or(schema, |(_, name)| name)
+}
+
+/// The forge schema this run validated a document against, once it has.
+static VALIDATED_AGAINST: OnceLock<PathBuf> = OnceLock::new();
+
+/// The schema files this run validated a document against, for the list of
+/// what it read: the forge schema and the extension schema it imports from
+/// beside it. None while no document was validated, and none where the run
+/// reads the schemas compiled into it ([`RunTimeFiles::CompiledIn`]): those
+/// are part of the program, which a build names by the program and an action
+/// by the generator's run-time digest.
+pub fn schemas_read() -> Vec<PathBuf> {
+    match (VALIDATED_AGAINST.get(), RunTimeFiles::of_this_run()) {
+        (Some(schema), Ok(RunTimeFiles::SourceTree)) => RUN_TIME_SCHEMAS
+            .iter()
+            .map(|file| schema.with_file_name(file_of(file)))
+            .collect(),
+        (Some(_), Ok(RunTimeFiles::CompiledIn) | Err(_)) | (None, _) => Vec::new(),
+    }
 }
 
 /// Cache the resolved schema path so we resolve filesystem paths once per
@@ -508,7 +552,10 @@ pub fn warn_if_not_validated(outcome: XsdOutcome) {
 #[cfg(feature = "xsd")]
 pub fn validate_or_skip(xml_text: &str, source_label: &str) -> Result<XsdOutcome, XsdErrors> {
     match cached_schema_path() {
-        Ok(Some(p)) => validate(xml_text, source_label, p).map(|()| XsdOutcome::Validated),
+        Ok(Some(p)) => {
+            VALIDATED_AGAINST.get_or_init(|| p.to_path_buf());
+            validate(xml_text, source_label, p).map(|()| XsdOutcome::Validated)
+        }
         Ok(None) => Ok(XsdOutcome::NotValidated(XsdSkipReason::SchemaNotFound)),
         Err(detail) => Err(XsdErrors {
             source_label: source_label.to_string(),
@@ -555,6 +602,22 @@ fn format_error(err: &libxml::error::StructuredError) -> XsdDiag {
 #[cfg(test)]
 mod outcome_tests {
     use super::*;
+
+    /// The directory a run is told of is the one it reads: one with no forge
+    /// schema is refused by its name and not passed over for a search.
+    #[test]
+    fn a_named_directory_without_the_forge_schema_is_refused() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let refused = schema_of(dir.path()).expect_err("it holds no schema");
+        assert!(
+            refused.contains(&dir.path().display().to_string())
+                && refused.contains("holds no sce-forge.xsd"),
+            "{refused}"
+        );
+        let schema = dir.path().join("sce-forge.xsd");
+        std::fs::write(&schema, "").expect("write a schema");
+        assert_eq!(schema_of(dir.path()), Ok(schema));
+    }
 
     /// A clean validation and a non-validating build must be distinguishable.
     ///
