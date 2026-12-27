@@ -54,8 +54,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn scratch(label: &str) -> PathBuf {
-    let dir = common::scratch::directory(label);
-    dir
+    common::scratch::directory(label)
 }
 
 /// A directory holding `files`, named as given.

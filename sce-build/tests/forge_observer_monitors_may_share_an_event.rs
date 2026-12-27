@@ -46,8 +46,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn scratch(label: &str) -> PathBuf {
-    let dir = common::scratch::directory(label);
-    dir
+    common::scratch::directory(label)
 }
 
 const TWO_MONITORS_ONE_EVENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

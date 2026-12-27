@@ -75,8 +75,7 @@ const OTHER_PROFILE: &str =
 const EMPTY_PROFILE: &str = r#"{"record":"sce-authoring-profile","v":1}"#;
 
 fn scratch(label: &str) -> PathBuf {
-    let dir = common::scratch::directory(label);
-    dir
+    common::scratch::directory(label)
 }
 
 /// A directory holding the schema, a profile and both statecharts.

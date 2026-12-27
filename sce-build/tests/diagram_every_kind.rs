@@ -105,8 +105,7 @@ const PICTURES: &[(&str, &[&str])] = &[
 const STATECHART_FIGURES: &[&str] = &["statechart", "test-component"];
 
 fn scratch(label: &str) -> PathBuf {
-    let dir = common::scratch::directory(label);
-    dir
+    common::scratch::directory(label)
 }
 
 fn example(kind: &str) -> PathBuf {

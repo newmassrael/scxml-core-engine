@@ -37,8 +37,7 @@ fn fixtures() -> PathBuf {
 }
 
 fn scratch(label: &str) -> PathBuf {
-    let dir = common::scratch::directory(label);
-    dir
+    common::scratch::directory(label)
 }
 
 /// The module and the declaration `sce-codegen surface` writes for

@@ -22,8 +22,7 @@ fn fixtures() -> PathBuf {
 }
 
 fn scratch(label: &str) -> PathBuf {
-    let dir = common::scratch::directory(label);
-    dir
+    common::scratch::directory(label)
 }
 
 /// The Rust `sce-codegen generate` writes for `document`, every file it wrote joined.

@@ -36,8 +36,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn scratch(label: &str) -> PathBuf {
-    let dir = common::scratch::directory(label);
-    dir
+    common::scratch::directory(label)
 }
 
 /// The manifest `sce-codegen <args> <document> -l rust` writes for `body`,

@@ -29,8 +29,7 @@ const LOCK: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1
 </scxml>"##;
 
 fn scratch(label: &str) -> PathBuf {
-    let dir = common::scratch::directory(label);
-    dir
+    common::scratch::directory(label)
 }
 
 fn diagram(doc: &Path, out: &Path, extra: &[&str]) -> Output {
