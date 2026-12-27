@@ -231,21 +231,24 @@ std::pair<SCE::Test::Managed::detail::Descriptor, SCE::Test::Managed::detail::De
 }
 
 /// A line is read as it was written, however it was cut on the way, and what the input
-/// ended in has no line feed.
+/// ended in has no line feed. A thread of its own writes: a pipe holds no more than one
+/// page where the user's pipes take much of the machine's memory (pipe(7)), and a write
+/// longer than that waits for the reader.
 TEST(TheStreams, AreReadALineAtATime) {
     auto [reads, writes] = piped();
-    SCE::Test::Managed::detail::DescriptorInput input(std::move(reads));
     // Longer than one read takes.
     const std::string longer(10000, 'x');
-    {
-        SCE::Test::Managed::detail::DescriptorOutput output(std::move(writes));
+    std::future<void> written = std::async(std::launch::async, [&longer, end = std::move(writes)]() mutable {
+        SCE::Test::Managed::detail::DescriptorOutput output(std::move(end));
         output.write("a\n\n" + longer + "\nthe rest");
-    }
+    });
+    SCE::Test::Managed::detail::DescriptorInput input(std::move(reads));
     EXPECT_EQ(input.line(), "a\n");
     EXPECT_EQ(input.line(), "\n");
     EXPECT_EQ(input.line(), longer + "\n");
     EXPECT_EQ(input.line(), "the rest");
     EXPECT_EQ(input.line(), "") << "the input has ended";
+    EXPECT_NO_THROW(written.get());
     input.drain();
 }
 
