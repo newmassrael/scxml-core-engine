@@ -12,7 +12,7 @@
 // its ancestors that are not active. The fixture's header walks the step.
 //
 // Sibling of `HistoryChainBelowDomainAotTest.cpp` (C++ AOT); both engines compute the entry set
-// through `EntrySetHelper.h`, and each is held to the clause.
+// through `sce/engine/procedures.h`, and each is held to the clause.
 //
 // Fixture:
 // integration_resources/history_chain_below_domain/history_chain_below_domain.scxml

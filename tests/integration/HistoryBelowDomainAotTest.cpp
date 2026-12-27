@@ -12,7 +12,7 @@
 // its ancestors that are not active. The fixture's header walks the step.
 //
 // Sibling of `HistoryBelowDomainTest.cpp` (Interpreter channel); both engines compute the
-// entry set through `EntrySetHelper.h`, and each is held to the clause.
+// entry set through `sce/engine/procedures.h`, and each is held to the clause.
 //
 // Fixture:
 // integration_resources/history_below_domain/history_below_domain.scxml

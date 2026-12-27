@@ -302,8 +302,8 @@ public:
     // in the order the transitions were selected, which is not their sources'
     // document order once an ancestor's transition is reached from a later
     // region; and entry order is a property of the entry SET, computed whole
-    // by `EntrySetAlgorithms::computeEntrySet`, which a sort over first
-    // targets could only approximate for one target per transition.
+    // by the one engine's entry walk (sce/engine/procedures.h), which a sort
+    // over first targets could only approximate for one target per transition.
 
     /**
      * @brief Sort states for exit by depth and document order

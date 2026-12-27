@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-// One token of a target list, on its own: what `core/EntrySetHelper.h` computes
-// an entry set from, and what a policy written by hand names its targets by.
+// One token of a target list, on its own: what `core/EntrySetHelper.h` reads a
+// list of, and what a policy written by hand names its targets by.
 
 #ifndef SCE_CPP_CORE_ENTRY_TARGET_H
 #define SCE_CPP_CORE_ENTRY_TARGET_H

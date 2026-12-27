@@ -2559,7 +2559,6 @@ target_link_libraries(state_machine_tests
 # ============================================================================
 add_executable(states_tests
     states/TransitionDomainSelfTransitionTest.cpp
-    states/EntrySetAlgorithmsTest.cpp
     states/CompletionAlgorithmsTest.cpp
     states/EngineRunStoreTest.cpp
     states/ValidateHistoryTest.cpp

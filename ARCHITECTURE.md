@@ -1734,7 +1734,7 @@ Helpers distributed across `sce/include/core/` and `sce/include/common/`:
 | `TransitionHelper` | 3.13 | Transition selection and execution |
 | `ConflictResolutionHelper` | D.2 | Optimal transition set selection |
 | `ParallelTransitionHelper` (`ExitSetAlgorithms`) | D.2 | `getTransitionDomain` + `computeExitSet` over the configuration, and the union of a microstep's exit sets in exit order |
-| `EntrySetHelper` (`EntrySetAlgorithms`) | D.2, 3.3, 3.6, 3.10 | `computeEntrySet` and its callees: target sets, default entry, history dereference, entry order |
+| `EntrySetHelper` (`EntrySetAlgorithms`) | D.2, 3.10 | A transition a selection enabled, and `getEffectiveTargetStates`: what a target list stands for, each target a state or a `<history>` (`core/EntryTarget.h`). What a microstep enters is the one engine's (`sce/engine/procedures.h`) |
 | `HistoryHelper` | 3.10 | History state recording/restoration |
 | `EntryExitHelper` | 3.7, 3.8 | State entry/exit action execution |
 | `EventMatchingHelper` | 5.9.3 | Event descriptor prefix matching |

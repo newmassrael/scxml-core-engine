@@ -40,8 +40,8 @@ namespace SCE::Core {
  *
  * What a microstep enters and exits is not here: Appendix D computes both
  * over the whole configuration and the whole target set, which a walk along
- * one state's ancestor chain cannot, and `ExitSetAlgorithms` /
- * `EntrySetAlgorithms` are those procedures. The entry and exit chains that
+ * one state's ancestor chain cannot. Both C++ engines run the one engine's
+ * procedures for it (sce/engine/procedures.h). The entry and exit chains that
  * used to live here answered for one target at a time and are gone with the
  * engines that walked them.
  *

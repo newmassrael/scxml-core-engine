@@ -12,7 +12,7 @@
 // its ancestors that are not active. The fixture's header walks the step.
 //
 // Sibling of `SingleRegionDeepHistoryAotTest.cpp` (C++ AOT); both engines compute the entry set
-// through `EntrySetHelper.h`, and each is held to the clause.
+// through `sce/engine/procedures.h`, and each is held to the clause.
 //
 // Fixture:
 // integration_resources/single_region_deep_history/single_region_deep_history.scxml
