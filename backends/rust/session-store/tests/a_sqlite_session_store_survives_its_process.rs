@@ -1880,7 +1880,7 @@ mod members {
             name: "identity.issuer",
             value,
             machines: &[""],
-            replaces: None,
+            changes: Changes::OnPurpose { replaces: None },
         };
         let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 26");
         assert_eq!(

@@ -146,6 +146,20 @@ fn whole(declared: &Declaration) -> Value {
             "reaching": ["10.0.0.0/8"],
         });
     }
+    if !declared.members.is_empty() {
+        let members: Map<String, Value> = declared
+            .members
+            .iter()
+            .map(|open| {
+                let stated = json!({
+                    "lease_ms": open.lease_ms,
+                    "max_instances": open.max_instances,
+                });
+                (open.machine.to_string(), stated)
+            })
+            .collect();
+        configuration["members"] = Value::Object(members);
+    }
     let settled: Map<String, Value> = declared
         .settles()
         .into_iter()

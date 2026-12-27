@@ -632,6 +632,7 @@ program reads it once at its start, from the JSON file its one argument names:
 | `store` | always | the store's file |
 | `key_encryption_key` | the server holds a key ring: its store is sealed, a binding names `sign`, or a machine makes, imports, derives, exports or retires a key, issues an access token, sends a request by `sce-host-http-exchange` or by the world of a seam (`exchanges: true`), or appends to the audit log | where the key is kept |
 | `listeners.<listen>` | for each address of the bindings, by its `listen` | `address`, taken in its place; `certificate`, `chain` and `key`; under `mtls`, `client_authorities` and `certificates`, the SHA-256 thumbprint each client's certificate has; under `key_pins: registered`, `registered_keys`, each client's Ed25519 public key; and the settings of section 2.1. For an address of `http_api`, `tokens` beside `address` and `certificate`: where each token its client is taken with is kept, at least one; and `max_requests`, the most requests in flight at once, with the settings of section 2.1 that bound connections and time |
+| `members.<machine>` | as wished, for each open machine a machine of the server is bound to (section 2.5) | `lease_ms` and `max_instances`, each at most deploy.yaml's, which is taken where one is left out, below |
 | `identity` | a machine of the server is proved the person an instance acts for (section 2.5) | the identity provider, below |
 | `settled` | as wished, where the store holds the server to a value | each value changed for good, by its name, and the one it `replaces`, below |
 | `metrics.address` | as wished | where the metrics and the health checks are read (section 10) |
@@ -706,6 +707,21 @@ program reads it once at its start, from the JSON file its one argument names:
     and an endpoint's may not (section 2.8).
   - A store that servers of two deployments share holds both to one value by one name. A value is judged as a server
     starts, so stop every server of the store before a change: one that runs goes on with the value it started with.
+- **How long members live and how many stand** (ADR 0117, the amendment of 2026-12-27). An operator whose place asks for
+  less than the deployment allows states it for each open machine:
+
+  ```json
+  "members": { "guest": { "lease_ms": 60000, "max_instances": 20 } }
+  ```
+
+  - `lease_ms` is how long the place of one who only went away stays taken, and how long a device that sleeps keeps it:
+    a page on a laptop whose lid is closed past it joins anew. It is no shorter than `provisional_ms` of deploy.yaml.
+  - `max_instances` bounds who may come. A start under a smaller number puts nobody out who stands: the next one is
+    taken once fewer do.
+  - A session is built to hold as many instances as deploy.yaml states, so the store holds the server to the greatest
+    `max_instances` its sessions were built for. A later deploy.yaml may state more without a word. One that states fewer
+    is refused with the status 78 while the store holds a session of the machine, and the refusal says both numbers and
+    the way out: the old number in deploy.yaml, and the smaller one here.
 - **What it may hold is closed.** The schema and the program follow one declaration: a member it asks for and the file
   leaves out is refused, and so is one nobody reads, by its JSON pointer. Check a file against
   `<server>.config.schema.json` before a start.

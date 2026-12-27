@@ -611,9 +611,11 @@ pub trait MembershipStore: SessionStore {
     /// * another value is kept in place of the one held while nothing relies on it: the call speaks
     ///   for every machine it was settled for, the store holds no session and no entry of the
     ///   journal of any of them, and no member acts for a person;
-    /// * past that it is kept only when [`Settling::replaces`](crate::Settling::replaces) is the value
-    ///   held, and every incarnation that acts for a person ends in the same write, as
-    ///   [`Self::end_revoked`] ends one;
+    /// * past that it is kept only when it changes on purpose and the value held is the one it
+    ///   replaces ([`Changes::OnPurpose`](crate::Changes::OnPurpose)), and every incarnation that
+    ///   acts for a person ends in the same write, as [`Self::end_revoked`] ends one;
+    /// * one that changes upwards ([`Changes::Upwards`](crate::Changes::Upwards)) relies on the
+    ///   sessions of its machines alone, and is kept past that when it is the greater number;
     /// * or else [`Settlement::Refused`](crate::Settlement::Refused), nothing written.
     fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure>;
 }

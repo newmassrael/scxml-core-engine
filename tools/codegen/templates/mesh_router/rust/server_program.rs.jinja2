@@ -78,6 +78,16 @@ pub static DECLARED: Declaration = Declaration {
         },
 {%- endfor %}
     ],
+    members: &[
+{%- for open in members %}
+        sce_rust_server::declaration::OpenMembers {
+            machine: "{{ open.machine | escape_rust }}",
+            lease_ms: {{ open.lease_ms }},
+            provisional_ms: {{ open.provisional_ms }},
+            max_instances: {{ open.max_instances }},
+        },
+{%- endfor %}
+    ],
     settled: &[
 {%- for value in settled %}
         sce_rust_server::declaration::SettledValue {

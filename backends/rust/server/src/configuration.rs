@@ -27,7 +27,7 @@ use sce_rust_mesh::https::server::ServerSettings;
 use sce_rust_mesh::peers::HttpsAuthenticator;
 use sce_rust_runtime::json::{self, Value};
 
-use crate::declaration::{Accepts, Declaration, KeyPinning, Listener, Presented};
+use crate::declaration::{Accepts, Declaration, KeyPinning, Listener, OpenMembers, Presented};
 
 /// The bytes of a key, of a certificate's thumbprint and of a public key alike.
 pub const KEY_BYTES: usize = 32;
@@ -45,6 +45,8 @@ pub struct Configuration {
     pub key_encryption_key: Option<SecretSource>,
     /// `listeners`: each address of the declaration, by its `listen`.
     pub listeners: BTreeMap<String, ListenerConfiguration>,
+    /// `members`: what the configuration states of the members of an open machine, by its name.
+    pub members: BTreeMap<String, MembersConfiguration>,
     /// `identity`: the identity provider the server is proved its persons by; given exactly when the
     /// declaration has the server proved some.
     pub identity: Option<IdentityConfiguration>,
@@ -86,6 +88,16 @@ pub struct IdentityConfiguration {
     /// `reaching`: the networks beside the public internet the provider may stand in, each a CIDR
     /// block.
     pub reaching: Vec<String>,
+}
+
+/// What a configuration states of the members of an open machine, each at most what deploy.yaml
+/// does (docs/adr/0117, point 10 of the amendment of 2026-12-27); one left out is deploy.yaml's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MembersConfiguration {
+    /// `lease_ms`: how long a member stays one past its last exchange.
+    pub lease_ms: Option<u64>,
+    /// `max_instances`: the most members that stand at once.
+    pub max_instances: Option<u32>,
 }
 
 /// What a configuration states of one address.
@@ -433,6 +445,18 @@ impl Configuration {
             }
             stated.end()?;
         }
+        let mut members = BTreeMap::new();
+        if !declared.members.is_empty() {
+            if let Some(at) = root.take("members") {
+                let mut stated = at.members()?;
+                for open in declared.members {
+                    if let Some(at) = stated.take(open.machine) {
+                        members.insert(open.machine.to_string(), members_of(&at, open)?);
+                    }
+                }
+                stated.end()?;
+            }
+        }
         let identity = (!declared.people.is_empty())
             .then(|| identity_of(&root.require("identity")?, directory))
             .transpose()?;
@@ -505,6 +529,7 @@ impl Configuration {
             store,
             key_encryption_key,
             listeners,
+            members,
             identity,
             settled,
             metrics,
@@ -513,6 +538,51 @@ impl Configuration {
             seams,
         })
     }
+}
+
+fn members_of(
+    at: &At<'_>,
+    declared: &OpenMembers,
+) -> Result<MembersConfiguration, ConfigurationError> {
+    // A greater number is more than the program was built for, and than its deployment promises.
+    let under = |at: &At<'_>, most: u64| {
+        let stated = at.count()?;
+        if stated > most {
+            return at.refuse(format!(
+                "is {stated}, and deploy.yaml states {most} for the instances of {}, which is the \
+                 most",
+                declared.machine
+            ));
+        }
+        Ok(stated)
+    };
+    let mut members = at.members()?;
+    let lease_ms = members
+        .take("lease_ms")
+        .map(|at| {
+            let lease_ms = under(&at, declared.lease_ms)?;
+            if lease_ms < declared.provisional_ms {
+                return at.refuse(format!(
+                    "is {lease_ms}, and a member no session kept yet is held for {} \
+                     (`provisional_ms` of deploy.yaml), no longer than one a session kept",
+                    declared.provisional_ms
+                ));
+            }
+            Ok(lease_ms)
+        })
+        .transpose()?;
+    let max_instances = members
+        .take("max_instances")
+        .map(|at| {
+            let stated = under(&at, u64::from(declared.max_instances))?;
+            u32::try_from(stated).or_else(|_| at.refuse("is larger than this machine counts"))
+        })
+        .transpose()?;
+    members.end()?;
+    Ok(MembersConfiguration {
+        lease_ms,
+        max_instances,
+    })
 }
 
 fn identity_of(at: &At<'_>, directory: &Path) -> Result<IdentityConfiguration, ConfigurationError> {
@@ -720,6 +790,7 @@ mod tests {
             },
         }],
         people: &[],
+        members: &[],
         settled: &[],
         destinations: None,
         exchanges: None,
@@ -1087,6 +1158,84 @@ mod tests {
         assert_eq!(
             refused(r#"{"owner": "a", "store": "s"}"#, &presenting).0,
             ""
+        );
+    }
+
+    /// docs/adr/0117, point 10 of the amendment of 2026-12-27: the operator of one server states a
+    /// shorter lease or fewer members than deploy.yaml, and no more than it. Red if a greater number
+    /// is taken, if a refusal leaves out the number it is measured by, or if what is left out is
+    /// anything but the deployment's.
+    #[test]
+    fn a_server_states_less_of_its_members_than_its_deployment_and_never_more() {
+        const OPEN: Declaration = Declaration {
+            members: &[OpenMembers {
+                machine: "phone",
+                lease_ms: 60_000,
+                provisional_ms: 1_000,
+                max_instances: 100,
+            }],
+            listeners: &[],
+            ..PLAIN
+        };
+        let text =
+            |members: &str| format!(r#"{{"owner": "a", "store": "s", "members": {members}}}"#);
+        let stated = |members: &str| read(&text(members), &OPEN).expect(members).members;
+        assert_eq!(stated("{}"), BTreeMap::new());
+        for (member, lease_ms, max_instances) in [
+            ("{}", None, None),
+            (r#"{"lease_ms": 1000}"#, Some(1_000), None),
+            (
+                r#"{"lease_ms": 60000, "max_instances": 100}"#,
+                Some(60_000),
+                Some(100),
+            ),
+            (r#"{"max_instances": 1}"#, None, Some(1)),
+        ] {
+            assert_eq!(
+                stated(&format!(r#"{{"phone": {member}}}"#)),
+                BTreeMap::from([(
+                    "phone".to_string(),
+                    MembersConfiguration {
+                        lease_ms,
+                        max_instances,
+                    }
+                )]),
+                "{member}"
+            );
+        }
+        for (member, pointer, says) in [
+            (
+                r#"{"lease_ms": 60001}"#,
+                "/lease_ms",
+                &["60001", "60000"][..],
+            ),
+            (r#"{"lease_ms": 999}"#, "/lease_ms", &["999", "1000"]),
+            (
+                r#"{"max_instances": 101}"#,
+                "/max_instances",
+                &["101", "100"],
+            ),
+            (r#"{"max_instances": 0}"#, "/max_instances", &[]),
+            (r#"{"provisional_ms": 1}"#, "/provisional_ms", &[]),
+        ] {
+            let (at, reason) = refused(&text(&format!(r#"{{"phone": {member}}}"#)), &OPEN);
+            assert_eq!(at, format!("/members/phone{pointer}"), "{member}");
+            for says in says {
+                assert!(reason.contains(says), "{member}: {reason}");
+            }
+        }
+        assert_eq!(refused(&text(r#"{"desk": {}}"#), &OPEN).0, "/members/desk");
+        assert_eq!(
+            refused(
+                &text("{}"),
+                &Declaration {
+                    listeners: &[],
+                    ..PLAIN
+                }
+            )
+            .0,
+            "/members",
+            "a server bound to no open machine reads none"
         );
     }
 

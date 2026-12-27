@@ -223,6 +223,23 @@ fn a_server_proved_its_persons_asks_its_operator_for_their_provider() {
             .is_some_and(|required| required.contains(&"identity".into())),
         "{schema:#}"
     );
+    // docs/adr/0117, point 10 of the amendment of 2026-12-27: its operator may state less of the
+    // members than the deployment, and no more.
+    assert!(
+        root.contains(
+            "OpenMembers {\n            machine: \"guest\",\n            lease_ms: 600000,\n            \
+             provisional_ms: 600000,\n            max_instances: 8,\n        }"
+        ),
+        "{root}"
+    );
+    let members = &schema["properties"]["members"]["properties"]["guest"]["properties"];
+    for (member, least, most) in [("lease_ms", 600_000, 600_000), ("max_instances", 1, 8)] {
+        assert_eq!(
+            (&members[member]["minimum"], &members[member]["maximum"]),
+            (&least.into(), &most.into()),
+            "{member}: {members}"
+        );
+    }
     let asked = &schema["properties"]["identity"]["required"];
     assert_eq!(asked.as_array().map(Vec::len), Some(7), "{asked}");
     // The store holds the server to that provider and to the claim it reads the person from.

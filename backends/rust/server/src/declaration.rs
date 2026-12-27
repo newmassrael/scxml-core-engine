@@ -37,6 +37,9 @@ pub struct Declaration {
     /// `members.person` of each open machine whose persons the server is proved: empty for a server
     /// proved none, whose configuration names no identity provider.
     pub people: &'static [People],
+    /// `members:` of each open machine a machine of the server is bound to: empty for a server whose
+    /// machines are bound to none.
+    pub members: &'static [OpenMembers],
     /// The values of the deployment its machines' documents settle (`sce:settled`): what the store
     /// holds every later start to.
     pub settled: &'static [SettledValue],
@@ -93,6 +96,20 @@ pub struct People {
     pub login_ms: u64,
     /// `proof`: whether an instance may join for nobody.
     pub proof: PersonProof,
+}
+
+/// The terms deploy.yaml states for the instances of an open machine (`members:`), under which a
+/// configuration may state its own (docs/adr/0117, point 10 of the amendment of 2026-12-27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenMembers {
+    /// The open machine.
+    pub machine: &'static str,
+    /// `lease_ms`: the longest lease.
+    pub lease_ms: u64,
+    /// `provisional_ms`: the shortest.
+    pub provisional_ms: u64,
+    /// `max_instances`: the most members that stand at once.
+    pub max_instances: u32,
 }
 
 /// The name the store holds the issuer of the persons under, for a server that is proved them and

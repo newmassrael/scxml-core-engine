@@ -35,7 +35,7 @@ use crate::outbox::{
 use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
 use crate::rules::{self, Holding};
 use crate::settled::rules::{self as settled_rules, Held as HeldValue, Settled};
-use crate::settled::{Settlement, Settling};
+use crate::settled::{Changes, Settlement, Settling};
 use crate::subscriptions::rules as subscription_rules;
 use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
 use crate::tables::{
@@ -522,20 +522,26 @@ impl Records {
 
     /// Whether anything was made under `settling` or the value `held` under its name: a session or
     /// an entry of the journal of a machine either is settled for, or a member that acts for a
-    /// person.
+    /// person; and under a number that is the most a session holds, a session alone.
     fn relies_on(&self, held: Option<&HeldValue>, settling: &Settling<'_>) -> bool {
         let of = |machine: &str| {
             settling.machines.contains(&machine)
                 || held.is_some_and(|held| held.machines.contains(machine))
         };
-        self.members
-            .values()
-            .any(|member| member.delegation.is_some())
-            || self.sessions.keys().any(|(machine, _)| of(machine))
-            || self.journal_streams.iter().any(|(stream, _)| match stream {
-                StreamName::Session { machine, .. } => of(machine),
-                StreamName::Observed { .. } => false,
-            })
+        let kept = self.sessions.keys().any(|(machine, _)| of(machine));
+        match settling.changes {
+            Changes::Upwards => kept,
+            Changes::OnPurpose { .. } => {
+                kept || self
+                    .members
+                    .values()
+                    .any(|member| member.delegation.is_some())
+                    || self.journal_streams.iter().any(|(stream, _)| match stream {
+                        StreamName::Session { machine, .. } => of(machine),
+                        StreamName::Observed { .. } => false,
+                    })
+            }
+        }
     }
 
     /// What [`SessionStore::write`] does to the session of `machine` that `key` names, on these

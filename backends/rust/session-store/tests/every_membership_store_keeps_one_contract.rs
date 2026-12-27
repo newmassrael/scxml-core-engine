@@ -39,6 +39,7 @@ macro_rules! kit {
                 a_delegations_bytes_are_replaced_only_from_what_they_hold,
                 a_settled_value_is_changed_by_its_own_before_it_is_used_and_by_name_after,
                 a_settled_value_holds_while_a_fact_was_said_under_it,
+                a_number_settled_as_the_most_shrinks_only_where_no_session_is_kept,
             ]
         );
     };

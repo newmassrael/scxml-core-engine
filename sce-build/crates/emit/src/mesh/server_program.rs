@@ -48,8 +48,8 @@ use crate::forge::seam_call::HostSeam;
 use crate::forge::standard_host;
 use crate::generator::{GeneratedOutput, Language};
 use crate::mesh::deploy::{
-    BindingConfig, DeployConfig, DeviceConfig, MachineConfig, PersonConfig, PersonProof,
-    PlatformClass, MAX_MESH_MILLIS,
+    BindingConfig, DeployConfig, DeviceConfig, MachineConfig, MembersConfig, PersonConfig,
+    PersonProof, PlatformClass, MAX_MESH_MILLIS,
 };
 use crate::mesh::error::{CodegenError, DeployError, InvalidServerPayload, MeshError};
 use crate::mesh::http_api;
@@ -1325,6 +1325,15 @@ struct PeopleContext<'a> {
     proof: &'static str,
 }
 
+/// The terms of an open machine a machine of the server is bound to.
+#[derive(Debug, Serialize)]
+struct MembersContext<'a> {
+    machine: &'a str,
+    lease_ms: u64,
+    provisional_ms: u64,
+    max_instances: u32,
+}
+
 /// The names the server crate has a store hold a server's identity provider and the claim that names
 /// a person under (`sce_rust_server::declaration::{IDENTITY_ISSUER, IDENTITY_SUBJECT}`).
 const IDENTITY_SETTLED: [&str; 2] = ["identity.issuer", "identity.subject"];
@@ -1473,6 +1482,19 @@ impl<'a> Declared<'a> {
             .filter_map(|machine| people(self.cfg, machine).ok())
             .flatten()
             .filter_map(|name| Some((name, members.get(name)?.person?)))
+            .collect()
+    }
+
+    /// The open machines its machines are bound to, each with the terms the deployment holds the
+    /// instances of it to.
+    fn members(&self) -> BTreeMap<&'a str, MembersConfig> {
+        let members = self.cfg.open_members();
+        self.server
+            .machines
+            .iter()
+            .filter_map(|machine| self.device.machines.get(machine))
+            .flat_map(|machine| machine.bindings.keys())
+            .filter_map(|target| Some((target.name(), *members.get(target.name())?)))
             .collect()
     }
 
@@ -1682,6 +1704,16 @@ impl<'a> Declared<'a> {
                 },
             })
             .collect();
+        let declared_members = self.members();
+        let members: Vec<MembersContext<'_>> = declared_members
+            .iter()
+            .map(|(machine, members)| MembersContext {
+                machine,
+                lease_ms: members.lease_ms,
+                provisional_ms: members.provisional_ms,
+                max_instances: members.max_instances,
+            })
+            .collect();
         let settled: Vec<SettledContext<'_>> = parts
             .iter()
             .flat_map(|part| {
@@ -1827,6 +1859,7 @@ impl<'a> Declared<'a> {
                 read_every_ms => self.server.read_every_ms,
                 listeners => listeners,
                 people => people,
+                members => members,
                 settled => settled,
                 public_internet =>
                     self.server.destinations == Some(Destinations::PublicInternet),
@@ -1850,7 +1883,14 @@ impl<'a> Declared<'a> {
             .map(|settled| settled.name)
             .chain(IDENTITY_SETTLED.into_iter().filter(|_| asked.identity))
             .collect();
-        let schema = config_schema(self.name, self.server, &doors, asked, &settles);
+        let schema = config_schema(
+            self.name,
+            self.server,
+            &doors,
+            asked,
+            &declared_members,
+            &settles,
+        );
         let schema = serde_json::to_string_pretty(&schema)
             .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;
         Ok(GeneratedOutput {
@@ -1934,6 +1974,7 @@ fn config_schema(
     server: &ServerProgramConfig,
     doors: &BTreeMap<&str, Door<'_>>,
     asked: Asked,
+    members: &BTreeMap<&str, MembersConfig>,
     settles: &BTreeSet<&str>,
 ) -> serde_json::Value {
     use serde_json::json;
@@ -2007,6 +2048,37 @@ fn config_schema(
             .collect();
         properties["credentials"] = object(each.into(), &names);
         required.push("credentials");
+    }
+    if !members.is_empty() {
+        let each: serde_json::Map<String, serde_json::Value> = members
+            .iter()
+            .map(|(machine, deployed)| {
+                let terms = object(
+                    json!({
+                        "lease_ms": {
+                            "description": "How long a member stays one past its last exchange, \
+                                            in milliseconds.",
+                            "type": "integer",
+                            "minimum": deployed.provisional_ms,
+                            "maximum": deployed.lease_ms,
+                        },
+                        "max_instances": {
+                            "description": "The most members that stand at once.",
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": deployed.max_instances,
+                        },
+                    }),
+                    &[],
+                );
+                ((*machine).to_string(), terms)
+            })
+            .collect();
+        properties["members"] = object(each.into(), &[]);
+        properties["members"]["description"] = json!(
+            "What the instances of an open machine are held to, each number at most deploy.yaml's, \
+             which is taken where one is left out."
+        );
     }
     if asked.identity {
         properties["identity"] = object(

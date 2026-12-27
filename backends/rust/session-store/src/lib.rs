@@ -220,7 +220,7 @@ pub use outbox::{
     Append, Appended, Change, Expired, Expiry, NoOutbox, Note, Outbox, OutboxEntry, Write, Written,
 };
 pub use queue::{Enqueue, NoQueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
-pub use settled::{Settlement, Settling};
+pub use settled::{Changes, Settlement, Settling};
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteStore;
 pub use subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};

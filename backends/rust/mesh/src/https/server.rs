@@ -104,7 +104,7 @@ use crate::frame::{self, LinkVersion};
 use crate::health::Health;
 use crate::outbox::{Outboxes, Wake};
 use crate::peers::{
-    instance_of, EdgeRate, EdgeRates, HttpsAuthenticator, Machine, Members, PeerLink,
+    instance_of, EdgeRate, EdgeRates, HttpsAuthenticator, Machine, Members, OpenPeer, PeerLink,
 };
 use crate::router::Standing;
 use crate::values::wire::{self as value_wire, Subscribe, Value as WireValue, ValueEndReason};
@@ -1188,10 +1188,23 @@ impl HttpsServer {
     /// admitted under it or fenced (`412`), and one past the machine's `max_instances` is shed.
     /// Given once, before the server serves; a second call is ignored.
     pub fn keep_members(&self, store: Arc<dyn MembershipStore>, machine: &Machine) {
+        self.keep_members_under(store, machine, |open| open.members.terms());
+    }
+
+    /// [`Self::keep_members`], the members of each open machine held to what `terms` says of it: for
+    /// a host whose operator states a shorter lease or fewer members than the deployment
+    /// (docs/adr/0117, point 10 of the amendment of 2026-12-27). A number past the deployment's is
+    /// more than a session of `machine` was built to hold.
+    pub fn keep_members_under(
+        &self,
+        store: Arc<dyn MembershipStore>,
+        machine: &Machine,
+        terms: impl Fn(&OpenPeer) -> Terms,
+    ) {
         let terms = machine
             .open_peers
             .iter()
-            .map(|open| (open.peer.name.to_string(), open.members.terms()))
+            .map(|open| (open.peer.name.to_string(), terms(open)))
             .collect();
         let _ = self.shared.members.set(OpenMembers {
             store,

@@ -43,7 +43,7 @@ use crate::outbox::{
 use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
 use crate::rules::{self, Holding};
 use crate::settled::rules::{self as settled_rules, Held as HeldValue, Settled};
-use crate::settled::{Settlement, Settling};
+use crate::settled::{Changes, Settlement, Settling};
 use crate::subscriptions::rules as subscription_rules;
 use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
 use crate::tables::{self, Loaded, Stage, Staged, TableChange, TableRow, TableRows, TablesRefused};
@@ -1993,22 +1993,29 @@ fn settled_value(connection: &Connection, name: &str) -> rusqlite::Result<Option
 }
 
 /// Whether anything was made under `settling` or the value `held` under its name: a session or an
-/// entry of the journal of a machine either is settled for, or a member that acts for a person.
+/// entry of the journal of a machine either is settled for, or a member that acts for a person; and
+/// under a number that is the most a session holds, a session alone.
 fn relies_on(
     connection: &Connection,
     held: Option<&HeldValue>,
     settling: &Settling<'_>,
 ) -> rusqlite::Result<bool> {
-    let proved: bool = connection
-        .prepare_cached("SELECT EXISTS (SELECT 1 FROM members WHERE person_subject IS NOT NULL)")?
-        .query_row((), |row| row.get(0))?;
-    if proved {
-        return Ok(true);
-    }
-    let mut made = connection.prepare_cached(
-        "SELECT EXISTS (SELECT 1 FROM sessions WHERE machine = ?1) \
-         OR EXISTS (SELECT 1 FROM journal_entries WHERE name = ?1 AND key IS NOT NULL)",
-    )?;
+    let made = match settling.changes {
+        Changes::OnPurpose { .. } => {
+            let proved: bool = connection
+                .prepare_cached(
+                    "SELECT EXISTS (SELECT 1 FROM members WHERE person_subject IS NOT NULL)",
+                )?
+                .query_row((), |row| row.get(0))?;
+            if proved {
+                return Ok(true);
+            }
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE machine = ?1) \
+             OR EXISTS (SELECT 1 FROM journal_entries WHERE name = ?1 AND key IS NOT NULL)"
+        }
+        Changes::Upwards => "SELECT EXISTS (SELECT 1 FROM sessions WHERE machine = ?1)",
+    };
+    let mut made = connection.prepare_cached(made)?;
     let machines = held
         .into_iter()
         .flat_map(|held| held.machines.iter().map(String::as_str))

@@ -39,7 +39,7 @@ use sce_rust_metrics::Metrics;
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::PersistentPolicy;
 use sce_rust_runtime::StatePolicy;
-use sce_rust_session_store::{Settlement, Settling};
+use sce_rust_session_store::{Changes, Settlement, Settling, Terms};
 use sce_rust_tls::default_provider;
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
@@ -89,12 +89,63 @@ pub(crate) struct Standing {
 /// A value a start brings for the store to hold the server to (docs/adr/0116, the amendment of
 /// 2026-12-27).
 struct Brought {
-    name: &'static str,
+    name: String,
     value: String,
     /// The machine whose sessions are made under it.
     machine: &'static str,
     /// Where the operator stated it, as a refusal says it.
     stated: String,
+    kind: Kind,
+}
+
+impl Brought {
+    /// What an operator is told whose store holds `held` in place of this value: both, and the ways
+    /// out.
+    fn refused(&self, held: &str) -> Refusal {
+        let Self {
+            name,
+            value,
+            machine,
+            stated,
+            kind,
+        } = self;
+        let text = match kind {
+            Kind::Identity => format!(
+                "{stated} is \"{value}\", and what the store holds was made under \"{held}\": \
+                 `{name}` is settled by the first server that opens a store. If this start's value \
+                 is a mistake, state \"{held}\" again, and nothing is lost. If it is to change for \
+                 good, state `\"settled\": {{\"{name}\": {{\"replaces\": {}}}}}` beside it in the \
+                 configuration: every instance that acts for a person ends, and each of them signs \
+                 in again (docs/SCE_SERVER_DEPLOY.md, section 2.7)",
+                json::quote(held)
+            ),
+            Kind::Capacity { of } => format!(
+                "{stated} is {value}, and the store keeps sessions of {machine} that were built to \
+                 hold {held}: one that holds more than {value} would not load. State \
+                 `max_instances: {held}` in deploy.yaml again, and the smaller number in the \
+                 configuration, `\"members\": {{\"{of}\": {{\"max_instances\": {value}}}}}`: no more \
+                 than {value} then stand at once, and nobody who stands is put out \
+                 (docs/SCE_SERVER_DEPLOY.md, section 2.7)"
+            ),
+        };
+        Refusal::new(exit::CONFIG, text)
+    }
+}
+
+/// What kind of a value a [`Brought`] is: how another takes its place, and what an operator who
+/// brought another is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// What the store keeps is of it, so another replaces it on purpose alone.
+    Identity,
+    /// The most instances of the open machine `of` a session of the machine is built to hold.
+    Capacity { of: &'static str },
+}
+
+/// The name the store holds the `max_instances` of the open machine `open` under that the sessions
+/// of `machine` were built for: no name `sce:settled` may give, which holds no colon.
+fn capacity(machine: &str, open: &str) -> String {
+    format!("max_instances:{machine}/{open}")
 }
 
 /// An address the server takes, and what serves it.
@@ -282,10 +333,11 @@ impl Assembly {
                     }
                 };
                 self.brought.push(Brought {
-                    name: settled.name,
+                    name: settled.name.to_string(),
                     value,
                     machine: settled.machine,
                     stated: format!("`{}` of {machine}", settled.value),
+                    kind: Kind::Identity,
                 });
             }
         }
@@ -470,7 +522,9 @@ impl Assembly {
                         server.keep_outboxes(Arc::clone(outboxes));
                     }
                     if !machine.open_peers.is_empty() {
-                        server.keep_members(Arc::clone(&kept.members), &machine);
+                        server.keep_members_under(Arc::clone(&kept.members), &machine, |open| {
+                            self.terms_of(open.peer.name, open.members.terms())
+                        });
                     }
                     if let Some((proofs, logins)) = self.people_of(&machine) {
                         server.keep_principals(proofs, logins);
@@ -484,6 +538,9 @@ impl Assembly {
                 DoorServer::HttpApi(_) => {}
             }
             self.doors.push(Door { listen, server });
+        }
+        for open in machine.open_peers {
+            self.settle_capacity(machine.name, open.peer.name, open.members.max_instances);
         }
         if StorePart::Queues.needed_by(&machine) {
             let woken = Arc::clone(&pace);
@@ -550,12 +607,41 @@ impl Assembly {
             (IDENTITY_SUBJECT, &identity.subject, "subject"),
         ] {
             self.brought.push(Brought {
-                name,
+                name: name.to_string(),
                 value: value.clone(),
                 machine,
                 stated: format!("`/identity/{member}` of the configuration"),
+                kind: Kind::Identity,
             });
         }
+    }
+
+    /// The terms the members of the open machine `open` are held to: deploy.yaml's, `deployed`, and the smaller ones the
+    /// configuration states (docs/adr/0117, point 10 of the amendment of 2026-12-27).
+    fn terms_of(&self, open: &str, deployed: Terms) -> Terms {
+        let stated = self.configuration.members.get(open);
+        Terms {
+            lease_ms: stated
+                .and_then(|stated| stated.lease_ms)
+                .unwrap_or(deployed.lease_ms),
+            max_members: stated
+                .and_then(|stated| stated.max_instances)
+                .map_or(deployed.max_members, u64::from),
+            ..deployed
+        }
+    }
+
+    /// Have the store hold the server to `most`, the instances of the open machine `open` a session
+    /// of `machine` is built to hold: a program built for fewer does not load one that holds more.
+    /// It is deploy.yaml's number and not the configuration's, which bounds the members alone.
+    fn settle_capacity(&mut self, machine: &'static str, open: &'static str, most: u32) {
+        self.brought.push(Brought {
+            name: capacity(machine, open),
+            value: most.to_string(),
+            machine,
+            stated: format!("`max_instances` of {open} in deploy.yaml"),
+            kind: Kind::Capacity { of: open },
+        });
     }
 
     /// Hold the store to what the machines were put together with (docs/adr/0116, the amendment of
@@ -565,7 +651,7 @@ impl Assembly {
         let mut settled: BTreeMap<&str, (&Brought, Vec<&str>)> = BTreeMap::new();
         for brought in &self.brought {
             let (first, machines) = settled
-                .entry(brought.name)
+                .entry(brought.name.as_str())
                 .or_insert_with(|| (brought, Vec::new()));
             if first.value != brought.value {
                 return Err(Refusal::new(
@@ -589,7 +675,12 @@ impl Assembly {
                 name,
                 value: &brought.value,
                 machines,
-                replaces: self.configuration.settled.get(*name).map(String::as_str),
+                changes: match brought.kind {
+                    Kind::Identity => Changes::OnPurpose {
+                        replaces: self.configuration.settled.get(*name).map(String::as_str),
+                    },
+                    Kind::Capacity { .. } => Changes::Upwards,
+                },
             })
             .collect();
         let settlement = self.stores.of("").settle(&settling).map_err(|failure| {
@@ -612,25 +703,13 @@ impl Assembly {
                 );
                 Ok(())
             }
-            Settlement::Refused { name, held } => {
-                let stated = settled
-                    .get(name.as_str())
-                    .map_or_else(String::new, |(brought, _)| {
-                        format!("{} is \"{}\"", brought.stated, brought.value)
-                    });
-                Err(Refusal::new(
-                    exit::CONFIG,
-                    format!(
-                        "{stated}, and what the store holds was made under \"{held}\": `{name}` is \
-                         settled by the first server that opens a store. If this start's value is a \
-                         mistake, state \"{held}\" again, and nothing is lost. If it is to change \
-                         for good, state `\"settled\": {{\"{name}\": {{\"replaces\": {}}}}}` beside \
-                         it in the configuration: every instance that acts for a person ends, and \
-                         each of them signs in again (docs/SCE_SERVER_DEPLOY.md, section 2.7)",
-                        json::quote(&held)
-                    ),
-                ))
-            }
+            Settlement::Refused { name, held } => Err(match settled.get(name.as_str()) {
+                Some((brought, _)) => brought.refused(&held),
+                None => Refusal::new(
+                    exit::SOFTWARE,
+                    format!("the store refused `{name}`, which this start did not bring"),
+                ),
+            }),
         }
     }
 
@@ -1005,6 +1084,7 @@ mod tests {
     use sce_rust_host_features::destination::Scheme;
     use sce_rust_session_store::{MemoryCredentials, SessionStore, SqliteStore, Write};
 
+    use crate::configuration::MembersConfiguration;
     use crate::declaration::SettledValue;
     use crate::testing::Scratch;
 
@@ -1113,6 +1193,7 @@ mod tests {
         read_every_ms: None,
         listeners: &[],
         people: &[],
+        members: &[],
         settled: &[SettledValue {
             name: IDENTITY_ISSUER,
             machine: "provider",
@@ -1181,6 +1262,69 @@ mod tests {
         let refused = start("{}", &of("")).expect_err("no value");
         assert_eq!(refused.status(), exit::CONFIG);
         assert!(refused.text().contains("`/issuer` is empty"), "{refused}");
+    }
+
+    /// docs/adr/0117, point 10 of the amendment of 2026-12-27: a session is built to hold as many
+    /// instances as deploy.yaml states, so a program built for fewer does not serve over it, and is
+    /// told how to take fewer. Red if it starts and its sessions do not load, if the refusal leaves
+    /// out a number or the way out, or if a store no session is kept in holds a deployment to its
+    /// first number.
+    #[test]
+    fn a_store_whose_sessions_were_built_for_more_instances_refuses_fewer() {
+        let scratch = Scratch::new("capacity");
+        let start = |most: u32| {
+            let mut assembly = brought(&scratch, "{}", r#"{"issuer": "https://id.example/a"}"#)?;
+            assembly.settle_capacity("provider", "phone", most);
+            assembly.settle()
+        };
+        start(8).expect("the first start");
+        start(4).expect("no session was built for eight");
+        start(8).expect("a greater number");
+        serve_once(&scratch);
+        start(8).expect("the number the sessions were built for");
+        start(9).expect("a greater number over sessions");
+        let refused = start(4).expect_err("fewer over sessions");
+        assert_eq!(refused.status(), exit::CONFIG);
+        for says in [
+            "`max_instances` of phone in deploy.yaml is 4",
+            "sessions of provider that were built to hold 9",
+            "`max_instances: 9` in deploy.yaml",
+            r#""members": {"phone": {"max_instances": 4}}"#,
+        ] {
+            assert!(refused.text().contains(says), "{says}: {refused}");
+        }
+    }
+
+    /// docs/adr/0117, point 10 of the amendment of 2026-12-27: what a configuration states of the
+    /// members bounds them, and what it leaves out is the deployment's. Red if either is not read.
+    #[test]
+    fn the_members_are_held_to_the_smaller_terms_of_the_configuration() {
+        const DEPLOYED: Terms = Terms {
+            lease_ms: 60_000,
+            provisional_ms: 1_000,
+            max_members: 8,
+            proof_required: false,
+        };
+        let scratch = Scratch::new("members-terms");
+        let mut assembly =
+            brought(&scratch, "{}", r#"{"issuer": "https://id.example/a"}"#).expect("a server");
+        assert_eq!(assembly.terms_of("phone", DEPLOYED), DEPLOYED);
+        assembly.configuration.members.insert(
+            "phone".to_string(),
+            MembersConfiguration {
+                lease_ms: Some(5_000),
+                max_instances: Some(2),
+            },
+        );
+        assert_eq!(
+            assembly.terms_of("phone", DEPLOYED),
+            Terms {
+                lease_ms: 5_000,
+                max_members: 2,
+                ..DEPLOYED
+            }
+        );
+        assert_eq!(assembly.terms_of("tablet", DEPLOYED), DEPLOYED);
     }
 
     /// The issuer a server judges proofs by and the one its directory is of are one. Red if a server

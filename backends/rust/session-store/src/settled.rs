@@ -16,8 +16,12 @@
 //!   nothing was made under the value, and a start that speaks for every one of those machines may
 //!   bring another: an installation mistyped once is corrected without a word more.
 //! * **It is changed on purpose or not at all.** A start that names the value the store holds as the
-//!   one it replaces ([`Settling::replaces`]) keeps its own in its place, and ends every incarnation
+//!   one it replaces ([`Changes::OnPurpose`]) keeps its own in its place, and ends every incarnation
 //!   that acts for a person in the same write: each was proved under the old one.
+//! * **A number may be settled as the most** ([`Changes::Upwards`]; ADR 0117, point 10 of the
+//!   amendment of 2026-12-27): a greater one takes its place without a word, since what was made
+//!   under the smaller is within it, and a smaller one only while the store holds no session of its
+//!   machines.
 //!
 //! A value is text a store compares and gives back, so that a refusal can say both. It is the
 //! deployment's and names no person, so a store that seals what it keeps keeps it as it is given.
@@ -34,8 +38,19 @@ pub struct Settling<'a> {
     pub value: &'a str,
     /// The machines whose sessions are made under it.
     pub machines: &'a [&'a str],
-    /// The value it replaces, when an operator changes it on purpose.
-    pub replaces: Option<&'a str>,
+    /// How it takes the place of another.
+    pub changes: Changes<'a>,
+}
+
+/// How a value takes the place of another that something was made under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Changes<'a> {
+    /// On purpose alone: an operator names the value it `replaces`, and every incarnation that acts
+    /// for a person ends.
+    OnPurpose { replaces: Option<&'a str> },
+    /// The value is a number, the most of something a session is made to hold: a greater one takes
+    /// its place and ends nobody, and no other does.
+    Upwards,
 }
 
 /// How a store answered the values of a start.
@@ -53,7 +68,7 @@ pub enum Settlement {
 pub(crate) mod rules {
     use std::collections::BTreeSet;
 
-    use super::Settling;
+    use super::{Changes, Settling};
 
     /// A value as a store holds it.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +90,9 @@ pub(crate) mod rules {
     }
 
     /// Judge `settling` over what the store holds of its name, where `relied_on` says whether the
-    /// store holds anything of a machine of either, or a member that acts for a person.
+    /// store holds anything made under a value that changes as this one does: a session of a
+    /// machine of either, and, where it is changed on purpose alone, an entry of the journal of
+    /// one or a member that acts for a person.
     pub(crate) fn settle(held: Option<&Held>, settling: &Settling<'_>, relied_on: bool) -> Settled {
         let Some(held) = held.filter(|held| held.value != settling.value) else {
             return Settled::Keep;
@@ -85,19 +102,60 @@ pub(crate) mod rules {
             .iter()
             .all(|machine| settling.machines.contains(&machine.as_str()));
         if its_own && !relied_on {
-            Settled::Keep
-        } else if settling.replaces == Some(held.value.as_str()) {
-            Settled::Replace
-        } else {
-            Settled::Refuse {
-                held: held.value.clone(),
-            }
+            return Settled::Keep;
         }
+        match settling.changes {
+            Changes::OnPurpose { replaces } if replaces == Some(held.value.as_str()) => {
+                Settled::Replace
+            }
+            Changes::Upwards if grows(&held.value, settling.value) => Settled::Keep,
+            Changes::OnPurpose { .. } | Changes::Upwards => Settled::Refuse {
+                held: held.value.clone(),
+            },
+        }
+    }
+
+    /// Whether both are numbers and `to` is the greater.
+    fn grows(from: &str, to: &str) -> bool {
+        matches!((from.parse::<u64>(), to.parse::<u64>()), (Ok(from), Ok(to)) if from < to)
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// ADR 0117, point 10 of the amendment of 2026-12-27. Red if a server that takes fewer than
+        /// a session was made for starts over it, if one that takes more has to be told so, or if a
+        /// number is compared as a text.
+        #[test]
+        fn a_number_settled_as_the_most_grows_unsaid_and_shrinks_only_unused() {
+            let held = Held {
+                value: "9".to_string(),
+                machines: BTreeSet::from(["a".to_string()]),
+            };
+            let refused = || Settled::Refuse {
+                held: "9".to_string(),
+            };
+            for (value, relied_on, settled) in [
+                ("9", true, Settled::Keep),
+                ("10", true, Settled::Keep),
+                ("8", true, refused()),
+                ("8", false, Settled::Keep),
+                ("many", true, refused()),
+            ] {
+                let brought = Settling {
+                    name: "n",
+                    value,
+                    machines: &["a"],
+                    changes: Changes::Upwards,
+                };
+                assert_eq!(
+                    settle(Some(&held), &brought, relied_on),
+                    settled,
+                    "{value}, relied on: {relied_on}"
+                );
+            }
+        }
 
         /// Red if a value is replaced because a server started that never knew the first, or if one
         /// that nothing was made under can never be corrected.
@@ -111,7 +169,7 @@ pub(crate) mod rules {
                 name: "n",
                 value,
                 machines,
-                replaces,
+                changes: Changes::OnPurpose { replaces },
             };
             let refused = || Settled::Refuse {
                 held: "old".to_string(),

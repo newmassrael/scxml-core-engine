@@ -36,7 +36,7 @@
 //!   an incarnation its client no longer stands under is kept nowhere, answered as such and noted
 //!   for the session that sent it.
 //! * [`an_incarnation_given_up_is_ended_before_it_is_confirmed_too`]: an offer named by its own
-//!   incarnation is withdrawn, and what stands or waits beside it is not touched;
+//!   incarnation is withdrawn, and what stands or waits beside it is not touched.
 //! * [`an_ended_member_is_ended_to_every_handle`]: a member a sweep removed is no member to
 //!   any handle, one a revocation ended stands to none, and one that ran out and was not yet
 //!   removed is answered with the end it ran out at, which a host checks a session's bindings by
@@ -56,6 +56,8 @@
 //!   for a person and nobody else.
 //! * [`a_settled_value_holds_while_a_fact_was_said_under_it`], for a store that keeps a journal: an
 //!   entry of a session that is gone is enough to refuse another value.
+//! * [`a_number_settled_as_the_most_shrinks_only_where_no_session_is_kept`]: a number that is the
+//!   most a session holds grows unsaid, and a smaller one is refused while a session is kept.
 //!
 //! The person an incarnation acts for (ADR 0116, D1 and D6), held to docs/formal/Principals.tla,
 //! each function named by the configuration of that model that takes its part out:
@@ -102,7 +104,7 @@ use crate::membership::{
     RevokedMember, Terms, Under,
 };
 use crate::outbox::{Append, Appended, Expired, OutboxEntry, Write, Written};
-use crate::settled::{Settlement, Settling};
+use crate::settled::{Changes, Settlement, Settling};
 use crate::{AcquireError, Conflict, Lease, SessionStore, WriteError};
 
 /// What gives the functions of this module their store.
@@ -2046,7 +2048,7 @@ fn settle(
             name: NAME,
             value,
             machines,
-            replaces,
+            changes: Changes::OnPurpose { replaces },
         }])
         .expect("a start is judged")
 }
@@ -2089,13 +2091,13 @@ pub fn a_settled_value_is_changed_by_its_own_before_it_is_used_and_by_name_after
         name: "identity.subject",
         value,
         machines: desk,
-        replaces: None,
+        changes: Changes::OnPurpose { replaces: None },
     };
     let another = Settling {
         name: NAME,
         value: SECOND,
         machines: desk,
-        replaces: None,
+        changes: Changes::OnPurpose { replaces: None },
     };
     assert_eq!(
         store
@@ -2149,6 +2151,49 @@ pub fn a_settled_value_is_changed_by_its_own_before_it_is_used_and_by_name_after
         .expect("a session's first write");
     assert_eq!(settle(&store, SECOND, both, None), refused(FIRST));
     assert_eq!(settle(&store, SECOND, both, Some(FIRST)), kept());
+}
+
+/// ADR 0117, point 10 of the amendment of 2026-12-27: the most instances a session was made to hold
+/// is settled as a number that only grows while a session of its machine is kept. Red if a server
+/// that takes fewer starts over such a session, which it could not load, or if a member or a fact
+/// alone holds the number up.
+pub fn a_number_settled_as_the_most_shrinks_only_where_no_session_is_kept(
+    harness: &impl MembershipHarness,
+) {
+    let store = harness.handle();
+    let other = harness.handle();
+    let machine = store.machine().to_string();
+    let most = |store: &_, value: &str| {
+        MembershipStore::settle(
+            store,
+            &[Settling {
+                name: NAME,
+                value,
+                machines: &[&machine],
+                changes: Changes::Upwards,
+            }],
+        )
+        .expect("a start is judged")
+    };
+    assert_eq!(most(&store, "9"), kept());
+    let proved = joined_as(&store, OTHER, "n1", &delegation("alice", 9_000), 100);
+    assert_eq!(most(&other, "4"), kept(), "no session was made under it");
+    let lease = granted(store.acquire("room", "a", 60_000, 0));
+    let made = store
+        .write("room", &Write::put(b"one", None, 0, lease.fence))
+        .expect("a session's first write");
+    assert_eq!(most(&other, "10"), kept(), "a greater one, unsaid");
+    assert_eq!(most(&store, "9"), refused("10"));
+    assert_eq!(most(&store, "10"), kept());
+    assert_eq!(
+        held(&store, OTHER).member.map(|member| member.incarnation),
+        Some(proved),
+        "and it ends nobody"
+    );
+    store
+        .write("room", &Write::delete(made.version, lease.fence))
+        .expect("the session ends");
+    assert_eq!(most(&store, "9"), kept(), "nothing is made under it now");
 }
 
 /// ADR 0116, the amendment of 2026-12-27: what a session said stays under the value it was said
