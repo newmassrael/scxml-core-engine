@@ -1115,6 +1115,16 @@ generator into their library or tests, each with its reason, and that no build s
 **What was not taken.** A crate of the history checkers alone, below the core, for the runtimes' tests to link: three of
 the eight files would have gone back, and a line of a checker would compile the 157 programs beside the inbox's again.
 
+**Nor were the scripts of `sce-forge-conformance` and `sce-rust-world` made actions of the store** (docs/adr/0097),
+which would have answered them where the generator and their documents are those of an earlier run. Counted on
+2026-12-28 over 16 days of main: of 119 moves of the branch, 88 changed a source the digest of the generation covers,
+and there every stored result misses. None changed the documents of either script and no such source, which is the
+case the store is for. In the other 31 cargo runs neither script again where its directory stands. What is left is a
+machine with an empty one, and there the store would save the 126 processor seconds the first script takes; the second
+was not timed. A move is what one fetch of main brought, so two landings between two fetches count as one, and a
+change was read from the paths. Whoever takes this up counts again first: it is worth doing when landings that move
+those documents alone, or builds from an empty directory at a digest seen before, have become common.
+
 ## Amendment (2026-12-28): the crates from outside the workspace are optimised in every build
 
 The amendment of 2026-12-26 on the generator's level left the crates under the generator at level 0 in a build script,
