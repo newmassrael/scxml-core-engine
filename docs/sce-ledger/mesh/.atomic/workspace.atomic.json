@@ -4101,6 +4101,35 @@
         }
       ]
     },
+    "mesh-23": {
+      "title": "HTTP API Binding",
+      "parent_doc": "mesh",
+      "decision_status": "active"
+    },
+    "mesh-23.1": {
+      "title": "What the Machine Takes and Says",
+      "parent_doc": "mesh",
+      "parent_section": "mesh-23",
+      "decision_status": "active"
+    },
+    "mesh-23.2": {
+      "title": "Keys",
+      "parent_doc": "mesh",
+      "parent_section": "mesh-23",
+      "decision_status": "active"
+    },
+    "mesh-23.3": {
+      "title": "What a Build Refuses",
+      "parent_doc": "mesh",
+      "parent_section": "mesh-23",
+      "decision_status": "active"
+    },
+    "mesh-23.4": {
+      "title": "What the Server Answers by Itself",
+      "parent_doc": "mesh",
+      "parent_section": "mesh-23",
+      "decision_status": "active"
+    },
     "mesh-3": {
       "title": "Three Abstraction Axes",
       "parent_doc": "mesh",
