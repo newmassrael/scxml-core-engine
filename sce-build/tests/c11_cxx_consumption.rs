@@ -469,6 +469,104 @@ int main() {
     }
 }
 
+/// Write the C11 of the forge document `document` into `out`.
+fn generate_a_forge_unit(document: &Path, out: &Path) {
+    let output = sce_build::compile_forge_file(
+        document,
+        Language::C11,
+        &[],
+        &ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("{} generates for C11: {}", document.display(), e.error));
+    write_output(&output, out);
+}
+
+/// A test template that replaces octets of its parameter (`<sce:replace>`) matches
+/// the same values in a C unit and in a C++ unit that includes its header.
+///
+/// Its `_matches` is an inline function of the header and compares a value with
+/// octets no string literal can write, since the parameter gives some of them. In C
+/// they are an array written as a compound literal; C++ takes the address of no
+/// temporary array, so there an object of the expression holds them
+/// (`SCE_FORGE_BYTES_WRITTEN`, `sce/c/forge/bytes.h`). The program asks for the octet
+/// written in its place, for the parameter's octets before and after it, and for the
+/// parameter's length. Red where the header writes the compound literal itself, and
+/// where the object answers another octet or the address of one that is gone.
+#[test]
+fn a_replacement_of_a_template_matches_the_same_values_in_c_and_in_cxx() {
+    const PROGRAM: &str = r#"#include "echo_changed.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int failures = 0;
+
+static void expect(bool held, const char *what) {
+    if (!held) {
+        fprintf(stderr, "%s\n", what);
+        ++failures;
+    }
+}
+
+static bool matches(uint8_t first, uint8_t second, uint8_t third, uint8_t fourth, unsigned len) {
+    const uint8_t given[4] = {0x01u, 0x02u, 0x03u, 0x04u};
+    const uint8_t held[4] = {first, second, third, fourth};
+    sce_static_bytes_4_t param;
+    echo_changed_value_t value;
+    memset(&param, 0, sizeof(param));
+    memset(&value, 0, sizeof(value));
+    memcpy(param.data, given, sizeof(given));
+    param.len = 4u;
+    memcpy(value.cookie.data, held, sizeof(held));
+    value.cookie.len = len;
+    return echo_changed_matches(&value, param);
+}
+
+int main(void) {
+    expect(matches(0x01u, 0xffu, 0x03u, 0x04u, 4u), "the parameter with its octet replaced");
+    expect(!matches(0x01u, 0x02u, 0x03u, 0x04u, 4u), "the parameter as it was given");
+    expect(!matches(0x09u, 0xffu, 0x03u, 0x04u, 4u), "another octet before the one replaced");
+    expect(!matches(0x01u, 0xffu, 0x03u, 0x09u, 4u), "another octet after the one replaced");
+    expect(!matches(0x01u, 0xffu, 0x03u, 0x04u, 3u), "fewer octets than the parameter holds");
+    return failures == 0 ? 0 : 1;
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    let documents = repo_root().join("sce-build/tests/fixtures/ttcn3_export");
+    for document in ["cookie_echo.scxml", "echo_changed.scxml"] {
+        generate_a_forge_unit(&documents.join(document), dir.path());
+    }
+    for (label, language, standard) in [("C11", "c", "-std=c11"), ("C++17", "c++", "-std=c++17")] {
+        let source = dir.path().join(format!("replaced_{language}.txt"));
+        std::fs::write(&source, PROGRAM).expect("write the program");
+        let program = dir.path().join(format!("replaced_{language}"));
+        let mut command = Command::new(cxx_compiler());
+        command.args(["-x", language, standard]);
+        for inc in published_include_dirs() {
+            command.arg(format!("-I{}", inc.display()));
+        }
+        let built = command
+            .arg(format!("-I{}", dir.path().display()))
+            .arg(&source)
+            .arg("-o")
+            .arg(&program)
+            .output()
+            .expect("run the compiler");
+        assert!(
+            built.status.success(),
+            "a {label} unit that includes the header of a template that replaces octets does \
+             not compile:\n{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let ran = Command::new(&program).output().expect("run the program");
+        assert!(
+            ran.status.success(),
+            "the template matches other values in {label}:\n{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+}
+
 /// The directory of the documents of the links and of the machines that import
 /// them.
 const LINK_EVENTS: &str = "tests/forge/conformance/link_events";

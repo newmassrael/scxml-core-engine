@@ -61,4 +61,29 @@ typedef struct {
 }
 #endif
 
+/* A view of `count` of the `capacity` octets written out after it, which last as
+ * long as the expression the view stands in: a byte string that an expression makes
+ * of single octets and another expression of it reads.
+ *
+ * In C the octets are an array compound literal. A generated header is included by C++
+ * units too, and C++ has no array of a compound literal whose address may be taken (g++
+ * refuses it: "taking address of temporary array"): there an object of the expression
+ * holds them and answers the view. */
+#ifdef __cplusplus
+extern "C++" {
+template <size_t Capacity> struct sce_forge_bytes_written_t {
+    uint8_t octets[Capacity];
+
+    sce_forge_bytes_view_t view(size_t count) const {
+        return {octets, count};
+    }
+};
+}
+
+#define SCE_FORGE_BYTES_WRITTEN(capacity, count, ...) (sce_forge_bytes_written_t<(capacity)>{{__VA_ARGS__}}.view(count))
+#else
+#define SCE_FORGE_BYTES_WRITTEN(capacity, count, ...)                                                                  \
+    ((sce_forge_bytes_view_t){(const uint8_t[capacity]){__VA_ARGS__}, (count)})
+#endif
+
 #endif /* SCE_C_FORGE_BYTES_H */

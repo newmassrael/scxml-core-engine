@@ -737,8 +737,10 @@ impl TemplateSpelling for CSpelling {
 
     /// The parameter's octets, each in `[index, index + octets)` the octet
     /// written there, with the parameter's count: an initializer of the byte
-    /// string where it is built, and a view of a compound literal of its
-    /// octets where it is compared, as a literal's octets are viewed.
+    /// string where it is built, and a view of the octets written out where it
+    /// is compared. The view is the runtime's (`SCE_FORGE_BYTES_WRITTEN` in
+    /// bytes.h), which spells it for C and for the C++ units that include the
+    /// header the comparison stands in.
     fn replaced(
         &self,
         name: &str,
@@ -765,7 +767,7 @@ impl TemplateSpelling for CSpelling {
             .collect();
         match purpose {
             Use::Compare => format!(
-                "((sce_forge_bytes_view_t){{ (const uint8_t[{}]){{ {} }}, {param}.len }})",
+                "SCE_FORGE_BYTES_WRITTEN({}, {param}.len, {})",
                 max.max,
                 data.join(", ")
             ),
