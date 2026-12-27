@@ -25,6 +25,7 @@ macro_rules! kit {
                 an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone,
                 an_ended_member_is_ended_to_every_handle,
                 a_batch_judges_each_write_by_its_own_incarnations,
+                a_name_is_held_by_its_credential_while_its_offer_or_its_member_stands,
                 an_offer_for_a_proof_is_confirmed_by_one_alone,
                 a_confirmation_binds_its_person_to_its_incarnation_alone,
                 a_confirmation_ends_the_outbox_of_the_incarnation_before,

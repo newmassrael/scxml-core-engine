@@ -1368,6 +1368,7 @@ mod members_in_memory {
             an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone,
             an_ended_member_is_ended_to_every_handle,
             a_batch_judges_each_write_by_its_own_incarnations,
+            a_name_is_held_by_its_credential_while_its_offer_or_its_member_stands,
             an_offer_for_a_proof_is_confirmed_by_one_alone,
             a_confirmation_binds_its_person_to_its_incarnation_alone,
             a_confirmation_ends_the_outbox_of_the_incarnation_before,
@@ -1398,6 +1399,7 @@ mod members_on_sqlite {
             an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone,
             an_ended_member_is_ended_to_every_handle,
             a_batch_judges_each_write_by_its_own_incarnations,
+            a_name_is_held_by_its_credential_while_its_offer_or_its_member_stands,
             an_offer_for_a_proof_is_confirmed_by_one_alone,
             a_confirmation_binds_its_person_to_its_incarnation_alone,
             a_confirmation_ends_the_outbox_of_the_incarnation_before,
@@ -1417,8 +1419,8 @@ mod members_on_sqlite {
 mod members_sealed {
     use sce_rust_crypto::sealed::{record_key_id, Sealed};
     use sce_rust_session_store::{
-        Admission, Delegation, Ended, MembershipStore, Person, PersonKey, Renewal, Revocation,
-        SqliteStore, Terms,
+        Admission, Delegation, Ended, Exchange, Join, Joined, Joining, MembershipStore, Person,
+        PersonKey, Renewal, Revocation, SqliteStore, Terms,
     };
 
     use super::{keys_of, on_sqlite, ID_1, ID_2, KEY_1, KEY_2};
@@ -1447,15 +1449,14 @@ mod members_sealed {
     /// proof of `subject`, both at 100, confirmed it.
     fn joined(store: &impl MembershipStore, member: &str, subject: &str) -> u64 {
         let offered = store.offer(member, "n1", 1_000, 100).expect("a join");
+        let exchange = Exchange {
+            incarnation: offered.incarnation,
+            mark: 1,
+            credential: None,
+            delegation: Some(&delegation(subject)),
+        };
         assert!(matches!(
-            store.admit_as(
-                member,
-                offered.incarnation,
-                1,
-                Some(&delegation(subject)),
-                TERMS,
-                100
-            ),
+            store.admit_as(member, &exchange, TERMS, 100),
             Ok(Admission::Confirmed { .. })
         ));
         offered.incarnation
@@ -1475,12 +1476,31 @@ mod members_sealed {
         let harness = on_sqlite("members-medium");
         let store = harness.sealed();
         let phone = joined(&store, "phone/a1", "alice-subject-0001");
+        let join = Join {
+            nonce: "n1",
+            joining: Joining::Exchange,
+            credential: Some("key-of-the-phone"),
+        };
+        let Ok(Joined::Offered(offered)) = store.offer_as("phone/c3", &join, 1_000, 100) else {
+            panic!("a join of a name nobody holds");
+        };
+        let exchange = Exchange {
+            incarnation: offered.incarnation,
+            mark: 1,
+            credential: join.credential,
+            delegation: None,
+        };
+        assert!(matches!(
+            store.admit_as("phone/c3", &exchange, TERMS, 100),
+            Ok(Admission::Confirmed { .. })
+        ));
         drop(store);
         let medium = harness.0.every_byte();
         for clear in [
             &b"https://id.example"[..],
             b"alice-subject-0001",
             b"webauthn",
+            b"key-of-the-phone",
         ] {
             assert!(
                 !medium.windows(clear.len()).any(|window| window == clear),

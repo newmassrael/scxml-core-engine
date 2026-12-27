@@ -39,6 +39,13 @@
 //!   ([`Write::revoked`], ADR 0238, step 8): the delegations of theirs that stand end before any
 //!   moment, with the state that says so, and [`MembershipStore::end_expired`] removes their
 //!   members and tells the host, as it does of every one that ran out.
+//! * **A name is held by the credential it was joined with** ([`Join::credential`]), for a server
+//!   that proves a name by whatever its first exchange brought (trust on first use): while an offer
+//!   or a member of the name stands, no join and no exchange that brings another credential is
+//!   answered or taken in ([`Joined::Held`], [`Admission::Held`]). The credential is kept with the
+//!   offer and with the member and nowhere else, so it is forgotten with them: a name whose join
+//!   nothing confirmed is free again once the offer ran out, and one whose member ended is free
+//!   from then on.
 //! * **The low-water mark** of a member is the lowest number of its incarnation whose answer it
 //!   has not: it only rises, and a session drops the completion records below the one the store
 //!   holds, never below one a process saw and a crash may take back.
@@ -78,6 +85,44 @@ pub struct Offered {
     pub expires_ms: u64,
 }
 
+/// What a join brings ([`MembershipStore::offer_as`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Join<'a> {
+    /// The nonce a repeat of the join carries again.
+    pub nonce: &'a str,
+    /// What it says follows its offer.
+    pub joining: Joining,
+    /// What names the credential the join proved the name with, a text the store compares and never
+    /// reads: the thumbprint of a key, the digest of a secret. `None` where the name is proved by
+    /// something the membership does not hold (a token issued for it, a certificate, a key an
+    /// operator registered), which nothing here judges.
+    pub credential: Option<&'a str>,
+}
+
+/// What an exchange that names an incarnation brings ([`MembershipStore::admit_as`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Exchange<'a> {
+    /// The incarnation it names.
+    pub incarnation: u64,
+    /// Its low-water mark.
+    pub mark: u64,
+    /// What names the credential it proved the name with, as [`Join::credential`] does.
+    pub credential: Option<&'a str>,
+    /// The delegation a proof of a person it carries binds, one the host judged good for the
+    /// incarnation it names (ADR 0116, D2).
+    pub delegation: Option<&'a Delegation>,
+}
+
+/// How the store answered a join ([`MembershipStore::offer_as`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joined {
+    /// The incarnation it was offered.
+    Offered(Offered),
+    /// The name is held by another credential, of a member or an offer that stands: nothing was
+    /// written.
+    Held,
+}
+
 /// How the store judged an exchange that names an incarnation ([`MembershipStore::admit_as`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Admission {
@@ -103,6 +148,9 @@ pub enum Admission {
     /// none the host judged good: nothing was taken, and the offer stands until it runs out for an
     /// exchange that carries one.
     Unproved,
+    /// The name is held by another credential than the exchange proved it with, of a member or an
+    /// offer that stands: nothing was taken, whatever incarnation the exchange names.
+    Held,
 }
 
 /// What a join says follows its offer (ADR 0116, D2).
@@ -188,6 +236,10 @@ pub struct Member {
     /// The person its incarnation acts for, or `None` when it acts for nobody (ADR 0116, D1):
     /// bound by the exchange that confirmed it, and never by a later one.
     pub delegation: Option<Delegation>,
+    /// The credential the name is held by while the member stands ([`Join::credential`]), as the
+    /// store keeps it ([`MembershipStore::credential_entry`]). `None` when no exchange of the member
+    /// brought one: the next that does is the one it is held by.
+    pub credential: Option<String>,
 }
 
 impl Member {
@@ -211,6 +263,9 @@ pub struct Offer {
     pub expires_ms: u64,
     /// What the join said follows it: an exchange, or an exchange with a proof of a person.
     pub joining: Joining,
+    /// The credential the name is held by while the offer stands ([`Join::credential`]), as the
+    /// store keeps it ([`MembershipStore::credential_entry`]).
+    pub credential: Option<String>,
 }
 
 /// What the store holds of one member's name: the member, and an offer, each when it holds one.
@@ -219,6 +274,26 @@ pub struct Offer {
 pub struct Membership {
     pub member: Option<Member>,
     pub offer: Option<Offer>,
+}
+
+/// Who holds a member's name at one moment ([`Membership::holder`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holder<'a> {
+    /// Nobody: no member and no offer of the name stands.
+    Nobody,
+    /// A member or an offer that stands, neither of which any exchange proved with a credential the
+    /// membership holds.
+    Unnamed,
+    /// The credential of the member that stands, or of the offer that does, as the store keeps it
+    /// ([`MembershipStore::credential_entry`]).
+    Credential(&'a str),
+}
+
+impl Membership {
+    /// Who holds the name at `now_ms`.
+    pub fn holder(&self, now_ms: u64) -> Holder<'_> {
+        judge::holder(self.member.as_ref(), self.offer.as_ref(), now_ms)
+    }
 }
 
 /// An incarnation a write was made under ([`Write::under`]): the write keeps nothing unless the
@@ -280,7 +355,7 @@ pub enum Renewal {
 /// one transaction.
 pub trait MembershipStore: SessionStore {
     /// [`MembershipStore::offer_as`] for a join that says no proof follows it
-    /// ([`Joining::Exchange`]).
+    /// ([`Joining::Exchange`]) and brings no credential, which none that holds the name refuses.
     fn offer(
         &self,
         member: &str,
@@ -288,25 +363,40 @@ pub trait MembershipStore: SessionStore {
         ttl_ms: u64,
         now_ms: u64,
     ) -> Result<Offered, Failure> {
-        self.offer_as(member, nonce, Joining::Exchange, ttl_ms, now_ms)
+        let join = Join {
+            nonce,
+            joining: Joining::Exchange,
+            credential: None,
+        };
+        match self.offer_as(member, &join, ttl_ms, now_ms)? {
+            Joined::Offered(offered) => Ok(offered),
+            Joined::Held => Err(Failure::refused(
+                "the store refused a join that brings no credential for the credential it brings",
+            )),
+        }
     }
 
-    /// Answer a join of `member` that carries `nonce` and says `joining` follows it, at `now_ms`:
-    /// the offer that stands for the same nonce and the same `joining`, as it stands; or else an
-    /// incarnation drawn from the store's counter, offered until `now_ms + ttl_ms` in place of any
-    /// offer before it. The member, if one stands, is not touched. An offer for a proof is given
-    /// `login_ms` as `ttl_ms` (ADR 0116, D2).
+    /// Answer `join` of `member` at `now_ms`:
+    ///
+    /// * when it brings a credential and the name is held by another one, of the member or the offer
+    ///   that stands: [`Joined::Held`], nothing written;
+    /// * the offer that stands for the same nonce and the same `joining`, as it stands;
+    /// * or else an incarnation drawn from the store's counter, offered until `now_ms + ttl_ms` in
+    ///   place of any offer before it, and kept with the credential the join brought, or the one
+    ///   the name was held by when it brought none.
+    ///
+    /// The member, if one stands, is not touched. An offer for a proof is given `login_ms` as
+    /// `ttl_ms` (ADR 0116, D2).
     fn offer_as(
         &self,
         member: &str,
-        nonce: &str,
-        joining: Joining,
+        join: &Join<'_>,
         ttl_ms: u64,
         now_ms: u64,
-    ) -> Result<Offered, Failure>;
+    ) -> Result<Joined, Failure>;
 
-    /// [`MembershipStore::admit_as`] for an exchange that carries no proof of a person: an offer it
-    /// confirms makes a member that acts for nobody.
+    /// [`MembershipStore::admit_as`] for an exchange that carries no proof of a person and brings no
+    /// credential: an offer it confirms makes a member that acts for nobody.
     fn admit(
         &self,
         member: &str,
@@ -315,24 +405,32 @@ pub trait MembershipStore: SessionStore {
         terms: Terms,
         now_ms: u64,
     ) -> Result<Admission, Failure> {
-        self.admit_as(member, incarnation, mark, None, terms, now_ms)
+        let exchange = Exchange {
+            incarnation,
+            mark,
+            credential: None,
+            delegation: None,
+        };
+        self.admit_as(member, &exchange, terms, now_ms)
     }
 
-    /// Judge an exchange of `member` that names `incarnation` and carries the low-water mark
-    /// `mark`, and `delegation` when it carries a proof of a person the host judged good for the
-    /// incarnation it names, at `now_ms`, under `terms`, and write what it takes in:
+    /// Judge `exchange` of `member` at `now_ms`, under `terms`, and write what it takes in:
     ///
+    /// * when it brings a credential and the name is held by another one, of the member or the offer
+    ///   that stands: [`Admission::Held`], nothing written, whatever incarnation it names;
     /// * the member's own incarnation, standing (its lease and its delegation's `until` both after
     ///   `now_ms`): its lease renewed from `now_ms` (`lease_ms` once a write kept a run of it,
-    ///   `provisional_ms` before), its mark raised to `mark` when that is above it, and the person
-    ///   it acts for, or its acting for nobody, as it was: `delegation` is not read
-    ///   ([`Admission::Current`]);
-    /// * the offer that stands for it, when it waits for a proof and `delegation` is none:
+    ///   `provisional_ms` before), its mark raised to the exchange's when that is above it, and
+    ///   the person it acts for, or its acting for nobody, as it was: the exchange's `delegation` is
+    ///   not read ([`Admission::Current`]); a member held by no credential is held by the
+    ///   exchange's from then on;
+    /// * the offer that stands for it, when it waits for a proof and the exchange carries none:
     ///   [`Admission::Unproved`], nothing written;
     /// * the offer that stands for it: unless as many other members stand as
     ///   [`Terms::max_members`] ([`Admission::Full`], nothing written), the instance is a member
-    ///   under it with the mark `mark` (at least 1) and a provisional lease, acting for
-    ///   `delegation`'s person until its `until`, or for nobody without one; the offer is taken,
+    ///   under it with the exchange's mark (at least 1) and a provisional lease, acting for its
+    ///   delegation's person until its `until`, or for nobody without one, and held by the
+    ///   exchange's credential, or by the offer's when it brings none; the offer is taken,
     ///   and the member it had before is ended, with the outbox the store keeps for a client of its
     ///   name: what was sent to one incarnation is never given to the next (ADR 0116, D1). Every
     ///   envelope the outbox still owes is let go as an expiry lets one go
@@ -342,9 +440,7 @@ pub trait MembershipStore: SessionStore {
     fn admit_as(
         &self,
         member: &str,
-        incarnation: u64,
-        mark: u64,
-        delegation: Option<&Delegation>,
+        exchange: &Exchange<'_>,
         terms: Terms,
         now_ms: u64,
     ) -> Result<Admission, Failure>;
@@ -416,6 +512,13 @@ pub trait MembershipStore: SessionStore {
     fn member_entry(&self, member: &str) -> String {
         member.to_string()
     }
+
+    /// `credential` as the store keeps it with a member and with an offer ([`Member::credential`]):
+    /// the text itself for a store that keeps it as it is given; a store that keeps each as a keyed
+    /// digest (ADR 0109, D8) answers the digest, which a host compares with the one that holds a
+    /// name ([`Membership::holder`]). A store that wraps another answers what that one does: no
+    /// text is given here, since one that left it out would refuse every holder of a name.
+    fn credential_entry(&self, credential: &str) -> String;
 }
 
 /// The refusal of a store that keeps no members, given a write made under an incarnation: it
@@ -438,8 +541,8 @@ impl Error for NoMembership {}
 /// are.
 pub(crate) mod judge {
     use super::{
-        Admission, Delegation, Joining, Member, Offer, Person, PersonKey, Renewal, Revocation,
-        Terms,
+        Admission, Delegation, Exchange, Holder, Join, Joining, Member, Offer, Offered, Person,
+        PersonKey, Renewal, Revocation, Terms,
     };
     use crate::outbox::Expired;
     use crate::{moment, rules, Conflict};
@@ -455,26 +558,77 @@ pub(crate) mod judge {
         stands(member.ends_ms(), now_ms)
     }
 
-    /// Whether a join with `nonce` that says `joining` follows it is offered `offered` again at
-    /// `now_ms`: it stands, and it answers a join of the same nonce that said the same.
-    pub(crate) fn offers_again(
-        offered: Option<&Offer>,
-        nonce: &str,
-        joining: Joining,
+    /// Who holds the name of the member `held` and the offer `offered` at `now_ms`: the credential
+    /// of the member while it stands, or of the offer while that does. The two are never of two
+    /// credentials, since neither is written under one while the other stands under another.
+    pub(crate) fn holder<'a>(
+        held: Option<&'a Member>,
+        offered: Option<&'a Offer>,
         now_ms: u64,
-    ) -> bool {
-        offered.is_some_and(|offer| {
-            offer.nonce == nonce && offer.joining == joining && stands(offer.expires_ms, now_ms)
-        })
+    ) -> Holder<'a> {
+        let member = held.filter(|member| member_stands(member, now_ms));
+        let offer = offered.filter(|offer| stands(offer.expires_ms, now_ms));
+        if member.is_none() && offer.is_none() {
+            return Holder::Nobody;
+        }
+        member
+            .and_then(|member| member.credential.as_deref())
+            .or_else(|| offer.and_then(|offer| offer.credential.as_deref()))
+            .map_or(Holder::Unnamed, Holder::Credential)
     }
 
-    /// What an exchange carries that the store judges: the incarnation it names, its low-water
-    /// mark, and the delegation a proof it carries binds.
-    #[derive(Debug, Clone, Copy)]
-    pub(crate) struct Exchange<'a> {
-        pub(crate) incarnation: u64,
-        pub(crate) mark: u64,
-        pub(crate) delegation: Option<&'a Delegation>,
+    /// Whether `holder` refuses an exchange that brings `credential`: another one holds the name.
+    fn refuses(holder: Holder<'_>, credential: Option<&str>) -> bool {
+        match (holder, credential) {
+            (Holder::Credential(held), Some(credential)) => held != credential,
+            (Holder::Credential(_), None) | (Holder::Nobody | Holder::Unnamed, _) => false,
+        }
+    }
+
+    /// How a join is to be answered, decided before anything is written.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) enum JoinJudged {
+        /// By the offer that stands, as it stands.
+        Again(Offered),
+        /// By a new offer, kept with this credential.
+        Offer { credential: Option<String> },
+        /// By a refusal: another credential holds the name.
+        Held,
+    }
+
+    /// Judge `join` at `now_ms` over the member `held` and the offer `offered` of its name
+    /// (standing or not).
+    pub(crate) fn join(
+        held: Option<&Member>,
+        offered: Option<&Offer>,
+        join: &Join<'_>,
+        now_ms: u64,
+    ) -> JoinJudged {
+        let holder = holder(held, offered, now_ms);
+        if refuses(holder, join.credential) {
+            return JoinJudged::Held;
+        }
+        let kept = match holder {
+            Holder::Credential(credential) => Some(credential),
+            Holder::Nobody | Holder::Unnamed => join.credential,
+        };
+        // It stands, and it answers a join of the same nonce that said the same. One that stands
+        // under no credential is made again for a join that brings one, so that it is held.
+        let again = offered.filter(|offer| {
+            offer.nonce == join.nonce
+                && offer.joining == join.joining
+                && offer.credential.as_deref() == kept
+                && stands(offer.expires_ms, now_ms)
+        });
+        match again {
+            Some(offer) => JoinJudged::Again(Offered {
+                incarnation: offer.incarnation,
+                expires_ms: offer.expires_ms,
+            }),
+            None => JoinJudged::Offer {
+                credential: kept.map(str::to_string),
+            },
+        }
     }
 
     /// What an exchange is to write, decided before anything is written.
@@ -510,10 +664,14 @@ pub(crate) mod judge {
         held: Option<&Member>,
         offered: Option<&Offer>,
         others: u64,
-        exchange: Exchange<'_>,
+        exchange: &Exchange<'_>,
         terms: Terms,
         now_ms: u64,
     ) -> Judged {
+        if refuses(holder(held, offered, now_ms), exchange.credential) {
+            return Judged::Refuse(Admission::Held);
+        }
+        let credential = |held: Option<&str>| held.or(exchange.credential).map(str::to_string);
         // A number a store keeps is at most the largest signed 64-bit one, as a moment is: no
         // instance numbers that many requests in one incarnation, and no lease is that long.
         let mark = exchange.mark.min(crate::LATEST_MOMENT);
@@ -532,6 +690,7 @@ pub(crate) mod judge {
                     mark: member.mark.max(mark),
                     expires_ms: rules::expiry(now_ms, lease),
                     lease_ms,
+                    credential: credential(member.credential.as_deref()),
                     ..member.clone()
                 },
             };
@@ -559,6 +718,7 @@ pub(crate) mod judge {
                 kept: false,
                 lease_ms,
                 delegation: exchange.delegation.map(kept_delegation),
+                credential: credential(offer.credential.as_deref()),
             },
             ended: held.map(|member| member.incarnation),
         }
@@ -686,7 +846,7 @@ pub(crate) mod judge {
 #[cfg(test)]
 mod tests {
     use super::judge::{
-        admit, admit_under, kept, offers_again, renew, revoked, revokes, Exchange, Judged,
+        admit, admit_under, join, kept, renew, revoked, revokes, JoinJudged, Judged,
     };
     use super::*;
     use crate::outbox::OutboxEntry;
@@ -706,6 +866,7 @@ mod tests {
             kept: false,
             lease_ms: TERMS.lease_ms,
             delegation: None,
+            credential: None,
         }
     }
 
@@ -715,6 +876,7 @@ mod tests {
             nonce: "n1".to_string(),
             expires_ms,
             joining: Joining::Exchange,
+            credential: None,
         }
     }
 
@@ -723,6 +885,7 @@ mod tests {
         Exchange {
             incarnation,
             mark,
+            credential: None,
             delegation: None,
         }
     }
@@ -760,14 +923,14 @@ mod tests {
     #[test]
     fn the_members_own_incarnation_renews_it_and_raises_its_mark() {
         let held = member(7, 500);
-        let judged = admit(Some(&held), None, 0, exchange(7, 9), TERMS, 400);
+        let judged = admit(Some(&held), None, 0, &exchange(7, 9), TERMS, 400);
         assert_eq!(judged.admission(&[]), Admission::Current { mark: 9 });
         assert!(matches!(judged, Judged::Renew { member } if member.expires_ms == 500));
-        let lower = admit(Some(&held), None, 0, exchange(7, 1), TERMS, 400);
+        let lower = admit(Some(&held), None, 0, &exchange(7, 1), TERMS, 400);
         assert_eq!(lower.admission(&[]), Admission::Current { mark: 3 });
         let kept_one = Member { kept: true, ..held };
         assert!(matches!(
-            admit(Some(&kept_one), None, 0, exchange(7, 1), TERMS, 400),
+            admit(Some(&kept_one), None, 0, &exchange(7, 1), TERMS, 400),
             Judged::Renew { member } if member.expires_ms == 1_400
         ));
     }
@@ -779,7 +942,7 @@ mod tests {
     fn an_exchange_that_names_the_offer_confirms_it_and_ends_the_member_before() {
         let held = member(7, 500);
         let offered = offer(9, 450);
-        let judged = admit(Some(&held), Some(&offered), 0, exchange(9, 0), TERMS, 400);
+        let judged = admit(Some(&held), Some(&offered), 0, &exchange(9, 0), TERMS, 400);
         assert_eq!(
             judged.admission(&[owed(1), owed(2)]),
             Admission::Confirmed {
@@ -806,16 +969,16 @@ mod tests {
     fn what_the_store_does_not_hold_is_fenced() {
         let held = member(7, 500);
         assert_eq!(
-            admit(Some(&held), None, 0, exchange(6, 1), TERMS, 400).admission(&[]),
+            admit(Some(&held), None, 0, &exchange(6, 1), TERMS, 400).admission(&[]),
             Admission::Fenced { current: Some(7) }
         );
         assert_eq!(
-            admit(Some(&held), None, 0, exchange(7, 1), TERMS, 500).admission(&[]),
+            admit(Some(&held), None, 0, &exchange(7, 1), TERMS, 500).admission(&[]),
             Admission::Fenced { current: None },
             "a lease runs out at its moment"
         );
         assert_eq!(
-            admit(None, Some(&offer(9, 450)), 0, exchange(9, 1), TERMS, 450).admission(&[]),
+            admit(None, Some(&offer(9, 450)), 0, &exchange(9, 1), TERMS, 450).admission(&[]),
             Admission::Fenced { current: None },
             "an offer runs out at its moment"
         );
@@ -826,11 +989,11 @@ mod tests {
     #[test]
     fn no_member_is_taken_past_the_bound() {
         assert_eq!(
-            admit(None, Some(&offer(9, 450)), 2, exchange(9, 1), TERMS, 400).admission(&[]),
+            admit(None, Some(&offer(9, 450)), 2, &exchange(9, 1), TERMS, 400).admission(&[]),
             Admission::Full
         );
         assert!(matches!(
-            admit(None, Some(&offer(9, 450)), 1, exchange(9, 1), TERMS, 400),
+            admit(None, Some(&offer(9, 450)), 1, &exchange(9, 1), TERMS, 400),
             Judged::Confirm { .. }
         ));
     }
@@ -839,14 +1002,148 @@ mod tests {
     #[test]
     fn a_join_is_offered_again_only_for_its_nonce_while_the_offer_stands() {
         let offered = offer(9, 450);
-        assert!(offers_again(Some(&offered), "n1", Joining::Exchange, 449));
-        assert!(!offers_again(Some(&offered), "n2", Joining::Exchange, 449));
-        assert!(!offers_again(Some(&offered), "n1", Joining::Exchange, 450));
-        assert!(!offers_again(None, "n1", Joining::Exchange, 0));
+        let repeated = |offered, nonce, joining, now_ms| {
+            let again = Join {
+                nonce,
+                joining,
+                credential: None,
+            };
+            matches!(
+                join(None, offered, &again, now_ms),
+                JoinJudged::Again(Offered { incarnation: 9, .. })
+            )
+        };
+        assert!(repeated(Some(&offered), "n1", Joining::Exchange, 449));
+        assert!(!repeated(Some(&offered), "n2", Joining::Exchange, 449));
+        assert!(!repeated(Some(&offered), "n1", Joining::Exchange, 450));
+        assert!(!repeated(None, "n1", Joining::Exchange, 0));
         assert!(
-            !offers_again(Some(&offered), "n1", Joining::Proof, 449),
+            !repeated(Some(&offered), "n1", Joining::Proof, 449),
             "a join that says a proof follows is another join"
         );
+    }
+
+    /// A join that brings `credential`, of another nonce than [`offer`]'s.
+    fn joining(credential: Option<&str>) -> Join<'_> {
+        Join {
+            nonce: "n2",
+            joining: Joining::Exchange,
+            credential,
+        }
+    }
+
+    /// While an offer or a member stands, its credential holds the name against every other, and an
+    /// exchange that brings none is judged as if none were asked. Red if a join or an exchange is
+    /// answered whatever it brings, or a name is held by what ran out.
+    #[test]
+    fn a_name_is_held_by_the_credential_of_what_stands_under_it() {
+        let held = Member {
+            credential: Some("key-a".to_string()),
+            ..member(7, 500)
+        };
+        let offered = Offer {
+            credential: Some("key-a".to_string()),
+            ..offer(9, 450)
+        };
+        let brings = |incarnation, credential| Exchange {
+            credential,
+            ..exchange(incarnation, 1)
+        };
+        for (member, offer, until) in [
+            (Some(&held), None, 500),
+            (None, Some(&offered), 450),
+            (Some(&held), Some(&offered), 500),
+        ] {
+            assert_eq!(
+                join(member, offer, &joining(Some("key-b")), until - 1),
+                JoinJudged::Held
+            );
+            for incarnation in [7, 9, 11] {
+                let other = brings(incarnation, Some("key-b"));
+                assert_eq!(
+                    admit(member, offer, 0, &other, TERMS, until - 1).admission(&[]),
+                    Admission::Held,
+                    "whatever incarnation it names"
+                );
+            }
+            for credential in [Some("key-a"), None] {
+                assert_eq!(
+                    join(member, offer, &joining(credential), until - 1),
+                    JoinJudged::Offer {
+                        credential: Some("key-a".to_string())
+                    },
+                    "an offer is held by what held the name before it"
+                );
+            }
+            assert_eq!(
+                join(member, offer, &joining(Some("key-b")), until),
+                JoinJudged::Offer {
+                    credential: Some("key-b".to_string())
+                },
+                "what ran out holds nothing"
+            );
+        }
+        assert!(matches!(
+            admit(Some(&held), None, 0, &brings(7, None), TERMS, 400),
+            Judged::Renew { member } if member.credential.as_deref() == Some("key-a")
+        ));
+    }
+
+    /// A member is held by the credential its exchange brought, or by its offer's; one held by none
+    /// takes the first an exchange of it brings, and keeps it. Red if the credential is left out of
+    /// what is written.
+    #[test]
+    fn a_member_is_held_by_the_credential_that_confirmed_or_renewed_it() {
+        let brings = |incarnation, credential| Exchange {
+            credential,
+            ..exchange(incarnation, 1)
+        };
+        let of_the_offer = Offer {
+            credential: Some("key-a".to_string()),
+            ..offer(9, 450)
+        };
+        for (offered, brought) in [
+            (&of_the_offer, None),
+            (&of_the_offer, Some("key-a")),
+            (&offer(9, 450), Some("key-a")),
+        ] {
+            assert!(matches!(
+                admit(None, Some(offered), 0, &brings(9, brought), TERMS, 400),
+                Judged::Confirm { member, .. } if member.credential.as_deref() == Some("key-a")
+            ));
+        }
+        let Judged::Renew { member: renewed } = admit(
+            Some(&member(7, 500)),
+            None,
+            0,
+            &brings(7, Some("key-a")),
+            TERMS,
+            400,
+        ) else {
+            panic!("a member held by no credential is renewed by any");
+        };
+        assert_eq!(renewed.credential.as_deref(), Some("key-a"));
+        assert_eq!(
+            admit(
+                Some(&renewed),
+                None,
+                0,
+                &brings(7, Some("key-b")),
+                TERMS,
+                400
+            )
+            .admission(&[]),
+            Admission::Held
+        );
+        assert_eq!(
+            Membership {
+                member: Some(member(7, 500)),
+                offer: None
+            }
+            .holder(400),
+            Holder::Unnamed
+        );
+        assert_eq!(Membership::default().holder(400), Holder::Nobody);
     }
 
     /// The condition of the write: kept only under the incarnation the member stands under at
@@ -891,9 +1188,10 @@ mod tests {
             None,
             Some(&offer(9, 450)),
             0,
-            Exchange {
+            &Exchange {
                 incarnation: 9,
                 mark: 1,
+                credential: None,
                 delegation: Some(&bound),
             },
             TERMS,
@@ -918,15 +1216,16 @@ mod tests {
         let carrying = Exchange {
             incarnation: 7,
             mark: 4,
+            credential: None,
             delegation: Some(&bob),
         };
-        let Judged::Renew { member: renewed } = admit(Some(&alice), None, 0, carrying, TERMS, 400)
+        let Judged::Renew { member: renewed } = admit(Some(&alice), None, 0, &carrying, TERMS, 400)
         else {
             panic!("a renewal of the lease");
         };
         assert_eq!(renewed.delegation, alice.delegation);
         let Judged::Renew { member: nobody } =
-            admit(Some(&member(7, 500)), None, 0, carrying, TERMS, 400)
+            admit(Some(&member(7, 500)), None, 0, &carrying, TERMS, 400)
         else {
             panic!("a renewal of the lease");
         };
@@ -956,7 +1255,7 @@ mod tests {
             })
         );
         assert_eq!(
-            admit(Some(&held), None, 0, exchange(7, 1), TERMS, 450).admission(&[]),
+            admit(Some(&held), None, 0, &exchange(7, 1), TERMS, 450).admission(&[]),
             Admission::Fenced { current: None }
         );
         assert_eq!(
@@ -1107,26 +1406,27 @@ mod tests {
             ..offer(9, 450)
         };
         assert_eq!(
-            admit(None, Some(&waiting), 0, exchange(9, 1), TERMS, 400).admission(&[]),
+            admit(None, Some(&waiting), 0, &exchange(9, 1), TERMS, 400).admission(&[]),
             Admission::Unproved
         );
         let bound = delegation("alice", 5_000);
         let proved = Exchange {
             incarnation: 9,
             mark: 1,
+            credential: None,
             delegation: Some(&bound),
         };
         assert!(matches!(
-            admit(None, Some(&waiting), 0, proved, TERMS, 400),
+            admit(None, Some(&waiting), 0, &proved, TERMS, 400),
             Judged::Confirm { member, .. } if member.delegation == Some(bound.clone())
         ));
         assert_eq!(
-            admit(None, Some(&waiting), 0, proved, TERMS, 450).admission(&[]),
+            admit(None, Some(&waiting), 0, &proved, TERMS, 450).admission(&[]),
             Admission::Fenced { current: None },
             "it waits no longer than it was offered for"
         );
         assert!(matches!(
-            admit(None, Some(&offer(9, 450)), 0, proved, TERMS, 400),
+            admit(None, Some(&offer(9, 450)), 0, &proved, TERMS, 400),
             Judged::Confirm { .. }
         ));
     }

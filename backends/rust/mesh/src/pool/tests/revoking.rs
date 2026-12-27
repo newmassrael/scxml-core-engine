@@ -7,7 +7,7 @@
 
 use super::unwritten::{ask, boards, kept, shows, ISSUER};
 use super::*;
-use sce_rust_session_store::{Admission, Delegation, Person, Terms};
+use sce_rust_session_store::{Admission, Delegation, Exchange, Person, Terms};
 
 /// The terms the members stand under: longer than any test takes.
 const TERMS: Terms = Terms {
@@ -33,15 +33,14 @@ fn standing(store: &MemoryStore, clock: &Clock, member: &str, subject: &str) -> 
         until_ms: now + TERMS.lease_ms,
         sealed: Vec::new(),
     };
+    let confirming = Exchange {
+        incarnation: offered.incarnation,
+        mark: 1,
+        credential: None,
+        delegation: Some(&delegation),
+    };
     let admitted = store
-        .admit_as(
-            member,
-            offered.incarnation,
-            1,
-            Some(&delegation),
-            TERMS,
-            now,
-        )
+        .admit_as(member, &confirming, TERMS, now)
         .expect("an offer is judged");
     assert!(
         matches!(admitted, Admission::Confirmed { .. }),

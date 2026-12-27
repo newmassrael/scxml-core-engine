@@ -40,7 +40,7 @@ use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
 use sce_rust_session_store::{
-    Admission, Delegation, Failure, Joining, MembershipStore, Offered, Person, Terms,
+    Admission, Delegation, Exchange, Failure, Join, Joined, Joining, MembershipStore, Person, Terms,
 };
 
 use crate::peers::instance_peer;
@@ -222,6 +222,9 @@ pub struct Confirming<'a> {
     pub key: &'a str,
     pub incarnation: u64,
     pub mark: u64,
+    /// What the membership holds the instance's name by, as its join brought it
+    /// ([`Join::credential`]).
+    pub credential: Option<&'a str>,
     pub proof: &'a [u8],
 }
 
@@ -252,20 +255,26 @@ pub struct Edge<'a, S: ?Sized, P: ?Sized> {
 }
 
 impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
-    /// Answer a join of `instance` of `machine` that carries `nonce` and says a proof follows, at
-    /// `now_ms`: an offer that waits `login_ms` for the exchange that carries one, offered again to a
-    /// repeat of the join while it stands.
+    /// Answer a join of `instance` of `machine` that carries `nonce`, says a proof follows and
+    /// brings `credential` ([`Join::credential`]), at `now_ms`: an offer that waits `login_ms` for
+    /// the exchange that carries one, offered again to a repeat of the join while it stands; or that
+    /// another credential holds the instance's name ([`Joined::Held`]).
     pub fn join(
         &self,
         machine: &str,
         instance: &str,
         nonce: &str,
+        credential: Option<&str>,
         now_ms: u64,
-    ) -> Result<Offered, Failure> {
+    ) -> Result<Joined, Failure> {
+        let join = Join {
+            nonce,
+            joining: Joining::Proof,
+            credential,
+        };
         self.store.offer_as(
             &instance_peer(machine, instance),
-            nonce,
-            Joining::Proof,
+            &join,
             self.login.login_ms,
             now_ms,
         )
@@ -298,9 +307,12 @@ impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
         self.store
             .admit_as(
                 &instance_peer(exchange.machine, exchange.instance),
-                exchange.incarnation,
-                exchange.mark,
-                Some(&delegation),
+                &Exchange {
+                    incarnation: exchange.incarnation,
+                    mark: exchange.mark,
+                    credential: exchange.credential,
+                    delegation: Some(&delegation),
+                },
                 self.terms,
                 now_ms,
             )
@@ -312,7 +324,9 @@ impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
 mod tests {
     use super::*;
     use crate::https::principal_conformance::TestProof;
-    use sce_rust_session_store::{Conflict, MemoryStore, SessionStore, Under, Write, WriteError};
+    use sce_rust_session_store::{
+        Conflict, MemoryStore, Offered, SessionStore, Under, Write, WriteError,
+    };
 
     const SERVER: &str = "server";
     const ISSUER: &str = "https://id.example";
@@ -349,7 +363,19 @@ mod tests {
             key: "key-a",
             incarnation,
             mark: 1,
+            credential: Some("key-a"),
             proof,
+        }
+    }
+
+    /// What `edge` offered the join of `phone/a1` at `now_ms`, its name held by `key-a`.
+    fn joined<P: IdentityProof>(edge: &Edge<'_, MemoryStore, P>, now_ms: u64) -> Offered {
+        match edge
+            .join("phone", "a1", "n1", Some("key-a"), now_ms)
+            .expect("a join")
+        {
+            Joined::Offered(offered) => offered,
+            Joined::Held => panic!("nobody else holds the name"),
         }
     }
 
@@ -428,7 +454,7 @@ mod tests {
             terms: TERMS,
             login: LOGIN,
         };
-        let offered = edge.join("phone", "a1", "n1", 100).expect("a join");
+        let offered = joined(&edge, 100);
         assert_eq!(offered.expires_ms, 30_100, "the offer waits login_ms");
         assert_eq!(
             store
@@ -507,7 +533,7 @@ mod tests {
             terms: TERMS,
             login: LOGIN,
         };
-        let offered = unanswered.join("phone", "a1", "n1", 100).expect("a join");
+        let offered = joined(&unanswered, 100);
         let good = proof("alice", &offering("key-a", offered.incarnation), 200);
         assert_eq!(
             unanswered
@@ -554,7 +580,7 @@ mod tests {
             terms: TERMS,
             login: LOGIN,
         };
-        let offered = edge.join("phone", "a1", "n1", 0).expect("a join");
+        let offered = joined(&edge, 0);
         let made = proof("alice", &offering("key-a", offered.incarnation), 100);
         assert!(matches!(
             edge.confirm(&confirming(offered.incarnation, &made), 100),

@@ -527,7 +527,7 @@ machines ask for it, so a key that does nothing is refused as one left out is:
 | Key | Written when | What it says |
 |---|---|---|
 | `read_every_ms` | a machine follows a journal or is bound over the store | how long a followed journal or a queue may go unread: another process of the store that writes to one tells this one nothing |
-| `key_pins` | a binding is under `authenticator: key` | `first_use`: a name is pinned to the key of its first exchange; `registered`: only a key the configuration registers for the name is taken |
+| `key_pins` | a binding is under `authenticator: key` | `first_use`: a name is pinned to the key of its first exchange, and an instance's of an open machine held by the key of its join for as long as its offer or its membership stands; `registered`: only a key the configuration registers for the name is taken |
 | `destinations` | a machine starts `sce-host-http-fetch` or `sce-host-http-exchange`, or a seam's entry writes `exchanges: true` | where its requests may go: `public_internet`, or a list, each `{ url, reaching }`, `url` a scheme, a host (`*.` before a name for every name below it) and a port, `reaching` the special-purpose networks it may resolve to |
 | `exchanges` | a machine starts `sce-host-http-exchange`, or a seam's entry writes `exchanges: true` | how long the servers it reaches keep an idempotency key, and the spread of its waits between attempts, in a hundred |
 | `credentials` | as wished, where `exchanges` is written | by the name a request's `credential` gives, what an exchange presents to the servers of `origins` (below); a secret has no key here |
@@ -791,8 +791,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
 - **Many saves and many leases at a stop** (ADR 0248, D6). `Pool::stop` saves up to 250 sessions in one transaction and
   gives their leases back in the next (`SessionStore::release_many`), each lease judged alone. Section 4.1 says when it
   ends.
-- **Its layout.** The database's `user_version` names the layout, `22` today. A file of layout `1` to `21` is brought to
-  `22` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+- **Its layout.** The database's `user_version` names the layout, `23` today. A file of layout `1` to `22` is brought to
+  `23` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
   earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of; layout 13
   keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said for nobody;
@@ -807,9 +807,11 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   file by the identity with none; layout 20 keeps the request each outbound exchange sent under the identity of its
   invocation (ADR 0150, D6), and an earlier file keeps none; layout 21 keeps the credentials outbound exchanges present,
   each by its name with its generation (ADR 0150, D5), and an earlier file holds none; layout 22 keeps the request each
-  call a follower made for the entry of a journal sent, under that entry (ADR 0243, D6), and an earlier file keeps none.
+  call a follower made for the entry of a journal sent, under that entry (ADR 0243, D6), and an earlier file keeps none;
+  layout 23 keeps the credential an instance's name is held by in the row of its offer and of its membership (ADR 0113,
+  D4), and one of an earlier file is held by the pin its first exchange wrote until its next exchange is taken in.
   A file of a layout this build does not know, or one that holds tables the store did not make, is refused. A later
-  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 22 refuses
+  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 23 refuses
   a file this one opened.
 - **The outboxes** (ADR 0109, D10). Under `receipt: durable` what a session sends a client is appended to the
   client's outbox by the same transaction that writes the session's checkpoint (`SessionStore::write`), so either
@@ -898,6 +900,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | 20, the request each outbound exchange keeps (ADR 0150, D6) | `exchange_requests` (`session`, `incarnation`, `invoke`, `start`, `request`, `kept_ms`), the request an invocation's first attempt was about to send and the moment of the host's clock it was kept at, under the invocation's identity; deleted by the write of the session that keeps the invocation's end, or removes the session; none for an earlier file | `session` and `invoke` entries, `request` a record bound to the identity; `incarnation`, `start` and `kept_ms` in the clear |
 | 21, the credentials outbound exchanges present (ADR 0150, D5) | `outbound_credentials` (`name`, `secrets`, `expires_ms`, `claimed_until_ms`, `generation`), a credential's secrets by its name, when the access token they hold expires, until when a refresh of it is claimed, and the generation a conditional write is made over; none for an earlier file | `name` an entry, `secrets` a record bound to it; `expires_ms`, `claimed_until_ms` and `generation` in the clear, as a conditional write compares them |
 | 22, the request a call made for the entry of a journal keeps (ADR 0243, D6) | `fact_requests` (`store`, `position`, `machine`, `seam`, `operation`, `request`, `kept_ms`), the request the first attempt of a follower's call for the entry at `position` was about to send and the moment of the host's clock it was kept at, by the store's identity, the entry, the follower's `machine` and the operation called; deleted by the write of the follower's session that takes a later entry of the journal, or removes the session; none for an earlier file | `request` a record bound to the identity; the identity and `kept_ms` in the clear, names the deployment gives and a position |
+| 23, the credential an instance's name is held by (ADR 0113, D4) | `members` and `member_offers` gain `credential`: the thumbprint of the key, or the digest of the installation secret, the instance's join brought, kept for as long as the row is; null where the name is proved by something else, and in a row of an earlier file | `credential` an entry |
 
 Every moment is milliseconds since the Unix epoch.
 
@@ -1193,6 +1196,11 @@ file:
   server takes and a revocation the machine made is the one the server reads. `MemoryCredentials` keeps them in
   memory, for a test or a server whose names do not outlive it. A store that cannot be read answers the exchange
   `503` with `Retry-After`, as load shed, rather than `401`.
+- **An instance of an open machine is pinned to nothing** (ADR 0113, D4, amended 2026-12-27). Under `install`, and under
+  `key` on first use, what its join brought is kept in the rows of its offer and of its membership (layout 23), and ends
+  with them, so nothing is left of a join that no exchange confirmed, nor of an instance that is gone. A device that
+  lost its key or its secret joins under a name of its own making; to give it its old name before the membership ran
+  out, an operator ends that one (`MembershipStore::end_revoked(Revocation::Instance(name))`).
 - **Tokens.** A machine issues a token with `sce-host-credential-issue` (docs/SCE_HOST_FEATURES.md section 14): `sce1.`
   and 43 base64url digits, the keyed digest of the invocation's identity and the name under the key ring's issuing
   key, so the same invocation repeated after a restore issues the same token. The machine sends it to its client

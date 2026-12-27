@@ -21,9 +21,9 @@ use crate::journal::{
     StreamName,
 };
 use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
-use crate::membership::judge::{self, Judged};
+use crate::membership::judge::{self, JoinJudged, Judged};
 use crate::membership::{
-    Admission, Delegation, Ended, Joining, Member, Membership, MembershipStore, Offer, Offered,
+    Admission, Ended, Exchange, Join, Joined, Member, Membership, MembershipStore, Offer, Offered,
     PersonKey, Renewal, Revocation, Terms,
 };
 use crate::outbound_credentials::{
@@ -1419,22 +1419,17 @@ impl MembershipStore for MemoryStore {
     fn offer_as(
         &self,
         member: &str,
-        nonce: &str,
-        joining: Joining,
+        join: &Join<'_>,
         ttl_ms: u64,
         now_ms: u64,
-    ) -> Result<Offered, Failure> {
+    ) -> Result<Joined, Failure> {
         let mut records = self.records();
-        if let Some(offer) = records
-            .offers
-            .get(member)
-            .filter(|offer| judge::offers_again(Some(*offer), nonce, joining, now_ms))
-        {
-            return Ok(Offered {
-                incarnation: offer.incarnation,
-                expires_ms: offer.expires_ms,
-            });
-        }
+        let offer = records.offers.get(member);
+        let credential = match judge::join(records.members.get(member), offer, join, now_ms) {
+            JoinJudged::Again(offered) => return Ok(Joined::Offered(offered)),
+            JoinJudged::Held => return Ok(Joined::Held),
+            JoinJudged::Offer { credential } => credential,
+        };
         let offered = Offered {
             incarnation: records.next_number(),
             expires_ms: rules::expiry(now_ms, ttl_ms),
@@ -1443,20 +1438,19 @@ impl MembershipStore for MemoryStore {
             member.to_string(),
             Offer {
                 incarnation: offered.incarnation,
-                nonce: nonce.to_string(),
+                nonce: join.nonce.to_string(),
                 expires_ms: offered.expires_ms,
-                joining,
+                joining: join.joining,
+                credential,
             },
         );
-        Ok(offered)
+        Ok(Joined::Offered(offered))
     }
 
     fn admit_as(
         &self,
         member: &str,
-        incarnation: u64,
-        mark: u64,
-        delegation: Option<&Delegation>,
+        exchange: &Exchange<'_>,
         terms: Terms,
         now_ms: u64,
     ) -> Result<Admission, Failure> {
@@ -1470,11 +1464,7 @@ impl MembershipStore for MemoryStore {
             records.members.get(member),
             records.offers.get(member),
             others,
-            judge::Exchange {
-                incarnation,
-                mark,
-                delegation,
-            },
+            exchange,
             terms,
             now_ms,
         );
@@ -1612,6 +1602,10 @@ impl MembershipStore for MemoryStore {
         };
         delegation.sealed = sealed.to_vec();
         Ok(true)
+    }
+
+    fn credential_entry(&self, credential: &str) -> String {
+        credential.to_string()
     }
 }
 

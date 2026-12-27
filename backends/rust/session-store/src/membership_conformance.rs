@@ -39,6 +39,9 @@
 //!   no member to any handle, and one that ran out and was not yet removed is answered with the
 //!   end it ran out at, which a host checks a session's bindings by (ADR 0113, D4 and D6,
 //!   amended 2026-12-09).
+//! * [`a_name_is_held_by_its_credential_while_its_offer_or_its_member_stands`]: a join or an
+//!   exchange that brings another credential than the one a name was joined with is refused while
+//!   an offer or a member of the name stands, to every handle, and taken once neither does.
 //! * [`a_batch_judges_each_write_by_its_own_incarnations`]: a batch keeps each write whose
 //!   incarnations stand and refuses each other alone.
 //!
@@ -77,8 +80,8 @@
 
 use crate::batch::{Batched, Decided};
 use crate::membership::{
-    Admission, Delegation, Ended, Joining, Member, Membership, MembershipStore, Offer, Offered,
-    Person, PersonKey, Renewal, Revocation, Terms, Under,
+    Admission, Delegation, Ended, Exchange, Holder, Join, Joined, Joining, Member, Membership,
+    MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation, Terms, Under,
 };
 use crate::outbox::{Append, Appended, Expired, OutboxEntry, Write, Written};
 use crate::{AcquireError, Conflict, Lease, SessionStore, WriteError};
@@ -137,6 +140,50 @@ fn admit(
         .expect("an exchange is judged")
 }
 
+/// What the exchange of `member` under `incarnation` that carries a proof the host judged good, made
+/// into `bound`, is answered at `now_ms`.
+fn admit_as(
+    store: &impl MembershipStore,
+    member: &str,
+    incarnation: u64,
+    mark: u64,
+    bound: &Delegation,
+    now_ms: u64,
+) -> Admission {
+    let exchange = Exchange {
+        incarnation,
+        mark,
+        credential: None,
+        delegation: Some(bound),
+    };
+    store
+        .admit_as(member, &exchange, TERMS, now_ms)
+        .expect("an exchange is judged")
+}
+
+/// What a join of `member` with `nonce` that says a proof follows is offered at `now_ms`, to wait
+/// `login_ms` for it.
+fn offer_for_a_proof(
+    store: &impl MembershipStore,
+    member: &str,
+    nonce: &str,
+    login_ms: u64,
+    now_ms: u64,
+) -> Offered {
+    let join = Join {
+        nonce,
+        joining: Joining::Proof,
+        credential: None,
+    };
+    match store
+        .offer_as(member, &join, login_ms, now_ms)
+        .expect("a join is answered")
+    {
+        Joined::Offered(offered) => offered,
+        Joined::Held => panic!("a join of {member} that brings no credential was refused for it"),
+    }
+}
+
 /// `ended` in the order of their entries' UTF-8 bytes, the order a store answers them in.
 fn in_entry_order(mut ended: Vec<Ended>) -> Vec<Ended> {
     ended.sort_by(|a, b| a.member.cmp(&b.member));
@@ -193,10 +240,7 @@ fn joined_as(
     now_ms: u64,
 ) -> u64 {
     let offered = offer(store, member, nonce, now_ms);
-    match store
-        .admit_as(member, offered.incarnation, 1, Some(bound), TERMS, now_ms)
-        .expect("confirming an offer")
-    {
+    match admit_as(store, member, offered.incarnation, 1, bound, now_ms) {
         Admission::Confirmed { .. } => offered.incarnation,
         other => panic!("the offer of {member} at {now_ms} was not confirmed: {other:?}"),
     }
@@ -232,6 +276,7 @@ pub fn a_join_offers_and_the_exchange_that_names_it_confirms(harness: &impl Memb
                 nonce: "n1".to_string(),
                 expires_ms: 1_100,
                 joining: Joining::Exchange,
+                credential: None,
             }),
         },
         "a join offers and makes no member"
@@ -254,6 +299,7 @@ pub fn a_join_offers_and_the_exchange_that_names_it_confirms(harness: &impl Memb
                 kept: false,
                 lease_ms: TERMS.lease_ms,
                 delegation: None,
+                credential: None,
             }),
             offer: None,
         },
@@ -979,9 +1025,7 @@ pub fn a_confirmation_binds_its_person_to_its_incarnation_alone(harness: &impl M
     );
     let bob = delegation("bob", 90_000);
     assert_eq!(
-        store
-            .admit_as(PHONE, first, 2, Some(&bob), TERMS, 200)
-            .expect("an exchange is judged"),
+        admit_as(&store, PHONE, first, 2, &bob, 200),
         Admission::Current { mark: 2 }
     );
     assert_eq!(
@@ -1074,16 +1118,14 @@ pub fn a_confirmation_ends_the_outbox_of_the_incarnation_before(harness: &impl M
         "neither the incarnation's own exchange nor a join ends its outbox"
     );
     assert_eq!(
-        store
-            .admit_as(
-                PHONE,
-                next.incarnation,
-                1,
-                Some(&delegation("bob", 90_000)),
-                TERMS,
-                400
-            )
-            .expect("an exchange is judged"),
+        admit_as(
+            &store,
+            PHONE,
+            next.incarnation,
+            1,
+            &delegation("bob", 90_000),
+            400
+        ),
         Admission::Confirmed {
             mark: 1,
             ended: Some(first),
@@ -1547,17 +1589,13 @@ pub fn a_delegations_bytes_are_replaced_only_from_what_they_hold(harness: &impl 
 /// without it: an incarnation that acts for nobody before its person.
 pub fn an_offer_for_a_proof_is_confirmed_by_one_alone(harness: &impl MembershipHarness) {
     let store = harness.handle();
-    let waiting = store
-        .offer_as(PHONE, "n1", Joining::Proof, 5_000, 100)
-        .expect("a join is answered");
+    let waiting = offer_for_a_proof(&store, PHONE, "n1", 5_000, 100);
     assert_eq!(
         waiting.expires_ms, 5_100,
         "it waits as long as it was given"
     );
     assert_eq!(
-        store
-            .offer_as(PHONE, "n1", Joining::Proof, 5_000, 200)
-            .expect("a join is answered"),
+        offer_for_a_proof(&store, PHONE, "n1", 5_000, 200),
         waiting,
         "a repeated join is offered it again"
     );
@@ -1574,15 +1612,14 @@ pub fn an_offer_for_a_proof_is_confirmed_by_one_alone(harness: &impl MembershipH
                 nonce: "n1".to_string(),
                 expires_ms: 5_100,
                 joining: Joining::Proof,
+                credential: None,
             }),
         },
         "an exchange without a proof takes nothing in, and the offer stands"
     );
     let alice = delegation("alice", 50_000);
     assert_eq!(
-        store
-            .admit_as(PHONE, waiting.incarnation, 1, Some(&alice), TERMS, 4_000)
-            .expect("an exchange is judged"),
+        admit_as(&store, PHONE, waiting.incarnation, 1, &alice, 4_000),
         Admission::Confirmed {
             mark: 1,
             ended: None,
@@ -1596,12 +1633,125 @@ pub fn an_offer_for_a_proof_is_confirmed_by_one_alone(harness: &impl MembershipH
             .and_then(|member| member.delegation),
         Some(alice)
     );
-    let proved = store
-        .offer_as(OTHER, "n1", Joining::Proof, 5_000, 100)
-        .expect("a join is answered");
+    let proved = offer_for_a_proof(&store, OTHER, "n1", 5_000, 100);
     let plain = offer(&store, OTHER, "n1", 200);
     assert_ne!(
         plain.incarnation, proved.incarnation,
         "a join that says no proof follows is another join"
     );
+}
+
+/// A join of `member` with `nonce` that brings `credential`, answered at `now_ms`.
+fn joins_with(
+    store: &impl MembershipStore,
+    member: &str,
+    nonce: &str,
+    credential: &str,
+    now_ms: u64,
+) -> Joined {
+    let join = Join {
+        nonce,
+        joining: Joining::Exchange,
+        credential: Some(credential),
+    };
+    store
+        .offer_as(member, &join, TERMS.provisional_ms, now_ms)
+        .expect("a join is answered")
+}
+
+/// What the exchange of `member` under `incarnation` that brings `credential` is answered at
+/// `now_ms`.
+fn admits_with(
+    store: &impl MembershipStore,
+    member: &str,
+    incarnation: u64,
+    credential: &str,
+    now_ms: u64,
+) -> Admission {
+    let exchange = Exchange {
+        incarnation,
+        mark: 1,
+        credential: Some(credential),
+        delegation: None,
+    };
+    store
+        .admit_as(member, &exchange, TERMS, now_ms)
+        .expect("an exchange is judged")
+}
+
+/// ADR 0113, D4 (amended 2026-12-27): the credential a name was joined with holds it while the offer
+/// stands, and while the member the offer became does, against a join and an exchange that bring
+/// another one, for every handle. It ends with them, so a name whose join nothing confirmed is
+/// another's once the offer ran out, and so is one whose member was revoked. Red where the
+/// credential is kept apart from the membership (nothing ever frees the name), or is not read.
+pub fn a_name_is_held_by_its_credential_while_its_offer_or_its_member_stands(
+    harness: &impl MembershipHarness,
+) {
+    let store = harness.handle();
+    let other = harness.handle();
+    let refuses_b = |incarnation, now_ms| {
+        assert_eq!(
+            joins_with(&other, PHONE, "n9", "key-b", now_ms),
+            Joined::Held,
+            "a join that brings another credential at {now_ms}"
+        );
+        assert_eq!(
+            admits_with(&other, PHONE, incarnation, "key-b", now_ms),
+            Admission::Held,
+            "an exchange that brings another credential at {now_ms}"
+        );
+        assert_eq!(
+            held(&other, PHONE).holder(now_ms),
+            Holder::Credential(&other.credential_entry("key-a")),
+            "who holds the name at {now_ms}"
+        );
+    };
+    let offered = |joined| match joined {
+        Joined::Offered(offered) => offered,
+        Joined::Held => panic!("nothing that stands holds the name"),
+    };
+
+    let first = offered(joins_with(&store, PHONE, "n1", "key-a", 100));
+    refuses_b(first.incarnation, 200);
+    assert_eq!(
+        offered(joins_with(&store, PHONE, "n1", "key-a", 200)),
+        first,
+        "a join refused changes nothing of the offer"
+    );
+    assert!(matches!(
+        admits_with(&store, PHONE, first.incarnation, "key-a", 300),
+        Admission::Confirmed { .. }
+    ));
+    refuses_b(first.incarnation, 1_299);
+    assert_eq!(
+        admits_with(&store, PHONE, first.incarnation, "key-a", 1_299),
+        Admission::Current { mark: 1 }
+    );
+
+    // The member ran out, whether or not a sweep removed it, and the name is the next one's.
+    assert_eq!(held(&other, PHONE).holder(2_299), Holder::Nobody);
+    let unconfirmed = offered(joins_with(&other, PHONE, "n2", "key-b", 2_299));
+    assert_eq!(
+        admits_with(&store, PHONE, first.incarnation, "key-a", 2_300),
+        Admission::Held
+    );
+
+    // No exchange confirmed that join: once its offer ran out it holds nothing either.
+    let swept = unconfirmed.expires_ms;
+    store.end_expired(swept, 10).expect("a sweep");
+    assert_eq!(
+        held(&store, PHONE),
+        Membership::default(),
+        "nothing of a name is kept past its membership"
+    );
+    let third = offered(joins_with(&store, PHONE, "n3", "key-a", swept));
+    assert!(matches!(
+        admits_with(&store, PHONE, third.incarnation, "key-a", swept),
+        Admission::Confirmed { .. }
+    ));
+    refuses_b(third.incarnation, swept);
+    store
+        .end_revoked(Revocation::Instance(PHONE))
+        .expect("a revocation");
+    offered(joins_with(&other, PHONE, "n4", "key-b", swept));
 }

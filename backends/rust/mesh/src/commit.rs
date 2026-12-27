@@ -1483,7 +1483,9 @@ mod tests {
     /// so none would ever be ended.
     #[test]
     fn a_write_handed_to_the_committer_ends_whom_it_revokes() {
-        use sce_rust_session_store::{Admission, Delegation, MembershipStore, Person, Terms};
+        use sce_rust_session_store::{
+            Admission, Delegation, Exchange, MembershipStore, Person, Terms,
+        };
 
         const TERMS: Terms = Terms {
             lease_ms: 60_000,
@@ -1508,15 +1510,14 @@ mod tests {
             until_ms: 50_000,
             sealed: Vec::new(),
         };
+        let confirming = Exchange {
+            incarnation: offered.incarnation,
+            mark: 1,
+            credential: None,
+            delegation: Some(&alice),
+        };
         store
-            .admit_as(
-                "phone/a1",
-                offered.incarnation,
-                1,
-                Some(&alice),
-                TERMS,
-                1_000,
-            )
+            .admit_as("phone/a1", &confirming, TERMS, 1_000)
             .expect("an offer is judged");
         let revoked = [alice.person.key()];
         committer

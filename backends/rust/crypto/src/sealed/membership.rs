@@ -8,7 +8,8 @@
 //!   binding gives the pair (machine, instance), so the medium holds no instance's name; a write's
 //!   incarnations name it by the same entry (module `sessions`, `Write::under`), and a member
 //!   that ran out or was revoked is answered by it ([`MembershipStore::member_entry`]), which a
-//!   host matches the members it knows by. Its incarnation, its mark, its lease, its delegation's
+//!   host matches the members it knows by. The credential its name is held by is the entry of that
+//!   credential ([`MembershipStore::credential_entry`]), which a store compares. Its incarnation, its mark, its lease, its delegation's
 //!   `until` and the nonce of the join an offer answers (a value the instance drew, which names
 //!   no one) are the wrapped store's, which compares them.
 //! - The person an incarnation acts for is the record of the payload `[issuer, subject,
@@ -22,8 +23,8 @@ use sce_forge_runtime::cbor::{
     read_bytes, read_text, read_uint, write_array_head, write_bytes, write_text, write_uint,
 };
 use sce_rust_session_store::{
-    moment, Admission, Delegation, Ended, Failure, Joining, Member, Membership, MembershipStore,
-    Offered, Person, PersonKey, Renewal, Revocation, Terms,
+    moment, Admission, Delegation, Ended, Exchange, Failure, Join, Joined, Member, Membership,
+    MembershipStore, Person, PersonKey, Renewal, Revocation, Terms,
 };
 use zeroize::Zeroizing;
 
@@ -220,13 +221,17 @@ impl<S: MembershipStore> MembershipStore for Sealed<S> {
     fn offer_as(
         &self,
         member: &str,
-        nonce: &str,
-        joining: Joining,
+        join: &Join<'_>,
         ttl_ms: u64,
         now_ms: u64,
-    ) -> Result<Offered, Failure> {
+    ) -> Result<Joined, Failure> {
+        let credential = join.credential.map(|credential| self.digest_of(credential));
+        let join = Join {
+            credential: credential.as_deref(),
+            ..*join
+        };
         self.inner
-            .offer_as(&self.digest_of(member), nonce, joining, ttl_ms, now_ms)
+            .offer_as(&self.digest_of(member), &join, ttl_ms, now_ms)
     }
 
     /// The person sealed for the incarnation it would bind, so that it opens for no other; the
@@ -234,18 +239,24 @@ impl<S: MembershipStore> MembershipStore for Sealed<S> {
     fn admit_as(
         &self,
         member: &str,
-        incarnation: u64,
-        mark: u64,
-        delegation: Option<&Delegation>,
+        exchange: &Exchange<'_>,
         terms: Terms,
         now_ms: u64,
     ) -> Result<Admission, Failure> {
         let entry = self.digest_of(member);
-        let sealed = delegation
-            .map(|delegation| self.seal_delegation(&entry, incarnation, delegation))
+        let sealed = exchange
+            .delegation
+            .map(|delegation| self.seal_delegation(&entry, exchange.incarnation, delegation))
             .transpose()?;
-        self.inner
-            .admit_as(&entry, incarnation, mark, sealed.as_ref(), terms, now_ms)
+        let credential = exchange
+            .credential
+            .map(|credential| self.digest_of(credential));
+        let exchange = Exchange {
+            credential: credential.as_deref(),
+            delegation: sealed.as_ref(),
+            ..*exchange
+        };
+        self.inner.admit_as(&entry, &exchange, terms, now_ms)
     }
 
     fn membership(&self, member: &str) -> Result<Membership, Failure> {
@@ -354,5 +365,11 @@ impl<S: MembershipStore> MembershipStore for Sealed<S> {
 
     fn member_entry(&self, member: &str) -> String {
         self.inner.member_entry(&self.digest_of(member))
+    }
+
+    /// The wrapped store's entry of the credential's keyed digest: whose key or secret a name is
+    /// held by is read by no one who reads the medium.
+    fn credential_entry(&self, credential: &str) -> String {
+        self.inner.credential_entry(&self.digest_of(credential))
     }
 }

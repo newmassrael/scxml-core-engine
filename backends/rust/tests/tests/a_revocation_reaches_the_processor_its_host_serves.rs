@@ -31,7 +31,7 @@ use sce_rust_mesh::router::{PeerConfig, Responders};
 use sce_rust_mesh::served::{Served, SessionHost};
 use sce_rust_runtime::{Engine, RevokedPerson, SceClock};
 use sce_rust_session_store::{
-    Admission, Delegation, MembershipStore, MemoryStore, Person, Tenure, Terms,
+    Admission, Delegation, Exchange, MembershipStore, MemoryStore, Person, Tenure, Terms,
 };
 use sce_rust_tests::integration::doorkeeper::DoorkeeperPolicy as Policy;
 
@@ -296,15 +296,14 @@ impl World {
             until_ms: now + TERMS.lease_ms,
             sealed: Vec::new(),
         };
+        let confirming = Exchange {
+            incarnation: offered.incarnation,
+            mark: 1,
+            credential: None,
+            delegation: Some(&delegation),
+        };
         self.store
-            .admit_as(
-                member,
-                offered.incarnation,
-                1,
-                Some(&delegation),
-                TERMS,
-                now,
-            )
+            .admit_as(member, &confirming, TERMS, now)
             .expect("an offer is judged");
         assert!(self.stands(member, offered.incarnation), "{member} joined");
         offered.incarnation

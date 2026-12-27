@@ -159,6 +159,14 @@ stays refused.
   with the member (`Ended::undelivered`). The pool ended it by calls of its own after the sweep's: an instance confirmed
   again in between, and sent an envelope, lost that with what its last incarnation was owed. A sweep removes no further
   member once those it removed owed as many envelopes as it removes members at most, so its write is bounded.
+- **A name is held by its membership** (added 2026-12-27). Under `install`, and under `key` where a server takes a key on
+  first use, a name is whoever's brought it first. For an instance what was brought (the thumbprint of the key, the
+  digest of the secret) is a part of the offer the join made and of the member that offer became, and is kept nowhere
+  else: while either stands, a join or an exchange that brings another is answered `401`, judged in the write that would
+  have taken it in, and once neither does the name is free. It was a pin of the credential store, which nothing ends but
+  an operator's hand. Each join of a name nobody confirmed left one for ever, against what the second point of this
+  decision says such a name costs, and the name of an instance whose membership had ended was refused to every key but
+  the one it had once been joined with. A key an operator registers for a name is the operator's, and stays a pin.
 
 `lease_ms`, `provisional_ms` and `max_instances` have **no default** and are written by the deployment, as
 `lease_ttl_ms` and `renew_every_ms` have none: no number in this record is guessed.

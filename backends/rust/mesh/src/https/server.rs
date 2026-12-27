@@ -63,6 +63,8 @@ use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use bytes::Bytes;
 use http_body_util::Full;
 use hyper::body::Incoming;
@@ -104,7 +106,9 @@ use crate::values::wire::{self as value_wire, Subscribe, Value as WireValue, Val
 use crate::values::PublishedValues;
 use sce_rust_crypto::equal::same_secret;
 use sce_rust_runtime::Principal;
-use sce_rust_session_store::{MembershipStore, Terms};
+use sce_rust_session_store::{
+    Exchange, Failure, Holder, Join, Joined, Joining, MembershipStore, Terms,
+};
 
 use self::subscriptions::{Live, Owes, Refused, Subscriptions};
 
@@ -446,7 +450,9 @@ pub struct KeyPins {
 impl KeyPins {
     /// Pin a name to the key that signed its first exchange answered `200` and take no other for
     /// it after (trust on first use, as `install` pins a secret). The key comes offered in
-    /// `Sce-Mesh-Key`, and is taken only when it made the request's signature.
+    /// `Sce-Mesh-Key`, and is taken only when it made the request's signature. An instance of an open
+    /// machine ([`HttpsServer::keep_members`]) is pinned to none: its offer and its membership hold
+    /// the key it joined with, and its name is free once neither stands.
     pub fn first_use(pins: Arc<dyn PinStore>) -> Self {
         KeyPins {
             pins,
@@ -1794,13 +1800,18 @@ fn unix_seconds() -> i64 {
 }
 
 /// What the authenticator makes of a request, before its body is read: refused, admitted with
-/// the pin still to write, or not judged because the pin store could not be read.
+/// the pin still to write, or not judged because a store could not be read.
 enum Admission {
     Refused,
     /// Admitted; `pin` is what the name is still to be pinned to (an installation digest, or a
-    /// key), and `new` says the name is pinned to none yet.
+    /// key), and `new` says the name is nobody's yet.
     Admitted {
         pin: Option<Vec<u8>>,
+        /// What the membership of an instance is to hold its name by
+        /// (`sce_rust_session_store::Join::credential`), where the server takes a name for whoever
+        /// brought it first: the name is then pinned to nothing, since nothing would free it when
+        /// the membership ends (docs/adr/0113, D4, amended 2026-12-27).
+        holds: Option<String>,
         new: bool,
         /// Under the `key` authenticator, the thumbprint of the key whose signature over the
         /// request was verified (its `keyid`): the key a proof of a person is bound to
@@ -1825,16 +1836,69 @@ struct Claim {
     max_skew: Duration,
 }
 
-/// What `authenticator` makes of `claim`. Blocks for as long as the store it reads does.
-fn admit(authenticator: &Authenticator, claim: &Claim) -> Admission {
+/// Whose a name is that a server takes for whoever brought it first, against what a request brings.
+enum Whose {
+    /// Nobody's yet.
+    Free,
+    /// The request's own: it brings what the name is held by.
+    Same,
+    /// Another's.
+    Other,
+}
+
+/// The credential `digest` names, as a membership holds a name by it
+/// (`sce_rust_session_store::Join::credential`).
+fn named_by(digest: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(digest)
+}
+
+impl OpenMembers {
+    /// These members when `name` is an instance's of a machine they are of: what holds such a name
+    /// is its membership, which ends, and never a pin, which nothing ends.
+    fn holding(&self, name: &str) -> Option<&Self> {
+        let (machine, _) = instance_of(name)?;
+        self.terms.contains_key(machine).then_some(self)
+    }
+
+    /// Whose `name` is, for a request that brings `brought`, which `pin` is the pin of.
+    fn holder_of(
+        &self,
+        name: &str,
+        brought: &str,
+        pins: &dyn PinStore,
+        pin: &[u8],
+    ) -> Result<Whose, Failure> {
+        let membership = self.store.membership(name)?;
+        let same = match membership.holder(unix_millis()) {
+            Holder::Nobody => return Ok(Whose::Free),
+            Holder::Credential(held) => {
+                let entry = self.store.credential_entry(brought);
+                same_secret(held.as_bytes(), entry.as_bytes())
+            }
+            // A member of a store this server's version did not write yet: what it was joined with
+            // is the pin its first exchange wrote, which holds the name until an exchange is taken
+            // in and the membership holds it.
+            Holder::Unnamed => pins
+                .pinned(name)?
+                .is_none_or(|held| same_secret(&held, pin)),
+        };
+        Ok(if same { Whose::Same } else { Whose::Other })
+    }
+}
+
+/// What `authenticator` makes of `claim`, with the `members` of the open machines the server binds
+/// the instances of. Blocks for as long as the store it reads does.
+fn admit(authenticator: &Authenticator, members: Option<&OpenMembers>, claim: &Claim) -> Admission {
     // §mesh-22.5: the name the path claims is proved by the deployment's one authenticator, a
     // bearer token, an installation secret checked against its pin, a client certificate, or a
     // signature of the key the name is pinned to.
     let name = claim.name.as_str();
+    let members = members.and_then(|members| members.holding(name));
     match authenticator {
         Authenticator::Bearer(check) => match credential(&claim.headers, BEARER_SCHEME) {
             Some(token) if check(name, token) => Admission::Admitted {
                 pin: None,
+                holds: None,
                 new: false,
                 key: None,
             },
@@ -1847,10 +1911,14 @@ fn admit(authenticator: &Authenticator, claim: &Claim) -> Admission {
                 return Admission::Refused;
             };
             let digest = install_digest(&secret);
+            if let Some(members) = members {
+                return admit_first(members, claim, &**pins, named_by(&digest), &digest, None);
+            }
             match pins.pinned(name) {
                 Ok(Some(held)) if !same_secret(&held, &digest) => Admission::Refused,
                 Ok(held) => Admission::Admitted {
                     pin: Some(digest.to_vec()),
+                    holds: None,
                     new: held.is_none(),
                     key: None,
                 },
@@ -1860,20 +1928,51 @@ fn admit(authenticator: &Authenticator, claim: &Claim) -> Admission {
         Authenticator::Mtls(check) => match &claim.certificate {
             Some(certificate) if check(name, certificate) => Admission::Admitted {
                 pin: None,
+                holds: None,
                 new: false,
                 key: None,
             },
             _ => Admission::Refused,
         },
-        Authenticator::Key(keys) => admit_key(keys, claim),
+        Authenticator::Key(keys) => admit_key(keys, members, claim),
+    }
+}
+
+/// What a server that takes a name for whoever brought it first makes of the `claim` of an instance
+/// of the open machines of `members`, which proved the name with `brought`, whose pin is `pin`: the
+/// name is its membership's to hold, and is another's while a member or an offer of it stands that
+/// another brought. `key` is the thumbprint of the key that signed the request, when one did.
+fn admit_first(
+    members: &OpenMembers,
+    claim: &Claim,
+    pins: &dyn PinStore,
+    brought: String,
+    pin: &[u8],
+    key: Option<String>,
+) -> Admission {
+    let new = match members.holder_of(&claim.name, &brought, pins, pin) {
+        Ok(Whose::Same) => false,
+        // Only a join takes a name: an exchange under an incarnation of a name nobody holds is
+        // fenced, and leaves it free.
+        Ok(Whose::Free) => header_field(&claim.headers, IF_MATCH_HEADER).is_none(),
+        Ok(Whose::Other) => return Admission::Refused,
+        Err(_) => return Admission::Unavailable,
+    };
+    Admission::Admitted {
+        pin: None,
+        holds: Some(brought),
+        new,
+        key,
     }
 }
 
 /// The `key` authenticator's judgment of a request (SCE_MESH.md section 22.9): a signature of the
 /// profile, by the key the name is pinned to, or, for a name pinned to none under trust on first
-/// use, by the key the request offers, made within `max_skew` of the server's clock. The body is
-/// held to its signed `Content-Digest` once it has arrived.
-fn admit_key(keys: &KeyPins, claim: &Claim) -> Admission {
+/// use, by the key the request offers, made within `max_skew` of the server's clock. Under trust on
+/// first use an instance of the open machines of `members` is pinned to none: its membership holds
+/// the key it joined with ([`admit_first`]). The body is held to its signed `Content-Digest` once it
+/// has arrived.
+fn admit_key(keys: &KeyPins, members: Option<&OpenMembers>, claim: &Claim) -> Admission {
     // §mesh-22.9: a signature of the profile by the key the name is pinned to, or under trust on
     // first use by the key the request offers, made within `max_skew` of the server's clock.
     let field = |header: &str| header_field(&claim.headers, header);
@@ -1881,6 +1980,23 @@ fn admit_key(keys: &KeyPins, claim: &Claim) -> Admission {
     else {
         return Admission::Refused;
     };
+    let max_skew_s = claim.max_skew.as_secs();
+    let verifies = |public_key: &[u8; PUBLIC_KEY_BYTES]| {
+        signature
+            .verify(public_key, target, &field, unix_seconds(), max_skew_s)
+            .is_ok()
+    };
+    let offered = || field(KEY_HEADER).and_then(|offer| key_of_offer(&offer));
+    if let Some(members) = members.filter(|_| keys.first_use) {
+        return match offered() {
+            Some(public_key) if verifies(&public_key) => {
+                let key = signature.key_id().to_string();
+                let pin = KeyPins::pin_of(&public_key);
+                admit_first(members, claim, &*keys.pins, key.clone(), &pin, Some(key))
+            }
+            Some(_) | None => Admission::Refused,
+        };
+    }
     let pinned = match keys.pins.pinned(&claim.name) {
         Ok(pinned) => pinned,
         Err(_) => return Admission::Unavailable,
@@ -1891,20 +2007,20 @@ fn admit_key(keys: &KeyPins, claim: &Claim) -> Admission {
             Some(public_key) => (public_key, false),
             None => return Admission::Refused,
         },
-        None if keys.first_use => match field(KEY_HEADER).and_then(|offer| key_of_offer(&offer)) {
+        None if keys.first_use => match offered() {
             Some(public_key) => (public_key, true),
             None => return Admission::Refused,
         },
         None => return Admission::Refused,
     };
-    let max_skew_s = claim.max_skew.as_secs();
-    match signature.verify(&public_key, target, &field, unix_seconds(), max_skew_s) {
-        Ok(()) => Admission::Admitted {
-            pin: new.then(|| KeyPins::pin_of(&public_key)),
-            new,
-            key: Some(signature.key_id().to_string()),
-        },
-        Err(_) => Admission::Refused,
+    if !verifies(&public_key) {
+        return Admission::Refused;
+    }
+    Admission::Admitted {
+        pin: new.then(|| KeyPins::pin_of(&public_key)),
+        holds: None,
+        new,
+        key: Some(signature.key_id().to_string()),
     }
 }
 
@@ -2000,7 +2116,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
             // The place is held, and a failure counted, for as long as the proof is judged and not
             // the exchange waited for: a client gone meanwhile has made its guess all the same.
             let _place = place;
-            let admission = admit(&shared.authenticator, &claim);
+            let admission = admit(&shared.authenticator, shared.members.get(), &claim);
             if matches!(admission, Admission::Refused) {
                 shared.edge(|edge, now| edge.failed(Some(&claim.name), address, now));
             }
@@ -2009,9 +2125,14 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     })
     .await
     .unwrap_or(Admission::Unavailable);
-    let (pin, new, signed_by) = match admission {
+    let (pin, holds, new, signed_by) = match admission {
         Admission::Refused => return shared.unauthorized(),
-        Admission::Admitted { pin, new, key } => (pin, new, key),
+        Admission::Admitted {
+            pin,
+            holds,
+            new,
+            key,
+        } => (pin, holds, new, key),
         // A store that failed is no failed authentication of the client's: it counts against no
         // rate.
         Admission::Unavailable => {
@@ -2036,7 +2157,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     ) {
         return stale(settings, &present, answered.as_ref());
     }
-    // A name pinned for the first time is held to the rate at which its address pins new names.
+    // A name taken for the first time is held to the rate at which its address takes new names.
     if new {
         if let Verdict::Refused { wait } = shared.edge(|edge, now| edge.new_name(address, now)) {
             return shared.shed(ServerShed::Rate, ResponseStatus::TooManyRequests, wait);
@@ -2204,12 +2325,33 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                                 terms,
                                 login,
                             }
-                            .join(&machine, &instance, &nonce, now),
-                            None => store.offer(&member, &nonce, terms.provisional_ms, now),
+                            .join(
+                                &machine,
+                                &instance,
+                                &nonce,
+                                holds.as_deref(),
+                                now,
+                            ),
+                            None => {
+                                let join = Join {
+                                    nonce: &nonce,
+                                    joining: Joining::Exchange,
+                                    credential: holds.as_deref(),
+                                };
+                                store.offer_as(&member, &join, terms.provisional_ms, now)
+                            }
                         })
                         .await;
                     return match offer {
-                        Ok(Ok(offer)) => offered(&shared, offer.incarnation, answered.as_ref()),
+                        Ok(Ok(Joined::Offered(offer))) => {
+                            offered(&shared, offer.incarnation, answered.as_ref())
+                        }
+                        // Of two joins that bring different secrets or keys at once, one is refused,
+                        // as of two first exchanges of a name that is pinned.
+                        Ok(Ok(Joined::Held)) => {
+                            shared.edge(|edge, now| edge.failed(Some(&name), address, now));
+                            shared.unauthorized()
+                        }
                         _ => shared.shed(
                             ServerShed::Store,
                             ResponseStatus::ServiceUnavailable,
@@ -2233,7 +2375,13 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                     // proof in its body, judged for that offer and the key that signed it.
                     let admitted = tokio::task::spawn_blocking(move || {
                         let (judged, with_proof) = 'judged: {
-                            let admitted = store.admit(&member, incarnation, mark, terms, now)?;
+                            let exchange = Exchange {
+                                incarnation,
+                                mark,
+                                credential: holds.as_deref(),
+                                delegation: None,
+                            };
+                            let admitted = store.admit_as(&member, &exchange, terms, now)?;
                             let (
                                 sce_rust_session_store::Admission::Unproved,
                                 Some((port, login)),
@@ -2255,6 +2403,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                                 key: &key,
                                 incarnation,
                                 mark,
+                                credential: holds.as_deref(),
                                 proof: &proof,
                             };
                             (edge.confirm(&confirming, now)?, true)
@@ -2335,6 +2484,12 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                                 ResponseStatus::ServiceUnavailable,
                                 settings.retry_after,
                             );
+                        }
+                        // Another join took the name between the reading of who holds it and this
+                        // write, or between this exchange's proof and its confirmation.
+                        Ok(Ok((Proved::Judged(sce_rust_session_store::Admission::Held), _, _))) => {
+                            shared.edge(|edge, now| edge.failed(Some(&name), address, now));
+                            return shared.unauthorized();
                         }
                         // docs/adr/0116, D2: the offer waits for a proof this exchange did not
                         // carry, or the port refused the one it did: nothing was written, and the
@@ -2803,6 +2958,7 @@ mod tests {
 
     use super::*;
 
+    mod holding;
     mod incarnations;
     mod waiting;
 

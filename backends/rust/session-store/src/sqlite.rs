@@ -28,10 +28,10 @@ use crate::journal::{
 };
 use crate::keys::{KeyRow, KeyState, KeyStore, KeyUse};
 use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
-use crate::membership::judge::{self, Judged};
+use crate::membership::judge::{self, JoinJudged, Judged};
 use crate::membership::{
-    Admission, Delegation, Ended, Joining, Member, Membership, MembershipStore, Offer, Offered,
-    Person, PersonKey, Renewal, Revocation, Terms,
+    Admission, Delegation, Ended, Exchange, Join, Joined, Joining, Member, Membership,
+    MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation, Terms,
 };
 use crate::outbound_credentials::{
     OutboundCredentialRow, OutboundCredentialStore, OutboundWrite, OutboundWritten,
@@ -65,7 +65,7 @@ use turns::{Asks, Turn, Turns};
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 22;
+const LAYOUT_VERSION: i64 = 23;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -570,6 +570,15 @@ const LAYOUT_22: &str = "
     ) WITHOUT ROWID;
 ";
 
+/// What layout 23 adds to layout 22: the credential a member's name is held by while the member or
+/// the offer stands (ADR 0113, D4, amended 2026-12-27), in the row of each, empty where none was
+/// brought. A member and an offer of layout 22 hold their names by none until an exchange of theirs
+/// brings one.
+const LAYOUT_23: &str = "
+    ALTER TABLE members ADD COLUMN credential TEXT;
+    ALTER TABLE member_offers ADD COLUMN credential TEXT;
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -783,10 +792,10 @@ fn end_read(connection: &Connection) -> rusqlite::Result<()> {
 /// the database is waited for `within` at most.
 fn lay_out(file: &mut SharedFile, within: Duration) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 22] = [
+    const ADDITIONS: [&str; 23] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
-        LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22,
+        LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22, LAYOUT_23,
     ];
     let transaction = file.begin(within)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1476,7 +1485,7 @@ fn member_of(connection: &Connection, member: &str) -> rusqlite::Result<Option<M
     connection
         .prepare_cached(
             "SELECT incarnation, mark, expires_ms, kept, lease_ms, person_issuer, person_subject, \
-             proved_ms, method, until_ms, person_sealed FROM members WHERE member = ?1",
+             proved_ms, method, until_ms, person_sealed, credential FROM members WHERE member = ?1",
         )?
         .query_row((member,), |row| {
             // A member that acts for nobody has no subject, and none of the person's columns.
@@ -1502,6 +1511,7 @@ fn member_of(connection: &Connection, member: &str) -> rusqlite::Result<Option<M
                 kept: row.get(3)?,
                 lease_ms: row.get(4)?,
                 delegation,
+                credential: row.get(11)?,
             })
         })
         .optional()
@@ -1579,7 +1589,8 @@ fn subscription_of(
 fn offer_of(connection: &Connection, member: &str) -> rusqlite::Result<Option<Offer>> {
     connection
         .prepare_cached(
-            "SELECT incarnation, nonce, expires_ms, proof FROM member_offers WHERE member = ?1",
+            "SELECT incarnation, nonce, expires_ms, proof, credential FROM member_offers \
+             WHERE member = ?1",
         )?
         .query_row((member,), |row| {
             let proof: bool = row.get(3)?;
@@ -1592,6 +1603,7 @@ fn offer_of(connection: &Connection, member: &str) -> rusqlite::Result<Option<Of
                 } else {
                     Joining::Exchange
                 },
+                credential: row.get(4)?,
             })
         })
         .optional()
@@ -1605,8 +1617,8 @@ fn put_member(connection: &Connection, member: &str, held: &Member) -> rusqlite:
         .prepare_cached(
             "INSERT OR REPLACE INTO members \
              (member, incarnation, mark, expires_ms, kept, lease_ms, person_issuer, \
-              person_subject, proved_ms, method, until_ms, person_sealed, ends_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+              person_subject, proved_ms, method, until_ms, person_sealed, ends_ms, credential) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         )?
         .execute(rusqlite::params![
             member,
@@ -1622,6 +1634,7 @@ fn put_member(connection: &Connection, member: &str, held: &Member) -> rusqlite:
             delegation.map(|delegation| delegation.until_ms),
             delegation.map(|delegation| delegation.sealed.as_slice()),
             held.ends_ms(),
+            held.credential,
         ])?;
     Ok(())
 }
@@ -2842,21 +2855,19 @@ impl MembershipStore for SqliteStore {
     fn offer_as(
         &self,
         member: &str,
-        nonce: &str,
-        joining: Joining,
+        join: &Join<'_>,
         ttl_ms: u64,
         now_ms: u64,
-    ) -> Result<Offered, Failure> {
+    ) -> Result<Joined, Failure> {
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
-        if let Some(offer) = offer_of(&transaction, member)?
-            .filter(|offer| judge::offers_again(Some(offer), nonce, joining, now_ms))
-        {
-            return Ok(Offered {
-                incarnation: offer.incarnation,
-                expires_ms: offer.expires_ms,
-            });
-        }
+        let held = member_of(&transaction, member)?;
+        let offer = offer_of(&transaction, member)?;
+        let credential = match judge::join(held.as_ref(), offer.as_ref(), join, now_ms) {
+            JoinJudged::Again(offered) => return Ok(Joined::Offered(offered)),
+            JoinJudged::Held => return Ok(Joined::Held),
+            JoinJudged::Offer { credential } => credential,
+        };
         let offered = Offered {
             incarnation: next_number(&transaction)?,
             expires_ms: rules::expiry(now_ms, ttl_ms),
@@ -2864,25 +2875,25 @@ impl MembershipStore for SqliteStore {
         transaction
             .prepare_cached(
                 "INSERT OR REPLACE INTO member_offers \
-                 (member, incarnation, nonce, expires_ms, proof) VALUES (?1, ?2, ?3, ?4, ?5)",
+                 (member, incarnation, nonce, expires_ms, proof, credential) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?
             .execute((
                 member,
                 offered.incarnation,
-                nonce,
+                join.nonce,
                 offered.expires_ms,
-                joining == Joining::Proof,
+                join.joining == Joining::Proof,
+                credential,
             ))?;
         transaction.commit()?;
-        Ok(offered)
+        Ok(Joined::Offered(offered))
     }
 
     fn admit_as(
         &self,
         member: &str,
-        incarnation: u64,
-        mark: u64,
-        delegation: Option<&Delegation>,
+        exchange: &Exchange<'_>,
         terms: Terms,
         now_ms: u64,
     ) -> Result<Admission, Failure> {
@@ -2897,11 +2908,7 @@ impl MembershipStore for SqliteStore {
             held.as_ref(),
             offered.as_ref(),
             u64::try_from(others).unwrap_or(0),
-            judge::Exchange {
-                incarnation,
-                mark,
-                delegation,
-            },
+            exchange,
             terms,
             now_ms,
         );
@@ -3061,6 +3068,10 @@ impl MembershipStore for SqliteStore {
             .execute((member, incarnation, held, sealed))?;
         transaction.commit()?;
         Ok(replaced == 1)
+    }
+
+    fn credential_entry(&self, credential: &str) -> String {
+        credential.to_string()
     }
 }
 

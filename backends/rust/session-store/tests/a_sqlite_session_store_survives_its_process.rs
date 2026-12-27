@@ -45,12 +45,18 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 22;
+const LAYOUT: i64 = 23;
 
 /// What each layout brought a file to, undone in a file this build made, the latest layout first:
 /// undoing every one after a layout leaves the file as a build of that layout left it
 /// ([`left_by_layout`]). A layout that is not here is undone with the one before it.
-const UNDONE: [(i64, &str); 16] = [
+const UNDONE: [(i64, &str); 17] = [
+    // The credential in the row of a member and of an offer (ADR 0113, D4, amended 2026-12-27).
+    (
+        23,
+        "ALTER TABLE members DROP COLUMN credential; ALTER TABLE member_offers DROP \
+         COLUMN credential;",
+    ),
     // The requests of calls made for the entries of a journal (ADR 0243, D6).
     (22, "DROP TABLE fact_requests;"),
     // The credentials outbound exchanges present (ADR 0150, D5).
@@ -1791,8 +1797,8 @@ mod journal {
 mod members {
     use rusqlite::Connection;
     use sce_rust_session_store::{
-        Admission, Conflict, Delegation, Joining, MembershipStore, Person, SessionStore,
-        SqliteStore, Terms, Under, Write, WriteError,
+        Admission, Conflict, Delegation, Exchange, Holder, Join, Joined, Joining, MembershipStore,
+        Person, SessionStore, SqliteStore, Terms, Under, Write, WriteError,
     };
 
     use super::{left_by_layout, LAYOUT};
@@ -1829,6 +1835,75 @@ mod members {
         INSERT INTO member_offers (member, incarnation, nonce, expires_ms)
             VALUES ('phone/c3', 8, 'n1', 5000);
     ";
+
+    /// ADR 0113, D4 (amended 2026-12-27): a file of layout 22 is brought to this build's layout when
+    /// it is opened, in place: its member and its offer hold their names by no credential until an
+    /// exchange or a join of theirs brings one, which holds the name from then on and in a file
+    /// opened again. Red if the upgrade makes no column, or a credential brought is not kept.
+    #[test]
+    fn a_file_of_layout_22_is_brought_to_this_layout_and_its_names_are_held_by_no_credential() {
+        let scratch = Scratch::new("layout-22");
+        let incarnation = {
+            let store = SqliteStore::open(scratch.database()).expect("making the store");
+            let offered = store
+                .offer("phone/a1", "n1", 1_000, 100)
+                .expect("a join of the member");
+            assert!(matches!(
+                store.admit("phone/a1", offered.incarnation, 1, TERMS, 100),
+                Ok(Admission::Confirmed { .. })
+            ));
+            store
+                .offer("phone/b2", "n1", 1_000, 100)
+                .expect("a join nothing confirmed");
+            offered.incarnation
+        };
+        left_by_layout(&scratch, 22);
+        let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 22");
+        let layout: i64 = Connection::open(scratch.database())
+            .expect("a second connection")
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("its layout");
+        assert_eq!(
+            layout, LAYOUT,
+            "the file was brought to this build's layout"
+        );
+        for name in ["phone/a1", "phone/b2"] {
+            let held = store.membership(name).expect("reading");
+            assert_eq!(held.holder(200), Holder::Unnamed, "{name}");
+        }
+        let brings = |credential| Exchange {
+            incarnation,
+            mark: 1,
+            credential: Some(credential),
+            delegation: None,
+        };
+        let join = Join {
+            nonce: "n1",
+            joining: Joining::Exchange,
+            credential: Some("key-a"),
+        };
+        assert_eq!(
+            store
+                .admit_as("phone/a1", &brings("key-a"), TERMS, 200)
+                .expect("an exchange"),
+            Admission::Current { mark: 1 }
+        );
+        assert!(matches!(
+            store.offer_as("phone/b2", &join, 1_000, 200),
+            Ok(Joined::Offered(_))
+        ));
+        let reopened = SqliteStore::open(scratch.database()).expect("opening the file again");
+        for name in ["phone/a1", "phone/b2"] {
+            let held = reopened.membership(name).expect("reading");
+            assert_eq!(held.holder(200), Holder::Credential("key-a"), "{name}");
+        }
+        assert_eq!(
+            reopened
+                .admit_as("phone/a1", &brings("key-b"), TERMS, 200)
+                .expect("an exchange"),
+            Admission::Held
+        );
+    }
 
     /// ADR 0116, D1: a file of layout 9 is brought to this build's layout when it is opened, in
     /// place: a member it held acts for nobody and ends at its lease, which the upgrade keeps as
@@ -1899,15 +1974,14 @@ mod members {
         let offered = store
             .offer("phone/b2", "n1", 1_000, 4_000)
             .expect("a join in the upgraded file");
+        let proved = Exchange {
+            incarnation: offered.incarnation,
+            mark: 1,
+            credential: None,
+            delegation: Some(&alice),
+        };
         assert!(matches!(
-            store.admit_as(
-                "phone/b2",
-                offered.incarnation,
-                1,
-                Some(&alice),
-                TERMS,
-                4_000
-            ),
+            store.admit_as("phone/b2", &proved, TERMS, 4_000),
             Ok(Admission::Confirmed { .. })
         ));
         assert_eq!(

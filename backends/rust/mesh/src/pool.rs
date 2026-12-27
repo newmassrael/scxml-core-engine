@@ -9557,8 +9557,8 @@ mod tests {
     mod half_down {
         use super::*;
         use sce_rust_session_store::{
-            Address, Admission, Appended, Changelog, Cursor, Delegation, Ended, Expiry, Joining,
-            Membership, Named, Note, Offered, Outbox, Owed, Owing, PersonKey, Renewal, Revocation,
+            Address, Admission, Appended, Changelog, Cursor, Ended, Exchange, Expiry, Join, Joined,
+            Membership, Named, Note, Outbox, Owed, Owing, PersonKey, Renewal, Revocation,
             Subscribing, Subscription, SubscriptionStore, Terms,
         };
 
@@ -9728,25 +9728,21 @@ mod tests {
             fn offer_as(
                 &self,
                 member: &str,
-                nonce: &str,
-                joining: Joining,
+                join: &Join<'_>,
                 ttl_ms: u64,
                 now_ms: u64,
-            ) -> Result<Offered, Failure> {
-                self.inner.offer_as(member, nonce, joining, ttl_ms, now_ms)
+            ) -> Result<Joined, Failure> {
+                self.inner.offer_as(member, join, ttl_ms, now_ms)
             }
 
             fn admit_as(
                 &self,
                 member: &str,
-                incarnation: u64,
-                mark: u64,
-                delegation: Option<&Delegation>,
+                exchange: &Exchange<'_>,
                 terms: Terms,
                 now_ms: u64,
             ) -> Result<Admission, Failure> {
-                self.inner
-                    .admit_as(member, incarnation, mark, delegation, terms, now_ms)
+                self.inner.admit_as(member, exchange, terms, now_ms)
             }
 
             fn membership(&self, member: &str) -> Result<Membership, Failure> {
@@ -9804,6 +9800,10 @@ mod tests {
 
             fn member_entry(&self, member: &str) -> String {
                 self.inner.member_entry(member)
+            }
+
+            fn credential_entry(&self, credential: &str) -> String {
+                self.inner.credential_entry(credential)
             }
         }
 

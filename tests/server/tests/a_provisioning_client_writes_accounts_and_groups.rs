@@ -20,7 +20,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use sce_rust_crypto::secret_file;
-use sce_rust_session_store::{Admission, Delegation, MembershipStore, SqliteStore, Terms};
+use sce_rust_session_store::{
+    Admission, Delegation, Exchange, MembershipStore, SqliteStore, Terms,
+};
 use sce_server_suite::api::{Answer, Api};
 use sce_server_suite::clock::wall_ms;
 use sce_server_suite::directory::{read_facts, Directory, Fact, Said, ADDRESS, ISSUER};
@@ -556,15 +558,14 @@ fn whoever_acts_for_a_person_is_out_with_the_request_that_ends_them() {
             until_ms: now + TERMS.lease_ms,
             sealed: Vec::new(),
         };
+        let confirming = Exchange {
+            incarnation: offered.incarnation,
+            mark: 1,
+            credential: None,
+            delegation: Some(&delegation),
+        };
         let admitted = store
-            .admit_as(
-                member,
-                offered.incarnation,
-                1,
-                Some(&delegation),
-                TERMS,
-                now,
-            )
+            .admit_as(member, &confirming, TERMS, now)
             .expect("an offer is judged");
         assert!(
             matches!(admitted, Admission::Confirmed { .. }),

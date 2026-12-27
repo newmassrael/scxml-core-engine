@@ -28,10 +28,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use sce_rust_session_store::{
     AcquireError, Admission, Append, Appended, AsOf, AsOfCursor, AsOfError, Batched, Change,
-    Committed, Conflict, Decided, Delegation, Due, Ended, Expiry, Fact, Failure, HeldLease,
-    Joining, JournalPage, JournalStore, Lease, LeaseError, Membership, MembershipStore, Note,
-    Observation, Offered, Outbox, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal,
-    Revocation, SessionStore, Stored, Stream, Terms, Write, WriteError, Written,
+    Committed, Conflict, Decided, Due, Ended, Exchange, Expiry, Fact, Failure, HeldLease, Join,
+    Joined, JournalPage, JournalStore, Lease, LeaseError, Membership, MembershipStore, Note,
+    Observation, Outbox, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation,
+    SessionStore, Stored, Stream, Terms, Write, WriteError, Written,
 };
 
 use crate::exit::{self, Refusal};
@@ -869,26 +869,21 @@ impl MembershipStore for Watched {
     fn offer_as(
         &self,
         member: &str,
-        nonce: &str,
-        joining: Joining,
+        join: &Join<'_>,
         ttl_ms: u64,
         now_ms: u64,
-    ) -> Result<Offered, Failure> {
-        self.reach()
-            .offer_as(member, nonce, joining, ttl_ms, now_ms)
+    ) -> Result<Joined, Failure> {
+        self.reach().offer_as(member, join, ttl_ms, now_ms)
     }
 
     fn admit_as(
         &self,
         member: &str,
-        incarnation: u64,
-        mark: u64,
-        delegation: Option<&Delegation>,
+        exchange: &Exchange<'_>,
         terms: Terms,
         now_ms: u64,
     ) -> Result<Admission, Failure> {
-        self.reach()
-            .admit_as(member, incarnation, mark, delegation, terms, now_ms)
+        self.reach().admit_as(member, exchange, terms, now_ms)
     }
 
     fn membership(&self, member: &str) -> Result<Membership, Failure> {
@@ -932,6 +927,10 @@ impl MembershipStore for Watched {
 
     fn member_entry(&self, member: &str) -> String {
         self.store.member_entry(member)
+    }
+
+    fn credential_entry(&self, credential: &str) -> String {
+        self.store.credential_entry(credential)
     }
 }
 
