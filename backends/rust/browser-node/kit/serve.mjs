@@ -15,6 +15,12 @@
 //   POST /kit/end?member=M     end the incarnation the member M (`<machine>/<id>`) stands under,
 //                              as a lease that runs out ends it, and answer with what the server
 //                              that binds the machine printed of it
+//   POST /kit/provider?...     the identity provider of the server of the chain, whose answer is
+//                              what that server printed (docs/adr/0117, the amendment of
+//                              2026-12-27): `nonce`, `code_challenge`, `person` and `ago_ms` have it
+//                              give the code of an address, `reached=0|1` has the server not reach
+//                              it from now on, or again
+//   POST /kit/lose             lose the answer to the next exchange that carries a proof
 //   GET  /kit/server           what the echo server printed when it started
 //   GET  /kit/chain            what the server of the chain printed when it started
 //   POST /kit/result           the page's report, which `result` resolves with
@@ -38,28 +44,28 @@ const TYPES = {
 const CHAIN_OPEN = "viewer";
 
 /**
- * Start the server `binary`: what it printed when it started, `end(member)`, which answers what
- * it printed of the end, and `close()`.
+ * Start the server `binary`: what it printed when it started, `ask(line)`, which gives it the
+ * command `line` and answers the line it printed of it, and `close()`.
  */
 async function startServer(binary) {
   const server = spawn(binary, [], { stdio: ["pipe", "pipe", "inherit"] });
   const exited = new Promise((resolve) => server.on("exit", (code) => resolve(code)));
-  // The server's lines after the first, each the answer to the oldest `end` not yet answered.
+  // The server's lines after the first, each the answer to the oldest command not yet answered.
   const lines = readline.createInterface({ input: server.stdout });
-  const ends = [];
+  const asked = [];
   const printed = await Promise.race([
     new Promise((resolve) => lines.once("line", resolve)),
     exited.then((code) => {
       throw new Error(`the server ${binary} exited (${code}) before it printed where it listens`);
     }),
   ]);
-  lines.on("line", (line) => ends.shift()?.(line));
+  lines.on("line", (line) => asked.shift()?.(line));
   return {
     started: JSON.parse(printed),
-    end: (member) =>
+    ask: (command) =>
       new Promise((resolve) => {
-        ends.push(resolve);
-        server.stdin.write(`end ${member}\n`);
+        asked.push(resolve);
+        server.stdin.write(`${command}\n`);
       }),
     async close() {
       server.stdin.end();
@@ -84,10 +90,22 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
   const started = servers.echo.started;
   /** The server that binds `machine`. */
   const serverOf = (machine) => (machine === CHAIN_OPEN ? servers.chain : servers.echo);
-  const end = (member) => serverOf(member.split("/")[0]).end(member);
+  const end = (member) => serverOf(member.split("/")[0]).ask(`end ${member}`);
+  /** What the identity provider of the chain's server is asked by `query`, a map of its words. */
+  const provider = (query) => {
+    const word = (name) => query.get(name) ?? "";
+    return servers.chain.ask(
+      query.has("reached")
+        ? `provider ${word("reached") === "0" ? "away" : "here"}`
+        : ["authorize", "nonce", "code_challenge", "person", "ago_ms"]
+            .map((name, at) => (at === 0 ? name : word(name)))
+            .join(" "),
+    );
+  };
 
   let open = true;
   let answer = null;
+  let losing = false;
   let received;
   const result = new Promise((resolve) => {
     received = resolve;
@@ -112,7 +130,7 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
         response.writeHead(answer).end();
         return;
       }
-      // `/sce-mesh/1/<machine>/...`: the server that binds the machine.
+      // `/sce-mesh/1/<machine>/...` and `/sce-mesh/login/<machine>`: the server that binds it.
       const machine = pathname.split("/")[3] ?? "";
       const upstream = http.request(
         {
@@ -123,10 +141,22 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
           headers: request.headers,
         },
         (answer) => {
+          if (lost) {
+            // The server did what it was asked, and whoever asked is not told.
+            answer.resume();
+            request.socket.destroy();
+            return;
+          }
           response.writeHead(answer.statusCode, answer.headers);
           answer.pipe(response);
         },
       );
+      let lost = false;
+      request.once("data", (chunk) => {
+        // A proof is a JSON object, and no envelope begins as one.
+        lost = losing && chunk[0] === 0x7b;
+        if (lost) losing = false;
+      });
       upstream.on("error", () => request.socket.destroy());
       response.on("close", () => upstream.destroy());
       request.pipe(upstream);
@@ -148,6 +178,18 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(line);
       });
+      return;
+    }
+    if (request.method === "POST" && pathname === "/kit/provider") {
+      provider(searchParams).then((line) => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(line);
+      });
+      return;
+    }
+    if (request.method === "POST" && pathname === "/kit/lose") {
+      losing = true;
+      response.writeHead(204).end();
       return;
     }
     if (request.method === "GET" && pathname === "/kit/server") {
@@ -202,7 +244,11 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
     setAnswer(status) {
       answer = status;
     },
+    loseProof() {
+      losing = true;
+    },
     end,
+    provider: (words) => provider(new Map(Object.entries(words))),
     async close() {
       origin.closeAllConnections?.();
       await new Promise((resolve) => origin.close(resolve));

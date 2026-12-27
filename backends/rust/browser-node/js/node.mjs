@@ -21,6 +21,13 @@
 //   });
 //   await node.accept(envelope);   // resolves once the store holds it
 //
+// An instance may act for a person (docs/adr/0117, the amendment of 2026-12-27): `person` of the
+// settings says what the deployment does, "required" or "accepted". The page gives `startNode` what
+// `takeRedirect()` answered, which it calls before any other script of its own; sends the person to
+// the address `node.signIn()` answers, where nothing the node keeps depends on which tab does; and
+// signs them out with `node.signOut()`. Nothing of a person's is shown before the server has answered
+// for them since this node started, nor after their time.
+//
 // A node may host the machine its page is written against (D11): `machine(settings, seed, now)`
 // makes it, the module's constructor of a `Machine` of one document (`kitMachine` in the kit),
 // and the page that speaks runs it beside the core, as the machine's link. What the machine
@@ -58,6 +65,31 @@
 //   { tell: "unsubscribed", peer, value, words }
 //                                             an instance: its subscription to `value` ended, by
 //                                             the reason `words`, told once the store let it go
+//
+// and of the person behind an instance:
+//   { tell: "person_needed", peer }           nobody is joined for until the page asks (`signIn`)
+//   { tell: "signed_in", peer, incarnation, for_ms }
+//                                             the server answers for the person, for `for_ms` more
+//                                             by the page's clock; null where that clock had their
+//                                             time over and the server does not
+//   { tell: "cancelled" | "not_signed_in", peer, error }
+//                                             the person came back without a code: they declined,
+//                                             or for the reason `error` names (RFC 6749, 4.1.2.1)
+//   { tell: "stale", peer }                   the page was returned to by no trip that stands (this
+//                                             page only)
+//   { tell: "proof_refused" | "not_fresh" | "offer_ended", peer }
+//                                             the server refused the proof; it was of an older
+//                                             authentication than was asked for; or it came too late
+//   { tell: "provider_away", peer }           the server cannot have the proof judged now, and is
+//                                             asked again
+//   { tell: "person_ended", peer, by, envelopes, values }
+//                                             the person's time is over, by the word of the
+//                                             "server", of the "clock" of the page or of the next
+//                                             person's "confirmation": what the store let go of, as
+//                                             in `fenced`. The machine told its last snapshot
+//                                             before, and the port gives null
+//   { tell: "signed_out", peer, envelopes, values }
+//                                             they signed out, the same way
 //
 // The lock is a convenience of one storage bucket and no fence (D5): a page may go on as the node
 // after another took the lock, and what must be one is therefore the store's, each changed in one
@@ -123,12 +155,31 @@ export function pagePlatform(scope = globalThis) {
 /**
  * Start a node of `settings` on `platform`; it speaks once it holds the node's lock. With
  * `machine`, the module's constructor of the machine the node hosts (D11), it runs that machine
- * as it speaks and serves it to the page by `node.port()`.
+ * as it speaks and serves it to the page by `node.port()`. `redirect` is what `takeRedirect()`
+ * answered as the page was loaded.
  */
-export async function startNode({ settings, platform, Client, onEvent, machine = null }) {
+export async function startNode({ settings, platform, Client, onEvent, machine = null, redirect = null }) {
   const node = new BrowserNode(settings, platform, Client, onEvent, machine);
-  await node.open();
+  await node.open(redirect);
   return node;
+}
+
+/**
+ * What a person who comes back from their identity provider brings, for `startNode`, or null where
+ * nobody does (docs/adr/0117, point 4 of the amendment of 2026-12-27). A page calls it before any
+ * other script of its own: once it answers, the address and the entry of the history are without
+ * the query that held the code. The provider's `error_description` is text of whoever made the
+ * address, and is dropped with it.
+ */
+export function takeRedirect(scope = globalThis) {
+  const { location, history } = scope;
+  const query = new URLSearchParams(location.search);
+  const state = query.get("state");
+  const code = query.get("code");
+  const error = query.get("error");
+  if (state === null || (code === null && error === null)) return null;
+  history.replaceState(history.state, "", location.pathname + location.hash);
+  return error === null ? { state, code, iss: query.get("iss") } : { state, error };
 }
 
 // ── The store (D6): IndexedDB, each write one transaction of durability `strict` ──────────────
@@ -140,7 +191,189 @@ const STRICT = { durability: "strict" };
 const JOIN = "join";
 /** The key of the one row of what an instance holds of its subscriptions (ADR 0152, D7). */
 const HELD = "held";
-const NO_MEMBERSHIP = Object.freeze({ incarnation: null, nonce: null });
+const NO_MEMBERSHIP = Object.freeze({
+  incarnation: null,
+  nonce: null,
+  next: 1,
+  // Of the person behind the incarnation (docs/adr/0117, the amendment of 2026-12-27): whether a
+  // proof confirmed it, until when they stand by the page's clock and for how long a proof is good,
+  // where the provider signs them out, and whether the last one here signed out.
+  person: false,
+  until: null,
+  person_ms: null,
+  logout: null,
+  left: false,
+  // The trip of whoever is to stand next (point 2), `null` while there is none.
+  proving: null,
+});
+
+/** What the row `row` of the membership holds; an older one, and none, lack what they do not say. */
+export function membershipOf(row) {
+  return { ...NO_MEMBERSHIP, ...row };
+}
+
+/** `held` without its incarnation, and without the person behind it. */
+function withoutIncarnation(held) {
+  const { proving, left } = held;
+  return { ...NO_MEMBERSHIP, proving, left };
+}
+
+/**
+ * The changes of an instance's membership, each made in one transaction of the store
+ * (`change(step)`), which hands it what the store holds and how many envelopes it accepted under the
+ * incarnation that the server does not hold yet. A step answers what it did, `answer`; the
+ * membership from now on, `membership`, where it changes it; and `letsGo` where what was kept under
+ * the incarnation held before goes with it (D6). It waits for nothing and keeps nothing itself, so
+ * every store of a node, the kit's in memory too, makes the same change.
+ */
+export const steps = Object.freeze({
+  /** PNonce: the nonce of a join is kept where the store holds neither an incarnation nor one. */
+  nonce: (nonce) => (held) =>
+    held.incarnation === null && held.nonce === null
+      ? { answer: true, membership: { ...held, nonce } }
+      : { answer: false },
+
+  /**
+   * PTake: an offer is kept where the store holds no incarnation and waits on the join of
+   * `nonce`, and the requests of the incarnation are numbered from one.
+   */
+  offer: (incarnation, nonce) => (held) =>
+    held.incarnation === null && held.nonce === nonce
+      ? { answer: true, membership: { ...withoutIncarnation(held), incarnation } }
+      : { answer: false },
+
+  /**
+   * PFenced and D6: a fence lets go of the incarnation where the store holds it, with what was
+   * accepted under it. The answer says whether it acted for a person, and is `null` where the store
+   * holds another.
+   */
+  fenced: (incarnation) => (held) =>
+    held.incarnation === incarnation
+      ? { answer: { person: held.person }, membership: withoutIncarnation(held), letsGo: true }
+      : { answer: null },
+
+  // ── The trip of a person (docs/formal/BrowserPerson.tla), each step a row of point 2 ──
+
+  /**
+   * *ask*: the trip whose address is good for whoever asks at `now`, or a new one, which waits on the
+   * join of `nonce`; `null` where a new one is needed and `login`, what a person signs in with, was
+   * not given. One whose code waits for its answer comes first, one whose offer's time is over is
+   * replaced, and so is one that asks for no new authentication where one is asked now: by the page
+   * (`fresh`), or since the last person here signed out. After a refusal the offer has another
+   * `state` and another `verifier`.
+   */
+  ask:
+    ({ nonce, state, verifier, fresh, now, login }) =>
+    (held) => {
+      const asked = fresh || held.left;
+      const trip = held.proving;
+      if (trip !== null) {
+        if (trip.code !== null) return { answer: trip };
+        const over = trip.offered_ms !== null && now >= trip.offered_ms + trip.login.offer_ms;
+        if (!over && (trip.fresh || !asked)) {
+          if (trip.incarnation === null || trip.state !== null) return { answer: trip };
+          const again = { ...trip, state, verifier };
+          return { answer: again, membership: { ...held, proving: again } };
+        }
+      }
+      if (login === null) return { answer: null };
+      const made = {
+        nonce,
+        fresh: asked,
+        login,
+        incarnation: null,
+        challenge: null,
+        offered_ms: null,
+        state: null,
+        verifier: null,
+        code: null,
+        iss: null,
+        proved_ms: null,
+      };
+      return { answer: made, membership: { ...held, proving: made } };
+    },
+
+  /** *offered*: the server offered `incarnation` to the join of `nonce` the trip waits on. */
+  offered:
+    ({ nonce, incarnation, challenge, state, verifier, now }) =>
+    (held) => {
+      const trip = held.proving;
+      if (trip === null || trip.incarnation !== null || trip.nonce !== nonce) return { answer: false };
+      const proving = { ...trip, incarnation, challenge, state, verifier, offered_ms: now };
+      return { answer: true, membership: { ...held, proving } };
+    },
+
+  /**
+   * *returned*: a person came back at `now` with `state`, which is spent, and with `code`, or with
+   * none, which keeps the offer. The answer is whether the trip is the one they left on.
+   */
+  returned:
+    ({ state, code, iss, now }) =>
+    (held) => {
+      const trip = held.proving;
+      if (trip === null || trip.state === null || trip.state !== state) return { answer: false };
+      const proving =
+        code === null
+          ? { ...trip, state: null, verifier: null }
+          : { ...trip, state: null, code, iss, proved_ms: now };
+      return { answer: true, membership: { ...held, proving } };
+    },
+
+  /**
+   * *confirmed*: the server took the proof made for `incarnation`: it is the store's from now on,
+   * and what was kept under the one before goes. The answer is the person's incarnation as it stands
+   * and the one before, `null` where there was none; and `null` where the trip is of no such
+   * incarnation, as after a sign-out.
+   */
+  confirmed: (incarnation) => (held) => {
+    const trip = held.proving;
+    if (trip === null || trip.incarnation !== incarnation) return { answer: null };
+    const { person_ms, logout } = trip.login;
+    const membership = {
+      ...NO_MEMBERSHIP,
+      incarnation,
+      person: true,
+      until: trip.proved_ms + person_ms,
+      person_ms,
+      logout,
+    };
+    const before = held.incarnation === null ? null : { person: held.person };
+    return { answer: { before }, membership, letsGo: true };
+  },
+
+  /** *refused*: the proof of `incarnation` was; the offer stands for another. */
+  refused: (incarnation) => (held) => {
+    const trip = held.proving;
+    if (trip === null || trip.incarnation !== incarnation) return { answer: false };
+    const spent = { state: null, verifier: null, code: null, iss: null, proved_ms: null };
+    return { answer: true, membership: { ...held, proving: { ...trip, ...spent } } };
+  },
+
+  /** *ended*: the offer of `incarnation` is over. */
+  ended: (incarnation) => (held) =>
+    held.proving !== null && held.proving.incarnation === incarnation
+      ? { answer: true, membership: { ...held, proving: null } }
+      : { answer: false },
+
+  /**
+   * Point 9: a person signs out. Refused, `uncarried` saying how many, where the server does not
+   * hold everything the store accepted and `discard` does not say that it may go; and nothing is
+   * done, `null`, where neither a person nor a trip stands. Otherwise the answer says which
+   * incarnations are to be given up, the one that stands and one whose proof is out, and where the
+   * provider signs the person out.
+   */
+  signedOut:
+    ({ discard }) =>
+    (held, uncarried) => {
+      const trip = held.proving;
+      if (!held.person && trip === null) return { answer: null };
+      if (uncarried > 0 && !discard) return { answer: { uncarried } };
+      const proved = trip !== null && trip.code !== null ? trip.incarnation : null;
+      const incarnations = [held.incarnation, proved].filter((each) => each !== null);
+      const membership = { ...NO_MEMBERSHIP, left: true };
+      return { answer: { uncarried: 0, incarnations, logout: held.logout }, membership, letsGo: true };
+    },
+});
 
 /**
  * What is held of the subscriptions once `held` and `changes` are kept under `incarnation` (ADR
@@ -187,11 +420,12 @@ function finished(transaction) {
  * The node's store in the IndexedDB database `name`: its key pair, kept as the platform's
  * `CryptoKey`s; the outbox of what the node accepted, numbered by the store, each with the
  * incarnation the store held when it was accepted and its number within it; an instance's
- * membership, the incarnation it took, the next number of a request within it and the nonce of
- * the join it waits on (D5), each `null` for none, an incarnation the text of its digits; and what it holds of its subscriptions (ADR 0152, D7), under the incarnation
- * the store held when it was kept: the text of the core's holding and the data it presented of
- * each value. Every write is one transaction, completed with durability `strict` before it
- * resolves.
+ * membership (`membershipOf`): the incarnation it took, the next number of a request within it and
+ * the nonce of the join it waits on (D5), each `null` for none, an incarnation the text of its
+ * digits, and the person behind it with the trip of the next one; and what it holds of its
+ * subscriptions (ADR 0152, D7), under the incarnation the store held when it was kept: the text of
+ * the core's holding and the data it presented of each value. Every write is one transaction,
+ * completed with durability `strict` before it resolves.
  */
 export async function openIndexedDbStore(factory, name) {
   const opening = factory.open(name, STORE_VERSION);
@@ -217,7 +451,7 @@ export async function openIndexedDbStore(factory, name) {
   /** The membership `membership` holds, read in the transaction it belongs to, then `then`. */
   const readMembership = (membership, then) => {
     const reading = membership.get(JOIN);
-    reading.onsuccess = () => then(reading.result ?? NO_MEMBERSHIP);
+    reading.onsuccess = () => then(membershipOf(reading.result));
   };
   return {
     async key() {
@@ -247,9 +481,9 @@ export async function openIndexedDbStore(factory, name) {
     // The outbox's number of what it keeps, or null where it keeps nothing. An instance's request
     // (`numbered` given) is PAccept: kept only while the store holds an incarnation, under it, and
     // numbered within it by the store, `numbered(bytes, n)` writing the number into the envelope,
-    // in the transaction that reads the incarnation and its next number. Another node's is kept
-    // as it is.
-    async accept(envelope, numbered = null) {
+    // in the transaction that reads the incarnation and its next number; and under a person's only
+    // where it is `standing`, the one the server answered for. Another node's is kept as it is.
+    async accept(envelope, numbered = null, standing = null) {
       const transaction = db.transaction(["membership", "outbox"], "readwrite", STRICT);
       const done = finished(transaction);
       const membership = transaction.objectStore("membership");
@@ -258,8 +492,8 @@ export async function openIndexedDbStore(factory, name) {
       readMembership(membership, (held) => {
         let row = { bytes: envelope, incarnation: null, sequence: null };
         if (numbered !== null) {
-          if (held.incarnation === null) return;
-          const next = held.next ?? 1;
+          if (held.incarnation === null || (held.person && held.incarnation !== standing)) return;
+          const { next } = held;
           let stamped;
           try {
             stamped = numbered(envelope, next);
@@ -348,76 +582,57 @@ export async function openIndexedDbStore(factory, name) {
       });
       await done;
     },
-    // PNonce: the nonce of a join is kept where the store holds neither an incarnation nor one.
-    async keepNonce(nonce) {
-      const transaction = db.transaction("membership", "readwrite", STRICT);
-      const done = finished(transaction);
-      const membership = transaction.objectStore("membership");
-      let kept;
-      readMembership(membership, (held) => {
-        kept = held;
-        if (held.incarnation === null && held.nonce === null) {
-          kept = { incarnation: null, nonce };
-          membership.put(kept, JOIN);
-        }
-      });
-      await done;
-      return { ...kept };
-    },
-    // PTake: an offer is kept where the store holds no incarnation and waits on the join of
-    // `nonce`, and the requests of the incarnation are numbered from one.
-    async keepOffer(incarnation, nonce) {
-      const transaction = db.transaction("membership", "readwrite", STRICT);
-      const done = finished(transaction);
-      const membership = transaction.objectStore("membership");
-      let kept;
-      let recorded = false;
-      readMembership(membership, (held) => {
-        kept = held;
-        if (held.incarnation !== null || held.nonce !== nonce) return;
-        kept = { incarnation, nonce: null, next: 1 };
-        recorded = true;
-        membership.put(kept, JOIN);
-      });
-      await done;
-      return { kept: { ...kept }, recorded };
-    },
-    // PFenced and D6: a fence lets go of the incarnation where the store holds it, and deletes
-    // what was accepted under it, which it answers.
-    async keepFenced(incarnation) {
+    // Make the change `step` of the membership (`steps`) in one transaction. What the store holds
+    // after it, `kept`; what it answered, `answer`; and what went with the incarnation it let go
+    // of: the envelopes accepted under it, `dropped`, and the names of the values it presented.
+    async change(step) {
       const transaction = db.transaction(["membership", "outbox", "values"], "readwrite", STRICT);
       const done = finished(transaction);
       const membership = transaction.objectStore("membership");
-      let kept;
-      let ended = false;
-      const dropped = [];
-      let values = [];
+      const outbox = transaction.objectStore("outbox");
+      const presented = transaction.objectStore("values");
+      const changed = { kept: null, answer: null, dropped: [], values: [] };
+      let failure = null;
       readMembership(membership, (held) => {
-        kept = held;
-        if (held.incarnation !== incarnation) return;
-        kept = NO_MEMBERSHIP;
-        ended = true;
-        membership.put(kept, JOIN);
-        const presented = transaction.objectStore("values");
-        const reading = presented.get(HELD);
-        reading.onsuccess = () => {
-          if (reading.result?.incarnation !== incarnation) return;
-          values = Object.keys(reading.result.presented);
-          presented.delete(HELD);
-        };
-        const cursor = transaction.objectStore("outbox").openCursor();
+        const under = [];
+        const cursor = outbox.openCursor();
         cursor.onsuccess = () => {
           const at = cursor.result;
-          if (!at) return;
-          if (at.value.incarnation === incarnation) {
-            dropped.push({ number: at.key, bytes: new Uint8Array(at.value.bytes) });
-            at.delete();
+          if (at) {
+            if (at.value.incarnation === held.incarnation) {
+              under.push({ number: at.key, bytes: new Uint8Array(at.value.bytes) });
+            }
+            at.continue();
+            return;
           }
-          at.continue();
+          let made;
+          try {
+            made = step(held, under.length);
+          } catch (error) {
+            failure = error;
+            transaction.abort();
+            return;
+          }
+          changed.answer = made.answer;
+          changed.kept = made.membership ?? held;
+          if (made.membership) membership.put(made.membership, JOIN);
+          if (!made.letsGo || held.incarnation === null) return;
+          changed.dropped = under;
+          for (const { number } of under) outbox.delete(number);
+          const reading = presented.get(HELD);
+          reading.onsuccess = () => {
+            if (reading.result?.incarnation !== held.incarnation) return;
+            changed.values = Object.keys(reading.result.presented);
+            presented.delete(HELD);
+          };
         };
       });
-      await done;
-      return { kept: { ...kept }, ended, dropped, values };
+      try {
+        await done;
+      } catch (error) {
+        throw failure ?? error;
+      }
+      return changed;
     },
     async release(numbers) {
       if (numbers.length === 0) return;
@@ -455,6 +670,83 @@ function sameBytes(a, b) {
   for (let at = 0; at < a.length; at += 1) if (a[at] !== b[at]) return false;
   return true;
 }
+
+/** `bytes` as base64url without padding (RFC 4648, section 5). */
+function toBase64Url(bytes) {
+  return toBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+// ── A person's trip to their identity provider (the amendment of 2026-12-27) ────────────────────
+
+/** What the core reads of the membership `held`: nothing of the trip, which is the shell's. */
+function keptOf({ incarnation, nonce, person }) {
+  return { incarnation, nonce, person };
+}
+
+/** Whether `text` is an address a person can be sent to. */
+function isWebAddress(text) {
+  try {
+    return ["https:", "http:"].includes(new URL(text).protocol);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What the server answered of how a person signs in, `answer`, as the trip keeps it; or null where
+ * it is not that.
+ */
+function signInOf(answer) {
+  const { authorization_endpoint, parameters, offer_ms, person_ms, logout } = answer ?? {};
+  const known =
+    isWebAddress(authorization_endpoint) &&
+    parameters !== null &&
+    typeof parameters === "object" &&
+    Object.values(parameters).every((value) => typeof value === "string") &&
+    Number.isFinite(offer_ms) &&
+    Number.isFinite(person_ms) &&
+    (logout === null || isWebAddress(logout));
+  return known ? { authorization_endpoint, parameters, offer_ms, person_ms, logout } : null;
+}
+
+/**
+ * The address the person of `trip`, whose offer the server made, is sent to: what the server gave of
+ * the provider, and what is this trip's: the offer's challenge as the `nonce`, `state`, the
+ * challenge of the verifier (RFC 7636, section 4.2), and where a new authentication is asked for,
+ * the two parameters that ask for it (OpenID Connect Core 1.0, section 3.1.2.1).
+ */
+async function addressOf(trip, subtle) {
+  const address = new URL(trip.login.authorization_endpoint);
+  const digest = await subtle.digest("SHA-256", new TextEncoder().encode(trip.verifier));
+  const parameters = {
+    ...trip.login.parameters,
+    nonce: trip.challenge,
+    state: trip.state,
+    code_challenge: toBase64Url(new Uint8Array(digest)),
+    ...(trip.fresh ? { prompt: "login", max_age: "0" } : {}),
+  };
+  for (const [name, value] of Object.entries(parameters)) address.searchParams.set(name, value);
+  return address.href;
+}
+
+/** The bytes the server reads of the code `trip` came back with (docs/adr/0116). */
+function proofOf({ code, verifier, iss }) {
+  const proof = { code, code_verifier: verifier, ...(iss === null ? {} : { iss }) };
+  return new TextEncoder().encode(JSON.stringify(proof));
+}
+
+/** The tells that say what became of a proof. */
+const OUTCOMES = ["signed_in", "proof_refused", "not_fresh", "offer_ended", "signed_out"];
+
+/** The longest a page waits for its clock to be read again while a person stands, since a device
+ * that slept wakes with its timers late. */
+const CLOCK_MS = 10_000;
+
+/** How long after a person's time a page that does not speak waits for the page that does. */
+const SPEAKS_MS = 2_000;
+
+/** How long a node that closes waits for the leave of whoever signed out. */
+const LEAVES_MS = 2_000;
 
 // ── The key (D3) ────────────────────────────────────────────────────────────────────────────────
 
@@ -530,15 +822,33 @@ class BrowserNode {
   #machineInputs = [];
   #machineStepping = false;
   #machineTimer = null;
+  /** The machine's person is over: what it sends as it is told so goes nowhere. */
+  #ending = false;
   /** What the machine sent its server, oldest first, until the store accepted it. */
-  #outgoing = [];
-  #sending = false;
+  #outgoing = { envelopes: [], sending: false };
   /** The machine's last snapshot, its JSON text, and the listeners of the page's port. */
   #snapshot = null;
   #snapshotListeners = new Set();
   /** The data of each value the node presents, its JSON text, and the listeners of each. */
   #values = new Map();
   #valueListeners = new Map();
+  /**
+   * The person whose values this page shows (docs/adr/0117, the amendment of 2026-12-27): the
+   * incarnation the server answered for since the node that speaks started, and until when by this
+   * page's clock, `null` where that clock was wrong; `null` while there is none.
+   */
+  #standing = null;
+  #standingTimer = null;
+  /** Whether the page is to ask for a person, which one that opens is told. */
+  #needed = false;
+  /** Until when the person of the store's incarnation stands, and for how long a proof is good. */
+  #person = { until: null, person_ms: null };
+  /** What this page waits to be told, each a test of an event with whom to tell. */
+  #waiters = new Set();
+  /** Whether this page asked the one that speaks what it shows, and has not heard. */
+  #asking = false;
+  /** The last sign-out this page told, which is told once whoever says it. */
+  #signedOut = null;
 
   leading = false;
   persisted = null;
@@ -564,7 +874,7 @@ class BrowserNode {
     return () => this.#listeners.delete(listener);
   }
 
-  async open() {
+  async open(redirect = null) {
     const platform = this.#platform;
     this.#store = await platform.openStore(this.#names.store);
     try {
@@ -577,7 +887,7 @@ class BrowserNode {
     this.#settings = {
       ...this.#settings,
       origin: platform.origin,
-      public_key: toBase64(publicKey).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+      public_key: toBase64Url(publicKey),
       durable: true,
     };
     // The settings are the module's to judge, here as they will be when this page speaks: a page
@@ -601,6 +911,12 @@ class BrowserNode {
     this.persisted = await persistedNow(platform.storage);
     this.#channel = new platform.BroadcastChannel(this.#names.channel);
     this.#channel.onmessage = (message) => this.#heard(message.data);
+    // Before the lock, so that the page that speaks, this one or another, finds the code as it reads
+    // the trip.
+    if (redirect !== null) await this.#returned(redirect);
+    // Whatever the page that speaks shows, this one does too.
+    this.#asking = true;
+    this.#channel.postMessage({ kind: "who" });
     // D5: the page that holds the exclusive lock of the node's name is the node; the others wait
     // for it in the lock's queue, and one of them takes it when this page ends.
     this.#lockRequest = new AbortController();
@@ -621,16 +937,20 @@ class BrowserNode {
    * accepts only while it holds an incarnation, and numbers the request within it (D5,
    * BrowserNode.tla's `PAccept`): before the node publishes `joined`, or after a `fenced`, the
    * request is refused, nothing of it is kept, and the page hands it again once it is joined.
+   * Under a person's incarnation it is refused the same way until `signed_in`.
    */
   async accept(envelope) {
     if (this.#closed) throw new NodeRefused("closed", "the node was closed");
     const numbered =
       this.#settings.instance === undefined ? null : (bytes, n) => this.#Client.numbered(bytes, n);
-    const number = await this.#store.accept(Uint8Array.from(envelope), numbered);
+    this.#watch();
+    const standing = this.#standing?.over === false ? this.#standing.incarnation : null;
+    const number = await this.#store.accept(Uint8Array.from(envelope), numbered, standing);
     if (number === null) {
       throw new NodeRefused(
         "unjoined",
-        "an instance's store holds no incarnation, and accepts nothing until the node is joined",
+        "an instance's store holds no incarnation, or a person's the server did not answer for " +
+          "since the node started, and accepts nothing until the node is joined",
       );
     }
     if (this.leading) this.#pull();
@@ -682,8 +1002,9 @@ class BrowserNode {
    * of its declaration: `raise(name, data)` hands the machine an event, `data` the JSON text of
    * its payload or null; `subscribe(listener)` calls `listener` with the JSON text of the last
    * snapshot and of each one after it; `subscribeValue(value, listener)` with the JSON text of
-   * the value the node presents now and of each it presents after it. Each subscription answers
-   * a function that ends it.
+   * the value the node presents now and of each it presents after it. Either is called with null
+   * when the person whose it was is there no more (docs/adr/0117, point 8 of the amendment of
+   * 2026-12-27). Each subscription answers a function that ends it.
    */
   port() {
     if (!this.#makeMachine) throw new NodeRefused("no-machine", "the node hosts no machine");
@@ -705,17 +1026,21 @@ class BrowserNode {
   async close() {
     if (this.#closed) return;
     this.#closed = true;
-    if (this.#machineTimer !== null) this.#platform.clearTimeout(this.#machineTimer);
-    this.#machineTimer = null;
-    this.#machine?.free();
-    this.#machine = null;
+    if (this.#standingTimer !== null) this.#platform.clearTimeout(this.#standingTimer);
+    this.#standingTimer = null;
+    for (const waiter of [...this.#waiters]) waiter.reject(new NodeRefused("closed", "the node was closed"));
+    this.#endMachine();
     if (this.#client) {
       this.#stopping = true;
       const over = new Promise((resolve) => {
         this.#lanesOver = resolve;
       });
       this.#step(() => this.#client.stop());
-      for (const lane of this.#lanes.values()) lane.abort?.abort(new DOMException("closed", "AbortError"));
+      // A leave under way is let go on, for a moment (point 9 of the amendment of 2026-12-27).
+      for (const lane of this.#lanes.values()) {
+        if (lane.leaves) lane.within?.(LEAVES_MS);
+        else lane.abort?.abort(new DOMException("closed", "AbortError"));
+      }
       await over;
       this.#client.free();
       this.#client = null;
@@ -741,7 +1066,7 @@ class BrowserNode {
     const seed = this.#platform.crypto.getRandomValues(new Uint8Array(32));
     let settings = this.#settings;
     if (settings.instance !== undefined) {
-      const kept = restored?.membership ?? NO_MEMBERSHIP;
+      const kept = keptOf(restored?.membership ?? NO_MEMBERSHIP);
       const values = presentedOf(restored) === null ? null : restored.values.held;
       settings = { ...settings, kept, values };
     }
@@ -759,24 +1084,43 @@ class BrowserNode {
     });
     const restored = this.#settings.instance === undefined ? null : await this.#store.restored();
     if (this.#closed) return;
+    const { person, until, person_ms, proving } = restored?.membership ?? NO_MEMBERSHIP;
     this.leading = true;
+    this.#asking = false;
+    this.#person = { until, person_ms };
     this.#client = this.#makeClient(restored);
-    for (const lane of LANES) this.#lanes.set(lane, { timer: null, abort: null, within: null, over: false });
+    for (const lane of LANES) {
+      this.#lanes.set(lane, { timer: null, abort: null, within: null, leaves: false, over: false });
+    }
     this.#emit({ tell: "leading" });
+    // Point 7 of the amendment of 2026-12-27: a person's values are shown once the server has
+    // answered for them since this node started, and the page that spoke before is not this node.
+    if (person || this.#standing !== null) this.#showNothing();
+    this.#goOn(proving);
     this.#step(() => this.#client.started());
-    // D11: the machine the node hosts starts as this page speaks, its state this page's.
-    this.#startMachine();
-    // ADR 0152, D7: what the store kept of the values is presented as the node speaks, as its
-    // subscriptions resume from the cursors kept with it, to the machine too.
-    for (const [value, data] of Object.entries(presentedOf(restored) ?? {})) {
-      this.#publish({ tell: "notified", peer: this.#settings.server, value, data });
+    // D11: the machine the node hosts starts as this page speaks, its state this page's; where it
+    // acts for a person, once they stand (`#stands`).
+    if (!person && this.#settings.person !== "required") {
+      this.#startMachine();
+      // ADR 0152, D7: what the store kept of the values is presented as the node speaks, as its
+      // subscriptions resume from the cursors kept with it, to the machine too.
+      this.#presentKept(restored);
     }
     // D6: what any page accepted and the server does not hold yet is carried by this page now;
     // and the node asks for a persistent bucket, and publishes which it has, while it speaks.
     await this.#pull();
+    // A trip another page moved while this one took the lock over.
+    await this.#followTrip();
     const value = await persistence(this.#platform.storage);
     if (!this.#closed) this.#publish({ tell: "persisted", value });
     await released;
+  }
+
+  /** Publish what `restored`, a store's `restored()`, kept presented of the values. */
+  #presentKept(restored) {
+    for (const [value, data] of Object.entries(presentedOf(restored) ?? {})) {
+      this.#publish({ tell: "notified", peer: this.#settings.server, value, data });
+    }
   }
 
   /**
@@ -814,24 +1158,58 @@ class BrowserNode {
     } else if (message.kind === "subscribe" && this.leading && this.#client) {
       const { value, sessionKey, ends } = message;
       this.#step(() => this.#client.subscribe(value, sessionKey, ends));
-    } else if (message.kind === "event" && !this.leading) this.#tell(message.event);
-    else if (message.kind === "raise" && this.leading) this.#raise(message.name, message.data);
-    else if (message.kind === "snapshot" && !this.leading) this.#show(message.snapshot);
+    } else if (message.kind === "event") {
+      // The page that speaks hears what became of a return, and of a sign-out it did not answer in
+      // time, from the page it was made in; what the node does, it says itself.
+      if (!this.leading || !message.leads) this.#tell(message.event, message.ends, message.id);
+    } else if (message.kind === "raise" && this.leading) {
+      try {
+        this.#raise(message.name, message.data);
+      } catch (error) {
+        console.error("the node did not take what another page raised", error);
+      }
+    } else if (message.kind === "snapshot" && !this.leading) this.#show(message.snapshot);
+    else if (message.kind === "trip" && this.leading) this.#followTrip();
+    else if (message.kind === "offered") this.#wakeWaiters({ tell: "offered" });
+    else if (message.kind === "signed-out" && this.leading) {
+      this.#storeTask(async () => this.#leave(message.out));
+    } else if (message.kind === "who" && this.leading) this.#sayWhatIsShown();
+    else if (message.kind === "shown" && this.#asking) this.#showWhatIsShown(message);
   }
 
-  #publish(event) {
-    this.#tell(event);
-    this.#channel?.postMessage({ kind: "event", event });
+  /**
+   * Publish `event` to every page of the origin and to the machine. `ends` where whoever the values
+   * shown are of is there no more; `id` names a sign-out, which two pages may tell.
+   */
+  #publish(event, ends = false, id = null) {
+    this.#tell(event, ends, id);
+    this.#channel?.postMessage({ kind: "event", event, ends, id, leads: this.leading });
     this.#toMachine(event);
   }
 
-  #tell(event) {
+  #tell(event, ends = false, id = null) {
+    if (id !== null) {
+      if (this.#signedOut === id) return;
+      this.#signedOut = id;
+    }
+    // This page's clock may have said so already, where the one that speaks was late to.
+    if (event.tell === "person_ended" && event.by === "clock" && this.#standing === null) return;
+    if (ends) this.#showNothing();
     if (event.tell === "persisted") this.persisted = event.value;
     // D11: the values the node presents are what the port gives the page of each.
     if (event.tell === "notified") this.#present(event.value, JSON.stringify(event.data));
     else if (event.tell === "unsubscribed") this.#values.delete(event.value);
     else if (event.tell === "fenced") for (const value of event.values ?? []) this.#values.delete(value);
+    else if (event.tell === "signed_in") {
+      const until = event.for_ms === null ? null : this.#platform.now() + event.for_ms;
+      this.#standing = { incarnation: event.incarnation, until, over: false };
+      this.#needed = false;
+      this.#watch();
+    } else if (event.tell === "person_needed" || event.tell === "person_ended" || event.tell === "signed_out") {
+      this.#needed = true;
+    }
     this.#emit(event);
+    this.#wakeWaiters(event);
   }
 
   #emit(event) {
@@ -900,6 +1278,16 @@ class BrowserNode {
   }
 
   /**
+   * Make the change `step` of the membership in one transaction of the store: what it answers, with
+   * what the store let go of forgotten here too.
+   */
+  async #change(step) {
+    const changed = await this.#store.change(step);
+    for (const { number } of changed.dropped) this.#given.delete(number);
+    return changed;
+  }
+
+  /**
    * Make the change of the membership the core asked in one transaction of the store (D5), and
    * give the core what the store holds after it. What the store did is published once it is
    * written: an incarnation it took, or one it let go of with what was accepted under it (D6).
@@ -908,37 +1296,386 @@ class BrowserNode {
   #keep({ lane, keep, nonce, incarnation }) {
     this.#storeTask(async () => {
       let kept;
-      let published = null;
       try {
-        if (keep === "nonce") {
-          kept = await this.#store.keepNonce(nonce);
-        } else if (keep === "offer") {
-          const offered = await this.#store.keepOffer(incarnation, nonce);
-          kept = offered.kept;
-          if (offered.recorded) published = { tell: "joined", incarnation };
-        } else {
-          const fenced = await this.#store.keepFenced(incarnation);
-          kept = fenced.kept;
-          for (const { number } of fenced.dropped) this.#given.delete(number);
-          if (fenced.ended) {
-            published = {
-              tell: "fenced",
-              peer: this.#settings.server,
-              envelopes: fenced.dropped.map(({ bytes }) => bytes),
-              values: fenced.values,
-            };
-          }
-        }
+        const step = {
+          nonce: () => steps.nonce(nonce),
+          offer: () => steps.offer(incarnation, nonce),
+          fenced: () => steps.fenced(incarnation),
+          confirmed: () => steps.confirmed(incarnation),
+        }[keep]();
+        const changed = await this.#change(step);
+        kept = changed.kept;
+        this.#kept(keep, incarnation, changed);
       } catch (error) {
         console.error("the node's store did not keep a change of the membership", error);
         kept = await this.#store.membership();
       }
-      this.#step(() => this.#client.kept(lane, JSON.stringify(kept)));
-      if (published) this.#publish(published);
+      this.#step(() => this.#client.kept(lane, JSON.stringify(keptOf(kept))));
     });
     // What the store holds that its core does not, after a fence of an incarnation another page
     // took the place of, goes to the core under the store's.
     if (keep === "fenced") this.#pull();
+  }
+
+  /** Publish what the store did as it kept `keep` of `incarnation`: `changed`. */
+  #kept(keep, incarnation, { kept, answer, dropped, values }) {
+    if (!answer || keep === "nonce") return;
+    const peer = this.#settings.server;
+    const letGo = { envelopes: dropped.map(({ bytes }) => bytes), values };
+    if (keep === "fenced") {
+      // Point 8 of the amendment of 2026-12-27: a person's time is over, and so is the machine's
+      // that acted for them.
+      if (answer.person) this.#end({ tell: "person_ended", peer, by: "server", ...letGo });
+      else this.#publish({ tell: "fenced", peer, ...letGo });
+      return;
+    }
+    if (keep === "confirmed") {
+      // Whoever stood is over before the next one is told, and a machine that ran for nobody too.
+      if (answer.before?.person) this.#end({ tell: "person_ended", peer, by: "confirmation", ...letGo });
+      else if (answer.before !== null || this.#machine) this.#end({ tell: "fenced", peer, ...letGo });
+      this.#person = { until: kept.until, person_ms: kept.person_ms };
+    }
+    this.#publish({ tell: "joined", incarnation });
+  }
+
+  // ── The person behind the instance (docs/adr/0117, the amendment of 2026-12-27) ─────────────
+
+  /** Whether the instance may act for a person, as the settings say of its deployment. */
+  #actsForPeople() {
+    return typeof this.#settings.person === "string";
+  }
+
+  #refuseWithoutPeople() {
+    if (this.#closed) throw new NodeRefused("closed", "the node was closed");
+    if (!this.#actsForPeople()) {
+      throw new NodeRefused("no-person", `no instance of ${this.#settings.own} acts for a person`);
+    }
+  }
+
+  /** 256 bits of the platform's random source, as an address carries them. */
+  #secret() {
+    return toBase64Url(this.#platform.crypto.getRandomValues(new Uint8Array(32)));
+  }
+
+  /**
+   * Wait for the first event `test` passes: its `event`, and `cancel()` for whoever waits no more.
+   * Closing the node refuses the wait.
+   */
+  #next(test) {
+    const waiter = { test };
+    const event = new Promise((resolve, reject) => Object.assign(waiter, { resolve, reject }));
+    this.#waiters.add(waiter);
+    // Whoever waits on two reads one of them.
+    event.catch(() => {});
+    return { event, cancel: () => this.#waiters.delete(waiter) };
+  }
+
+  #wakeWaiters(event) {
+    for (const waiter of [...this.#waiters]) {
+      if (!waiter.test(event)) continue;
+      this.#waiters.delete(waiter);
+      waiter.resolve(event);
+    }
+  }
+
+  /** What the server gives a page to sign a person in with, asked of nobody the server knows. */
+  async #signInWith() {
+    const { base, own, exchange_timeout_ms: within = 30_000 } = this.#settings;
+    const abort = new AbortController();
+    const timer = this.#platform.setTimeout(() => abort.abort(), within);
+    let status;
+    let answer = null;
+    try {
+      const response = await this.#platform.fetch(`${base.replace(/\/+$/, "")}/sce-mesh/login/${own}`, {
+        ...this.#platform.fetchInit,
+        method: "GET",
+        redirect: "error",
+        signal: abort.signal,
+      });
+      status = response.status;
+      if (status === 200) answer = await response.json();
+    } catch (error) {
+      throw new NodeRefused("unreachable", `the server did not answer: ${error?.message ?? error}`);
+    } finally {
+      this.#platform.clearTimeout(timer);
+    }
+    if (status === 503) {
+      throw new NodeRefused("provider-away", "the server does not reach its identity provider now");
+    }
+    const login = signInOf(answer);
+    if (login === null) {
+      throw new NodeRefused("no-sign-in", `the server answered ${status} and nothing to sign a person in with`);
+    }
+    return login;
+  }
+
+  /**
+   * The address to send a person to, `{ address }`, for the first person and for the next: whoever
+   * stands goes on until the new proof is confirmed (points 1 to 3). It is the same in every page of
+   * the origin for as long as the offer waits, and the node goes nowhere itself. `fresh` asks for a
+   * new authentication, as after a sign-out. While a code waits for the server's word it answers what
+   * becomes of that one instead, `{ event }`.
+   */
+  async signIn({ fresh = false } = {}) {
+    this.#refuseWithoutPeople();
+    let login = null;
+    for (;;) {
+      const outcome = this.#next(({ tell }) => OUTCOMES.includes(tell));
+      const moved = this.#next(({ tell }) => tell === "offered" || tell === "signed_out");
+      try {
+        const drawn = { nonce: this.#secret(), state: this.#secret(), verifier: this.#secret() };
+        const now = this.#platform.now();
+        const { answer: trip } = await this.#change(steps.ask({ ...drawn, fresh, now, login }));
+        if (trip === null) {
+          login = await this.#signInWith();
+          continue;
+        }
+        this.#moveTrip();
+        // The core is asked again each time, by whichever page speaks now: a trip it has it goes on with.
+        if (trip.code !== null) return { event: await outcome.event };
+        if (trip.incarnation !== null) {
+          return { address: await addressOf(trip, this.#platform.crypto.subtle) };
+        }
+        await moved.event;
+      } finally {
+        outcome.cancel();
+        moved.cancel();
+      }
+    }
+  }
+
+  /** How many envelopes the store holds that the server does not (point 9). */
+  async uncarried() {
+    if (this.#closed) throw new NodeRefused("closed", "the node was closed");
+    return (await this.#store.outbox()).length;
+  }
+
+  /**
+   * Sign the person out (point 9): the store lets go of the incarnation, of the trip and of all it
+   * kept under them, in any page and without a network; the machine and what the page shows end;
+   * and the server is told, which nothing waits for. Refused as `uncarried`, with their `count`,
+   * while the store holds envelopes the server does not, unless `discard` says that they may go.
+   * Answers the address that signs them out at their provider, or null: whether to go there is the
+   * page's to decide.
+   */
+  async signOut({ discard = false } = {}) {
+    this.#refuseWithoutPeople();
+    const id = this.#secret();
+    const told = this.#next(({ tell }) => tell === "signed_out");
+    try {
+      let changed;
+      const done = await this.#storeTask(async () => {
+        changed = await this.#change(steps.signedOut({ discard }));
+      });
+      if (!done) throw new NodeRefused("store", "the node's store did not let go of the person");
+      const { answer, dropped, values } = changed;
+      if (answer === null) return null;
+      if (answer.uncarried > 0) {
+        const refused = new NodeRefused(
+          "uncarried",
+          `the server does not hold ${answer.uncarried} of the envelopes the node accepted`,
+        );
+        refused.count = answer.uncarried;
+        throw refused;
+      }
+      const out = {
+        id,
+        incarnations: answer.incarnations,
+        envelopes: dropped.map(({ bytes }) => bytes),
+        numbers: dropped.map(({ number }) => number),
+        values,
+      };
+      if (this.leading) this.#leave(out);
+      else {
+        this.#channel.postMessage({ kind: "signed-out", out });
+        // The page that speaks tells it, with the snapshot its machine ends with. Where it does not
+        // answer, or this page speaks by now, this one does.
+        const late = this.#platform.setTimeout(() => {
+          if (this.leading) this.#leave(out);
+          else this.#publish(this.#signedOutOf(out), true, id);
+        }, SPEAKS_MS);
+        await told.event.catch(() => {});
+        this.#platform.clearTimeout(late);
+      }
+      return answer.logout;
+    } finally {
+      told.cancel();
+    }
+  }
+
+  /** The tell of the sign-out `out`. */
+  #signedOutOf({ envelopes, values }) {
+    return { tell: "signed_out", peer: this.#settings.server, envelopes, values };
+  }
+
+  /**
+   * This page speaks, and the store let go of `out`: the machine and what is shown end, and the
+   * server is told of each incarnation, an exchange that goes on past the page.
+   */
+  #leave(out) {
+    if (!this.#client || this.#stopping) return;
+    for (const number of out.numbers) this.#given.delete(number);
+    this.#end(this.#signedOutOf(out), out.id);
+    this.#step(() => this.#client.leave(JSON.stringify(out.incarnations)));
+  }
+
+  /**
+   * A person came back with `redirect`, what `takeRedirect()` answered (point 4): the store compares
+   * and spends its `state`, and the page that speaks sends the code.
+   */
+  async #returned({ state, code = null, iss = null, error = null }) {
+    const peer = this.#settings.server;
+    let ours = false;
+    if (this.#actsForPeople()) {
+      const back = { state, code, iss, now: this.#platform.now() };
+      ours = (await this.#change(steps.returned(back))).answer;
+    }
+    if (!ours) this.#emit({ tell: "stale", peer });
+    else if (code !== null) this.#moveTrip();
+    else if (error === "access_denied") this.#publish({ tell: "cancelled", peer });
+    else this.#publish({ tell: "not_signed_in", peer, error });
+  }
+
+  /** The trip in the store moved: the page that speaks goes on with it, and whoever waits reads it. */
+  #moveTrip() {
+    if (this.leading) this.#followTrip();
+    else this.#channel.postMessage({ kind: "trip" });
+  }
+
+  /** Give the core what the trip in the store waits for. */
+  #followTrip() {
+    return this.#storeTask(async () => {
+      if (this.#actsForPeople()) this.#goOn((await this.#store.membership()).proving);
+    });
+  }
+
+  /** What `trip` waits for is the core's to ask: its join, or the server's word on its code. */
+  #goOn(trip) {
+    if (!this.#client || this.#stopping || !trip || !this.#actsForPeople()) return;
+    if (trip.code !== null) {
+      this.#step(() => this.#client.prove(trip.incarnation, proofOf(trip), this.#platform.now()));
+    } else if (trip.incarnation === null) {
+      this.#step(() => this.#client.signIn(trip.nonce, trip.fresh));
+    }
+  }
+
+  /** The core was offered `incarnation` for the join of `nonce`, and `challenge` is its proof's. */
+  #offered({ nonce, incarnation, challenge }) {
+    this.#storeTask(async () => {
+      const drawn = { state: this.#secret(), verifier: this.#secret(), now: this.#platform.now() };
+      await this.#change(steps.offered({ nonce, incarnation, challenge, ...drawn }));
+      this.#wakeWaiters({ tell: "offered" });
+      this.#channel?.postMessage({ kind: "offered" });
+    });
+  }
+
+  /** The server's word on the proof of `incarnation`, `tell`: the store has it before the page. */
+  #judged(tell, incarnation) {
+    const step = tell === "offer_ended" ? steps.ended(incarnation) : steps.refused(incarnation);
+    this.#storeTask(() => this.#change(step)).then(() =>
+      this.#publish({ tell, peer: this.#settings.server }),
+    );
+  }
+
+  /**
+   * The server answered for the person of `incarnation` for the first time since this node started,
+   * or since the page's clock had their time over (point 7): what the store kept of theirs is shown,
+   * by a machine made for them.
+   */
+  #stands(incarnation) {
+    const { until, person_ms } = this.#person;
+    const left = until - this.#platform.now();
+    const for_ms = left > 0 ? Math.min(left, person_ms) : null;
+    this.#publish({ tell: "signed_in", peer: this.#settings.server, incarnation, for_ms });
+    if (!this.#machine) this.#startMachine();
+    this.#storeTask(async () => {
+      const restored = await this.#store.restored();
+      if (this.#standing?.incarnation === restored.membership.incarnation) this.#presentKept(restored);
+    });
+  }
+
+  /**
+   * Whoever the values shown are of is there no more (point 8), and the store let go already, but
+   * where the page's clock alone says so. The machine takes the fence, what it sends then going
+   * nowhere; the snapshot it ends with is told; it is ended and the port gives null; and `event` is
+   * told, `id` naming a sign-out.
+   */
+  #end(event, id = null, unknown = event.envelopes) {
+    if (this.#machine) {
+      this.#ending = true;
+      this.#tellMachine({ tell: "fenced", peer: event.peer, envelopes: unknown.map(toBase64) });
+      this.#ending = false;
+    }
+    this.#endMachine();
+    this.#publish(event, true, id);
+  }
+
+  /** Nothing is shown from now on, and no clock runs for whoever was. */
+  #showNothing() {
+    this.#standing = null;
+    this.#watch();
+    if (this.#snapshot !== null) this.#show(null);
+    for (const value of [...this.#values.keys()]) this.#present(value, null);
+  }
+
+  /**
+   * Hold the person shown to the time they have by the page's clock (point 7), which is read again
+   * every while: a timer of a device that slept is late. The page that speaks ends it, and another
+   * one a little later, should the first not answer.
+   */
+  #watch() {
+    if (this.#standingTimer !== null) this.#platform.clearTimeout(this.#standingTimer);
+    this.#standingTimer = null;
+    const until = this.#standing?.until ?? null;
+    if (until === null || this.#closed) return;
+    const left = until + (this.leading ? 0 : SPEAKS_MS) - this.#platform.now();
+    if (left > 0) {
+      this.#standingTimer = this.#platform.setTimeout(() => {
+        this.#standingTimer = null;
+        this.#watch();
+      }, Math.min(left, CLOCK_MS));
+      return;
+    }
+    const over = { tell: "person_ended", peer: this.#settings.server, by: "clock", envelopes: [], values: [] };
+    if (!this.leading) {
+      this.#tell(over, true);
+      return;
+    }
+    const { incarnation } = this.#standing;
+    this.#standing = { incarnation, until: null, over: true };
+    this.#storeTask(async () => {
+      const waiting = (await this.#store.outbox()).map(({ bytes }) => bytes);
+      if (this.#standing?.incarnation !== incarnation || !this.#client) return;
+      this.#step(() => this.#client.lapsed());
+      this.#end(over, null, waiting);
+    });
+  }
+
+  /** Tell a page that opened what this one, which speaks, shows. */
+  #sayWhatIsShown() {
+    const standing = this.#standing?.over === false ? this.#standing : null;
+    this.#channel?.postMessage({
+      kind: "shown",
+      standing,
+      needed: this.#needed && standing === null,
+      snapshot: this.#snapshot,
+      values: [...this.#values],
+    });
+  }
+
+  /** What the page that speaks shows as this one opened, this one shows too. */
+  #showWhatIsShown({ standing, needed, snapshot, values }) {
+    this.#asking = false;
+    const peer = this.#settings.server;
+    if (needed) this.#tell({ tell: "person_needed", peer });
+    if (standing !== null && standing.incarnation !== this.#standing?.incarnation) {
+      const for_ms = standing.until === null ? null : Math.max(0, standing.until - this.#platform.now());
+      this.#tell({ tell: "signed_in", peer, incarnation: standing.incarnation, for_ms });
+    }
+    if (snapshot !== null) this.#show(snapshot);
+    for (const [value, data] of values) {
+      this.#tell({ tell: "notified", peer, value, data: JSON.parse(data) });
+    }
   }
 
   /**
@@ -982,6 +1719,17 @@ class BrowserNode {
         this.#presenting.push({ event: { tell: "unsubscribed", peer, value, words }, change: [value, null] });
         return;
       }
+      case "offered":
+        return this.#offered(effect);
+      case "signed_in":
+        return this.#stands(effect.incarnation);
+      case "proof_refused":
+      case "not_fresh":
+      case "offer_ended":
+        return this.#judged(effect.tell, effect.incarnation);
+      // Published once the store let go of the incarnation too (`#kept`).
+      case "person_ended":
+        return;
       case "held":
         return this.#keepHeld(effect.held);
       case "refused":
@@ -990,8 +1738,10 @@ class BrowserNode {
         // What the page accepted stays the node's to carry until its server holds it (D6): it
         // goes to the core again, which carries it after the lane's wait. A node that stops
         // leaves it in the store for the page that speaks next.
+        // One the store let go of since goes nowhere.
         if (this.#stopping) return;
         const bytes = fromBase64(effect.envelope);
+        if (![...this.#given.values()].some((given) => sameBytes(given, bytes))) return;
         return this.#step(() => this.#client.transmitted(bytes));
       }
       default: {
@@ -1076,9 +1826,20 @@ class BrowserNode {
     if (this.#closed) throw new NodeRefused("closed", "the node was closed");
     if (this.leading && this.#machine) {
       this.#machineStep(() => this.#machine.raise(name, data ?? "", this.#platform.now()));
+    } else if (this.leading || (this.#actsForPeople() && this.#snapshot === null)) {
+      throw new NodeRefused("unjoined", "the node runs no machine until the person it acts for stands");
     } else {
       this.#channel.postMessage({ kind: "raise", name, data });
     }
+  }
+
+  /** The machine runs no more, and what it had to send goes nowhere. */
+  #endMachine() {
+    if (this.#machineTimer !== null) this.#platform.clearTimeout(this.#machineTimer);
+    this.#machineTimer = null;
+    this.#machine?.free();
+    this.#machine = null;
+    this.#outgoing = { envelopes: [], sending: false };
   }
 
   /** Give the machine the input `give` makes, after every input before it and its effects. */
@@ -1106,8 +1867,9 @@ class BrowserNode {
 
   /** Carry out one effect of the machine's step (`sce_rust_mesh::page`). */
   #machineEffect(effect) {
+    if (this.#ending && effect.snapshot === undefined) return;
     if (effect.send !== undefined) {
-      this.#outgoing.push(fromBase64(effect.send));
+      this.#outgoing.envelopes.push(fromBase64(effect.send));
       this.#sendOutgoing();
     } else if (effect.subscribe !== undefined) {
       const { value, session_key: sessionKey, ends } = effect.subscribe;
@@ -1136,21 +1898,23 @@ class BrowserNode {
    * until the node is joined again.
    */
   #sendOutgoing() {
-    if (this.#sending) return;
-    this.#sending = true;
+    const outgoing = this.#outgoing;
+    if (outgoing.sending) return;
+    outgoing.sending = true;
     (async () => {
       try {
-        while (this.#outgoing.length > 0 && !this.#closed) {
+        // A machine that was ended has nothing more to send.
+        while (outgoing.envelopes.length > 0 && outgoing === this.#outgoing && !this.#closed) {
           try {
-            await this.accept(this.#outgoing[0]);
+            await this.accept(outgoing.envelopes[0]);
           } catch (error) {
             if (error instanceof NodeRefused && error.code === "unjoined") return;
             console.error("the node did not accept what its machine sent", error);
           }
-          this.#outgoing.shift();
+          outgoing.envelopes.shift();
         }
       } finally {
-        this.#sending = false;
+        outgoing.sending = false;
       }
     })();
   }
@@ -1195,11 +1959,15 @@ class BrowserNode {
       default:
         return;
     }
-    this.#machineStep(() => this.#machine.told(JSON.stringify(tell), this.#platform.now()));
+    this.#tellMachine(tell);
     if (event.tell === "arrived") this.held(event.mark);
   }
 
-  /** The machine's snapshot `snapshot`, its JSON text, is the one the port gives. */
+  #tellMachine(tell) {
+    this.#machineStep(() => this.#machine.told(JSON.stringify(tell), this.#platform.now()));
+  }
+
+  /** The machine's snapshot `snapshot`, its JSON text, is the one the port gives; null for none. */
   #show(snapshot) {
     this.#snapshot = snapshot;
     for (const listener of this.#snapshotListeners) {
@@ -1211,9 +1979,10 @@ class BrowserNode {
     }
   }
 
-  /** The node presents `data`, the JSON text, of the value `value`. */
+  /** The node presents `data`, the JSON text, of the value `value`, or with null nothing of it. */
   #present(value, data) {
-    this.#values.set(value, data);
+    if (data === null) this.#values.delete(value);
+    else this.#values.set(value, data);
     for (const listener of this.#valueListeners.get(value) ?? []) {
       try {
         listener(data);
@@ -1249,14 +2018,17 @@ class BrowserNode {
     lane.abort = abort;
     // A node that stops carries nothing more: an exchange its core began while it stopped ends
     // at once, and the core then ends the lane.
-    if (this.#stopping) abort.abort(new DOMException("closed", "AbortError"));
+    lane.leaves = method === "DELETE";
+    if (this.#stopping && !lane.leaves) abort.abort(new DOMException("closed", "AbortError"));
     let timedOut = false;
     const over = () => {
       timedOut = true;
       abort.abort(new DOMException("the exchange took longer than its bound", "TimeoutError"));
     };
-    let timer = this.#platform.setTimeout(over, timeout_ms);
-    const ends = this.#platform.now() + timeout_ms;
+    // The leave of whoever signed out keeps a node that closes for a moment and no longer.
+    const bound = this.#stopping ? Math.min(timeout_ms, LEAVES_MS) : timeout_ms;
+    let timer = this.#platform.setTimeout(over, bound);
+    const ends = this.#platform.now() + bound;
     // The core may shorten the bound of an exchange under way (`within`), and never lengthens it.
     lane.within = (ms) => {
       if (this.#platform.now() + ms >= ends) return;
@@ -1267,6 +2039,7 @@ class BrowserNode {
       this.#platform.clearTimeout(timer);
       lane.abort = null;
       lane.within = null;
+      lane.leaves = false;
     };
     const init = {
       ...this.#platform.fetchInit,
@@ -1277,7 +2050,7 @@ class BrowserNode {
     };
     // A leave carries nothing and is to outlive the page (docs/adr/0117, point 9 of the amendment
     // of 2026-12-27).
-    if (method === "DELETE") init.keepalive = true;
+    if (lane.leaves) init.keepalive = true;
     else init.body = fromBase64(body);
     this.#platform
       .fetch(url, init)

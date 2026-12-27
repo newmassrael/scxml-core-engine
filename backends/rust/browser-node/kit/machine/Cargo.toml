@@ -53,6 +53,8 @@ sce-rust-crypto = { path = "../../../crypto" }
 tokio = { version = "1", default-features = false, features = ["net", "rt", "rt-multi-thread", "time"] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 serde_json = "1"
+# The kit's identity provider judges the verifier a code is redeemed with (RFC 7636, section 4.6).
+sha2.workspace = true
 
 [build-dependencies]
 # The generator, with its commands (`cli`): the build script writes the machines, the tree

@@ -63,6 +63,8 @@ try {
       proxy: async (open) => served.setOpen(open),
       answer: async (status) => served.setAnswer(status),
       end: async (member) => JSON.parse(await served.end(member)),
+      provider: async (words) => JSON.parse(await served.provider(words)),
+      loseProof: async () => served.loseProof(),
     },
   });
   status = printReport(report);

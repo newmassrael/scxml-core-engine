@@ -687,7 +687,9 @@ program reads it once at its start, from the JSON file its one argument names:
   - The provider is asked for nothing before the first page or proof, so one that is away stops no start. What it cannot
     do is said on the server's standard error, once a minute at most, and counted (section 10.3).
   - A page reads where to send the person, and with what, from `GET <base_path>/sce-mesh/login/<machine>` (SCE_MESH.md
-    section 22.4).
+    section 22.4); a browser node does so in `signIn()`. The page the person comes back to, `redirect`, has the code in its
+    address until `takeRedirect()` ran: serve it with `Referrer-Policy: no-referrer`, and keep the query of that address
+    out of the access log of whatever serves it. A code is of no use without the verifier the browser keeps.
 - **Some values are settled by the first start** (ADR 0116, the amendment of 2026-12-27): what the store keeps is of
   them, so a later start that brings another is refused with the status 78, which says both and the two ways out: the old
   value again, or the new one for good. They are the `issuer` and

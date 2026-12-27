@@ -10,10 +10,7 @@
 // shell's IndexedDB store's is: what it reads and what it writes in one turn of the event loop.
 // In a browser the kit runs on the platform's own.
 
-import { heldWith } from "../js/node.mjs";
-
-/** What a store that holds no membership holds. */
-const NO_MEMBERSHIP = Object.freeze({ incarnation: null, nonce: null });
+import { heldWith, membershipOf } from "../js/node.mjs";
 
 /** A function that opens the store of a name, one store per name, in this process's memory. */
 export function memoryStores() {
@@ -21,7 +18,7 @@ export function memoryStores() {
   return async (name) => {
     let held = stores.get(name);
     if (!held) {
-      held = { pair: undefined, outbox: new Map(), next: 1, membership: NO_MEMBERSHIP, values: null };
+      held = { pair: undefined, outbox: new Map(), next: 1, membership: membershipOf(null), values: null };
       stores.set(name, held);
     }
     return memoryStore(held);
@@ -37,12 +34,13 @@ function memoryStore(held) {
       if (held.pair === undefined) held.pair = pair;
       return held.pair;
     },
-    async accept(envelope, numbered = null) {
+    async accept(envelope, numbered = null, standing = null) {
       const { membership } = held;
       let row = { bytes: Uint8Array.from(envelope), incarnation: null, sequence: null };
       if (numbered !== null) {
-        if (membership.incarnation === null) return null;
-        const next = membership.next ?? 1;
+        const answered = !membership.person || membership.incarnation === standing;
+        if (membership.incarnation === null || !answered) return null;
+        const { next } = membership;
         const stamped = numbered(Uint8Array.from(envelope), next);
         row = { bytes: Uint8Array.from(envelope), incarnation: membership.incarnation, sequence: null };
         if (stamped !== undefined) {
@@ -75,38 +73,23 @@ function memoryStore(held) {
       if (held.membership.incarnation === null) return;
       held.values = heldWith(held.values, held.membership.incarnation, heldText, structuredClone(changes));
     },
-    async keepNonce(nonce) {
-      if (held.membership.incarnation === null && held.membership.nonce === null) {
-        held.membership = { incarnation: null, nonce };
-      }
-      return { ...held.membership };
-    },
-    async keepOffer(incarnation, nonce) {
+    async change(step) {
       const { membership } = held;
-      if (membership.incarnation !== null || membership.nonce !== nonce) {
-        return { kept: { ...membership }, recorded: false };
-      }
-      held.membership = { incarnation, nonce: null, next: 1 };
-      return { kept: { ...held.membership }, recorded: true };
-    },
-    async keepFenced(incarnation) {
-      if (held.membership.incarnation !== incarnation) {
-        return { kept: { ...held.membership }, ended: false, dropped: [], values: [] };
-      }
-      held.membership = NO_MEMBERSHIP;
-      let values = [];
-      if (held.values?.incarnation === incarnation) {
-        values = Object.keys(held.values.presented);
-        held.values = null;
-      }
-      const dropped = [];
-      for (const [number, entry] of [...held.outbox]) {
-        if (entry.incarnation === incarnation) {
-          dropped.push({ number, bytes: Uint8Array.from(entry.bytes) });
+      const under = [...held.outbox].filter(([, entry]) => entry.incarnation === membership.incarnation);
+      const made = step(membership, under.length);
+      const changed = { kept: made.membership ?? membership, answer: made.answer, dropped: [], values: [] };
+      held.membership = changed.kept;
+      if (made.letsGo && membership.incarnation !== null) {
+        for (const [number, entry] of under) {
+          changed.dropped.push({ number, bytes: Uint8Array.from(entry.bytes) });
           held.outbox.delete(number);
         }
+        if (held.values?.incarnation === membership.incarnation) {
+          changed.values = Object.keys(held.values.presented);
+          held.values = null;
+        }
       }
-      return { kept: { ...held.membership }, ended: true, dropped, values };
+      return changed;
     },
     async release(numbers) {
       for (const number of numbers) held.outbox.delete(number);

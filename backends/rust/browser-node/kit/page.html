@@ -41,6 +41,11 @@
         },
         end: async (member) =>
           (await fetch(`/kit/end?member=${encodeURIComponent(member)}`, { method: "POST" })).json(),
+        provider: async (words) =>
+          (await fetch(`/kit/provider?${new URLSearchParams(words)}`, { method: "POST" })).json(),
+        loseProof: async () => {
+          await fetch("/kit/lose", { method: "POST" });
+        },
       },
     });
   } catch (error) {

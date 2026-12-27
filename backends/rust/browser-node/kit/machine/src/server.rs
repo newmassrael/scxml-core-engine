@@ -13,9 +13,21 @@
 //! first exchange answered `200`, holds each request to the freshness step of `FRESH_MS`, signs
 //! every answer as `kit` with a key it draws when it starts, listens on a loopback port without
 //! TLS and prints one line of JSON before it serves: `{"port", "key_id", "public_key",
-//! "fresh_ms"}`. A line `end <member>` on its standard input ends the incarnation `<member>`
-//! (`viewer/<id>`) is a member under, as a lease that runs out ends it, and prints `{"ended",
-//! "incarnations"}`.
+//! "fresh_ms"}`.
+//!
+//! An instance of `viewer` may act for a person (docs/adr/0117, the amendment of 2026-12-27),
+//! whose proof is the code of an identity provider of the kit's own, which is this program too: it
+//! gives a code for what a page's address asked, redeems it once, and answers the server of whom
+//! and of when it was given.
+//!
+//! Each line on its standard input is a command, answered by one line of JSON:
+//!
+//! - `end <member>` ends the incarnation `<member>` (`viewer/<id>`) is a member under, as a lease
+//!   that runs out ends it: `{"ended", "incarnations"}`;
+//! - `authorize <nonce> <code_challenge> <person> <ago_ms>` has the provider answer an address of
+//!   these two parameters for `<person>`, whom it asked `<ago_ms>` ago: `{"code"}`;
+//! - `provider away` and `provider here`: the server does not reach its provider, or does again:
+//!   `{"provider"}`.
 
 // A page's build of this crate (wasm32) is the module the page loads, and has no server.
 #[cfg(target_arch = "wasm32")]
@@ -29,10 +41,11 @@ fn main() {
 /// The server, on the host.
 #[cfg(not(target_arch = "wasm32"))]
 mod host {
+    use std::collections::BTreeMap;
     use std::io::{BufRead, Write};
     use std::mem::MaybeUninit;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock, PoisonError};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -42,6 +55,9 @@ mod host {
     use sce_rust_crypto::ed25519::KeyPair;
     use sce_rust_crypto::random::SystemRandom;
     use sce_rust_mesh::endpoint::Environment;
+    use sce_rust_mesh::https::principal::{
+        Awaited, IdentityProof, Login, PersonProof, ProofError, ProofRefused, SignIn, Unjudged,
+    };
     use sce_rust_mesh::https::server::{
         Authenticator, Durability, HttpsServer, Judgement, KeyPins, MailboxTransport,
         MemoryCredentials, ResponseSigner, ServerHost, ServerSettings,
@@ -51,7 +67,8 @@ mod host {
     use sce_rust_mesh::pool::{Pool, PoolConfig, PoolStores};
     use sce_rust_mesh::served::{Served, SessionHost};
     use sce_rust_runtime::Engine;
-    use sce_rust_session_store::{MembershipStore, MemoryStore, Revocation, Tenure};
+    use sce_rust_session_store::{MembershipStore, MemoryStore, Person, Revocation, Tenure};
+    use sha2::{Digest, Sha256};
     use tokio::net::TcpListener;
 
     /// The freshness step every request is held to, as the echo server's.
@@ -62,6 +79,119 @@ mod host {
 
     /// The id a client's trust set knows the server's key by.
     const KEY_ID: &str = "kit";
+
+    /// How long an offer waits for its proof, and how long a person then stands: longer than a case
+    /// of the kit, and shorter than the skew of a clock the server takes, so that a page whose clock
+    /// is set forward by either still speaks.
+    const LOGIN: Login = Login {
+        login_ms: 60_000,
+        person_ttl_ms: 120_000,
+        proof: PersonProof::Accepted,
+    };
+
+    /// How old an authentication the server takes of a person who was not asked anew.
+    const MAX_AGE_MS: u64 = 86_400_000;
+
+    /// The identity provider of the kit, and the server's port of it.
+    #[derive(Default)]
+    struct Provider {
+        away: AtomicBool,
+        given: Mutex<BTreeMap<String, Given>>,
+    }
+
+    /// What a code was given for.
+    struct Given {
+        nonce: String,
+        code_challenge: String,
+        person: String,
+        proved_ms: u64,
+    }
+
+    impl Provider {
+        /// The code for an address of `nonce` and `code_challenge`, answered by `person`, who was
+        /// asked `ago_ms` ago.
+        fn authorize(
+            &self,
+            nonce: &str,
+            code_challenge: &str,
+            person: &str,
+            ago_ms: u64,
+        ) -> String {
+            let mut given = self.given.lock().unwrap_or_else(PoisonError::into_inner);
+            let code = format!("code-{}-{}", wall_ms(), given.len());
+            given.insert(
+                code.clone(),
+                Given {
+                    nonce: nonce.to_string(),
+                    code_challenge: code_challenge.to_string(),
+                    person: person.to_string(),
+                    proved_ms: wall_ms().saturating_sub(ago_ms),
+                },
+            );
+            code
+        }
+
+        fn reached(&self) -> Result<(), Unjudged> {
+            if self.away.load(Ordering::Relaxed) {
+                return Err(Unjudged::Unreachable);
+            }
+            Ok(())
+        }
+    }
+
+    impl IdentityProof for Provider {
+        fn verify(
+            &self,
+            proof: &[u8],
+            awaited: &Awaited<'_>,
+            now_ms: u64,
+        ) -> Result<Person, ProofError> {
+            self.reached().map_err(ProofError::Unavailable)?;
+            let proof: serde_json::Value =
+                serde_json::from_slice(proof).map_err(|_| ProofRefused::Malformed)?;
+            let (Some(code), Some(verifier)) =
+                (proof["code"].as_str(), proof["code_verifier"].as_str())
+            else {
+                return Err(ProofRefused::Malformed.into());
+            };
+            // RFC 6749, section 4.1.2: a code is redeemed once, whatever comes of it.
+            let given = self
+                .given
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(code)
+                .ok_or(ProofRefused::Code)?;
+            if URL_SAFE_NO_PAD.encode(Sha256::digest(verifier)) != given.code_challenge {
+                return Err(ProofRefused::Code.into());
+            }
+            if given.nonce != awaited.challenge.text() {
+                return Err(ProofRefused::Challenge.into());
+            }
+            if !awaited.takes(given.proved_ms, MAX_AGE_MS, 0, now_ms) {
+                return Err(ProofRefused::NotFresh.into());
+            }
+            Ok(Person {
+                issuer: "https://id.example".to_string(),
+                subject: given.person,
+                proved_ms: given.proved_ms,
+                method: "code".to_string(),
+            })
+        }
+
+        fn sign_in(&self, _now_ms: u64) -> Result<Option<SignIn>, Unjudged> {
+            self.reached()?;
+            Ok(Some(SignIn {
+                authorization_endpoint: "https://id.example/authorize?tenant=kit".to_string(),
+                parameters: vec![
+                    ("response_type", "code".to_string()),
+                    ("client_id", KEY_ID.to_string()),
+                    ("code_challenge_method", "S256".to_string()),
+                    ("max_age", (MAX_AGE_MS / 1_000).to_string()),
+                ],
+                logout: Some("https://id.example/end?client_id=kit".to_string()),
+            }))
+        }
+    }
 
     /// What the session of `kit` is given: nothing but its machine, which serves no operation of a
     /// host.
@@ -212,6 +342,11 @@ mod host {
         .expect("a server");
         let store = Arc::new(MemoryStore::new());
         server.keep_members(Arc::clone(&store) as Arc<dyn MembershipStore>, &KIT);
+        let provider = Arc::new(Provider::default());
+        server.keep_principals(
+            Arc::clone(&provider) as Arc<dyn IdentityProof>,
+            [(OPEN.to_string(), LOGIN)],
+        );
         let pool = Pool::new(
             KIT,
             PoolConfig {
@@ -258,17 +393,30 @@ mod host {
             let Ok(line) = line else {
                 break;
             };
-            let Some(member) = line.trim().strip_prefix("end ") else {
-                eprintln!("not a command: {line}");
-                continue;
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let answer = match words.as_slice() {
+                ["end", member] => {
+                    let ended = store
+                        .end_revoked(Revocation::Instance(member))
+                        .map(|ended| ended.len());
+                    serde_json::json!({ "ended": member, "incarnations": ended.ok() })
+                }
+                ["authorize", nonce, code_challenge, person, ago_ms] => {
+                    let ago_ms = ago_ms.parse().unwrap_or(0);
+                    let code = provider.authorize(nonce, code_challenge, person, ago_ms);
+                    serde_json::json!({ "code": code })
+                }
+                ["provider", word @ ("away" | "here")] => {
+                    provider.away.store(*word == "away", Ordering::Relaxed);
+                    serde_json::json!({ "provider": word })
+                }
+                _ => {
+                    // Answered all the same, so that whoever asks by this line does not wait.
+                    eprintln!("not a command: {line}");
+                    serde_json::Value::Null
+                }
             };
-            let ended = store
-                .end_revoked(Revocation::Instance(member))
-                .map(|ended| ended.len());
-            println!(
-                "{}",
-                serde_json::json!({ "ended": member, "incarnations": ended.ok() })
-            );
+            println!("{answer}");
             std::io::stdout().flush().expect("stdout is open");
         }
         match runtime.block_on(serving) {

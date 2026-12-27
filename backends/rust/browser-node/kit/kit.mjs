@@ -25,10 +25,14 @@
 //              server that refuses them does, or, with null, pass them on again
 //              { end(member) }: end the incarnation the member (`<machine>/<id>`) of the open
 //              machine the server binds stands under, as a lease that runs out ends it
+//              { provider({ nonce, code_challenge, person, ago_ms }) }: the code the identity
+//              provider of the chain's server gives for an address, answered by `person`, whom it
+//              asked `ago_ms` ago; { provider({ reached: 0 | 1 }) }: whether that server reaches it
+//              { loseProof() }: the server takes the next proof and its answer is lost
 //
 // Each case answers nothing or throws why; `runKit` answers one row per case.
 
-import { startNode, NodeRefused } from "../js/node.mjs";
+import { startNode, NodeRefused, steps, takeRedirect } from "../js/node.mjs";
 
 const WAIT_MS = 20_000;
 const SERVER = "kit";
@@ -198,6 +202,105 @@ async function membershipOf(env, instance) {
   }
 }
 
+// ── A person behind an instance of the chain (docs/adr/0117, the amendment of 2026-12-27) ───────
+
+/** How long the server of the chain has an offer wait, and a person stand (`kit/machine`). */
+const OFFER_MS = 60_000;
+const PERSON_MS = 120_000;
+
+/** The platform of a page whose clock is `ahead()` ms ahead of the host's. */
+function aheadBy(env, ahead) {
+  const platform = env.platform();
+  return { ...platform, now: () => platform.now() + ahead() };
+}
+
+/** What a page raised, or asked, was refused for: the code, or what it threw, or null. */
+async function refusalOf(asked) {
+  try {
+    await asked();
+    return null;
+  } catch (error) {
+    return error instanceof NodeRefused ? error.code : String(error);
+  }
+}
+
+/** A page of the instance `instance` of the chain, which acts for people, with its surface. */
+async function pageOf(env, instance, { redirect = null, platform = env.platform(), person = "required" } = {}) {
+  const seen = recorder();
+  const node = await startNode({
+    settings: settingsOf(env, VIEWER, {
+      instance,
+      person,
+      verify: [{ id: env.chain.key_id, public_key: env.chain.public_key }],
+      subscribed: [{ value: BOARD, record: BOARD_RECORD }],
+    }),
+    platform,
+    Client: env.Client,
+    onEvent: seen.onEvent,
+    machine: env.kitMachine,
+    redirect,
+  });
+  const surface = env.surface.bind(node.port());
+  const [snapshots, values] = [recorder(), recorder()];
+  surface.subscribe(snapshots.onEvent);
+  surface.subscribeValue(BOARD, values.onEvent);
+  return { node, seen, surface, snapshots, values };
+}
+
+/** The parameters of the address `signIn` answers on the page `page`. */
+async function addressOf({ node }) {
+  const { address } = await node.signIn();
+  check(typeof address === "string", "signIn answered no address");
+  return new URL(address);
+}
+
+/**
+ * What a page takes of the address the person comes back to, whom their provider asked at
+ * `address`: the code it gives for `person`, or `answer` in its place.
+ */
+async function comeBack(env, address, { person = "ann", ago_ms = 0, answer = null } = {}) {
+  const { nonce, state, code_challenge } = Object.fromEntries(address.searchParams);
+  const given = answer ?? (await env.control.provider({ nonce, code_challenge, person, ago_ms }));
+  const query = new URLSearchParams({ ...given, state, error_description: "words of anybody" });
+  const replaced = [];
+  const redirect = takeRedirect({
+    location: { search: `?${query}`, pathname: "/home", hash: "#list" },
+    history: { state: { at: 1 }, replaceState: (...entry) => replaced.push(entry) },
+  });
+  check(
+    JSON.stringify(replaced) === JSON.stringify([[{ at: 1 }, "", "/home#list"]]),
+    `the address was left as ${JSON.stringify(replaced)}`,
+  );
+  check(!JSON.stringify(redirect).includes("words"), "the page took words of whoever made the address");
+  return redirect;
+}
+
+/** `person` signs in on the instance `instance`: the page they come back into, as they stand. */
+async function signedIn(env, instance, { person = "ann", from = null, ...options } = {}) {
+  const asking = from ?? (await pageOf(env, instance, options));
+  const redirect = await comeBack(env, await addressOf(asking), { person });
+  if (from === null) await asking.node.close();
+  const page = await pageOf(env, instance, { ...options, redirect });
+  const event = await page.seen.until(is("signed_in"), `${person} signed in`);
+  await page.snapshots.until((snapshot) => snapshot?.configuration.includes("idle"), "machine of the person");
+  return { ...page, event };
+}
+
+/** Whether the snapshots `told` end with one of `failed` requests undone and then with nothing. */
+function endsWith(told, failed) {
+  const [last, none] = told.slice(-2);
+  return none === null && last !== null && last !== undefined && last.variables.failed === failed;
+}
+
+/** Wait until the store of the page's node holds `count` envelopes its server does not. */
+async function untilUncarried({ node }, count) {
+  const late = Date.now() + WAIT_MS;
+  while ((await node.uncarried()) !== count) {
+    if (Date.now() > late) throw new Error(`the store does not hold ${count} envelopes`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 const CASES = [
   {
     // D2, D4, D6: the first request is refused for its freshness and signed again with the value
@@ -363,8 +466,9 @@ const CASES = [
       try {
         const none = await store.membership();
         check(none.incarnation === null && none.nonce === null, "a new store holds a membership");
-        check((await store.keepNonce("n1")).nonce === "n1", "the first nonce was not kept");
-        check((await store.keepNonce("n2")).nonce === "n1", "a second nonce took the first's place");
+        const nonce = async (text) => (await store.change(steps.nonce(text))).kept;
+        check((await nonce("n1")).nonce === "n1", "the first nonce was not kept");
+        check((await nonce("n2")).nonce === "n1", "a second nonce took the first's place");
         // A stand-in for the module's numbering: the number, after the bytes.
         const numbering = (bytes, n) => Uint8Array.from([...bytes, n]);
         check(
@@ -372,19 +476,19 @@ const CASES = [
           "a request was accepted under no incarnation",
         );
         check((await store.outbox()).length === 0, "the store kept a request it did not accept");
-        const other = await store.keepOffer("5", "n2");
+        const other = await store.change(steps.offer("5", "n2"));
         check(
-          !other.recorded && other.kept.incarnation === null && other.kept.nonce === "n1",
+          !other.answer && other.kept.incarnation === null && other.kept.nonce === "n1",
           "an offer to a join the store does not wait on was kept",
         );
-        const taken = await store.keepOffer("5", "n1");
+        const taken = await store.change(steps.offer("5", "n1"));
         check(
-          taken.recorded && taken.kept.incarnation === "5" && taken.kept.nonce === null,
+          taken.answer && taken.kept.incarnation === "5" && taken.kept.nonce === null,
           `the offer to the join the store waits on was not kept: ${JSON.stringify(taken)}`,
         );
-        check((await store.keepNonce("n3")).incarnation === "5", "a nonce was kept beside an incarnation");
-        const again = await store.keepOffer("6", null);
-        check(!again.recorded && again.kept.incarnation === "5", "an offer took an incarnation's place");
+        check((await nonce("n3")).incarnation === "5", "a nonce was kept beside an incarnation");
+        const again = await store.change(steps.offer("6", null));
+        check(!again.answer && again.kept.incarnation === "5", "an offer took an incarnation's place");
         await store.accept(envelopeOf(9), numbering);
         await store.accept(envelopeOf(10), numbering);
         const accepted = await store.outbox();
@@ -394,22 +498,22 @@ const CASES = [
             accepted.every((entry, at) => entry.bytes[entry.bytes.length - 1] === at + 1),
           `what was accepted is not numbered within the incarnation: ${JSON.stringify(accepted)}`,
         );
-        const stale = await store.keepFenced("4");
+        const stale = await store.change(steps.fenced("4"));
         check(
-          !stale.ended && stale.kept.incarnation === "5" && (await store.outbox()).length === 2,
+          stale.answer === null && stale.kept.incarnation === "5" && (await store.outbox()).length === 2,
           "the fence of another incarnation let go of the store's",
         );
-        const fenced = await store.keepFenced("5");
+        const fenced = await store.change(steps.fenced("5"));
         check(
-          fenced.ended && fenced.kept.incarnation === null && fenced.kept.nonce === null,
+          fenced.answer !== null && fenced.kept.incarnation === null && fenced.kept.nonce === null,
           "the fence of the store's incarnation did not let go of it",
         );
         check(
           fenced.dropped.length === 2 && (await store.outbox()).length === 0,
           "what was accepted under the incarnation a fence ended is still kept",
         );
-        await store.keepNonce("n4");
-        await store.keepOffer("6", "n4");
+        await nonce("n4");
+        await store.change(steps.offer("6", "n4"));
         await store.accept(envelopeOf(11), numbering);
         const [first] = await store.outbox();
         check(
@@ -437,10 +541,10 @@ const CASES = [
       const store = await env.platform().openStore(storeName(OPEN, unique(env)));
       try {
         check((await store.restored()).values === null, "a new store holds values");
-        await store.keepNonce("n1");
+        await store.change(steps.nonce("n1"));
         await store.keepValues("h0", [["board", { id: 0 }]]);
         check((await store.restored()).values === null, "values were kept under no incarnation");
-        await store.keepOffer("5", "n1");
+        await store.change(steps.offer("5", "n1"));
         await store.keepValues("h1", [["board", { id: 1 }]]);
         const taken = await store.restored();
         check(
@@ -457,14 +561,14 @@ const CASES = [
           values.held === "h3" && JSON.stringify(values.presented) === JSON.stringify({ board: { id: 2 } }),
           `the store does not present what was kept last: ${JSON.stringify(values)}`,
         );
-        const stale = await store.keepFenced("4");
+        const stale = await store.change(steps.fenced("4"));
         check(
-          !stale.ended && (await store.restored()).values !== null,
+          stale.answer === null && (await store.restored()).values !== null,
           "the fence of another incarnation deleted the values",
         );
-        const fenced = await store.keepFenced("5");
+        const fenced = await store.change(steps.fenced("5"));
         check(
-          fenced.ended && fenced.values.length === 1 && fenced.values[0] === "board",
+          fenced.answer !== null && fenced.values.length === 1 && fenced.values[0] === "board",
           `the fence did not answer the values it deleted: ${JSON.stringify(fenced.values)}`,
         );
         check((await store.restored()).values === null, "the store kept the values of the incarnation a fence ended");
@@ -721,6 +825,402 @@ const CASES = [
         stopValues();
         await env.control.proxy(true);
         await node.close();
+      }
+    },
+  },
+  {
+    // Points 1 to 5, 7 and 9: a page nobody signed in at makes no exchange and says so; each page
+    // of the origin is given the one address; the page that asked may be gone when the person
+    // returns into another; the machine is theirs, and nothing was shown before; a page opened later
+    // is told who stands and shown the same; the same return again is stale, to that page alone; and
+    // a sign-out in any page ends what each shows, last snapshot first, and says where the provider
+    // signs them out. The next sign-in asks for a new authentication, and a provider that gives an
+    // older one is told by name.
+    name: "a person signs in through any page and signs out of every one",
+    async run(env) {
+      const instance = unique(env);
+      const pages = [];
+      const open = async (options) => {
+        const page = await pageOf(env, instance, options);
+        pages.push(page);
+        return page;
+      };
+      try {
+        const first = await open();
+        await first.seen.until(is("person_needed"), "the word that a person is needed");
+        const before = await refusalOf(() => first.surface.raise({ name: "look" }));
+        check(before === "unjoined", `an event was raised before anybody stood: ${before}`);
+        const unsent = await refusalOf(() => first.node.accept(noteOf(1)));
+        check(unsent === "unjoined", `an envelope was accepted before anybody stood: ${unsent}`);
+        const address = await addressOf(first);
+        const parameters = Object.fromEntries(address.searchParams);
+        check(
+          address.origin === "https://id.example" && parameters.tenant === "kit" && parameters.client_id === "kit",
+          `the address is not the provider's: ${address}`,
+        );
+        check(
+          ["nonce", "state", "code_challenge"].every((name) => /^[A-Za-z0-9_-]{43}$/.test(parameters[name])) &&
+            parameters.code_challenge_method === "S256" &&
+            parameters.prompt === undefined,
+          `the address does not carry the trip: ${address}`,
+        );
+        const second = await open();
+        await second.seen.until(is("person_needed"), "the same word on a page opened later");
+        check((await addressOf(second)).href === address.href, "a second page was given another address");
+        await first.node.close();
+
+        const redirect = await comeBack(env, address);
+        const third = await open({ redirect });
+        for (const page of [second, third]) {
+          const event = await page.seen.until(is("signed_in"), "the word that the person stands");
+          check(event.for_ms > 0 && event.for_ms <= PERSON_MS, `they stand for ${event.for_ms} ms`);
+          await page.snapshots.until((snapshot) => snapshot?.configuration.includes("idle"), "machine at rest");
+          check(!page.snapshots.events.includes(null), "a page was told that nothing is shown");
+        }
+        await third.surface.raise({ name: "look" });
+        await third.snapshots.until((snapshot) => snapshot?.variables.answered === 1, "answer to the person");
+        const looked = await third.values.until((value) => value !== null, "value the person subscribes to");
+
+        const fourth = await open();
+        await fourth.seen.until(is("signed_in"), "the same word on a page opened later");
+        await fourth.snapshots.until((snapshot) => snapshot?.variables.answered === 1, "the same snapshot");
+        await fourth.values.until((value) => value?.looked >= looked.looked, "the same value");
+        await untilUncarried(fourth, 0);
+
+        const mark = second.seen.mark();
+        const again = await open({ redirect });
+        await again.seen.until(is("stale"), "the word that the return is of no trip");
+        check(!second.seen.events.slice(mark).some(is("stale")), "another page was told of the stale return");
+
+        const logout = await fourth.node.signOut();
+        check(logout === "https://id.example/end?client_id=kit", `the provider signs them out at ${logout}`);
+        for (const page of [second, third, fourth]) {
+          await page.seen.until(is("signed_out"), "the word that they signed out");
+          check(endsWith(page.snapshots.events, 0), "the last snapshot was not told before nothing was shown");
+          check(page.values.events.at(-1) === null, "a value of theirs is still shown");
+        }
+        const store = await env.platform().openStore(`sce-node/${SERVER}/${VIEWER}/${instance}`);
+        const kept = await store.restored();
+        store.close();
+        check(
+          kept.membership.incarnation === null && kept.membership.logout === null && kept.values === null,
+          `the store kept of whoever signed out ${JSON.stringify(kept)}`,
+        );
+        check((await fourth.node.signOut()) === null, "nobody stood, and somebody signed out");
+
+        const anew = await addressOf(second);
+        check(
+          anew.searchParams.get("prompt") === "login" && anew.searchParams.get("max_age") === "0",
+          `no new authentication is asked for: ${anew}`,
+        );
+        await open({ redirect: await comeBack(env, anew, { ago_ms: 3_600_000 }) });
+        await second.seen.until(is("not_fresh"), "the word that the provider did not ask again");
+        const next = await addressOf(second);
+        check(
+          next.searchParams.get("nonce") === anew.searchParams.get("nonce") &&
+            next.searchParams.get("state") !== anew.searchParams.get("state") &&
+            next.searchParams.get("code_challenge") !== anew.searchParams.get("code_challenge"),
+          "the offer that stands is not asked for with another state and verifier",
+        );
+        const [since, shown] = [second.seen.mark(), second.snapshots.mark()];
+        await open({ redirect: await comeBack(env, next, { person: "bob" }) });
+        await second.seen.until(is("signed_in"), "the word that the next person stands", since);
+        await second.snapshots.until((snapshot) => snapshot?.variables.answered === 0, "their own machine", shown);
+      } finally {
+        for (const { node } of pages) await node.close();
+      }
+    },
+  },
+  {
+    // Point 6: each way a trip ends without anybody signed in is told by its name, and the next
+    // address is good; a provider the server does not reach is told once, and the proof is judged
+    // when it is reached again; and an answer lost after the code was redeemed signs them in.
+    name: "whoever comes back is told what became of it",
+    async run(env) {
+      const instance = unique(env);
+      const page = await pageOf(env, instance);
+      const back = async (answer) => {
+        const redirect = await comeBack(env, await addressOf(page), { answer });
+        const mark = page.seen.mark();
+        const returned = await pageOf(env, instance, { redirect });
+        return { mark, returned };
+      };
+      try {
+        for (const [error, tell] of [
+          ["access_denied", "cancelled"],
+          ["login_required", "not_signed_in"],
+        ]) {
+          const { mark, returned } = await back({ error });
+          const event = await page.seen.until(is(tell), tell, mark);
+          check(tell === "cancelled" || event.error === error, `not signed in for ${event.error}`);
+          await returned.node.close();
+        }
+        // The server judges five proofs of one offer, and the sixth ends it.
+        for (const tell of [...Array(5).fill("proof_refused"), "offer_ended"]) {
+          const { mark, returned } = await back({ code: "never-given" });
+          await page.seen.until(is(tell), tell, mark);
+          await returned.node.close();
+        }
+
+        await env.control.provider({ reached: 0 });
+        const refused = await refusalOf(() => page.node.signIn());
+        check(refused === "provider-away", `a new trip was refused as ${refused}`);
+        await env.control.provider({ reached: 1 });
+        const address = await addressOf(page);
+        const redirect = await comeBack(env, address);
+        await env.control.provider({ reached: 0 });
+        const mark = page.seen.mark();
+        const returned = await pageOf(env, instance, { redirect });
+        await page.seen.until(is("provider_away"), "the word that the provider is away", mark);
+        const waiting = page.node.signIn();
+        await env.control.loseProof();
+        await env.control.provider({ reached: 1 });
+        const { event } = await waiting;
+        check(event?.tell === "signed_in", `whoever asked meanwhile was answered ${JSON.stringify(event)}`);
+        check(
+          page.seen.events.slice(mark).filter(is("provider_away")).length === 1,
+          "the provider was told away more than once",
+        );
+        await returned.node.close();
+      } finally {
+        await env.control.provider({ reached: 1 });
+        await page.node.close();
+      }
+    },
+  },
+  {
+    // Point 3: the address is the same while its offer waits, by the page's clock, and another after.
+    name: "an address is good while its offer is",
+    async run(env) {
+      let ahead = 0;
+      const page = await pageOf(env, unique(env), { platform: aheadBy(env, () => ahead) });
+      try {
+        const address = await addressOf(page);
+        ahead = OFFER_MS / 2;
+        check((await addressOf(page)).href === address.href, "the address changed while its offer waited");
+        ahead = OFFER_MS;
+        const next = await addressOf(page);
+        check(
+          next.searchParams.get("nonce") !== address.searchParams.get("nonce"),
+          "the address of an offer whose time is over was given again",
+        );
+      } finally {
+        await page.node.close();
+      }
+    },
+  },
+  {
+    // Points 7 and 8: whoever opens the browser after a person's time sees nothing of theirs, not
+    // while the server is not reached and not once it is; their store is emptied by the server's
+    // word, and what it held is handed back; and the next person's machine is another.
+    name: "the next person is shown nothing of the one before",
+    async run(env) {
+      const instance = unique(env);
+      const ann = await signedIn(env, instance);
+      let page = null;
+      try {
+        await ann.surface.raise({ name: "look" });
+        await ann.snapshots.until((snapshot) => snapshot?.variables.answered === 1, "answer to the first person");
+        await ann.values.until((value) => value !== null, "value of the first person");
+        await untilUncarried(ann, 0);
+        await env.control.proxy(false);
+        await ann.surface.raise({ name: "look" });
+        await untilUncarried(ann, 1);
+        await ann.node.close();
+        await env.control.end(`${VIEWER}/${instance}`);
+
+        page = await pageOf(env, instance);
+        await page.seen.until(is("leading"), "lock");
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const nothing = () => page.snapshots.events.length === 0 && page.values.events.length === 0;
+        check(nothing(), "a page shows what a store kept");
+        check(!page.seen.events.some(is("signed_in")), "a person stands whom the server did not answer for");
+        const refused = await refusalOf(() => page.node.accept(noteOf(2)));
+        check(refused === "unjoined", `an envelope was accepted for whoever is not known: ${refused}`);
+        check((await page.node.uncarried()) === 1, "the store let go before the server said so");
+
+        await env.control.proxy(true);
+        const over = await page.seen.until(is("person_ended"), "the server's word");
+        check(
+          over.by === "server" && over.envelopes.length === 1 && over.values.includes(BOARD),
+          `what was let go of is not told: ${JSON.stringify(over)}`,
+        );
+        check(nothing(), "a page showed what it let go of");
+        check((await page.node.uncarried()) === 0, "the store kept what is over");
+
+        const bob = await signedIn(env, instance, { person: "bob", from: page });
+        const shown = [...page.snapshots.events, ...bob.snapshots.events].filter((snapshot) => snapshot !== null);
+        check(
+          shown.length > 0 && shown.every(({ variables }) => variables.answered === 0),
+          "the next person is shown the machine of the one before",
+        );
+        await bob.node.close();
+      } finally {
+        await env.control.proxy(true);
+        await page?.node.close();
+        await ann.node.close();
+      }
+    },
+  },
+  {
+    // Point 8, the server's word while they are at work: the machine takes the fence, so its last
+    // snapshot counts the request whose outcome is unknown, and nothing is shown after it; and where
+    // an instance may act for nobody it does not go on for nobody by itself.
+    name: "a person whose time the server ended leaves a last snapshot",
+    async run(env) {
+      const instance = unique(env);
+      const page = await signedIn(env, instance, { person: "ann" });
+      try {
+        await env.control.proxy(false);
+        await page.surface.raise({ name: "look" });
+        await untilUncarried(page, 1);
+        await env.control.end(`${VIEWER}/${instance}`);
+        await env.control.proxy(true);
+        const over = await page.seen.until(is("person_ended"), "the server's word");
+        check(over.by === "server" && over.envelopes.length === 1, `told as ${JSON.stringify(over)}`);
+        check(endsWith(page.snapshots.events, 1), "the last snapshot does not say what is undone");
+        check(!page.seen.events.some(is("fenced")), "a person's end was told as an instance's fence");
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const kept = await env.platform().openStore(`sce-node/${SERVER}/${VIEWER}/${instance}`);
+        const { incarnation } = await kept.membership();
+        kept.close();
+        check(incarnation === null, "the node joined for nobody in the person's place");
+      } finally {
+        await env.control.proxy(true);
+        await page.node.close();
+      }
+    },
+  },
+  {
+    // Point 7: past their time by the page's clock nothing of theirs is shown, and the store keeps it
+    // until the server's word: under a clock that was wrong that word is that they stand, which starts
+    // a machine anew, with no time a page could count.
+    name: "a page whose clock has a person's time over shows nothing until the server answers",
+    async run(env) {
+      let ahead = 0;
+      const instance = unique(env);
+      const page = await signedIn(env, instance, { platform: aheadBy(env, () => ahead) });
+      try {
+        await env.control.proxy(false);
+        await page.seen.until(is("interrupted"), "interruption");
+        const mark = page.seen.mark();
+        ahead = PERSON_MS;
+        const refused = await refusalOf(() => page.node.accept(noteOf(3)));
+        check(refused === "unjoined", `an envelope was accepted past their time: ${refused}`);
+        const over = await page.seen.until(is("person_ended"), "the clock's word", mark);
+        check(over.by === "clock" && over.envelopes.length === 0, `told as ${JSON.stringify(over)}`);
+        check(endsWith(page.snapshots.events, 0), "the last snapshot was not told before nothing was shown");
+        const since = page.snapshots.mark();
+        await env.control.proxy(true);
+        const event = await page.seen.until(is("signed_in"), "the server's word", mark);
+        check(event.for_ms === null, `a clock that was wrong counts ${event.for_ms} ms`);
+        await page.snapshots.until((snapshot) => snapshot?.configuration.includes("idle"), "a machine anew", since);
+      } finally {
+        await env.control.proxy(true);
+        await page.node.close();
+      }
+    },
+  },
+  {
+    // Point 8, the next person's confirmation: what another page's machine asked and the server does
+    // not hold yet is carried before the proof is sent; whoever stood is over before the next one is
+    // told; and the machine of the next one is another.
+    name: "a confirmation carries what waited and then ends whoever stood",
+    async run(env) {
+      const instance = unique(env);
+      const ann = await signedIn(env, instance);
+      let bob = null;
+      try {
+        const redirect = await comeBack(env, await addressOf(ann), { person: "bob" });
+        check(!ann.snapshots.events.includes(null), "the trip of the next one ended whoever stands");
+        await env.control.proxy(false);
+        await ann.seen.until(is("interrupted"), "interruption");
+        await ann.surface.raise({ name: "look" });
+        await untilUncarried(ann, 1);
+        const mark = ann.seen.mark();
+        await env.control.proxy(true);
+        bob = await pageOf(env, instance, { redirect });
+        const next = await ann.seen.until(is("signed_in"), "the next person", mark);
+        const told = ann.seen.events.slice(mark);
+        const over = told.find(is("person_ended"));
+        check(
+          over?.by === "confirmation" && over.envelopes.length === 0 && told.indexOf(over) < told.indexOf(next),
+          `what waited was not carried first: ${JSON.stringify(over)}`,
+        );
+        const none = ann.snapshots.events.indexOf(null);
+        check(none > 0, "no snapshot was told before nothing was shown");
+        await ann.snapshots.until((snapshot) => snapshot !== null, "machine of the next person", none);
+        const theirs = ann.snapshots.events.slice(none + 1);
+        check(
+          theirs.every((snapshot) => snapshot?.variables.answered === 0 && snapshot.variables.failed === 0),
+          `the machine of the one before went on: ${JSON.stringify(theirs)}`,
+        );
+      } finally {
+        await env.control.proxy(true);
+        await bob?.node.close();
+        await ann.node.close();
+      }
+    },
+  },
+  {
+    // Where an instance may act for nobody, its machine runs before anybody signs in: the person's
+    // is another, and the one before takes a fence, being nobody's. Whoever signs out leaves nobody.
+    name: "a person signs in where an instance acts for nobody",
+    async run(env) {
+      const instance = unique(env);
+      const page = await pageOf(env, instance, { person: "accepted" });
+      try {
+        await page.seen.until(is("joined"), "a join for nobody");
+        await page.surface.raise({ name: "look" });
+        await page.snapshots.until((snapshot) => snapshot.variables.answered === 1, "answer to nobody");
+        const ann = await signedIn(env, instance, { person: "ann", from: page });
+        check(page.seen.events.some(is("fenced")), "the end of the machine before is not told");
+        check(!page.seen.events.some(is("person_ended")), "a person ended where nobody stood");
+        const none = page.snapshots.events.indexOf(null);
+        check(none > 0, "the machine that acted for nobody was not ended");
+        await page.snapshots.until((snapshot) => snapshot?.variables.answered === 0, "the person's machine", none);
+        await ann.node.signOut({ discard: true });
+        await page.seen.until(is("signed_out"), "the word that they signed out");
+        check(page.snapshots.events.at(-1) === null, "a machine is shown after they signed out");
+        await ann.node.close();
+      } finally {
+        await page.node.close();
+      }
+    },
+  },
+  {
+    // Point 9: without a network, and with a request the server does not hold, a sign-out is refused
+    // with their number unless the page says that it may go; then it lets go at once, and hands back
+    // what is undone. A page that takes the lock after it finds nobody.
+    name: "a sign-out lets go here without a network",
+    async run(env) {
+      const instance = unique(env);
+      const page = await signedIn(env, instance);
+      let next = null;
+      try {
+        await env.control.proxy(false);
+        await page.surface.raise({ name: "look" });
+        await untilUncarried(page, 1);
+        let refused = null;
+        try {
+          await page.node.signOut();
+        } catch (error) {
+          refused = error;
+        }
+        check(refused?.code === "uncarried" && refused.count === 1, `the sign-out was refused as ${refused}`);
+        check(!page.snapshots.events.includes(null), "a refused sign-out ended what is shown");
+        const logout = await page.node.signOut({ discard: true });
+        check(typeof logout === "string", "without a network nobody knows where the provider signs them out");
+        const out = await page.seen.until(is("signed_out"), "the word that they signed out");
+        check(out.envelopes.length === 1, `what is undone is not told: ${out.envelopes.length}`);
+        check(endsWith(page.snapshots.events, 1), "the last snapshot does not say what is undone");
+        await page.node.close();
+        next = await pageOf(env, instance);
+        await next.seen.until(is("person_needed"), "the word that a person is needed");
+      } finally {
+        await env.control.proxy(true);
+        await next?.node.close();
+        await page.node.close();
       }
     },
   },
