@@ -2951,6 +2951,39 @@ fn a_send_content_value_is_lowered_to_one_typed_value_and_needs_no_engine() {
 }
 
 #[test]
+fn a_send_content_value_that_cannot_fail_leaves_no_check_of_a_failure() {
+    // The expression is cleared once it is lowered. C++ writes the check that
+    // ends the block after a value it could not read wherever an expression is
+    // left to read, and a variable of the machine cannot fail to be read.
+    let out_dir = tempdir().expect("tempdir");
+    let (ok, out) = run(
+        &[
+            "generate",
+            "-l",
+            "cpp",
+            "-o",
+            out_dir.path().to_str().expect("a path"),
+        ],
+        &sending_content_of_a_value("ready"),
+    );
+    assert!(ok, "the machine generates:\n{out}");
+    let generated: String = std::fs::read_dir(out_dir.path())
+        .expect("the output directory")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "h"))
+        .map(|path| std::fs::read_to_string(path).expect("a generated file"))
+        .collect();
+    assert!(
+        generated.contains("contentValue"),
+        "the value is computed as the send runs"
+    );
+    assert!(
+        !generated.contains("paramFailed"),
+        "nothing of this send can fail"
+    );
+}
+
+#[test]
 fn a_send_content_record_is_lowered_to_the_pairs_of_its_fields_and_needs_no_engine() {
     // The record is read from the machine's fields when the send runs, as a
     // `<param>`'s value is, so no engine evaluates it and the manifest says so.

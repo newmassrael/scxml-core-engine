@@ -678,9 +678,9 @@ edit("sce-build/src/forge/static_lowering.rs",
      "                    let _ = (value.text, value.fails);")
 PY
 
-# The attribute is cleared once the value is lowered, so no template evaluates it a
-# second time with an engine the machine does not have. The case leaves it standing,
-# and the machine is then one that needs a script engine.
+# The attribute is cleared once the value is lowered. The case leaves it standing, and
+# C++ writes the check of a failure that nothing of the send can have
+# (`a_send_content_value_that_cannot_fail_leaves_no_check_of_a_failure`).
 mutation_case "a send content expression stands after it is lowered" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
      "                    content_json = Some(value.json);\n                }\n                action.contentexpr.clear();",
