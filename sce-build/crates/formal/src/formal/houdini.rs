@@ -63,6 +63,7 @@ use serde_json::Value;
 use super::apalache;
 use super::inductive::is_name;
 use super::models::{self, Manifest, Model, Records};
+use super::progress;
 use super::theorems::{Action, Library};
 use super::tla_lex;
 use super::tlaps::Jobs;
@@ -341,7 +342,8 @@ struct Undecided {
 /// answers read in that order, whatever order they end in, so the first that
 /// judged nothing, or failed, is the one returned however they were
 /// scheduled. None is begun after one that judged nothing: every check before
-/// that one was begun before it, so it is still the first.
+/// that one was begun before it, so it is still the first. A check is made in
+/// the steps of the judgement that asked for it ([`progress::steps_here`]).
 fn decided(
     checker: &dyn Checker,
     jobs: NonZeroUsize,
@@ -350,24 +352,29 @@ fn decided(
     let next = AtomicUsize::new(0);
     let stop = AtomicUsize::new(usize::MAX);
     let answers: Mutex<BTreeMap<usize, Result<Answer, FormalError>>> = Mutex::new(BTreeMap::new());
+    let steps = progress::steps_here();
     std::thread::scope(|scope| {
         for _ in 0..jobs.get().min(asked.len()) {
-            crate::stack::spawn_scoped(scope, || loop {
-                let at = next.fetch_add(1, Ordering::SeqCst);
-                let Some(&(obligation, checked)) = asked.get(at) else {
-                    break;
-                };
-                if at > stop.load(Ordering::SeqCst) {
-                    break;
+            crate::stack::spawn_scoped(scope, || {
+                let _steps: Vec<progress::Step> =
+                    steps.iter().cloned().map(progress::step).collect();
+                loop {
+                    let at = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(&(obligation, checked)) = asked.get(at) else {
+                        break;
+                    };
+                    if at > stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let answer = checker.check(obligation, checked);
+                    if !matches!(answer, Ok(Answer::Holds | Answer::Refuted(_))) {
+                        stop.fetch_min(at, Ordering::SeqCst);
+                    }
+                    answers
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(at, answer);
                 }
-                let answer = checker.check(obligation, checked);
-                if !matches!(answer, Ok(Answer::Holds | Answer::Refuted(_))) {
-                    stop.fetch_min(at, Ordering::SeqCst);
-                }
-                answers
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(at, answer);
             });
         }
     });
@@ -1203,6 +1210,14 @@ impl ApalacheChecker<'_> {
         let (init, next, length) = asked(obligation);
         let extra = vec![(format!("{name}.tla"), text)];
         let invariants = [CHECKED.to_string()];
+        let _step = progress::step(match checked {
+            [only] => format!("{}, {only} alone", obligation.name()),
+            _ => format!(
+                "{}, {} candidates together",
+                obligation.name(),
+                checked.len()
+            ),
+        });
         apalache::run(&apalache::Run {
             tools: self.tools,
             memory: self.memory,

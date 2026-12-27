@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-//! What a long judgement shows as it goes: a line as each run of TLC
-//! starts, which counts the run, names the step of the judgement it is made
-//! for (the guarantee, the alteration, the run of a manifest, each with its
-//! place among the others) and the module and configuration it checks, and
-//! each line in which TLC says how far its search has gone. The account of
-//! a violation a judge shows is headed the same way ([`violation_head`]): by
-//! the number of the run that found it and what it broke, so a run that
-//! checked many things at once is read back to the one it broke.
+//! What a long judgement shows as it goes: a line as each run of TLC or of
+//! Apalache starts, which counts the run, names the step of the judgement it
+//! is made for (the guarantee, the alteration, the run of a manifest, the
+//! obligation, each with its place among the others) and what it checks; each
+//! line in which TLC says how far its search has gone; and a line as the run
+//! ends, with its status and how long it took. So a judgement that is cut off
+//! says which run it was in, the one that started and never ended, and one
+//! that ends says what each of its runs cost. The account of a violation a
+//! judge shows is headed the same way ([`violation_head`]): by the number of
+//! the run that found it and what it broke, so a run that checked many things
+//! at once is read back to the one it broke.
 //!
 //! The lines go where the command line asked them to ([`show_with`]), which
 //! is the standard error of the human form, and nowhere where it asked for
@@ -20,6 +23,7 @@ use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 /// Where the lines of progress go.
 type Sink = Box<dyn Fn(&str) + Send + Sync>;
@@ -29,6 +33,13 @@ static SHOWN: OnceLock<Sink> = OnceLock::new();
 /// The runs of TLC this process has made, each started or read from the
 /// store of runs (`super::run_store`).
 static RUNS: AtomicUsize = AtomicUsize::new(0);
+
+/// The runs of Apalache this process has started.
+static APALACHE_RUNS: AtomicUsize = AtomicUsize::new(0);
+
+/// The tool a run is of, by the name its lines give it.
+const TLC: &str = "TLC";
+const APALACHE: &str = "Apalache";
 
 /// What opens each line TLC prints that says how far its search has gone:
 /// the states it found and those left on its queue (`Progress(n) at ...`),
@@ -52,8 +63,8 @@ pub fn show_with(sink: impl Fn(&str) + Send + Sync + 'static) {
     let _ = SHOWN.set(Box::new(sink));
 }
 
-/// A step of the judgement on this thread, named in the line of each run of
-/// TLC made until it is dropped.
+/// A step of the judgement on this thread, named in the line of each run
+/// made until it is dropped.
 #[must_use = "a step is named only until it is dropped"]
 pub(crate) struct Step {
     /// A step is of the thread that took it.
@@ -70,8 +81,8 @@ pub(crate) fn step(named: String) -> Step {
 }
 
 /// The steps the judgement on this thread is in, outermost first, which a
-/// thread that makes a run of TLC for it enters as its own ([`step`]), so
-/// the line of that run names them as a run made on this thread would.
+/// thread that makes a run for it enters as its own ([`step`]), so the line
+/// of that run names them as a run made on this thread would.
 pub(crate) fn steps_here() -> Vec<String> {
     STEPS.with(|steps| steps.borrow().clone())
 }
@@ -94,6 +105,65 @@ pub(crate) fn tlc_started(module: &str, config: &str) -> usize {
         sink(&line);
     }
     run
+}
+
+/// Say that the run of TLC numbered `run` ended with `status`, `took` after
+/// it started.
+pub(crate) fn tlc_ended(run: usize, status: i32, took: Duration) {
+    ended(TLC, run, status, took);
+}
+
+/// Count a run of Apalache as it starts and show its line: `invariants`
+/// checked of `module` within `length` steps. The run's number is returned,
+/// by which its end is told ([`apalache_ended`]): Apalache says nothing of
+/// how far its search has gone, so the two lines are all that is seen of it.
+pub(crate) fn apalache_started(module: &str, invariants: &[String], length: u32) -> usize {
+    let run = APALACHE_RUNS.fetch_add(1, Ordering::Relaxed) + 1;
+    if let Some(sink) = SHOWN.get() {
+        let line =
+            STEPS.with(|steps| apalache_line(run, &steps.borrow(), module, invariants, length));
+        sink(&line);
+    }
+    run
+}
+
+/// Say that the run of Apalache numbered `run` ended with `status`, `took`
+/// after it started.
+pub(crate) fn apalache_ended(run: usize, status: i32, took: Duration) {
+    ended(APALACHE, run, status, took);
+}
+
+/// Show the line of the end of a run of `tool`.
+fn ended(tool: &str, run: usize, status: i32, took: Duration) {
+    if let Some(sink) = SHOWN.get() {
+        sink(&ended_line(tool, run, status, took));
+    }
+}
+
+/// The line that says the run of `tool` numbered `run` ended with `status`,
+/// `took` after it started.
+fn ended_line(tool: &str, run: usize, status: i32, took: Duration) -> String {
+    format!(
+        "formal: {tool} run {run}: ended with status {status} after {:.1} s",
+        took.as_secs_f64()
+    )
+}
+
+/// The line that shows the run of Apalache numbered `run` starting in
+/// `steps`: `invariants` checked of `module` within `length` steps, the
+/// invariants by their names.
+fn apalache_line(
+    run: usize,
+    steps: &[String],
+    module: &str,
+    invariants: &[String],
+    length: u32,
+) -> String {
+    format!(
+        "formal: {APALACHE} run {run}{}: module {module}, {} within {length} step(s)",
+        within(steps),
+        invariants.join(", ")
+    )
 }
 
 /// Count a run of TLC whose answer is read from the store of runs under
@@ -142,12 +212,20 @@ fn started_line(run: usize, steps: &[String], module: &str, config: &str) -> Str
 
 /// The run numbered `run` in `steps`, `module` checked under `config`.
 fn named(run: usize, steps: &[String], module: &str, config: &str) -> String {
-    let within = if steps.is_empty() {
+    format!(
+        "{TLC} run {run}{}: module {module}, configuration {config}",
+        within(steps)
+    )
+}
+
+/// `steps` as the line of a run names them after its number, or nothing
+/// where the judgement is in none.
+fn within(steps: &[String]) -> String {
+    if steps.is_empty() {
         String::new()
     } else {
         format!(" ({})", steps.join(", "))
-    };
-    format!("TLC run {run}{within}: module {module}, configuration {config}")
+    }
 }
 
 /// The line that heads the account of a violation the run of TLC numbered
@@ -190,8 +268,40 @@ mod tests {
         );
     }
 
-    /// Turns red if the account of a violation is not headed as the run's
-    /// own line is, by its number, with what it broke.
+    /// Turns red if the line of a run of Apalache loses its number, the steps
+    /// it is made in, or what it checks and how far.
+    #[test]
+    fn a_run_of_apalache_is_shown_with_its_steps_and_what_it_checks() {
+        let checked = ["Kept".to_string(), "Bounded".to_string()];
+        assert_eq!(
+            apalache_line(2, &[], "DoorInductive", &checked, 0),
+            "formal: Apalache run 2: module DoorInductive, Kept, Bounded within 0 step(s)"
+        );
+        let steps = [
+            "Door.cfg [Houdini of Door]".to_string(),
+            "a step of Call".to_string(),
+        ];
+        assert_eq!(
+            apalache_line(5, &steps, "DoorHoudini", &checked[..1], 1),
+            "formal: Apalache run 5 (Door.cfg [Houdini of Door], a step of Call): module \
+             DoorHoudini, Kept within 1 step(s)"
+        );
+    }
+
+    /// Turns red if the end of a run is not told by its tool and its number,
+    /// with its status and the time it took.
+    #[test]
+    fn the_end_of_a_run_is_told_with_its_status_and_its_time() {
+        assert_eq!(
+            ended_line(APALACHE, 5, 12, Duration::from_millis(61_340)),
+            "formal: Apalache run 5: ended with status 12 after 61.3 s"
+        );
+        assert_eq!(
+            ended_line(TLC, 1, 0, Duration::from_secs(2)),
+            "formal: TLC run 1: ended with status 0 after 2.0 s"
+        );
+    }
+
     /// docs/adr/0230, D7: a run read from the store of runs is named as a
     /// run started is, with the steps of this thread, and said read under
     /// its key. Turns red if the report names a read run otherwise than the
@@ -209,6 +319,8 @@ mod tests {
         );
     }
 
+    /// Turns red if the account of a violation is not headed as the run's
+    /// own line is, by its number, with what it broke.
     #[test]
     fn a_violation_is_headed_by_its_run_and_what_it_broke() {
         assert_eq!(

@@ -108,6 +108,7 @@ use std::io::{BufRead, BufReader};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Instant;
 
 use super::iteration::Reader;
 use super::toolchain::{self, Toolchain};
@@ -1345,6 +1346,7 @@ pub fn run_reading<T: Send>(
     // Each run is shown as it starts, and what TLC says of how far its
     // search has gone as it says it (`super::progress`).
     let number = progress::tlc_started(run.module, run.config_name);
+    let started = Instant::now();
     let mut tool = || {
         ending::output(&mut command, &|line: &str| {
             progress::tlc_printed(number, line)
@@ -1375,13 +1377,9 @@ pub fn run_reading<T: Send>(
         String::from_utf8_lossy(&ran.stdout),
         String::from_utf8_lossy(&ran.stderr)
     );
-    let answer = answer(
-        number,
-        ran.status.code().unwrap_or(ENDED_BY_SIGNAL),
-        output,
-        None,
-        run.resources.memory,
-    )?;
+    let status = ran.status.code().unwrap_or(ENDED_BY_SIGNAL);
+    progress::tlc_ended(number, status, started.elapsed());
+    let answer = answer(number, status, output, None, run.resources.memory)?;
     Ok((answer, read))
 }
 

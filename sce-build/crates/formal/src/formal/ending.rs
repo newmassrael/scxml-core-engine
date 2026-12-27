@@ -651,7 +651,7 @@ fn alive(process: u32) -> bool {
 #[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
-    use crate::formal::{progress, tlc, WorkDir};
+    use crate::formal::{apalache, houdini, progress, theorems, tlc, WorkDir};
 
     /// The variable that makes [`as_a_child_judge_runs_the_tool_it_is_given`]
     /// a judge: the path of the tool it runs as TLC.
@@ -705,6 +705,102 @@ pub(crate) mod tests {
         );
     }
 
+    /// The variable that makes [`as_a_child_judge_runs_houdini_by_the_tool_it_is_given`]
+    /// a judge: the path of the tool it runs as Apalache.
+    const CHILD_APALACHE: &str = "SCE_FORMAL_ENDING_TEST_APALACHE";
+
+    /// The name the test binary knows that test by.
+    const CHILD_HOUDINI_TEST: &str =
+        "formal::ending::tests::as_a_child_judge_runs_houdini_by_the_tool_it_is_given";
+
+    /// A judge in a process of its own, as the one above, which runs Houdini
+    /// over one candidate and one action by `CHILD_APALACHE` in a step, and
+    /// prints the subset reached.
+    #[test]
+    fn as_a_child_judge_runs_houdini_by_the_tool_it_is_given() {
+        let Some(tool) = std::env::var_os(CHILD_APALACHE) else {
+            return;
+        };
+        progress::show_with(|line| eprintln!("{line}"));
+        let sources = WorkDir::new("test-ending-sources").expect("a working directory");
+        let _step = progress::step(STEP.to_string());
+        let actions = [theorems::Action {
+            name: "Move".to_string(),
+            params: Vec::new(),
+        }];
+        let checker = houdini::ApalacheChecker {
+            tools: apalache::Tools {
+                tool: Path::new(&tool),
+                java_home: Path::new("/nonexistent"),
+            },
+            memory: tlc::Memory::of_total(4096),
+            formal: sources.path(),
+            module: "M",
+            start: houdini::Start {
+                gen: None,
+                variables: &[],
+                types: None,
+            },
+            actions: &actions,
+            constants: String::new(),
+        };
+        let found = houdini::fixed_point(
+            &["Kept".to_string()],
+            &actions,
+            &checker,
+            std::num::NonZeroUsize::MIN,
+        )
+        .expect("an answer");
+        println!("reached {:?}", found.subset());
+    }
+
+    /// Turns red if a run of Apalache shows no line as it starts (its number,
+    /// the steps of the thread that asked for it, what it checks) or none as
+    /// it ends, or shows either on stdout: each check of a round is made on a
+    /// thread of its own, and a judgement cut off in one is told by its line.
+    #[test]
+    fn a_run_of_apalache_shows_its_start_and_its_end_on_stderr_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let tools = tool_dir();
+        let tool = tools.path().join("apalache-mc");
+        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").expect("the tool is written");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))
+            .expect("the tool is made executable");
+        let ran = child_test(CHILD_HOUDINI_TEST, CHILD_APALACHE, &tool)
+            .wait_with_output()
+            .expect("the judge ends");
+        let stdout = String::from_utf8_lossy(&ran.stdout);
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{stdout}{stderr}");
+        assert!(
+            stdout.contains("reached Some([\"Kept\"])"),
+            "{stdout}{stderr}"
+        );
+        for (run, obligation, length) in [
+            (1, "the base", 0),
+            (2, "a step of Move", 1),
+            (3, "a step of Next", 1),
+        ] {
+            assert!(
+                stderr.contains(&format!(
+                    "formal: Apalache run {run} ({STEP}, {obligation}, Kept alone): module "
+                )),
+                "{stderr}"
+            );
+            assert!(
+                stderr.contains(&format!(" within {length} step(s)")),
+                "{stderr}"
+            );
+            assert!(
+                stderr.contains(&format!(
+                    "formal: Apalache run {run}: ended with status 0 after "
+                )),
+                "{stderr}"
+            );
+        }
+        assert!(!stdout.contains("formal: Apalache run"), "{stdout}");
+    }
+
     /// Write, into `dir`, a tool that prints as TLC starts and as it says how
     /// far its search has gone, the latter a message of TLC's tool mode,
     /// writes its process's number into `started` in the directory it is run
@@ -745,10 +841,17 @@ pub(crate) mod tests {
     /// behind is removed first, so no directory a process of the child's
     /// number once left is taken for the child's.
     fn child_judge(tool: &Path) -> Child {
+        child_test(CHILD_TEST, CHILD_TOOL, tool)
+    }
+
+    /// The test named `test` in a process of its own, made a judge by the path
+    /// of `tool` in the variable `variable`. What a judge left behind is
+    /// removed first, as [`child_judge`] says.
+    fn child_test(test: &str, variable: &str, tool: &Path) -> Child {
         sweep(&std::env::temp_dir());
         Command::new(std::env::current_exe().expect("the test binary"))
-            .args(["--exact", CHILD_TEST, "--nocapture", "--test-threads=1"])
-            .env(CHILD_TOOL, tool)
+            .args(["--exact", test, "--nocapture", "--test-threads=1"])
+            .env(variable, tool)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -857,8 +960,8 @@ pub(crate) mod tests {
 
     /// Turns red if a run of TLC shows no line as it starts (its number, its
     /// step, its module and configuration) or none of how far its search has
-    /// gone, shows them on stdout, where the answer goes, or keeps from its
-    /// answer what TLC printed, which the answer is read of.
+    /// gone or as it ends, shows them on stdout, where the answer goes, or
+    /// keeps from its answer what TLC printed, which the answer is read of.
     #[test]
     fn a_run_shows_its_start_and_its_progress_on_stderr_alone() {
         let tools = tool_dir();
@@ -881,6 +984,10 @@ pub(crate) mod tests {
         );
         assert!(
             stderr.contains(&format!("formal: TLC run 1: {PROGRESS}")),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("formal: TLC run 1: ended with status 0 after "),
             "{stderr}"
         );
         assert!(

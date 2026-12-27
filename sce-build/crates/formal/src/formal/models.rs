@@ -2756,6 +2756,7 @@ fn judge_units(
                 }
             }
             Place::Inductive(stated_at, at) => {
+                let _step = super::progress::step(shown.clone());
                 let stated = &model.inductive[stated_at];
                 let run = &stated.runs[at];
                 outcome.runs += 1;
@@ -2775,6 +2776,7 @@ fn judge_units(
                 }
             }
             Place::Houdini(at) => {
+                let _step = super::progress::step(shown.clone());
                 let entry = &model.houdini[at];
                 let module = entry.module_of(model);
                 outcome.runs += 1;
@@ -2825,6 +2827,7 @@ fn judge_units(
                 }
             }
             Place::Symbolic(at) => {
+                let _step = super::progress::step(shown.clone());
                 let symbolic_run = &model.symbolic[at];
                 let Some(run) = model
                     .runs

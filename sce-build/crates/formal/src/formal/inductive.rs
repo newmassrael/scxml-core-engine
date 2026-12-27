@@ -39,6 +39,7 @@ use serde_json::Value;
 
 use super::apalache;
 use super::models::{self, Model};
+use super::progress;
 use super::tlc;
 use super::FormalError;
 
@@ -350,6 +351,7 @@ pub fn check_run(
     let extra = vec![(format!("{module}.tla"), text)];
     for obligation in obligations(run) {
         let (init, invariants, length) = asked(obligation, inductive);
+        let _step = progress::step(format!("obligation {}", obligation.name()));
         let answer = apalache::run(&apalache::Run {
             tools,
             memory,

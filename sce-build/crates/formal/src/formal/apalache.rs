@@ -53,13 +53,14 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Command;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use regex::Regex;
 
 use super::iteration::Reader;
 use super::signals;
 use super::tlc::Memory;
-use super::{ending, stage_modules, FormalError, MemoryLimit, WorkDir};
+use super::{ending, progress, stage_modules, FormalError, MemoryLimit, WorkDir};
 
 /// Apalache's exit status for a run that found no violation.
 pub const HOLDS: i32 = 0;
@@ -525,11 +526,15 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     staged.push((SETTINGS_FILE.to_string(), "{}\n".to_string()));
     stage_modules(run.sources, work.path(), &staged, Reader::Checker)?;
     let search = search_path(run.tools.java_home, std::env::var_os("PATH").as_deref())?;
-    answered(
+    let number = progress::apalache_started(&module, run.invariants, run.length);
+    let started = Instant::now();
+    let answer = answered(
         run.tools,
         run.memory,
         &mut command(run, &module, starts_from_constants, work.path(), &search),
-    )
+    )?;
+    progress::apalache_ended(number, answer.status, started.elapsed());
+    Ok(answer)
 }
 
 /// What `command`, a command of the launcher of `tools` given `memory`,
