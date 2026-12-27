@@ -5949,13 +5949,66 @@ fn read_view_params(
         let ty = read_resolved_type(&node, doc, ELEMENT, "type", &text, OptionalElems::OrRecord)?
             .bounded()
             .map_err(|refusal| type_rule_refusal(&node, doc, ELEMENT, "type", &text, &refusal))?;
+        let visible = read_param_visible(&node, doc)?;
         params.push(ViewParam {
             name,
             ty,
+            visible,
             line: Some(row_of(&node)),
         });
     }
     Ok(params)
+}
+
+/// The `<sce:visible relations relation>` within the parameter `param` of a view, where
+/// it holds one (docs/adr/0194, the amendment of 2026-12-27, A4). The object of the
+/// relation is the value itself and no row names one, so it takes neither the
+/// `object` nor the `at` of a table's.
+fn read_param_visible(
+    param: &roxmltree::Node,
+    doc: &str,
+) -> Result<Option<ViewParamVisible>, Located<ForgeError>> {
+    const ELEMENT: &str = "<sce:visible>";
+    let mut visibles = sce_children(param, "visible");
+    let Some(node) = visibles.next() else {
+        return Ok(None);
+    };
+    let refused = |at: &roxmltree::Node, attr: &str, value: &str, rule: &str| {
+        located(
+            at,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: ELEMENT.into(),
+                attr: attr.into(),
+                value: value.into(),
+                rule: rule.into(),
+            },
+        )
+    };
+    if let Some(second) = visibles.next() {
+        return Err(refused(
+            &second,
+            "(element)",
+            "",
+            "at most one <sce:visible> per parameter: a value is named by the viewers of one \
+             relation to it",
+        ));
+    }
+    for attr in ["object", "at"] {
+        if let Some(value) = node.attribute(attr) {
+            return Err(refused(
+                &node,
+                attr,
+                value,
+                "the object a parameter's relation is to is the value a read supplies, which no \
+                 row holds (docs/adr/0194, the amendment of 2026-12-27, A4)",
+            ));
+        }
+    }
+    Ok(Some(ViewParamVisible {
+        relations: required_text(&node, ELEMENT, "relations", doc)?,
+        relation: required_text(&node, ELEMENT, "relation", doc)?,
+    }))
 }
 
 /// The `<sce:page type after>` of a view (docs/adr/0194, D4), written after its

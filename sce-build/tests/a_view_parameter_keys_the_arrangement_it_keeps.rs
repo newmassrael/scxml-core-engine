@@ -365,6 +365,63 @@ fn a_page_whose_seek_key_is_not_the_order_after_the_lookups_is_not_one_the_build
     assert_eq!(plan.verify(), Err(PlanDefect::SeekKeyNotOfTheOrder));
 }
 
+/// A parameter may state the relation a viewer must stand in to the value it names
+/// (the amendment of 2026-12-27, A4). The plan carries it beside the parameter, and
+/// what a value cannot be the object of is refused.
+#[test]
+fn a_parameter_states_who_may_name_a_value_of_it() {
+    let plan = planned("seated_tasks.scxml");
+    let visible = query(&plan).parameters[0]
+        .visible
+        .as_ref()
+        .expect("the parameter states a relation");
+    assert_eq!(
+        (
+            visible.relations.as_str(),
+            visible.relation.as_str(),
+            visible.object_type.as_str()
+        ),
+        ("Seats", "seat", "project")
+    );
+    // The object is the value: no row names one, and one relation is stated.
+    for (to, said) in [
+        ("relation=\"seat\" object=\"key\"/>", "object"),
+        ("relation=\"seat\" at=\"row.relations_at\"/>", "at"),
+        (
+            "relation=\"seat\"/><sce:visible relations=\"Seats\" relation=\"seat\"/>",
+            "at most one",
+        ),
+        ("relation=\"chair\"/>", "chair"),
+    ] {
+        let refusal = read_changed("seated_tasks.scxml", "relation=\"seat\"/>", to)
+            .expect_err("the statement is refused");
+        assert!(refusal.error.to_string().contains(said), "{refusal:?}");
+    }
+    // A value of another type than a tuple's object is of no relation.
+    let refusal = read_changed(
+        "seated_tasks.scxml",
+        "<sce:param name=\"project\" type=\"uint64\">",
+        "<sce:param name=\"project\" type=\"uint32\">",
+    )
+    .expect_err("the parameter is of its column's type");
+    assert_eq!(code_of(&refusal), DiagnosticCode::ViewParameterTypeMismatch);
+    // Nobody stands in a relation of a view with no viewer.
+    let public = std::fs::read_to_string(fixture("seated_tasks.scxml"))
+        .expect("the fixture reads")
+        .replace("  <sce:viewer of=\"person\"/>\n", "")
+        .replace(
+            "[tasks_max=10000]\">",
+            "[tasks_max=10000]\" public=\"true\"/><!--",
+        )
+        .replace("  </sce:table>", "  -->");
+    let refusal = read_text(&public, &fixture("seated_tasks.scxml"))
+        .expect_err("the view has no viewer to stand in it");
+    assert!(
+        refusal.error.to_string().contains("no viewer"),
+        "{refusal:?}"
+    );
+}
+
 #[test]
 fn a_parameter_named_by_no_expression_is_refused() {
     let (code, refusal) = refused("parameter_unused.scxml");

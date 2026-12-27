@@ -839,6 +839,12 @@ impl Names<'_> {
                 use crate::forge::model::{
                     ViewBody, ViewGroupOutput, ViewShape, ViewStep, ViewTableSource, ViewVisibility,
                 };
+                for param in &m.params {
+                    self.value_type_aliases(&param.ty);
+                    if let Some(visible) = &param.visible {
+                        self.name(&visible.relations);
+                    }
+                }
                 for table in &m.tables {
                     match &table.source {
                         ViewTableSource::Type(ty) => self.value_type_aliases(ty),

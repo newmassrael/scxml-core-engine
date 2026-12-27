@@ -14521,7 +14521,7 @@
       "type": "object"
     },
     "ViewParam": {
-      "description": "One `<sce:param name type>` of a [`ViewModel`] (docs/adr/0194, D1): a value a read supplies, of the one type grammar, named `$name` where it is used.",
+      "description": "One `<sce:param name type>` of a [`ViewModel`] (docs/adr/0194, D1): a value a read supplies, of the one type grammar, named `$name` where it is used, and who may name a value of it, where it says so.",
       "properties": {
         "line": {
           "format": "uint32",
@@ -14536,11 +14536,37 @@
         },
         "type": {
           "$ref": "#/definitions/ValueType"
+        },
+        "visible": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ViewParamVisible"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "name",
         "type"
+      ],
+      "type": "object"
+    },
+    "ViewParamVisible": {
+      "description": "The `<sce:visible relations relation>` of a parameter (docs/adr/0194, the amendment of 2026-12-27, A4): a viewer that does not stand in the relation `relation` of the document of relations `relations` to the value a read supplies is shown no row.",
+      "properties": {
+        "relation": {
+          "type": "string"
+        },
+        "relations": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "relation",
+        "relations"
       ],
       "type": "object"
     },

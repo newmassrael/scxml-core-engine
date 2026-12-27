@@ -305,8 +305,12 @@ impl<'a> Evaluator<'a> {
         let done = self.operators(query, (!arranged).then_some(&read.values))?;
         done[query.output]
             .iter()
-            .map(|rows| -> Result<Value, EvalError> {
-                let rows = if arranged {
+            .enumerate()
+            .map(|(k, rows)| -> Result<Value, EvalError> {
+                // A value the viewer may not name is as one no row has.
+                let rows = if !self.names(query, k, read)? {
+                    Vec::new()
+                } else if arranged {
                     let mut rows = rows.clone();
                     for parameter in &query.parameters {
                         let value = read.values.get(&parameter.name).ok_or_else(|| {
@@ -331,6 +335,45 @@ impl<'a> Evaluator<'a> {
                 self.paged(query, page, by, &rows, read)
             })
             .collect()
+    }
+
+    /// Whether the viewer at `k` stands in the relation of every parameter of `query`
+    /// that states one to the value `read` supplies of it (docs/adr/0194, the
+    /// amendment of 2026-12-27, A4).
+    fn names(&self, query: &Query, k: usize, read: &PageRead) -> Result<bool, EvalError> {
+        for parameter in &query.parameters {
+            let Some(visible) = &parameter.visible else {
+                continue;
+            };
+            let value = read.values.get(&parameter.name).ok_or_else(|| {
+                EvalError(format!(
+                    "no value of the parameter {} is read",
+                    parameter.name
+                ))
+            })?;
+            let derived = self.derived.get(&visible.relations).ok_or_else(|| {
+                EvalError(format!("the relations {} are not read", visible.relations))
+            })?;
+            let viewer_type = self.viewer_type()?;
+            if !derived.stands(
+                viewer_type,
+                &self.input.viewers[k],
+                &visible.object_type,
+                value,
+                &visible.relation,
+            ) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The type of the view's viewer, of a view that names a relation.
+    fn viewer_type(&self) -> Result<&'a str, EvalError> {
+        self.plan
+            .viewer
+            .as_deref()
+            .ok_or_else(|| EvalError(format!("{} names a relation and no viewer", self.plan.view)))
     }
 
     /// The page `read` of `rows`, a binding's rows in the order `by`: those
@@ -611,9 +654,7 @@ impl<'a> Evaluator<'a> {
             ("key".to_string(), read.field("key")),
             ("row".to_string(), read.field("row")),
         ]);
-        let viewer_type = self.plan.viewer.as_deref().ok_or_else(|| {
-            EvalError(format!("{} names a relation and no viewer", self.plan.view))
-        })?;
+        let viewer_type = self.viewer_type()?;
         let derived = self
             .derived
             .get(relations)

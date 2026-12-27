@@ -11345,7 +11345,8 @@ impl ViewModel {
 }
 
 /// One `<sce:param name type>` of a [`ViewModel`] (docs/adr/0194, D1): a value a
-/// read supplies, of the one type grammar, named `$name` where it is used.
+/// read supplies, of the one type grammar, named `$name` where it is used, and
+/// who may name a value of it, where it says so.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct ViewParam {
@@ -11353,7 +11354,20 @@ pub struct ViewParam {
     #[serde(rename = "type")]
     pub ty: crate::forge::value_type::ValueType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<ViewParamVisible>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
+}
+
+/// The `<sce:visible relations relation>` of a parameter (docs/adr/0194, the
+/// amendment of 2026-12-27, A4): a viewer that does not stand in the relation
+/// `relation` of the document of relations `relations` to the value a read
+/// supplies is shown no row.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ViewParamVisible {
+    pub relations: String,
+    pub relation: String,
 }
 
 /// The `<sce:page type after>` of a query (docs/adr/0194, D4): the record a

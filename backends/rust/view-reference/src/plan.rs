@@ -71,6 +71,19 @@ pub struct Parameter {
     /// The column of the result that holds `column`: a lookup's carried column,
     /// and the seek column a seek bound bounds.
     pub carried: String,
+    /// The relation a viewer must stand in to the value it names, where one is
+    /// stated.
+    pub visible: Option<ParameterVisibility>,
+}
+
+/// The relation `relation` of the document of relations read as `relations`, of the
+/// objects of `object_type`, a viewer must stand in to the value it names of a
+/// parameter (docs/adr/0194, the amendment of 2026-12-27, A4).
+#[derive(Debug, Clone)]
+pub struct ParameterVisibility {
+    pub relations: String,
+    pub relation: String,
+    pub object_type: String,
 }
 
 /// How a view is read by pages (docs/adr/0194, D4): the record a page is and the

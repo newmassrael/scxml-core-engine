@@ -2921,6 +2921,25 @@ fn render_view(m: &ViewModel) -> Vec<Node> {
         if let Some(viewer) = &m.viewer {
             out.line(&format!("viewer {}", viewer.of.as_attr()));
         }
+        for param in &m.params {
+            out.line(&format!(
+                "param {} type {}",
+                text(&param.name),
+                text(&param.ty.to_string())
+            ));
+            if let Some(visible) = &param.visible {
+                out.nested(|out| {
+                    out.line_of(vec![
+                        Part::Word(Word::Visible),
+                        Part::Text(format!(
+                            "{} {}",
+                            text(&visible.relations),
+                            text(&visible.relation)
+                        )),
+                    ]);
+                });
+            }
+        }
         for table in &m.tables {
             let source = match &table.source {
                 ViewTableSource::Type(ty) => format!("type {}", text(&ty.to_string())),
@@ -3062,6 +3081,13 @@ fn render_view_query(out: &mut Out<'_>, query: &ViewQuery) {
         text(&query.result.key.join(", ")),
         query.result.bound
     ));
+    if let Some(page) = &query.page {
+        out.line(&format!(
+            "page record:{} after record:{}",
+            text(&page.record),
+            text(&page.after)
+        ));
+    }
 }
 
 /// An order's keys as the document writes them.

@@ -15,6 +15,11 @@
 //!   everyone's in one read and the viewer's own in the next is read once.
 //! - `a_viewer_that_comes_to_what_everyone_may_read_costs_nothing`: those rows are
 //!   kept once, whoever is kept.
+//! - `a_value_a_viewer_may_not_name_is_as_one_nothing_is_of`: a parameter that states
+//!   who may name a value of it (A4), read with every value, by random changes of
+//!   who may, against the reference.
+//! - `a_value_a_viewer_may_not_name_costs_what_one_nothing_is_of_costs`: the work of a
+//!   read does not tell the two apart.
 #![cfg(feature = "alloc")]
 
 mod view_modules {
@@ -58,6 +63,14 @@ mod view_modules {
     pub mod open_counts {
         include!(concat!(env!("OUT_DIR"), "/view/open_counts.rs"));
     }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod seats {
+        include!(concat!(env!("OUT_DIR"), "/view/seats.rs"));
+    }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod seated_tasks {
+        include!(concat!(env!("OUT_DIR"), "/view/seated_tasks.rs"));
+    }
 }
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,6 +86,7 @@ use sce_view_reference::{evaluate, evaluate_page, Input, PageRead, Plan, Value};
 use view_modules::open_counts::{OpenCounts, OpenCountsValue};
 use view_modules::open_tasks::{OpenTasks, OpenTasksParams};
 use view_modules::project::ProjectPayload;
+use view_modules::seated_tasks::{SeatedTasks, SeatedTasksParams};
 use view_modules::task::TaskPayload;
 use view_modules::task_due_after::TaskDueAfterPayload;
 use view_modules::task_due_page::TaskDuePagePayload;
@@ -636,4 +650,152 @@ fn a_viewer_that_comes_to_what_everyone_may_read_costs_nothing() {
         work
     };
     assert_eq!(cost(10), cost(1000));
+}
+
+/// `project#seat@…`, of a person or, where `person` is none, of everyone.
+fn seat(project: u64, person: Option<u64>) -> Grant {
+    match person {
+        Some(person) => own(project, "seat", person),
+        None => open(project, "seat"),
+    }
+}
+
+fn seated_page(
+    circuit: &SeatedTasks,
+    person: u64,
+    read: &Read,
+    work: &mut ViewWork,
+) -> TaskDuePagePayload<Heap> {
+    circuit.page(
+        &SeatedTasks::viewer_atom(&person),
+        &SeatedTasksParams {
+            project: read.project,
+        },
+        read.after
+            .map(|(due, task)| TaskDueAfterPayload { due, task })
+            .as_ref(),
+        read.limit,
+        work,
+    )
+}
+
+/// Every person reads every project's tasks while the seats and what each may view
+/// come and go, and each page is the reference's.
+///
+/// Red if a page of a project the person has no seat at shows a row, a count or a
+/// place to read on from; or if a seat everyone has is not a person's.
+#[test]
+fn a_value_a_viewer_may_not_name_is_as_one_nothing_is_of() {
+    const CHANGES: usize = 200;
+    let plan = reference_plan("seated_tasks");
+    // Reads of rows the person may view of a project it has no seat at.
+    let mut withheld = 0;
+    let mut read_rows = 0;
+    for seed in SEEDS {
+        let mut draw = Draw(seed);
+        let mut circuit = SeatedTasks::new();
+        let mut board = Board::new();
+        let mut seats: BTreeSet<Grant> = BTreeSet::new();
+        for person in PEOPLE {
+            circuit.keep(SeatedTasks::viewer_atom(&person));
+            board.keep(person, true);
+        }
+        for step in 0..CHANGES {
+            match draw.below(4) {
+                0 => {
+                    let person = (draw.below(4) != 0).then(|| *draw.pick(&PEOPLE));
+                    let seat = seat(draw.below(PROJECTS), person);
+                    let held = !seats.contains(&seat);
+                    circuit.seats_tuples(&seat.payload(), !held, held);
+                    if held {
+                        seats.insert(seat);
+                    } else {
+                        seats.remove(&seat);
+                    }
+                }
+                1 => {
+                    let grant = random_grant(&mut draw);
+                    let held = !board.grants.contains(&grant);
+                    circuit.access_tuples(&grant.payload(), !held, held);
+                    board.grant(grant, held);
+                }
+                _ => {
+                    let key = draw.below(30);
+                    let task = (draw.below(PROJECTS), draw.below(5) as u32);
+                    let old = board.tasks.get(&key).map(task_payload);
+                    circuit.tasks(&key, old.as_ref(), Some(&task_payload(&task)));
+                    board.task(key, Some(task));
+                }
+            }
+            let mut input = board.input();
+            input.tables.insert(
+                "Seats.tuples".to_string(),
+                seats.iter().map(Grant::value).collect(),
+            );
+            let read = Read {
+                project: draw.below(PROJECTS),
+                after: (draw.below(2) == 0).then(|| (draw.below(5) as u32, draw.below(30))),
+                limit: *draw.pick(&[1, 2, 100]),
+            };
+            let pages = evaluate_page(&plan, &input, &read.asked()).expect("the reference answers");
+            for (person, page) in PEOPLE.iter().zip(&pages) {
+                let kept = seated_page(&circuit, *person, &read, &mut ViewWork::default());
+                assert_same(
+                    &page_value(&kept),
+                    page,
+                    &format!("seed {seed:#x}, change {step}, viewer {person}, {read:?}"),
+                );
+                read_rows += kept.rows.as_slice().len();
+                let seated = [Some(*person), None]
+                    .into_iter()
+                    .any(|who| seats.contains(&seat(read.project, who)));
+                let views = board.grants.contains(&open(read.project, "viewer"))
+                    && board.tasks.values().any(|task| task.0 == read.project);
+                if !seated && views {
+                    assert_eq!((kept.rows.as_slice().len(), kept.total), (0, 0));
+                    withheld += 1;
+                }
+            }
+        }
+    }
+    assert!(read_rows > 200, "the viewers read rows: {read_rows}");
+    assert!(withheld > 50, "some rows are withheld: {withheld}");
+}
+
+/// A person with no seat at a project of a hundred tasks everyone may view reads it, and
+/// a project that is not there, at one cost and with one answer, read from the start
+/// and after a place alike.
+///
+/// Red if the read stops at the relation, or reads the rows it does not show.
+#[test]
+fn a_value_a_viewer_may_not_name_costs_what_one_nothing_is_of_costs() {
+    let mut circuit = SeatedTasks::new();
+    circuit.keep(SeatedTasks::viewer_atom(&9));
+    circuit.access_tuples(&open(1, "viewer").payload(), false, true);
+    for key in 0..100 {
+        circuit.tasks(&key, None, Some(&task_payload(&(1, key as u32))));
+    }
+    for after in [None, Some((50, 50))] {
+        let answer = |project: u64| {
+            let mut work = ViewWork::default();
+            let read = Read {
+                project,
+                after,
+                limit: 4,
+            };
+            let page = seated_page(&circuit, 9, &read, &mut work);
+            (page_value(&page).cbor(), work)
+        };
+        let withheld = answer(1);
+        assert_eq!(withheld, answer(2), "read after {after:?}");
+        assert!(withheld.1.read > 0, "the descents are counted");
+    }
+    circuit.seats_tuples(&seat(1, Some(9)).payload(), false, true);
+    let read = Read {
+        project: 1,
+        after: None,
+        limit: 4,
+    };
+    let page = seated_page(&circuit, 9, &read, &mut ViewWork::default());
+    assert_eq!((page.rows.as_slice().len(), page.total), (4, 100));
 }

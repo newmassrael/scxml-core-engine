@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Who may name a project when it reads a list (docs/adr/0194, the amendment of
+     2026-12-27, A4): who has a seat at it, and everyone where a tuple says so. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="seats">
+  <sce:import kind="event-schema" src="tuple.scxml" as="Tuple"/>
+  <sce:table name="tuples" type="set&lt;record:Tuple&gt;[tuples_max=4000]"/>
+  <sce:relation name="seat" object="project">
+    <sce:direct everyone="true"/>
+  </sce:relation>
+</scxml>

@@ -3558,6 +3558,16 @@
        both shapes via separate optional attributes. -->
   <xs:element name="param">
     <xs:complexType>
+      <!-- docs/adr/0194, the amendment of 2026-12-27, A4: within a view's
+           parameter alone, who may name a value of it (the parser's rules). -->
+      <xs:sequence>
+        <xs:element name="visible" minOccurs="0" maxOccurs="unbounded">
+          <xs:complexType>
+            <xs:attribute name="relations" type="xs:string"/>
+            <xs:attribute name="relation" type="xs:string"/>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
       <xs:attribute name="name" type="sce:paramNameType" use="required"/>
       <xs:attribute name="required" type="xs:boolean"/>
       <xs:attribute name="default" type="xs:string"/>

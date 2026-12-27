@@ -439,6 +439,21 @@ pub struct PlanParameter {
     /// The column of those rows it stands against.
     pub column: PlanExpr,
     pub role: ParameterRole,
+    /// The relation a viewer must stand in to the value it names, where the
+    /// document states one (docs/adr/0194, the amendment of 2026-12-27, A4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<ParameterVisibility>,
+}
+
+/// The relation `relation` of the document of relations `relations`, of the objects
+/// of `object_type`, a viewer must stand in to the value it names of a parameter. It
+/// is asked once for a read and no row carries it: a viewer that does not is shown
+/// no row, and a count of none, as of a value no row has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParameterVisibility {
+    pub relations: String,
+    pub relation: String,
+    pub object_type: String,
 }
 
 /// What a parameter is of its column (docs/adr/0194, D2).

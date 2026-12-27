@@ -297,6 +297,22 @@ impl Relations {
             .is_some_and(|held| held.contains(principal))
     }
 
+    /// Whether `principal`, or everyone, stands in the relation at `relation` to
+    /// `object`, the value a read names of a parameter (docs/adr/0194, the amendment of
+    /// 2026-12-27, A4). Both are asked and counted, whichever stands.
+    pub fn names(
+        &self,
+        relation: usize,
+        object: &Atom,
+        principal: &Principal,
+        work: &mut ViewWork,
+    ) -> bool {
+        work.count_read(2);
+        let own = self.holds(relation, object, principal);
+        let everyones = self.holds(relation, object, &everyone());
+        own || everyones
+    }
+
     /// Every object `principal`, or everyone, stands in the relation at
     /// `relation` to, those of the principal first and each side in the order of
     /// D2; an object of both comes twice. Each is counted as read.

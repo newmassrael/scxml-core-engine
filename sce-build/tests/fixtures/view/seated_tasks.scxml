@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, the amendment of 2026-12-27, A4: the tasks of one project a person,
+     or everyone, may view, shown to a person that has a seat at the project it names
+     and to no other, the first due first, read by pages. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="seated_tasks">
+  <sce:import kind="event-schema" src="task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="task_due.scxml" as="TaskDue"/>
+  <sce:import kind="event-schema" src="task_due_after.scxml" as="TaskDueAfter"/>
+  <sce:import kind="event-schema" src="task_due_page.scxml" as="TaskDuePage"/>
+  <sce:import kind="view" src="open_access.scxml" as="Access"/>
+  <sce:import kind="view" src="seats.scxml" as="Seats"/>
+  <sce:viewer of="person"/>
+  <sce:param name="project" type="uint64">
+    <sce:visible relations="Seats" relation="seat"/>
+  </sce:param>
+  <sce:table name="tasks" type="map&lt;uint64, record:Task&gt;[tasks_max=10000]">
+    <sce:visible relations="Access" relation="viewer" object="row.project"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:where cond="t.row.project === $project"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+      <sce:field name="title" expr="t.row.title"/>
+      <sce:field name="due" expr="t.row.due"/>
+    </sce:select>
+    <sce:order by="due asc"/>
+  </sce:query>
+  <sce:result type="record:TaskDue" key="task" bound="task_page=4"/>
+  <sce:page type="record:TaskDuePage" after="record:TaskDueAfter"/>
+</scxml>

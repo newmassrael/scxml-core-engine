@@ -635,6 +635,12 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     their merge. A viewer that is not kept is answered no row, everyone's neither: a read is of a viewer the host holds.
 32. **A view whose rows of everyone are kept once is a table of no other view**, refused by name
     (`generate/unsupported-feature`): what another view reads of it is a first page of each viewer, which nothing keeps.
+33. **A parameter's relation (A4) is asked of the principal and of everyone, both, whichever stands**, two lookups counted
+    at each read, and a read of a value the viewer may not name makes every descent of the page and reads no row: its
+    work is that of a value nothing is of, to the row. A document of relations that only a parameter names is a table of
+    the circuit as one a filter reads is, its change of no row.
+34. **The `<sce:visible>` of a parameter takes neither `object` nor `at`.** The object is the value; and the position a
+    row was written under orders a row's writer against the relations' (ADR 0151, D9), and no row is written here.
 
 ## Measured
 

@@ -1424,7 +1424,8 @@ impl<'a> Circuit<'a> {
         let query = query_of(plan)?;
         let mut reads: Vec<ReadCircuit<'a>> = Vec::new();
         // Each view a table reads, and each document of relations a filter
-        // reads, once, in the order of the tables.
+        // reads, once, in the order of the tables, then each a parameter's
+        // values are named under.
         let read_aliases = query.tables.iter().filter_map(|table| match &table.source {
             TableSource::View { view, .. } => Some(view),
             _ => match &table.visibility {
@@ -1432,7 +1433,11 @@ impl<'a> Circuit<'a> {
                 _ => None,
             },
         });
-        for alias in read_aliases {
+        let named_under = query
+            .parameters
+            .iter()
+            .filter_map(|parameter| Some(&parameter.visible.as_ref()?.relations));
+        for alias in read_aliases.chain(named_under) {
             if reads.iter().any(|read| read.alias == alias.as_str()) {
                 continue;
             }
@@ -1938,17 +1943,20 @@ impl<'a> Circuit<'a> {
     }
 
     /// The lines that give each filter that reads the relations under
-    /// `alias` the change `changes` of what they derive: each viewer kept is
+    /// `alias` the change `call` gives of what they derive: each viewer kept is
     /// granted each object it now stands in the filter's relation to, and
     /// refused each it no longer does (D6); and the filters they give it to.
+    /// Relations only a parameter's values are named under change no row.
     fn relation_changes(
         &self,
         alias: &str,
         unit: &RelationsUnit<'a>,
+        call: &str,
         lines: &mut Vec<String>,
     ) -> Result<Vec<OperatorId>, String> {
         let viewer_type = self.viewer_type()?;
         let mut by_relation: BTreeMap<usize, Vec<OperatorId>> = BTreeMap::new();
+        let mut rules = Vec::new();
         for (f, visibility) in self.filters()? {
             let (relation, object_type) = match visibility {
                 PlanVisibility::Relation {
@@ -1963,9 +1971,15 @@ impl<'a> Circuit<'a> {
                 .entry(unit.place(object_type, relation)?)
                 .or_default()
                 .push(f);
-            lines.extend(self.filter_rule(f, &f.to_string())?);
-            lines.push(format!("let mut out{f} = vm::Changes::new();"));
+            rules.extend(self.filter_rule(f, &f.to_string())?);
+            rules.push(format!("let mut out{f} = vm::Changes::new();"));
         }
+        if by_relation.is_empty() {
+            lines.push(format!("{call};"));
+            return Ok(Vec::new());
+        }
+        lines.push(format!("let changes = {call};"));
+        lines.extend(rules);
         // Everyone is one viewer of the filters where its rows are kept once.
         // Where they are kept for each viewer, a change of everyone's reaches every
         // viewer kept, and one of a viewer's own takes nothing everyone may read
@@ -2192,7 +2206,6 @@ impl<'a> Circuit<'a> {
                         (self.read_rows(read, &call, &mut lines)?, doc)
                     }
                     ReadKind::Relations(unit) => {
-                        lines.push(format!("let changes = {call};"));
                         let doc = format!(
                             "The change of the tuples of the document of relations '{}', read \
                              as '{alias}', through its method '{method}': each viewer kept is \
@@ -2201,7 +2214,7 @@ impl<'a> Circuit<'a> {
                              of the first rows of this view.",
                             unit.view
                         );
-                        (self.relation_changes(alias, unit, &mut lines)?, doc)
+                        (self.relation_changes(alias, unit, &call, &mut lines)?, doc)
                     }
                 }
             }
@@ -2825,6 +2838,26 @@ impl<'a> Circuit<'a> {
                 before.join(", "),
                 term_of(key, &self.param_atom(parameter, converters)?)
             ));
+        }
+        for parameter in &self.query.parameters {
+            let Some(visible) = &parameter.visible else {
+                continue;
+            };
+            let read = self.read(&visible.relations)?;
+            let ReadKind::Relations(unit) = &read.kind else {
+                return Err(format!(
+                    "the parameter '{}' is named under '{}', which is no document of relations",
+                    parameter.name, visible.relations
+                ));
+            };
+            lines.push(format!(
+                "let named = self.{}.relations().names({}, &{}, &vm::principal(\"{}\", viewer), work);",
+                read.field,
+                unit.place(&visible.object_type, &visible.relation)?,
+                self.param_atom(parameter, converters)?,
+                self.viewer_type()?,
+            ));
+            lines.push("let asked = asked.where_named(named);".to_string());
         }
         let after = record_in(types, &page.after)?;
         let record = record_in(types, &page.record)?;

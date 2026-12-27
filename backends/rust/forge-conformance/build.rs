@@ -1486,6 +1486,8 @@ const VIEW_DOCUMENTS: &[&str] = &[
     "open_tasks",
     "open_count",
     "open_counts",
+    "seats",
+    "seated_tasks",
 ];
 
 /// Frames a codec's document gives as its wire oracle in a comment, for a codec

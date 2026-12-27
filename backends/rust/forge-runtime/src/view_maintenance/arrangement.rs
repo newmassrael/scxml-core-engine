@@ -138,6 +138,7 @@ pub struct Asked {
     after: Option<Vec<Term>>,
     limit: usize,
     everyone: bool,
+    withheld: bool,
 }
 
 impl Asked {
@@ -150,6 +151,7 @@ impl Asked {
             after: None,
             limit,
             everyone: false,
+            withheld: false,
         }
     }
 
@@ -174,6 +176,15 @@ impl Asked {
     /// Of the rows everyone may read as well, which stand under the absent viewer.
     pub fn and_everyones(mut self) -> Self {
         self.everyone = true;
+        self
+    }
+
+    /// Of no row unless `named`, whether the viewer may name the value a parameter is
+    /// read with (docs/adr/0194, the amendment of 2026-12-27, A4). The same descents
+    /// are made and counted, so the page is that of a value nothing is of, in what it
+    /// says and in what it costs.
+    pub fn where_named(mut self, named: bool) -> Self {
+        self.withheld |= !named;
         self
     }
 }
@@ -320,6 +331,7 @@ impl Arrangement {
     /// asks them, by as many again and at most as many rows read as it shows.
     pub fn read(&self, asked: &Asked) -> Shown<'_> {
         let mut work = ViewWork::default();
+        let limit = if asked.withheld { 0 } else { asked.limit };
         let binding: Vec<&Term> = asked.binding.iter().collect();
         let own = self.run_of(asked, binding.clone(), &mut work);
         let others = match binding.split_first().filter(|_| asked.everyone) {
@@ -333,16 +345,20 @@ impl Arrangement {
         let mut first = |run: &Run| {
             let rows = self
                 .rows
-                .run(run.from, run.from + asked.limit.min(run.end - run.from));
+                .run(run.from, run.from + limit.min(run.end - run.from));
             work.count_read(rows.len() as u64);
             rows
         };
         // Two rows of one binding whose viewers, the first key, are read past.
         let behind = self.keys.get(1..).unwrap_or_default();
-        let rows = merged(behind, first(&own), first(&others), asked.limit);
+        let rows = merged(behind, first(&own), first(&others), limit);
         let after = (own.end - own.from) + (others.end - others.from);
         Shown {
-            total: (own.end - own.start) + (others.end - others.start),
+            total: if asked.withheld {
+                0
+            } else {
+                (own.end - own.start) + (others.end - others.start)
+            },
             more: !rows.is_empty() && rows.len() < after,
             rows,
             work,

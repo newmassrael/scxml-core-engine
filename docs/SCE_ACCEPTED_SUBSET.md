@@ -896,7 +896,14 @@ absent, or in a document of relations (`view/parameter-not-keyed`); a parameter 
 (`view/parameter-type-mismatch`); parameters with no page, and a page or an `after`
 record of another shape (`view/page-mismatch`); a page of a view that states no order
 (`view/bound-without-order`); and a view that reads a view with parameters as a table
-(`view/parameterized-view-read`); where the machine is generated with its
+(`view/parameterized-view-read`). A parameter of a view with a viewer may hold one
+`<sce:visible relations relation>` (the amendment of 2026-12-27, A4), of a relation of the
+objects whose identity its type is, neither `object` nor `at` written: a viewer that does
+not stand in it to the value a read supplies is answered as of a value nothing is of, no
+row, a `total` of 0 and no `next`, at the same cost. Two of them, one on a view with no
+viewer, and a parameter of another type than a tuple's object are
+`validation/attribute-rule-violated`, and a relation the document does not derive is
+`validation/invalid-reference`. It refuses as well, where the machine is generated with its
 deployment, a `subscribable:` value that holds one (`view/parameterized-view-subscribed`). A page is the rows of the binding whose seek key is
 after `after`, the first `min(limit, bound)` of them, `total` the count of the binding's
 rows and `next` the seek key of the last row read where a row follows it: the reference

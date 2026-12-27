@@ -455,6 +455,14 @@ fn query(query: &QueryPlan, records: &Records) -> Result<reference::Query, Strin
                 column: tree(&parameter.column),
                 op,
                 carried,
+                visible: parameter
+                    .visible
+                    .as_ref()
+                    .map(|visible| reference::ParameterVisibility {
+                        relations: visible.relations.clone(),
+                        relation: visible.relation.clone(),
+                        object_type: visible.object_type.clone(),
+                    }),
             })
         })
         .collect::<Result<Vec<reference::Parameter>, String>>()?;

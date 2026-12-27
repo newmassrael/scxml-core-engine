@@ -17,9 +17,9 @@ use std::collections::BTreeMap;
 
 use super::plan::{
     carried_column, count_bits, Accumulator, EveryoneRows, Operator, OperatorId, ParameterRole,
-    PlanAggregate, PlanBound, PlanColumn, PlanExpr, PlanField, PlanNest, PlanNode, PlanOrderKey,
-    PlanPage, PlanParameter, PlanResult, PlanSum, PlanTable, PlanVisibility, QueryPlan,
-    RelationsPlan, SeekOp, SizeTerm, StatePart, TableSource, VIEWER,
+    ParameterVisibility, PlanAggregate, PlanBound, PlanColumn, PlanExpr, PlanField, PlanNest,
+    PlanNode, PlanOrderKey, PlanPage, PlanParameter, PlanResult, PlanSum, PlanTable,
+    PlanVisibility, QueryPlan, RelationsPlan, SeekOp, SizeTerm, StatePart, TableSource, VIEWER,
 };
 use super::scope::{self, Judged, RowType, Scope};
 use super::Read;
@@ -27,8 +27,8 @@ use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::expr::{self, BinOp, Expected, ExprKind, TypedExpr};
 use crate::forge::model::{
     AbsentPlace, ForgeKind, SceType, ViewGroup, ViewGroupOutput, ViewJoinKind, ViewModel, ViewNest,
-    ViewOrderKey, ViewOutputField, ViewPage, ViewQuery, ViewShape, ViewStep, ViewTable,
-    ViewTableSource, ViewVisibility,
+    ViewOrderKey, ViewOutputField, ViewPage, ViewParam, ViewParamVisible, ViewQuery, ViewShape,
+    ViewStep, ViewTable, ViewTableSource, ViewVisibility,
 };
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::types::{InferredType, OptionalElem};
@@ -287,6 +287,12 @@ pub(super) fn query(
     };
     let mut parameters = build.parameters(query, seek_column.as_deref())?;
     parameters.sort_by_key(|parameter| declared(&parameter.name));
+    for parameter in &mut parameters {
+        let param = view.params.iter().find(|p| p.name == parameter.name);
+        if let Some((param, visible)) = param.and_then(|p| Some((p, p.visible.as_ref()?))) {
+            parameter.visible = Some(build.parameter_visibility(param, visible)?);
+        }
+    }
     if let Some(unused) = view
         .params
         .iter()
@@ -692,19 +698,64 @@ impl Build<'_> {
         }
     }
 
-    /// The filter of a table whose rows a viewer reads by its relation to the
-    /// object each names (D6): the relation, derived by the document of
-    /// relations imported as `relations`, and the object, an expression over the
-    /// row of the type of a tuple's object.
-    fn relation_filter(
+    /// The relation a viewer must stand in to the value it names of the parameter
+    /// `param` (docs/adr/0194, the amendment of 2026-12-27, A4): `visible`'s, of a
+    /// type of object whose identity the parameter's type is.
+    fn parameter_visibility(
         &self,
-        table: &ViewTable,
-        rows: &TableRows,
+        param: &ViewParam,
+        visible: &ViewParamVisible,
+    ) -> Result<ParameterVisibility, Located<ForgeError>> {
+        let refused = |attr: &str, value: &str, rule: String| {
+            self.at(
+                ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:param name=\"{}\">", param.name),
+                    attr: attr.into(),
+                    value: value.into(),
+                    rule,
+                },
+                param.line,
+            )
+        };
+        if self.view.viewer.is_none() {
+            return Err(refused(
+                "<sce:visible>",
+                &visible.relation,
+                "a view with no viewer names no relation a viewer stands in: its pages are \
+                 those of every reader"
+                    .into(),
+            ));
+        }
+        let (object_type, tuple_object) =
+            self.relation_of(&visible.relations, &visible.relation, param.line)?;
+        if param.ty != *tuple_object {
+            return Err(refused(
+                "type",
+                &param.ty.to_string(),
+                format!(
+                    "the value a viewer names is the object of the relation '{}', which is of \
+                     the type of a tuple's object, {tuple_object}",
+                    visible.relation
+                ),
+            ));
+        }
+        Ok(ParameterVisibility {
+            relations: visible.relations.clone(),
+            relation: visible.relation.clone(),
+            object_type,
+        })
+    }
+
+    /// The type of the objects of the relation `relation` of the document of
+    /// relations imported as `relations`, and the type of a tuple's object there; a
+    /// name that is none, or of the relations of several types of object, refused
+    /// on the row `line`.
+    fn relation_of(
+        &self,
         relations: &str,
         relation: &str,
-        object: &str,
-        at: Option<&str>,
-    ) -> Result<PlanVisibility, Located<ForgeError>> {
+        line: Option<u32>,
+    ) -> Result<(String, &ValueType), Located<ForgeError>> {
         let documents: Vec<String> = self
             .reads
             .iter()
@@ -722,7 +773,7 @@ impl Build<'_> {
                     what: "document of relations this document imports".into(),
                     available: documents,
                 },
-                table.line,
+                line,
             ));
         };
         let objects: Vec<&str> = derived
@@ -731,35 +782,47 @@ impl Build<'_> {
             .filter(|rule| rule.name == relation)
             .map(|rule| rule.object.as_str())
             .collect();
-        let object_type = match objects.as_slice() {
-            [one] => one.to_string(),
-            [] => {
-                return Err(self.at(
-                    ValidationError::InvalidReference {
-                        kind: ForgeKind::View,
-                        name: relation.to_string(),
-                        what: format!("relation of '{relations}'"),
-                        available: derived.relations.iter().map(|r| r.name.clone()).collect(),
-                    },
-                    table.line,
-                ))
-            }
-            several => {
-                return Err(self.at(
-                    ValidationError::AttributeRuleViolated {
-                        element: "<sce:visible>".into(),
-                        attr: "relation".into(),
-                        value: relation.to_string(),
-                        rule: format!(
-                            "'{relations}' derives a relation '{relation}' of each of {}: a row \
-                             is filtered by one relation of one type of object",
-                            several.join(", ")
-                        ),
-                    },
-                    table.line,
-                ))
-            }
-        };
+        match objects.as_slice() {
+            [one] => Ok((one.to_string(), tuple_object)),
+            [] => Err(self.at(
+                ValidationError::InvalidReference {
+                    kind: ForgeKind::View,
+                    name: relation.to_string(),
+                    what: format!("relation of '{relations}'"),
+                    available: derived.relations.iter().map(|r| r.name.clone()).collect(),
+                },
+                line,
+            )),
+            several => Err(self.at(
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:visible>".into(),
+                    attr: "relation".into(),
+                    value: relation.to_string(),
+                    rule: format!(
+                        "'{relations}' derives a relation '{relation}' of each of {}: a \
+                         <sce:visible> names one relation of one type of object",
+                        several.join(", ")
+                    ),
+                },
+                line,
+            )),
+        }
+    }
+
+    /// The filter of a table whose rows a viewer reads by its relation to the
+    /// object each names (D6): the relation, derived by the document of
+    /// relations imported as `relations`, and the object, an expression over the
+    /// row of the type of a tuple's object.
+    fn relation_filter(
+        &self,
+        table: &ViewTable,
+        rows: &TableRows,
+        relations: &str,
+        relation: &str,
+        object: &str,
+        at: Option<&str>,
+    ) -> Result<PlanVisibility, Located<ForgeError>> {
+        let (object_type, tuple_object) = self.relation_of(relations, relation, table.line)?;
         let mut scope = Scope::new(self.types);
         scope.bind_unaliased(rows.key.as_ref(), rows.row.as_ref(), self.types);
         let judged = self.judge(
@@ -1404,6 +1467,7 @@ impl Build<'_> {
                 role: ParameterRole::Lookup {
                     carried: carried_column(&lookup.name),
                 },
+                visible: None,
             })
             .collect();
         let fields = result_paths(&query.shape, &self.lookups);
@@ -1436,6 +1500,7 @@ impl Build<'_> {
                     op: bound.op,
                     seek: seek.to_string(),
                 },
+                visible: None,
             });
         }
         Ok(parameters)
