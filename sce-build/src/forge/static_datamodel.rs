@@ -1773,7 +1773,8 @@ struct Judge<'a> {
     /// inside, by `<item>.<field>` path with the alias of the enum each holds.
     loop_enum_paths: std::cell::RefCell<Vec<(String, String)>>,
     /// The enum fields of the payload of the transition the walk is in, by
-    /// `_event.data.<field>` path with the alias of the enum each holds.
+    /// `_event.data.<field>` path with the alias of the enum each holds: the ones
+    /// that cross as data ([`Self::enum_of_wire_value`]).
     payload_enum_paths: std::cell::RefCell<Vec<(String, String)>>,
     /// The schema of the payload of the transition the walk is in, which
     /// `_event.data` taken whole is a record of.
@@ -2363,25 +2364,21 @@ impl<'a> Judge<'a> {
         Ok(self.value_held(ctx, expr)?.present_enum())
     }
 
-    /// The alias of the enum the variable, record field, loop's record item's
-    /// field or the payload's field at `path` holds, if it holds one.
+    /// The alias of the enum the variable, record field or loop's record item's
+    /// field at `path` holds, if it holds one. A field of the payload is a place
+    /// the one value type reaches ([`place_enum`]).
     fn enum_of(&self, path: &str) -> Option<String> {
-        let held_at = |paths: &std::cell::RefCell<Vec<(String, String)>>| {
-            paths
+        self.enum_vars.get(path).cloned().or_else(|| {
+            self.loop_enum_paths
                 .borrow()
                 .iter()
                 .find(|(held, _)| held == path)
                 .map(|(_, alias)| alias.clone())
-        };
-        self.enum_vars
-            .get(path)
-            .cloned()
-            .or_else(|| held_at(&self.loop_enum_paths))
-            .or_else(|| held_at(&self.payload_enum_paths))
+        })
     }
 
-    /// The alias of the enum the optional variable, record field, loop's record
-    /// item's field or payload field at `path` holds an optional value of
+    /// The alias of the enum the optional variable, record field or loop's record
+    /// item's field at `path` holds an optional value of
     /// (docs/adr/0055): the enum its present value, `<path>.value`, is a value
     /// of, for a path `ctx` types optional.
     fn optional_enum_of(&self, ctx: &TypeCtx<'_>, path: &str) -> Option<String> {

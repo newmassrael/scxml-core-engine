@@ -315,6 +315,23 @@ fn an_enum_field_of_the_payload_is_assigned_only_to_a_variable_of_its_own_enum()
 }
 
 #[test]
+fn an_enum_field_of_the_payload_crosses_as_the_name_its_enum_declares() {
+    // A `<param>` that names the field hands on the variant's name, so the judge
+    // knows it for an enum value where it crosses as data as it does where it is
+    // compared.
+    let doc = machine(
+        true,
+        r#"<send event="report"><param name="speed" expr="_event.data.speed"/></send>"#,
+    );
+    let (ok, out) = run(&["check"], &doc);
+    assert!(ok, "an enum field of a payload sent on:\n{out}");
+    for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
+        let (ok, out) = run(&check_of(language), &doc);
+        assert!(ok, "{language}: an enum field of a payload sent on:\n{out}");
+    }
+}
+
+#[test]
 fn another_field_of_the_payload_is_still_a_number() {
     // The enum field is the one the judge knows holds an enum: `count` beside it
     // is read as the number it is.
