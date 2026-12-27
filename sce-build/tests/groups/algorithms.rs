@@ -36,6 +36,8 @@ mod a_text_template_renders_typed_holes_within_its_bound;
 mod a_text_templates_own_text_reads_back_as_written_on_every_backend;
 #[path = "../a_text_written_where_its_place_stands_borrows_only_fields_of_the_machine.rs"]
 mod a_text_written_where_its_place_stands_borrows_only_fields_of_the_machine;
+#[path = "../a_view_carries_a_json_object_whole.rs"]
+mod a_view_carries_a_json_object_whole;
 #[path = "../a_view_document_is_read_into_one_plan.rs"]
 mod a_view_document_is_read_into_one_plan;
 #[path = "../a_view_is_printed_as_its_circuit_on_rust.rs"]

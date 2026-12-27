@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An asset as a view shows it: its objects in places no smaller than those they
+     are read from. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="asset_line"
+       sce:event-name="desk.asset_line">
+  <datamodel>
+    <data id="asset" sce:type="uint64" sce:direction="in"/>
+    <data id="name" sce:type="string[32]" sce:direction="in"/>
+    <data id="extra" sce:type="json_object[512, depth 4, members 16]" sce:direction="in"/>
+    <data id="note" sce:type="optional&lt;json_object[64, depth 2, members 4]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

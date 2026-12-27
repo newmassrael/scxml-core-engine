@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The owner of assets, with a JSON object of its own. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="asset_owner"
+       sce:event-name="desk.asset_owner">
+  <datamodel>
+    <data id="name" sce:type="string[32]" sce:direction="in"/>
+    <data id="extra" sce:type="json_object[256, depth 4, members 8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

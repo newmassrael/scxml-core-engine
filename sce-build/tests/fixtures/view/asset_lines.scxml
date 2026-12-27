@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The first of the assets of an owner, and the count of them all. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="asset_lines"
+       sce:event-name="desk.asset_lines">
+  <sce:import kind="event-schema" src="asset_line.scxml" as="AssetLine"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:AssetLine&gt;[per_owner=2]" sce:direction="in"/>
+    <data id="total" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

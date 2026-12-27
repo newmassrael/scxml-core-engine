@@ -23,7 +23,7 @@ use super::plan::{
 };
 use super::scope::{self, Judged, RowType, Scope};
 use super::Read;
-use crate::forge::error::{ForgeError, Located, ValidationError};
+use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::expr::{self, BinOp, Expected, ExprKind, TypedExpr};
 use crate::forge::model::{
     AbsentPlace, ForgeKind, SceType, ViewGroup, ViewGroupOutput, ViewJoinKind, ViewModel, ViewNest,
@@ -32,7 +32,9 @@ use crate::forge::model::{
 };
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::types::{InferredType, OptionalElem};
-use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
+use crate::forge::value_type::{
+    HeldJsonObject, ScopedRecord, TypeScope, ValueType, JSON_OBJECT_IN_A_VIEW,
+};
 
 /// What the rows of a table are, as the query reads them.
 struct TableRows {
@@ -218,6 +220,14 @@ pub(super) fn query(
                     what: "column of the result".into(),
                     available: columns.clone(),
                 },
+                query.result.line,
+            ));
+        }
+        if let Some(held) = scope.object_at(name) {
+            return Err(build.not_carried(
+                held,
+                name,
+                "rows of the result are told apart by it",
                 query.result.line,
             ));
         }
@@ -862,9 +872,57 @@ impl Build<'_> {
                 line,
             ));
         }
-        scope
+        let judged = scope
             .judge(text, expected)
-            .map_err(|refusal| self.at(ForgeError::from(refusal), line))
+            .map_err(|refusal| self.at(ForgeError::from(refusal), line))?;
+        match json_object_use(scope, &judged.tree) {
+            None => Ok(judged),
+            Some((held, used)) => Err(self.not_carried(&held, text, used, line)),
+        }
+    }
+
+    /// The refusal of the JSON object of no schema `held`, which `text` is or
+    /// holds, where a view would do with it what `used` says: a view carries one
+    /// whole and tests an optional one for null, and compares none (docs/adr/0163,
+    /// "Amendment (2026-12-27)").
+    fn not_carried(
+        &self,
+        held: &HeldJsonObject,
+        text: &str,
+        used: &str,
+        line: Option<u32>,
+    ) -> Located<ForgeError> {
+        let within = held
+            .field
+            .as_ref()
+            .map(|field| format!(" in '{field}'"))
+            .unwrap_or_default();
+        self.at(
+            GenerateError::unsupported(format!(
+                "view '{}': `{}` holds a JSON object of no schema{within}, {}, and {used}: a \
+                 view carries one whole, from a row to a field of its result, and tests an \
+                 optional one for null, and does nothing else with one yet ({JSON_OBJECT_IN_A_VIEW})",
+                self.view.name,
+                text.trim(),
+                held.ty
+            )),
+            line,
+        )
+    }
+
+    /// Refuse the value `judged` of `text` where `used` says what compares it and
+    /// it is or holds a JSON object of no schema.
+    fn compared(
+        &self,
+        judged: &Judged,
+        text: &str,
+        used: &str,
+        line: Option<u32>,
+    ) -> Result<(), Located<ForgeError>> {
+        match judged.json_objects.first() {
+            None => Ok(()),
+            Some(held) => Err(self.not_carried(held, text, used, line)),
+        }
     }
 
     /// The plan's form of `text`, judged as `judged` and stored in a place of the
@@ -1101,6 +1159,8 @@ impl Build<'_> {
             ));
         }
         let judged = self.judge(&scope, &path, Expected::Hint(InferredType::Unknown), line)?;
+        let used = format!("the parameter '{name}' is compared with it");
+        self.compared(&judged, &path, &used, line)?;
         self.total(&judged, &path, line)?;
         let column = self.expr(&judged, &path, None, line)?;
         let ty = column_ty.to_string();
@@ -1443,6 +1503,7 @@ impl Build<'_> {
                 Expected::Hint(InferredType::Unknown),
                 group.line,
             )?;
+            self.compared(&judged, by, "a group is keyed by it", group.line)?;
             self.total(&judged, by, group.line)?;
             by_paths.push(expr::dotted_path(&judged.tree));
             by_exprs.push(self.expr(&judged, by, None, group.line)?);
@@ -1561,6 +1622,12 @@ impl Build<'_> {
                         &scope,
                         &field.expr,
                         Expected::Hint(InferredType::Unknown),
+                        line,
+                    )?;
+                    self.compared(
+                        &judged,
+                        &field.expr,
+                        "a minimum and a maximum compare the values of a group",
                         line,
                     )?;
                     self.stored(&judged, &field.expr, place, line)?;
@@ -1731,6 +1798,7 @@ impl Build<'_> {
             Expected::Hint(InferredType::Unknown),
             line,
         )?;
+        self.compared(&judged, &key.expr, "rows are ordered by it", line)?;
         self.total(&judged, &key.expr, line)?;
         let may_be_absent = judged.tree.ty.is_optional() || judged.tree.ty == InferredType::Null;
         if key.absent.is_some() && !may_be_absent {
@@ -2152,6 +2220,31 @@ fn equated_with(tree: &TypedExpr, right_key: &str, right_alias: &str) -> Option<
             .or_else(|| equated_with(right, right_key, right_alias)),
         _ => None,
     }
+}
+
+/// The first JSON object of no schema `tree` compares with another, or reads a
+/// member of, its names those of `scope`, and what the expression does with it: an
+/// expression of a view does neither.
+fn json_object_use(scope: &Scope, tree: &TypedExpr) -> Option<(HeldJsonObject, &'static str)> {
+    let (value, used) = match &tree.kind {
+        ExprKind::Binary {
+            op: BinOp::StrictEq | BinOp::StrictNeq,
+            left,
+            right,
+        } if !scope.objects_of(right).is_empty() => {
+            (Some(left.as_ref()), "it is compared with another")
+        }
+        ExprKind::Call { args, .. } => (args.first(), "a member of it is read"),
+        _ => (None, ""),
+    };
+    value
+        .and_then(|value| scope.objects_of(value).first().map(|held| (*held).clone()))
+        .map(|held| (held, used))
+        .or_else(|| {
+            tree.children()
+                .into_iter()
+                .find_map(|child| json_object_use(scope, child))
+        })
 }
 
 /// Every identifier `tree` reads, in the order it is written.

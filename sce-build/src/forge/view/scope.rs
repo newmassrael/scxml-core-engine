@@ -25,7 +25,10 @@ use crate::forge::model::{parse_int_literal, SceType};
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::StaticEnumSpelling;
 use crate::forge::types::{EnumScope, InferredType, OptionalElem, RecordShape, TypeCtx};
-use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
+use crate::forge::value_type::{
+    fields_held_json_object, misplaced_json_object, HeldJsonObject, JsonObjectStands, ScopedRecord,
+    TypeScope, ValueType,
+};
 
 /// How deep a record's fields are named through the records they hold.
 const MOST_DEPTH: usize = 16;
@@ -49,6 +52,9 @@ pub(super) struct Scope {
     /// parameter's type is held to (docs/adr/0194, D2).
     values: Vec<(String, ValueType)>,
     records: Vec<String>,
+    /// The JSON object of no schema that the value of a name is or holds, for
+    /// each name of one that does (docs/adr/0163, "Amendment (2026-12-25)").
+    objects: Vec<(String, HeldJsonObject)>,
     texts: Vec<(String, usize)>,
     enums: Vec<ScopeEnum>,
 }
@@ -69,6 +75,10 @@ pub(crate) struct Judged {
     /// The most bytes of the text it denotes, where it is a text the build
     /// bounds.
     pub(crate) text_bound: Option<u64>,
+    /// The JSON object of no schema each value it may denote is or holds: what a
+    /// place that would hold the value is held to, and what no operation that
+    /// compares it takes.
+    pub(crate) json_objects: Vec<HeldJsonObject>,
 }
 
 /// `text` typed in `ctx` against `expected`, its optional values read only
@@ -103,6 +113,9 @@ pub(crate) fn judged_in(
         tree,
         may_fail,
         text_bound,
+        // No vertex of a graph and no weight is of the type
+        // (`crate::forge::json_object_positions`).
+        json_objects: Vec::new(),
     })
 }
 
@@ -212,6 +225,9 @@ impl Scope {
                 if let Some(bytes) = text_capacity(other) {
                     self.texts.push((path.to_string(), bytes));
                 }
+                let held = misplaced_json_object(other, JsonObjectStands::Nowhere, types);
+                self.objects
+                    .extend(held.map(|held| (path.to_string(), held)));
             }
         }
     }
@@ -219,9 +235,16 @@ impl Scope {
     /// Name `path` as a record of `record`, through each of its fields.
     fn record(&mut self, path: &str, record: &ScopedRecord, optional: bool, depth: usize) {
         self.records.push(path.to_string());
+        let held = fields_held_json_object(&record.fields, &record.scope);
+        self.objects
+            .extend(held.map(|held| (path.to_string(), held)));
         for (field, field_ty) in &record.fields {
             let field_path = format!("{path}.{field}");
             if optional {
+                let held =
+                    misplaced_json_object(field_ty, JsonObjectStands::Nowhere, &record.scope);
+                self.objects
+                    .extend(held.map(|held| (field_path.clone(), held)));
                 self.vars.push((field_path.clone(), lifted(field_ty)));
                 self.values
                     .push((field_path.clone(), optional_of(field_ty)));
@@ -295,11 +318,52 @@ impl Scope {
                 .map(|b| b as u64),
             _ => crate::forge::text_bound::text_bound(&tree, &ctx).bounded(),
         };
+        let json_objects = self.objects_of(&tree).into_iter().cloned().collect();
         Ok(Judged {
             tree,
             may_fail,
             text_bound,
+            json_objects,
         })
+    }
+
+    /// The JSON object of no schema each value `tree` may denote is or holds: of
+    /// a name, the one its type does, and of a choice between two values, those of
+    /// both.
+    pub(super) fn objects_of(&self, tree: &TypedExpr) -> Vec<&HeldJsonObject> {
+        match &tree.kind {
+            ExprKind::Conditional {
+                consequent: first,
+                alternate: second,
+                ..
+            }
+            | ExprKind::Binary {
+                op: BinOp::Coalesce,
+                left: first,
+                right: second,
+            } => {
+                let mut held = self.objects_of(first);
+                held.extend(self.objects_of(second));
+                held
+            }
+            ExprKind::Member { object, property }
+                if property == "value" && object.ty.is_optional() =>
+            {
+                self.objects_of(object)
+            }
+            _ => expr::dotted_path(tree)
+                .and_then(|path| self.object_at(&path))
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// The JSON object of no schema the value the name `path` reads is or holds.
+    pub(super) fn object_at(&self, path: &str) -> Option<&HeldJsonObject> {
+        self.objects
+            .iter()
+            .find(|(name, _)| name == path)
+            .map(|(_, held)| held)
     }
 }
 
@@ -420,14 +484,28 @@ fn int_range(signed: bool, bits: u8) -> (i128, i128) {
 }
 
 /// Why storing the value `judged` in a place of `place` may fail, where it may:
-/// an integer the place's type does not hold every value of, or a text longer
-/// than the place's bound or of no bound the build proves (docs/adr/0133, D1
-/// items 4 and 5).
+/// an integer the place's type does not hold every value of, a text longer than the
+/// place's bound or of no bound the build proves (docs/adr/0133, D1 items 4 and 5),
+/// or a JSON object of no schema whose bounds are not each within the place's
+/// (docs/adr/0163, "Amendment (2026-12-25)", A1).
 pub(crate) fn store_failure(judged: &Judged, place: &ValueType) -> Option<String> {
     let held = match place {
         ValueType::Optional { elem } => elem.as_ref(),
         other => other,
     };
+    if let ValueType::JsonObject(place) = held {
+        return judged
+            .json_objects
+            .iter()
+            .find(|value| !value.ty.fits(place))
+            .map(|value| {
+                format!(
+                    "a value of {} is stored in {place}, and one fits a place whose three bounds \
+                     are each at least its own",
+                    value.ty
+                )
+            });
+    }
     if let Some((low, high)) = place_range(held) {
         if let ExprKind::NumberLit(literal) = &judged.tree.kind {
             return match parse_int_literal(literal.trim()) {

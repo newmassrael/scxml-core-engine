@@ -8290,17 +8290,18 @@ value itself the first, and `K` the members of every object it holds together.
   variable (docs/adr/0087, amendment of 2026-12-25).
 - **Where it stands.** A field of an event schema, a variable of a statechart, and an
   `optional` of either. A record that holds such a field may itself be a field, a
-  variable, an `optional`, an element of a list, or the record of a case of a union,
-  which stands where the union does. So may the record of a change of the page of a
+  variable, an `optional`, an element of a list, the value of a map, or the record of a
+  case of a union, which stands where the union does. So may a row of a table of a view,
+  of its result and of its nests (docs/adr/0163, "Amendment (2026-12-27)"). So may the record of a change of the page of a
   seam's operation that pulls (docs/adr/0243, D2), with a field of the type or an
   `optional` of one: the body of the operation makes the value by the runtime's one
   reader of the type. Every other place refuses the type by name, and
   every record that holds such a field there, as `generate/unsupported-feature` naming
-  the place and the type: a list's own element, a map's value, a member of an inductive
+  the place and the type: a list's own element, a map's own value, a member of an inductive
   document (a union that is one, and a union a member's field names, among them), the
   entry of a CBOR codec, the rule of a text codec, a test template and a test port's
   message, every other type of a seam (its state, its world, a parameter, a result and
-  the record an operation answers), a view's tables, parameters and result, and an
+  the record an operation answers), a view's parameters, and an
   algorithm's parameters, locals and return. A map's or a set's key of the type is
   `validation/map-key-type`, as every type that is no key is, and a test suite's module
   parameter `validation/attribute-rule-violated`, as every type with no literal is.
@@ -8311,6 +8312,13 @@ value itself the first, and `K` the members of every object it holds together.
   place whose three bounds are each at least the value's, or `null` into an optional
   place; a smaller bound is `expression/type-mismatch`, naming both types. `===` and
   `!==` compare two, and `member(v, 'name')` reads one member (section 3.4.1).
+- **What a view does with one.** It carries one whole, from a row to a field of its result
+  whose three bounds are each at least the value's (`view/expression-may-fail`
+  otherwise), and tests an `optional` one for `null`. As a key of an order, a group or
+  the result, in a minimum or a maximum, against a parameter, in `===` or `!==` with
+  another and in `member()` it is `generate/unsupported-feature`, naming the view, the
+  expression, the type and the use. A row whose object changed in any member is a changed
+  row of the view.
 - **What a delivery and a `<sce:lift>` refuse, and in which order.** First an object that
   nests past its `D` (`tooDeep` with the bound `D`, naming the container), then a text
   that is no JSON, a name given twice in one object among them (`notJson`, naming the

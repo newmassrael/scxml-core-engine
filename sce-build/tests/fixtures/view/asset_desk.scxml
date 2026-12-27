@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A machine that keeps assets in a map, each a record that carries JSON objects of
+  no schema, and holds the view asset_list of them (docs/adr/0163, "Amendment
+  (2026-12-27)"; docs/adr/0151, D9). asset.put puts an asset at a key and asset.removed
+  takes one out; each then counts in open the assets whose object says
+  "state": "open", read by member() from the map, and in shown the rows of the view
+  that say it, read from the view's value. backends/rust/forge-conformance builds it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="asset_desk">
+  <sce:import kind="event-schema" src="asset.scxml" as="Asset"/>
+  <sce:import kind="event-schema" src="asset_line.scxml" as="AssetLine"/>
+  <sce:import kind="event-schema" src="asset_put.scxml" as="AssetPut"/>
+  <sce:import kind="event-schema" src="asset_removed.scxml" as="AssetRemoved"/>
+  <sce:import kind="view" src="asset_list.scxml" as="AssetList"/>
+  <datamodel>
+    <data id="assets" sce:type="map&lt;uint64, record:Asset&gt;[assets_max=10000]"/>
+    <data id="listed" sce:view="AssetList">
+      <sce:bind table="assets" expr="assets"/>
+    </data>
+    <data id="open" sce:type="uint32" expr="0"/>
+    <data id="shown" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="open">
+    <transition event="asset.put" type="internal" target="counted">
+      <sce:put target="assets" key="_event.data.key" expr="_event.data.asset"/>
+    </transition>
+    <transition event="asset.removed" type="internal" target="counted">
+      <sce:remove target="assets" key="_event.data.key"/>
+    </transition>
+  </state>
+  <state id="counted">
+    <onentry>
+      <assign location="open" expr="0"/>
+      <assign location="shown" expr="0"/>
+      <foreach array="assets" item="one">
+        <if cond="member(one.extra, 'state') === '&quot;open&quot;'">
+          <assign location="open" expr="saturatingAdd(open, 1)"/>
+        </if>
+      </foreach>
+      <foreach array="listed.rows" item="row">
+        <if cond="member(row.extra, 'state') === '&quot;open&quot;'">
+          <assign location="shown" expr="saturatingAdd(shown, 1)"/>
+        </if>
+      </foreach>
+    </onentry>
+    <transition target="open"/>
+  </state>
+</scxml>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0163, "Amendment (2026-12-27)": the assets that carry a note, by
+     name, each with the JSON objects of no schema it carries, whole. A row whose
+     object says another thing is a changed row of the view, whatever member of the
+     object changed. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="asset_list">
+  <sce:import kind="event-schema" src="asset.scxml" as="Asset"/>
+  <sce:import kind="event-schema" src="asset_line.scxml" as="AssetLine"/>
+  <sce:table name="assets" type="map&lt;uint64, record:Asset&gt;[assets_max=10000]" public="true"/>
+  <sce:query>
+    <sce:from table="assets" as="a"/>
+    <sce:where cond="a.row.note !== null"/>
+    <sce:select>
+      <sce:field name="asset" expr="a.key"/>
+      <sce:field name="name" expr="a.row.name"/>
+      <sce:field name="extra" expr="a.row.extra"/>
+      <sce:field name="note" expr="a.row.note"/>
+    </sce:select>
+    <sce:order by="name asc"/>
+  </sce:query>
+  <sce:result type="record:AssetLine" key="asset" bound="listed=5"/>
+</scxml>

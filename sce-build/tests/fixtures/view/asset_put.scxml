@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The asset asset_desk puts at a key. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="asset_put"
+       sce:event-name="asset.put">
+  <sce:import kind="event-schema" src="asset.scxml" as="Asset"/>
+  <datamodel>
+    <data id="key" sce:type="uint64" sce:direction="in"/>
+    <data id="asset" sce:type="record:Asset" sce:direction="in"/>
+  </datamodel>
+</scxml>

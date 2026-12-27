@@ -111,8 +111,9 @@ pub mod json_object;
 mod node_bound;
 
 pub use json_object::{
-    json_object_places, misplaced_json_object, record_held_json_object, HeldJsonObject,
-    JsonObjectPlace, JsonObjectStands, JsonObjectType, JsonStep, JSON_OBJECT, JSON_OBJECT_LANDING,
+    fields_held_json_object, json_object_places, misplaced_json_object, record_held_json_object,
+    HeldJsonObject, JsonObjectPlace, JsonObjectStands, JsonObjectType, JsonStep, JSON_OBJECT,
+    JSON_OBJECT_IN_A_VIEW, JSON_OBJECT_LANDING,
 };
 
 /// A bound written in a type: the most elements of a list, or the most bytes of
@@ -3347,8 +3348,9 @@ pub fn json_object_unlowered(place: &str) -> String {
     format!(
         "`{place}`: a JSON object of no schema is a field of an event schema, a variable of a \
          statechart or an optional of either, in a record that is itself a field, a variable, an \
-         optional, an element of a list or the case of a union that stands in one of these, or a \
-         change of the page of an operation of a seam that pulls, and nothing else holds one yet \
+         optional, an element of a list, the value of a map or the case of a union that stands in \
+         one of these, a row of a table of a view or of its result, or a change of the page of an \
+         operation of a seam that pulls, and nothing else holds one yet \
          ({JSON_OBJECT_LANDING})"
     )
 }

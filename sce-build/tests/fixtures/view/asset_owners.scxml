@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0163, "Amendment (2026-12-27)": JSON objects of no schema through a
+     left join, a group and its nest: each owner of an asset with the object the
+     owner carries, absent where the table of owners holds none, and the first of its
+     assets by name with theirs. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="asset_owners">
+  <sce:import kind="event-schema" src="asset.scxml" as="Asset"/>
+  <sce:import kind="event-schema" src="asset_owner.scxml" as="Owner"/>
+  <sce:import kind="event-schema" src="asset_line.scxml" as="AssetLine"/>
+  <sce:import kind="event-schema" src="asset_group.scxml" as="AssetGroup"/>
+  <sce:table name="assets" type="map&lt;uint64, record:Asset&gt;[assets_max=10000]" public="true"/>
+  <sce:table name="owners" type="map&lt;uint64, record:Owner&gt;[owners_max=1000]" public="true"/>
+  <sce:query>
+    <sce:from table="assets" as="a"/>
+    <sce:join table="owners" as="o" on="o.key === a.row.owner" kind="left"/>
+    <sce:group by="a.row.owner">
+      <sce:field name="owner" expr="a.row.owner"/>
+      <sce:field name="extra" expr="o.row.extra"/>
+      <sce:nest name="assets" row="record:AssetLine" order="a.row.name asc" bound="per_owner=2">
+        <sce:field name="asset" expr="a.key"/>
+        <sce:field name="name" expr="a.row.name"/>
+        <sce:field name="extra" expr="a.row.extra"/>
+        <sce:field name="note" expr="a.row.note"/>
+      </sce:nest>
+    </sce:group>
+    <sce:order by="owner asc"/>
+  </sce:query>
+  <sce:result type="record:AssetGroup" key="owner" bound="listed=4"/>
+</scxml>

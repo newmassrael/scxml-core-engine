@@ -512,7 +512,9 @@ impl<'o> Converters<'o> {
                 return Err(format!("a value of the type {ty}, which bounds none of it"))
             }
             ValueType::Scalar(_) => format!("Atom::Integer(i128::from({}))", place.copied()),
-            ValueType::Text { .. } | ValueType::Regexp { .. } => {
+            // A JSON object of no schema is its canonical text (docs/adr/0163,
+            // "Amendment (2026-12-27)").
+            ValueType::Text { .. } | ValueType::Regexp { .. } | ValueType::JsonObject(_) => {
                 format!("Atom::text({}.as_str())", place.receiver())
             }
             ValueType::Bytes { .. } => format!("Atom::bytes({}.as_slice())", place.receiver()),
@@ -583,6 +585,7 @@ impl<'o> Converters<'o> {
             }
             ValueType::Scalar(_) => format!("{atom}.as_integer()"),
             ValueType::Text { .. } | ValueType::Regexp { .. } => format!("vm::text_in({atom})"),
+            ValueType::JsonObject(_) => format!("vm::json_object_in({atom})"),
             ValueType::Bytes { .. } => format!("vm::bytes_in({atom})"),
             ValueType::Optional { elem } => {
                 let held = format!("held{depth}");

@@ -16,6 +16,8 @@ use sce_portable_bytes::compare::{bytes, integer, list, then, truth};
 use sce_portable_bytes::float::{canonical32, canonical64, float32, float64};
 use sce_portable_bytes::{BoundedList, CapacityExceeded, ListStorage, SceBytes, SceString};
 
+use crate::json_object::JsonObject;
+
 /// A value of a view's rows.
 ///
 /// An enum's value is the number its document declares for it (docs/adr/0047),
@@ -235,6 +237,18 @@ impl Ord for Atom {
 #[track_caller]
 pub fn unproven(what: &str) -> ! {
     panic!("a value of a view the build proved {what} was not (docs/adr/0151, D1)")
+}
+
+/// The JSON object of no schema whose canonical text `atom` holds, in a place whose three
+/// bounds the build proved are each at least its own (docs/adr/0163, "Amendment
+/// (2026-12-27)"). The atom was made of such a value and no operator changes one, so its text is
+/// not read again.
+#[track_caller]
+pub fn json_object_in<const B: usize, const D: usize, const K: usize, S: ListStorage>(
+    atom: &Atom,
+) -> JsonObject<B, D, K, S> {
+    JsonObject::of_its_text(atom.as_text())
+        .unwrap_or_else(|| unproven("a JSON object within its place's bounds"))
 }
 
 /// The text `atom` holds, in a place of at most `N` bytes the build proved it

@@ -4750,6 +4750,7 @@ dependencies = [
 name = "sce-view-reference"
 version = "0.1.0"
 dependencies = [
+ "sce-json-text",
  "sce-portable-bytes",
  "serde",
  "serde_json",

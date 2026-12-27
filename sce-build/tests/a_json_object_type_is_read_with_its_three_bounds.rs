@@ -5,8 +5,8 @@
 //! the one type grammar (docs/adr/0163, "Amendment (2026-12-25)"): read with its
 //! three bounds, each a number or one a build moves by its name (A1), held by a
 //! field of an event schema, a variable of a statechart, an optional of either,
-//! a record that is a list's element or the case of a union that stands there,
-//! and refused by name in every other place (A1), by every lane, reader and place
+//! a record that is a list's element, a map's value or the case of a union that
+//! stands there, and refused by name in every other place (A1), by every lane, reader and place
 //! that does not serve one (A5, A6) and by a lowering of its schema into a grammar
 //! (A5).
 //!
@@ -359,17 +359,19 @@ fn every_other_place_refuses_an_object_and_a_record_that_holds_one() {
             );
         }
     }
-    let through_a_map = schema(
-        "probe",
-        &[("Item", "item.scxml")],
-        &[("f", "map<uint8, record:Item>[2]", "")],
-    );
+    // A record that holds one is a map's value wherever a map stands
+    // (docs/adr/0163, "Amendment (2026-12-27)"), and a field of an event schema is no
+    // such place for any map, whatever its values hold.
     refused(
-        "a record as the value of a map",
-        &through_a_map,
+        "a map in a field",
+        &schema(
+            "probe",
+            &[("Item", "item.scxml")],
+            &[("f", "map<uint8, record:Item>[2]", "")],
+        ),
         &[item()],
         unsupported,
-        &["field 'f'", "holds the field 'extra' of", OBJECT, PLACES],
+        &["`map<uint8, record:Item>[2]`", "docs/adr/0108, D13"],
     );
     // A key is refused as every type that is none is (docs/adr/0108, D1).
     for ty in [
@@ -428,21 +430,6 @@ fn every_other_place_refuses_an_object_and_a_record_that_holds_one() {
         &[item()],
         unsupported,
         &["rule 'item'", "holds the field 'extra' of", OBJECT, PLACES],
-    );
-    // A union a case of which holds such a record, as the value of a map.
-    let through_a_union = document(
-        "sce:kind=\"event-schema\" name=\"probe\" sce:event-name=\"probe.sent\"",
-        &format!(
-            "{IMPORT_FACT}  <datamodel>\n    <data id=\"f\" \
-             sce:type=\"map&lt;uint8, union:Fact&gt;[2]\" sce:direction=\"in\"/>\n  </datamodel>\n"
-        ),
-    );
-    refused(
-        "a union as the value of a map",
-        &through_a_union,
-        &fact(),
-        unsupported,
-        &["field 'f'", "holds the field 'extra' of", OBJECT, PLACES],
     );
 }
 
@@ -533,14 +520,16 @@ fn an_inductive_document_holds_no_object_through_a_union() {
     );
 }
 
-/// ... a view, a seam and the documents of a test among them.
+/// ... a parameter of a view, a seam and the documents of a test among them. A row of a
+/// view's table may be such a record (docs/adr/0163, "Amendment (2026-12-27)"), and one
+/// the view only imports is refused nowhere.
 #[test]
-fn a_view_a_seam_and_a_test_hold_no_object_and_no_record_that_holds_one() {
+fn a_parameter_of_a_view_a_seam_and_a_test_hold_no_object() {
     let unsupported = "generate/unsupported-feature";
     let held = "holds the field 'extra' of";
     let plain = ("plain.scxml", schema("plain", &[], &[("id", "uint32", "")]));
     let imported = imports(&[("Item", "item.scxml"), ("Plain", "plain.scxml")]);
-    let view = |param: &str, row: &str, result: &str| {
+    let view = |param: &str, row: &str| {
         // A view with a parameter is read by pages (docs/adr/0194, D4).
         let page = if param.is_empty() {
             ""
@@ -553,9 +542,9 @@ fn a_view_a_seam_and_a_test_hold_no_object_and_no_record_that_holds_one() {
                 "{imported}{param}  <sce:table name=\"rows\" \
                  type=\"map&lt;uint32, record:{row}&gt;[10]\" public=\"true\"/>\n  <sce:query>\n    \
                  <sce:from table=\"rows\" as=\"r\"/>\n    <sce:select>\n      \
-                 <sce:field name=\"id\" expr=\"r.row.id\"/>\n    </sce:select>\n    \
+                 <sce:field name=\"id\" expr=\"r.key\"/>\n    </sce:select>\n    \
                  <sce:order by=\"id asc\"/>\n  </sce:query>\n  \
-                 <sce:result type=\"record:{result}\" key=\"id\" bound=\"rows=10\"/>\n{page}"
+                 <sce:result type=\"record:Plain\" key=\"id\" bound=\"rows=10\"/>\n{page}"
             ),
         )
     };
@@ -577,21 +566,15 @@ fn a_view_a_seam_and_a_test_hold_no_object_and_no_record_that_holds_one() {
         &format!("{imported}  <sce:message type=\"Item\" direction=\"in\"/>\n"),
     );
     let siblings = [item(), plain];
+    for row in ["Item", "Plain"] {
+        let (ok, out) = run(&SERVED, &view("", row), &siblings, &[]);
+        assert!(ok, "a table of record:{row}:\n{out}");
+    }
     for (what, probe, naming) in [
         (
             "a parameter of a view",
-            view(&param, "Plain", "Plain"),
+            view(&param, "Plain"),
             "<sce:param name=\"given\">",
-        ),
-        (
-            "a table of a view",
-            view("", "Item", "Plain"),
-            "<sce:table name=\"rows\">",
-        ),
-        (
-            "the result of a view",
-            view("", "Plain", "Item"),
-            "<sce:import as=\"Item\">",
         ),
         (
             "the answer of a seam",

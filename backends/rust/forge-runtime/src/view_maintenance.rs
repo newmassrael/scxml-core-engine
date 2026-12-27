@@ -53,7 +53,7 @@ mod relations;
 mod viewers;
 mod work;
 
-pub use atom::{bytes_in, compare, count, list_in, text_in, unproven, Atom};
+pub use atom::{bytes_in, compare, count, json_object_in, list_in, text_in, unproven, Atom};
 pub use cut::{Cut, Cuts, SortKey, Term};
 pub use delta::{map, scan, Changes, Update, Updates};
 pub use filter::{lift, Filter, FilterRule};

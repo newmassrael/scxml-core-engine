@@ -773,6 +773,17 @@ fn script() {
         view_dir.to_str().expect("OUT_DIR is UTF-8"),
         &Arc::default(),
     );
+    // A machine that keeps JSON objects of no schema in the records of a map, and
+    // holds a view of it (docs/adr/0163, "Amendment (2026-12-27)");
+    // `forge_view_json_object.rs` runs it.
+    let view_templates = template_base.join(Language::Rust.template_subdir());
+    generate_statechart_module(
+        &mut generations,
+        "asset_desk",
+        &view_fixtures,
+        &view_templates,
+        view_dir.to_str().expect("OUT_DIR is UTF-8"),
+    );
 
     // Step 12: the door of the handles a host holds of what a machine keeps
     // for it (docs/adr/0111, D3, as amended 2026-12-05). A statechart of
@@ -1446,6 +1457,15 @@ const VIEW_DOCUMENTS: &[&str] = &[
     "tuple",
     "access",
     "board",
+    "asset",
+    "asset_owner",
+    "asset_line",
+    "asset_lines",
+    "asset_group",
+    "asset_put",
+    "asset_removed",
+    "asset_list",
+    "asset_owners",
 ];
 
 /// Frames a codec's document gives as its wire oracle in a comment, for a codec

@@ -24,6 +24,9 @@ path = "src/lib.rs"
 # The one comparison of every value, and the exact sum of floating numbers
 # (`alloc`), which the runtime that maintains a view reads too.
 sce-portable-bytes = { path = "../portable-bytes", features = ["alloc"] }
+# The one reader of a JSON object of no schema into its canonical text
+# (docs/adr/0163), on the heap (`alloc`): what a table's value of the type is.
+sce-json-text = { path = "../json-text", features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 

@@ -74,6 +74,14 @@ impl<const B: usize, const D: usize, const K: usize, S: ListStorage> JsonObject<
         }
     }
 
+    /// The value whose canonical text `text` is, or `None` where it is longer than `B`. For the
+    /// parts of this crate that keep a value's text apart from its type and hand back what a value
+    /// gave them: nothing here reads the text again, so no text of another source comes this way.
+    #[cfg(feature = "view-maintenance")]
+    pub(crate) fn of_its_text(text: &str) -> Option<Self> {
+        SceString::from_text(text).ok().map(Self)
+    }
+
     /// The canonical text.
     pub fn as_str(&self) -> &str {
         self.0.as_str()

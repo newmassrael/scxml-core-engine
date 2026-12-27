@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The key of the asset asset_desk takes out. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="asset_removed"
+       sce:event-name="asset.removed">
+  <datamodel>
+    <data id="key" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -25,6 +25,7 @@ rust_library(
     version = "0.1.0",
     visibility = ["//visibility:public"],
     deps = [
+        "//backends/rust/json-text:sce_json_text",
         "//backends/rust/portable-bytes:sce_portable_bytes",
     ] + crate_deps([
         "serde",

@@ -27,6 +27,9 @@ use super::{
 /// The record of the type, as a refusal names it.
 pub const JSON_OBJECT: &str = "docs/adr/0163, \"Amendment (2026-12-25)\"";
 
+/// The record of what a view does with a value of the type.
+pub const JSON_OBJECT_IN_A_VIEW: &str = "docs/adr/0163, \"Amendment (2026-12-27)\"";
+
 /// The record a refusal of a value of the type names, where it stands in a place
 /// that holds none.
 pub const JSON_OBJECT_LANDING: &str = "docs/adr/0163, \"Amendment (2026-12-25)\", A1";
@@ -204,15 +207,17 @@ pub enum JsonObjectStands {
     /// of either: the object itself may stand here, and a record that holds one,
     /// or a union a case of which holds such a record.
     Held,
-    /// An element of a list that stands where one is held: a record that holds
-    /// one may stand here, and such a union, and no object of its own.
+    /// An element of a list, or the value of a map, that stands where one is held:
+    /// a record that holds one may stand here, and such a union, and no object of
+    /// its own.
     Element,
     /// Any other place: no object, and nothing that holds one.
     Nowhere,
 }
 
 impl JsonObjectStands {
-    /// Where an element of a list that stands here stands.
+    /// Where an element of a list that stands here stands, and the value of a map
+    /// that does.
     fn element(self) -> Self {
         match self {
             Self::Held | Self::Element => Self::Element,
@@ -239,12 +244,26 @@ pub struct HeldJsonObject {
     pub ty: JsonObjectType,
 }
 
+impl HeldJsonObject {
+    /// The same object as the record that holds what it is held in says it: under
+    /// the field `id`.
+    fn under(self, id: &str) -> Self {
+        Self {
+            field: Some(match self.field {
+                Some(below) => format!("{id}.{below}"),
+                None => id.to_string(),
+            }),
+            ty: self.ty,
+        }
+    }
+}
+
 /// The first JSON object of no schema a value of `ty` would hold in a place that
 /// holds none (A1), where the value stands at `stands`: the type's own parts in
 /// the order they are written, and each field of the records it names and of the
 /// records the cases of the unions it names hold, read in their own documents. The
-/// record of a union's case stands where the union does, and no key and no value
-/// of a map holds one. A record met again
+/// record of a union's case stands where the union does, the value of a map as an
+/// element of a list does, and no key of one holds one. A record met again
 /// inside itself ends the walk ([`super::contains_itself`] refuses it), and a name
 /// `env` does not hold is another rule's to refuse. A member of an inductive
 /// document is held to this rule where its own document is read.
@@ -254,6 +273,17 @@ pub fn misplaced_json_object<B: BoundSlot>(
     env: &dyn TypeEnv,
 ) -> Option<HeldJsonObject> {
     misplaced_on(ty, stands, env, &mut Vec::new())
+}
+
+/// The first JSON object of no schema a record of `fields`, read in `env`, holds
+/// at any depth.
+pub fn fields_held_json_object(
+    fields: &[(String, ValueType)],
+    env: &dyn TypeEnv,
+) -> Option<HeldJsonObject> {
+    fields.iter().find_map(|(id, ty)| {
+        misplaced_json_object(ty, JsonObjectStands::Nowhere, env).map(|held| held.under(id))
+    })
 }
 
 /// The first JSON object of no schema the record `alias` holds, at any depth.
@@ -275,9 +305,8 @@ fn misplaced_on<B: BoundSlot>(
         TypeOf::Optional { elem } => misplaced_on(elem, stands, env, on_path),
         TypeOf::List { elem, .. } => misplaced_on(elem, stands.element(), env, on_path),
         TypeOf::Map { key, value, .. } => {
-            let nowhere = JsonObjectStands::Nowhere;
-            misplaced_on(key, nowhere, env, on_path)
-                .or_else(|| misplaced_on(value, nowhere, env, on_path))
+            misplaced_on(key, JsonObjectStands::Nowhere, env, on_path)
+                .or_else(|| misplaced_on(value, stands.element(), env, on_path))
         }
         TypeOf::Set { key, .. } => misplaced_on(key, JsonObjectStands::Nowhere, env, on_path),
         TypeOf::Record { alias } => misplaced_in_record(alias, stands, env, on_path),
@@ -313,13 +342,7 @@ fn misplaced_in_record(
     let scope = env.record_scope(alias).unwrap_or(env);
     on_path.push(record);
     let found = fields.iter().find_map(|(id, ty)| {
-        misplaced_on(ty, stands.field(), scope, on_path).map(|held| HeldJsonObject {
-            field: Some(match held.field {
-                Some(below) => format!("{id}.{below}"),
-                None => id.clone(),
-            }),
-            ty: held.ty,
-        })
+        misplaced_on(ty, stands.field(), scope, on_path).map(|held| held.under(id))
     });
     on_path.pop();
     found
@@ -792,8 +815,8 @@ mod tests {
     }
 
     /// A field, a variable and an optional of either hold an object, and a list's
-    /// element holds a record that holds one; the object itself as an element,
-    /// anything of a map and anything that stands nowhere are misplaced, the
+    /// element and a map's value hold a record that holds one; the object itself as
+    /// either, a map's key and anything that stands nowhere are misplaced, the
     /// field of a record named by the way to it.
     #[test]
     fn an_object_is_misplaced_where_no_place_holds_one() {
@@ -813,7 +836,19 @@ mod tests {
             (format!("list<{object}>[2]"), Held, itself.clone()),
             (format!("list<optional<{object}>>[2]"), Held, itself.clone()),
             (format!("map<uint8, {object}>[2]"), Held, itself.clone()),
-            ("map<uint8, record:Item>[2]".to_string(), Held, at("extra")),
+            ("map<uint8, record:Item>[2]".to_string(), Held, None),
+            (
+                "map<uint8, map<uint8, record:Item>[2]>[2]".to_string(),
+                Held,
+                None,
+            ),
+            ("map<record:Item, uint8>[2]".to_string(), Held, at("extra")),
+            ("set<record:Item>[2]".to_string(), Held, at("extra")),
+            (
+                "map<uint8, record:Item>[2]".to_string(),
+                Nowhere,
+                at("extra"),
+            ),
             (object.to_string(), Nowhere, itself),
             ("record:Page".to_string(), Nowhere, at("items.extra")),
         ] {
@@ -833,7 +868,7 @@ mod tests {
             ("optional<union:Fact>", Held, None),
             ("list<union:Fact>[2]", Held, None),
             ("record:Page", Held, None),
-            ("map<uint8, union:Fact>[2]", Held, at("extra")),
+            ("map<uint8, union:Fact>[2]", Held, None),
             ("union:Fact", Nowhere, at("extra")),
             ("record:Page", Nowhere, at("entries.fact.extra")),
         ] {

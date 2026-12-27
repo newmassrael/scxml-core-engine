@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An asset that carries a JSON object of a shape no schema declares, and a
+     smaller one that may be absent (docs/adr/0163, "Amendment (2026-12-27)"). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="asset"
+       sce:event-name="desk.asset">
+  <datamodel>
+    <data id="owner" sce:type="uint64" sce:direction="in"/>
+    <data id="name" sce:type="string[32]" sce:direction="in"/>
+    <data id="extra" sce:type="json_object[256, depth 4, members 8]" sce:direction="in"/>
+    <data id="note" sce:type="optional&lt;json_object[64, depth 2, members 4]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

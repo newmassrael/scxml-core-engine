@@ -7,15 +7,17 @@
 //!
 //! A field of an event schema and a variable of a statechart hold one, and an
 //! optional of either. A record that holds such a field may itself be a field, a
-//! variable, an optional, an element of a list, or the record of a case of a
-//! union, which stands where the union does. Every other place refuses the type by
+//! variable, an optional, an element of a list, the value of a map, or the record of
+//! a case of a union, which stands where the union does. A row of a table of a view
+//! and a row of its result may be one too: a table is a map a statechart holds, or
+//! the rows a store does. Every other place refuses the type by
 //! name (`generate/unsupported-feature`,
 //! [`crate::forge::value_type::json_object_unlowered`]), and refuses every record
 //! that holds one, whatever lane reads the document: a list's own element, the key
-//! and the value of a map or a set, a member of an inductive document, with the
+//! of a map or a set, a map's own value, a member of an inductive document, with the
 //! record of each case of one that is a union, the entry of a CBOR codec, a rule
 //! of a text codec, a test profile's type and parameters, a seam's types, a view's
-//! tables and result, and an algorithm's parameters, locals and return. A record a
+//! parameters, and an algorithm's parameters, locals and return. A record a
 //! change of the page of an operation of a seam that pulls may be is written into
 //! the page and read by no type of the seam, so it stands where a case of a union
 //! does (docs/adr/0243, D2).
@@ -213,14 +215,21 @@ fn positions(parsed: &ParsedForge) -> Vec<Position> {
                 )
             })
             .chain(view.tables.iter().filter_map(|table| match &table.source {
-                crate::forge::model::ViewTableSource::Type(ty) => Some(Position::nowhere(
-                    format!("<sce:table name=\"{}\">", table.name),
-                    ty.written(),
-                    table.line,
-                )),
+                crate::forge::model::ViewTableSource::Type(ty) => Some(Position {
+                    element: format!("<sce:table name=\"{}\">", table.name),
+                    ty: ty.written(),
+                    stands: JsonObjectStands::Held,
+                    line: table.line,
+                }),
                 crate::forge::model::ViewTableSource::View(_) => None,
             }))
-            .chain(imported(&parsed.imports))
+            // What a query does with a column of the type is judged where the
+            // plan is built (`crate::forge::view`): it carries one whole, and
+            // orders by none.
+            .chain(imported(&parsed.imports).map(|position| Position {
+                stands: JsonObjectStands::Held,
+                ..position
+            }))
             .collect(),
         // The record of a union's case stands where the union does, which is
         // judged at each place a document writes the union's type.

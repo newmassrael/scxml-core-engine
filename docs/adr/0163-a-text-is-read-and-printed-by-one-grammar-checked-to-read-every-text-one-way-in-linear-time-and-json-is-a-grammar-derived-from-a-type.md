@@ -2054,7 +2054,7 @@ Two more are known to come and are not asked for now:
   "and". Either a computed name for `member` would serve it, or an index a view (ADR 0151) keeps of the first-level
   members and their texts.
 - **The field in a record that is the value of a map in a view's table, and in a view's result.** A1 refuses both places
-  by name at first.
+  by name at first. Both were asked for a day later and are lifted by the amendment of 2026-12-27.
 
 A1's list of places and this section leave room for both: each lifts a refusal the build makes by name, and changes no
 value, no byte and no refusal of A4.
@@ -2215,6 +2215,56 @@ code on a device without a heap has not been measured.
 13. A system on either side that passes the JSON through doubles changes a number like `9007199254740993`, and that is a
     change of the value.
 14. The names are `json_object`, `members` (`keys` in the text that was read; A1 has the reason) and `member`.
+
+## Amendment (2026-12-27): a view carries a JSON object of no schema whole, and compares none
+
+A consumer's list is a view over a read model (ADR 0151, ADR 0194), and each of its resources carries an object of this
+type, so the two places A7 left out are asked for: a record that holds one is the value of a map a view's table is, and
+a field of the view's result.
+
+### V1. Where one stands now
+
+The value of a map stands as an element of a list does (A1): a record that holds an object of no schema may be one, and
+a union a case of which holds such a record, and the object itself is not. That holds for a map wherever A1 lets a list
+stand, a variable of a statechart among them, since a table of a view is bound to such a variable (ADR 0151 D9). A row
+of a table and a row of a result, of a nest and of a view that another view reads may hold one, or an `optional` of
+one. The key of a map or a set still holds none, nor does a parameter of a view.
+
+### V2. What a view does with one
+
+It carries one whole, from a row to a field of its result, and tests an `optional` one for `null`, in a `where` or a
+join's condition. It does nothing else with one yet. As a key of an order, of a nest's order, of a group or of the
+result, in a minimum or a maximum, against a parameter, in `===` or `!==` with another, and in `member()`, one is
+refused where the document is read, as `generate/unsupported-feature` naming the view, the expression, the type and the
+use. So is a list or a record that holds one, in the same uses.
+
+- `===` between two is refused although their atoms compare rightly, because a join by it would index whole objects. A
+  filter by members is asked for next, and its index is by member.
+- A field of the result holds every value of the one it is read from: each of its three bounds is at least the other's,
+  or the view is refused as `view/expression-may-fail`, as a text past a place's bound is. A choice between two
+  (`c ? x : y`, `x ?? y`) is held to the bounds of both.
+
+### V3. The value is the canonical text
+
+A circuit holds one as the atom of its canonical text, and the reference evaluator as a text. Both compare it by its
+bytes, which A2 makes the comparison of values. Three things follow, and a consumer who selects on one member asks the
+first:
+
+- **A row whose object changed in any member is a changed row of the view**, whatever members its reader looks at: the
+  view takes the old row out and puts the new one in. It cannot do less, since the whole object is a column of the
+  result.
+- A row written again with the same value in another spelling is the row it was, and changes nothing.
+- The value form of a table (ADR 0151 D11) gives one as a JSON string of its JSON text, in any spelling, and not as a
+  JSON object in place: the readers of these files take a number through a double, as A8 says of its own table.
+
+A circuit makes the object of a result's row of the atom's text without reading it again. The one constructor from
+outside stays A4's reader; this one is private to the runtime's crate, takes only the text a value gave, and says so.
+
+### V4. The other lanes
+
+Rust prints the circuit of a view, and every other backend refuses the kind, so none is owed a printer. A view that a
+model translates and that holds such a record is refused as `formal/no-translation` (A5) until a value of the type has a
+translation.
 
 ## Sources
 

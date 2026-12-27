@@ -7,7 +7,10 @@
 //!
 //! A value's form: an integer and an enum's number a JSON number (or a string
 //! of its digits, past what a double holds); a truth a JSON truth; a text a
-//! JSON string; bytes a string of their hexadecimal digits; a floating number
+//! JSON string; a JSON object of no schema a JSON string of its own JSON text,
+//! in any spelling, since a JSON number read through a double is another value
+//! (docs/adr/0163, "Amendment (2026-12-27)"); bytes a string of their
+//! hexadecimal digits; a floating number
 //! a JSON number, or the string `nan`, `inf`, `-inf` or `-0`; an absent
 //! value `null`, or a record's field left out; a list an array; a record an
 //! object of its fields by name; a map's entry and a set's key an object of
@@ -15,6 +18,7 @@
 
 use std::collections::BTreeMap;
 
+use sce_json_text::object::HeapRoom;
 use serde_json::Value as Json;
 
 use crate::value::Value;
@@ -31,6 +35,14 @@ pub enum Type {
     },
     Bool,
     Text,
+    /// `json_object[B, depth D, members K]`: a JSON object of no schema, held as
+    /// its canonical text of at most `bytes` bytes, of a value of at most `depth`
+    /// levels and `members` members.
+    JsonObject {
+        bytes: usize,
+        depth: usize,
+        members: usize,
+    },
     Bytes,
     /// An enum, held as its declared number.
     Enum,
@@ -50,7 +62,7 @@ impl Type {
     /// Read the type the type grammar spells as `text`: `uint64`,
     /// `string[64]`, `optional<string[64]>`, `record:Task`, `enum:Phase`,
     /// `list<record:Line>[4]`, `map<uint64, record:Task>[tasks_max=10000]`,
-    /// `set<record:Tuple>[4000]`.
+    /// `set<record:Tuple>[4000]`, `json_object[256, depth 4, members 8]`.
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
         let (base, rest) = match text.find(['<', '[']) {
@@ -107,6 +119,9 @@ impl Type {
             "float64" => scalar(Type::Float { bits: 64 }),
             "bool" => scalar(Type::Bool),
             "string" => scalar(Type::Text),
+            "json_object" => {
+                json_object(rest).ok_or_else(|| format!("the type {text} states no three bounds"))
+            }
             "bytes" => scalar(Type::Bytes),
             "optional" | "list" | "set" | "map" => {
                 let inner =
@@ -136,6 +151,24 @@ impl Type {
             )),
         }
     }
+}
+
+/// The type whose bracket `rest` is: its three bounds, each a number or
+/// `name=N`, the second after `depth` and the third after `members`.
+fn json_object(rest: &str) -> Option<Type> {
+    let inside = rest.strip_prefix('[')?.strip_suffix(']')?;
+    let [bytes, depth, members] = split_top(inside)[..] else {
+        return None;
+    };
+    let bound = |written: &str| {
+        let number = written.rsplit('=').next().unwrap_or(written);
+        number.trim().parse().ok()
+    };
+    Some(Type::JsonObject {
+        bytes: bound(bytes)?,
+        depth: bound(depth.strip_prefix("depth ")?)?,
+        members: bound(members.strip_prefix("members ")?)?,
+    })
 }
 
 /// What is between the `<` that opens `rest` and its matching `>`.
@@ -225,6 +258,21 @@ pub fn decode(json: &Json, ty: &Type, records: &Records) -> Result<Value, String
             .as_str()
             .map(|s| Value::Text(s.to_string()))
             .ok_or_else(wrong),
+        Type::JsonObject {
+            bytes,
+            depth,
+            members,
+        } => {
+            let text = json.as_str().ok_or_else(wrong)?;
+            let mut held = String::new();
+            HeapRoom::new(text, *bytes, *depth, *members)
+                .room()
+                .read(text)
+                .map_err(|refusal| format!("{json} is no value of {ty:?}: {refusal:?}"))?
+                .write(&mut held)
+                .unwrap_or_else(|never| match never {});
+            Ok(Value::Text(held))
+        }
         Type::Bytes => {
             let digits = json.as_str().ok_or_else(wrong)?;
             if digits.len() % 2 != 0 {
@@ -367,6 +415,38 @@ mod tests {
             Ok(Type::Set(Box::new(Type::Record("Tuple".into()))))
         );
         assert!(Type::parse("quaternion").is_err());
+        assert_eq!(
+            Type::parse("optional<json_object[extra_text=256, depth extra_depth=4, members 8]>"),
+            Ok(Type::Optional(Box::new(Type::JsonObject {
+                bytes: 256,
+                depth: 4,
+                members: 8
+            })))
+        );
+        assert!(Type::parse("json_object[256]").is_err());
+        assert!(Type::parse("json_object[256, members 8, depth 4]").is_err());
+    }
+
+    /// A JSON object of no schema is read from its text, in any spelling, and is its
+    /// canonical text; a text past a bound of the type is no value of it.
+    #[test]
+    fn a_json_object_of_no_schema_is_its_canonical_text() {
+        let ty = Type::JsonObject {
+            bytes: 32,
+            depth: 2,
+            members: 2,
+        };
+        let read = |text: &str| decode(&Json::from(text), &ty, &Records::new());
+        let held = Value::Text(r#"{"a":[1],"b":9007199254740993}"#.to_string());
+        assert_eq!(
+            read(r#"{ "b": 9007199254740993, "a": [1.0] }"#),
+            Ok(held.clone())
+        );
+        assert_eq!(decode(&encode(&held), &ty, &Records::new()), Ok(held));
+        for past in [r#"{"a":[[]]}"#, r#"{"a":1,"b":2,"c":3}"#, "[]", "null", "{"] {
+            assert!(read(past).is_err(), "{past}");
+        }
+        assert!(decode(&serde_json::json!({"a": 1}), &ty, &Records::new()).is_err());
     }
 
     #[test]
