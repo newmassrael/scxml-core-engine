@@ -5,7 +5,7 @@
 # What memory the compiles of the gate workspace-compiles need, which of them
 # stand together at the peak, and what the gate's time goes into.
 #
-#   python3 scripts/measure_compile_peaks.py [--then-a-line-in <file>]...
+#   python3 scripts/measure_compile_peaks.py [--then-again] [--then-a-line-in <file>]...
 #   python3 scripts/measure_compile_peaks.py --self-test
 #
 # WHY. The gate compiles the workspace in three commands so that the largest
@@ -32,6 +32,12 @@
 # it moves every place in the file, which a crate gives on to those that depend on
 # it, as a change of code does. The files keep their lines until the end, so that
 # each round holds one change, and are then what they were.
+#
+# WHAT A COMPILE CACHE ANSWERS. With `--then-again`, before any such line, it
+# empties the target directory and runs the commands once more with nothing
+# changed, at the same path: a build script names its directory in what it writes,
+# so elsewhere those crates would be others. Every compiler seen in that round, but
+# for one that lists the files of a crate, is one that no cache answered.
 #
 # ON HOW MANY CORES. It sets none. Cargo takes its slots from the jobserver of its
 # environment where there is one, whatever CARGO_BUILD_JOBS says, and a run on
@@ -384,7 +390,21 @@ def gate_environment(root: Path) -> dict[str, str]:
     return dict(entry.split("=", 1) for entry in sourced.split("\0") if "=" in entry)
 
 
-def measure(root: Path, changed: list[str]) -> int:
+def rounds_of(again: bool, changed: list[str]) -> list[tuple[str, str | None]]:
+    """What a run measures, in order: for each round what is said of it, nothing
+    of the first, and the file a line is put in before it. A round that is told of
+    and names no file starts from an empty target directory."""
+    return ([("", None)] + ([("AGAIN, FROM AN EMPTY TARGET DIRECTORY", None)] if again else [])
+            + [(f"AFTER A LINE IN {file}", file) for file in changed])
+
+
+def emptied(target: str) -> None:
+    """The directory `target` with nothing in it."""
+    shutil.rmtree(target)
+    os.mkdir(target)
+
+
+def measure(root: Path, changed: list[str], again: bool = False) -> int:
     name, cgroup = own_cgroup()
     commands, environment = commands_of(root), gate_environment(root)
     for file in changed:
@@ -407,14 +427,18 @@ def measure(root: Path, changed: list[str]) -> int:
 
     signal.signal(signal.SIGTERM, ended)
     try:
-        for file in [None, *changed]:
+        for heading, file in rounds_of(again, changed):
             samplers, began = [], cpu()
+            if heading:
+                told.append(heading)
             if file is not None:
                 lines.add(file)
-                told.append(f"AFTER A LINE IN {file}")
+            elif heading:
+                emptied(target)
+                began = cpu()
             for at, command in enumerate(commands):
                 label = "abcdefgh"[at]
-                print(f"compile peaks: ({label}) starts" + (f", after a line in {file}" if file else ""),
+                print(f"compile peaks: ({label}) starts" + (f": {heading}" if heading else ""),
                       flush=True)
                 sampler, before, started = Sampler(name, cgroup, str(root)), cpu(), time.monotonic()
                 samplers.append(sampler)
@@ -430,7 +454,7 @@ def measure(root: Path, changed: list[str]) -> int:
                         continue
                 wall, page = time.monotonic() - started, Path(target, TIMINGS)
                 told.append(report(label, command, sampler, status, wall, cpu() - before,
-                                   file is None and at == 0, text_of(page)))
+                                   not heading and at == 0, text_of(page)))
                 # The next command writes its own, and one it did not write is not read as it.
                 page.unlink(missing_ok=True)
                 if status:
@@ -537,6 +561,17 @@ def self_test(root: Path) -> int:
         check([Path(scratch, name).read_text() for name in ("a.rs", "b.rs")] == ["//! text\n"] * 2,
               "a file kept its line")
 
+        # The rounds: nothing is said of the first, and the one that changes
+        # nothing comes before every line, in a target directory emptied for it.
+        check(rounds_of(False, []) == [("", None)], rounds_of(False, []))
+        check([file for _, file in rounds_of(True, ["a.rs", "b.rs"])] == [None, None, "a.rs", "b.rs"]
+              and rounds_of(True, [])[1][0].startswith("AGAIN"), rounds_of(True, ["a.rs"]))
+        target = Path(scratch, "target")
+        Path(target, "debug").mkdir(parents=True)
+        Path(target, "debug", "made").write_text("before")
+        emptied(str(target))
+        check(target.is_dir() and not any(target.iterdir()), "a round began with what stood there")
+
         # The samples: a cgroup and a /proc written here.
         proc, cgroup = Path(scratch, "proc"), Path(scratch, "cgroup")
         cgroup.mkdir()
@@ -640,6 +675,9 @@ def main() -> int:
         description="What memory the compiles of the gate workspace-compiles need, which stand "
                     "together at the peak, and what the gate's time goes into.")
     parser.add_argument("--self-test", action="store_true", help="run its own cases and no compile")
+    parser.add_argument("--then-again", action="store_true",
+                        help="when all commands have run, empty the target directory and run them "
+                             "once more with nothing changed: what a compile cache does not answer")
     parser.add_argument("--then-a-line-in", action="append", default=[], metavar="FILE",
                         help="when all commands have run, put a line in FILE, a Rust source by its "
                              "path from the root, and run them again; once for each FILE, in order")
@@ -648,7 +686,7 @@ def main() -> int:
     if given.self_test:
         return self_test(root)
     try:
-        return measure(root, given.then_a_line_in)
+        return measure(root, given.then_a_line_in, given.then_again)
     except CannotMeasure as why:
         print(f"compile peaks: nothing was measured, and no compile was started: {why}",
               file=sys.stderr)
