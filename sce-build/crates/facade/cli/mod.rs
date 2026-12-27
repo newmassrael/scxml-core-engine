@@ -12053,6 +12053,11 @@ fn depfile_prerequisites(entry: &DepfileEntry) -> Vec<PathBuf> {
     // moves each one.
     deps.extend(LIMITS_FILE.get().cloned());
 
+    // Every template the run read, beside the scope of its backend's loader
+    // that the entry lists: a host's peer table, a keyed pool and a server's
+    // program are rendered from a template outside it.
+    deps.extend(crate::run_time_templates::templates_read());
+
     // Drop anything this invocation wrote. Its own artefacts as well as
     // the side-effect writes: both are outputs of this build edge, and
     // an edge that lists its own output as a prerequisite is a cycle,
@@ -17079,12 +17084,23 @@ fn cmd_generate_conformance(
     if records_reads(depfile_path) {
         let harness_template_dir =
             template_base.join(crate::conformance::harness_layout(lang).template_subdir);
+        // The set form holds the documents under `resource_dir` and what they
+        // reach. A fixture may name a document that lies elsewhere, which the
+        // harness reads with all that document reaches.
+        let beyond = manifest.documents_named_by_path(&resource_dir);
+        let seeds: Vec<&Path> = beyond.iter().map(PathBuf::as_path).collect();
+        let mut extra_inputs = rendered.extra_inputs.clone();
+        if !seeds.is_empty() {
+            extra_inputs.extend(
+                closure_of_documents(&seeds, drift::ClosureOptions::default()).contributing_paths(),
+            );
+        }
         let entry = depfile_entry(DepfileInputs {
             output_paths: std::slice::from_ref(&out_path),
             template_dir: &harness_template_dir,
             lang,
             scxml_input: Path::new(manifest_path),
-            preprocessor_deps: &rendered.extra_inputs,
+            preprocessor_deps: &extra_inputs,
             source_set: &drift_ctx.sources,
             self_written: &[],
         });

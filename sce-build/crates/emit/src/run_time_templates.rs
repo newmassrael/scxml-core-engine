@@ -14,10 +14,12 @@
 //! through [`crate::generator::template_scope`], which asks it.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::generator_witness::RUN_TIME_TREE;
 use crate::run_time_files::{RunTimeFiles, COMPILED_IN, VARIABLE};
@@ -31,11 +33,34 @@ pub enum TemplateFile {
     CompiledIn(&'static str),
 }
 
+/// The templates this program read from the tree on disk ([`templates_read`]).
+static READ: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// The template files this program has read from the tree on disk, for the list
+/// of what a run read. None where the run reads the templates compiled into it
+/// ([`TemplateFile::on_disk`]).
+///
+/// Said where a template is read and by no one who asks for one: a backend's
+/// loader has a scope that can be listed beforehand, and a host's peer table, a
+/// keyed pool or a server's program is rendered from a template of its own, which
+/// each route that renders one would have to name again.
+pub fn templates_read() -> BTreeSet<PathBuf> {
+    READ.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
 impl TemplateFile {
-    /// The template's text.
+    /// The template's text, the file it is read from being one of
+    /// [`templates_read`] from then on.
     pub fn read(&self) -> io::Result<Cow<'static, str>> {
         match self {
-            TemplateFile::Disk(path) => fs::read_to_string(path).map(Cow::Owned),
+            TemplateFile::Disk(path) => {
+                READ.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(path.clone());
+                fs::read_to_string(path).map(Cow::Owned)
+            }
             TemplateFile::CompiledIn(text) => Ok(Cow::Borrowed(*text)),
         }
     }

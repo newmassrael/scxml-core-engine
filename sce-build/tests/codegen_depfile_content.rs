@@ -461,6 +461,24 @@ fn stage_conformance_catalog(dst: &Path) -> PathBuf {
     manifest
 }
 
+/// The documents the staged catalog at `manifest` names by a path, as the file
+/// system spells them: every `document` that is none of the standard library's.
+fn documents_named_by_path(manifest: &Path) -> BTreeSet<PathBuf> {
+    let catalog: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(manifest).expect("catalog is readable"))
+            .expect("catalog is JSON");
+    catalog["fixtures"]
+        .as_array()
+        .expect("the catalog lists fixtures")
+        .iter()
+        .filter_map(|fixture| fixture["document"].as_str())
+        .filter(|document| !document.starts_with("sce:std/"))
+        .map(|document| {
+            std::fs::canonicalize(document).unwrap_or_else(|e| panic!("{document} is there: {e}"))
+        })
+        .collect()
+}
+
 /// Prerequisites listed in a Make-style depfile.
 ///
 /// The format is `targets: dep \<newline> dep ...`; everything after the
@@ -1403,6 +1421,23 @@ fn the_conformance_harness_declares_the_inputs_it_reads() {
             continue;
         }
 
+        // A document a fixture names by a path of its own lies outside the
+        // directory the source set is taken of, and the harness reads it.
+        let beyond = documents_named_by_path(&manifest);
+        assert!(
+            !beyond.is_empty(),
+            "{lang}: no fixture names a document by a path, so this half asserts nothing"
+        );
+        for document in beyond {
+            if !prerequisites.contains(&document) {
+                violations.push(format!(
+                    "{lang}: a fixture names {}, which the harness reads and the depfile \
+                     does not name",
+                    document.display()
+                ));
+            }
+        }
+
         let pruned_root = work.path().join("templates");
         let pruned = copy_pruned(&root, &pruned_root, &declared);
         if pruned < MIN_PRUNED_PER_PROBE {
@@ -1613,4 +1648,45 @@ fn the_configuration_a_deploy_names_is_a_declared_prerequisite() {
         prerequisites.contains(&mesh.join("deploy_someip_pool.yaml")),
         "the depfile does not name the deploy: {prerequisites:?}"
     );
+}
+
+/// Defect 8: the table of a host's peers is rendered from one template of its
+/// language under `mesh_router/`, outside the directory the language's loader
+/// reads, and a run listed the loader's scope alone. Editing the template left
+/// the table as it was. Red without `run_time_templates::templates_read` among
+/// the prerequisites.
+#[test]
+fn a_depfile_names_the_template_of_a_hosts_peer_table() {
+    let mesh = repo_root().join("tests/mesh/wss_loopback");
+    for (lang, template) in [
+        ("kotlin", "mesh_router/kotlin/MeshPeers.kt.jinja2"),
+        ("rust", "mesh_router/rust/mesh_peers.rs.jinja2"),
+        ("swift", "mesh_router/swift/MeshPeers.swift.jinja2"),
+    ] {
+        let out = TempDir::new().expect("tempdir");
+        let depfile = out.path().join("peers.d");
+        let output = Command::new(codegen_bin())
+            .arg("generate")
+            .arg(mesh.join("client.scxml"))
+            .args(["-l", lang, "--transport-only", "-o"])
+            .arg(out.path())
+            .arg("--deploy")
+            .arg(mesh.join("deploy.yaml"))
+            .arg("--write-deps")
+            .arg(&depfile)
+            .env("SCE_TEMPLATE_DIR", template_root())
+            .output()
+            .expect("sce-codegen is runnable");
+        assert!(
+            output.status.success(),
+            "{lang}: the client's peer table is generated:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let prerequisites = depfile_prerequisites(&depfile);
+        assert!(
+            prerequisites.contains(&template_root().join(template)),
+            "{lang}: the depfile does not name {template}, which the table is rendered from: \
+             {prerequisites:?}"
+        );
+    }
 }

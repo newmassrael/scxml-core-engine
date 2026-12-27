@@ -2022,6 +2022,21 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// The documents fixtures name by a path of their own ([`Fixture::document`]),
+    /// each once: those a harness reads and the set of `resource_dir` does not
+    /// hold. A document of the standard library is in the generator, on no disk,
+    /// and is left out.
+    pub fn documents_named_by_path(&self, resource_dir: &Path) -> Vec<PathBuf> {
+        self.fixtures
+            .iter()
+            .filter(|fixture| fixture.document.is_some())
+            .map(|fixture| fixture.document_path(resource_dir))
+            .filter(|path| !crate::forge::stdlib::names_standard(path))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
     /// Load and parse a manifest file from disk.
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
