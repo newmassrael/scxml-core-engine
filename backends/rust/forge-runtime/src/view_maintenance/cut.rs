@@ -39,6 +39,11 @@ impl Term {
             absent_first,
         }
     }
+
+    /// Whether the key is descending.
+    pub(super) fn is_descending(&self) -> bool {
+        self.descending
+    }
 }
 
 /// Two values of one key of an order: an absent one where `absent_first`
@@ -82,6 +87,18 @@ impl SortKey {
     /// The place of the values `terms`, the first key first.
     pub fn of(terms: impl IntoIterator<Item = Term>) -> Self {
         Self(terms.into_iter().collect())
+    }
+
+    /// Its first `count` keys.
+    pub(super) fn first(&self, count: usize) -> Vec<&Term> {
+        self.0.iter().take(count).collect()
+    }
+
+    /// How its first keys, as many as `keys`, stand to `keys`: equal where the
+    /// place begins with them.
+    pub(super) fn begins(&self, keys: &[&Term]) -> Ordering {
+        let of = keys.len().min(self.0.len());
+        list(of, keys.len(), |at| by_term(&self.0[at], keys[at]))
     }
 }
 

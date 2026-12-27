@@ -27,6 +27,10 @@
 //! - [`Cut`]: the order and its cut, the first rows apart from the rest, so a
 //!   change moves at most the one row that crosses the cut; [`Cuts`], one cut
 //!   for each viewer of a plan lifted over its viewers.
+//! - [`Arrangement`]: the rows of a view read by pages, of every binding of
+//!   its parameters, uncut, in one ordered index each node of which counts its
+//!   subtree ([`Ranked`]), where a page is found by descents and never by a
+//!   count of rows to skip (docs/adr/0194, D5).
 //! - [`Filter`]: the filter of a plan lifted over its viewers (D6, D9), the
 //!   semi-join of a table's rows with the viewers kept that may read them,
 //!   each row after it carrying its viewer first.
@@ -42,6 +46,7 @@
 //! The state is derived and never saved: a restore builds it again by giving
 //! the circuit every row of its tables (D4).
 
+mod arrangement;
 mod atom;
 mod cut;
 mod delta;
@@ -49,16 +54,19 @@ pub mod expr;
 mod filter;
 mod group;
 mod join;
+mod ranked;
 mod relations;
 mod viewers;
 mod work;
 
+pub use arrangement::{Arrangement, Asked, Seek, SeekOp, Shown};
 pub use atom::{bytes_in, compare, count, json_object_in, list_in, text_in, unproven, Atom};
 pub use cut::{Cut, Cuts, SortKey, Term};
 pub use delta::{map, scan, Changes, Update, Updates};
 pub use filter::{lift, Filter, FilterRule};
 pub use group::{Aggregate, Group};
 pub use join::{Join, JoinRule};
+pub use ranked::Ranked;
 pub use relations::{
     name_of, principal, PairChange, PairChanges, Principal, RelationRule, Relations, Rewrite,
     RewriteTerm, Tuple,

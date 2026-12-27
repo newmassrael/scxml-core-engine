@@ -1,0 +1,636 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The arrangement a view read by pages keeps (docs/adr/0194, D5): its rows of
+//! every binding, uncut, in one ordered index of counted nodes
+//! ([`super::ranked`]).
+//!
+//! A row's place is its viewer, where the view has one, then its lookups'
+//! columns, then its seek key, so the rows of a binding stand together and a
+//! seek bound keeps one run of them (D2). A read finds where that run begins
+//! and where it ends, each by one descent, and where the page begins by one
+//! more: the count between the first two is `total`, and no row between the
+//! run's first and the page's is read. The ends are of the binding, whose first
+//! column is the viewer, so neither the rows nor the count of a page tells of
+//! another viewer's rows, or of another binding's.
+
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+
+use super::atom::Atom;
+use super::cut::{SortKey, Term};
+use super::delta::{Changes, Update};
+use super::ranked::Ranked;
+use super::work::ViewWork;
+
+/// A row and its place in the order.
+#[derive(Debug, Clone)]
+struct Placed {
+    place: SortKey,
+    row: Atom,
+}
+
+/// The comparison of a seek bound, the column on its left (docs/adr/0194, D2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeekOp {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// A seek bound of a read: the rows whose seek column stands to a value as an
+/// operator says.
+#[derive(Debug, Clone)]
+pub struct Seek {
+    op: SeekOp,
+    value: Term,
+}
+
+impl Seek {
+    /// The bound `column op value`, `value` a key of the order as the column is.
+    pub fn new(op: SeekOp, value: Term) -> Self {
+        Self { op, value }
+    }
+
+    /// Whether the bound says where its rows begin in the order, or where they
+    /// end, and whether that end is past the rows of the value itself.
+    fn end(&self) -> (Side, Reach) {
+        let (side, reach) = match self.op {
+            SeekOp::Lt => (Side::End, Reach::Before),
+            SeekOp::Le => (Side::End, Reach::Past),
+            SeekOp::Gt => (Side::Start, Reach::Past),
+            SeekOp::Ge => (Side::Start, Reach::Before),
+        };
+        if !self.value.is_descending() {
+            return (side, reach);
+        }
+        // Read backwards, the rows below a value are those after it.
+        match side {
+            Side::Start => (Side::End, reach.other()),
+            Side::End => (Side::Start, reach.other()),
+        }
+    }
+}
+
+/// An end of a run of rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Start,
+    End,
+}
+
+/// Whether a descent stops before the rows that begin with the keys it seeks, or
+/// past them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Before,
+    Past,
+}
+
+impl Reach {
+    fn other(self) -> Self {
+        match self {
+            Self::Before => Self::Past,
+            Self::Past => Self::Before,
+        }
+    }
+}
+
+/// What a read of a page asks (docs/adr/0194, D4): the values of the columns a
+/// binding fixes, the viewer first where the view has one, its seek bounds, the
+/// seek key it is read after, and how many rows it may show.
+#[derive(Debug, Clone)]
+pub struct Asked {
+    pub binding: Vec<Term>,
+    pub seeks: Vec<Seek>,
+    pub after: Option<Vec<Term>>,
+    pub limit: usize,
+}
+
+/// The page a read is answered with: its rows in their order, the count of
+/// every row of the binding within the seek bounds, and whether one follows the
+/// last row shown, whose seek key the next page is then read after.
+#[derive(Debug, Clone)]
+pub struct Shown<'a> {
+    pub rows: Vec<&'a Atom>,
+    pub total: usize,
+    pub more: bool,
+    /// What the read cost: one row for each descent, and the rows shown.
+    pub work: ViewWork,
+}
+
+/// The rows of every binding of a view read by pages, in the view's order.
+#[derive(Debug, Clone)]
+pub struct Arrangement {
+    /// How many keys of the order a binding fixes.
+    fixed: usize,
+    /// How many rows of a binding its value holds, the first page: the change
+    /// an arrangement gives is of them.
+    first: usize,
+    rows: Ranked<Placed>,
+}
+
+impl Arrangement {
+    /// No row, of an order whose first `fixed` keys a binding fixes, giving the
+    /// change of the `first` rows of each binding, or of every row for
+    /// `usize::MAX`.
+    pub const fn new(fixed: usize, first: usize) -> Self {
+        Self {
+            fixed,
+            first,
+            rows: Ranked::new(),
+        }
+    }
+
+    /// Take in the changes `input`, `order` giving each row's place and `key`
+    /// the key of a row, and give the change of the first rows of each binding.
+    pub fn apply(
+        &mut self,
+        input: Vec<Update>,
+        order: impl Fn(&Atom) -> SortKey,
+        key: impl Fn(&Atom) -> Atom,
+        work: &mut ViewWork,
+    ) -> Vec<Update> {
+        let mut changes = Changes::new();
+        // Every row that leaves its place leaves it before one comes, since a
+        // step may give the place of one row to another.
+        let mut coming = Vec::new();
+        for update in input {
+            let old = update.old.map(|row| order(&row));
+            let new = update.new.map(|row| Placed {
+                place: order(&row),
+                row,
+            });
+            match (old, new) {
+                (Some(old), Some(new)) if old == new.place => {
+                    self.replace(new, &key, &mut changes, work);
+                }
+                (old, new) => {
+                    if let Some(old) = old {
+                        self.take_out(&old, &key, &mut changes, work);
+                    }
+                    coming.extend(new);
+                }
+            }
+        }
+        for new in coming {
+            self.put(new, &key, &mut changes, work);
+        }
+        changes.into_updates(work)
+    }
+
+    /// The page `asked`, found by a descent to each end of its rows and, where
+    /// it is read after a seek key, by one more.
+    pub fn read(&self, asked: &Asked) -> Shown<'_> {
+        let mut work = ViewWork::default();
+        let mut descend = |keys: &[&Term], reach: Reach| {
+            work.count_read(1);
+            self.descend(keys, reach)
+        };
+        let binding: Vec<&Term> = asked.binding.iter().collect();
+        let (mut start, mut end): (Option<usize>, Option<usize>) = (None, None);
+        for seek in &asked.seeks {
+            let mut keys = binding.clone();
+            keys.push(&seek.value);
+            let (side, reach) = seek.end();
+            let at = descend(&keys, reach);
+            match side {
+                Side::Start => start = start.max(Some(at)),
+                Side::End => end = Some(end.map_or(at, |end| end.min(at))),
+            }
+        }
+        // A bound's end is within the binding, so the binding's own is asked
+        // only where no bound says it.
+        let start = start.unwrap_or_else(|| descend(&binding, Reach::Before));
+        // Bounds no value meets both of keep no row.
+        let end = end
+            .unwrap_or_else(|| descend(&binding, Reach::Past))
+            .max(start);
+        let from = match &asked.after {
+            None => start,
+            Some(after) => {
+                let mut keys = binding;
+                keys.extend(after);
+                descend(&keys, Reach::Past).clamp(start, end)
+            }
+        };
+        let shown = asked.limit.min(end - from);
+        let rows: Vec<&Atom> = self
+            .rows
+            .run(from, from + shown)
+            .into_iter()
+            .map(|placed| &placed.row)
+            .collect();
+        work.count_read(shown as u64);
+        Shown {
+            rows,
+            total: end - start,
+            more: shown > 0 && from + shown < end,
+            work,
+        }
+    }
+
+    /// The count of the rows of every binding.
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Whether no binding has a row.
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// The count of the rows before those whose places begin with `keys`, and of
+    /// those as well where `reach` is past them.
+    fn descend(&self, keys: &[&Term], reach: Reach) -> usize {
+        self.rows
+            .partition_point(|placed| match placed.place.begins(keys) {
+                Ordering::Less => true,
+                Ordering::Equal => reach == Reach::Past,
+                Ordering::Greater => false,
+            })
+    }
+
+    /// Where the row of `place` stands, or would.
+    fn rank(&self, place: &SortKey, work: &mut ViewWork) -> usize {
+        work.count_read(1);
+        self.rows.partition_point(|placed| placed.place < *place)
+    }
+
+    /// Whether the row at `rank`, whose place is `place`, is among the first rows
+    /// of its binding, and the rank of the first row after those; every row is,
+    /// and none is after them, where the arrangement gives the change of all.
+    fn among_first(&self, rank: usize, place: &SortKey, work: &mut ViewWork) -> Option<usize> {
+        if self.first == usize::MAX {
+            return Some(usize::MAX);
+        }
+        let start = if self.fixed == 0 {
+            0
+        } else {
+            work.count_read(1);
+            self.descend(&place.first(self.fixed), Reach::Before)
+        };
+        (rank - start < self.first).then(|| start.saturating_add(self.first))
+    }
+
+    /// The row at `rank` where it is of the binding of `place`.
+    fn of_binding(&self, rank: usize, place: &SortKey) -> Option<&Atom> {
+        self.rows
+            .get(rank)
+            .filter(|placed| placed.place.begins(&place.first(self.fixed)) == Ordering::Equal)
+            .map(|placed| &placed.row)
+    }
+
+    /// The row at `place` leaves; where it was among the first rows, the one
+    /// after them takes a place among them.
+    fn take_out(
+        &mut self,
+        place: &SortKey,
+        key: &impl Fn(&Atom) -> Atom,
+        changes: &mut Changes,
+        work: &mut ViewWork,
+    ) {
+        let rank = self.rank(place, work);
+        if !matches!(self.rows.get(rank), Some(placed) if placed.place == *place) {
+            return;
+        }
+        let past = self.among_first(rank, place, work);
+        let Some(left) = self.rows.take(rank) else {
+            return;
+        };
+        let Some(past) = past else { return };
+        changes.remove(key(&left.row), left.row);
+        if past != usize::MAX {
+            work.count_read(1);
+            if let Some(row) = self.of_binding(past - 1, place) {
+                changes.insert(key(row), row.clone());
+            }
+        }
+    }
+
+    /// The row `new` comes at its place; where it is among the first rows, the
+    /// last of them leaves them.
+    fn put(
+        &mut self,
+        new: Placed,
+        key: &impl Fn(&Atom) -> Atom,
+        changes: &mut Changes,
+        work: &mut ViewWork,
+    ) {
+        let rank = self.rank(&new.place, work);
+        let past = self.among_first(rank, &new.place, work);
+        if let Some(past) = past {
+            changes.insert(key(&new.row), new.row.clone());
+            if past != usize::MAX {
+                // The last of the first rows, which `new` pushes past them.
+                work.count_read(1);
+                if let Some(row) = self.of_binding(past - 1, &new.place) {
+                    changes.remove(key(row), row.clone());
+                }
+            }
+        }
+        self.rows.put(rank, new);
+    }
+
+    /// The row at the place of `new` gives it to `new`: a change of columns the
+    /// order does not hold.
+    fn replace(
+        &mut self,
+        new: Placed,
+        key: &impl Fn(&Atom) -> Atom,
+        changes: &mut Changes,
+        work: &mut ViewWork,
+    ) {
+        let rank = self.rank(&new.place, work);
+        if !matches!(self.rows.get(rank), Some(placed) if placed.place == new.place) {
+            return;
+        }
+        let shown = self.among_first(rank, &new.place, work).is_some();
+        let row = shown.then(|| new.row.clone());
+        if let (Some(left), Some(row)) = (self.rows.replace(rank, new), row) {
+            changes.remove(key(&left.row), left.row);
+            changes.insert(key(&row), row);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arrangement, Asked, Seek, SeekOp};
+    use crate::view_maintenance::{Atom, SortKey, Term, Update, ViewWork};
+    use alloc::collections::BTreeMap;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    /// An event of a viewer: `[viewer, resource, at, id, name]`, read by its
+    /// viewer and its resource, the newest first, then by its id.
+    type Event = [i128; 5];
+
+    fn atom(event: Event) -> Atom {
+        Atom::record(event.map(Atom::Integer))
+    }
+
+    fn event(row: &Atom) -> Event {
+        core::array::from_fn(|at| row.part(at).as_integer())
+    }
+
+    fn ascending(value: i128) -> Term {
+        Term::new(Atom::Integer(value), false, true)
+    }
+
+    fn newest(at: i128) -> Term {
+        Term::new(Atom::Integer(at), true, false)
+    }
+
+    fn place(row: &Atom) -> SortKey {
+        let [viewer, resource, at, id, _] = event(row);
+        SortKey::of([
+            ascending(viewer),
+            ascending(resource),
+            newest(at),
+            ascending(id),
+        ])
+    }
+
+    /// The key of a row: its viewer, its resource and its id.
+    fn key(row: &Atom) -> Atom {
+        Atom::record([0, 1, 3].map(|at| row.part(at).clone()))
+    }
+
+    fn change(old: Option<Event>, new: Option<Event>) -> Update {
+        Update {
+            key: old.or(new).map_or(Atom::Absent, |row| key(&atom(row))),
+            old: old.map(atom),
+            new: new.map(atom),
+        }
+    }
+
+    /// The next number below `below` of a recorded sequence (xorshift, Marsaglia
+    /// 2003).
+    fn next(state: &mut u64, below: i128) -> i128 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        i128::from(*state >> 33) % below
+    }
+
+    /// The rows of the binding, by its meaning: selected, then sorted.
+    fn of_binding(rows: &BTreeMap<[i128; 3], Event>, viewer: i128, resource: i128) -> Vec<Event> {
+        let mut kept: Vec<Event> = rows
+            .values()
+            .filter(|row| row[0] == viewer && row[1] == resource)
+            .copied()
+            .collect();
+        kept.sort_by_key(|row| (-row[2], row[3]));
+        kept
+    }
+
+    fn holds(op: SeekOp, at: i128, value: i128) -> bool {
+        match op {
+            SeekOp::Lt => at < value,
+            SeekOp::Le => at <= value,
+            SeekOp::Gt => at > value,
+            SeekOp::Ge => at >= value,
+        }
+    }
+
+    const OPS: [SeekOp; 4] = [SeekOp::Lt, SeekOp::Le, SeekOp::Gt, SeekOp::Ge];
+
+    #[test]
+    fn a_page_is_the_rows_after_its_key_of_its_binding_and_its_bounds() {
+        let mut state = 0x2545_f491_4f6c_dd1d;
+        let mut arrangement = Arrangement::new(2, usize::MAX);
+        let mut rows: BTreeMap<[i128; 3], Event> = BTreeMap::new();
+        let mut work = ViewWork::default();
+        let mut walked = 0;
+        for name in 0..3000 {
+            let key_of = [
+                next(&mut state, 3),
+                next(&mut state, 3),
+                next(&mut state, 9),
+            ];
+            let old = rows.get(&key_of).copied();
+            let new = (next(&mut state, 3) != 0).then(|| {
+                let at = match old {
+                    // A change of a column the order does not hold.
+                    Some(old) if next(&mut state, 3) == 0 => old[2],
+                    _ => next(&mut state, 6),
+                };
+                [key_of[0], key_of[1], at, key_of[2], name]
+            });
+            match new {
+                Some(new) => rows.insert(key_of, new),
+                None => rows.remove(&key_of),
+            };
+            let given = arrangement.apply(vec![change(old, new)], place, key, &mut work);
+            let expected = if old == new {
+                vec![]
+            } else {
+                vec![change(old, new)]
+            };
+            assert_eq!(given, expected, "the change of every row");
+            assert_eq!(arrangement.len(), rows.len());
+
+            let (viewer, resource) = (next(&mut state, 4), next(&mut state, 3));
+            let bounds: Vec<(SeekOp, i128)> = (0..next(&mut state, 3))
+                .map(|_| (OPS[next(&mut state, 4) as usize], next(&mut state, 7)))
+                .collect();
+            let after =
+                (next(&mut state, 2) == 0).then(|| (next(&mut state, 7), next(&mut state, 9)));
+            let limit = next(&mut state, 5) as usize;
+            let shown = arrangement.read(&Asked {
+                binding: vec![ascending(viewer), ascending(resource)],
+                seeks: bounds
+                    .iter()
+                    .map(|&(op, value)| Seek::new(op, newest(value)))
+                    .collect(),
+                after: after.map(|(at, id)| vec![newest(at), ascending(id)]),
+                limit,
+            });
+            let mut binding = of_binding(&rows, viewer, resource);
+            binding.retain(|row| bounds.iter().all(|&(op, value)| holds(op, row[2], value)));
+            let following: Vec<Event> = binding
+                .iter()
+                .filter(|row| after.is_none_or(|(at, id)| (-row[2], row[3]) > (-at, id)))
+                .copied()
+                .collect();
+            let page = limit.min(following.len());
+            let read: Vec<Event> = shown.rows.iter().map(|row| event(row)).collect();
+            assert_eq!(read, following[..page], "the rows of a page");
+            assert_eq!(shown.total, binding.len(), "the count of its binding");
+            assert_eq!(shown.more, page > 0 && page < following.len());
+            walked += page;
+        }
+        assert!(walked > 500, "the pages read {walked} rows");
+    }
+
+    #[test]
+    fn a_page_costs_its_rows_and_not_those_of_other_bindings() {
+        let cost = |others: i128| {
+            let mut arrangement = Arrangement::new(2, usize::MAX);
+            let mut work = ViewWork::default();
+            let of_others =
+                (0..others).map(|id| change(None, Some([1 + id % 7, id % 5, id, id, 0])));
+            let own = (0..30).map(|id| change(None, Some([4, 9, id, id, 0])));
+            arrangement.apply(of_others.chain(own).collect(), place, key, &mut work);
+            let shown = arrangement.read(&Asked {
+                binding: vec![ascending(4), ascending(9)],
+                seeks: vec![Seek::new(SeekOp::Le, newest(25))],
+                after: Some(vec![newest(20), ascending(20)]),
+                limit: 5,
+            });
+            assert_eq!((shown.rows.len(), shown.total, shown.more), (5, 26, true));
+            let work = shown.work;
+            let changed = arrangement.apply(
+                vec![change(Some([4, 9, 3, 3, 0]), Some([4, 9, 60, 3, 0]))],
+                place,
+                key,
+                &mut ViewWork::default(),
+            );
+            assert_eq!(changed.len(), 1);
+            work
+        };
+        assert_eq!(cost(10_000), cost(20_000));
+        // The two ends of the binding within its bound, the key read after, and
+        // five rows.
+        assert_eq!(cost(100).read, 8);
+    }
+
+    #[test]
+    fn the_change_of_the_first_rows_of_each_binding_is_their_difference() {
+        let mut state = 0x1234_5678_9abc_def1;
+        for first in [1, 3] {
+            let mut arrangement = Arrangement::new(1, first);
+            let mut rows: BTreeMap<[i128; 3], Event> = BTreeMap::new();
+            let mut work = ViewWork::default();
+            // The first rows of each viewer, by their keys.
+            let firsts = |rows: &BTreeMap<[i128; 3], Event>| -> BTreeMap<Atom, Atom> {
+                (0..3)
+                    .flat_map(|viewer| {
+                        let mut kept: Vec<Event> = rows
+                            .values()
+                            .filter(|row| row[0] == viewer)
+                            .copied()
+                            .collect();
+                        kept.sort_by_key(|row| (row[1], -row[2], row[3]));
+                        kept.truncate(first);
+                        kept
+                    })
+                    .map(|row| (key(&atom(row)), atom(row)))
+                    .collect()
+            };
+            for name in 0..1500 {
+                let before = firsts(&rows);
+                // Two rows change in one step, or one twice as likely alone.
+                let mut step: BTreeMap<[i128; 3], Option<Event>> = BTreeMap::new();
+                for _ in 0..1 + next(&mut state, 2) {
+                    let key_of = [
+                        next(&mut state, 3),
+                        next(&mut state, 2),
+                        next(&mut state, 4),
+                    ];
+                    let new = (next(&mut state, 3) != 0)
+                        .then(|| [key_of[0], key_of[1], next(&mut state, 5), key_of[2], name]);
+                    step.insert(key_of, new);
+                }
+                let input = step
+                    .into_iter()
+                    .map(|(key_of, new)| {
+                        let old = match new {
+                            Some(new) => rows.insert(key_of, new),
+                            None => rows.remove(&key_of),
+                        };
+                        change(old, new)
+                    })
+                    .collect();
+                let given = arrangement.apply(input, place, key, &mut work);
+                let mut held = before.clone();
+                for update in &given {
+                    assert_eq!(held.get(&update.key), update.old.as_ref(), "a row before");
+                    match &update.new {
+                        Some(row) => held.insert(update.key.clone(), row.clone()),
+                        None => held.remove(&update.key),
+                    };
+                }
+                assert_eq!(held, firsts(&rows), "the first {first} rows");
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_one_row_leaves_another_takes_in_the_same_step() {
+        // Keyed by their names, which the order does not hold: each event takes
+        // the place of the other.
+        let name = |row: &Atom| Atom::record([row.part(4).clone()]);
+        let named = |old: Option<Event>, new: Option<Event>| Update {
+            key: Atom::Absent,
+            old: old.map(atom),
+            new: new.map(atom),
+        };
+        let mut arrangement = Arrangement::new(2, usize::MAX);
+        let mut work = ViewWork::default();
+        let (a, b) = ([1, 1, 5, 1, 70], [1, 1, 6, 2, 80]);
+        arrangement.apply(
+            vec![named(None, Some(a)), named(None, Some(b))],
+            place,
+            name,
+            &mut work,
+        );
+        let (a_there, b_there) = ([1, 1, 6, 2, 70], [1, 1, 5, 1, 80]);
+        arrangement.apply(
+            vec![named(Some(a), Some(a_there)), named(Some(b), Some(b_there))],
+            place,
+            name,
+            &mut work,
+        );
+        let shown = arrangement.read(&Asked {
+            binding: vec![ascending(1), ascending(1)],
+            seeks: Vec::new(),
+            after: None,
+            limit: 9,
+        });
+        let read: Vec<Event> = shown.rows.iter().map(|row| event(row)).collect();
+        assert_eq!(read, [a_there, b_there]);
+    }
+}
