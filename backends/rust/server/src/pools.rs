@@ -139,7 +139,8 @@ pub(crate) trait Serving: Send + Sync {
     /// Renew the leases that are due.
     fn renew_leases(&self);
 
-    /// Save the sessions with nothing to do and let them go.
+    /// Save the sessions with nothing to do and let them go, and delete a piece of the rows no
+    /// session has any more.
     fn let_idle_go(&self);
 
     /// Run the session `key` the clock handed out.
@@ -294,6 +295,8 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
 
     fn let_idle_go(&self) {
         self.pool.evict_idle();
+        // One piece a call: other machines keep their sessions in the file too, and each deletes.
+        self.pool.let_rows_go();
         self.report();
     }
 
@@ -408,7 +411,7 @@ pub(crate) enum Keeper {
     /// The leases. One runs out by the wall clock, and with it goes its session, so nothing that
     /// takes time is done before it is renewed.
     Leases,
-    /// The sessions with nothing to do, saved and let go.
+    /// The sessions with nothing to do, saved and let go, and the rows no session has any more.
     Idle,
 }
 

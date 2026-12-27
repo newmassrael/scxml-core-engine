@@ -31,8 +31,8 @@ use sce_rust_session_store::{
     Committed, Conflict, Decided, Due, Ended, Exchange, Expiry, Fact, Failure, HeldLease, Join,
     Joined, JournalPage, JournalStore, Lease, LeaseError, Loaded, Membership, MembershipStore,
     Note, Observation, Outbox, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal,
-    Revocation, RevokedMember, SessionStore, Stored, Stream, TableRow, TableRows, Terms, Write,
-    WriteError, Written,
+    Revocation, RevokedMember, SessionStore, Stage as StagedPiece, Staged, Stored, Stream,
+    TableRow, TableRows, Terms, Write, WriteError, Written,
 };
 
 use crate::exit::{self, Refusal};
@@ -605,6 +605,15 @@ impl SessionStore for Watched {
         limit: usize,
     ) -> Result<Vec<TableRows>, Failure> {
         self.reach().rows_after(key, after, limit)
+    }
+
+    /// A piece of a table no write names yet: no checkpoint, and nothing a session is told of.
+    fn stage(&self, key: &str, stage: &StagedPiece<'_>) -> Result<Staged, WriteError> {
+        self.reach().stage(key, stage)
+    }
+
+    fn let_go(&self, now_ms: u64, limit: usize) -> Result<bool, Failure> {
+        self.reach().let_go(now_ms, limit)
     }
 
     /// A checkpoint (a write that keeps the session) is reported and may halt; a removal is
