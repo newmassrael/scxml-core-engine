@@ -37,9 +37,14 @@
 //! Allowed, each with the reason in its entry: the registry itself; the
 //! committed files generated from it ([`DERIVED_OUTPUTS`], each held to
 //! naming its generator, which a build reruns); the trees SCE did not write
-//! or that hold the fixtures themselves ([`NOT_SCANNED`]); and a list of
-//! other numbers that happens to be made of registry ids
-//! ([`COINCIDENCES`], each held to still being there).
+//! or that hold the fixtures themselves ([`NOT_SCANNED`]).
+//!
+//! A list of HTTP statuses is no copy, though many a status is a fixture's id
+//! too. It is told apart by where it stands, in any file: a list introduced as
+//! statuses ([`introduced_as_statuses`]) that holds no number but a registered
+//! status. A list of fixtures under that name is still refused, by the first id
+//! that is no status, and a list of statuses under another name is given the
+//! name of what it holds.
 //!
 //! The scan reads every file git tracks, so this suite is one of the
 //! tree-wide gates (`UNFILTERABLE_GATES` in `workflow_trigger_coverage`):
@@ -101,29 +106,6 @@ const DERIVED_OUTPUTS: &[DerivedOutput] = &[DerivedOutput {
 
 /// The file that declares the build rerunning the derived outputs' generators.
 const DERIVED_OUTPUTS_BUILD: &str = "tests/w3c/W3CPrograms.cmake";
-
-/// A list of numbers that are not test numbers and happen to be registry ids.
-/// Keyed on the line a run starts on, so the rest of the file stays read.
-struct Coincidence {
-    path: &'static str,
-    line_contains: &'static str,
-    why: &'static str,
-}
-
-const COINCIDENCES: &[Coincidence] = &[
-    Coincidence {
-        path: "tools/reference-oracles/davx5_sync.py",
-        line_contains: "statuses = [",
-        why: "the HTTP status codes a CalDAV client is answered with; several of them are \
-              also W3C test numbers",
-    },
-    Coincidence {
-        path: "backends/rust/host-features/src/exchange.rs",
-        line_contains: "for status in [200, 400,",
-        why: "the HTTP status codes an exchange is not repeated for (docs/adr/0150, D6); \
-              several of them are also W3C test numbers",
-    },
-];
 
 /// One run of registry ids: where it starts and the ids it names.
 #[derive(Debug)]
@@ -195,10 +177,84 @@ fn reading(path: &str, text: &str) -> Reading {
     }
 }
 
+/// Whether `number` is an HTTP status registered with IANA (HTTP Status Code
+/// Registry), the unused and the temporary ones among them.
+fn is_registered_status(number: &str) -> bool {
+    matches!(
+        number.parse::<u16>(),
+        Ok(
+            100..=104
+            | 200..=208
+            | 226
+            | 300..=308
+            | 400..=418
+            | 421..=426
+            | 428
+            | 429
+            | 431
+            | 451
+            | 500..=508
+            | 510
+            | 511,
+        )
+    )
+}
+
+/// Where the bracket that opens the list or the object around `at` stands.
+fn opener_before(text: &str, at: usize) -> Option<usize> {
+    let mut closed = 0usize;
+    for (index, byte) in text.as_bytes()[..at].iter().enumerate().rev() {
+        match byte {
+            b']' | b'}' | b')' => closed += 1,
+            b'[' | b'{' | b'(' if closed == 0 => return Some(index),
+            b'[' | b'{' | b'(' => closed -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether what introduces the list opened at `open` names statuses: in a JSON
+/// document the object the list is a member of, by a key or a value that is the
+/// word (`"name": "status", "values": [`), elsewhere the line up to the bracket
+/// (`statuses = [`, `for status in [`).
+fn introduced_as_statuses(path: &str, text: &str, open: usize) -> bool {
+    static NAMED: OnceLock<regex::Regex> = OnceLock::new();
+    static QUOTED: OnceLock<regex::Regex> = OnceLock::new();
+    if path.ends_with(".json") {
+        let member_of = opener_before(text, open).map_or(0, |object| object + 1);
+        QUOTED
+            .get_or_init(|| regex::Regex::new(r#""(?:\w*_)?status(?:es)?""#).expect("pattern"))
+            .is_match(&text[member_of..open])
+    } else {
+        let line = text[..open].rfind('\n').map_or(0, |end| end + 1);
+        NAMED
+            .get_or_init(|| regex::Regex::new(r"(?i)status(?:es)?\b").expect("pattern"))
+            .is_match(&text[line..open])
+    }
+}
+
+/// Whether the list `at` stands in is one of HTTP statuses: introduced as one,
+/// and every number of it a registered status.
+fn in_a_list_of_statuses(path: &str, text: &str, at: usize) -> bool {
+    static NUMBER: OnceLock<regex::Regex> = OnceLock::new();
+    let number = NUMBER.get_or_init(|| regex::Regex::new(r"\b\d+\b").expect("pattern"));
+    let Some(open) = opener_before(text, at) else {
+        return false;
+    };
+    let rest = &text[open + 1..];
+    let list = &rest[..rest.find([']', '}', ')']).unwrap_or(rest.len())];
+    introduced_as_statuses(path, text, open)
+        && number
+            .find_iter(list)
+            .all(|found| is_registered_status(found.as_str()))
+}
+
 /// The runs of [`SHORTEST_COPY`] or more registry ids among `tokens` (each a
 /// byte range of `text` and the value it names), where consecutive ids are
-/// separated by one comma and whitespace.
+/// separated by one comma and whitespace, but for those in a list of statuses.
 fn runs<'a>(
+    path: &str,
     text: &'a str,
     tokens: impl Iterator<Item = (usize, usize, &'a str)>,
     ids: &BTreeSet<String>,
@@ -207,7 +263,7 @@ fn runs<'a>(
     let mut streak: Vec<(usize, &'a str)> = Vec::new();
     let mut previous_end = 0usize;
     let close = |streak: &mut Vec<(usize, &'a str)>, found: &mut Vec<IdRun>| {
-        if streak.len() >= SHORTEST_COPY {
+        if streak.len() >= SHORTEST_COPY && !in_a_list_of_statuses(path, text, streak[0].0) {
             found.push(IdRun {
                 line: text[..streak[0].0].matches('\n').count() + 1,
                 ids: streak.iter().map(|(_, id)| id.to_string()).collect(),
@@ -231,7 +287,7 @@ fn runs<'a>(
 }
 
 /// The runs of quoted registry ids in `text`.
-fn quoted_runs(text: &str, ids: &BTreeSet<String>) -> Vec<IdRun> {
+fn quoted_runs(path: &str, text: &str, ids: &BTreeSet<String>) -> Vec<IdRun> {
     static QUOTED: OnceLock<regex::Regex> = OnceLock::new();
     let quoted =
         QUOTED.get_or_init(|| regex::Regex::new(r#""([^"\n]*)"|'([^'\n]*)'"#).expect("pattern"));
@@ -240,36 +296,28 @@ fn quoted_runs(text: &str, ids: &BTreeSet<String>) -> Vec<IdRun> {
         let value = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
         (whole.start(), whole.end(), value)
     });
-    runs(text, tokens, ids)
+    runs(path, text, tokens, ids)
 }
 
 /// The runs of bare registry ids in `code`. A token is a whole word with its
 /// dots, so a decimal fraction or a version is not read as an id.
-fn bare_runs(code: &str, ids: &BTreeSet<String>) -> Vec<IdRun> {
+fn bare_runs(path: &str, code: &str, ids: &BTreeSet<String>) -> Vec<IdRun> {
     static WORD: OnceLock<regex::Regex> = OnceLock::new();
     let word = WORD.get_or_init(|| regex::Regex::new(r"[\w.]+").expect("pattern"));
     let tokens = word
         .find_iter(code)
         .map(|m| (m.start(), m.end(), m.as_str()));
-    runs(code, tokens, ids)
+    runs(path, code, tokens, ids)
 }
 
 /// Every run of registry ids in one file.
 fn copies_in(path: &str, text: &str, ids: &BTreeSet<String>) -> Vec<IdRun> {
-    let mut found = quoted_runs(text, ids);
+    let mut found = quoted_runs(path, text, ids);
     if let Reading::Code(code) = reading(path, text) {
-        found.extend(bare_runs(&code, ids));
+        found.extend(bare_runs(path, &code, ids));
     }
     found.sort_by_key(|copy| copy.line);
     found
-}
-
-/// Whether `line` of `text` is where an allowed coincidence of `path` starts.
-fn coincidence_at(path: &str, text: &str, line: usize) -> Option<&'static Coincidence> {
-    let content = text.lines().nth(line - 1)?;
-    COINCIDENCES
-        .iter()
-        .find(|c| c.path == path && content.contains(c.line_contains))
 }
 
 #[test]
@@ -284,7 +332,6 @@ fn no_file_keeps_a_copy_of_the_w3c_registry() {
 
     let mut scanned = 0usize;
     let mut found: Vec<String> = Vec::new();
-    let mut used_coincidences: BTreeSet<&str> = BTreeSet::new();
     let mut used_outputs: BTreeSet<&str> = BTreeSet::new();
     for path in paths_git_tracks(&[]) {
         if path == W3C_REGISTRY_RELATIVE_PATH
@@ -305,10 +352,6 @@ fn no_file_keeps_a_copy_of_the_w3c_registry() {
             continue;
         }
         for copy in copies {
-            if let Some(allowed) = coincidence_at(&path, &text, copy.line) {
-                used_coincidences.insert(allowed.line_contains);
-                continue;
-            }
             found.push(format!(
                 "{path}:{}: {} registry ids in a row ({} ... {})",
                 copy.line,
@@ -332,16 +375,6 @@ fn no_file_keeps_a_copy_of_the_w3c_registry() {
          generated from the registry.",
         found.join("\n  ")
     );
-    for coincidence in COINCIDENCES {
-        assert!(
-            used_coincidences.contains(coincidence.line_contains),
-            "{} no longer holds the run allowed as `{}` ({}); drop the entry rather than \
-             leave an allowance a copy could arrive under",
-            coincidence.path,
-            coincidence.line_contains,
-            coincidence.why
-        );
-    }
     for output in DERIVED_OUTPUTS {
         assert!(
             used_outputs.contains(output.path),
@@ -482,6 +515,63 @@ fn a_copy_is_refused_in_either_spelling_and_a_citation_is_not() {
         copies_in("probe.scxml", &xml, &ids).is_empty(),
         "a citation in an XML comment was refused"
     );
+}
+
+/// A list of HTTP statuses is no copy of the registry where it says it is one,
+/// in each language that holds one, and it is read as a copy where it does not
+/// or where it holds a number no status is. The numbers are the registry's own.
+#[test]
+fn a_list_of_statuses_is_told_from_a_copy_by_where_it_stands() {
+    let ids = registry_ids(&registry());
+    let (statuses, others): (Vec<&str>, Vec<&str>) = ids
+        .iter()
+        .map(String::as_str)
+        .partition(|id| is_registered_status(id));
+    assert!(
+        statuses.len() >= SHORTEST_COPY && !others.is_empty(),
+        "the registry numbers {} fixture(s) as statuses are, so no list here is both",
+        statuses.len()
+    );
+    let bare = statuses[..SHORTEST_COPY].join(", ");
+    let quoted = format!("\"{}\"", statuses[..SHORTEST_COPY].join("\", \""));
+
+    for (path, text) in [
+        ("probe.py", format!("x = [1]\nstatuses = [200, {bare}]\n")),
+        ("probe.rs", format!("for status in [{bare}] {{}}\n")),
+        (
+            "probe.cpp",
+            format!("const std::set<int> KEPT_STATUS = {{\n    {bare}}};\n"),
+        ),
+        (
+            "probe.json",
+            format!("[{{\"name\": \"status\",\n  \"values\": [\"200\", {quoted}, \"other\"]}}]\n"),
+        ),
+    ] {
+        assert!(
+            copies_in(path, &text, &ids).is_empty(),
+            "a list of statuses was read as a copy of the registry: {text}"
+        );
+    }
+
+    let other = others[0];
+    for (path, text) in [
+        ("probe.py", format!("status = 1\nskipped = [{bare}]\n")),
+        ("probe.rs", format!("let statuses = [{bare}, {other}];\n")),
+        (
+            "probe.json",
+            format!("[{{\"name\": \"status\"}}, {{\"skipped\": [{quoted}]}}]\n"),
+        ),
+        (
+            "probe.json",
+            format!("{{\"name\": \"status\", \"values\": [{quoted}, \"{other}\"]}}\n"),
+        ),
+    ] {
+        assert_eq!(
+            copies_in(path, &text, &ids).len(),
+            1,
+            "a copy of the registry was read as a list of statuses: {text}"
+        );
+    }
 }
 
 #[test]
