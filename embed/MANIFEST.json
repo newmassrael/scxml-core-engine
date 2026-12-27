@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "a98f85f",
+  "embed_version": "9f39219",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 1015,
+  "symbol_count": 1016,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -905,6 +905,12 @@
       "kind": "typedef",
       "name": "SCE::SessionId::Incarnation",
       "type": "std::array<std::uint8_t, 16>"
+    },
+    {
+      "header": "common/SourceDigest.h",
+      "kind": "function",
+      "name": "SCE::sourceDigest",
+      "signature": "const char * SCE::sourceDigest() noexcept"
     },
     {
       "header": "common/SourceLocation.h",
