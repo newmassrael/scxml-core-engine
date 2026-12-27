@@ -108,8 +108,9 @@
 
 use crate::common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use common::rust_source::{code_mask, code_only};
 use common::source_lexing::{
@@ -789,12 +790,167 @@ fn repo_root() -> PathBuf {
 /// about the tree as committed, and an untracked scratch file is not part of
 /// it. That also makes this gate's inputs wider than any `paths:` filter,
 /// which is why it is registered in `UNFILTERABLE_GATES`.
+///
+/// A Rust file that only a test build compiles is a test's position as the items
+/// it holds would be inside `#[cfg(test)] mod tests { .. }`, and is set aside with
+/// them ([`compiled_by_tests_alone`]).
 fn production_sources() -> Vec<(String, Lang)> {
-    tracked_files()
-        .into_iter()
-        .filter(|p| is_production(p))
-        .filter_map(|p| language_of(&p).map(|l| (p, l)))
-        .collect()
+    static SOURCES: OnceLock<Vec<(String, Lang)>> = OnceLock::new();
+    SOURCES
+        .get_or_init(|| {
+            let root = repo_root();
+            let sources: Vec<(String, Lang)> = tracked_files()
+                .into_iter()
+                .filter(|p| is_production(p))
+                .filter_map(|p| language_of(&p).map(|l| (p, l)))
+                .collect();
+            let rust: BTreeMap<String, String> = sources
+                .iter()
+                .filter(|(_, lang)| matches!(lang, Lang::Rust))
+                .filter_map(|(p, _)| Some((p.clone(), std::fs::read_to_string(root.join(p)).ok()?)))
+                .collect();
+            let of_tests = compiled_by_tests_alone(&rust);
+            sources
+                .into_iter()
+                .filter(|(p, _)| !of_tests.contains(p))
+                .collect()
+        })
+        .clone()
+}
+
+/// One `mod name;` of a Rust file, whose module is a file of its own.
+struct Declaration {
+    /// The file the module may be, in the order the compiler's rule names them.
+    files: Vec<String>,
+    /// Whether an attribute `#[cfg(test)]` governs the declaration.
+    in_tests: bool,
+}
+
+/// The files of `sources`, by their paths from the root, that no build but a
+/// test build compiles: a module declares each, and every declaration of it
+/// stands under `#[cfg(test)]` or in such a file itself.
+///
+/// The attribute stands on the declaration and the names in the file, so neither
+/// file says it alone. One file may be the module of several crates
+/// (`#[path]`), and one of them that compiles it into its library makes it
+/// production. A file nothing declares is a crate's root and is production too.
+fn compiled_by_tests_alone(sources: &BTreeMap<String, String>) -> BTreeSet<String> {
+    let mut declared: BTreeMap<String, Vec<(&str, bool)>> = BTreeMap::new();
+    for (path, source) in sources {
+        for declaration in file_modules(path, source) {
+            let file = declaration
+                .files
+                .into_iter()
+                .find(|file| sources.contains_key(file));
+            if let Some(file) = file {
+                declared
+                    .entry(file)
+                    .or_default()
+                    .push((path.as_str(), declaration.in_tests));
+            }
+        }
+    }
+    let mut of_tests: BTreeSet<String> = BTreeSet::new();
+    loop {
+        let more: Vec<String> = declared
+            .iter()
+            .filter(|(file, by)| {
+                !of_tests.contains(*file)
+                    && by
+                        .iter()
+                        .all(|(path, in_tests)| *in_tests || of_tests.contains(*path))
+            })
+            .map(|(file, _)| file.clone())
+            .collect();
+        if more.is_empty() {
+            return of_tests;
+        }
+        of_tests.extend(more);
+    }
+}
+
+/// Every `mod name;` of the Rust file `source` at `path`.
+///
+/// The structure is read from [`code_mask`], so no literal and no comment
+/// declares a module, and the file a `#[path]` names from [`code_only`], which
+/// keeps the literals at the same offsets.
+fn file_modules(path: &str, source: &str) -> Vec<Declaration> {
+    let mask: Vec<char> = code_mask(source).chars().collect();
+    let code: Vec<char> = code_only(source).chars().collect();
+    let production: Vec<char> = elide_rust_test_modules(source).chars().collect();
+    let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = file.strip_suffix(".rs").unwrap_or(file);
+    let mut found = Vec::new();
+    let mut placed: Option<String> = None;
+    for (at, shown) in production.iter().enumerate() {
+        if starts_with(&mask, at, "#[path") {
+            placed = Some(
+                code[at..]
+                    .iter()
+                    .skip_while(|c| **c != '"')
+                    .skip(1)
+                    .take_while(|c| **c != '"')
+                    .collect(),
+            );
+            continue;
+        }
+        if !is_word_at(&mask, at, "mod") {
+            continue;
+        }
+        let declared: String = mask[at + 3..]
+            .iter()
+            .take_while(|c| !matches!(c, ';' | '{'))
+            .collect();
+        let name = declared.trim();
+        let ends_at = at + 3 + declared.chars().count();
+        let placed = placed.take();
+        let is_name = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+        if !is_name || mask.get(ends_at) != Some(&';') {
+            continue;
+        }
+        let files = match placed {
+            Some(literal) => vec![within(dir, &literal)],
+            // A crate's root and a `mod.rs` hold their modules beside them, any
+            // other file in the directory named for it. A root may have another
+            // name, which its manifest gives it: such a file's modules stand
+            // beside it.
+            None => {
+                let beside = [format!("{name}.rs"), format!("{name}/mod.rs")];
+                let below = beside.clone().map(|file| format!("{stem}/{file}"));
+                let roots = matches!(stem, "lib" | "main" | "mod" | "build");
+                let (first, then) = if roots {
+                    (beside, below)
+                } else {
+                    (below, beside)
+                };
+                first
+                    .iter()
+                    .chain(&then)
+                    .map(|file| within(dir, file))
+                    .collect()
+            }
+        };
+        found.push(Declaration {
+            files,
+            in_tests: *shown != mask[at],
+        });
+    }
+    found
+}
+
+/// `relative` from the directory `dir`, with every `..` resolved in the text.
+fn within(dir: &str, relative: &str) -> String {
+    let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    for part in relative.split('/') {
+        match part {
+            "." | "" => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
 }
 
 /// Every path `git` tracks.
@@ -1032,6 +1188,51 @@ fn a_go_test_file_is_set_aside_by_its_suffix() {
     assert!(!is_production("backends/go/runtime/saved_state_test.go"));
     assert!(is_production("backends/go/runtime/saved_state.go"));
     assert!(is_production("backends/go/runtime/test_vectors.go"));
+}
+
+/// A Rust file is a test's position when only a test build compiles it, whichever
+/// crate declares it and however deep. Turns red where `production_sources` keeps
+/// such a file, or where one declaration under `#[cfg(test)]` sets aside a file
+/// that a library compiles as well.
+#[test]
+fn a_rust_file_that_only_a_test_build_compiles_is_set_aside() {
+    let sources: BTreeMap<String, String> = [
+        (
+            "a/src/lib.rs",
+            "#[cfg(test)]\nmod held;\n#[cfg(test)]\nmod shared;\nmod live;\n\
+             // #[cfg(test)] mod named;\nmod named;\n#[cfg(test)]\nmod tests {}\n",
+        ),
+        ("a/src/held.rs", "mod deep;\n"),
+        ("a/src/held/deep.rs", "const D: u8 = 1;\n"),
+        ("a/src/shared.rs", "const D: u8 = 1;\n"),
+        ("a/src/live.rs", "#[cfg(test)]\nmod cases;\n"),
+        ("a/src/live/cases.rs", "const D: u8 = 1;\n"),
+        ("a/src/named.rs", "const D: u8 = 1;\n"),
+        (
+            "b/src/lib.rs",
+            "#[path = \"../../a/src/shared.rs\"]\nmod shared;\n\
+             #[cfg(test)]\n#[path = \"../../a/src/held.rs\"]\nmod held;\n",
+        ),
+    ]
+    .into_iter()
+    .map(|(path, source)| (path.to_string(), source.to_string()))
+    .collect();
+    let of_tests: Vec<String> = compiled_by_tests_alone(&sources).into_iter().collect();
+    assert_eq!(
+        of_tests,
+        ["a/src/held.rs", "a/src/held/deep.rs", "a/src/live/cases.rs"]
+    );
+
+    // The golden records' own rules name every diagnostic code there is, and
+    // three crates' unit tests include them.
+    let records = "sce-build/src/forge/diagnostic_records.rs";
+    let read: BTreeSet<String> = production_sources().into_iter().map(|(p, _)| p).collect();
+    assert!(!read.contains(records), "{records} is read as production");
+    assert!(
+        repo_root().join(records).is_file(),
+        "{records} is not in the tree, so this test holds nothing of it"
+    );
+    assert!(read.contains("sce-build/src/forge/diagnostic.rs"));
 }
 
 /// The test trees are derived from the tree, not listed by hand.
