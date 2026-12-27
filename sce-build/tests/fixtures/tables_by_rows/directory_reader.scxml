@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that follows the stream a directory is told in and holds who is a
+  member of which group: one entry of the stream puts one row in its table or
+  takes one away (docs/adr/0249).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="reading" datamodel="sce-static" name="directory_reader">
+  <sce:import kind="event-schema" src="sce:std/directory/member_added.scxml" as="MemberAdded"/>
+  <sce:import kind="event-schema" src="sce:std/directory/member_removed.scxml" as="MemberRemoved"/>
+  <sce:import kind="event-schema" src="membership_key.scxml" as="MembershipKey"/>
+  <datamodel>
+    <data id="memberships" sce:type="set&lt;record:MembershipKey&gt;[reader_memberships=1024]"/>
+    <data id="named" sce:type="record:MembershipKey">
+      <sce:set name="group" expr="''"/>
+      <sce:set name="account" expr="''"/>
+    </data>
+  </datamodel>
+  <state id="reading">
+    <transition event="directory.member_added">
+      <assign location="named.group" expr="_event.data.group"/>
+      <assign location="named.account" expr="_event.data.account"/>
+      <sce:put target="memberships" key="named"/>
+    </transition>
+    <transition event="directory.member_removed">
+      <assign location="named.group" expr="_event.data.group"/>
+      <assign location="named.account" expr="_event.data.account"/>
+      <sce:remove target="memberships" key="named"/>
+    </transition>
+  </state>
+</scxml>

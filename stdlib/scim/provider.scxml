@@ -2453,9 +2453,16 @@
           </send>
         <elseif cond="w.people"/>
           <sce:put target="accounts" key="w.id" expr="made"/>
-          <sce:put target="names" key="w.new_name" expr="w.id"/>
+          <!-- What the request left as it was is not written: a deployment
+               that keeps these tables by their rows writes each row put
+               (docs/adr/0249). -->
+          <if cond="w.new_name !== w.old_name">
+            <sce:put target="names" key="w.new_name" expr="w.id"/>
+          </if>
           <if cond="w.new_index !== ''">
-            <sce:put target="subjects" key="w.new_index" expr="w.id"/>
+            <if cond="w.new_index !== w.old_index">
+              <sce:put target="subjects" key="w.new_index" expr="w.id"/>
+            </if>
             <assign location="person" expr="w.new_chosen"/>
           </if>
           <if cond="old.version === 0 || w.new_chosen !== w.old_chosen || w.active !== w.old_active">
@@ -2486,7 +2493,9 @@
         <else/>
           <sce:put target="groups" key="w.id" expr="made"/>
           <if cond="w.new_index !== ''">
-            <sce:put target="keys" key="w.new_index" expr="w.id"/>
+            <if cond="w.new_index !== w.old_index">
+              <sce:put target="keys" key="w.new_index" expr="w.id"/>
+            </if>
             <assign location="key" expr="w.new_chosen"/>
           </if>
           <!-- What a follower knows is never a membership of a group or an

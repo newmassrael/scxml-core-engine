@@ -469,6 +469,45 @@ arguments = [
 place = "backends/rust/tests/src/integration/tables_by_rows"
 keep = ["held_board_sm.rs", "held_task*.rs", "first_due.rs"]
 
+# The endpoint a provisioning client writes a directory into and a machine that follows what it says,
+# their tables kept by their rows and with room for a directory of 10 000 accounts and 100 000
+# memberships, and one entry more: tests/a_write_of_one_entry_costs_the_same_at_two_sizes.rs counts
+# what a write of each carries. Each in a directory of its own, its peer table left out as above.
+[[generation]]
+arguments = [
+    "orchestrate", "--scxml", "stdlib/scim/provider.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/tables_by_rows/directory.yaml",
+    "--limit", "scim_accounts=10001", "--limit", "scim_groups=1001",
+    "--limit", "scim_group_members=101", "--limit", "scim_memberships=100003",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/directory_by_rows"
+keep = [
+    "provider_sm.rs",
+    "ascii_lower*.rs",
+    "civil_*.rs",
+    "group_*.rs",
+    "http_*.rs",
+    "json_*.rs",
+    "member_*.rs",
+    "person_*.rs",
+    "put_outcome.rs",
+    "refusal*.rs",
+    "scim_*.rs",
+    "text_before*.rs",
+    "utc_timestamp.rs",
+]
+
+[[generation]]
+arguments = [
+    "orchestrate", "--scxml", "sce-build/tests/fixtures/tables_by_rows/directory_reader.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/tables_by_rows/directory.yaml",
+    "--limit", "reader_memberships=100001",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/reader_by_rows"
+keep = ["directory_reader_sm.rs", "member_*.rs", "membership_key.rs"]
+
 # Each directory's module index: a machine is a private module re-exported
 # whole, a transition function a public module of its own.
 [[index]]
@@ -479,6 +518,8 @@ except = [
     "backends/rust/tests/src/integration/pulling_seam",
     "backends/rust/tests/src/integration/carrying_seam",
     "backends/rust/tests/src/integration/tables_by_rows",
+    "backends/rust/tests/src/integration/directory_by_rows",
+    "backends/rust/tests/src/integration/reader_by_rows",
 ]
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
@@ -490,7 +531,7 @@ entries = [
 # The index of the machines whose tables are kept by their rows: a public module each, as the index of
 # the static datamodel names them, since the machines share the records and algorithms beside them.
 [[index]]
-directories = "backends/rust/tests/src/integration/tables_by_rows"
+directories = "backends/rust/tests/src/integration/*_by_rows"
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]

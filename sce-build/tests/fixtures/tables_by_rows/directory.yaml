@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A directory another system writes, and a machine that follows what it says of its memberships, each
+# the one session of a pool whose store keeps the tables by their rows (docs/adr/0249). The tree
+# `rust-integration` generates both with room for the two sizes of a directory that
+# backends/rust/tests/tests/a_write_of_one_entry_costs_the_same_at_two_sizes.rs counts the rows of a
+# write at.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      provider:
+        source: ../../../../stdlib/scim/provider.scxml
+        platform: { class: ap, os: linux }
+        sessions: { key_from: none, idle_ms: 60000, tables: rows }
+        config:
+          address: "https://people.example/scim/v2"
+          issuer: "https://login.example/tenant"
+          subject: external_id
+          group_key: external_id
+        bindings:
+          "#requester": { transport: http_api, listen: "127.0.0.1:9441", path: /scim/v2, authenticator: bearer, rate: none }
+      directory_reader:
+        source: directory_reader.scxml
+        platform: { class: ap, os: linux }
+        sessions: { key_from: none, idle_ms: 60000, tables: rows }
+        follows: [directory]
+streams:
+  directory:
+    schemas:
+      - sce:std/directory/person_changed.scxml
+      - sce:std/directory/person_removed.scxml
+      - sce:std/directory/group_changed.scxml
+      - sce:std/directory/group_removed.scxml
+      - sce:std/directory/member_added.scxml
+      - sce:std/directory/member_removed.scxml
+    inbound: provider
