@@ -9,7 +9,8 @@
 (* A value is <<kind, payload>>, the kinds numbered as value.rs numbers    *)
 (* them: absent 0 (payload 0), a truth 1, an integer 2, a text 5 (its code *)
 (* points), bytes 6, a list 7 (its values), a record 8 (its fields, each   *)
-(* <<name, value>>, in the order its schema declares them). A floating     *)
+(* <<name, value>>, in the order its schema declares them), and a JSON     *)
+(* object 9, which the evaluator holds as its text. A floating             *)
 (* value has no kind here: a model refuses one where it is declared. Two   *)
 (* values are one value when TLA+ says they are equal, which is D2's       *)
 (* equality over these kinds, and VwCmp is D2's comparison.                *)
@@ -41,6 +42,11 @@ VwText(points) == <<5, points>>
 VwBytes(bytes) == <<6, bytes>>
 VwList(values) == <<7, values>>
 VwRecord(fields) == <<8, fields>>
+\* A JSON object of no schema (docs/adr/0163, "Amendment (2026-12-27)", V5),
+\* the function Values.tla holds one as. A view carries one whole and is told
+\* whether two are one, and a plan that would order rows by one is refused, so
+\* VwCmp has no case of it.
+VwObject(v) == <<9, v>>
 
 \* Whether the value is there.
 VwPresent(x) == x[1] # 0

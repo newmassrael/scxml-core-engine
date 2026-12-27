@@ -2010,7 +2010,8 @@ No new run-time code is needed. Each refusal is a class `sce:std/lift/refusal_co
   not, as ADR 0164 D4 has it for a count of nodes. A GBNF grammar cannot count members or bytes across a nested value,
   so a position that needs the exact grammar refuses the type by name.
 - **The formal model** (ADR 0156 D17) refuses a document that holds one, `formal/no-translation`, by an arm of its table
-  beside `Construct::Decimal`, until a value of the type has a translation.
+  beside `Construct::Decimal`, until a value of the type has a translation. It has one since the amendment of
+  2026-12-27 (V5).
 
 ### A6. What is compared, and what is kept
 
@@ -2157,7 +2158,8 @@ Where the sections above are silent, the change that builds the type decides, an
    refusal that follows is the tag's. A union adds no level: its tag stands beside its case's fields, so a page of the
    journal still leaves an object 60 levels.
 8. **A run trace** says a variable of the type as the object it is, and nothing of the data of an event that holds one,
-   as it says nothing of any data the document's model holds no value of.
+   as it says nothing of any data the document's model holds no value of. The model holds one since the amendment of
+   2026-12-27, and a trace says that data too (V5).
 9. **A change of a pulled page** (A1) has no place of its own to refuse on another lane, in the formal model or in the
    proof harness of a seam: a lane other than Rust and C11 generates no seam, C11 and C++ make no call that waits, the
    model of a pull says that its completion does not carry the page, and the harness lends an empty one. The record's
@@ -2272,8 +2274,46 @@ outside stays A4's reader; this one is private to the runtime's crate, takes onl
 ### V4. The other lanes
 
 Rust prints the circuit of a view, and every other backend refuses the kind, so none is owed a printer. A view that a
-model translates and that holds such a record is refused as `formal/no-translation` (A5) until a value of the type has a
-translation.
+model translates holds the rows of such a table as any other (V5).
+
+### V5. The model holds one as the function of its members
+
+Until now the formal model refused every machine that holds a value of the type (A5). It now holds one as a finite
+function: from the name of each member of the first level to the canonical text of that member, a text as the model
+holds every text, its code points. `docs/formal/Values.tla` defines three operators on it, and a machine's model writes
+no other:
+
+- `JsonObjectOf` is the value of a list of pairs.
+- `JsonMember` is a document's `member()`: absent where the name is no member, and else the text, `null` among them.
+- `JsonContains` holds where one object has each member of another with the same text, so of every object where the
+  other has none. It is defined by `JsonMember`, and no document writes it yet.
+
+Two objects are equal exactly where the functions are, which is where the canonical texts are (A2), so `===` needs no
+definition of its own. Only the first level is a function: a member that is an object or an array is one text, as
+`member()` reads it.
+
+**One table judges the operators and the reader of every lane.** `tests/json_text/json_object_members.json` holds pairs
+of an object and an asked object with the answers worked out from A2 and this section: an empty object, an absent
+member, a `null` one, a nested one, the same members in another order, and a number spelled two ways. The reader's own
+test asks `member` and `contains` of each pair, and `docs/formal/JsonObjectLaws.tla` holds each row's answers as
+invariants of the two operators, its rows compared with the table by a test. The laws are also judged over every pair of
+small objects, and three mutants of the operators are refuted.
+
+**What is explored is what the author names.** An exploration writes each value as the object itself. The build adds
+none: a verdict about an object no author described would say something of a machine nobody described. The lack is said
+instead. For each name that `member()` reads in the machine or in a property, and each place it is read from, the
+judgement names every one of these shapes that no object of the exploration has there: the member absent, `null`, a
+scalar, and an object or an array. They stand in the report and in the record `--record` writes, as the field
+`unexplored_members` of a judgement (`schemas/sce-formal-verdicts.v1.schema.json`). They change no verdict.
+
+- **A number that is not what was written.** The reader of an exploration takes a number past 64 bits through a double,
+  and the last of two members of one name. A lane reads every digit of the one and refuses the other. So a value whose
+  text that reader changed is refused where the document is read, rather than another value explored in its place.
+- **A property** reads a member of an object the machine publishes as the machine does, and so does a property of a
+  deployment. A property has no place to test an optional object first, so `member()` of an absent one reads absent.
+- **A run trace** says the data of an event that holds one, each object as the object it is, since the model now holds
+  that data (it amends item 8 of A8).
+- A machine that holds a view is refused still where the view has no viewer (ADR 0151 D9). The table is held.
 
 ## Sources
 

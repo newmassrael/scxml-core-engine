@@ -3,10 +3,11 @@
 (* The values a model of a document holds (docs/adr/0156, D17), one form  *)
 (* per kind, each with its predicate and its type in Apalache's type       *)
 (* system, read by TLC and by Apalache alike: an integer of a width, a     *)
-(* text, a byte string, a bounded sequence, and an optional value; which   *)
-(* texts are a time, as every lane reads a delay; and what an expression   *)
-(* computes of texts: the text of an integer, the order of two texts, and  *)
-(* whether a text is in the language of a regular expression.              *)
+(* text, a byte string, a bounded sequence, an optional value, and a JSON  *)
+(* object of no schema; which texts are a time, as every lane reads a      *)
+(* delay; what an expression computes of texts: the text of an integer,    *)
+(* the order of two texts, and whether a text is in the language of a      *)
+(* regular expression; and what it reads of a JSON object.                 *)
 (*                                                                         *)
 (* An integer of any width is the mathematical integer, never a wrapped    *)
 (* one: a lane computes the exact result and refuses what leaves the width *)
@@ -493,6 +494,43 @@ IsPresent(o) == VariantTag(o) = "Present"
 \* The predicate of an optional T, with P the predicate of T.
 \* @type: (Absent(UNIT) | Present(a), a => Bool) => Bool;
 IsOptional(o, P(_)) == IsPresent(o) => P(VariantGetUnsafe("Present", o))
+
+\* A JSON object of no schema (docs/adr/0163, "Amendment (2026-12-27)", V5):
+\* the function from the name of each member of its first level to the
+\* canonical text of that member. Two objects are one value when they are one
+\* function, since a value has one canonical text and no order of its members
+\* is any of it. What a member holds inside is its text and no more. The
+\* object of the members written, each <<its name, its canonical text>>, no
+\* two of one name.
+\* @type: Seq(<<Seq(Int), Seq(Int)>>) => (Seq(Int) -> Seq(Int));
+JsonObjectOf(members) ==
+    [name \in {members[i][1] : i \in DOMAIN members} |->
+        members[CHOOSE i \in DOMAIN members : members[i][1] = name][2]]
+
+\* member(v, 'name'): the canonical text of the member of the name, absent
+\* where the object has none. A member that is JSON null is the text null
+\* (<<110, 117, 108, 108>>), and so is present.
+\* @type: (Seq(Int) -> Seq(Int), Seq(Int)) => (Absent(UNIT) | Present(Seq(Int)));
+JsonMember(v, name) == IF name \in DOMAIN v THEN Present(v[name]) ELSE Absent
+
+\* Whether the object v holds every member of the object part: what
+\* JsonMember reads of the two under each name of part is one text.
+\* @type: (Seq(Int) -> Seq(Int), Seq(Int) -> Seq(Int)) => Bool;
+JsonContains(v, part) ==
+    \A name \in DOMAIN part :
+        LET jsonHeld == JsonMember(v, name)
+            jsonAsked == JsonMember(part, name)
+        IN /\ IsPresent(jsonHeld)
+           /\ VariantGetUnsafe("Present", jsonHeld) = VariantGetUnsafe("Present", jsonAsked)
+
+\* The predicate of a JSON object json_object[bytes, depth D, members k]:
+\* what of its three bounds the model holds a value by. Its canonical text is
+\* at most bytes long, so each name and each text of it is, and it has at most
+\* k members at its first level. The levels are counted where a text is read.
+\* @type: (Seq(Int) -> Seq(Int), Int, Int) => Bool;
+IsJsonObject(v, bytes, k) ==
+    /\ Cardinality(DOMAIN v) <= k
+    /\ \A name \in DOMAIN v : IsText(name, bytes) /\ IsText(v[name], bytes)
 
 \* The elements of a sequence, as a set.
 \* @type: Seq(a) => Set(a);

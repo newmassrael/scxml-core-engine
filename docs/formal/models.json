@@ -2902,6 +2902,53 @@
       ]
     },
     {
+      "module": "JsonObjectLaws",
+      "decision": "docs/adr/0163",
+      "parts": {
+        "NullPresent": "TRUE",
+        "TextsCompared": "TRUE",
+        "EveryMember": "TRUE"
+      },
+      "no_progress": "it states the laws of what is read of a JSON object, which take no step: every state is one choice of three objects",
+      "runs": [
+        {
+          "config": "JsonObjectLaws.cfg",
+          "expect": "holds",
+          "states": 13824
+        },
+        {
+          "config": "JsonObjectLaws_without_null_present.cfg",
+          "expect": "violates",
+          "invariant": "MembersAsTheTable",
+          "without": "NullPresent"
+        },
+        {
+          "config": "JsonObjectLaws_without_texts.cfg",
+          "expect": "violates",
+          "invariant": "HoldingIsAnOrder",
+          "without": "TextsCompared"
+        },
+        {
+          "config": "JsonObjectLaws_without_texts_case.cfg",
+          "expect": "violates",
+          "invariant": "ContainsAsTheTable",
+          "without": "TextsCompared"
+        },
+        {
+          "config": "JsonObjectLaws_without_every_member.cfg",
+          "expect": "violates",
+          "invariant": "ContainsAsTheTable",
+          "without": "EveryMember"
+        },
+        {
+          "config": "JsonObjectLaws_without_every_member_alike.cfg",
+          "expect": "violates",
+          "invariant": "HeldIsReadAlike",
+          "without": "EveryMember"
+        }
+      ]
+    },
+    {
       "module": "RegexpLaws",
       "decision": "docs/adr/0156",
       "parts": {
