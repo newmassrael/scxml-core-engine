@@ -1350,7 +1350,9 @@ fn included_files(export: &Ttcn3Export) -> Vec<String> {
 /// and what is wrong there.
 #[test]
 fn an_include_the_subset_does_not_accept_is_refused_by_both_readers() {
-    let chain = |files: usize| -> Vec<(String, String)> {
+    /// The files beside a document, each by its name and its text.
+    type Files = Vec<(String, String)>;
+    let chain = |files: usize| -> Files {
         (1..=files)
             .map(|at| {
                 let text = if at == files {
@@ -1368,7 +1370,7 @@ fn an_include_the_subset_does_not_accept_is_refused_by_both_readers() {
     };
     let part = |name: &str, text: &str| vec![(name.to_string(), text.to_string())];
     let settled = || part("part.xml", SETTLED);
-    let cases: Vec<(&str, Vec<(String, String)>, &str, &str)> = vec![
+    let cases: Vec<(&str, Files, &str, &str)> = vec![
         (
             "<xi:include/>",
             settled(),
