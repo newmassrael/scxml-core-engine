@@ -7,7 +7,8 @@
 //! process of its own do to a run. What starts it is
 //! `tools/test-run/hold_exchanges.py`, for
 //! `tests/a_suites_program_holds_the_exchanges_of_a_test_manager.rs`, and
-//! `tests/the_example_of_a_manager_runs_a_suites_program.rs`.
+//! `tests/the_example_of_a_manager_runs_a_suites_program.rs`. The C++ twin, which has the
+//! same scripts, is `tests/integration/scripted_adapter_runner.cpp` of the repository.
 //!
 //! A command line has `--managed` alone, so the variable
 //! `SCE_SCRIPTED_ADAPTER` names the script. The script says the suite too. Where

@@ -1392,35 +1392,31 @@ endif()
 # exchanges every backend is held to by the driver every backend is held by, which the
 # Rust twin runs too
 # (backends/rust/suite-runners/tests/a_suites_program_holds_the_exchanges_of_a_test_manager.rs).
+# Beside the suites' own programs stands one linked with system adapters, each of which
+# does what a script says.
 # On a system that is no POSIX one, and in a module of Emscripten, a program refuses a
 # test manager (D11).
 if(UNIX AND NOT EMSCRIPTEN)
     foreach(_MANAGED_SUITE bench_suite job_suite keepalive_suite)
         sce_add_suite_runner(${_MANAGED_SUITE})
     endforeach()
-    set(_MANAGED_PROGRAMS "")
+    sce_add_suite_runner(scripted_adapter)
+    # Whose traces its adapters take what they answer from.
+    target_compile_definitions(scripted_adapter_runner
+        PRIVATE
+            SCE_TEST_PROFILE_FIXTURES="${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/test_profile"
+    )
+    set(_MANAGED_PROGRAMS --scripted "$<TARGET_FILE:scripted_adapter_runner>")
     foreach(_MANAGED_SUITE bench_suite boundary_suite job_suite keepalive_suite runtime_suite)
         list(APPEND _MANAGED_PROGRAMS --program "${_MANAGED_SUITE}=$<TARGET_FILE:${_MANAGED_SUITE}_runner>")
     endforeach()
-    # What C++ does not hold yet. The driver refuses a name here that is none of its
-    # items. First what needs a program with a system adapter; last the one over octets
-    # no codec reads, which needs the codec door of a mapped message type
-    # (docs/adr/0102).
-    set(_MANAGED_OWED "")
-    foreach(_MANAGED_ITEM
-            cannot_open_the_test_link cannot_send_in_the_middle_of_a_run does_not_reach_the_upper_tester
-            fails_in_its_adapter is_not_read_fast_enough is_stopped_by_a_request
-            is_stopped_by_the_end_of_its_input is_written_a_line_that_is_no_stop loses_its_recorder
-            loses_the_upper_tester loses_what_it_was_to_observe meets_a_fault_of_its_own
-            prints_and_starts_a_child hears_an_answer_on_a_thread is_refused_in_the_middle_of_a_run
-            sends_to_a_link_its_peer_has_closed is_refused_before_the_test_case outlives_its_manager
-            steps_over_octets_no_codec_reads)
-        list(APPEND _MANAGED_OWED --owed ${_MANAGED_ITEM})
-    endforeach()
+    # Owed is what C++ does not hold yet: the exchange over octets no codec reads, which
+    # needs the codec door of a mapped message type (docs/adr/0102). The driver refuses a
+    # name there that is none of its items.
     find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
     add_test(NAME suite_programs_hold_the_exchanges_of_a_test_manager
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tools/test-run/hold_exchanges.py"
-                --backend cpp ${_MANAGED_PROGRAMS} ${_MANAGED_OWED}
+                --backend cpp ${_MANAGED_PROGRAMS} --owed steps_over_octets_no_codec_reads
     )
     set_tests_properties(suite_programs_hold_the_exchanges_of_a_test_manager PROPERTIES TIMEOUT 300)
 endif()
