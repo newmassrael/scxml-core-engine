@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use sce_rust_crypto::sealed::{Sealed, SealingKeys};
+use sce_rust_crypto::sealed::{Sealed, SealingKey, SealingKeys};
 use sce_rust_mesh::pool::{PoolStores, StorePart};
 use sce_rust_mesh::pool_conformance::{self as kit, PooledStore};
 use sce_rust_mesh::queues::Queues;
@@ -83,8 +83,12 @@ fn sealed_file() -> SealedFile {
     let active = "sealing:000102030405060708090a0b0c0d0e0f";
     SealedFile {
         file: in_file(),
-        keys: SealingKeys::new([0x20; 32], active, [(active.to_string(), [0x01; 32])])
-            .expect("the active key is one of the keys held"),
+        keys: SealingKeys::new(
+            [0x20; 32],
+            active,
+            [(active.to_string(), SealingKey::new([0x01; 32], [0x02; 32]))],
+        )
+        .expect("the active key is one of the keys held"),
     }
 }
 
