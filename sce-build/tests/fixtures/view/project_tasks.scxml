@@ -12,13 +12,13 @@
   <sce:import kind="view" src="access.scxml" as="Access"/>
   <sce:viewer of="person"/>
   <sce:param name="project" type="uint64"/>
-  <sce:param name="from" type="uint32"/>
+  <sce:param name="since" type="uint32"/>
   <sce:table name="tasks" type="map&lt;uint64, record:Task&gt;[tasks_max=10000]">
     <sce:visible relations="Access" relation="viewer" object="row.project" at="row.relations_at"/>
   </sce:table>
   <sce:query>
     <sce:from table="tasks" as="t"/>
-    <sce:where cond="t.row.project === $project &amp;&amp; t.row.due &gt;= $from"/>
+    <sce:where cond="t.row.project === $project &amp;&amp; t.row.due &gt;= $since"/>
     <sce:select>
       <sce:field name="task" expr="t.key"/>
       <sce:field name="title" expr="t.row.title"/>

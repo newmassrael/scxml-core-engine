@@ -869,7 +869,7 @@ fn a_page_of_a_viewer_is_of_the_rows_it_may_read() {
             input.followed.insert("Access".to_string(), 0);
             let params = ProjectTasksParams {
                 project: draw.below(PROJECTS),
-                from: draw.below(4) as u32,
+                since: draw.below(4) as u32,
             };
             let after = (draw.below(2) == 0).then(|| TaskDueAfterPayload {
                 due: draw.below(6) as u32,
@@ -883,7 +883,7 @@ fn a_page_of_a_viewer_is_of_the_rows_it_may_read() {
             asked
                 .values
                 .insert("project".to_string(), int(params.project));
-            asked.values.insert("from".to_string(), int(params.from));
+            asked.values.insert("since".to_string(), int(params.since));
             asked.after = after
                 .as_ref()
                 .map(|after| record(vec![("due", int(after.due)), ("task", int(after.task))]));
@@ -938,7 +938,7 @@ fn a_key_of_another_viewers_row_shows_none_of_its_rows() {
         let after = after.map(|(due, task)| TaskDueAfterPayload { due, task });
         let page: TaskDuePagePayload<Heap> = circuit.page(
             &ProjectTasks::viewer_atom(&person),
-            &ProjectTasksParams { project, from: 0 },
+            &ProjectTasksParams { project, since: 0 },
             after.as_ref(),
             4,
             &mut ViewWork::default(),
