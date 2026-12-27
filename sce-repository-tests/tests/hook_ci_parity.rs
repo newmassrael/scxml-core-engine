@@ -828,7 +828,10 @@ fn the_test_profile_keeps_debug_assertions_on() {
 /// (`docs/adr/0245`, the amendment of 2026-12-26), and a level written for one
 /// package or for a whole profile changes what each of the two costs. So the
 /// levels of the profiles are held beside the tables, and none is stated for
-/// what runs while a build runs (`build-override`).
+/// what runs while a build runs (`build-override`). The crates from outside the
+/// workspace are at 1 in every build, those the generator depends on among them,
+/// by the one table that leaves the generator's own out (`docs/adr/0245`, the
+/// amendment of 2026-12-28 on that level).
 ///
 /// What is stated there is that it has no debug information, which cargo takes
 /// where nothing is stated only while no crate of a build script is shared with
@@ -873,6 +876,23 @@ fn every_package_of_the_generator_is_built_alike() {
             "[profile.test.package.{package}] sets the generator's crate apart from a plain build"
         );
     }
+
+    // What the generator depends on, wherever it is linked: a level stated for
+    // `build-override` instead would be the generator's too, and one that took
+    // it back would hold in the build scripts of a test as well.
+    let outside: toml::Table = "opt-level = 1".parse().expect("a table");
+    assert_eq!(
+        stated("dev", "*"),
+        outside,
+        "[profile.dev.package.\"*\"] moves the level of the crates a generation spends its time \
+         in: read the build scripts at both levels again before it does (docs/adr/0245, the \
+         amendment of 2026-12-28 on it)"
+    );
+    assert_eq!(
+        stated("test", "*"),
+        toml::Table::new(),
+        "[profile.test.package.\"*\"] sets the crates a test is built on apart from a plain build's"
+    );
 
     let of_profile = |profile: &str, key: &str| {
         workspace["profile"]

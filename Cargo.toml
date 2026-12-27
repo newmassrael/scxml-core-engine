@@ -192,6 +192,19 @@ opt-level = 1
 [profile.dev.build-override]
 debug = false
 
+# Every crate from outside this workspace is at level 1, in a plain build and in
+# a build script as in a test. The generator is run by the build scripts, and a
+# generation there spends most of its time in such crates, the template engine
+# and the readers of XML and JSON among them: at 1 the five scripts that write
+# most took 365 CPU s in place of 467, after each line of the generator, and the
+# crates are compiled once for many builds (measured 2026-12-28, docs/adr/0245,
+# the amendment of that day on this level). The table reaches them wherever they
+# are linked. Stated for what runs while a build runs (`build-override`) it would
+# take the generator along, and a level that gives the generator its own back
+# holds in a test's build scripts too: cargo reads a package's table last.
+[profile.dev.package."*"]
+opt-level = 1
+
 # The generator, `sce-build` and each package under it, is built without debug
 # information, here and in the test profile, which inherits these tables: with
 # none, building it took 706 CPU s in place of 881 and a peak of 8.8 GB in place
@@ -208,10 +221,10 @@ debug = false
 # No level is stated, so it has the level of what it is built for: 0 in a plain
 # build and in every build script, where cargo takes 0 whatever the profile, and
 # 1 in a test. At 1 a plain build of it takes about five times the processor
-# time and 3 GB more, and gives back a fifth of the time of a generation, since
-# the crates it depends on are at 0 there and are most of what a generation
-# spends. In a test those are at 1 too, and at 0 the generator would be most of
-# it: one test target of 219 tests that start it then costs what one build saves.
+# time and 3 GB more, and gave back a fifth of the time of a generation while the
+# crates it depends on were at 0 there. In a test at 0 the generator would be most
+# of what is spent: one test target of 219 tests that start it then costs what one
+# build saves.
 # Measured 2026-12-26 (docs/adr/0245, the amendment of that day). It stood at 1
 # in both from 2026-09-24, when a plain build's generator read every template
 # again at each start and that was 94% of the time it took.

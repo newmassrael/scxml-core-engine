@@ -1047,3 +1047,62 @@ of a judge answers after it too, in a build and in the actions the landing queue
 
 **What it does not change.** The features and the profile of the generator stay in the name an action gives it, since
 the core and the emitter are what they change. A line of the core or of the emitter runs every build script as before.
+
+## Amendment (2026-12-28): the crates from outside the workspace are optimised in every build
+
+The amendment of 2026-12-26 on the generator's level left the crates under the generator at level 0 in a build script,
+and gave as the reason that 41 s "is all there is to win back". That was read off the wrong comparison. The 41 s were
+the difference between two levels of the generator's OWN code, over 450 runs of three trees. How long a generation
+takes with the template engine and the readers of XML and JSON at another level was not measured, though the same
+amendment says that a generation in a plain build is mostly in those.
+
+**Measured now.** The workspace was checked as a commit checks it, from an empty target directory and again after one
+line added to `emit/forge/generator.rs`, at 8f715952d4 and at a commit where what a build script links was at level 1
+but for the generator's own packages. One core was given both times, and the figures are processor seconds, each of
+one run.
+
+| After a line of the emitter | At level 0 | At level 1 |
+|---|---|---|
+| The script of `sce-rust-scenarios` | 172 | 132 |
+| of `sce-forge-conformance` | 137 | 118 |
+| of `sce-rust-tests` | 101 | 65 |
+| of `sce-server-suite` | 29 | 21 |
+| of `sce-rust-world` | 28 | 29 |
+| The five together | 467 | 365 |
+| All that is compiled and run for the line | 1,406 | 1,275 |
+
+A line of the generator costs a tenth less, 102 s of it in the scripts. The other 29 s of the total are not accounted
+for, and may be the difference between two runs.
+
+**What it costs.** From an empty directory the workspace took 2,068 s in place of 1,909. The two are not one reading:
+the run at level 1 compiled 1,089 kinds of unit and the other 836, since the compile cache answered for more crates in
+the earlier one. So 159 s is not the price of the level and no figure here is. Where both compiled a crate the price is
+seen: `bindgen` 19 s in place of 2, `sce-rust-runtime` 20 in place of 5, `sce-rust-session-store` 25 in place of 5. It
+is paid once for a version of the crate, and a compile cache keeps the result, where the 102 s are paid for every line
+of the generator by everyone who builds the workspace after it.
+
+**So `[profile.dev.package."*"]` states `opt-level = 1`.** Cargo gives that table to every package that is no member of
+the workspace, wherever it is linked. The generator's packages keep their tables, which state no level.
+
+**It is not where the measured commit stated it**, which was in `build-override`, with a level 0 for each package of the
+generator to take it out of that again and a level 1 for each in the test profile. Cargo applies the table of a package
+after that of `build-override`, so the level 1 of the test profile would have held for the generator in the build
+scripts of every `cargo test` too: a build of it then takes 1,053 s and not 276 (the first table of that amendment).
+A check, which is all that was measured, does not show it, since it runs in the dev profile. In the form taken:
+
+- The generator is compiled as it was, everywhere: 0 in a plain build and in every build script, 1 in a test.
+- The members of the workspace that a build script links, the two runtimes above among them, are at 0 as before. What
+  the generator itself links of them is a few small readers, and their part of the 102 s is not known.
+- A build script gains in a test run as it does in a check.
+- A plain build and a test compile a crate from outside at one level, which they did not.
+- **A plain build of what runs on the target pays too**: `cargo build` of the TLS peers compiles their cryptography and
+  their HTTP at 1. That was not measured. A check compiles no code for the target and pays nothing there.
+
+**What it does not change.** The bytes that are generated: a test has these crates at level 1 and holds the goldens. The
+generator's use of its stack, which is that of its own code at level 0.
+
+**What was not taken.** A table for each crate the generator depends on. It would spare the plain builds of the target,
+and be a list of some dozens of names to keep true with every change of a dependency.
+
+**What holds it.** `every_package_of_the_generator_is_built_alike`, which holds this table beside those of the generator
+and of the profiles.
