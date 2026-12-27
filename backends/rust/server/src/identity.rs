@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use sce_rust_crypto::Zeroizing;
 use sce_rust_host_features::destination::IpNetwork;
 use sce_rust_mesh::https::principal::{
-    Challenge, IdentityProof, ProofError, ProofRefused, Unjudged,
+    Challenge, IdentityProof, ProofError, ProofRefused, SignIn, Unjudged,
 };
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_session_store::Person;
@@ -261,16 +261,6 @@ impl Drop for Turn<'_> {
     }
 }
 
-/// What a page sends to the provider beside its own `nonce`, `state` and `code_challenge`. None of
-/// it is a secret.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignIn {
-    pub authorization_endpoint: String,
-    pub client_id: String,
-    pub redirect: String,
-    pub max_age_s: u64,
-}
-
 /// Where a fault of the provider is said.
 type Say = Box<dyn Fn(&str) + Send + Sync>;
 
@@ -323,8 +313,9 @@ impl OpenIdConnect {
         }
     }
 
-    /// What a page is given to send a person to the provider with.
-    pub fn sign_in(&self, now_ms: u64) -> Result<SignIn, Unjudged> {
+    /// What a page is given to send a person to the provider with: the parameters the token is judged
+    /// by, to which it adds its `nonce`, `state` and `code_challenge`.
+    fn page(&self, now_ms: u64) -> Result<SignIn, Unjudged> {
         let published = match self.provider.held(now_ms) {
             Some(held) => held,
             None => {
@@ -340,9 +331,14 @@ impl OpenIdConnect {
         };
         Ok(SignIn {
             authorization_endpoint: published.authorization_endpoint.clone(),
-            client_id: self.settings.client_id.clone(),
-            redirect: self.settings.redirect.clone(),
-            max_age_s: self.settings.max_age_s,
+            parameters: vec![
+                ("response_type", "code".to_string()),
+                ("client_id", self.settings.client_id.clone()),
+                ("redirect_uri", self.settings.redirect.clone()),
+                ("scope", "openid".to_string()),
+                ("max_age", self.settings.max_age_s.to_string()),
+                ("code_challenge_method", "S256".to_string()),
+            ],
         })
     }
 
@@ -463,5 +459,9 @@ impl IdentityProof for OpenIdConnect {
     ) -> Result<Person, ProofError> {
         self.judge(proof, challenge, now_ms)
             .map_err(|fault| self.told(fault, now_ms))
+    }
+
+    fn sign_in(&self, now_ms: u64) -> Result<Option<SignIn>, Unjudged> {
+        self.page(now_ms).map(Some)
     }
 }

@@ -644,12 +644,13 @@ generated for it. One server has one provider.
 Why a proof was refused is not told to who sent it. `sce_server_person_proofs_total` counts each by `outcome`: `accepted`,
 `required`, one for each reason of `ProofRefused` (a code the provider refused is a new one, `code`), and apart from them
 `busy` (a bound of the server's own), `unreachable`, `client_refused` (a secret that ran out) and `provider_invalid` (a
-provider that cannot do what is asked, or an answer that is not the protocol's), the last three the operator's to mend. No count names a person.
+provider that cannot do what is asked, or an answer that is not the protocol's), the last three the operator's to mend.
+No count names a person.
 
-**What the page is given.** `GET <base_path>/sce-mesh/login/<machine>` answers the authorization address and the
-parameters the server will judge by: `response_type`, `client_id`, `redirect_uri`, `scope` (`openid`), `max_age` and
-`code_challenge_method`. The page adds its `nonce`, `state` and `code_challenge`. None is a secret. `503` while the
-provider's document has not been read.
+**What the page is given.** `GET <base_path>/sce-mesh/login/<machine>`, `<machine>` the open machine, answers a JSON
+object of `authorization_endpoint` and `parameters`, those the server will judge by, each a text: `response_type`,
+`client_id`, `redirect_uri`, `scope` (`openid`), `max_age` and `code_challenge_method`. The page adds its `nonce`,
+`state` and `code_challenge`. None is a secret. `503` while the provider's document has not been read.
 
 **What the machine reads** is D3's and no more: `_x.principal`, the issuer, the subject as chosen, `auth_time`, and the
 method, the first of the token's `amr`, or `oidc` where it states none.

@@ -97,7 +97,7 @@ use super::{
     decode_install_secret, draw_epoch, entity_tag, incarnation_of, install_digest, is_epoch,
     is_path_segment, split_sequence, LinkEvent, ACK_HEADER, BEARER_SCHEME, CONTENT_TYPE,
     EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER, INSTALL_SCHEME,
-    JOINING_PROOF, PATH_ROOT,
+    JOINING_PROOF, LOGIN_PATH, PATH_ROOT,
 };
 use crate::endpoint::{Sending, Transport, TransportFailure};
 use crate::frame::{self, LinkVersion};
@@ -1634,6 +1634,66 @@ fn client_of<'a>(base_path: &str, path: &'a str) -> Option<(LinkVersion, &'a str
     (is_path_segment(name) || instance_of(name).is_some()).then_some((version, name))
 }
 
+/// The open machine whose instances `path` reads what a person signs in with for ([`LOGIN_PATH`]).
+fn signs_in<'a>(base_path: &str, path: &'a str) -> Option<&'a str> {
+    path.strip_prefix(base_path)?
+        .strip_prefix(PATH_ROOT)?
+        .strip_prefix(LOGIN_PATH)
+}
+
+/// The answer to a request of another method than the one its path takes, `allowed`.
+fn only(allowed: HeaderValue) -> Answer {
+    let mut answered = answer(ResponseStatus::MethodNotAllowed);
+    answered.response.headers_mut().insert("Allow", allowed);
+    answered
+}
+
+/// What a page signs a person in with, to act through an instance of the open machine `machine`
+/// (docs/adr/0116, the amendment of 2026-12-27). Whoever asks proved nothing, so the port asks its
+/// identity provider for no more than it must, and the answer holds no secret.
+async fn sign_in(shared: &Arc<Shared>, method: &Method, machine: &str) -> Answer {
+    let port = shared
+        .principals
+        .get()
+        .filter(|principals| principals.logins.contains_key(machine))
+        .map(|principals| Arc::clone(&principals.port));
+    let Some(port) = port else {
+        return answer(ResponseStatus::NotFound);
+    };
+    if method != Method::GET {
+        return only(HeaderValue::from_static("GET"));
+    }
+    let retry_after = shared.settings.retry_after;
+    let Some(_counted) = shared.front.enter() else {
+        return shared.shed(
+            ServerShed::Concurrency,
+            ResponseStatus::ServiceUnavailable,
+            retry_after,
+        );
+    };
+    // The port may ask its identity provider for what it publishes, which blocks.
+    let known = tokio::task::spawn_blocking(move || port.sign_in(unix_millis())).await;
+    match known {
+        Ok(Ok(Some(sign_in))) => {
+            let mut answered = answer_with(
+                ResponseStatus::Ok,
+                alloc::vec![
+                    ("Content-Type".to_string(), "application/json".to_string()),
+                    ("Cache-Control".to_string(), "no-store".to_string()),
+                ],
+            );
+            *answered.response.body_mut() = Full::new(Bytes::from(sign_in.to_json()));
+            answered
+        }
+        Ok(Ok(None)) => answer(ResponseStatus::NotFound),
+        Ok(Err(_)) | Err(_) => shared.shed(
+            ServerShed::IdentityProvider,
+            ResponseStatus::ServiceUnavailable,
+            retry_after,
+        ),
+    }
+}
+
 /// What the exchange of an instance of an open machine asks of its membership (docs/adr/0113,
 /// D4), read through the signed table ([`Field::read`]).
 enum Asked {
@@ -2097,15 +2157,13 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     if let Verdict::Refused { wait } = shared.edge(|edge, now| edge.exchange(address, now)) {
         return shared.shed(ServerShed::Rate, ResponseStatus::TooManyRequests, wait);
     }
-    if request.method() != Method::POST {
-        let mut answered = answer(ResponseStatus::MethodNotAllowed);
-        answered
-            .response
-            .headers_mut()
-            .insert("Allow", HeaderValue::from_static("POST"));
-        return answered;
-    }
     let settings = &shared.settings;
+    if let Some(machine) = signs_in(&settings.base_path, request.uri().path()) {
+        return sign_in(&shared, request.method(), machine).await;
+    }
+    if request.method() != Method::POST {
+        return only(HeaderValue::from_static("POST"));
+    }
     let Some((version, name)) = client_of(&settings.base_path, request.uri().path()) else {
         return answer(ResponseStatus::NotFound);
     };
@@ -6189,6 +6247,85 @@ mod tests {
             sce_rust_session_store::Membership::default(),
             "the offer ended and nobody was bound"
         );
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-27: a page reads what it signs a person in with by the
+    /// name of the open machine and with no credential, for a machine that keeps people alone, and
+    /// from a port that knows it alone. Red if the page is told of a machine that keeps nobody, or
+    /// a provider that is away is told as a page that is not there.
+    #[test]
+    fn a_page_reads_what_it_signs_a_person_in_with() {
+        use super::super::principal::SignIn;
+
+        struct Knowing(Result<Option<SignIn>, Unjudged>);
+
+        impl IdentityProof for Knowing {
+            fn verify(
+                &self,
+                _: &[u8],
+                _: &Challenge,
+                _: u64,
+            ) -> Result<sce_rust_session_store::Person, ProofError> {
+                panic!("no proof is judged for a page")
+            }
+
+            fn sign_in(&self, _: u64) -> Result<Option<SignIn>, Unjudged> {
+                self.0.clone()
+            }
+        }
+
+        /// The head and the body `method path` is answered with.
+        fn asked(proving: &Proving, method: &str, path: &str) -> (String, String) {
+            use std::io::{Read, Write};
+
+            let mut stream = std::net::TcpStream::connect(proving.serving.address)
+                .expect("a connection to the server");
+            write!(
+                stream,
+                "{method} {path} HTTP/1.1\r\nHost: page\r\nConnection: close\r\n\r\n"
+            )
+            .expect("a request");
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).expect("an answer");
+            let (head, body) = answer.split_once("\r\n\r\n").expect("a head and a body");
+            (head.to_ascii_lowercase(), body.to_string())
+        }
+
+        let known = SignIn {
+            authorization_endpoint: "https://id.example/authorize?a=\"b\"".to_string(),
+            parameters: alloc::vec![
+                ("client_id", "the-server".to_string()),
+                ("max_age", "60".to_string()),
+            ],
+        };
+        let proving = Proving::new(Arc::new(Knowing(Ok(Some(known)))));
+        let (head, body) = asked(&proving, "GET", "/sce-mesh/login/phone");
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert!(head.contains("content-type: application/json"), "{head}");
+        assert!(head.contains("cache-control: no-store"), "{head}");
+        assert_eq!(
+            body,
+            r#"{"authorization_endpoint":"https://id.example/authorize?a=\"b\"","parameters":{"client_id":"the-server","max_age":"60"}}"#
+        );
+        let (head, _) = asked(&proving, "POST", "/sce-mesh/login/phone");
+        assert!(head.starts_with("http/1.1 405"), "{head}");
+        assert!(head.contains("allow: get"), "{head}");
+        for path in [
+            "/sce-mesh/login/tablet",
+            "/sce-mesh/login/",
+            "/sce-mesh/login/phone/a1",
+        ] {
+            let (head, _) = asked(&proving, "GET", path);
+            assert!(head.starts_with("http/1.1 404"), "{path}: {head}");
+        }
+
+        let silent = Proving::new(Arc::new(Knowing(Ok(None))));
+        let (head, _) = asked(&silent, "GET", "/sce-mesh/login/phone");
+        assert!(head.starts_with("http/1.1 404"), "{head}");
+        let away = Proving::new(Arc::new(Knowing(Err(Unjudged::Unreachable))));
+        let (head, _) = asked(&away, "GET", "/sce-mesh/login/phone");
+        assert!(head.starts_with("http/1.1 503"), "{head}");
+        assert!(head.contains("retry-after"), "{head}");
     }
 
     /// A port whose identity provider answers only once the test says it does: until then it

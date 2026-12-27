@@ -39,6 +39,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
+use sce_rust_runtime::json;
 use sce_rust_session_store::{
     Admission, Delegation, Exchange, Failure, Join, Joined, Joining, Judging, MembershipStore,
     Person, Terms,
@@ -211,6 +212,35 @@ impl std::error::Error for ProofError {
     }
 }
 
+/// What a page sends a person to their identity provider with (docs/adr/0116, the amendment of
+/// 2026-12-27), beside what is its own: the `nonce`, which is the text of the offer's
+/// [`Challenge`], and with OpenID Connect the `state` and the `code_challenge`. None of it is a
+/// secret, and whoever asks is given it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    /// Where the person is sent.
+    pub authorization_endpoint: String,
+    /// The parameters of the request, each what the port judges the proof by.
+    pub parameters: Vec<(&'static str, String)>,
+}
+
+impl SignIn {
+    /// Its JSON text, as the server answers it: `authorization_endpoint`, and `parameters`, an
+    /// object of a text for each.
+    pub(crate) fn to_json(&self) -> String {
+        let parameters: Vec<String> = self
+            .parameters
+            .iter()
+            .map(|(name, value)| alloc::format!("{}:{}", json::quote(name), json::quote(value)))
+            .collect();
+        alloc::format!(
+            "{{\"authorization_endpoint\":{},\"parameters\":{{{}}}}}",
+            json::quote(&self.authorization_endpoint),
+            parameters.join(",")
+        )
+    }
+}
+
 /// The host's port of proofs of a person (docs/adr/0116, D2 and D8): the identity providers and
 /// their adapters are the application's, and each adapter is held to the kit of module
 /// `principal_conformance`. With OpenID Connect the server's program is the confidential client
@@ -227,6 +257,13 @@ pub trait IdentityProof: Send + Sync {
         challenge: &Challenge,
         now_ms: u64,
     ) -> Result<Person, ProofError>;
+
+    /// What a page signs a person in with, as this port knows it at `now_ms`; `None` for a port
+    /// that leaves that to the application, whose server then answers nothing there. `Err` when it
+    /// could not learn it, as when the identity provider did not answer.
+    fn sign_in(&self, _now_ms: u64) -> Result<Option<SignIn>, Unjudged> {
+        Ok(None)
+    }
 }
 
 /// What a deployment holds the people behind its instances to (docs/adr/0116, D2 and D6). Neither

@@ -70,6 +70,11 @@ pub use crate::link::{deliver, is_path_segment, LinkEvent};
 /// The path segment before the version and the client's name (section 22.1).
 pub const PATH_ROOT: &str = "/sce-mesh/";
 
+/// The path segment after [`PATH_ROOT`] under which a page reads, by the name of an open machine,
+/// what it signs a person in with (docs/adr/0116, the amendment of 2026-12-27). It is no version of
+/// the link, so no exchange is posted there.
+pub const LOGIN_PATH: &str = "login/";
+
 /// The version of the binding a client of this crate posts under, as the path spells it: `framed`
 /// (`sce:std/mesh/link_version`), each item of a body a link frame (section 22.2). A server of
 /// this crate serves it and `bare`, the version before it, whose items are envelopes as they are.

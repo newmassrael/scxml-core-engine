@@ -906,12 +906,17 @@ fn a_provider_that_is_away_is_asked_again() {
     id.lock().expect("held").away = false;
     assert_eq!(
         port.sign_in(NOW_MS + 1),
-        Ok(SignIn {
+        Ok(Some(SignIn {
             authorization_endpoint: "https://id.example/authorize".to_string(),
-            client_id: CLIENT.to_string(),
-            redirect: REDIRECT.to_string(),
-            max_age_s: MAX_AGE_S,
-        })
+            parameters: vec![
+                ("response_type", "code".to_string()),
+                ("client_id", CLIENT.to_string()),
+                ("redirect_uri", REDIRECT.to_string()),
+                ("scope", "openid".to_string()),
+                ("max_age", MAX_AGE_S.to_string()),
+                ("code_challenge_method", "S256".to_string()),
+            ],
+        }))
     );
     assert!(judged(
         &id,
@@ -1065,8 +1070,8 @@ fn a_provider_of_an_intranet_is_reached_where_the_configuration_says_so() {
     assert_eq!(
         reached
             .sign_in(NOW_MS)
-            .map(|sign_in| sign_in.authorization_endpoint),
-        Ok(format!("{issuer}/authorize"))
+            .map(|sign_in| sign_in.map(|sign_in| sign_in.authorization_endpoint)),
+        Ok(Some(format!("{issuer}/authorize")))
     );
     assert_eq!(
         reached.verify(&proof("c1"), &challenge(), NOW_MS),
