@@ -1036,20 +1036,11 @@ fn keyword_at(s: &[char], i: usize, kw: &str) -> Option<usize> {
 ///
 /// Read off the mask, so a declaration cannot be spelled by a string
 /// literal, and cut at the `;`: `mod tests {` is a module whose code is
-/// already this file's own and is not a second file to open.
-///
-/// `#[path]` is refused rather than ignored. It moves a module somewhere
-/// this resolver does not look, and a resolver that skipped it would
-/// return a module tree smaller than the one the compiler builds while
-/// reporting nothing — the exact shape this gate exists to refuse.
-fn declared_submodules(path: &Path, masked: &str) -> Vec<String> {
-    assert!(
-        !masked.contains("#[path"),
-        "{} carries a `#[path]` attribute; this walk resolves modules by the \
-         default rule only, so the file it names would never be read",
-        path.display()
-    );
-    masked
+/// already this file's own and is not a second file to open. A module a
+/// `#[path]` places is not among them: `path_declarations` says which file
+/// that one is.
+fn declared_submodules(path: &Path, text: &str) -> Vec<String> {
+    let mut declared: Vec<String> = code_mask(text)
         .lines()
         .filter_map(|line| {
             let t = line.trim();
@@ -1060,7 +1051,20 @@ fn declared_submodules(path: &Path, masked: &str) -> Vec<String> {
             let name = rest.strip_suffix(';')?.trim();
             (!name.is_empty() && name.chars().all(continues_ident)).then(|| name.to_string())
         })
-        .collect()
+        .collect();
+    for (name, _) in path_declarations(path, text) {
+        let at = declared.iter().position(|found| *found == name);
+        let at = at.unwrap_or_else(|| {
+            panic!(
+                "{}: a `#[path]` places `mod {name}`, which this walk reads as no \
+                 declaration of a file, so it would look for that module by the \
+                 default rule too",
+                path.display()
+            )
+        });
+        declared.remove(at);
+    }
+    declared
 }
 
 /// Where the children of one module file live.
@@ -1121,21 +1125,28 @@ fn resolve_submodule(dir: &Path, name: &str) -> PathBuf {
 /// the directory are two independent statements of the same set, so a
 /// reader that lost one answers with a module smaller than the one the
 /// compiler builds and every helper it failed to open reads nothing.
+///
+/// A file a `#[path]` places is read as any other. Its directory is another
+/// module's and says nothing of this one, so it is not cross-checked, and the
+/// modules it declares itself lie beside it, as those of a `mod.rs` do.
 fn shared_module_sources() -> Vec<(String, String)> {
-    let checkout = repo_root();
+    let checkout = canonical(&repo_root());
     let mut crate_root_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     let mut roots: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut placed: BTreeSet<PathBuf> = BTreeSet::new();
     let mut declaring = 0usize;
     for path in test_sources(&checkout) {
         let src =
             fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-        let names = declared_submodules(&path, &code_mask(&src));
-        if !names.is_empty() {
+        let names = declared_submodules(&path, &src);
+        let by_path = path_declarations(&path, &src);
+        if !names.is_empty() || !by_path.is_empty() {
             declaring += 1;
         }
+        placed.extend(by_path.iter().map(|(_, file)| canonical(file)));
         let dir = child_dir(&path, true);
         for name in names {
-            roots.insert(resolve_submodule(&dir, &name));
+            roots.insert(canonical(&resolve_submodule(&dir, &name)));
         }
         crate_root_dirs.insert(dir);
     }
@@ -1149,7 +1160,7 @@ fn shared_module_sources() -> Vec<(String, String)> {
 
     let mut out: Vec<(String, String)> = Vec::new();
     let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut queue: Vec<PathBuf> = roots.into_iter().collect();
+    let mut queue: Vec<PathBuf> = roots.iter().chain(&placed).cloned().collect();
     let mut module_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     while let Some(path) = queue.pop() {
         if !seen.insert(path.clone()) {
@@ -1157,15 +1168,20 @@ fn shared_module_sources() -> Vec<(String, String)> {
         }
         let text =
             fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-        let masked = code_mask(&text);
-        let here = child_dir(&path, false);
-        for name in declared_submodules(&path, &masked) {
-            queue.push(resolve_submodule(&here, &name));
+        let is_placed = placed.contains(&path);
+        let here = child_dir(&path, is_placed);
+        for name in declared_submodules(&path, &text) {
+            queue.push(canonical(&resolve_submodule(&here, &name)));
+        }
+        for (_, file) in path_declarations(&path, &text) {
+            let file = canonical(&file);
+            placed.insert(file.clone());
+            queue.push(file);
         }
         // A crate root's own directory holds the test targets, not a
         // module's files, so it is never one of these.
         if let Some(parent) = path.parent() {
-            if !crate_root_dirs.contains(parent) {
+            if !is_placed && !crate_root_dirs.contains(parent) {
                 module_dirs.insert(parent.to_path_buf());
             }
         }
@@ -1909,6 +1925,31 @@ fn every_tree_wide_read_in_the_shared_module_sits_inside_a_helper() {
              carries cannot be followed to the suite that performs it"
         );
     }
+}
+
+/// A module a `#[path]` places is read from the file the attribute names, and
+/// is not looked for by the default rule. Turns red where the walk passes the
+/// attribute by (`shared_module_sources`), or takes its module for one beside
+/// the declaring file (`declared_submodules`).
+#[test]
+fn a_module_placed_by_path_is_read_from_the_file_it_names() {
+    let tree = tempfile::tempdir().expect("a directory");
+    let here = tree.path().join("tests");
+    fs::create_dir_all(&here).expect("a directory");
+    fs::write(tree.path().join("shared.rs"), "").expect("write the placed module");
+    let declaring = here.join("target.rs");
+    let text = "mod beside;\n#[allow(dead_code)]\n#[path = \"../shared.rs\"]\nmod placed;\n\
+                // #[path = \"gone.rs\"]\n";
+    assert_eq!(declared_submodules(&declaring, text), ["beside"]);
+    let by_path = path_declarations(&declaring, text);
+    assert_eq!(by_path, [("placed".to_string(), here.join("../shared.rs"))]);
+
+    let read = shared_module_sources();
+    let placed = "sce-build/src/language.rs";
+    assert!(
+        read.iter().any(|(name, _)| name == placed),
+        "{placed} is placed by a test and was not read"
+    );
 }
 
 /// The directory of every crate an integration target here can call into.
@@ -2700,8 +2741,8 @@ fn library_sources() -> Vec<LibrarySource> {
         while let Some((path, module)) = queue.pop() {
             let text = fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
-            let here = child_dir(&path, false);
-            for name in declared_submodules(&path, &code_mask(&text)) {
+            let here = child_dir(&path, true);
+            for name in declared_submodules(&path, &text) {
                 let mut child = module.clone();
                 child.push(name.clone());
                 queue.push((resolve_submodule(&here, &name), child));
