@@ -185,6 +185,11 @@ mod models {
                 assert!(skipped >= 1, "a lag skips at least one entry");
                 assert_eq!(reader.lost(), skipped);
                 let abs = recover(reader.cursor(), first, last);
+                assert!(
+                    first + skipped <= abs,
+                    "the entries a first read says it lost begin where the reader started, at \
+                     {first} or later: it skipped {skipped} to reach entry {abs}"
+                );
                 (reader, abs)
             }
         }

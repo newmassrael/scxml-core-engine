@@ -127,7 +127,8 @@ PY
 
 # The deferred reader tells a young log from one that has wrapped by the last slot's
 # stamp too, loaded in `bind` before the head. Loaded without acquiring, it may be
-# read after the head it was meant to precede.
+# read after the head it was meant to precede: a reader of a young log then binds
+# one entry below the first, and its first read tells it of a loss it never had.
 mutation_case "a deferred reader reads the last slot's stamp without acquiring" <<'PY'
 edit("backends/rust/forge-runtime/src/broadcast_log_core.rs",
      r'''            && L::load(&self.slots[SLOTS - 1].stamp, Ordering::Acquire) == L::UNWRITTEN;''',

@@ -12,9 +12,9 @@
 # Anchors are literal slices of the source; an edit that moves one is reported INCONCLUSIVE with the
 # anchor quoted, never as a pass.
 
-mutation_tests -p sce-rust-relay --lib --test a_relay_keeps_what_members_signed_and_reads_none_of_it
+mutation_tests -p sce-rust-relay --lib --test a_relay_keeps_what_members_signed_and_reads_none_of_it --test a_device_told_its_operation_conflicts_freezes_at_once
 mutation_targets backends/rust/relay/src/relay.rs backends/rust/relay/src/token.rs backends/rust/relay/src/limits.rs backends/rust/relay/src/store.rs backends/rust/relay/src/protocol.rs backends/rust/relay/src/client.rs backends/rust/trust/src/trust.rs backends/rust/crypto/src/equal.rs
-mutation_oracles backends/rust/relay/tests/a_relay_keeps_what_members_signed_and_reads_none_of_it.rs
+mutation_oracles backends/rust/relay/tests/a_relay_keeps_what_members_signed_and_reads_none_of_it.rs backends/rust/relay/tests/a_device_told_its_operation_conflicts_freezes_at_once.rs
 
 # ── What a courier gives a relay that shows a device's conflict, and tells a machine ──────────
 
