@@ -648,6 +648,14 @@ Steps 5 and 6, the server and the client (2026-12-09).
     `field.notify.X` is the node's `notified`, and holds the last value of each for the port's `subscribeValue`, so a
     page bound to the surface of item 22 is handed the value its machine is told, by one carrier. A fence lets go of
     the values the store held under the incarnation, and the port presents them again when the new one is owed them.
+24. **What a machine subscribed to for a person ends with them, and it is told** (2026-12-28; D6 and ADR 0117's
+    amendment of 2026-12-27). A change of person takes the subscriptions with it, at the server and in the client core
+    (D3). The core let go of them in silence, so a machine that runs on past its person, as a native host's does, showed
+    the last value for as long as it ran. Each subscription is told now as one that ended unasked,
+    `LinkEvent::Unsubscribed`, after the end of the person, and the machine decides whether to ask again for whoever
+    comes next. A page's machine ends with its person, and its shell tells the values it presents no longer, so its core
+    tells nothing. A subscription asked while nobody is signed in waits, and is the first person's who signs in: it is a
+    question about what is shown and says nothing for anyone, unlike an event, which is carried for nobody else.
 
 ## Sources
 

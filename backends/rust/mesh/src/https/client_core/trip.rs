@@ -26,9 +26,9 @@ use core::mem;
 use core::time::Duration;
 
 use super::{
-    class_of, messages, told_back, verify_response, Asked, ClientCore, Effect, Holding,
-    HttpsResponse, Keep, Keeping, Kept, Lane, LinkEvent, Mailbox, Phase, Sent, StatusClass, Task,
-    Then, Transmission, Wait, ETAG_HEADER, FRESH_HEADER,
+    class_of, messages, told_back, verify_response, Asked, ClientCore, Effect, HttpsResponse, Keep,
+    Keeping, Kept, Lane, LinkEvent, Mailbox, Phase, Sent, StatusClass, Task, Then, Transmission,
+    Wait, ETAG_HEADER, FRESH_HEADER,
 };
 use crate::https::incarnation_of;
 use crate::https::principal::{Challenge, Offering, PersonProof};
@@ -40,6 +40,9 @@ use crate::link::{EndedBy, PersonEvent};
 /// incarnation the proof's confirmation ends (point 8 of the amendment): a code of an identity
 /// provider is good for as little as a minute.
 pub(super) const CARRIED_FIRST: Duration = Duration::from_secs(5);
+
+/// Why a subscription ended that was made for someone who acts here no more.
+pub(super) const SUBSCRIBER_LEFT: &str = "whoever it was made for acts here no more";
 
 /// What a client whose instances act for people holds them to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -696,17 +699,34 @@ impl ClientCore {
     }
 
     /// Whoever comes next is another: nothing of the mailbox or of the values of whoever was is
-    /// theirs, and no answer to an exchange of before is taken.
+    /// theirs, and no answer to an exchange of before is taken. The machine, which goes on past
+    /// them, is told that each subscription it made for them ended, since nothing else would say
+    /// that the values it holds move no more. Where the shell's store keeps the membership the
+    /// machine ends with them, and the shell says which values it shows no longer.
     pub(super) fn part(&mut self, effects: &mut Vec<Effect>) {
         if let Some(membership) = self.membership.as_mut() {
             membership.parted = true;
         }
         self.mailbox = Mailbox::new(self.settings.durable);
         self.values_moved = false;
-        if !self.values.is_empty() {
-            self.values = Holding::new();
-            self.tell_held(effects);
+        if self.values.is_empty() {
+            return;
         }
+        let held = mem::take(&mut self.values);
+        let goes_on = self
+            .membership
+            .as_ref()
+            .is_some_and(|membership| !membership.kept);
+        if goes_on {
+            effects.extend(held.standing().map(|value| {
+                Effect::Tell(LinkEvent::Unsubscribed(
+                    self.settings.server.clone(),
+                    value.to_string(),
+                    SUBSCRIBER_LEFT.to_string(),
+                ))
+            }));
+        }
+        self.tell_held(effects);
     }
 
     pub(super) fn tell_of_person(&self, event: PersonEvent, effects: &mut Vec<Effect>) {

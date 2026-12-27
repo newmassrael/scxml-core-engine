@@ -155,6 +155,15 @@ impl Holding {
         }
     }
 
+    /// The value of each subscription the client holds and has not asked to end, in the order they
+    /// were made.
+    pub fn standing(&self) -> impl Iterator<Item = &str> + '_ {
+        self.held
+            .iter()
+            .filter(|held| !held.ending)
+            .map(|held| held.value.as_str())
+    }
+
     fn live(&self, value: &str, session_key: Option<&str>) -> Option<usize> {
         self.held.iter().position(|held| {
             !held.ending && held.value == value && held.session_key.as_deref() == session_key

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 use super::*;
+use crate::https::client_core::trip::SUBSCRIBER_LEFT;
 use crate::https::principal::{Challenge, Offering};
 use crate::https::{INVALID_PROOF, NOT_FRESH, PROOF_REQUIRED};
 
@@ -701,4 +702,106 @@ fn a_client_that_stops_ends_the_person_it_holds() {
         [unsent(&five), lost()],
         "the store holds it for the person"
     );
+}
+
+fn subscribe(value: &str, ends: bool) -> Input {
+    Input::Subscribe {
+        value: value.to_string(),
+        session_key: None,
+        ends,
+    }
+}
+
+/// docs/adr/0152, D6: a machine that goes on past the person it acted for is told that each value it
+/// subscribed to for them comes no more, however their time ended, after it was told that it did, and
+/// then holds none; one it had asked to end is not told. Where the shell's store keeps the membership
+/// the machine ends with its person, and nothing is told of the next one's. Red if `part` lets the
+/// subscriptions go in silence: the machine shows the last value for as long as it runs.
+#[test]
+fn what_was_subscribed_to_for_a_person_is_told_as_ended_with_them() {
+    let ended = [
+        told(LinkEvent::Unsubscribed(
+            "cloud".to_string(),
+            "board".to_string(),
+            SUBSCRIBER_LEFT.to_string(),
+        )),
+        told(LinkEvent::ValuesHeld("cloud".to_string(), Holding::new())),
+    ];
+    let of_values = |effects: Vec<Effect>| -> Vec<Effect> {
+        let over = effects
+            .iter()
+            .position(|effect| {
+                matches!(
+                    effect,
+                    Effect::Tell(LinkEvent::Person(_, PersonEvent::Ended { .. }))
+                )
+            })
+            .expect("their time is over");
+        let is_of_values = |effect: &Effect| {
+            matches!(
+                effect,
+                Effect::Tell(LinkEvent::Unsubscribed(..) | LinkEvent::ValuesHeld(..))
+            )
+        };
+        assert!(!effects[..over].iter().any(is_of_values), "{effects:?}");
+        effects.into_iter().filter(is_of_values).collect()
+    };
+    let subscribed = |mut core: ClientCore| {
+        core.step(subscribe("board", false));
+        core.step(subscribe("tasks", false));
+        core.step(subscribe("tasks", true));
+        core.step(Input::Woken(Lane::Send));
+        core.step(answered(Lane::Send, ok(None, &[])));
+        core
+    };
+    let mut left = subscribed(signed_in());
+    assert_eq!(of_values(left.step(Input::Leave(alloc::vec![7]))), ended);
+    let mut stopped = subscribed(signed_in());
+    assert_eq!(of_values(stopped.step(Input::Stop)), ended);
+    let mut fenced = subscribed(signed_in());
+    assert_eq!(
+        of_values(fenced.step(answered(Lane::Poll, status(412, &[])))),
+        ended
+    );
+    let mut followed = subscribed(signed_in());
+    followed.step(prove(9));
+    followed.step(Input::Woken(Lane::Send));
+    assert_eq!(
+        of_values(followed.step(answered(Lane::Send, ok(None, &[])))),
+        ended
+    );
+
+    let mut kept = ClientCore::new(holding(true));
+    kept.step(Input::Started);
+    kept.step(Input::Woken(Lane::Poll));
+    let mut kept = subscribed(kept);
+    assert_eq!(
+        of_values(kept.step(answered(Lane::Poll, status(412, &[])))),
+        ended[1..]
+    );
+}
+
+/// docs/adr/0152, D6: a subscription asked for while nobody is signed in waits, as a machine that is
+/// shown before anyone signs in asks for what it shows, and is the first person's who signs in: the
+/// exchange of their proof carries nothing of it, and the first one under their incarnation names it.
+/// Red if a first person ends it, or it is named under no incarnation.
+#[test]
+fn a_subscription_asked_while_nobody_is_signed_in_is_the_first_persons() {
+    let mut core = ClientCore::new(people(PersonProof::Required));
+    core.step(Input::Started);
+    core.step(subscribe("board", false));
+    core.step(prove(7));
+    assert_eq!(core.step(Input::Woken(Lane::Send)), [proof_of(7)]);
+    let effects = core.step(answered(Lane::Send, ok(None, &[])));
+    assert!(
+        effects.contains(&of_person(PersonEvent::SignedIn { incarnation: 7 })),
+        "{effects:?}"
+    );
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Tell(LinkEvent::Unsubscribed(..)))),
+        "{effects:?}"
+    );
+    assert_eq!(values_in(&carried(&effects).body), [named(Cursor::Nothing)]);
 }
