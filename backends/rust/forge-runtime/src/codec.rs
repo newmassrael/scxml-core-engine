@@ -737,8 +737,10 @@ pub(crate) fn read_zint(buf: &[u8], pos: usize, max_bits: u32) -> (Result<u64, C
 /// Written once, held in the places that answer a short ZInt before the
 /// decode: the cursor's ZInt read and the frame reader's, each one function out
 /// of line, in the fast form only ([`FOR_SIZE`]: in the small one the decode
-/// answers it), and the reads a body on the build's hot path holds in place, in
-/// both (docs/adr/0138, amendment of 2026-12-26; docs/adr/0140).
+/// answers it), and the reads held in place where they are named, in both: those
+/// of a body on the build's hot path and the cursor's
+/// [`SceCursor::read_vle_u64_inline`] (docs/adr/0138, amendment of 2026-12-26;
+/// docs/adr/0140).
 #[inline(always)]
 pub(crate) fn read_zint_short(rest: &mut &[u8]) -> Option<u64> {
     let (&first, after_first) = rest.split_first()?;
@@ -977,9 +979,9 @@ impl<'a> SceCursor<'a> {
     /// more bytes have arrived reads again from a copy of the cursor taken
     /// before this read (`SceCursor` is `Copy`).
     ///
-    /// One call at every field, whatever the ZInt's length: the cursor has no
-    /// read a build can name held in place, so no field holds a part of it. In
-    /// the fast form it is a call of [`Self::read_vle_shared`], and where the
+    /// One call at every field, whatever the ZInt's length, so no field holds a
+    /// part of it: a caller that wants the short answer held where it reads
+    /// names [`Self::read_vle_u64_inline`]. In the fast form it is a call of [`Self::read_vle_shared`], and where the
     /// build asks for size ([`FOR_SIZE`]) of [`Self::read_vle_long`], whose
     /// decode answers every length (docs/adr/0138, amendments of 2026-12-13
     /// and 2026-12-26).
@@ -1059,6 +1061,25 @@ impl<'a> SceCursor<'a> {
     #[inline]
     pub fn read_vle_u64(&mut self) -> Result<u64, CodecError> {
         vle_answer(self.read_vle_inner(64))
+    }
+
+    /// [`Self::read_vle_u64`] held in place where it is called, in either form:
+    /// a ZInt of one or two bytes is answered with no call, and a longer one, or
+    /// one the input ends inside, is one call of the program's one decode. The
+    /// value, the refusal and where the cursor stands after it are those of
+    /// [`Self::read_vle_u64`].
+    ///
+    /// For code that reads one ZInt by a cursor on a path it runs for every
+    /// frame, where a frame reader ([`crate::codec::SceReader`]) would be begun
+    /// and ended for that read alone; no generated body calls it (docs/adr/0140,
+    /// amendment of 2026-12-28). Each place that calls it holds the short answer
+    /// once more, several times the size of the call.
+    #[inline(always)]
+    pub fn read_vle_u64_inline(&mut self) -> Result<u64, CodecError> {
+        match read_zint_short(&mut self.rest) {
+            Some(value) => Ok(value),
+            None => vle_answer(self.read_vle_long(64)),
+        }
     }
 
     /// Read a `quic-varint` field of `max_bits` width: one QUIC
@@ -3224,6 +3245,21 @@ mod tests {
                 "the reader's {width} is the held read:\n{body}"
             );
         }
+        // The cursor's one read held in place answers a short ZInt there and
+        // calls the one decode for a longer one, and no read of a field is it
+        // (docs/adr/0140, amendment of 2026-12-28).
+        let (attrs, body) = function(cursor, "read_vle_u64_inline");
+        assert!(
+            attrs.contains("#[inline(always)]"),
+            "the cursor's held read is held in place: {attrs}"
+        );
+        assert!(
+            body.contains("read_zint_short(&mut self.rest)")
+                && body.contains("self.read_vle_long(64)")
+                && !body.contains("read_vle_shared(")
+                && !body.contains("read_zint("),
+            "the cursor's held read holds the short answer and calls for the rest:\n{body}"
+        );
         for (owner, methods) in [("cursor", cursor), ("reader", frame)] {
             for width in ["read_vle_u16", "read_vle_u32", "read_vle_u64"] {
                 let (attrs, body) = function(methods, width);

@@ -1284,6 +1284,20 @@ mod tests {
                         "{bytes:?} at {bits}"
                     );
                 }
+                // The cursor's read held in place answers what its call does,
+                // from where it stands: the value or the refusal, and where it
+                // is left, a byte after the ZInt still to come.
+                let followed = [bytes, &[0x2A]].concat();
+                for input in [bytes, &followed[..]] {
+                    let mut called = SceCursor::new(input);
+                    let mut held = SceCursor::new(input);
+                    let by_call = called.read_vle_u64();
+                    assert_eq!(
+                        (held.read_vle_u64_inline(), held.remaining()),
+                        (by_call, called.remaining()),
+                        "{input:?} by a cursor"
+                    );
+                }
             }
         }
     }
@@ -1357,8 +1371,8 @@ mod tests {
     /// The out-of-line ZInt reads a frame's fields make: a count of calls,
     /// not of instructions (`crate::calls`). The fields are those a message's
     /// header holds, three ZInts of one byte, one of two and one of three, read
-    /// by the frame reader's reads, by its reads held in place and by the
-    /// cursor's.
+    /// by the frame reader's reads, by its reads held in place, by the cursor's
+    /// and by the cursor's one held in place.
     ///
     /// Turns red where a field nobody named hot answers a ZInt in place
     /// (`SceCursor::read_vle_inner` or `SceReader::read_vle_inner` holding the
@@ -1423,6 +1437,12 @@ mod tests {
         // every ZInt calls the decode.
         let want = if FOR_SIZE { [0, 0, 0, 5] } else { [0, 0, 5, 1] };
         assert_eq!(counted(take()), want);
+        let mut c = SceCursor::new(FIELDS);
+        let read = [(); 5].map(|()| c.read_vle_u64_inline());
+        assert_eq!(read, [Ok(5), Ok(0x81), Ok(0x7F), Ok(0xFFFF), Ok(1)]);
+        // Held in place, a short ZInt is no call in either form, and a longer
+        // one is one call of the decode and none of the shared read.
+        assert_eq!(counted(take()), [0, 0, 0, 1]);
     }
 
     /// The element of a list that ends before a byte it names no arm for, by

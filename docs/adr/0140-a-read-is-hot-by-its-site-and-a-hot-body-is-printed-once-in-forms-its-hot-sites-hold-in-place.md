@@ -30,6 +30,9 @@
   (2026-12-26) the second is the one case left: the site of a named chain reads the chain's one last entry in place,
   by a second function of the list's one walk, which for a hot entry codec reads by the form held in place, and every
   other frame by that walk out of line.
+- Amended 2026-12-28 (section "Amendment of 2026-12-28" below): the cursor gains one read held in place,
+  `read_vle_u64_inline`, for a consumer's own code; section 3's "the cursor's reads keep their one form" is so of the
+  reads it had.
 
 ## Context
 
@@ -349,3 +352,33 @@ held in place, and its entry point by the list's walk and the chain's rule; the 
 site of its entry; a codec outside the hot closure prints what it prints with no codec named, with views and without;
 the public declarations of a set are the same text with and without hot roots; the hot sets compile, a chain with a
 walk of its own among them.
+
+## Amendment of 2026-12-28: the cursor holds one ZInt read in place, by name
+
+### Context
+
+Section 3 left the cursor's reads in one form, since no generated body reads a ZInt through a cursor and only a
+consumer's own code calls them. A downstream consumer has such a place on its hot path: the sequence number of a frame
+whose header carries no chain. It is one ZInt, and a frame reader for it would be begun and ended by a call each. So
+the 92 bytes of the cursor's shared read run once a frame for that number, and nothing else on the path runs them.
+
+### Decision
+
+`SceCursor::read_vle_u64_inline` answers a ZInt of one or two bytes where it is called and calls the program's one
+decode (`read_vle_long`) for any other, as the frame reader's reads held in place do. What it answers, and where it
+leaves the cursor, is what `read_vle_u64` answers and leaves. A caller names it; no generated body does, and
+`read_vle_u64` is one call at every field as before.
+
+Only the width asked for is held. A `vle_u16` or a `vle_u32` read in place through a cursor has no reader.
+
+### Consequences
+
+A frame whose sequence number is one or two bytes makes no call for it, and one of three bytes or more makes one call
+where it made two. Each place that names the read holds the short answer once more. An image that names it nowhere is
+the image it was.
+
+### How the result is held
+
+`backends/rust/forge-runtime/src/reader.rs`: the held read answers what the call answers, at every length of chain cut
+at every byte (`a_zint_read_in_place_reads_as_its_call_reads_it`), and makes no call for a short ZInt and one for a
+longer (`a_frames_zints_call_the_out_of_line_reads_this_many_times`). `codec.rs` holds the text of it to one decode.
