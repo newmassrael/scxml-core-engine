@@ -5,7 +5,7 @@
 # What memory the compiles of the gate workspace-compiles need, which of them
 # stand together at the peak, and what the gate's time goes into.
 #
-#   python3 scripts/measure_compile_peaks.py
+#   python3 scripts/measure_compile_peaks.py [--then-a-line-in <file>]...
 #   python3 scripts/measure_compile_peaks.py --self-test
 #
 # WHY. The gate compiles the workspace in three commands so that the largest
@@ -24,6 +24,14 @@
 # minutes and as much memory as the gate's unit, so it is run where that unit
 # would be. A compile cache of the run is left in place: where the cache answers
 # for the generator's build, the report says that the run was not a cold one.
+#
+# WHAT A CHANGE COSTS. With `--then-a-line-in <file>`, once for each file, it puts
+# a comment before the first line of that file when all commands have run, and runs
+# them again in the same target directory: what they compile then is what a change
+# there makes the workspace compile again. The line comes first and not last, since
+# it moves every place in the file, which a crate gives on to those that depend on
+# it, as a change of code does. The files keep their lines until the end, so that
+# each round holds one change, and are then what they were.
 #
 # ON HOW MANY CORES. It sets none. Cargo takes its slots from the jobserver of its
 # environment where there is one, whatever CARGO_BUILD_JOBS says, and a run on
@@ -339,6 +347,22 @@ def spent(samplers: list[Sampler], cpu: float) -> str:
     return "\n".join(lines)
 
 
+class LinesAdded:
+    """The files a line was put before the first of, given back at the end."""
+
+    def __init__(self, root: Path):
+        self.root, self.held = root, {}
+
+    def add(self, file: str) -> None:
+        text = (self.root / file).read_bytes()
+        self.held.setdefault(file, text)
+        (self.root / file).write_bytes(b"// One line more.\n" + text)
+
+    def take_back(self) -> None:
+        for file, text in self.held.items():
+            (self.root / file).write_bytes(text)
+
+
 def own_cgroup() -> tuple[str, Path]:
     """The cgroup this run is in, by name and by directory."""
     line = next((l for l in text_of(Path("/proc/self/cgroup")).splitlines()
@@ -360,9 +384,12 @@ def gate_environment(root: Path) -> dict[str, str]:
     return dict(entry.split("=", 1) for entry in sourced.split("\0") if "=" in entry)
 
 
-def measure(root: Path) -> int:
+def measure(root: Path, changed: list[str]) -> int:
     name, cgroup = own_cgroup()
     commands, environment = commands_of(root), gate_environment(root)
+    for file in changed:
+        if not (file.endswith(".rs") and (root / file).is_file()):
+            raise CannotMeasure(f"{file} is no Rust source of the checkout, so no line can be put in it")
 
     def cpu() -> float:
         return number_of(text_of(cgroup / "cpu.stat"), "usage_usec") / 1e6
@@ -370,7 +397,7 @@ def measure(root: Path) -> int:
     place = root / environment.get("CARGO_TARGET_DIR", "target")
     place.mkdir(parents=True, exist_ok=True)
     target = tempfile.mkdtemp(prefix="compile-peaks-", dir=place)
-    told, samplers, status, began = [], [], 0, cpu()
+    told, status, lines = [], 0, LinesAdded(root)
     child: subprocess.Popen | None = None
 
     def ended(number, _frame):
@@ -380,31 +407,40 @@ def measure(root: Path) -> int:
 
     signal.signal(signal.SIGTERM, ended)
     try:
-        for at, command in enumerate(commands):
-            label = "abcdefgh"[at]
-            print(f"compile peaks: ({label}) starts", flush=True)
-            sampler, before, started = Sampler(name, cgroup, str(root)), cpu(), time.monotonic()
-            samplers.append(sampler)
-            # Not closed: a jobserver may be handed on by its descriptors.
-            child = subprocess.Popen([*command, "--timings", "--target-dir", target], cwd=root,
-                                     env=environment, close_fds=False)
-            while True:
-                sampler.sample(time.monotonic() - started)
-                try:
-                    status = child.wait(timeout=EVERY_S)
+        for file in [None, *changed]:
+            samplers, began = [], cpu()
+            if file is not None:
+                lines.add(file)
+                told.append(f"AFTER A LINE IN {file}")
+            for at, command in enumerate(commands):
+                label = "abcdefgh"[at]
+                print(f"compile peaks: ({label}) starts" + (f", after a line in {file}" if file else ""),
+                      flush=True)
+                sampler, before, started = Sampler(name, cgroup, str(root)), cpu(), time.monotonic()
+                samplers.append(sampler)
+                # Not closed: a jobserver may be handed on by its descriptors.
+                child = subprocess.Popen([*command, "--timings", "--target-dir", target], cwd=root,
+                                         env=environment, close_fds=False)
+                while True:
+                    sampler.sample(time.monotonic() - started)
+                    try:
+                        status = child.wait(timeout=EVERY_S)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+                wall, page = time.monotonic() - started, Path(target, TIMINGS)
+                told.append(report(label, command, sampler, status, wall, cpu() - before,
+                                   file is None and at == 0, text_of(page)))
+                # The next command writes its own, and one it did not write is not read as it.
+                page.unlink(missing_ok=True)
+                if status:
                     break
-                except subprocess.TimeoutExpired:
-                    continue
-            wall, page = time.monotonic() - started, Path(target, TIMINGS)
-            told.append(report(label, command, sampler, status, wall, cpu() - before, at == 0,
-                               text_of(page)))
-            # The next command writes its own, and one it did not write is not read as it.
-            page.unlink(missing_ok=True)
+            told.append(spent(samplers, cpu() - began))
             if status:
-                told.append("  it failed, so no command after it was run")
+                told.append("  the last command failed, so none after it was run")
                 break
-        told.append(spent(samplers, cpu() - began))
     finally:
+        lines.take_back()
         shutil.rmtree(target, ignore_errors=True)
     print("\n" + "\n".join(told), flush=True)
     return 1 if status else 0
@@ -488,6 +524,18 @@ def self_test(root: Path) -> int:
             check(True, "")
         else:
             check(False, "a script with no cargo command gave some")
+
+        # A line before the first of a file, twice of one file, and each file back.
+        for name in ("a.rs", "b.rs"):
+            Path(scratch, name).write_text("//! text\n")
+        lines = LinesAdded(Path(scratch))
+        for name in ("a.rs", "b.rs", "a.rs"):
+            lines.add(name)
+        check(Path(scratch, "a.rs").read_text() == "// One line more.\n" * 2 + "//! text\n",
+              "a line for each change")
+        lines.take_back()
+        check([Path(scratch, name).read_text() for name in ("a.rs", "b.rs")] == ["//! text\n"] * 2,
+              "a file kept its line")
 
         # The samples: a cgroup and a /proc written here.
         proc, cgroup = Path(scratch, "proc"), Path(scratch, "cgroup")
@@ -592,11 +640,15 @@ def main() -> int:
         description="What memory the compiles of the gate workspace-compiles need, which stand "
                     "together at the peak, and what the gate's time goes into.")
     parser.add_argument("--self-test", action="store_true", help="run its own cases and no compile")
+    parser.add_argument("--then-a-line-in", action="append", default=[], metavar="FILE",
+                        help="when all commands have run, put a line in FILE, a Rust source by its "
+                             "path from the root, and run them again; once for each FILE, in order")
     root = Path(__file__).resolve().parent.parent
-    if parser.parse_args().self_test:
+    given = parser.parse_args()
+    if given.self_test:
         return self_test(root)
     try:
-        return measure(root)
+        return measure(root, given.then_a_line_in)
     except CannotMeasure as why:
         print(f"compile peaks: nothing was measured, and no compile was started: {why}",
               file=sys.stderr)
