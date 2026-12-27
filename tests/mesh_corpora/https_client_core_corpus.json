@@ -11119,6 +11119,4506 @@
           ]
         }
       ]
+    },
+    {
+      "name": "an_instance_that_needs_a_person_joins_when_its_host_asks",
+      "runs": [
+        {
+          "settings": {
+            "authorization": "Bearer t",
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": false,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "attempts": {
+                  "last_backoff_ms": null,
+                  "made": 0
+                },
+                "kind": "transmitted",
+                "message": "09"
+              }
+            },
+            {
+              "effects": [],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fresh": false,
+                "kind": "sign_in",
+                "nonce": "s1"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Joining",
+                            "proof"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ],
+                          [
+                            "Sce-Mesh-Nonce",
+                            "s1"
+                          ]
+                        ],
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "drawn": {
+                  "moment_s": 1700000000,
+                  "nonce": "other"
+                },
+                "kind": "drawn",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [],
+              "input": {
+                "fresh": false,
+                "kind": "sign_in",
+                "nonce": "s1"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "tell": {
+                    "challenge": "h2jeuh_SZWJ1vK6XAb5zBNx3k5s6_cZPIlvrpb3aGcA",
+                    "incarnation": 7,
+                    "kind": "offered",
+                    "nonce": "s1"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "ETag",
+                        "\"7\""
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "tell": {
+                    "kind": "fenced",
+                    "messages": [
+                      "09"
+                    ]
+                  }
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "signed_in"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [
+                      "05"
+                    ],
+                    "headers": [
+                      [
+                        "Sce-Mesh-Epoch",
+                        "0123456789abcdef0123456789abcdef"
+                      ],
+                      [
+                        "Sce-Mesh-First",
+                        "1"
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "500"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "timeout_ms": 30500,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "poll"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "each_answer_to_a_proof_is_told_and_only_the_server_says_what_became_of_it",
+      "runs": [
+        {
+          "settings": {
+            "authorization": "Bearer t",
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": false,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "401"
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "proof_refused"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "WWW-Authenticate",
+                        "SCE-Signature error=\"invalid_proof\""
+                      ]
+                    ],
+                    "status": 401
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fresh": false,
+                "kind": "sign_in",
+                "nonce": "s2"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            }
+          ]
+        },
+        {
+          "settings": {
+            "authorization": "Bearer t",
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": false,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "401"
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "not_fresh"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "WWW-Authenticate",
+                        "SCE-Signature error=\"not_fresh\""
+                      ]
+                    ],
+                    "status": 401
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fresh": false,
+                "kind": "sign_in",
+                "nonce": "s2"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            }
+          ]
+        },
+        {
+          "settings": {
+            "authorization": "Bearer t",
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": false,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "412"
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "offer_ended"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [],
+                    "status": 412
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fresh": false,
+                "kind": "sign_in",
+                "nonce": "s2"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            }
+          ]
+        },
+        {
+          "settings": {
+            "authorization": "Bearer t",
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": false,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "413"
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "proof_refused"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [],
+                    "status": 413
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fresh": false,
+                "kind": "sign_in",
+                "nonce": "s2"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            }
+          ]
+        },
+        {
+          "settings": {
+            "authorization": "Bearer t",
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": false,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "400"
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "proof_refused"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [],
+                    "status": 400
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fresh": false,
+                "kind": "sign_in",
+                "nonce": "s2"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            }
+          ]
+        },
+        {
+          "settings": {
+            "authorization": "Bearer t",
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": false,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "503"
+                },
+                {
+                  "tell": {
+                    "kind": "provider_away"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 2000
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Retry-After",
+                        "2"
+                      ]
+                    ],
+                    "status": 503
+                  }
+                }
+              }
+            },
+            {
+              "effects": [],
+              "input": {
+                "fresh": false,
+                "kind": "sign_in",
+                "nonce": "s2"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "503"
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 2000
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Retry-After",
+                        "2"
+                      ]
+                    ],
+                    "status": 503
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "none"
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 1000
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "failure": "connect"
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "401"
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 1000
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [],
+                    "status": 401
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "401"
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "proof_refused"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [],
+                    "status": 401
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a_confirmation_over_a_person_ends_them_after_what_waited_was_carried",
+      "runs": [
+        {
+          "settings": {
+            "authorization": "Bearer t",
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": false,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "signed_in"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Sce-Mesh-Epoch",
+                        "0123456789abcdef0123456789abcdef"
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "500"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "timeout_ms": 30500,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "poll"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "attempts": {
+                  "last_backoff_ms": null,
+                  "made": 0
+                },
+                "kind": "transmitted",
+                "message": "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fresh": true,
+                "kind": "sign_in",
+                "nonce": "s2"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Joining",
+                            "fresh-proof"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ],
+                          [
+                            "Sce-Mesh-Nonce",
+                            "s2"
+                          ]
+                        ],
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "drawn": {
+                  "moment_s": 1700000000,
+                  "nonce": "other"
+                },
+                "kind": "drawn",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "tell": {
+                    "challenge": "1hWX-3S9F03DMCEQLrYL-UadD5S_5QiiF7HW7LUZIC0",
+                    "incarnation": 9,
+                    "kind": "offered",
+                    "nonce": "s2"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [
+                          "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+                        ],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "5"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "ETag",
+                        "\"9\""
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "within",
+                      "ms": 5000
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 9,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "tell": {
+                    "kind": "ready"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"9\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Sce-Mesh-Epoch",
+                        "0123456789abcdef0123456789abcdef"
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            },
+            {
+              "effects": [],
+              "input": {
+                "attempts": {
+                  "last_backoff_ms": null,
+                  "made": 0
+                },
+                "kind": "transmitted",
+                "message": "a8005006060606060606060606060606060606016570686f6e6502646e6f74650301040005400e0615626131"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "tell": {
+                    "kind": "fenced",
+                    "messages": [
+                      "a8005006060606060606060606060606060606016570686f6e6502646e6f74650301040005400e0615626131"
+                    ]
+                  }
+                },
+                {
+                  "tell": {
+                    "by": "confirmation",
+                    "kind": "person_ended"
+                  }
+                },
+                {
+                  "tell": {
+                    "incarnation": 9,
+                    "kind": "signed_in"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Sce-Mesh-Epoch",
+                        "0123456789abcdef0123456789abcdef"
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "500"
+                          ],
+                          [
+                            "If-Match",
+                            "\"9\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "timeout_ms": 30500,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "poll",
+                "outcome": {
+                  "response": {
+                    "body": [
+                      "05"
+                    ],
+                    "headers": [
+                      [
+                        "Sce-Mesh-Epoch",
+                        "0123456789abcdef0123456789abcdef"
+                      ],
+                      [
+                        "Sce-Mesh-First",
+                        "1"
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a_lane_that_is_broken_holds_no_proof_up",
+      "runs": [
+        {
+          "settings": {
+            "authorization": "Bearer t",
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": false,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "signed_in"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Sce-Mesh-Epoch",
+                        "0123456789abcdef0123456789abcdef"
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "500"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "timeout_ms": 30500,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "poll"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "attempts": {
+                  "last_backoff_ms": null,
+                  "made": 0
+                },
+                "kind": "transmitted",
+                "message": "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 9,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [
+                          "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+                        ],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "5"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "none"
+                },
+                {
+                  "tell": {
+                    "attempts": {
+                      "last_backoff_ms": null,
+                      "made": 0
+                    },
+                    "kind": "unsent",
+                    "message": "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"9\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "failure": "connect"
+                }
+              }
+            },
+            {
+              "effects": [],
+              "input": {
+                "attempts": {
+                  "last_backoff_ms": null,
+                  "made": 0
+                },
+                "kind": "transmitted",
+                "message": "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "503"
+                },
+                {
+                  "tell": {
+                    "kind": "provider_away"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 2000
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Retry-After",
+                        "2"
+                      ]
+                    ],
+                    "status": 503
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [
+                          "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+                        ],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "5"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "503"
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"9\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Retry-After",
+                        "2"
+                      ]
+                    ],
+                    "status": 503
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an_instance_whose_person_is_over_joins_for_nobody_by_itself",
+      "runs": [
+        {
+          "settings": {
+            "authorization": "Bearer t",
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": false,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "signed_in"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Sce-Mesh-Epoch",
+                        "0123456789abcdef0123456789abcdef"
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "500"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "timeout_ms": 30500,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "poll"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "attempts": {
+                  "last_backoff_ms": null,
+                  "made": 0
+                },
+                "kind": "transmitted",
+                "message": "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [
+                          "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+                        ],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "5"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "412"
+                },
+                {
+                  "tell": {
+                    "kind": "fenced",
+                    "messages": [
+                      "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+                    ]
+                  }
+                },
+                {
+                  "tell": {
+                    "by": "server",
+                    "kind": "person_ended"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [],
+                    "status": 412
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "412"
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "poll",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [],
+                    "status": 412
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fresh": false,
+                "kind": "sign_in",
+                "nonce": "s2"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a_leave_gives_up_each_incarnation_once_and_outlives_a_stop",
+      "runs": [
+        {
+          "settings": {
+            "authorization": null,
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": true,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "created": 1700000000,
+                      "headers": [
+                        [
+                          "Content-Type",
+                          "application/cbor-seq"
+                        ],
+                        [
+                          "Sce-Mesh-Ack",
+                          "0"
+                        ],
+                        [
+                          "Sce-Mesh-Hold-Ms",
+                          "0"
+                        ],
+                        [
+                          "If-Match",
+                          "\"7\""
+                        ],
+                        [
+                          "Sce-Mesh-Mark",
+                          "1"
+                        ],
+                        [
+                          "Sce-Mesh-Nonce",
+                          "n0"
+                        ],
+                        [
+                          "Content-Digest",
+                          "sha-256=:kXAODuC3UyhJE+0hEf7S+jtiEwoC1Qmy1tv5djfBr3A=:"
+                        ]
+                      ],
+                      "kind": "sign",
+                      "target_uri": "https://cal.example/api/sce-mesh/1/phone"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "drawn": {
+                  "moment_s": 1700000000,
+                  "nonce": "n0"
+                },
+                "kind": "drawn",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Sce-Mesh-Nonce",
+                            "n0"
+                          ],
+                          [
+                            "Content-Digest",
+                            "sha-256=:kXAODuC3UyhJE+0hEf7S+jtiEwoC1Qmy1tv5djfBr3A=:"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fields": [],
+                "kind": "signed",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "signed_in"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Sce-Mesh-Epoch",
+                        "0123456789abcdef0123456789abcdef"
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "poll"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "created": 1700000000,
+                      "headers": [
+                        [
+                          "Content-Type",
+                          "application/cbor-seq"
+                        ],
+                        [
+                          "Sce-Mesh-Ack",
+                          "0"
+                        ],
+                        [
+                          "Sce-Mesh-Hold-Ms",
+                          "500"
+                        ],
+                        [
+                          "If-Match",
+                          "\"7\""
+                        ],
+                        [
+                          "Sce-Mesh-Mark",
+                          "1"
+                        ],
+                        [
+                          "Sce-Mesh-Nonce",
+                          "n1"
+                        ],
+                        [
+                          "Content-Digest",
+                          "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+                        ]
+                      ],
+                      "kind": "sign",
+                      "target_uri": "https://cal.example/api/sce-mesh/1/phone"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "drawn": {
+                  "moment_s": 1700000000,
+                  "nonce": "n1"
+                },
+                "kind": "drawn",
+                "lane": "poll"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "500"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Sce-Mesh-Nonce",
+                            "n1"
+                          ],
+                          [
+                            "Content-Digest",
+                            "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+                          ]
+                        ],
+                        "timeout_ms": 30500,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fields": [],
+                "kind": "signed",
+                "lane": "poll"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "attempts": {
+                  "last_backoff_ms": null,
+                  "made": 0
+                },
+                "kind": "transmitted",
+                "message": "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "created": 1700000000,
+                      "headers": [
+                        [
+                          "Content-Type",
+                          "application/cbor-seq"
+                        ],
+                        [
+                          "Sce-Mesh-Ack",
+                          "0"
+                        ],
+                        [
+                          "Sce-Mesh-Hold-Ms",
+                          "0"
+                        ],
+                        [
+                          "If-Match",
+                          "\"7\""
+                        ],
+                        [
+                          "Sce-Mesh-Mark",
+                          "5"
+                        ],
+                        [
+                          "Sce-Mesh-Nonce",
+                          "n2"
+                        ],
+                        [
+                          "Content-Digest",
+                          "sha-256=:Z0TR9m6ijUZi56kd8FP9f61GrnunqQsCbqjG/SEaiFU=:"
+                        ]
+                      ],
+                      "kind": "sign",
+                      "target_uri": "https://cal.example/api/sce-mesh/1/phone"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "drawn": {
+                  "moment_s": 1700000000,
+                  "nonce": "n2"
+                },
+                "kind": "drawn",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [
+                          "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+                        ],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "5"
+                          ],
+                          [
+                            "Sce-Mesh-Nonce",
+                            "n2"
+                          ],
+                          [
+                            "Content-Digest",
+                            "sha-256=:Z0TR9m6ijUZi56kd8FP9f61GrnunqQsCbqjG/SEaiFU=:"
+                          ]
+                        ],
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fields": [],
+                "kind": "signed",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "fenced",
+                    "messages": [
+                      "a8005005050505050505050505050505050505016570686f6e6502646e6f74650301040005400e0515626131"
+                    ]
+                  }
+                },
+                {
+                  "tell": {
+                    "by": "leave",
+                    "kind": "person_ended"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "within",
+                      "ms": 0
+                    }
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "within",
+                      "ms": 0
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnations": [
+                  7,
+                  9
+                ],
+                "kind": "leave"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "none"
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "failure": "connect"
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "created": 1700000000,
+                      "headers": [
+                        [
+                          "Content-Type",
+                          "application/cbor-seq"
+                        ],
+                        [
+                          "Sce-Mesh-Ack",
+                          "0"
+                        ],
+                        [
+                          "Sce-Mesh-Hold-Ms",
+                          "0"
+                        ],
+                        [
+                          "If-Match",
+                          "\"7\""
+                        ],
+                        [
+                          "Sce-Mesh-Mark",
+                          "1"
+                        ],
+                        [
+                          "Sce-Mesh-Nonce",
+                          "n3"
+                        ],
+                        [
+                          "Content-Digest",
+                          "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+                        ]
+                      ],
+                      "kind": "sign",
+                      "method": "DELETE",
+                      "target_uri": "https://cal.example/api/sce-mesh/1/phone"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "drawn": {
+                  "moment_s": 1700000000,
+                  "nonce": "n3"
+                },
+                "kind": "drawn",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Sce-Mesh-Nonce",
+                            "n3"
+                          ],
+                          [
+                            "Content-Digest",
+                            "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+                          ]
+                        ],
+                        "method": "DELETE",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fields": [],
+                "kind": "signed",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "401"
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "WWW-Authenticate",
+                        "SCE-Signature error=\"use_fresh\""
+                      ],
+                      [
+                        "Sce-Mesh-Fresh",
+                        "5.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+                      ]
+                    ],
+                    "status": 401
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "created": 1700000000,
+                      "headers": [
+                        [
+                          "Content-Type",
+                          "application/cbor-seq"
+                        ],
+                        [
+                          "Sce-Mesh-Ack",
+                          "0"
+                        ],
+                        [
+                          "Sce-Mesh-Hold-Ms",
+                          "0"
+                        ],
+                        [
+                          "Sce-Mesh-Fresh",
+                          "5.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+                        ],
+                        [
+                          "If-Match",
+                          "\"7\""
+                        ],
+                        [
+                          "Sce-Mesh-Mark",
+                          "1"
+                        ],
+                        [
+                          "Sce-Mesh-Nonce",
+                          "n4"
+                        ],
+                        [
+                          "Content-Digest",
+                          "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+                        ]
+                      ],
+                      "kind": "sign",
+                      "method": "DELETE",
+                      "target_uri": "https://cal.example/api/sce-mesh/1/phone"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "drawn": {
+                  "moment_s": 1700000000,
+                  "nonce": "n4"
+                },
+                "kind": "drawn",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Fresh",
+                            "5.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Sce-Mesh-Nonce",
+                            "n4"
+                          ],
+                          [
+                            "Content-Digest",
+                            "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+                          ]
+                        ],
+                        "method": "DELETE",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fields": [],
+                "kind": "signed",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "401"
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "draw"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "WWW-Authenticate",
+                        "SCE-Signature error=\"use_fresh\""
+                      ],
+                      [
+                        "Sce-Mesh-Fresh",
+                        "6.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+                      ]
+                    ],
+                    "status": 401
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "created": 1700000000,
+                      "headers": [
+                        [
+                          "Content-Type",
+                          "application/cbor-seq"
+                        ],
+                        [
+                          "Sce-Mesh-Ack",
+                          "0"
+                        ],
+                        [
+                          "Sce-Mesh-Hold-Ms",
+                          "0"
+                        ],
+                        [
+                          "Sce-Mesh-Fresh",
+                          "5.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+                        ],
+                        [
+                          "If-Match",
+                          "\"9\""
+                        ],
+                        [
+                          "Sce-Mesh-Mark",
+                          "1"
+                        ],
+                        [
+                          "Sce-Mesh-Nonce",
+                          "n5"
+                        ],
+                        [
+                          "Content-Digest",
+                          "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+                        ]
+                      ],
+                      "kind": "sign",
+                      "method": "DELETE",
+                      "target_uri": "https://cal.example/api/sce-mesh/1/phone"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "drawn": {
+                  "moment_s": 1700000000,
+                  "nonce": "n5"
+                },
+                "kind": "drawn",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Fresh",
+                            "5.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+                          ],
+                          [
+                            "If-Match",
+                            "\"9\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Sce-Mesh-Nonce",
+                            "n5"
+                          ],
+                          [
+                            "Content-Digest",
+                            "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+                          ]
+                        ],
+                        "method": "DELETE",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "fields": [],
+                "kind": "signed",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "412"
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [],
+                    "status": 412
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "none"
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "poll",
+                "outcome": {
+                  "failure": "connect"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "settings": {
+            "authorization": "Bearer t",
+            "backoff": {
+              "factor": 2,
+              "initial_ms": 250,
+              "jitter": false,
+              "max_ms": 1000
+            },
+            "durable": false,
+            "exchange_timeout_ms": 30000,
+            "hold_ms": 500,
+            "instance": true,
+            "max_body_bytes": 1024,
+            "person": {
+              "key": "k1",
+              "own": "phone",
+              "own_instance": "a1",
+              "proof": "required"
+            },
+            "server": "cloud",
+            "signs": false,
+            "target_uri": "https://cal.example/api/sce-mesh/1/phone",
+            "url": "https://cal.example/api/sce-mesh/1/phone",
+            "verify": null
+          },
+          "steps": [
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "person_needed"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "started"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnation": 7,
+                "kind": "prove",
+                "moment_ms": 1700000000000,
+                "proof": "7b22636f6465223a226331227d"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "proof": "7b22636f6465223a226331227d",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "tell": {
+                    "incarnation": 7,
+                    "kind": "signed_in"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Sce-Mesh-Epoch",
+                        "0123456789abcdef0123456789abcdef"
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "500"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "timeout_ms": 30500,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "poll"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "fenced",
+                    "messages": []
+                  }
+                },
+                {
+                  "tell": {
+                    "by": "leave",
+                    "kind": "person_ended"
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "poll",
+                    "task": {
+                      "kind": "within",
+                      "ms": 0
+                    }
+                  }
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "wake",
+                      "wait": {
+                        "kind": "for",
+                        "ms": 0
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "incarnations": [
+                  7
+                ],
+                "kind": "leave"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "tell": {
+                    "kind": "lost",
+                    "words": "the HTTPS client stopped"
+                  }
+                }
+              ],
+              "input": {
+                "kind": "stop"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "carry",
+                      "request": {
+                        "body": [],
+                        "headers": [
+                          [
+                            "Content-Type",
+                            "application/cbor-seq"
+                          ],
+                          [
+                            "Sce-Mesh-Ack",
+                            "0"
+                          ],
+                          [
+                            "Sce-Mesh-Hold-Ms",
+                            "0"
+                          ],
+                          [
+                            "If-Match",
+                            "\"7\""
+                          ],
+                          [
+                            "Sce-Mesh-Mark",
+                            "1"
+                          ],
+                          [
+                            "Authorization",
+                            "Bearer t"
+                          ]
+                        ],
+                        "method": "DELETE",
+                        "timeout_ms": 30000,
+                        "url": "https://cal.example/api/sce-mesh/1/phone"
+                      }
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "woken",
+                "lane": "send"
+              }
+            },
+            {
+              "effects": [
+                {
+                  "count": "200"
+                },
+                {
+                  "ask": {
+                    "lane": "send",
+                    "task": {
+                      "kind": "stop"
+                    }
+                  }
+                }
+              ],
+              "input": {
+                "kind": "answered",
+                "lane": "send",
+                "outcome": {
+                  "response": {
+                    "body": [],
+                    "headers": [
+                      [
+                        "Sce-Mesh-Epoch",
+                        "0123456789abcdef0123456789abcdef"
+                      ]
+                    ],
+                    "status": 200
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
