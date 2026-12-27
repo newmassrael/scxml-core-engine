@@ -881,7 +881,10 @@ struct Iteration {
     active: bool,
     /// The scope the heads kept now belong to: the iteration of a loop
     /// solved whole, one for each of its phases ([`Analysis::fixed_point`]),
-    /// or the rounds of a loop met inside one ([`Self::inner`]).
+    /// or the rounds of a loop met inside one ([`Self::inner`]). On the
+    /// reporting pass over a loop's body, the scope that loop was solved in,
+    /// where a loop inside it finds what its own iteration reached
+    /// ([`Analysis::climbed`]).
     scope: usize,
     /// The scopes made so far.
     scopes: usize,
@@ -926,7 +929,37 @@ struct Kept {
     /// the most rounds the walk makes, which `head` is a post-fixpoint for: a
     /// walk met with others is iterated from its entry again
     /// ([`Analysis::counted_rounds`]).
-    with: (Vec<(Term, i128)>, Option<i128>),
+    with: Rounds,
+    /// What the head was reached from, where it is what a loop solved whole
+    /// from there reaches ([`Alone`]).
+    alone: Option<Alone>,
+}
+
+/// The counters a walk's rounds move, each with its share, and the most rounds
+/// the walk makes; none of either for a loop that is no walk.
+type Rounds = (Vec<(Term, i128)>, Option<i128>);
+
+/// The one state a kept head was reached from: its loop was met with no other
+/// entry that raised the head, and the loops inside it had kept nothing before
+/// it was. The rounds that reached it are then the rounds of the loop solved
+/// whole from the same state, to the first head that is stable, and the reporting
+/// pass over the loop around it goes on from there and does not make them
+/// again ([`Analysis::climbed`]).
+struct Alone {
+    entry: Env,
+    /// What the analysis knew of the buffers and the locals declared by then,
+    /// which the rounds read besides their entry.
+    capacities: BTreeMap<String, Option<i128>>,
+    locals: BTreeMap<String, Option<i128>>,
+}
+
+/// What the rounds of a loop reached: a head one more round of the loop stays
+/// inside, what the round from it leaves, and the scope the loops inside the
+/// loop kept their heads in.
+struct Climbed {
+    head: Env,
+    after: Env,
+    scope: usize,
 }
 
 /// Whether the result `attr` of a statement over a graph is a value, an
@@ -1518,14 +1551,17 @@ impl Analysis<'_, '_> {
                     let written = Written::of(body, None, self.walks);
                     self.kept_head(place_of(stmt), Phase::Rounds, env, &written, round)
                 } else {
-                    let head = self.fixed_point(env, round);
+                    let at = (place_of(stmt), Phase::Rounds);
+                    let (head, solved) = self.fixed_point(at, env, &Rounds::default(), round);
                     // The reporting pass, over the ranges the loop really
                     // reaches.
                     if let Some(tree) = &tree {
                         self.eval(tree, cond, cond_spelling.as_ref(), &head);
                     }
                     let mut inner = self.narrowed(tree.as_ref(), &head, true);
+                    let outer_scope = std::mem::replace(&mut self.iteration.scope, solved);
                     self.block(body, &mut inner);
+                    self.iteration.scope = outer_scope;
                     head
                 };
                 self.proven = outer;
@@ -1585,10 +1621,14 @@ impl Analysis<'_, '_> {
                     // narrowed once), so it holds what the walk leaves.
                     self.kept_head(place, Phase::Rounds, &entry, &written, round)
                 } else {
-                    let head = self.fixed_point(&entry, round);
+                    let at = (place, Phase::Rounds);
+                    let with = (counted.clone(), rounds);
+                    let (head, solved) = self.fixed_point(at, &entry, &with, round);
                     // The reporting pass, over the ranges the walk really
                     // reaches.
+                    let outer_scope = std::mem::replace(&mut self.iteration.scope, solved);
                     let inner = self.walk_round(&head, item, item_range, body, &counted, rounds);
+                    self.iteration.scope = outer_scope;
                     head.join(&inner)
                 };
                 self.walks -= 1;
@@ -1721,7 +1761,8 @@ impl Analysis<'_, '_> {
                 }
             }
         } else {
-            let head = self.fixed_point(entry, round);
+            let at = (place, Phase::Counted);
+            let (head, _) = self.fixed_point(at, entry, &Rounds::default(), round);
             let scope = self.new_scope();
             self.shares_of_a_round(scope, &head, &buffers, item, item_range, body)
         };
@@ -1785,27 +1826,50 @@ impl Analysis<'_, '_> {
     /// scope of this iteration's own ([`Self::kept_head`]), so each round
     /// costs the loops inside it what raises their heads, not their whole
     /// iteration again.
-    fn fixed_point(&mut self, entry: &Env, mut round: impl FnMut(&mut Self, &Env) -> Env) -> Env {
+    ///
+    /// `at` is the loop's place in the body and which of its heads this is,
+    /// and `with` what a walk's rounds count. Where the iteration of the loop
+    /// around it climbed from this very state already, the climb is taken from
+    /// there ([`Self::climbed`]). The scope the loops inside kept their heads in
+    /// is handed back with the head: the reporting pass over the body finds
+    /// their climbs in it.
+    fn fixed_point(
+        &mut self,
+        at: (usize, Phase),
+        entry: &Env,
+        with: &Rounds,
+        mut round: impl FnMut(&mut Self, &Env) -> Env,
+    ) -> (Env, usize) {
         let recording = std::mem::replace(&mut self.recording, false);
         let active = std::mem::replace(&mut self.iteration.active, true);
-        let scope = self.new_scope();
+        let climbed = self.climbed(at, entry, with);
+        let scope = match &climbed {
+            Some(climbed) => climbed.scope,
+            None => self.new_scope(),
+        };
         let outer_scope = std::mem::replace(&mut self.iteration.scope, scope);
-        let mut head = entry.clone();
-        let mut rounds = 0;
-        let mut after = round(self, &head);
-        loop {
-            let next = head.join(&after);
-            if next == head {
-                break;
+        let (mut head, mut after) = match climbed {
+            Some(climbed) => (climbed.head, climbed.after),
+            None => {
+                let mut head = entry.clone();
+                let mut rounds = 0;
+                let mut after = round(self, &head);
+                loop {
+                    let next = head.join(&after);
+                    if next == head {
+                        break;
+                    }
+                    rounds += 1;
+                    head = if rounds < ROUNDS_BEFORE_WIDENING {
+                        next
+                    } else {
+                        self.widened(&head, &next)
+                    };
+                    after = round(self, &head);
+                }
+                (head, after)
             }
-            rounds += 1;
-            head = if rounds < ROUNDS_BEFORE_WIDENING {
-                next
-            } else {
-                self.widened(&head, &next)
-            };
-            after = round(self, &head);
-        }
+        };
         // Narrowing: a widened head holds every value the loop can reach but
         // usually more — a counter guarded by `run < 254` was widened to its
         // whole type, and read AFTER the loop it would still be. `head` is a
@@ -1830,7 +1894,46 @@ impl Analysis<'_, '_> {
         self.iteration.scope = outer_scope;
         self.iteration.active = active;
         self.recording = recording;
-        head
+        (head, scope)
+    }
+
+    /// The climb of the loop `at` from `entry`, made while the loop around it
+    /// was iterated: the head the loop kept in the scope now, where that head
+    /// was reached from this state alone ([`Alone`]) and with the same rounds
+    /// counted. The rounds that reached it read the entry, the shares, the
+    /// buffers and the locals known, and what the loops inside kept, which was
+    /// nothing, so they are the rounds [`Self::fixed_point`] would make, and the
+    /// loop comes out with the ranges it would have without them.
+    ///
+    /// Without it a nest of loops is solved from the start at each of its
+    /// depths, the work of which grows with the square of the depth however
+    /// little the loops do.
+    fn climbed(
+        &self,
+        (place, phase): (usize, Phase),
+        entry: &Env,
+        with: &Rounds,
+    ) -> Option<Climbed> {
+        #[cfg(test)]
+        if tests::EVERY_LOOP_AFRESH.get() {
+            return None;
+        }
+        let outer = self.iteration.scope;
+        let scope = *self.iteration.inner.get(&(outer, place))?;
+        let kept = self.iteration.kept.get(&(outer, place, phase))?;
+        let alone = kept.alone.as_ref()?;
+        let same = alone.entry == *entry
+            && alone.capacities == self.capacities
+            && alone.locals == self.locals
+            && kept.with == *with;
+        if !same {
+            return None;
+        }
+        Some(Climbed {
+            head: kept.head.clone(),
+            after: kept.after.clone()?,
+            scope,
+        })
     }
 
     /// A scope no head is kept in yet.
@@ -1879,13 +1982,28 @@ impl Analysis<'_, '_> {
         let key = (self.iteration.scope, place, phase);
         let mut kept = match self.iteration.kept.remove(&key) {
             Some(kept) => kept,
-            None => Kept {
-                head: entry.clone(),
-                raised: 0,
-                shares: None,
-                after: None,
-                with: (Vec::new(), None),
-            },
+            None => {
+                // A walk's two heads are iterated over one scope of the loops
+                // inside it, so of a walk that counts its rounds neither head
+                // stands alone.
+                let alone = phase == Phase::Rounds
+                    && !self
+                        .iteration
+                        .inner
+                        .contains_key(&(self.iteration.scope, place));
+                Kept {
+                    head: entry.clone(),
+                    raised: 0,
+                    shares: None,
+                    after: None,
+                    with: Rounds::default(),
+                    alone: alone.then(|| Alone {
+                        entry: entry.clone(),
+                        capacities: self.capacities.clone(),
+                        locals: self.locals.clone(),
+                    }),
+                }
+            }
         };
         let joined = kept.head.join(entry);
         let (head, after) = match kept.after.take() {
@@ -1898,6 +2016,7 @@ impl Analysis<'_, '_> {
                 let mut head = if joined == kept.head {
                     joined
                 } else {
+                    kept.alone = None;
                     kept.raised += 1;
                     if kept.raised < ROUNDS_BEFORE_WIDENING {
                         joined
@@ -5871,6 +5990,116 @@ mod tests {
         stmts.push(ret("n"));
         judge(&[], None, &stmts, &ctx, &BTreeMap::new())
             .expect("every expression of a unit-test body types")
+    }
+
+    thread_local! {
+        /// Whether the analysis of this thread solves every loop from the
+        /// start, and takes no climb from the iteration around it
+        /// ([`Analysis::climbed`]): what the test of that compares with.
+        pub(super) static EVERY_LOOP_AFRESH: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
+
+    /// A nest of `depth` walks of one list, each storing a number of its own
+    /// before the next begins: no loop leaves a state the one around it did not
+    /// meet the next with.
+    fn stores_nested(depth: usize) -> Judgement {
+        let words =
+            crate::forge::types::ListElem::of(&SceType::Uint32).expect("uint32 is a list element");
+        let u32t = AlgorithmValueType::Scalar(SceType::Uint32);
+        let list = AlgorithmValueType::algorithm_from_attr("list<uint32>[4]")
+            .expect("a list of uint32 is a parameter");
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("held", InferredType::List(words));
+        ctx.insert_var("b", InferredType::from_sce_type(&SceType::Uint32));
+        state_bound(&mut ctx, "held", &list);
+        let items: Vec<String> = (0..depth).map(|level| format!("v{level}")).collect();
+        for item in &items {
+            ctx.insert_var(item, InferredType::from_sce_type(&SceType::Uint32));
+        }
+        let mut inner = Vec::new();
+        for (level, item) in items.iter().enumerate().rev() {
+            let mut body = vec![assign("b", &(1000 + level).to_string())];
+            body.append(&mut inner);
+            inner = vec![walk_of(item, "held", body)];
+        }
+        let mut stmts = vec![var("b", u32t, "0")];
+        stmts.append(&mut inner);
+        stmts.push(ret("b"));
+        judge(
+            &[("held".to_string(), list)],
+            None,
+            &stmts,
+            &ctx,
+            &BTreeMap::new(),
+        )
+        .expect("every expression of a unit-test body types")
+    }
+
+    /// The reporting pass over a loop goes on from where the iteration of that
+    /// loop left the ones inside it, so a nest whose loops are met with one
+    /// state each is judged in work that grows as the nest does. Solved from
+    /// the start at each depth it grew with the square: 40 walks judged
+    /// more than ten times what 10 did.
+    #[test]
+    fn a_nest_of_walks_met_with_one_state_each_is_judged_in_work_linear_in_its_depth() {
+        let of = |depth| stores_nested(depth).steps;
+        let (ten, forty) = (of(10), of(40));
+        assert!(forty <= 5 * ten, "10 walks took {ten}, 40 took {forty}");
+    }
+
+    /// A climb taken from the iteration around a loop changes nothing of what
+    /// is judged: each nest comes out as it does with every loop solved from
+    /// the start.
+    #[test]
+    fn a_climb_taken_from_the_loop_around_judges_as_one_made_afresh() {
+        let u32t = || AlgorithmValueType::Scalar(SceType::Uint32);
+        // Loops of a value the loop around moves, of one it holds, and one
+        // whose condition a round of the loop around decides.
+        let mixed = |capacity: u32| {
+            nested_appends(capacity, &|| {
+                vec![
+                    var("i", u32t(), "0"),
+                    walk_of(
+                        "x",
+                        "xs",
+                        vec![
+                            var("k", u32t(), "0"),
+                            while_(
+                                "k < 4",
+                                8,
+                                vec![
+                                    walk_of("y", "ys", vec![append_to("out", "y")]),
+                                    assign("k", "k + 1"),
+                                ],
+                            ),
+                            walk_of("y", "ys", vec![assign("i", "k")]),
+                            append_to("out", "i"),
+                        ],
+                    ),
+                ]
+            })
+        };
+        let judged = || {
+            let mut said = vec![format!("{:?} {:?}", mixed(8), mixed(200))];
+            for depth in 1..=5 {
+                for nest in [stores_nested, whiles_nested, walks_nested] {
+                    let j = nest(depth);
+                    said.push(format!(
+                        "{:?} {:?} {:?} {:?} {:?} {:?}",
+                        j.hazards, j.appends, j.stores, j.held, j.shifts, j.proven
+                    ));
+                }
+            }
+            said
+        };
+        let taken = judged();
+        EVERY_LOOP_AFRESH.set(true);
+        let afresh = judged();
+        let steps = stores_nested(5).steps;
+        EVERY_LOOP_AFRESH.set(false);
+        assert_eq!(taken, afresh);
+        assert!(stores_nested(5).steps < steps, "no climb was taken");
     }
 
     /// A short-circuit guard is read by the operation it guards, as far as
