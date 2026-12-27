@@ -1629,8 +1629,8 @@ fn cpp_shared_type(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<CppShared> {
     // A byte string a place holds, and the view an algorithm is lent, convert to
     // no `std::vector`: each is copied by its elements.
     let spelled = match (present == InferredType::Str, node.ty.is_optional(), viewed) {
-        (true, false, false) => "std::string",
-        (true, false, true) => "std::string_view",
+        (true, false, false) => CPP_TEXT_OWNED,
+        (true, false, true) => CPP_TEXT_VIEWED,
         (true, true, false) => "std::optional<std::string>",
         (true, true, true) => "std::optional<std::string_view>",
         (false, false, false) => CPP_BYTES_COPIED,
@@ -10128,6 +10128,9 @@ fn land_strings_in_bytes_slot(
         expr.ty = InferredType::Bytes;
         return Ok(());
     }
+    if matches!(target, ExprTarget::Cpp) {
+        cpp_text_as_its_arm_wrote_it(expr);
+    }
     if expr.ty != InferredType::Str || string_literal_as_bytes(expr) {
         return Ok(());
     }
@@ -10136,6 +10139,29 @@ fn land_strings_in_bytes_slot(
         return Ok(());
     }
     Err(string_where_bytes_are_held(expr, source))
+}
+
+/// The C++ type the arms of a conditional of texts are each made where one of them
+/// does not stand past it ([`cpp_shared_type`]).
+const CPP_TEXT_OWNED: &str = "std::string";
+
+/// The C++ type the arms of a conditional of texts are each viewed as where every
+/// one stands past it ([`cpp_shared_type`]).
+const CPP_TEXT_VIEWED: &str = "std::string_view";
+
+/// Rewrite `arm`, an arm of a C++ conditional of texts that [`share_cpp_arms`]
+/// made the type its arms share, in place into the text it was made of. Where
+/// the conditional lands in a byte string, its arms share the type of that: a
+/// literal among them is the constant of its bytes, and any other text is read
+/// where it is, with no copy of it made first.
+fn cpp_text_as_its_arm_wrote_it(arm: &mut TypedExpr) {
+    if let ExprKind::Call { callee, args, .. } = &mut arm.kind {
+        let shared = matches!(&callee.kind, ExprKind::Raw(name)
+            if name == CPP_TEXT_OWNED || name == CPP_TEXT_VIEWED);
+        if shared && args.len() == 1 && args[0].ty == InferredType::Str {
+            *arm = args.remove(0);
+        }
+    }
 }
 
 /// The C function a text's bytes are lent by, as the view of them
@@ -22694,6 +22720,11 @@ mod tests {
         assert_eq!(
             owned("flag ? 'xy' : title", ExprTarget::Rust),
             "if flag { b\"xy\".to_vec() } else { title.as_bytes().to_vec() }"
+        );
+        // No arm is made the text type a conditional's arms share.
+        assert_eq!(
+            owned("flag ? 'xy' : title", ExprTarget::Cpp),
+            format!("flag ? std::vector<uint8_t>{{0x78, 0x79}} : {CPP_TEXT_BYTES}(title)")
         );
         assert_eq!(owned("title", ExprTarget::C), "sce_forge_text_bytes(title)");
         let copied = transpile_into_copied(
