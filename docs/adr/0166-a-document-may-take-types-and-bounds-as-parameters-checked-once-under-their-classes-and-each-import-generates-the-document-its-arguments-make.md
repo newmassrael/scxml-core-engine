@@ -1189,9 +1189,13 @@ recorded here.
     import that reaches the second, naming the unit and both identities: one unit would otherwise stand for two
     documents. The judgement is of the name D6 writes; a lane that spells a unit otherwise (Rust's file and function, in
     snake case) is not judged here.
-34. **The manifest.** `instances` lists each instance a run generated, once, in the order of the units' names: its
-    generic's identity, its canonical arguments, each its parameter, its sort and its value as the identity holds it,
-    and its unit. An optional field of `schemas/sce-manifest.v1.schema.json`, so the change is additive.
+34. **The manifest.** `instances` lists each instance a run generated, once, in the order of the units' names: the
+    path the run read its generic by, or its `sce:std/` name, its canonical arguments, each its parameter, its sort and
+    its value as the identity holds it, and its unit. An optional field of `schemas/sce-manifest.v1.schema.json`, so
+    the change is additive. The generic was named by its identity until 2026-12-28, which is the canonical path of a
+    document on disk: two checkouts of one tree wrote two manifests and two sourcemaps, and an action's recorded result
+    said where the checkout stood that made it (ADR 0097). The identity still decides which instances are one; two
+    paths to one generic are one instance of a set, listed by the path it was first read by.
 35. **The sourcemap.** An instance's unit writes a sidecar beside it holding its body's symbol, at the row of its
     generic's root in the generic's file, with `instance`, the record the manifest lists. The instance keeps every node
     of its generic on its row (item 12), so the generic's rows are the instance's. An optional field of

@@ -186,10 +186,10 @@ impl InstanceIdentity {
     }
 
     /// The instance as the manifest and the sourcemap name it (D6), its unit
-    /// named `unit`.
-    pub fn record(&self, unit: &str) -> InstanceRecord {
+    /// named `unit` and its generic by `generic`, the path the run read it by.
+    pub fn record(&self, unit: &str, generic: &Path) -> InstanceRecord {
         InstanceRecord {
-            generic: self.generic.clone(),
+            generic: read_by(generic),
             arguments: self
                 .arguments
                 .iter()
@@ -216,10 +216,23 @@ impl InstanceIdentity {
     }
 }
 
+/// What a manifest and a sourcemap name the generic at `path` by: its
+/// `sce:std/...` name, or the path the run read it by, which is the one the
+/// sourcemap places the instance's rows in. Never its identity, the canonical
+/// path: that is where the checkout stands, and two checkouts of one tree
+/// would write two sourcemaps.
+fn read_by(path: &Path) -> String {
+    if crate::forge::stdlib::names_standard(path) {
+        crate::forge::stdlib::identity(path)
+    } else {
+        path.display().to_string()
+    }
+}
+
 /// An instance as a generated tree's manifest and sourcemap name it (D6):
-/// its generic's identity, its canonical arguments in the identity's order
-/// (D3), and the name of its unit, shortened where the run's identifiers are
-/// held to C11's limit.
+/// the path its generic was read by ([`read_by`]), its canonical arguments in
+/// the identity's order (D3), and the name of its unit, shortened where the
+/// run's identifiers are held to C11's limit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceRecord {
     pub generic: String,
@@ -258,12 +271,13 @@ pub struct InstanceImport<'a> {
     pub base_dir: &'a Path,
 }
 
-/// An instance made and read: its identity, the document its arguments make,
-/// that document read as a written one, and the aliases of the imports it
-/// adds ([`InstanceOf::added`]).
+/// An instance made and read: its identity, the path its generic was read by,
+/// the document its arguments make, that document read as a written one, and the
+/// aliases of the imports it adds ([`InstanceOf::added`]).
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub identity: InstanceIdentity,
+    pub generic: PathBuf,
     pub text: String,
     pub parsed: ParsedForge,
     pub added: Vec<String>,
@@ -273,7 +287,8 @@ impl Instance {
     /// The instance as the manifest and the sourcemap name it (D6): its
     /// unit is the document it reads as, named for it.
     pub fn record(&self) -> InstanceRecord {
-        self.identity.record(self.parsed.document.name())
+        self.identity
+            .record(self.parsed.document.name(), &self.generic)
     }
 
     /// What makes the document the instance reads as an instance
@@ -411,6 +426,7 @@ pub fn read(
         }
         let mut instance = Instance {
             identity,
+            generic: generic.path.to_path_buf(),
             text,
             parsed,
             added: written.added,

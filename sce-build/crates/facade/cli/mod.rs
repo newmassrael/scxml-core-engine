@@ -1717,7 +1717,13 @@ impl GenerateReport {
             }
         }
         self.sourcemaps.extend(member.sourcemaps);
-        once_each(&mut self.instances, member.instances);
+        // By the unit, which one set generates once, and not by the record: two
+        // members may have read one generic by two paths.
+        for instance in member.instances {
+            if !self.instances.iter().any(|held| held.unit == instance.unit) {
+                self.instances.push(instance);
+            }
+        }
         self.instances.sort_by(|a, b| a.unit.cmp(&b.unit));
     }
 }
