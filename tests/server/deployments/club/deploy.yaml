@@ -4,14 +4,15 @@
 # A server whose instances act for persons (docs/adr/0116, the amendment of
 # 2026-12-27): the open machine `guest` is taken only with a proof of a person
 # by the identity provider the configuration names, a scenario's own. The club
-# signs its answers with a key the configuration holds.
+# keeps a session for each guest, whose events are no requests a field would
+# key, and signs its answers with a key the configuration holds.
 version: "1.0"
 topology:
   cloud:
     machines:
       club:
         source: ../../documents/club.scxml
-        sessions: { key_from: data.key, idle_ms: 300 }
+        sessions: { key_from: client, idle_ms: 300 }
         bindings:
           "#guest":
             transport: https

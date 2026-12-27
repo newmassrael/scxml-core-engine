@@ -73,6 +73,20 @@ fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
+/// The first file under `directory`, in it or in a directory of it, whose name ends in `suffix`.
+fn written_under(directory: &Path, suffix: &str) -> Option<PathBuf> {
+    std::fs::read_dir(directory)
+        .expect("a directory of generated files")
+        .map(|entry| entry.expect("an entry").path())
+        .find_map(|path| {
+            if path.is_dir() {
+                written_under(&path, suffix)
+            } else {
+                path.to_string_lossy().ends_with(suffix).then_some(path)
+            }
+        })
+}
+
 /// The names of the files in `directory`.
 fn files(directory: &Path) -> BTreeSet<String> {
     std::fs::read_dir(directory)
@@ -313,11 +327,8 @@ fn a_client_that_has_to_prove_a_person_is_refused_where_its_core_cannot() {
     // The instance's own table tells its client the deployment's word.
     for (proof, word) in [("required", "Required"), ("accepted", "Accepted")] {
         let written = scratch.path().join("deployments").join(proof).join("rust");
-        let table = std::fs::read_dir(&written)
-            .expect("the machine's files")
-            .map(|entry| entry.expect("a file").path())
-            .find(|path| path.to_string_lossy().ends_with("_mesh_peers.rs"))
-            .unwrap_or_else(|| panic!("no peer table in {}", written.display()));
+        let table = written_under(&written, "_mesh_peers.rs")
+            .unwrap_or_else(|| panic!("no peer table under {}", written.display()));
         let table = std::fs::read_to_string(table).expect("the peer table");
         let line = format!("person: Some(sce_rust_mesh::peers::PersonProof::{word}),");
         assert!(table.contains(&line), "missing `{line}`:\n{table}");
