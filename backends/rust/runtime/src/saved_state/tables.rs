@@ -53,7 +53,8 @@ pub enum SavedRows {
         /// The rows put, each in place of the one its key has.
         put: Vec<SavedRow>,
     },
-    /// Every row, in place of whatever the store holds: of a table no store is known to hold.
+    /// Every row, in place of whatever the store holds: of a table no store is known to hold, or in
+    /// which more moved than the save has room for ([`MovedRoom`]).
     Whole(Vec<SavedRow>),
 }
 
@@ -87,12 +88,62 @@ impl SavedTable {
     }
 }
 
+/// How much of what moved in the tables of a machine one save gives as what moved (docs/adr/0249,
+/// D10): so many rows, removed or put, and so many bytes of their keys and values. The tables use
+/// it up in their order, and one that moved more than is left is given whole, as a store takes a
+/// table it can keep in pieces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MovedRoom {
+    /// The rows it still has room for.
+    pub rows: usize,
+    /// The bytes it still has room for.
+    pub bytes: usize,
+}
+
+impl MovedRoom {
+    /// Room for whatever moved.
+    pub const ENDLESS: Self = Self {
+        rows: usize::MAX,
+        bytes: usize::MAX,
+    };
+
+    /// Use what a row of `bytes` takes: whether there was room.
+    fn take(&mut self, bytes: usize) -> bool {
+        let (Some(rows), Some(bytes)) = (self.rows.checked_sub(1), self.bytes.checked_sub(bytes))
+        else {
+            return false;
+        };
+        *self = Self { rows, bytes };
+        true
+    }
+
+    /// The rows `removed` and `put` as what moved in a table; `None`, the room left as it was,
+    /// when there are more than it has room for. No row past the first there was no room for is
+    /// written.
+    fn moved(
+        &mut self,
+        removed: impl Iterator<Item = Vec<u8>>,
+        put: impl Iterator<Item = SavedRow>,
+    ) -> Option<SavedRows> {
+        let mut room = *self;
+        let removed = removed
+            .map(|key| room.take(key.len()).then_some(key))
+            .collect::<Option<Vec<_>>>()?;
+        let put = put
+            .map(|row| room.take(row.key.len() + row.value.len()).then_some(row))
+            .collect::<Option<Vec<_>>>()?;
+        *self = room;
+        Some(SavedRows::Moved { removed, put })
+    }
+}
+
 /// What a store is to be given of the map `map`, the variable `table`, its keys and values
 /// written by `key` and `value` as a saved state writes them ([`super::map_to_saved`]). It costs
-/// what moved, where the map is settled, and reads no other entry.
+/// what moved, where the map is settled and `room` has room for it, and reads no other entry.
 pub fn map_rows_to_saved<K: MapKey, V, const N: usize, O>(
     table: &'static str,
     map: &BoundedMap<K, V, N, Rows, O>,
+    room: &mut MovedRoom,
     key: impl Fn(&K) -> Value,
     value: impl Fn(&V) -> Value,
 ) -> SavedTable {
@@ -101,14 +152,15 @@ pub fn map_rows_to_saved<K: MapKey, V, const N: usize, O>(
         place: row.place,
         value: text_of(&value(row.value)),
     };
-    let saved = if map.is_settled() {
-        SavedRows::Moved {
-            removed: map.rows_removed().map(|k| key_text(key(k))).collect(),
-            put: map.rows_put().map(row).collect(),
-        }
+    let moved = if map.is_settled() {
+        room.moved(
+            map.rows_removed().map(|k| key_text(key(k))),
+            map.rows_put().map(row),
+        )
     } else {
-        SavedRows::Whole(map.rows().map(row).collect())
+        None
     };
+    let saved = moved.unwrap_or_else(|| SavedRows::Whole(map.rows().map(row).collect()));
     SavedTable::of(table, map.len(), saved)
 }
 
@@ -116,6 +168,7 @@ pub fn map_rows_to_saved<K: MapKey, V, const N: usize, O>(
 pub fn set_rows_to_saved<K: MapKey, const N: usize, O>(
     table: &'static str,
     set: &BoundedSet<K, N, Rows, O>,
+    room: &mut MovedRoom,
     key: impl Fn(&K) -> Value,
 ) -> SavedTable {
     let row = |row: Row<'_, K, ()>| SavedRow {
@@ -123,14 +176,15 @@ pub fn set_rows_to_saved<K: MapKey, const N: usize, O>(
         place: row.place,
         value: Vec::new(),
     };
-    let saved = if set.is_settled() {
-        SavedRows::Moved {
-            removed: set.rows_removed().map(|k| key_text(key(k))).collect(),
-            put: set.rows_put().map(row).collect(),
-        }
+    let moved = if set.is_settled() {
+        room.moved(
+            set.rows_removed().map(|k| key_text(key(k))),
+            set.rows_put().map(row),
+        )
     } else {
-        SavedRows::Whole(set.rows().map(row).collect())
+        None
     };
+    let saved = moved.unwrap_or_else(|| SavedRows::Whole(set.rows().map(row).collect()));
     SavedTable::of(table, set.len(), saved)
 }
 
@@ -441,7 +495,12 @@ mod tests {
     type Tags = BoundedSet<String, 3, Rows>;
 
     fn saved<O>(map: &BoundedMap<u32, i32, 3, Rows, O>) -> SavedTable {
-        map_rows_to_saved("seats", map, u32::to_saved, i32::to_saved)
+        let mut room = MovedRoom::ENDLESS;
+        saved_within(&mut room, map)
+    }
+
+    fn saved_within<O>(room: &mut MovedRoom, map: &BoundedMap<u32, i32, 3, Rows, O>) -> SavedTable {
+        map_rows_to_saved("seats", map, room, u32::to_saved, i32::to_saved)
     }
 
     fn read<O: MapOrder<u32>>(
@@ -505,6 +564,47 @@ mod tests {
         assert_eq!(put, [row("7", 1, "6"), row("4", 2, "1")]);
     }
 
+    /// A table gives what moved while the save has room for it, by the rows and by their bytes, a
+    /// removed row counting as one put does, and is given whole past that, using none of the room;
+    /// the tables of a save use one room up. Red if a table past the room gives what moved, which
+    /// one transaction would then hold, or if each table has the room to itself.
+    #[test]
+    fn a_table_that_moved_more_than_there_is_room_for_is_given_whole() {
+        let mut seats = Seats::with_seed(crate::map_seed());
+        for key in [1, 2, 3] {
+            assert_eq!(seats.put(key, 10), PutOutcome::Inserted);
+        }
+        seats.settle();
+        assert_eq!(seats.remove(&1), RemoveOutcome::Removed);
+        assert_eq!(seats.put(2, 20), PutOutcome::Replaced);
+        // Two rows, of one byte and of three.
+        let within = |rows, bytes| {
+            let mut room = MovedRoom { rows, bytes };
+            let moved = matches!(
+                saved_within(&mut room, &seats).saved,
+                SavedRows::Moved { .. }
+            );
+            (moved, room.rows, room.bytes)
+        };
+        assert_eq!(within(2, 4), (true, 0, 0));
+        assert_eq!(within(1, 4), (false, 1, 4));
+        assert_eq!(within(2, 3), (false, 2, 3));
+        assert_eq!(within(0, 0), (false, 0, 0));
+
+        let mut room = MovedRoom { rows: 3, bytes: 99 };
+        assert!(matches!(
+            saved_within(&mut room, &seats).saved,
+            SavedRows::Moved { .. }
+        ));
+        assert_eq!(
+            saved_within(&mut room, &seats).saved,
+            SavedRows::Whole(vec![row("2", 1, "20"), row("3", 2, "10")])
+        );
+        seats.settle();
+        let mut none = MovedRoom { rows: 0, bytes: 0 };
+        assert!(!saved_within(&mut none, &seats).has_moved());
+    }
+
     /// The rows of a set are its keys, with no value, and are put together into the array a saved
     /// state holds a set as; a map's into the array of its entries. Red if a set's row is read back
     /// as an entry of a map.
@@ -514,7 +614,8 @@ mod tests {
         for tag in ["blue", "a \"b\""] {
             assert_eq!(tags.put(tag.to_string()), PutOutcome::Inserted);
         }
-        let given = set_rows_to_saved("tags", &tags, String::to_saved);
+        let mut room = MovedRoom::ENDLESS;
+        let given = set_rows_to_saved("tags", &tags, &mut room, String::to_saved);
         let SavedRows::Whole(rows) = &given.saved else {
             panic!("no store holds the set");
         };

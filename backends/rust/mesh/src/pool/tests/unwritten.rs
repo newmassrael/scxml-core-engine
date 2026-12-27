@@ -277,7 +277,7 @@ fn put<F: SessionFactory<Wire, Clock>>(pool: &Pool<F, Wire, Clock>, asked: &str,
 }
 
 /// What clients of the door were answered since the last call.
-fn answers(wire: &Wire) -> Vec<String> {
+pub(super) fn answers(wire: &Wire) -> Vec<String> {
     wire.take()
         .into_iter()
         .filter(|sent| sent.peer == "requester")

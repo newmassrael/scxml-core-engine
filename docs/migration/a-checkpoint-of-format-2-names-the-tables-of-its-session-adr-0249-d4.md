@@ -18,4 +18,5 @@ machine is kept by its rows yet, so no pool writes format 2.
   the rows its store holds.
 - For a machine of your own that keeps tables by their rows, implement `SessionMachine::save_rows` and
   `settle_tables`, and `SessionFactory::restore_rows`, over `map_rows_to_saved`, `set_rows_to_saved` and their readers in
-  `sce_rust_runtime::saved_state`.
+  `sce_rust_runtime::saved_state`. Hand each table the one `MovedRoom` `save_rows` is given: a table that moved more
+  than is left of it is given whole.

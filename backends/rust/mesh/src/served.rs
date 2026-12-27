@@ -58,7 +58,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use sce_rust_runtime::saved_state::{
-    PersistentPolicy, SavedState, SavedTable, StateRefusal, TablePlaces,
+    MovedRoom, PersistentPolicy, SavedState, SavedTable, StateRefusal, TablePlaces,
 };
 use sce_rust_runtime::{Engine, SceClock};
 use sce_rust_session_store::Tenure;
@@ -294,8 +294,12 @@ where
     }
 
     /// The generated `save_rows_at` at the instant [`Self::save`] saves at.
-    fn save_rows(&self, _wall_now_ms: u64) -> Result<(SavedState, Vec<SavedTable>), String> {
-        P::save_rows_at(&self.engine, self.engine.now_ms())
+    fn save_rows(
+        &self,
+        _wall_now_ms: u64,
+        room: MovedRoom,
+    ) -> Result<(SavedState, Vec<SavedTable>), String> {
+        P::save_rows_at(&self.engine, self.engine.now_ms(), room)
             .map_err(|refusal| refusal.reason().to_string())
     }
 

@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::json_nodes::{self, Bounds, READ_COMPLETE, READ_NONE};
-use sce_rust_runtime::saved_state::{PersistentPolicy, SavedRows, SavedState};
+use sce_rust_runtime::saved_state::{MovedRoom, PersistentPolicy, SavedRows, SavedState};
 use sce_rust_runtime::{json, sce_string_from_str, Engine, EventMetadata, SceClock};
 use sce_rust_tests::integration::directory_by_rows::provider_sm::{
     ProviderDeployment, ProviderPolicy,
@@ -77,7 +77,8 @@ impl Written {
 
 /// What `engine`, whose store holds its tables as they stood, gives it now; the store then holds that.
 fn write<P: PersistentPolicy>(engine: &mut Engine<P>) -> Written {
-    let (beside, tables) = P::save_rows_at(engine, AT_MS).expect("saves by rows");
+    let (beside, tables) =
+        P::save_rows_at(engine, AT_MS, MovedRoom::ENDLESS).expect("saves by rows");
     P::settle_tables(engine);
     let moved = tables
         .iter()

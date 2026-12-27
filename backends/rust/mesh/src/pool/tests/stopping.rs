@@ -258,7 +258,7 @@ fn a_run_that_waited_for_a_stop_loads_nothing() {
     let report = pool.stop(Instant::now() + Duration::from_secs(30));
     assert_eq!(report.saved, rooms, "{:?}", report.not_saved);
     // The run took the slot from the table before the stop, and has its lock only now.
-    let ran = pool.run_held(&slot, &mut hold(&slot.live));
+    let ran = pool.run_held(&slot, &mut hold(&slot.live), &no_deadline);
     assert_eq!(ran, Ran::Done);
     assert!(hold(&slot.live).is_none(), "the session was loaded again");
     assert!(store.is_free(&rooms[0], &clock));

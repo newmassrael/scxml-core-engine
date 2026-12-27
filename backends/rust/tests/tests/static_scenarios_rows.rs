@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use sce_rust_runtime::saved_state::{
-    table_of_rows, PersistentPolicy, SavedRows, SavedState, SavedTable, TablePlaces,
+    table_of_rows, MovedRoom, PersistentPolicy, SavedRows, SavedState, SavedTable, TablePlaces,
 };
 use sce_rust_runtime::{json, Engine, SceClock};
 use sce_rust_scenarios::{replay_with_hosts, Hosts};
@@ -156,7 +156,8 @@ fn replay_by_rows<P: PersistentPolicy>(policy: fn() -> P, assigned: &[&str], sce
     replay_with_hosts(
         Box::new(Engine::new(policy())),
         |engine| {
-            let (beside, moved) = P::save_rows_at(engine, 0).expect("saves by rows");
+            let (beside, moved) =
+                P::save_rows_at(engine, 0, MovedRoom::ENDLESS).expect("saves by rows");
             let tables = written(&base.borrow(), &moved, restored.get(), assigned);
             let whole = P::save_at(engine, 0).expect("saves whole");
             let (together, _) = put_together(beside.clone(), &tables);

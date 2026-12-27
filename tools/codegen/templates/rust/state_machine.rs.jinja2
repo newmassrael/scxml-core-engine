@@ -1609,11 +1609,13 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ enum.ty }} {
    or a set (`value_parts`) is written and read by the same rule one level down,
    each inner map held to its own bound and read under a seed of its own, as every
    map a saved state restores is. A table a store keeps by its rows (docs/adr/0249,
-   D3) is written as the rows of `table` that moved, and read with the places its
-   rows have in the store, `places`: each key and value in the same form. #}
+   D3) is written as the rows of `table` that moved, as far as the `room` of the
+   function it stands in goes, and read with the places its rows have in the
+   store, `places`: each key and value in the same form. #}
 {% macro saved_keyed_writer(held, parts, table=none) -%}
 {% set to = ('_rows_to_saved("' ~ table ~ '", ') if table else "_to_saved(" %}
-{%- if parts.of_set %}::sce_rust_runtime::saved_state::set{{ to }}{{ held }}, {{ saved_part_writer(parts.key_bytes, parts.key_crossing) }}){% else %}::sce_rust_runtime::saved_state::map{{ to }}{{ held }}, {{ saved_part_writer(parts.key_bytes, parts.key_crossing) }}, {% if parts.value_parts %}|part| {{ saved_keyed_writer("part", parts.value_parts) }}{% else %}{{ saved_part_writer(parts.value_bytes, parts.value_crossing) }}{% endif %}){% endif %}
+{% set within = "room, " if table else "" %}
+{%- if parts.of_set %}::sce_rust_runtime::saved_state::set{{ to }}{{ held }}, {{ within }}{{ saved_part_writer(parts.key_bytes, parts.key_crossing) }}){% else %}::sce_rust_runtime::saved_state::map{{ to }}{{ held }}, {{ within }}{{ saved_part_writer(parts.key_bytes, parts.key_crossing) }}, {% if parts.value_parts %}|part| {{ saved_keyed_writer("part", parts.value_parts) }}{% else %}{{ saved_part_writer(parts.value_bytes, parts.value_crossing) }}{% endif %}){% endif %}
 {%- endmacro %}
 {% macro saved_keyed_reader(saved, what, parts, place=none, judged=none, places=none) -%}
 {% set judge_read = ("_judge(::core::marker::PhantomData::<" ~ judged ~ ">, ") if judged else "_from_saved(" %}
@@ -1886,8 +1888,9 @@ pub trait {{ machine_name }}Persist: Sized {
     /// [`save_at`](Self::save_at) of a machine whose tables a store keeps by
     /// their rows (docs/adr/0249, D3): the state without its tables, and of each
     /// table what moved in it since the store was last known to hold it, every
-    /// row of one no store is known to hold.
-    fn save_rows_at(&self, wall_now_ms: u64) -> Result<(::sce_rust_runtime::saved_state::SavedState, Vec<::sce_rust_runtime::saved_state::SavedTable>), ::sce_rust_runtime::saved_state::StateRefusal>;
+    /// row of one no store is known to hold and of one that moved more than
+    /// `room` has left.
+    fn save_rows_at(&self, wall_now_ms: u64, room: ::sce_rust_runtime::saved_state::MovedRoom) -> Result<(::sce_rust_runtime::saved_state::SavedState, Vec<::sce_rust_runtime::saved_state::SavedTable>), ::sce_rust_runtime::saved_state::StateRefusal>;
 
     /// The store holds every row of the machine's tables as they stand: what
     /// the next [`save_rows_at`](Self::save_rows_at) gives is counted from
@@ -2018,8 +2021,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
         ]
     }
 
-    /// Of each table what moved in it since a store was last known to hold it.
-    fn saved_tables(&self) -> Vec<::sce_rust_runtime::saved_state::SavedTable> {
+    /// Of each table what moved in it since a store was last known to hold it,
+    /// as far as `room` goes for all of them.
+    fn saved_tables(&self, room: &mut ::sce_rust_runtime::saved_state::MovedRoom) -> Vec<::sce_rust_runtime::saved_state::SavedTable> {
         vec![
 {% for field in tables_by_rows %}
             {{ saved_keyed_writer("&self." ~ field.name, field.saved_map, field.id) }},
@@ -2180,9 +2184,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Persist for Engine<{{ machine_n
     }
 {% if tables_by_rows %}
 
-    fn save_rows_at(&self, wall_now_ms: u64) -> Result<(::sce_rust_runtime::saved_state::SavedState, Vec<::sce_rust_runtime::saved_state::SavedTable>), ::sce_rust_runtime::saved_state::StateRefusal> {
+    fn save_rows_at(&self, wall_now_ms: u64, mut room: ::sce_rust_runtime::saved_state::MovedRoom) -> Result<(::sce_rust_runtime::saved_state::SavedState, Vec<::sce_rust_runtime::saved_state::SavedTable>), ::sce_rust_runtime::saved_state::StateRefusal> {
         let state = {{ saved_state_with("self.policy().saved_variables_beside_tables()") }}?;
-        Ok((state, self.policy().saved_tables()))
+        Ok((state, self.policy().saved_tables(&mut room)))
     }
 
     fn settle_tables(&mut self) {
@@ -2313,8 +2317,9 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
     fn save_rows_at(
         engine: &Engine<Self>,
         wall_now_ms: u64,
+        room: ::sce_rust_runtime::saved_state::MovedRoom,
     ) -> Result<(::sce_rust_runtime::saved_state::SavedState, Vec<::sce_rust_runtime::saved_state::SavedTable>), ::sce_rust_runtime::saved_state::StateRefusal> {
-        <Engine<Self> as {{ machine_name }}Persist>::save_rows_at(engine, wall_now_ms)
+        <Engine<Self> as {{ machine_name }}Persist>::save_rows_at(engine, wall_now_ms, room)
     }
 
     fn settle_tables(engine: &mut Engine<Self>) {

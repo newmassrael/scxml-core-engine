@@ -165,6 +165,10 @@
 //! by the wall clock, whatever else the host's thread is held up by, so a host
 //! that has more than a few sessions renews them on a thread that does nothing
 //! else, and sleeps until [`Pool::next_due_ms`] on the one it wakes them on.
+//! A host whose store keeps the tables of sessions by their rows calls
+//! [`Pool::let_rows_go`] too, which deletes a piece of the rows no session has
+//! any more; a table too large for one write is put in the store by pieces
+//! (module `staging`).
 //!
 //! The pool reports what it does through the metrics port its committer
 //! reports to (docs/adr/0109, D16; [`Pool::observed`]): the sessions it holds
@@ -239,7 +243,7 @@ use sce_forge_runtime::codec::SceCursor;
 use sce_rust_metrics::{Counter, Eviction, Gauge, Metrics, PoolShed, RestoredFrom};
 use sce_rust_runtime::journal::JournalEntry;
 use sce_rust_runtime::json::{self, Value};
-use sce_rust_runtime::saved_state::{SavedInvokes, SavedState, SavedTable, TablePlaces};
+use sce_rust_runtime::saved_state::{MovedRoom, SavedInvokes, SavedState, SavedTable, TablePlaces};
 use sce_rust_runtime::{Follower, ObservedChange, Principal, RevokedPerson};
 use sce_rust_session_store::{
     AcquireError, Actor, Append, Appended, Change, Conflict, Due, Ended, Enqueue, Expired, Fact,
@@ -272,6 +276,7 @@ use slot::{Door, Full, KeyLease};
 mod follow;
 mod queue;
 mod reader;
+mod staging;
 
 pub use follow::{FOLLOW_PAGE, FOLLOW_WINDOW, JOURNAL_ORIGIN_TYPE};
 pub use queue::{QUEUE_PAGE, QUEUE_WINDOW};
@@ -312,9 +317,14 @@ pub trait SessionMachine: Send {
 
     /// [`Self::save`] of a machine whose tables the store keeps by their rows (docs/adr/0249): its
     /// state without them, and what moved of each since the last [`Self::settle_tables`], every
-    /// table named. The generated machine's `PersistentPolicy::save_rows_at`. A machine kept whole
-    /// has none.
-    fn save_rows(&self, wall_now_ms: u64) -> Result<(SavedState, Vec<SavedTable>), String> {
+    /// table named, as far as `room` goes for all of them; one that moved more is given whole. The
+    /// generated machine's `PersistentPolicy::save_rows_at`. A machine kept whole has none.
+    fn save_rows(
+        &self,
+        wall_now_ms: u64,
+        room: MovedRoom,
+    ) -> Result<(SavedState, Vec<SavedTable>), String> {
+        let _ = room;
         self.save(wall_now_ms).map(|state| (state, Vec::new()))
     }
 
@@ -1322,7 +1332,7 @@ enum Checkpointed {
     /// sealed. The store was asked for nothing, so its run goes on, unsaved.
     NotMade,
     /// The store was away, for this reason, and the next session's save would wait as long
-    /// (docs/adr/0248, D4). It is unsaved, and what it made held, until a later write keeps it: one
+    /// (docs/adr/0248, D4); or the stop that saves it had no time left. It is unsaved, and what it made held, until a later write keeps it: one
     /// over the version this one was made over, which the store refuses if it kept this one after
     /// all.
     Away(String),
@@ -1561,6 +1571,8 @@ where
     stopped: sync::AtomicBool,
     /// The serial of the last slot the pool made (`Pool::new_slot`).
     slots_made: AtomicU64,
+    /// How much of the rows of tables it writes at once (docs/adr/0249, D10).
+    extents: staging::Extents,
     /// Held by the one pass over the leases there is ([`Pool::renew_leases`]).
     renewing: sync::Mutex<()>,
     /// Where each pass that ended at a store that was away goes on.
@@ -1853,6 +1865,7 @@ where
             stopped: sync::AtomicBool::new(false),
             slots_made: AtomicU64::new(0),
             renewing: sync::Mutex::new(()),
+            extents: staging::Extents::SHARED,
             left_off: Mutex::new(LeftOff::default()),
             journal: None,
             reader: sync::Mutex::new(reader::Reader::new()),
@@ -2469,14 +2482,16 @@ where
             return Ran::Done;
         };
         let mut live = hold(&slot.live);
-        self.run_held(&slot, &mut live)
+        self.run_held(&slot, &mut live, &no_deadline)
     }
 
-    /// [`Self::run`] of `slot`'s session, which its caller holds as `live`.
+    /// [`Self::run`] of `slot`'s session, which its caller holds as `live`, its save going on while
+    /// `in_time` ([`Self::checkpoint`]).
     fn run_held(
         &self,
         slot: &SharedSlot<F::Machine, T, E>,
         live: &mut Option<Live<F::Machine, T, E>>,
+        in_time: &dyn Fn() -> bool,
     ) -> Ran {
         loop {
             if live.is_none() {
@@ -2501,7 +2516,7 @@ where
             let Some(session) = live.as_mut() else {
                 return Ran::Done;
             };
-            match self.serve(slot, session) {
+            match self.serve(slot, session, in_time) {
                 Served::Waiting => return Ran::Done,
                 Served::Unsaved(kind) => return Ran::failed(kind),
                 Served::Finished => {
@@ -2736,52 +2751,71 @@ where
         due.sort_by_key(|(since, ..)| *since);
         let mut lost = Vec::new();
         for together in due.chunks(RENEWED_TOGETHER) {
-            let held: Vec<HeldLease<'_>> = together
+            let held: Vec<(u64, &Slot<F::Machine, T, E>)> = together
                 .iter()
-                .map(|(_, fence, slot)| HeldLease {
-                    key: &slot.key,
-                    fence: *fence,
-                })
+                .map(|(_, fence, slot)| (*fence, &**slot))
                 .collect();
-            // Read before the store is asked: a lease counts from here, however
-            // long the store then takes.
-            let (now, monotonic) = self.clocks_now();
-            let decided = match self.store.renew_many(&held, self.config.lease_ttl_ms, now) {
-                Ok(decided) => decided,
-                Err(failure) => {
-                    if self.away(None, failure).is_some() {
-                        break;
-                    }
-                    continue;
-                }
-            };
-            for ((_, fence, slot), decided) in together.iter().zip(decided) {
-                match decided {
-                    Ok(_) => {
-                        let mut lease = hold(&slot.lease);
-                        lease.renewed(*fence, now);
-                        lease.asked_at(*fence, monotonic);
-                    }
-                    Err(LeaseError::Lost(why)) => {
-                        // Given up while the store worked: refused, and nobody's loss.
-                        if !hold(&slot.lease).refused(*fence) {
-                            continue;
-                        }
-                        self.metrics().count(Counter::LeaseRenewalsRefused, 1);
-                        self.error(PoolError::LeaseLost {
-                            key: slot.key.clone(),
-                            reason: why.to_string(),
-                        });
-                        lost.push(slot.key.clone());
-                    }
-                    Err(LeaseError::Failed(failure)) => self.error(PoolError::Store {
-                        key: Some(slot.key.clone()),
-                        failure,
-                    }),
-                }
+            match self.renew_together(&held) {
+                Ok(refused) => lost.extend(refused),
+                Err(_) => break,
             }
         }
         lost
+    }
+
+    /// Renew `held`, leases by the fence each is held by, in one transaction:
+    /// the keys of those that were lost, or why the store was away, when it
+    /// was, told to the host.
+    fn renew_together(
+        &self,
+        held: &[(u64, &Slot<F::Machine, T, E>)],
+    ) -> Result<Vec<String>, String> {
+        let asked: Vec<HeldLease<'_>> = held
+            .iter()
+            .map(|(fence, slot)| HeldLease {
+                key: &slot.key,
+                fence: *fence,
+            })
+            .collect();
+        // Read before the store is asked: a lease counts from here, however
+        // long the store then takes.
+        let (now, monotonic) = self.clocks_now();
+        let decided = match self.store.renew_many(&asked, self.config.lease_ttl_ms, now) {
+            Ok(decided) => decided,
+            Err(failure) => {
+                return match self.away(None, failure) {
+                    Some(reason) => Err(reason),
+                    None => Ok(Vec::new()),
+                }
+            }
+        };
+        let mut lost = Vec::new();
+        for ((fence, slot), decided) in held.iter().zip(decided) {
+            match decided {
+                Ok(_) => {
+                    let mut lease = hold(&slot.lease);
+                    lease.renewed(*fence, now);
+                    lease.asked_at(*fence, monotonic);
+                }
+                Err(LeaseError::Lost(why)) => {
+                    // Given up while the store worked: refused, and nobody's loss.
+                    if !hold(&slot.lease).refused(*fence) {
+                        continue;
+                    }
+                    self.metrics().count(Counter::LeaseRenewalsRefused, 1);
+                    self.error(PoolError::LeaseLost {
+                        key: slot.key.clone(),
+                        reason: why.to_string(),
+                    });
+                    lost.push(slot.key.clone());
+                }
+                Err(LeaseError::Failed(failure)) => self.error(PoolError::Store {
+                    key: Some(slot.key.clone()),
+                    failure,
+                }),
+            }
+        }
+        Ok(lost)
     }
 
     /// Save and drop every session that has had no event for `idle_ms`, holds
@@ -2844,7 +2878,7 @@ where
         let Some(session) = live.as_mut() else {
             return Evicted::stays(None);
         };
-        match self.checkpoint(slot, session, now, Take::Clean) {
+        match self.checkpoint(slot, session, now, Take::Clean, &no_deadline) {
             Checkpointed::Saved | Checkpointed::Unchanged => {}
             // Not saved: dropped, it would be lost.
             Checkpointed::NotMade | Checkpointed::Refused => return Evicted::stays(None),
@@ -2875,7 +2909,8 @@ where
             // not clean replaces it now, so that a restore after a crash
             // still tells the peers an envelope may have been lost.
             session.dirty = true;
-            return Evicted::stays(match self.checkpoint(slot, session, now, Take::IfChanged) {
+            let again = self.checkpoint(slot, session, now, Take::IfChanged, &no_deadline);
+            return Evicted::stays(match again {
                 // Unsaved, it is saved by the run the input brings.
                 Checkpointed::Saved
                 | Checkpointed::Unchanged
@@ -3433,7 +3468,7 @@ where
                 if !self.has_work(&slot, live.as_ref()) {
                     continue;
                 }
-                if !in_time() || self.run_held(&slot, &mut live) == Ran::StoreAway {
+                if !in_time() || self.run_held(&slot, &mut live, in_time) == Ran::StoreAway {
                     return;
                 }
                 ran = true;
@@ -3478,7 +3513,7 @@ where
         let mut ended: Option<String> = None;
         while !left.is_empty() {
             if ended.is_none() && !in_time() {
-                ended = Some("the deadline of the stop passed".to_string());
+                ended = Some(staging::OUT_OF_TIME.to_string());
             }
             let mut together = Vec::new();
             let mut running = VecDeque::new();
@@ -3508,7 +3543,7 @@ where
             }
             left.append(&mut running);
             if !together.is_empty() {
-                ended = self.save_together(together, &mut report);
+                ended = self.save_together(together, &mut report, in_time);
             } else if ended.is_some() {
                 // Only those another thread runs are left.
                 for slot in left.drain(..) {
@@ -3524,7 +3559,8 @@ where
 
     /// Save each session of `stopping` in one transaction, let go of each, saved or not, and give
     /// back in one more the leases of those the store answered for (docs/adr/0248, D6). Answers why
-    /// the store was away, when it was: it is then asked for nothing more, and the leases run out.
+    /// the store was away, when it was, or that the rows of a session were still being put in it
+    /// when `in_time` was over: it is then asked for nothing more, and the leases run out.
     ///
     /// Each session's lock is held until its inbox is closed, so that a run that waits for it does
     /// not load the session again under the lease that was given back.
@@ -3532,6 +3568,7 @@ where
         &self,
         stopping: Vec<StoppingSession<'_, F::Machine, T, E>>,
         report: &mut StopReport,
+        in_time: &dyn Fn() -> bool,
     ) -> Option<String> {
         let now = self.wall_now();
         let mut away: Option<String> = None;
@@ -3540,7 +3577,13 @@ where
         for mut stopping in stopping {
             let made = match &away {
                 Some(reason) => Err(Checkpointed::Away(reason.clone())),
-                None => self.seal(stopping.slot, &mut stopping.session, now, Take::Clean),
+                None => self.seal(
+                    stopping.slot,
+                    &mut stopping.session,
+                    now,
+                    Take::Clean,
+                    in_time,
+                ),
             };
             let made = match made {
                 Ok((checkpoint, write)) => {
@@ -4222,9 +4265,14 @@ where
     /// Apply what `slot`'s inbox holds to `session`, then what is due and
     /// what was posted to its machine, taking a checkpoint after each input
     /// that took an envelope in or ran a macrostep.
-    fn serve(&self, slot: &Slot<F::Machine, T, E>, session: &mut Live<F::Machine, T, E>) -> Served {
+    fn serve(
+        &self,
+        slot: &Slot<F::Machine, T, E>,
+        session: &mut Live<F::Machine, T, E>,
+        in_time: &dyn Fn() -> bool,
+    ) -> Served {
         loop {
-            let served = self.serve_turn(slot, session);
+            let served = self.serve_turn(slot, session, in_time);
             // docs/adr/0243, D5: a delayed send that came due, or the answer of a call, which no
             // input of the inbox is, can bring the configuration to a state that takes a journal
             // whose entry waits there. The entry is handed at that macrostep's end, in this run:
@@ -4245,6 +4293,7 @@ where
         &self,
         slot: &Slot<F::Machine, T, E>,
         session: &mut Live<F::Machine, T, E>,
+        in_time: &dyn Fn() -> bool,
     ) -> Served {
         let key = slot.key.as_str();
         // Whether what the machine was told before the next entry has run.
@@ -4454,7 +4503,7 @@ where
             // A provisional session is written once its first run ends, and
             // only if its machine is still running then (docs/adr/0109, D1).
             if !session.provisional {
-                match self.checkpoint(slot, session, now, Take::IfChanged) {
+                match self.checkpoint(slot, session, now, Take::IfChanged, in_time) {
                     Checkpointed::Saved | Checkpointed::Unchanged | Checkpointed::NotMade => {}
                     Checkpointed::Away(_) => return Served::Unsaved(FailureKind::Away),
                     Checkpointed::Refused => return Served::Unsaved(FailureKind::Refused),
@@ -4475,7 +4524,7 @@ where
             if self.drive(key, session, calls, now) {
                 session.last_active_ms = now;
             }
-            match self.checkpoint(slot, session, now, Take::IfChanged) {
+            match self.checkpoint(slot, session, now, Take::IfChanged, in_time) {
                 Checkpointed::Saved | Checkpointed::Unchanged | Checkpointed::NotMade => {}
                 Checkpointed::Away(_) => return Served::Unsaved(FailureKind::Away),
                 Checkpointed::Refused => return Served::Unsaved(FailureKind::Refused),
@@ -4567,8 +4616,9 @@ where
         session: &mut Live<F::Machine, T, E>,
         now: u64,
         take: Take,
+        in_time: &dyn Fn() -> bool,
     ) -> Checkpointed {
-        match self.seal(slot, session, now, take) {
+        match self.seal(slot, session, now, take, in_time) {
             Ok((sealed, write)) => {
                 let written = self.committer.write_held(&slot.key, write);
                 self.conclude(slot, session, sealed, written)
@@ -4582,13 +4632,16 @@ where
     /// write that keeps them, over the version the session was read at and
     /// under the key's lease, appending what the checkpoint holds for a durable
     /// client to its outbox; or what became of the session, when there is
-    /// nothing to write or no checkpoint could be made.
+    /// nothing to write or no checkpoint could be made. The rows of a table too
+    /// large for that write are put in the store beforehand, piece by piece,
+    /// while `in_time` (docs/adr/0249, D10; [`staging`]).
     fn seal(
         &self,
         slot: &Slot<F::Machine, T, E>,
         session: &mut Live<F::Machine, T, E>,
         now: u64,
         take: Take,
+        in_time: &dyn Fn() -> bool,
     ) -> Result<(SealedCheckpoint, HeldWrite), Checkpointed> {
         if session.machine.finished() || (take == Take::IfChanged && !session.dirty) {
             return Err(Checkpointed::Unchanged);
@@ -4609,7 +4662,7 @@ where
         // Known again once this save is answered as made (docs/adr/0248, D2): until then the store
         // may hold this checkpoint or the one before it.
         let kept = session.kept.take();
-        let (state, saved_tables) = match session.machine.save_rows(now) {
+        let (state, saved_tables) = match session.machine.save_rows(now, self.extents.room()) {
             Ok(saved) => saved,
             Err(reason) => return Err(not_made(reason)),
         };
@@ -4687,6 +4740,7 @@ where
         // or not the write lands, and a later checkpoint holds what this one
         // holds.
         session.sequence = sequence;
+        let moved = self.stage_tables(slot, fence, moved, in_time)?;
         // docs/adr/0109, D10: what the checkpoint holds for a durable client is
         // appended to the client's outbox by the write that keeps it, the
         // transactional outbox: both are durable or neither is.
@@ -4832,9 +4886,18 @@ where
                 self.saved(key, session, sealed.sequence, sealed.keeping);
                 Checkpointed::Saved
             }
+            Err(error) => self.not_kept(slot, error),
+        }
+    }
+
+    /// What became of a checkpoint of `slot`'s session the store answered with `error`, told to the
+    /// host.
+    fn not_kept(&self, slot: &Slot<F::Machine, T, E>, error: WriteError) -> Checkpointed {
+        let key = slot.key.as_str();
+        match error {
             // docs/adr/0113, D5: the run was made under an incarnation that ended, and nothing of
             // it is kept; the session is restored from what the store keeps (`Served::Fenced`).
-            Err(WriteError::Conflict(Conflict::Incarnation { presented, current })) => {
+            WriteError::Conflict(Conflict::Incarnation { presented, current }) => {
                 self.error(PoolError::Fenced {
                     key: key.to_string(),
                     incarnation: presented,
@@ -4842,7 +4905,7 @@ where
                 });
                 Checkpointed::Fenced
             }
-            Err(WriteError::Conflict(conflict)) => {
+            WriteError::Conflict(conflict) => {
                 hold(&slot.lease).lose();
                 let reason = alloc::format!("its save was refused: {conflict}");
                 self.error(PoolError::LeaseLost {
@@ -4851,7 +4914,7 @@ where
                 });
                 Checkpointed::Lost(reason)
             }
-            Err(WriteError::Failed(failure)) => self.unsaved(key, failure),
+            WriteError::Failed(failure) => self.unsaved(key, failure),
         }
     }
 
@@ -5527,7 +5590,8 @@ fn sessions_with_host_starts<M: SessionMachine>(machine: &M, wall_now_ms: u64) -
     }
     let mut ids = Vec::new();
     // Without the tables a store keeps by their rows, which name no session.
-    if let Ok((state, _)) = machine.save_rows(wall_now_ms) {
+    let room = staging::Extents::SHARED.room();
+    if let Ok((state, _)) = machine.save_rows(wall_now_ms, room) {
         gather(&state, &mut ids);
     }
     ids
@@ -5557,6 +5621,11 @@ fn started_again(operation: &OperationIdentity<'_>, state: &SavedState, carried:
         }
         OperationIdentity::Fact(made) => carried.contains(&made.position),
     }
+}
+
+/// The time a save has that no stop makes: as long as it takes.
+fn no_deadline() -> bool {
+    true
 }
 
 /// The fence of the lease `slot` holds, if it holds one.
@@ -5721,7 +5790,7 @@ mod tests {
     use sce_rust_runtime::saved_state::{SavedAct, SavedHostSend, SavedInvokes, SavedSend};
     use sce_rust_runtime::{HostInvokeRequest, HostSendRequest};
     use sce_rust_session_store::{
-        Change, Due, Lease, MemoryStore, Stored, ValueStore, Write, Written,
+        Change, Due, Lease, MemoryStore, Stage, Staged, Stored, ValueStore, Write, Written,
     };
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::Condvar;
@@ -7858,8 +7927,12 @@ mod tests {
         failing_removals: AtomicBool,
         unanswered: AtomicBool,
         /// What each save it was asked for did to the tables of its session (docs/adr/0249), one
-        /// that failed included, in the order asked.
+        /// that failed included, in the order asked; and each piece of a table it was given to
+        /// stage, as a save of its own.
         tables: Mutex<Vec<Vec<String>>>,
+        /// What is done as a piece is asked for, before it is staged, by how many were before it.
+        at_piece: Mutex<Option<Box<dyn Fn(usize) + Send>>>,
+        pieces: AtomicU64,
     }
 
     impl SessionStore for Flaky {
@@ -7869,6 +7942,22 @@ mod tests {
 
         fn load(&self, key: &str) -> Result<Option<sce_rust_session_store::Loaded>, Failure> {
             self.inner.load(key)
+        }
+
+        fn stage(&self, key: &str, stage: &Stage<'_>) -> Result<Staged, WriteError> {
+            lock(&self.tables).push(vec![keeping_rows::told_of(stage)]);
+            let before = self.pieces.fetch_add(1, Ordering::SeqCst);
+            if let Some(at_piece) = &*lock(&self.at_piece) {
+                at_piece(usize::try_from(before).unwrap_or(usize::MAX));
+            }
+            if self.failing.load(Ordering::SeqCst) {
+                return Err(Failure::new("the medium is down").into());
+            }
+            self.inner.stage(key, stage)
+        }
+
+        fn let_go(&self, now_ms: u64, limit: usize) -> Result<bool, Failure> {
+            self.inner.let_go(now_ms, limit)
         }
 
         fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {

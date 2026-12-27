@@ -60,7 +60,7 @@ mod tables;
 
 pub use tables::{
     map_rows_read_into, map_rows_to_saved, set_rows_read_into, set_rows_to_saved, settled_places,
-    table_of_rows, SavedRow, SavedRows, SavedTable, TablePlaces,
+    table_of_rows, MovedRoom, SavedRow, SavedRows, SavedTable, TablePlaces,
 };
 
 use core::fmt;
@@ -98,12 +98,15 @@ pub trait PersistentPolicy: StatePolicy {
 
     /// [`save_at`](Self::save_at) of a machine whose tables a store keeps by
     /// their rows (docs/adr/0249, D3): the state without those variables, and
-    /// of each what moved in it since the store was last known to hold it. A
-    /// machine built to be kept whole gives its whole state and no table.
+    /// of each what moved in it since the store was last known to hold it, as
+    /// far as `room` goes for all of them, and every row past it. A machine
+    /// built to be kept whole gives its whole state and no table.
     fn save_rows_at(
         engine: &Engine<Self>,
         wall_now_ms: u64,
+        room: MovedRoom,
     ) -> Result<(SavedState, Vec<SavedTable>), StateRefusal> {
+        let _ = room;
         Self::save_at(engine, wall_now_ms).map(|state| (state, Vec::new()))
     }
 

@@ -15,7 +15,7 @@
 //! durable client's outbox (docs/adr/0109, D10) is handed the same way
 //! ([`Committer::acknowledge`]) and joins the same batches. A caller that has many writes at once,
 //! a pool that stops (docs/adr/0248, D6), hands them together (`Committer::write_together`), so
-//! that one commit takes them all.
+//! that one commit takes them all, or as few as hold the rows they move.
 //!
 //! No thread of its own runs it: the first caller that finds no commit going on leads one. It
 //! takes everything handed so far, writes it, answers it, and lets the next caller that finds its
@@ -24,7 +24,9 @@
 //! while the one before it was written; alone, a write is committed at once, as it would be
 //! without the committer. So no delay is added, unless the deployment asks for one
 //! (`sessions.commit_delay_us`): a leader then waits that long before it takes its batch, so that
-//! writes arriving in that time join it.
+//! writes arriving in that time join it. A commit moves no more rows of the tables of sessions
+//! than one transaction may, for the other processes that wait for it (docs/adr/0249, D10): the
+//! writes past that are the next commit's.
 //!
 //! The durability of each write is the one it would have had alone: a write is answered only
 //! once the transaction that holds it is durable, and a caller blocks until then, as it would on
@@ -42,11 +44,12 @@ use std::time::{Duration, Instant};
 
 use sce_rust_metrics::{Histogram, Metrics};
 use sce_rust_runtime::saved_state::{SavedRow, SavedRows, SavedTable};
+use sce_rust_session_store::tables::IN_ONE_WRITE;
 use sce_rust_session_store::{
-    ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Enqueue, Fact, FactData,
-    Failure, FailureKind, Generation, Journal, KeptIdentity, Markers, Observed, PersonKey,
-    Published, Read, Row, SessionStore, TableChange, TableRow, TableWrite, Under, ValueWrite,
-    Write, WriteError, Written,
+    ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Enqueue, Extent, Fact,
+    FactData, Failure, FailureKind, Generation, Journal, KeptIdentity, Markers, Observed,
+    PersonKey, Published, Read, Row, SessionStore, Staged, TableChange, TableRow, TableWrite,
+    Under, ValueWrite, Write, WriteError, Written,
 };
 
 /// The committer of one store. See the module documentation.
@@ -84,6 +87,26 @@ impl Queue {
         self.handed.push((ticket, item));
         ticket
     }
+
+    /// Take the items of the next commit from what was handed: all of it, unless they move more
+    /// rows of tables than one transaction may ([`IN_ONE_WRITE`], docs/adr/0249, D10). Then those
+    /// handed first that do not, or the first alone, and the rest is the commit's after it.
+    fn next_batch(&mut self) -> Vec<(u64, Item)> {
+        let mut room = IN_ONE_WRITE;
+        let within = self
+            .handed
+            .iter()
+            .take_while(|(_, item)| match room.less(item.extent()) {
+                Some(less) => {
+                    room = less;
+                    true
+                }
+                None => false,
+            })
+            .count();
+        let rest = self.handed.split_off(within.max(1).min(self.handed.len()));
+        core::mem::replace(&mut self.handed, rest)
+    }
 }
 
 /// One item handed to the committer, owned: the caller that handed it waits, and the leader that
@@ -101,6 +124,20 @@ enum Item {
         through: u64,
         now_ms: u64,
     },
+}
+
+impl Item {
+    /// How much of the rows of tables it moves.
+    fn extent(&self) -> Extent {
+        match self {
+            Item::Write { write, .. } => write
+                .tables
+                .iter()
+                .map(HeldTable::extent)
+                .fold(Extent::NONE, Extent::with),
+            Item::Acknowledge { .. } => Extent::NONE,
+        }
+    }
 }
 
 /// A [`Write`] as the committer holds it, and as a pool that seals many before it hands any holds
@@ -152,6 +189,10 @@ enum HeldTableChange {
     Whole {
         rows: Vec<TableRow>,
     },
+    Staged {
+        number: u64,
+        bound: Vec<u8>,
+    },
     Dropped,
 }
 
@@ -168,8 +209,52 @@ impl HeldTable {
                 TableChange::Whole { rows } => HeldTableChange::Whole {
                     rows: rows.to_vec(),
                 },
+                TableChange::Staged { number, bound } => HeldTableChange::Staged {
+                    number,
+                    bound: bound.to_vec(),
+                },
                 TableChange::Dropped => HeldTableChange::Dropped,
             },
+        }
+    }
+
+    /// The name of the table.
+    pub(crate) fn name(&self) -> &str {
+        &self.table
+    }
+
+    /// Every row of the table, when the write gives it whole.
+    pub(crate) fn whole(&self) -> Option<&[TableRow]> {
+        match &self.change {
+            HeldTableChange::Whole { rows } => Some(rows),
+            HeldTableChange::Moved { .. }
+            | HeldTableChange::Staged { .. }
+            | HeldTableChange::Dropped => None,
+        }
+    }
+
+    /// How much the write moves of the table's rows: none by naming them, or by taking them from the
+    /// session.
+    pub(crate) fn extent(&self) -> Extent {
+        match &self.change {
+            HeldTableChange::Moved { removed, put } => Extent::of(put).with(Extent {
+                rows: removed.len(),
+                bytes: removed.iter().map(Vec::len).sum(),
+            }),
+            HeldTableChange::Whole { rows } => Extent::of(rows),
+            HeldTableChange::Staged { .. } | HeldTableChange::Dropped => Extent::NONE,
+        }
+    }
+
+    /// The table given whole, whose rows were staged as `staged` says (docs/adr/0249, D10): the
+    /// write names them.
+    pub(crate) fn staged(self, staged: Staged) -> Self {
+        HeldTable {
+            change: HeldTableChange::Staged {
+                number: staged.number,
+                bound: staged.bound,
+            },
+            ..self
         }
     }
 
@@ -216,6 +301,10 @@ impl HeldTable {
             change: match &self.change {
                 HeldTableChange::Moved { removed, put } => TableChange::Moved { removed, put },
                 HeldTableChange::Whole { rows } => TableChange::Whole { rows },
+                HeldTableChange::Staged { number, bound } => TableChange::Staged {
+                    number: *number,
+                    bound,
+                },
                 HeldTableChange::Dropped => TableChange::Dropped,
             },
         }
@@ -746,14 +835,14 @@ impl Committer {
         }))
     }
 
-    /// Commit every one of `writes`, each to the session its key names, in one transaction, with
-    /// whatever else is handed meanwhile, and answer each as [`Self::write`] would, in their order
+    /// Commit every one of `writes`, each to the session its key names, in one transaction, or in as
+    /// few as hold the rows of tables they move, with whatever else is handed meanwhile, and answer each as [`Self::write`] would, in their order
     /// (docs/adr/0248, D6).
     pub(crate) fn write_together(
         &self,
         writes: Vec<(String, HeldWrite)>,
     ) -> Vec<Result<Written, WriteError>> {
-        // Handed with the queue held, so that whichever commit takes one takes them all.
+        // Handed with the queue held, so that no commit takes some and leaves room for the others.
         let mut queue = lock(&self.queue);
         let tickets: Vec<u64> = writes
             .into_iter()
@@ -838,13 +927,13 @@ impl Committer {
         }
     }
 
-    /// Lead one commit: wait the delay, take everything handed, write it in one transaction and
-    /// answer each item ([`Leading`]).
+    /// Lead one commit: wait the delay, take everything handed that one transaction may hold
+    /// ([`Queue::next_batch`]), write it in one and answer each item ([`Leading`]).
     fn lead(&self) {
         if !self.delay.is_zero() {
             std::thread::sleep(self.delay);
         }
-        let batch = core::mem::take(&mut lock(&self.queue).handed);
+        let batch = lock(&self.queue).next_batch();
         let mut leading = Leading {
             committer: self,
             tickets: batch.iter().map(|(ticket, _)| *ticket).collect(),
@@ -1151,6 +1240,40 @@ mod tests {
         std::thread::spawn(move || {
             committer.write(key, &Write::put(key.as_bytes(), None, 0, fence))
         })
+    }
+
+    /// docs/adr/0249, D10: a commit takes the writes handed first whose rows one transaction may
+    /// hold, and leaves the rest to the next; one that moves more alone is made alone. Every write
+    /// is answered in its place. Red if a commit takes everything handed, however many rows it
+    /// moves: the saves of another process then wait for all of them at once.
+    #[test]
+    fn a_commit_moves_no_more_rows_than_one_transaction_may() {
+        let store = MemoryStore::new();
+        let gated = Arc::new(Gated::over(store.clone()));
+        gated.open();
+        let committer = committer(&gated, Duration::ZERO);
+        let part = IN_ONE_WRITE.bytes / 4;
+        let writes = [("a", 3), ("b", 1), ("c", 1), ("d", 5), ("e", 0)].map(|(key, parts)| {
+            let rows = [TableRow {
+                key: Vec::new(),
+                place: 0,
+                value: vec![0; parts * part],
+            }];
+            let tables = [TableWrite {
+                table: "accounts",
+                rows: 1,
+                change: TableChange::Whole { rows: &rows },
+            }];
+            let write = Write {
+                tables: &tables,
+                ..Write::put(b"state", None, 0, lease(&store, key).fence)
+            };
+            (key.to_string(), HeldWrite::of(&write).expect("held"))
+        });
+        let answers = committer.write_together(writes.into());
+        assert_eq!(answers.len(), 5);
+        assert!(answers.iter().all(Result::is_ok), "{answers:?}");
+        assert_eq!(gated.batches(), [2, 1, 1, 1]);
     }
 
     /// Wait, at most five seconds, until `holds`; whether it did.

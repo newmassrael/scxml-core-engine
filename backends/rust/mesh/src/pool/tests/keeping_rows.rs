@@ -5,6 +5,7 @@
 //! write carries of them (D3), and the form a session is written in by a build that keeps them so,
 //! or no longer does (D4, D5).
 
+use super::staging::Extents;
 use super::unwritten::{ask, send, sessions_of};
 use super::*;
 use sce_rust_runtime::portable::Rows;
@@ -12,7 +13,7 @@ use sce_rust_runtime::saved_state::{
     map_read_into, map_rows_read_into, map_rows_to_saved, map_to_saved, SavedValue,
 };
 use sce_rust_runtime::BoundedMap;
-use sce_rust_session_store::{TableChange, TableRow};
+use sce_rust_session_store::{Extent, TableChange, TableRow};
 
 /// What `write` does to its table, as a line: the rows of a whole table, or those put (`+`) and
 /// removed (`-`), each row as its key, its value and its place.
@@ -29,9 +30,25 @@ pub(super) fn told(write: &TableWrite<'_>) -> String {
         TableChange::Whole { rows } => core::iter::once("whole".to_string())
             .chain(rows.iter().map(row))
             .collect(),
+        TableChange::Staged { .. } => vec!["staged".to_string()],
         TableChange::Dropped => vec!["dropped".to_string()],
     };
     alloc::format!("{} of {}: {}", write.table, write.rows, said.join(" "))
+}
+
+/// The piece `stage` of a table, as a line: whether it begins one, and the keys of its rows.
+pub(super) fn told_of(stage: &Stage<'_>) -> String {
+    let keys: Vec<String> = stage
+        .rows
+        .iter()
+        .map(|row| String::from_utf8(row.key.clone()).expect("a JSON text"))
+        .collect();
+    let of = if stage.number.is_none() {
+        "begins"
+    } else {
+        "goes on"
+    };
+    alloc::format!("{} {of}: {}", stage.table, keys.join(" "))
 }
 
 /// A build of the directory's document.
@@ -152,9 +169,14 @@ impl SessionMachine for Directory {
         ]))
     }
 
-    fn save_rows(&self, wall_now_ms: u64) -> Result<(SavedState, Vec<SavedTable>), String> {
-        let rows =
-            |name, table: &Table| map_rows_to_saved(name, table, u32::to_saved, u32::to_saved);
+    fn save_rows(
+        &self,
+        wall_now_ms: u64,
+        mut room: MovedRoom,
+    ) -> Result<(SavedState, Vec<SavedTable>), String> {
+        let mut rows = |name, table: &Table| {
+            map_rows_to_saved(name, table, &mut room, u32::to_saved, u32::to_saved)
+        };
         Ok(match self.build {
             Build::Whole => (self.save(wall_now_ms)?, Vec::new()),
             Build::Rows => (
@@ -534,4 +556,202 @@ fn a_migration_that_moves_a_key_moves_its_row_and_one_that_joins_two_is_refused(
         stored(&store),
         (r#"{"people":[[107,1],[103,5],[4,6]]}"#.to_string(), true)
     );
+}
+
+/// [`directories`] that keep the tables by their rows, whose write moves `in_one_write` rows at
+/// most, and whose pieces are of two.
+fn in_pieces(
+    in_one_write: usize,
+    store: &Arc<Flaky>,
+    clock: &Clock,
+) -> (Pool<Directories, Wire, Clock>, Wire) {
+    let (mut pool, wire) = directories(Build::Rows, store, clock);
+    let of = |rows| Extent {
+        rows,
+        bytes: usize::MAX,
+    };
+    pool.extents = Extents {
+        in_one_write: of(in_one_write),
+        piece: of(2),
+    };
+    (pool, wire)
+}
+
+/// The session of `r1` with five people and a team, kept whole by a process that ended, and the
+/// number of requests it was asked.
+fn five_kept_whole(store: &Arc<Flaky>, clock: &Clock) -> u32 {
+    let (pool, wire) = directories(Build::Whole, store, clock);
+    let asked = [
+        r#","put":[1,1],"team":[1,9]"#,
+        r#","put":[2,2]"#,
+        r#","put":[3,3]"#,
+        r#","put":[4,4]"#,
+        r#","put":[5,5]"#,
+    ];
+    for (n, asked) in (1..).zip(asked) {
+        ask(&pool, &wire, asked, n);
+    }
+    moved(store);
+    5
+}
+
+const FIVE: &str = r#"{"people":[[1,1],[2,2],[3,3],[4,4],[5,5]],"teams":[[1,9]]}"#;
+const SIX: &str = r#"{"people":[[1,1],[2,2],[3,3],[4,4],[5,5],[6,6]],"teams":[[1,9]]}"#;
+
+/// The pieces the six people are staged in, and the write that names them.
+const STAGED: [&[&str]; 4] = [
+    &["people begins: 1 2"],
+    &["people goes on: 3 4"],
+    &["people goes on: 5 6"],
+    &["people of 6: staged", "teams of 1: whole 1=9@0"],
+];
+
+/// D10: a table larger than a write may move is put in the store in pieces before the write that
+/// names it, which holds the ones there is room for itself; what moves after it is written as ever.
+/// A run that moves more than a write may gives its table whole, and that is staged as well. The rows
+/// it had before are let go of. Red if a write moves more than its bound, whichever way a table comes
+/// to be given whole, or if a table that is staged is not settled by the write that names it.
+#[test]
+fn a_table_larger_than_a_write_is_staged_before_it() {
+    let (store, clock) = (Arc::new(Flaky::default()), Clock::new());
+    let n = five_kept_whole(&store, &clock);
+    let (pool, wire) = in_pieces(3, &store, &clock);
+    assert_eq!(ask(&pool, &wire, r#","put":[6,6]"#, n + 1), holds(6));
+    assert_eq!(moved(&store), STAGED);
+    assert_eq!(stored(&store), (SIX.to_string(), true));
+
+    assert_eq!(ask(&pool, &wire, r#","remove":6"#, n + 2), holds(5));
+    assert_eq!(moved(&store), [["people of 5: -6"]]);
+    drop(pool);
+
+    let (pool, wire) = in_pieces(1, &store, &clock);
+    let asked = r#","put":[6,6],"remove":2"#;
+    assert_eq!(ask(&pool, &wire, asked, n + 3), holds(5));
+    assert_eq!(
+        moved(&store),
+        [
+            ["people begins: 1 3"],
+            ["people goes on: 4 5"],
+            ["people goes on: 6"],
+            ["people of 5: staged"],
+        ]
+    );
+    let left = r#"{"people":[[1,1],[3,3],[4,4],[5,5],[6,6]],"teams":[[1,9]]}"#;
+    assert_eq!(stored(&store), (left.to_string(), true));
+    assert!(!pool.let_rows_go(), "nothing is left to let go of");
+    assert_eq!(stored(&store), (left.to_string(), true));
+    assert!(pool.take_errors().is_empty());
+}
+
+/// D10: the lease is renewed between two pieces once it is due, by the run that writes them, so a
+/// staging that takes longer than a lease lasts is named under it. Red if the run leaves its lease to
+/// a pass of its host that does not come: it is then taken over before the last piece.
+#[test]
+fn a_lease_is_renewed_between_the_pieces_of_a_table() {
+    let (store, clock) = (Arc::new(Flaky::default()), Clock::new());
+    let n = five_kept_whole(&store, &clock);
+    let (pool, wire) = in_pieces(3, &store, &clock);
+    let begun = clock.at();
+    let passes = clock.clone();
+    *lock(&store.at_piece) = Some(Box::new(move |_| passes.advance(LEASE_TTL_MS - 1)));
+    assert_eq!(ask(&pool, &wire, r#","put":[6,6]"#, n + 1), holds(6));
+    assert!(clock.at() > begun + 2 * LEASE_TTL_MS, "longer than a lease");
+    assert_eq!(moved(&store), STAGED);
+    assert_eq!(stored(&store), (SIX.to_string(), true));
+    assert!(pool.take_errors().is_empty());
+}
+
+/// D10: a run whose lease ends between two pieces, taken over by another process or run out, puts no
+/// other and names none: the session stays what it was and the request unanswered. The rows that
+/// were staged are nobody's and are let go of. Red if a run goes on after its lease was refused, by
+/// the store at a piece or at the renewal before one, or if what it staged is ever found by a load.
+#[test]
+fn a_lease_that_ends_between_two_pieces_ends_the_staging() {
+    for taken_over in [true, false] {
+        let (store, clock) = (Arc::new(Flaky::default()), Clock::new());
+        let n = five_kept_whole(&store, &clock);
+        let (pool, wire) = in_pieces(3, &store, &clock);
+        let (another, passes) = (store.inner.clone(), clock.clone());
+        *lock(&store.at_piece) = Some(Box::new(move |before| {
+            if before == 0 {
+                return;
+            }
+            passes.advance(LEASE_TTL_MS + 1);
+            if taken_over {
+                another
+                    .acquire("r1", "p2", LEASE_TTL_MS, passes.at())
+                    .expect("a lease that ran out is another's to take");
+            }
+        }));
+        assert!(ask(&pool, &wire, r#","put":[6,6]"#, n + 1).is_empty());
+        assert_eq!(moved(&store), STAGED[..2], "no piece after the lease ended");
+        assert_eq!(stored(&store), (FIVE.to_string(), false));
+        assert!(
+            !pool.is_live("r1"),
+            "the session is no longer this process's"
+        );
+        let errors = pool.take_errors();
+        assert!(
+            errors
+                .iter()
+                .any(|error| matches!(error, PoolError::LeaseLost { key, .. } if key == "r1")),
+            "{errors:?}"
+        );
+        assert!(!pool.let_rows_go());
+        assert_eq!(stored(&store), (FIVE.to_string(), false));
+    }
+}
+
+/// D10 and docs/adr/0248, D2: a store that is away between two pieces leaves the session as it was
+/// and its run unsaved, and the next run stages the table from its beginning. Red if a later save goes
+/// on with a number whose pieces it did not put, or if the run is answered before it is kept.
+#[test]
+fn a_store_away_between_two_pieces_leaves_the_session_as_it_was() {
+    let (store, clock) = (Arc::new(Flaky::default()), Clock::new());
+    let n = five_kept_whole(&store, &clock);
+    let (pool, wire) = in_pieces(3, &store, &clock);
+    let away = Arc::clone(&store);
+    *lock(&store.at_piece) = Some(Box::new(move |before| {
+        away.failing.store(before == 1, Ordering::SeqCst);
+    }));
+    assert!(ask(&pool, &wire, r#","put":[6,6]"#, n + 1).is_empty());
+    assert_eq!(moved(&store), STAGED[..2]);
+    assert_eq!(stored(&store), (FIVE.to_string(), false));
+    assert!(pool.is_live("r1"), "an unsaved session stays in memory");
+
+    store.failing.store(false, Ordering::SeqCst);
+    pool.tick();
+    pool.run("r1");
+    assert_eq!(super::unwritten::answers(&wire), holds(6));
+    assert_eq!(moved(&store), STAGED);
+    assert_eq!(stored(&store), (SIX.to_string(), true));
+    // The store holds a hook that holds the store.
+    *lock(&store.at_piece) = None;
+}
+
+/// D10 and docs/adr/0248, D6: a stop whose deadline passes between two pieces puts no other, and
+/// says of the session that it was not saved, which stays as it was. Red if a stop reads its
+/// deadline before the sessions it saves together and not within the save of one.
+#[test]
+fn a_stop_out_of_time_puts_no_further_piece() {
+    let (store, clock) = (Arc::new(Flaky::default()), Clock::new());
+    let n = five_kept_whole(&store, &clock);
+    let (pool, wire) = in_pieces(3, &store, &clock);
+    // A session the store does not hold as it stands, for the stop to save.
+    store.failing.store(true, Ordering::SeqCst);
+    assert!(ask(&pool, &wire, r#","put":[6,6]"#, n + 1).is_empty());
+    store.failing.store(false, Ordering::SeqCst);
+    moved(&store);
+    let before = store.pieces.load(Ordering::SeqCst);
+    let report = pool.stop_while(&|| store.pieces.load(Ordering::SeqCst) == before);
+    assert_eq!(moved(&store), STAGED[..1]);
+    assert_eq!(report.saved, Vec::<String>::new());
+    assert_eq!(
+        report.not_saved,
+        [(
+            "r1".to_string(),
+            "the deadline of the stop passed".to_string()
+        )]
+    );
+    assert_eq!(stored(&store), (FIVE.to_string(), false));
 }
