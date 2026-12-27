@@ -10,6 +10,8 @@
 //   - what it says it read is spelled in plain components, however the
 //     deployment spelled the way to a document, since a reader keys an answer
 //     on the list;
+//   - a machine whose values an operator's file holds (`config_file:`) is
+//     generated with none of them, so one program serves many installations;
 //   - a name the deployment does not declare, a set of documents beside the
 //     server's own and a language no server is written in are refused, and so is
 //     a machine that calls a function a server cannot be given, by the codes a
@@ -23,6 +25,7 @@ use std::process::{Command, Output};
 
 const LEDGER: &str = "tests/server/deployments/ledger/deploy.yaml";
 const JOURNAL: &str = "tests/server/deployments/journal/deploy.yaml";
+const PROVISIONING: &str = "tests/server/deployments/provisioning/deploy.yaml";
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -108,6 +111,56 @@ fn the_root_names_every_module_the_run_wrote() {
         "the machine of another device is no part of the server: {named:?}"
     );
     assert!(written.contains("ledger.config.schema.json"), "{written:?}");
+}
+
+/// The endpoint for provisioning of an installation the build does not know: its
+/// address, the issuer of its persons and the attributes that name them stand in
+/// a file the program reads at its start (docs/adr/0109, D12), so one program is
+/// installed by many. Red if `config_file:` asks the build for a value, or if a
+/// value of an installation is written into the program.
+#[test]
+fn a_provisioning_endpoint_takes_its_issuer_from_the_operators_file() {
+    let authored = std::fs::read_to_string(repo_root().join(PROVISIONING)).expect("the deployment");
+    let (before, values) = authored
+        .split_once("        config:\n")
+        .expect("the deployment gives the values itself");
+    let (_, after) = values
+        .split_once("        bindings:\n")
+        .expect("its bindings stand after them");
+    let scratch = tempfile::tempdir().expect("a directory for the deployment");
+    let deploy = scratch.path().join("deploy.yaml");
+    std::fs::write(
+        &deploy,
+        format!("{before}        config_file: scim.json\n        bindings:\n{after}"),
+    )
+    .expect("the deployment written");
+    let out = scratch.path().join("server");
+    let ran = orchestrate(
+        &deploy.display().to_string(),
+        "provisioning",
+        "rust",
+        &out,
+        &[],
+    );
+    assert!(ran.status.success(), "{}", stderr(&ran));
+
+    let root = std::fs::read_to_string(out.join("main.rs")).expect("the root");
+    assert!(
+        root.contains("site.deployment_file(") && root.contains("\"scim.json\""),
+        "{root}"
+    );
+    let written = files(&out);
+    assert!(
+        !written.contains("provider.config.json"),
+        "the build writes no value it was not given: {written:?}"
+    );
+    for file in &written {
+        let text = std::fs::read_to_string(out.join(file)).expect("a file of text");
+        assert!(
+            !text.contains("https://login.example/tenant"),
+            "{file} holds the issuer of an installation"
+        );
+    }
 }
 
 /// The deployment names its documents as `../../documents/<name>.scxml`. Red if

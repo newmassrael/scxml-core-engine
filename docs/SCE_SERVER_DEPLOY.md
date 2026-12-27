@@ -681,6 +681,10 @@ the client is changed over. Both forms of a patch are read, so a client needs no
 | `subject` | `external_id`, `user_name`, `employee_number` | the attribute of an account that names its person at `issuer`: the pair is what the person's tokens carry (section 5). What the client writes there is its own mapping of attributes, so set it to the identifier the issuer's tokens have as `sub` |
 | `group_key` | `external_id`, `display_name` | the attribute a group is known by |
 
+- **One program for many installations.** Where the build does not know the values, the entry names a file of the
+  operator in place of `config:`, `config_file: scim.json`, taken from the directory of the server's configuration
+  (section 2.4). It holds all four, `{"address": "...", "issuer": "...", "subject": "external_id", "group_key":
+  "external_id"}`, and one that does not read refuses the server's start.
 - The attribute chosen is unique, as `userName` is: two accounts of one subject would be one person, so the second is
   refused `409`. An account without the attribute is an account of no subject, and the fact says none.
 - **`subject`, `group_key` and `issuer` are chosen once.** What a stream has said is not said again when a choice
