@@ -28,6 +28,8 @@ use std::process::Command;
 
 use tempfile::tempdir;
 
+use crate::common::static_fixtures;
+
 fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
 }
@@ -39,29 +41,17 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn fixtures() -> PathBuf {
-    repo_root().join("sce-build/tests/fixtures/static_datamodel")
-}
-
 /// The Swift `sce-codegen generate -l swift` writes for `machine`, a document of the
-/// fixture directory, whose imports are copied beside it: the text of every file
+/// fixture directory, read where it lies beside its imports: the text of every file
 /// written.
 fn swift_of(machine: &str) -> String {
-    let dir = tempdir().expect("tempdir");
-    for entry in std::fs::read_dir(fixtures()).expect("the fixture directory") {
-        let path = entry.expect("an entry").path();
-        if path.is_file() {
-            let name = path.file_name().expect("a file name").to_owned();
-            std::fs::copy(&path, dir.path().join(name)).expect("copy a fixture");
-        }
-    }
     let out_dir = tempdir().expect("tempdir");
     let out = Command::new(sce_codegen_bin())
         .arg("--workspace-root")
         .arg(repo_root())
         .arg("--error-format=json")
         .args(["generate", "-l", "swift"])
-        .arg(dir.path().join(machine))
+        .arg(static_fixtures::document(machine))
         .arg("-o")
         .arg(out_dir.path())
         .output()

@@ -183,29 +183,20 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn fixtures() -> PathBuf {
-    repo_root().join("sce-build/tests/fixtures/static_datamodel")
-}
-
 /// The documents of the machines and everything they import, beside each other in a
 /// directory of their own, where a deployment names each by its file.
 fn documents() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("a scratch directory");
-    for entry in std::fs::read_dir(fixtures()).expect("read the fixtures") {
-        let path = entry.expect("an entry").path();
-        if path.extension().is_some_and(|ext| ext == "scxml") {
-            let name = path.file_name().expect("a file has a name");
-            std::fs::copy(&path, dir.path().join(name)).expect("copy a fixture");
-        }
-    }
-    for (name, text) in [
+    let written = [
         ("seed_parent.scxml", SEED_PARENT),
         ("seed_child.scxml", SEED_CHILD),
         ("holder.scxml", HOLDER),
-    ] {
-        std::fs::write(dir.path().join(name), text).expect("write a document");
-    }
-    dir
+    ];
+    let machines: Vec<String> = MACHINES
+        .iter()
+        .map(|machine| format!("{}.scxml", machine.stem))
+        .collect();
+    let machines: Vec<&str> = machines.iter().map(String::as_str).collect();
+    common::static_fixtures::laid(&written, &machines)
 }
 
 /// Which storage a deployment names for each place: the ordinal of the place among all of
@@ -620,7 +611,9 @@ fn a_deployment_that_lets_no_place_grow_changes_nothing() {
 /// The events of the scenario of the machine `stem`, each with its data as JSON text; three
 /// of a name the machine does not know for one that has none, so that it is stepped.
 fn scenario(stem: &str) -> Vec<(String, String)> {
-    let path = fixtures().join("scenarios").join(format!("{stem}.json"));
+    let path = common::static_fixtures::directory()
+        .join("scenarios")
+        .join(format!("{stem}.json"));
     let Ok(text) = std::fs::read_to_string(&path) else {
         return vec![("look".to_string(), String::new()); 3];
     };

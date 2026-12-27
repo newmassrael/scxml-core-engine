@@ -21,21 +21,16 @@
 //! `static_union.json`, replayed over the committed machine by
 //! `backends/swift/tests/Tests/StaticDatamodelTests/ScalarScenarioTests.swift`.
 
-use std::path::{Path, PathBuf};
-
 use sce_build::generator::Language;
 use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
 
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/static_datamodel")
-}
+use crate::common::static_fixtures;
 
 /// The Swift machine of the fixture.
 fn machine() -> String {
     let language = Language::Swift;
     let output = compile_scxml_lang_typed(
-        fixtures()
-            .join("static_union.scxml")
+        static_fixtures::document("static_union.scxml")
             .to_str()
             .expect("a utf-8 path"),
         &find_template_dir_for(language),
@@ -133,7 +128,7 @@ fn a_saved_union_is_its_tag_beside_its_case_and_is_read_back_by_its_tag() {
 /// The fixture, with one transition that reads the tag of an element of `many`
 /// at an index.
 fn indexed_reader() -> String {
-    let fixture = std::fs::read_to_string(fixtures().join("static_union.scxml"))
+    let fixture = std::fs::read_to_string(static_fixtures::document("static_union.scxml"))
         .expect("the fixture is readable");
     let anchor = "<assign location=\"last_kind\" expr=\"_event.data.one.kind\"/>";
     assert!(fixture.contains(anchor), "the anchor moved in the fixture");
@@ -150,17 +145,10 @@ fn indexed_reader() -> String {
 /// The indexed reader, written beside the documents it imports, as the text of
 /// every file it generates.
 fn compile_indexed(language: Language) -> Result<String, String> {
-    let dir = tempfile::tempdir().expect("tempdir");
-    for entry in std::fs::read_dir(fixtures()).expect("the fixtures are listed") {
-        let entry = entry.expect("an entry");
-        if entry.path().extension().is_some_and(|ext| ext == "scxml") {
-            std::fs::copy(entry.path(), dir.path().join(entry.file_name())).expect("a sibling");
-        }
-    }
-    let path = dir.path().join("static_union.scxml");
-    std::fs::write(&path, indexed_reader()).expect("the reader");
+    let name = "static_union.scxml";
+    let reader = static_fixtures::placed(name, &[(name, &indexed_reader())]);
     compile_scxml_lang_typed(
-        path.to_str().expect("a utf-8 path"),
+        reader.path().to_str().expect("a utf-8 path"),
         &find_template_dir_for(language),
         language,
     )

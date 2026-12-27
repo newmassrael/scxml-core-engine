@@ -15,10 +15,14 @@
 // rather than handing forge-language expressions to a script engine.
 
 use crate::common;
+use crate::common::static_fixtures;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 use sce_build::forge::codegen_matrix::{emitting, emitting_in_part};
 use sce_build::forge::model::{ForgeKind, SceType};
@@ -55,12 +59,24 @@ fn run_beside(args: &[&str], doc: &str, siblings: &[(&str, &str)]) -> (bool, Str
     }
     let path = dir.path().join("probe.scxml");
     std::fs::write(&path, doc).expect("write probe");
+    run_at(args, &path)
+}
+
+thread_local! {
+    /// How many times this thread started the generator ([`run_at`]).
+    static STARTS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// [`run`] of the document at `path`, which is read where it lies: a file, or the
+/// `sce:std/...` name of a document of the standard library.
+fn run_at(args: &[&str], path: &Path) -> (bool, String) {
+    STARTS.set(STARTS.get() + 1);
     let out = Command::new(sce_codegen_bin())
         .arg("--workspace-root")
         .arg(repo_root())
         .arg("--error-format=json")
         .args(args)
-        .arg(&path)
+        .arg(path)
         .output()
         .expect("invoke sce-codegen");
     (
@@ -287,36 +303,19 @@ fn cpp_names_each_construct_it_does_not_lower_yet() {
     // A byte string is refused by name for each language that does not hold it
     // yet by `a_language_holds_a_byte_string_or_refuses_it_by_name`, which a
     // language leaves by changing its row, so it is not asked here.
-    let fixtures = repo_root().join("sce-build/tests/fixtures/static_datamodel");
     let host_invoke = machine(
         r#"<state id="s">
     <invoke type="x-sce-host" id="h"><param name="k" expr="count"/></invoke>
     <transition event="done.invoke.h" target="done"/>
   </state>"#,
     );
-    let siblings: Vec<(String, String)> = std::fs::read_dir(&fixtures)
-        .expect("the fixture directory")
-        .map(|entry| entry.expect("an entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "scxml"))
-        .map(|path| {
-            (
-                path.file_name().unwrap().to_string_lossy().into_owned(),
-                std::fs::read_to_string(&path).expect("a fixture"),
-            )
-        })
-        .collect();
-    let siblings: Vec<(&str, &str)> = siblings
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect();
     let cases = [("a host-run <invoke>", host_invoke, "a host-run <invoke>")];
     // C++, Go and Python start a scxml child and refuse the rest by name.
     for (lang, name) in [("cpp", "C++"), ("go", "Go"), ("python", "Python")] {
         for (what, document, names) in &cases {
-            let (ok, out) = run_beside(
+            let (ok, out) = run(
                 &["check", "-l", lang, "--go-module-prefix", "x/y"],
                 document,
-                &siblings,
             );
             assert!(
                 !ok,
@@ -357,7 +356,6 @@ fn c11_names_each_construct_it_does_not_lower_yet() {
     // generated code. A byte string, in a variable, a record or a payload, is
     // refused for every language until each holds it, which
     // `a_language_holds_a_byte_string_or_refuses_it_by_name` judges from one table.
-    let fixtures = repo_root().join("sce-build/tests/fixtures/static_datamodel");
     let cases = [
         (
             "a host-run <invoke>",
@@ -377,23 +375,8 @@ fn c11_names_each_construct_it_does_not_lower_yet() {
             "a <send> of type `x-sce-host`",
         ),
     ];
-    let siblings: Vec<(String, String)> = std::fs::read_dir(&fixtures)
-        .expect("the fixture directory")
-        .map(|entry| entry.expect("an entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "scxml"))
-        .map(|path| {
-            (
-                path.file_name().unwrap().to_string_lossy().into_owned(),
-                std::fs::read_to_string(&path).expect("a fixture"),
-            )
-        })
-        .collect();
-    let siblings: Vec<(&str, &str)> = siblings
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect();
     for (what, document, names) in &cases {
-        let (ok, out) = run_beside(&["check", "-l", "c11"], document, &siblings);
+        let (ok, out) = run(&["check", "-l", "c11"], document);
         assert!(!ok, "{what}: C has no lowering for it yet:\n{out}");
         assert!(
             out.contains("generate/unsupported-feature") && out.contains("no C11 lowering yet"),
@@ -417,14 +400,7 @@ fn record_string_field() -> impl Iterator<Item = &'static str> {
 
 /// `check -l <lang>` of `document`, with what that language needs to read it.
 fn check_in(lang: &str, document: &str, siblings: &[(&str, &str)]) -> (bool, String) {
-    match lang {
-        "go" => run_beside(
-            &["check", "-l", "go", "--go-module-prefix", "x/y"],
-            document,
-            siblings,
-        ),
-        _ => run_beside(&["check", "-l", lang], document, siblings),
-    }
+    run_beside(&check_args(lang), document, siblings)
 }
 
 /// A document that holds `data` (a `<data>` element of a record or a list of
@@ -2054,7 +2030,7 @@ fn child_host_languages() -> impl Iterator<Item = &'static str> {
 
 /// The arguments `check` takes to generate for `lang`: Go also names the module
 /// its packages live under.
-fn check_args(lang: &'static str) -> Vec<&'static str> {
+fn check_args(lang: &str) -> Vec<&str> {
     match lang {
         "go" => vec!["check", "-l", "go", "--go-module-prefix", "x/y"],
         _ => vec!["check", "-l", lang],
@@ -6757,6 +6733,174 @@ fn as_written(path: &Path) -> String {
     out.display().to_string()
 }
 
+/// A document of a test's own is laid with the fixtures it reaches, through each other, and with
+/// no other: the codec names a record and a union, and the cases of the union are named by the
+/// union alone. The record names the codec, and the document given stands there. Red if a fixture
+/// reached is left out, if the one of the given name is laid over it, or if the whole directory is
+/// copied again.
+#[test]
+fn a_document_is_laid_with_the_fixtures_it_reaches_and_no_others() {
+    let own = "codec_semver_text.scxml";
+    let text = std::fs::read_to_string(static_fixtures::document(own)).expect("a fixture")
+        + "<!-- the test's own -->\n";
+    let dir = static_fixtures::laid(&[(own, &text)], &["static_counter.scxml"]);
+    let laid: BTreeSet<String> = std::fs::read_dir(dir.path())
+        .expect("the directory laid out")
+        .map(|entry| entry.expect("an entry").file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    let reached = [
+        own,
+        "enum_semver_identifier_kind.scxml",
+        "semver_alphanumeric.scxml",
+        "semver_numeric.scxml",
+        "semver_version.scxml",
+        "static_counter.scxml",
+        "union_semver_identifier.scxml",
+    ];
+    assert_eq!(laid, BTreeSet::from(reached.map(String::from)));
+    let path = dir.path().join(own);
+    assert_eq!(std::fs::read_to_string(&path).expect("it is laid"), text);
+    let (ok, out) = run_at(&check_args("rust"), &path);
+    assert!(ok, "it is read with all it reaches beside it:\n{out}");
+}
+
+/// A scenario file: its name, and the machine it says it is a run of.
+struct Scenario {
+    stem: String,
+    machine: String,
+}
+
+/// Every scenario of `fixtures/static_datamodel/scenarios`, in the order of their names.
+fn scenarios() -> Vec<Scenario> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(static_fixtures::directory().join("scenarios"))
+        .expect("the scenarios directory")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .map(|file| {
+            let text = std::fs::read_to_string(file).expect("a scenario");
+            let value: serde_json::Value = serde_json::from_str(&text).expect("a scenario is JSON");
+            Scenario {
+                stem: file
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .expect("a scenario file has a name")
+                    .to_string(),
+                machine: value["machine"]
+                    .as_str()
+                    .expect("a scenario names its machine")
+                    .to_string(),
+            }
+        })
+        .collect()
+}
+
+/// The engines a machine is asked about: every language, and the Interpreter.
+fn engines() -> impl Iterator<Item = &'static str> {
+    Language::ALL
+        .iter()
+        .map(|language| language.canonical_name())
+        .chain([INTERPRETER])
+}
+
+/// Whether `machine` is a statechart of the standard library, which a scenario names by its library
+/// name (`sce:std/shared/record_list`): it is read from the library this generator embeds and
+/// committed under the stem of that name. Any other is a fixture, named by its stem.
+fn is_standard(machine: &str) -> bool {
+    machine.starts_with(sce_build::forge::stdlib::SCHEME)
+}
+
+/// Which engines lower each machine a scenario names, as the generator answers.
+struct Lowering {
+    engines_of: BTreeMap<String, BTreeSet<&'static str>>,
+    /// How many times the generator was started to answer.
+    starts: usize,
+}
+
+impl Lowering {
+    /// The engines that lower `machine`, named as a scenario names it.
+    fn of(&self, machine: &str) -> &BTreeSet<&'static str> {
+        &self.engines_of[machine]
+    }
+}
+
+/// Whether `engine` lowers `machine`, asked of the document where it lies: a fixture beside what
+/// it imports, a statechart of the standard library in the library.
+///
+/// Each language is asked with what it needs to read the machine's imports ([`check_args`]): Go
+/// asked with no module path is refused for the path, whatever the machine holds, and would be
+/// read as a backend that does not lower it, so its driver would be held to no scenario of a
+/// machine that imports a document which imports another.
+///
+/// The Interpreter is no language `check` names, and it finds the scenarios by scanning their
+/// directory (`AStaticDatamodelRunsLoweredUnderTheInterpreterTest`), so a machine only it lowers
+/// is replayed all the same: a construct lands in one engine first, and the others are refused by
+/// name until their turn (docs/adr/0005).
+fn is_lowered(engine: &str, machine: &str) -> bool {
+    let file_name = format!("{machine}.scxml");
+    let document = if is_standard(machine) {
+        PathBuf::from(file_name)
+    } else {
+        static_fixtures::document(&file_name)
+    };
+    let args = if engine == INTERPRETER {
+        vec!["lower"]
+    } else {
+        check_args(engine)
+    };
+    run_at(&args, &document).0
+}
+
+/// [`Lowering`] of every machine the scenarios name. The generator is started once for a machine
+/// and an engine, however many scenarios are a run of the machine and whichever test of this
+/// process asks first, and the starts run side by side ([`common::materialized::cores`]).
+fn lowering() -> &'static Lowering {
+    static ANSWERED: OnceLock<Lowering> = OnceLock::new();
+    ANSWERED.get_or_init(|| {
+        let mut engines_of: BTreeMap<String, BTreeSet<&'static str>> = scenarios()
+            .into_iter()
+            .map(|scenario| (scenario.machine, BTreeSet::new()))
+            .collect();
+        let questions: Vec<(String, &'static str)> = engines_of
+            .keys()
+            .flat_map(|machine| engines().map(move |engine| (machine.clone(), engine)))
+            .collect();
+        let next = AtomicUsize::new(0);
+        let ask = || {
+            let before = STARTS.get();
+            let mut lowered = Vec::new();
+            while let Some((machine, engine)) = questions.get(next.fetch_add(1, Ordering::Relaxed))
+            {
+                if is_lowered(engine, machine) {
+                    lowered.push((machine, *engine));
+                }
+            }
+            (lowered, STARTS.get() - before)
+        };
+        let mut starts = 0;
+        std::thread::scope(|scope| {
+            let askers: Vec<_> = (0..common::materialized::cores().get())
+                .map(|_| scope.spawn(ask))
+                .collect();
+            for asker in askers {
+                let (lowered, started) = asker.join().expect("a thread asks its questions");
+                starts += started;
+                for (machine, engine) in lowered {
+                    engines_of
+                        .get_mut(machine)
+                        .expect("a question is of a machine")
+                        .insert(engine);
+                }
+            }
+        });
+        Lowering { engines_of, starts }
+    })
+}
+
 /// A scenario (`fixtures/static_datamodel/scenarios/<name>.json`) is the
 /// behaviour of a sce-static machine, stated once and replayed by every
 /// backend that lowers the model. Which backends those are is ASKED of the
@@ -6770,13 +6914,7 @@ fn as_written(path: &Path) -> String {
 #[test]
 fn every_scenario_is_replayed_on_every_backend_that_lowers_its_machine() {
     let root = repo_root();
-    let fixtures = root.join("sce-build/tests/fixtures/static_datamodel");
-    let mut scenarios: Vec<PathBuf> = std::fs::read_dir(fixtures.join("scenarios"))
-        .expect("the scenarios directory")
-        .map(|entry| entry.expect("an entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "json"))
-        .collect();
-    scenarios.sort();
+    let scenarios = scenarios();
     assert!(!scenarios.is_empty(), "no scenario to judge");
     let trees: Vec<sce_build::action::tree::TreeManifest> = STATIC_DATAMODEL_TREES
         .iter()
@@ -6785,81 +6923,43 @@ fn every_scenario_is_replayed_on_every_backend_that_lowers_its_machine() {
                 .unwrap_or_else(|e| panic!("the tree {name} is declared: {e}"))
         })
         .collect();
-    for scenario in &scenarios {
-        let text = std::fs::read_to_string(scenario).expect("a scenario");
-        let value: serde_json::Value = serde_json::from_str(&text).expect("a scenario is JSON");
-        let machine_name = value["machine"]
-            .as_str()
-            .expect("a scenario names its machine");
-        // A fixture is named by its stem; a statechart of the standard library by its
-        // library name (`sce:std/shared/record_list`), read from the library this
-        // generator embeds and committed under the stem of that name.
-        let standard = machine_name.starts_with(sce_build::forge::stdlib::SCHEME);
-        let machine = machine_name.rsplit('/').next().expect("a name");
-        let document = if standard {
-            sce_build::forge::stdlib::lookup(Path::new(&format!("{machine_name}.scxml")))
-                .unwrap_or_else(|| {
-                    panic!(
-                        "{}: the standard library holds no {machine_name}.scxml",
-                        scenario.display()
-                    )
-                })
-                .to_string()
+    for Scenario { stem, machine } in &scenarios {
+        let file_name = format!("{machine}.scxml");
+        if is_standard(machine) {
+            assert!(
+                sce_build::forge::stdlib::lookup(Path::new(&file_name)).is_some(),
+                "{stem}: the standard library holds no {file_name}"
+            );
         } else {
-            std::fs::read_to_string(fixtures.join(format!("{machine}.scxml")))
-                .unwrap_or_else(|_| panic!("{}: no fixture {machine}.scxml", scenario.display()))
-        };
+            assert!(
+                static_fixtures::file_names().contains(&file_name),
+                "{stem}: no fixture {file_name}"
+            );
+        }
+    }
+    let started_here = STARTS.get();
+    let lowering = lowering();
+    for Scenario {
+        stem,
+        machine: machine_name,
+    } in &scenarios
+    {
+        let standard = is_standard(machine_name);
+        let machine = machine_name.rsplit('/').next().expect("a name");
         for tree in &trees {
             let name = &tree.tree.name;
             assert!(
                 derives_its_machines(tree),
-                "{name} lists its machines by hand, so {machine} is one it may not commit"
+                "{stem}: {name} lists its machines by hand, so {machine} is one it may not commit"
             );
             // A standard statechart a scenario names is a document of the tree's own.
             assert!(
                 !standard || names_document(tree, &format!("{machine_name}.scxml")),
-                "{name} does not generate {machine_name}, which a scenario names, so its \
+                "{stem}: {name} does not generate {machine_name}, which the scenario names, so its \
                  driver would replay a machine nobody regenerates"
             );
         }
-        let stem = scenario
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .expect("a scenario file has a name");
-        // Beside its siblings, where its `<sce:import src>`s resolve: a probe
-        // written alone would be refused for an import it cannot find, and
-        // read as a machine no backend lowers.
-        let siblings: Vec<(String, String)> = std::fs::read_dir(&fixtures)
-            .expect("the fixture directory")
-            .map(|entry| entry.expect("an entry").path())
-            .filter(|path| path.extension().is_some_and(|e| e == "scxml"))
-            .map(|path| {
-                (
-                    path.file_name().unwrap().to_string_lossy().into_owned(),
-                    std::fs::read_to_string(&path).expect("a fixture"),
-                )
-            })
-            .collect();
-        let siblings: Vec<(&str, &str)> = siblings
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect();
-        // Each asked with what it needs to read the machine's imports
-        // (`check_in`): Go asked with no module path is refused for the path,
-        // whatever the machine holds, and would be read as a backend that does
-        // not lower it, so its driver would be held to no scenario of a machine
-        // that imports a document which imports another.
-        let lowering: Vec<&str> = Language::ALL
-            .iter()
-            .map(|language| language.canonical_name())
-            .filter(|lang| check_in(lang, &document, &siblings).0)
-            .collect();
-        // The Interpreter is no language `check` names, and it finds the scenarios
-        // by scanning this directory (`AStaticDatamodelRunsLoweredUnderTheInterpreter
-        // Test`), so a machine only it lowers is replayed all the same: a construct
-        // lands in one engine first, and the others are refused by name until their
-        // turn (docs/adr/0005).
-        let interpreter_lowers = run_beside(&["lower"], &document, &siblings).0;
+        let lowered_on = lowering.of(machine_name);
         // An engine listed as not lowering the machine yet does not: a line its
         // step forgot to take off would excuse a driver from a scenario it can run.
         let listed: Vec<(&str, &str)> = NOT_YET_LOWERED
@@ -6868,13 +6968,8 @@ fn every_scenario_is_replayed_on_every_backend_that_lowers_its_machine() {
             .map(|(_, engine, why)| (*engine, *why))
             .collect();
         for (engine, why) in &listed {
-            let lowers = if *engine == INTERPRETER {
-                interpreter_lowers
-            } else {
-                lowering.contains(engine)
-            };
             assert!(
-                !lowers,
+                !lowered_on.contains(engine),
                 "{stem}: {engine} lowers {machine} now, and NOT_YET_LOWERED still says \
                  \"{why}\": replay the scenario in its driver and take the line off"
             );
@@ -6888,14 +6983,14 @@ fn every_scenario_is_replayed_on_every_backend_that_lowers_its_machine() {
             .filter(|engine| !listed.iter().any(|(named, _)| named == engine))
             .collect();
         assert!(
-            !lowering.is_empty() || interpreter_lowers || unlisted.is_empty(),
-            "{machine}: no backend lowers it, so no scenario runs it, and NOT_YET_LOWERED \
+            !lowered_on.is_empty() || unlisted.is_empty(),
+            "{stem}: {machine}: no backend lowers it, so no scenario runs it, and NOT_YET_LOWERED \
              does not say why for {unlisted:?}"
         );
         // A backend that lowers the machine places it where its driver builds
         // it from; one that refuses it has nothing to place.
         for (lang, placed, at) in PLACED_MACHINES {
-            if !lowering.contains(lang) {
+            if !lowered_on.contains(lang) {
                 continue;
             }
             let relative = at.replace("{m}", machine);
@@ -6904,15 +6999,17 @@ fn every_scenario_is_replayed_on_every_backend_that_lowers_its_machine() {
                 common::materialized::file(env!("CARGO_BIN_EXE_sce-codegen"), tree, &relative);
             assert!(
                 path.exists(),
-                "{machine}: its {lang} tree has not placed {}",
+                "{stem}: {machine}: its {lang} tree has not placed {}",
                 path.display()
             );
         }
-        for lang in lowering {
+        for lang in lowered_on.iter().filter(|engine| **engine != INTERPRETER) {
             let (_, driver, reach) = SCENARIO_DRIVERS
                 .iter()
-                .find(|(l, _, _)| *l == lang)
-                .unwrap_or_else(|| panic!("{lang} lowers sce-static but has no scenario driver"));
+                .find(|(l, _, _)| l == lang)
+                .unwrap_or_else(|| {
+                    panic!("{stem}: {lang} lowers {machine} but has no scenario driver")
+                });
             let source = std::fs::read_to_string(root.join(driver)).expect("a driver");
             match reach {
                 Reach::Names(marker) => assert!(
@@ -6927,6 +7024,19 @@ fn every_scenario_is_replayed_on_every_backend_that_lowers_its_machine() {
             }
         }
     }
+    // The generator answers of a machine and an engine, so it is started once for each, and not
+    // once more for every scenario of a machine that has several.
+    assert_eq!(
+        lowering.starts,
+        lowering.engines_of.len() * engines().count(),
+        "the generator is started once for each of {} machines and each engine",
+        lowering.engines_of.len()
+    );
+    assert_eq!(
+        STARTS.get(),
+        started_here,
+        "judging the scenarios starts the generator again"
+    );
 }
 
 /// The namespace of SCE's elements and attributes.
@@ -7137,35 +7247,9 @@ fn every_constructor_of_the_type_grammar_is_held_on_every_lane() {
         carried.insert(machine.to_string(), found);
     }
 
-    let siblings: Vec<(String, String)> = std::fs::read_dir(&fixtures)
-        .expect("the fixture directory")
-        .map(|entry| entry.expect("an entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "scxml"))
-        .map(|path| {
-            (
-                path.file_name().unwrap().to_string_lossy().into_owned(),
-                std::fs::read_to_string(&path).expect("a fixture"),
-            )
-        })
-        .collect();
-    let siblings: Vec<(&str, &str)> = siblings
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect();
-    // Asked once of a machine: most constructors are found in the same few.
-    let mut asked: BTreeMap<String, bool> = BTreeMap::new();
-    let mut on_every_lane = |machine: &str| -> bool {
-        *asked.entry(machine.to_string()).or_insert_with(|| {
-            let text = siblings
-                .iter()
-                .find(|(name, _)| *name == format!("{machine}.scxml"))
-                .expect("the machine is a fixture")
-                .1;
-            SCENARIO_DRIVERS
-                .iter()
-                .all(|(lang, _, _)| check_in(lang, text, &siblings).0)
-                && run_beside(&["lower"], text, &siblings).0
-        })
+    let on_every_lane = |machine: &str| -> bool {
+        let lowered_on = lowering().of(machine);
+        engines().all(|engine| lowered_on.contains(engine))
     };
 
     let mut named = BTreeSet::new();
@@ -7178,8 +7262,7 @@ fn every_constructor_of_the_type_grammar_is_held_on_every_lane() {
         );
         let in_refusals = refused.contains(constructor);
         let in_sizes = sized.contains(constructor);
-        // Asked last, since it runs the generator once for each lane.
-        let mut in_scenario = || {
+        let in_scenario = || {
             carried
                 .iter()
                 .any(|(machine, found)| found.contains(constructor) && on_every_lane(machine))

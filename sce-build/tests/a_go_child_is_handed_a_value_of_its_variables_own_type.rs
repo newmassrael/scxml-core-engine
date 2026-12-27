@@ -21,6 +21,8 @@ use std::process::Command;
 
 use tempfile::tempdir;
 
+use crate::common::static_fixtures;
+
 fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
 }
@@ -32,22 +34,10 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn fixtures() -> PathBuf {
-    repo_root().join("sce-build/tests/fixtures/static_datamodel")
-}
-
 /// The text of every file `sce-codegen generate -l go` writes for `machine`, a
-/// document of the fixture directory, which is copied whole so that the children
-/// and the schemas it names are beside it.
+/// document of the fixture directory, read where it lies beside the children and
+/// the schemas it names.
 fn written_for(machine: &str) -> String {
-    let dir = tempdir().expect("tempdir");
-    for entry in std::fs::read_dir(fixtures()).expect("the fixture directory") {
-        let path = entry.expect("an entry").path();
-        if path.is_file() {
-            let name = path.file_name().expect("a file name").to_owned();
-            std::fs::copy(&path, dir.path().join(name)).expect("copy a fixture");
-        }
-    }
     let out_dir = tempdir().expect("tempdir");
     let out = Command::new(sce_codegen_bin())
         .arg("--workspace-root")
@@ -55,7 +45,7 @@ fn written_for(machine: &str) -> String {
         .arg("--error-format=json")
         .args(["generate", "-l", "go"])
         .args(["--go-module-prefix", "example.test/generated"])
-        .arg(dir.path().join(machine))
+        .arg(static_fixtures::document(machine))
         .arg("-o")
         .arg(out_dir.path())
         .output()

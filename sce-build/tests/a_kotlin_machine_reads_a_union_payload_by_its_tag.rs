@@ -25,14 +25,12 @@
 //! `static_union.json`, replayed over the committed machine by
 //! `backends/kotlin/tests/src/test/kotlin/com/sce/integration/StaticScenarioTest.kt`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sce_build::generator::Language;
 use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
 
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/static_datamodel")
-}
+use crate::common::static_fixtures;
 
 /// The Kotlin machine of the statechart at `path`.
 fn kotlin_machine(path: &Path) -> Result<String, String> {
@@ -54,7 +52,7 @@ fn kotlin_machine(path: &Path) -> Result<String, String> {
 
 /// The Kotlin machine of the fixture.
 fn machine() -> String {
-    kotlin_machine(&fixtures().join("static_union.scxml"))
+    kotlin_machine(&static_fixtures::document("static_union.scxml"))
         .unwrap_or_else(|e| panic!("Kotlin holds a union: {e}"))
 }
 
@@ -194,7 +192,7 @@ fn a_text_is_lifted_into_the_union_by_its_reader() {
 /// The fixture, with one transition that reads the tag of an element of `many`
 /// at an index.
 fn indexed_reader() -> String {
-    let fixture = std::fs::read_to_string(fixtures().join("static_union.scxml"))
+    let fixture = std::fs::read_to_string(static_fixtures::document("static_union.scxml"))
         .expect("the fixture is readable");
     let anchor = "<assign location=\"last_kind\" expr=\"_event.data.one.kind\"/>";
     assert!(fixture.contains(anchor), "the anchor moved in the fixture");
@@ -214,16 +212,9 @@ fn indexed_reader() -> String {
 /// it reads the tag of an element of a list of unions.
 #[test]
 fn an_index_read_of_a_list_of_unions_is_read_on_kotlin() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    for entry in std::fs::read_dir(fixtures()).expect("the fixtures are listed") {
-        let entry = entry.expect("an entry");
-        if entry.path().extension().is_some_and(|ext| ext == "scxml") {
-            std::fs::copy(entry.path(), dir.path().join(entry.file_name())).expect("a sibling");
-        }
-    }
-    let path = dir.path().join("static_union.scxml");
-    std::fs::write(&path, indexed_reader()).expect("the reader");
-    let code = kotlin_machine(&path)
+    let name = "static_union.scxml";
+    let reader = static_fixtures::placed(name, &[(name, &indexed_reader())]);
+    let code = kotlin_machine(reader.path())
         .unwrap_or_else(|e| panic!("Kotlin reads the tag of an element at an index: {e}"));
     holds(
         &code,

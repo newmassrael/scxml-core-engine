@@ -30,12 +30,16 @@ use std::sync::{Mutex, OnceLock};
 /// granted (`BX_GRANT_CORES`), else those the machine has. A suite asks for one
 /// tree at a time, so the whole of them is that tree's.
 pub fn jobs() -> String {
+    cores().to_string()
+}
+
+/// The cores of [`jobs`], for a suite that starts the generator side by side itself.
+pub fn cores() -> NonZeroUsize {
     std::env::var("BX_GRANT_CORES")
         .ok()
         .and_then(|granted| granted.parse::<NonZeroUsize>().ok())
         .or_else(|| std::thread::available_parallelism().ok())
         .unwrap_or(NonZeroUsize::MIN)
-        .to_string()
 }
 
 /// The directory `tree` was materialized into by `codegen` (the

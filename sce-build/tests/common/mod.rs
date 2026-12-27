@@ -34,6 +34,7 @@ pub mod rust_runtime;
 pub mod scratch;
 pub mod shared_set;
 pub mod source_lexing;
+pub mod static_fixtures;
 pub mod string_literal;
 pub mod template_registration;
 pub mod wire_site;

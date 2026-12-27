@@ -23,6 +23,8 @@ use std::process::Command;
 
 use tempfile::tempdir;
 
+use crate::common::static_fixtures;
+
 fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
 }
@@ -34,32 +36,18 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn fixtures() -> PathBuf {
-    repo_root().join("sce-build/tests/fixtures/static_datamodel")
-}
-
 /// What `sce-codegen generate -l swift` made of `machine`, a document of the fixture
 /// directory or one of `extra` (name and text, written beside the fixtures): the exit
 /// status, the text of every file written by name, and what it said.
 fn generate(machine: &str, extra: &[(&str, &str)]) -> (Option<i32>, Vec<(String, String)>, String) {
-    let dir = tempdir().expect("tempdir");
-    for entry in std::fs::read_dir(fixtures()).expect("the fixture directory") {
-        let path = entry.expect("an entry").path();
-        if path.is_file() {
-            let name = path.file_name().expect("a file name").to_owned();
-            std::fs::copy(&path, dir.path().join(name)).expect("copy a fixture");
-        }
-    }
-    for (name, text) in extra {
-        std::fs::write(dir.path().join(name), text).expect("write a document");
-    }
+    let document = static_fixtures::placed(machine, extra);
     let out_dir = tempdir().expect("tempdir");
     let out = Command::new(sce_codegen_bin())
         .arg("--workspace-root")
         .arg(repo_root())
         .arg("--error-format=json")
         .args(["generate", "-l", "swift"])
-        .arg(dir.path().join(machine))
+        .arg(document.path())
         .arg("-o")
         .arg(out_dir.path())
         .output()
