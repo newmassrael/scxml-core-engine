@@ -213,7 +213,7 @@ fn a_list_the_variable_cannot_hold_is_refused() {
 fn append_of(language: Language) -> (&'static [&'static str], &'static [&'static str]) {
     match language {
         // The list's own `push` refuses, and the `?` hands the refusal on; the
-        // bound is in the type of the caller's destination, asserted below.
+        // bound is in the type of the caller's destination (`bounded_type`).
         Language::Rust => (&["out.push("], &[")?;"]),
         Language::C11 => (
             &[".items[(*out).len++]"],
@@ -224,7 +224,8 @@ fn append_of(language: Language) -> (&'static [&'static str], &'static [&'static
         ),
         Language::Cpp => (
             &["Checked::append(", "out.push_back("],
-            &["SCE::Forge::Checked::append(sce_failure_, out, 8u, "],
+            // The bound is in the type of the list (`bounded_type`).
+            &["SCE::Forge::Checked::append(sce_failure_, out, "],
         ),
         Language::Go => (
             &["scealgorithm.Append(", "out = append("],
@@ -233,6 +234,19 @@ fn append_of(language: Language) -> (&'static [&'static str], &'static [&'static
         Language::Kotlin => (&["out.add("], &["SceChecked.roomFor<", ">(out.size, 8, "]),
         Language::Python => (&[".append("], &["sce_algorithm.append(out, 8, "]),
         Language::Swift => (&[".append("], &["try Checked.append(&out, 8, "]),
+    }
+}
+
+/// What the code of `algorithm_ledger_add` holds in `language` where the type of
+/// `out` states its bound of eight, and nothing where each append states it.
+fn bounded_type(language: Language) -> &'static [&'static str] {
+    match language {
+        Language::Rust => &["out: &mut BoundedList<", ", 8, SceStorage>"],
+        Language::Cpp => &[
+            "::SCE::Forge::OwnedList<",
+            ", 8, ::SCE::Forge::Inline> out{};",
+        ],
+        Language::C11 | Language::Go | Language::Kotlin | Language::Python | Language::Swift => &[],
     }
 }
 
@@ -286,10 +300,10 @@ fn a_list_a_call_gave_back_is_within_its_bound_because_the_calls_signature_is() 
                 "{name}: an append that does not refuse to pass the list's bound:\n{line}"
             );
         }
-        if matches!(language, Language::Rust) {
+        for stated in bounded_type(language) {
             assert!(
-                code.contains("out: &mut BoundedList<") && code.contains(", 8, SceStorage>"),
-                "{name}: the destination is a list of eight:\n{code}"
+                code.contains(stated),
+                "{name}: the list is one of eight by its type, `{stated}`:\n{code}"
             );
         }
     }
