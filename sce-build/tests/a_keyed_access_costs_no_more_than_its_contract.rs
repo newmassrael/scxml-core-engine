@@ -13,8 +13,8 @@
 //! A program built against the runtime with its `count-steps` feature counts
 //! the steps of each operation (`sce_forge_runtime::portable::steps`), in a
 //! map of the put order and in one walked highest key first, in every storage:
-//! those whose index never grows (`Inline`, `LentIndexed`, and `Heap`,
-//! whose index is allotted whole at the first put), and those that keep none
+//! those whose index never grows (`Inline`, `LentIndexed`, and `Heap` and
+//! `Rows`, whose index is allotted whole at the first put), and those that keep none
 //! (`Linear`, `Lent`). Each map is filled to its bound with keys whose probes
 //! all start at one cell, the worst a peer could choose, in the order that
 //! moves every position of the named order: every key looked up, an absent key
@@ -39,7 +39,7 @@ const BOUND: u64 = 16;
 const PROBE: &str = r#"
 use sce_forge_runtime::portable::{
     steps, BoundedMap, Heap, Inline, Lent, LentCell, LentIndexed, LentIndexedSlot, LentSlot,
-    Linear, MapOrder, MapSeed, MapStorage, PutOrder, PutOutcome, RemoveOutcome,
+    Linear, MapOrder, MapSeed, MapStorage, PutOrder, PutOutcome, RemoveOutcome, Rows,
 };
 
 const N: usize = 16;
@@ -141,6 +141,7 @@ fn main() {
             ),
         ),
         ("put", "heap", most(BoundedMap::<u32, u32, N, Heap, PutOrder>::with_seed(SEED), &keys)),
+        ("put", "rows", most(BoundedMap::<u32, u32, N, Rows, PutOrder>::with_seed(SEED), &keys)),
         ("put", "linear", most(BoundedMap::<u32, u32, N, Linear, PutOrder>::with_seed(SEED), &keys)),
         (
             "put",
@@ -169,6 +170,11 @@ fn main() {
             "named",
             "heap",
             most(BoundedMap::<u32, u32, N, Heap, Descending>::with_seed(SEED), &keys),
+        ),
+        (
+            "named",
+            "rows",
+            most(BoundedMap::<u32, u32, N, Rows, Descending>::with_seed(SEED), &keys),
         ),
         (
             "named",
@@ -280,7 +286,7 @@ fn a_keyed_access_costs_no_more_than_its_contract() {
         .iter()
         .map(|run| format!("{}:{}", run.order, run.storage))
         .collect();
-    let storages = ["inline", "lent-indexed", "heap", "linear", "lent"];
+    let storages = ["inline", "lent-indexed", "heap", "rows", "linear", "lent"];
     let expected: Vec<String> = ["put", "named"]
         .iter()
         .flat_map(|order| {

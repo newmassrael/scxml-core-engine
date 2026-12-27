@@ -164,6 +164,11 @@ fn an_index_reads_at_most_one_cell_past_its_entries() {
             BoundedMap::<u32, u32, BOUND, sce_portable_bytes::Heap>::with_seed(SEED),
             &keys,
         ),
+        #[cfg(feature = "alloc")]
+        run(
+            BoundedMap::<u32, u32, BOUND, sce_portable_bytes::Rows>::with_seed(SEED),
+            &keys,
+        ),
     ];
     for most in &runs {
         assert_eq!(
@@ -289,4 +294,41 @@ fn a_clear_lets_go_of_each_slot_it_took_and_reads_no_other_cell() {
             "{storage}: a clear of an empty map took {again} steps"
         );
     }
+}
+
+/// docs/adr/0249, D2: a table kept by its rows gives a store what moved since it
+/// was last settled at the cost of that, whatever it holds: the same three rows
+/// moved in a table of 100 entries and in one of 10 000 are read, and settled, in
+/// the same steps. Turns red if what moved is found by a walk of the table, or
+/// if settling clears a mark of each slot.
+#[cfg(feature = "alloc")]
+#[test]
+fn what_moved_is_read_and_settled_at_its_own_cost() {
+    const LARGE: usize = 10_000;
+    type Table = BoundedMap<u32, u32, LARGE, sce_portable_bytes::Rows>;
+    let _counting = COUNTING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // The steps of reading the rows put, of finding which keys are removed, and
+    // of settling, a table of `held` entries settled before.
+    let moved = |held: u32| {
+        let mut table = Table::with_seed(SEED);
+        for key in 0..held {
+            assert_eq!(table.put(key, key), PutOutcome::Inserted);
+        }
+        let ((), first) = counted(|| table.settle());
+        assert_eq!(first, u64::from(held), "the first time is of the table");
+        assert_eq!(table.put(7, 0), PutOutcome::Replaced);
+        assert_eq!(table.put(held, 0), PutOutcome::Inserted);
+        assert_eq!(table.remove(&9), RemoveOutcome::Removed);
+        let (put, read) = counted(|| table.rows_put().count());
+        assert_eq!(put, 2);
+        let removed: Vec<u32> = table.rows_removed().copied().collect();
+        assert_eq!(removed, [9]);
+        let ((), settled) = counted(|| table.settle());
+        (read, settled)
+    };
+    let small = moved(100);
+    assert_eq!(small, moved(LARGE as u32 - 1));
+    assert!(small.0 <= 3 && small.1 <= 3, "{small:?}");
 }

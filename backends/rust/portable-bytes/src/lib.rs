@@ -96,15 +96,15 @@ pub mod raw;
 pub use sce_decimal as decimal;
 
 pub use frame::{FrameBytes, FrameHold, FramePool, FrameText};
-/// A collection's storage on the heap ([`map::Heap`]), beside [`Inline`] in one
-/// build.
-#[cfg(feature = "alloc")]
-pub use map::Heap;
 pub use map::{
     BoundedMap, BoundedSet, FieldAtoms, FromSeed, Inline, KeyAtom, LendRefused, Lent, LentCell,
     LentIndexed, LentIndexedSlot, LentSlot, Linear, MapCursor, MapFound, MapKey, MapOrder, MapSeed,
     MapSeeds, MapSlot, MapStorage, PutOrder, PutOutcome, RecordAtoms, RemoveOutcome,
 };
+/// A collection's storage on the heap ([`map::Heap`]), beside [`Inline`] in one
+/// build; and the storage of a table a store keeps by its rows ([`map::Rows`]).
+#[cfg(feature = "alloc")]
+pub use map::{Heap, Row, Rows, RowsRefused};
 pub use slot_index::SlotIndex;
 pub use slot_order::SlotOrder;
 pub use stripes::{StripedIter, StripedMap, Stripes, StripesRefused};

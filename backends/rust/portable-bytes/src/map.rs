@@ -61,7 +61,11 @@
 //! for it, so a storage chosen by the feature would move every map of the build
 //! to the heap; chosen by type, a map that must never allocate stays inline
 //! beside one that grows, in one program, as a list does in
-//! [`crate::BoundedList`]. No map's type leaves its storage unnamed
+//! [`crate::BoundedList`]. `Rows`, of the `alloc` feature too, holds a table a
+//! store keeps by its rows (docs/adr/0249, D2): it is `Heap` storage that
+//! records which rows the map's operations moved since the store was last
+//! given them, so that a write carries those and no other. No map's type
+//! leaves its storage unnamed
 //! (docs/adr/0086, section 16.3): a generated machine names the storage its
 //! deployment chose, as it does for its lists and texts. The map's algorithm is
 //! written once, over what any storage gives it.
@@ -96,7 +100,14 @@ use crate::list_storage::{ElementStore as _, InlineElements};
 use crate::SlotIndex;
 use crate::{BoundedList, SceString};
 use core::marker::PhantomData;
-use storage::{Generation as _, KeyIndex, Lookup, Slot, SlotStore};
+use storage::{Generation as _, KeyIndex, Lookup, Record, Slot, SlotStore};
+
+// The storage of a table kept by its rows: what a map records of its own
+// changes, and what a store reads of them (docs/adr/0249, D2).
+#[cfg(feature = "alloc")]
+mod rows;
+#[cfg(feature = "alloc")]
+pub use rows::{Row, Rows, RowsRefused};
 
 // ── SipHash ─────────────────────────────────────────────────────────────────
 
@@ -572,10 +583,11 @@ fn slot_number(link: u32) -> usize {
 /// bound and a hash index reserved in the map itself; `Heap`, the slots
 /// grown as the map is filled and the index allotted whole at its first put;
 /// [`Linear`], the bound reserved and
-/// no index at all; or, in a run of memory the host lends for the map's life
+/// no index at all; `Rows`, `Heap` storage that records which rows moved
+/// (docs/adr/0249, D2); or, in a run of memory the host lends for the map's life
 /// (docs/adr/0154, D1), [`Lent`], the slots and no index, and
 /// [`LentIndexed`], the slots and a hash index. Sealed: the map's algorithm
-/// is written once over what the five give it, and no other storage can break
+/// is written once over what the six give it, and no other storage can break
 /// what it relies on.
 pub trait MapStorage: storage::Sealed {
     /// What a slot keeps of its key beside the key for the map's lookups: the
@@ -605,6 +617,10 @@ pub trait MapStorage: storage::Sealed {
     /// slots and positions ([`MapCursor`]) are then as large as they would be
     /// with no generation.
     type Generation: storage::Generation;
+    /// What a map of this storage records of the changes its operations make
+    /// (docs/adr/0249, D2): `()`, nothing, in every storage but `Rows`.
+    #[doc(hidden)]
+    type Record<K>: storage::Record<K>;
 
     /// The slots and the index of a copy of a map of this storage, `slots` and
     /// `index`, its order starting at `head` and holding `live` entries, in
@@ -635,6 +651,7 @@ impl MapStorage for Inline {
     type Cells<const N: usize> = storage::Hashed<[[u32; N]; 2]>;
     type Owned = Inline;
     type Generation = ();
+    type Record<K> = ();
 
     fn owned_parts<K: Clone, V: Clone, const N: usize>(
         slots: &Self::Slots<K, V, N>,
@@ -665,6 +682,7 @@ impl MapStorage for Heap {
     type Cells<const N: usize> = storage::Hashed<alloc::vec::Vec<u32>>;
     type Owned = Heap;
     type Generation = ();
+    type Record<K> = ();
 
     fn owned_parts<K: Clone, V: Clone, const N: usize>(
         slots: &Self::Slots<K, V, N>,
@@ -703,6 +721,7 @@ impl MapStorage for Linear {
     type Cells<const N: usize> = storage::Scan;
     type Owned = Linear;
     type Generation = ();
+    type Record<K> = ();
 
     fn owned_parts<K: Clone, V: Clone, const N: usize>(
         slots: &Self::Slots<K, V, N>,
@@ -743,6 +762,7 @@ impl<'a> MapStorage for Lent<'a> {
     type Cells<const N: usize> = storage::Scan;
     type Owned = Linear;
     type Generation = u64;
+    type Record<K> = ();
 
     /// Each slot taken copied into the value, at its number, without its
     /// generation, which a copy, naming no slot, does not keep.
@@ -782,6 +802,7 @@ impl<'a> MapStorage for LentIndexed<'a> {
     type Cells<const N: usize> = storage::Hashed<storage::LentCells<'a>>;
     type Owned = Inline;
     type Generation = u64;
+    type Record<K> = ();
 
     /// Each slot taken copied into the value, at its number, without its
     /// generation, and the index built again at twice the bound from the
@@ -934,7 +955,7 @@ mod storage {
         "an index written zero is an index of empty cells"
     );
 
-    /// Implemented by [`super::Inline`], [`super::Heap`], [`super::Linear`],
+    /// Implemented by [`super::Inline`], `Heap`, [`super::Linear`], `Rows`,
     /// [`super::Lent`] and [`super::LentIndexed`] alone.
     pub trait Sealed {}
 
@@ -1061,6 +1082,51 @@ mod storage {
         fn retired(self) -> bool {
             crate::SlotIndex::is_retired(self)
         }
+    }
+
+    /// What a map's storage records of the changes its operations make
+    /// (docs/adr/0249, D2). Each operation of the map tells it of the slot it
+    /// changed, wherever the operation is called from, so no caller keeps a list
+    /// of what it wrote. `()` records nothing and costs nothing; `Rows` storage
+    /// records which rows a store that holds the map is to be given.
+    pub trait Record<K>: Sized {
+        /// What a map just built has recorded, and a copy of a map.
+        const NONE: Self;
+        /// Whether a clear hands over each entry it lets go of
+        /// ([`Self::let_go`]), where one that records nothing gives the slots
+        /// back with what they hold.
+        const KEPT: bool;
+        /// The slot numbered `slot`, just taken, holds the entry of a key the
+        /// map did not hold.
+        fn inserted(&mut self, slot: usize);
+        /// The value held in the slot numbered `slot` was replaced where it
+        /// stands, or is lent to be written.
+        fn written(&mut self, slot: usize);
+        /// Empty `entry`, what the slot numbered `slot` holds, whose key the map
+        /// then holds no more. One that records nothing drops it where it lies,
+        /// so a large value is moved nowhere (docs/adr/0175, D2).
+        fn let_go<V>(&mut self, slot: usize, entry: &mut Option<(K, V)>);
+        /// The map gives every slot back, each entry handed over before.
+        fn given_back(&mut self);
+    }
+
+    impl<K> Record<K> for () {
+        const NONE: Self = ();
+        const KEPT: bool = false;
+
+        #[inline(always)]
+        fn inserted(&mut self, _slot: usize) {}
+
+        #[inline(always)]
+        fn written(&mut self, _slot: usize) {}
+
+        #[inline(always)]
+        fn let_go<V>(&mut self, _slot: usize, entry: &mut Option<(K, V)>) {
+            *entry = None;
+        }
+
+        #[inline(always)]
+        fn given_back(&mut self) {}
     }
 
     /// The slots and the index of a copy of a map of the storage `S` in its
@@ -2090,8 +2156,8 @@ impl<K: ?Sized> MapOrder<K> for PutOrder {
 /// its type names one, in the order `O` of a comparison of its keys
 /// ([`MapOrder`], docs/adr/0207): the value of a `map<K, V>[N]` and of a
 /// `map<K, V, order:<alias>>[N]`, its slots and its index kept in the storage
-/// `S` ([`Inline`], `Heap`, [`Linear`], [`Lent`] or [`LentIndexed`]), which
-/// the type always names (docs/adr/0086, section 16.3). See the
+/// `S` ([`Inline`], `Heap`, [`Linear`], `Rows`, [`Lent`] or [`LentIndexed`]),
+/// which the type always names (docs/adr/0086, section 16.3). See the
 /// [module](self) for how it holds them.
 pub struct BoundedMap<K, V, const N: usize, S: MapStorage, O = PutOrder> {
     seed: MapSeed,
@@ -2104,6 +2170,9 @@ pub struct BoundedMap<K, V, const N: usize, S: MapStorage, O = PutOrder> {
     tail: u32,
     free: u32,
     live: u32,
+    /// What the storage records of the changes made to the map: nothing but in
+    /// `Rows` storage.
+    record: S::Record<K>,
     /// The order the map is walked in, which its type names and no value of
     /// it holds.
     order: PhantomData<fn() -> O>,
@@ -2143,6 +2212,7 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
             tail: NIL,
             free: NIL,
             live: 0,
+            record: <S::Record<K> as Record<K>>::NONE,
             order: PhantomData,
         }
     }
@@ -2176,6 +2246,7 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
             core::ptr::addr_of_mut!((*dst).tail).write(NIL);
             core::ptr::addr_of_mut!((*dst).free).write(NIL);
             core::ptr::addr_of_mut!((*dst).live).write(0);
+            core::ptr::addr_of_mut!((*dst).record).write(<S::Record<K> as Record<K>>::NONE);
             core::ptr::addr_of_mut!((*dst).order).write(PhantomData);
         }
     }
@@ -2235,6 +2306,12 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
     pub fn clear(&mut self) {
         crate::steps::add(self.slots.taken().len() as u64);
         self.index.let_go(self.slots.taken());
+        if <S::Record<K> as Record<K>>::KEPT {
+            for (number, slot) in self.slots.taken_mut().iter_mut().enumerate() {
+                self.record.let_go(number, &mut slot.entry);
+            }
+            self.record.given_back();
+        }
         let mut free = NIL;
         if <S::Generation as storage::Generation>::KEPT {
             for (number, slot) in self.slots.taken_mut().iter_mut().enumerate().rev() {
@@ -2301,6 +2378,7 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
             tail: self.tail,
             free: self.free,
             live: self.live,
+            record: <<S::Owned as MapStorage>::Record<K> as Record<K>>::NONE,
             order: PhantomData,
         }
     }
@@ -2518,8 +2596,9 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
     /// again.
     fn free_slot(&mut self, at: u32) {
         let free = self.free;
-        let slot = self.slot_mut(at);
-        slot.entry = None;
+        let number = slot_number(at);
+        let slot = &mut self.slots.taken_mut()[number];
+        self.record.let_go(number, &mut slot.entry);
         slot.generation = slot.generation.moved();
         if slot.generation.retired() {
             slot.next = NIL;
@@ -2550,6 +2629,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
     /// taken out and put back.
     pub fn get_mut<Q: MapKey + ?Sized>(&mut self, key: &Q) -> Option<&mut V> {
         let at = self.link_of(key)?;
+        self.record.written(slot_number(at));
         self.slot_mut(at).entry.as_mut().map(|(_, value)| value)
     }
 
@@ -2621,9 +2701,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
             .find(&self.seed, self.slots.taken(), self.head, &key)
         {
             Lookup::Found { slot, .. } => {
-                if let Some(entry) = self.slot_mut(slot).entry.as_mut() {
-                    entry.1 = value;
-                }
+                self.replace(slot, value);
                 return (PutOutcome::Replaced, Some(slot));
             }
             Lookup::Absent { stamp, vacant } => (stamp, vacant),
@@ -2642,9 +2720,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
             .find(&self.seed, self.slots.taken(), self.head, &key)
         {
             Lookup::Found { slot, .. } => {
-                if let Some(entry) = self.slot_mut(slot).entry.as_mut() {
-                    entry.1 = value;
-                }
+                self.replace(slot, value);
                 return PutOutcome::Replaced;
             }
             Lookup::Absent { stamp, vacant } => (stamp, vacant),
@@ -2677,9 +2753,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
                     same_key(self.key_at(at), &key),
                     "a put through a search names the key it searched for"
                 );
-                if let Some(entry) = self.slot_mut(at.link).entry.as_mut() {
-                    entry.1 = value;
-                }
+                self.replace(at.link, value);
                 PutOutcome::Replaced
             }
             Found::Vacant(stamp, vacant) => {
@@ -2693,6 +2767,14 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
                 }
                 outcome
             }
+        }
+    }
+
+    /// Replace the value held in the slot `at` links to, where it stands.
+    fn replace(&mut self, at: u32, value: V) {
+        self.record.written(slot_number(at));
+        if let Some(entry) = self.slot_mut(at).entry.as_mut() {
+            entry.1 = value;
         }
     }
 
@@ -2736,6 +2818,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
         let Some(at) = self.take(key, value, stamp) else {
             return (PutOutcome::Full, None);
         };
+        self.record.inserted(slot_number(at));
         if O::PLACES {
             self.link_at(at, place, live);
         } else {
@@ -2925,6 +3008,7 @@ impl<'a, K, V, const N: usize, O> BoundedMap<K, V, N, Lent<'a>, O> {
             tail: NIL,
             free: NIL,
             live: 0,
+            record: (),
             order: PhantomData,
         })
     }
@@ -2970,6 +3054,7 @@ impl<'a, K, V, const N: usize, O> BoundedMap<K, V, N, LentIndexed<'a>, O> {
             tail: NIL,
             free: NIL,
             live: 0,
+            record: (),
             order: PhantomData,
         })
     }
@@ -3677,6 +3762,8 @@ mod tests {
     fn a_put_through_a_search_answers_as_a_put() {
         puts_through_a_search(&mut BoundedMap::<u32, u32, 3, Inline>::with_seed(SEED));
         puts_through_a_search(&mut BoundedMap::<u32, u32, 3, Linear>::with_seed(SEED));
+        #[cfg(feature = "alloc")]
+        puts_through_a_search(&mut BoundedMap::<u32, u32, 3, Rows>::with_seed(SEED));
         let mut slots: [LentSlot<u32, u32>; 3] = core::array::from_fn(|_| LentSlot::empty());
         let mut lent =
             BoundedMap::<u32, u32, 3, Lent<'_>>::over(SEED, &mut slots).expect("3 slots");
@@ -3897,6 +3984,8 @@ mod tests {
         any_sequence_keeps_the_order(BoundedMap::<u16, u32, ORDER_BOUND, Inline>::with_seed(SEED));
         #[cfg(feature = "alloc")]
         any_sequence_keeps_the_order(BoundedMap::<u16, u32, ORDER_BOUND, Heap>::with_seed(SEED));
+        #[cfg(feature = "alloc")]
+        any_sequence_keeps_the_order(BoundedMap::<u16, u32, ORDER_BOUND, Rows>::with_seed(SEED));
         any_sequence_keeps_the_order(BoundedMap::<u16, u32, ORDER_BOUND, Linear>::with_seed(SEED));
         let mut slots: [LentSlot<u16, u32>; ORDER_BOUND] = lent_run();
         any_sequence_keeps_the_order(
@@ -4640,6 +4729,8 @@ mod tests {
         a_value_changed_in_place_keeps_its_slot(BoundedMap::<u16, u32, 6, Inline>::with_seed(SEED));
         #[cfg(feature = "alloc")]
         a_value_changed_in_place_keeps_its_slot(BoundedMap::<u16, u32, 6, Heap>::with_seed(SEED));
+        #[cfg(feature = "alloc")]
+        a_value_changed_in_place_keeps_its_slot(BoundedMap::<u16, u32, 6, Rows>::with_seed(SEED));
         a_value_changed_in_place_keeps_its_slot(BoundedMap::<u16, u32, 6, Linear>::with_seed(SEED));
         let mut slots: [LentSlot<u16, u32>; 6] = lent_run();
         a_value_changed_in_place_keeps_its_slot(
@@ -4745,6 +4836,8 @@ mod tests {
         a_map_of_maps_in::<Inline>();
         #[cfg(feature = "alloc")]
         a_map_of_maps_in::<Heap>();
+        #[cfg(feature = "alloc")]
+        a_map_of_maps_in::<Rows>();
         a_map_of_maps_in::<Linear>();
     }
 
@@ -5737,6 +5830,8 @@ mod tests {
         );
         #[cfg(feature = "alloc")]
         walks_in_its_order(BoundedMap::<u32, i32, PLACED_BOUND, Heap, Descending>::with_seed(SEED));
+        #[cfg(feature = "alloc")]
+        walks_in_its_order(BoundedMap::<u32, i32, PLACED_BOUND, Rows, Descending>::with_seed(SEED));
         walks_in_its_order(
             BoundedMap::<u32, i32, PLACED_BOUND, Linear, Descending>::with_seed(SEED),
         );
@@ -5819,6 +5914,10 @@ mod tests {
         #[cfg(feature = "alloc")]
         any_sequence_keeps_the_named_order(
             BoundedMap::<u16, u32, ORDER_BOUND, Heap, Ascending>::with_seed(SEED),
+        );
+        #[cfg(feature = "alloc")]
+        any_sequence_keeps_the_named_order(
+            BoundedMap::<u16, u32, ORDER_BOUND, Rows, Ascending>::with_seed(SEED),
         );
         any_sequence_keeps_the_named_order(
             BoundedMap::<u16, u32, ORDER_BOUND, Linear, Ascending>::with_seed(SEED),

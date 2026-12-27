@@ -86,9 +86,10 @@ A generated machine whose deployment says D1 declares its tables in a storage of
 before it, kept when the value is replaced, so the rows in the order of their places are the map in its order (ADR 0108
 D2); for a map whose type names a comparison the place is not used, since its order is found again from its keys. And it
 keeps what moved since it was last **settled**: the slots put or lent for writing, and the keys of entries the store
-holds that were removed. Every operation that changes a map marks what it changes: `put`, `remove`, `clear`, a value
-lent by `get_mut`, and a map assigned whole, whose entries are the new ones and whose removals are the keys the old one
-had kept.
+holds that were removed. Every operation that changes a map marks what it changes: `put`, `remove`, `clear` and a
+value lent by `get_mut`. A map assigned whole is another map, a new one or a copy, which no store has seen: it was never
+settled, it says so, and its rows are written whole (D3). (Amended 2026-12-27, when it was built: this record had the
+old map hand its keys to the new one, which an assignment has no part to do in, and which writes the same rows.)
 
 It is the container that records and not the statement. A view is fed by the statements that put and remove, and is
 built again from the whole table after any other write of it (an `<assign>`, a call that writes its argument in place, a
@@ -107,7 +108,7 @@ what moved. Reading what moved does not walk the table.
 - **moved**: the keys whose rows are removed, then the rows put, each its key, its place and its value. A key removed
   and put again is one row put, at its new place;
 - **whole**: every row of the table, in place of whatever the store holds of it: the first write of a session by rows,
-  and the write after a migration (D5);
+  the write after a migration (D5), and that of a table assigned another map whole (D2);
 - **dropped**: no row of it is held any more (D5).
 
 It also carries what the store last said the tables are **bound** by, and is answered with what they are bound by now:
