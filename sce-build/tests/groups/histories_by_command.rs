@@ -15,6 +15,8 @@ mod broadcast_history_format;
 mod c11_session_identity;
 #[path = "../cli_manifest_event_scheduler.rs"]
 mod cli_manifest_event_scheduler;
+#[path = "../history_overlaps_differential.rs"]
+mod history_overlaps_differential;
 #[path = "../inbox_history_format.rs"]
 mod inbox_history_format;
 #[path = "../native_action_backend_parity.rs"]

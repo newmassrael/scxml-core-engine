@@ -255,6 +255,10 @@ fn the_reader_refuses_what_is_not_the_form() {
         r#"{"call":"push","outcome":"pushed","invoked":1,"returned":2}"#
     ))
     .contains("participants[0][0]: a push names the value it pushed"));
+    // One that never returned has no form.
+    assert!(
+        refused(&document(r#"{"call":"pop","outcome":"empty","invoked":1}"#)).contains("returned")
+    );
     assert!(refused(&document(
         r#"{"call":"push","value":1,"outcome":"popped","invoked":1,"returned":2}"#
     ))

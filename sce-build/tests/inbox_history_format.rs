@@ -318,6 +318,14 @@ fn the_reader_refuses_what_is_not_the_form() {
         r#"{"call":"end","session":0,"source":"posted","invoked":1,"returned":2}"#
     ))
     .contains("owner[0]: an end names its session only"));
+    // One that never returned has no form.
+    assert!(refused(&with_owner(r#"{"call":"end","session":0,"invoked":1}"#)).contains("returned"));
+    assert!(
+        refused(
+            r#"{"version":2,"sessions":[0],"closes":true,"owner":[],"posters":[[{"call":"post","session":0,"door":"handle","input":1,"outcome":"taken","invoked":1}]]}"#
+        )
+        .contains("returned")
+    );
     assert!(
         refused(&with_owner(
             r#"{"call":"post","session":0,"door":"handle","input":1,"outcome":"taken","invoked":1,"returned":2}"#

@@ -457,16 +457,15 @@ struct Sequential {
     /// `repeats[at]`: whether the owner's operation `at` is an own event
     /// that entered before, or the end of a session that ended before.
     repeats: Vec<bool>,
-    /// `posts_to[session]`: every post that names the session, whoever made
-    /// it.
-    posts_to: Vec<Vec<Invocation>>,
+    /// `posts_to[session][who]`: every post of participant `who` that names the
+    /// session, in program order.
+    posts_to: Vec<Vec<Vec<Invocation>>>,
 }
 
-/// A post as a refusal as full counts it: the participant that made it, its
-/// place among that participant's operations, and the instant it was invoked.
+/// A post as a refusal as full counts it: its place among its participant's
+/// operations, and the instant it was invoked.
 #[derive(Debug, Clone, Copy)]
 struct Invocation {
-    who: usize,
     at: usize,
     invoked: u64,
 }
@@ -475,12 +474,11 @@ impl Sequential {
     fn of(history: &History, participants: &[Vec<Step>], known: Vec<bool>) -> Sequential {
         let owner = &participants[0];
         let mut end_at = vec![None; known.len()];
-        let mut posts_to = vec![Vec::new(); known.len()];
+        let mut posts_to = vec![vec![Vec::new(); participants.len()]; known.len()];
         for (who, ops) in participants.iter().enumerate() {
             for (at, op) in ops.iter().enumerate() {
                 if let Act::Post { session, .. } = op.act {
-                    posts_to[session].push(Invocation {
-                        who,
+                    posts_to[session][who].push(Invocation {
                         at,
                         invoked: op.invoked,
                     });
@@ -536,17 +534,24 @@ impl Sequential {
     /// the capacity. A post is under way there when it was invoked before `op`
     /// returned and is not yet placed, so it linearizes after `op`. The
     /// participant's own other posts are each placed before `op` or invoked
-    /// after it returned, so none of them is.
+    /// after it returned, so none of them is. Those of another stand side by
+    /// side in its program order, and are found by bisection, as
+    /// [`overlapping`](crate::history_common::overlapping) finds the operations
+    /// that overlap one. [`check_run_clock`] holds a poster's operations in
+    /// order and apart before any is judged; the owner's may overlap one
+    /// another, and none of them is a post.
     fn full(&self, state: &State, session: usize, who: usize, op: &Step) -> bool {
         self.capacity.is_some_and(|capacity| {
             let under_way = self.posts_to[session]
                 .iter()
-                .filter(|post| {
-                    post.who != who
-                        && state.frontier[post.who] <= post.at
-                        && post.invoked < op.returned
+                .enumerate()
+                .filter(|(other, _)| *other != who)
+                .map(|(other, posts)| {
+                    let placed = posts.partition_point(|post| post.at < state.frontier[other]);
+                    let begun = posts.partition_point(|post| post.invoked < op.returned);
+                    begun.saturating_sub(placed)
                 })
-                .count();
+                .sum::<usize>();
             state.waiting[session].len() + under_way >= capacity
         })
     }

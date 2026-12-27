@@ -49,7 +49,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
-use crate::history_common::{check_clock, may_come_next, Timed};
+use crate::history_common::{check_clock, may_come_next, overlapping, Timed};
 pub use crate::history_common::{HistoryError, Verdict};
 
 /// What an operation asked of the queue.
@@ -363,10 +363,7 @@ fn slots_other_participants_may_hold(
                         .iter()
                         .enumerate()
                         .filter(|(other, others)| {
-                            *other != who
-                                && others
-                                    .iter()
-                                    .any(|o| o.invoked < op.returned && op.invoked < o.returned)
+                            *other != who && !overlapping(others, op).is_empty()
                         })
                         .count()
                 })
@@ -463,10 +460,10 @@ fn without_excused_empty_pops(participants: &[Vec<Operation>]) -> Vec<Vec<Operat
                 .copied()
                 .filter(|op| {
                     !(op.outcome == Outcome::Empty
-                        && participants.iter().flatten().any(|other| {
-                            matches!(other.call, Call::Push(_))
-                                && other.invoked < op.returned
-                                && op.invoked < other.returned
+                        && participants.iter().any(|others| {
+                            overlapping(others, op)
+                                .iter()
+                                .any(|other| matches!(other.call, Call::Push(_)))
                         }))
                 })
                 .collect()
