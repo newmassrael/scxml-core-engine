@@ -6536,7 +6536,7 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
     ) {
         Ok(compiled) => compiled,
         Err(e) => {
-            set_reached_from(reach.chain_of(&e.location.file));
+            set_reached_from(reach.chain_to(&e));
             error_format.emit_forge_and_exit(&e)
         }
     };
@@ -8027,7 +8027,7 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
         // A refusal in a reached document carries the route to it, as the
         // run this verdict predicts reports it.
         if let Err(refused) = &outcome {
-            set_reached_from(reach.chain_of(&refused.location.file));
+            set_reached_from(reach.chain_to(refused));
         }
         record_backend_outcome(&mut verdicts, *lang, explicit, error_format, outcome);
         set_reached_from(Vec::new());
@@ -9295,11 +9295,22 @@ impl SetReach {
         records
     }
 
-    /// The references that brought into the set the document a refusal
-    /// raised in `file` stands in, the document named on the command line
-    /// first; none for a document the caller named, or one the set did not
-    /// reach.
-    fn chain_of(&self, file: &str) -> Vec<crate::forge::error::RelatedSite> {
+    /// The references that brought into the set the document `refused` is of,
+    /// the document named on the command line first; none for a document the
+    /// caller named, or one the set did not reach. That document is the one the
+    /// refusal was raised in, or, where the refusal carries steps of the route
+    /// itself, the one the first of them stands in: a unit refused for a unit it
+    /// names says how it reached that one, and the set says how it reached the
+    /// unit.
+    fn chain_to<E>(
+        &self,
+        refused: &crate::forge::error::Located<E>,
+    ) -> Vec<crate::forge::error::RelatedSite> {
+        let file = refused
+            .related()
+            .iter()
+            .find(|site| site.role == RelatedRole::ReachedFrom)
+            .map_or(&refused.location.file, |site| &site.location.file);
         let identity = crate::forge::stdlib::identity(Path::new(file));
         self.units
             .iter()

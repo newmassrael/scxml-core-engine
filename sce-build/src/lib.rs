@@ -3423,6 +3423,14 @@ fn emit_artifacts_within(
         options.forge.unwrap_or(&ForgeCompileOptions::default()),
         &mut output,
     )?;
+    if model.test_component.is_some() {
+        forge::named_units::check_component(
+            &model.forge_imports,
+            import_base_dir(model, source_name),
+            source_name,
+            language,
+        )?;
+    }
     Ok(output)
 }
 
