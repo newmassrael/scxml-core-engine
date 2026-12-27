@@ -913,3 +913,83 @@ Three members keep a `cdylib` in their manifests. `sce-build-wasm` is built by w
 states none. `sce-mls-capi` and `sce-rust-peer-capi` are loaded by other languages, whose builds and tests each make the
 library by `cargo build`; neither is among the 25 largest compiles after any of the lines above.
 `a_library_is_linked_as_a_module_only_by_the_build_that_asks_for_one` holds the list.
+
+## Amendment, 2026-12-28: the compile of the workspace is one command again
+
+**Why there were three.** The amendments of 2026-12-26 on this gate parted the command so that the generator's library,
+built for the build scripts that link it, did not stand beside its own check: 9,867 and 4,775 MB. One command had
+needed 14,194 to 15,842 MB. The generator was one crate then.
+
+**What that rests on is gone.** ADR 0245 has cut it into crates. The largest compiles of the workspace, each at its
+peak, as `scripts/measure_compile_peaks.py` read them on 2026-12-27, one compile at a time:
+
+| crate | built, MB | checked, MB | checked with its unit tests, MB |
+|---|---|---|---|
+| `sce-gen-core` | 3,625 | 2,233 | 3,085 |
+| `sce-gen-emit` | 2,765 | 1,618 | 2,072 |
+| `sce-rust-scenarios` | | 3,329 | 3,162 |
+| `sce-rust-tests` | | 2,026 | 2,010 |
+
+The four checks with unit tests are 10,329 MB together, and they stand in one command, the last, in either form.
+
+**Read on eight cores,** both on 2026-12-28, from an empty directory, with a compile cache that answered nothing:
+
+| the script | took, s | processor time, s | cores used | needed, MB | the whole run needed, by bx, MB | waited for a core |
+|---|---|---|---|---|---|---|
+| three commands | 837 | 1,959 | 2.3 | 11,421 | 11,866 | 31.6% |
+| one | 575 | 2,049 | 3.6 | 10,313 | 10,570 | 23.4% |
+
+**So the script runs one command,** `cargo check --workspace --all-targets --keep-going`. It ends 262 s sooner. The
+first of the three took 344 s at 1.3 cores: it waited for the core and then for the emitter, and what could have been
+compiled beside them stood in the commands after it.
+
+- **Each form was read once,** on a machine it shared, and the three commands waited longer for a core. So the 262 s
+  are not all the form's. By the model below the difference is 125 s with nothing waited for.
+- **It was to be taken if it ended sooner and needed no more than the three,** which was settled when their figure was
+  known and its own was not. The condition written first was a need of 11 GB at most. The three do not meet that
+  themselves, so it would have refused both forms.
+- **The readings are of a tree in which a build script links no judge** (ADR 0245, the amendment of 2026-12-28 on
+  that). Where it still links them, `sce-gen-formal` and `sce-build` are built as well before the longest scripts
+  start. That was not read.
+- **The generations of the declared trees came from their store.** A landing that changes the generator runs them.
+  After one line of the emitter the one command took 364 s and 1,273 s of processor time, and needed 9,287 MB.
+
+**What one command gives up is a bound.** It has the check of a library beside the check of it with its unit tests. Of
+all compiles that wait for none of the others the largest are, with each at its peak, those of 1,000 MB and more:
+
+| the script | four compiles, MB | eight compiles, MB |
+|---|---|---|
+| three commands | 10,329 | 14,282 |
+| one | 11,809 | 17,953 |
+
+At the peak of its reading both checks of `sce-rust-scenarios` stood together, 5,013 MB, beside tests of
+`sce-forge-conformance`. At that of the three commands it was three of the four checks named above, beside such tests.
+
+**`peak_gb` stays 13.** It is the largest reading with 2 GB above it, 12.6.
+
+**What was computed before,** in GB, and in seconds of the compiles' own time: the units of the tree laid over the cores
+sixty times, with their lengths and their order varied. The first figure is the median, the one in brackets is reached
+by one in twenty:
+
+| the script | eight cores | four cores |
+|---|---|---|
+| three commands | 9.1 (11.4), 408 s | 6.5 (8.1), 619 s |
+| two: libraries and programs, then every target | 9.4 (11.5), 355 s | 6.4 (8.1), 550 s |
+| two: the generator's build, then every target | 9.3 (11.2), 390 s | 6.6 (8.7), 603 s |
+| one | 9.7 (11.3), 283 s | 6.9 (8.4), 523 s |
+
+The one command's need was read between its two figures, and that of the three at the second. The times were read at
+twice what was computed: neither run had the eight cores to itself. The one command is the shorter by both.
+
+**What holds it.** The self-test's `every-target-is-checked-by-one-command` holds the script to that command, with the
+features of the lint and `--keep-going`. It takes the place of `the-generator-is-built-before-it-is-checked` and of the
+rule that a command before the last refuses no warning (ADR 0053, the amendment of 2026-12-28): there is none before
+it. The statement of `debug` for what a build script links stays in the root manifest, and
+`every_package_of_the_generator_is_built_alike` holds it as before: it gives every command one generator, those a person
+runs among them.
+
+**What was not taken.**
+
+- **Two commands.** By the figures computed they need no less than one and take longer.
+- **Four compiles at once.** It is the one thing here that lowers the need, by some 3 GB, and it takes 240 s more. The
+  need decides how long a landing waits for a place, so this is the choice to come back to if it grows.

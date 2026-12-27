@@ -8,13 +8,13 @@
 #   python3 scripts/measure_compile_peaks.py [--then-again] [--then-a-line-in <file>]...
 #   python3 scripts/measure_compile_peaks.py --self-test
 #
-# WHY. The gate compiles the workspace in three commands so that the largest
-# compiles do not stand together (scripts/gates/workspace-compiles.sh). Whether
-# those of one command do is a matter of how long each takes, on how many cores,
-# and no total says it: two different pairs explained the total of the one
-# command there was equally well (docs/adr/0196, the amendments of 2026-12-26 on
-# this gate). So this names what stands at the peak. A unit that uses two of the
-# nine cores it was given is as silent: the time is that of the longest chain of
+# WHY. The memory the gate workspace-compiles needs is that of the compiles that
+# stand together at its peak (scripts/gates/workspace-compiles.sh). Which of one
+# command do is a matter of how long each takes, on how many cores, and no total
+# says it: two different pairs explained the total of the command equally well
+# (docs/adr/0196, the amendments of 2026-12-26 on this gate). So this names what
+# stands at the peak. A unit that uses two of the nine cores it was given is as
+# silent: the time is that of the longest chain of
 # compiles and build scripts that wait for one another, and no total names it
 # either. So this names the chain, and what each build script took of the cores.
 #

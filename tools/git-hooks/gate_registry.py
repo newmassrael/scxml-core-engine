@@ -1080,173 +1080,51 @@ PEAK_MEASURED: dict[str, str] = {
                           "bx job 20261226T033812Z-unit-compiles-in-order-bdf036), "
                           "7,257 for its unit in a landing, which used 2.29 of "
                           "eight cores, and 10,093 for its unit over the whole "
-                          "tree, which used up to 13.8",
+                          "tree, which used up to 13.8. One command again, with "
+                          "the generator several crates: 10,570 MB for a run of "
+                          "scripts/measure_compile_peaks.py given eight cores "
+                          "(bx, 2026-12-28), and 11,866 for the three commands "
+                          "before it the same day",
 }
 
 
-# ── What stands beside the generator's build ─────────────────────────
+# ── What the compile of the workspace asks for ───────────────────────
 #
-# The gate `workspace-compiles` declares less memory than the largest compiles
-# of the workspace need together. The largest of all is the generator's library
-# built for the build scripts that link it, 9,867 MB on 2026-12-26, and the
-# second largest beside it was the same library checked for itself, 4,775 MB.
-# Both wait for the same crates and nothing else, so cargo starts them together
-# wherever one command asks for both: its own order does not keep them apart.
-# The gate's script does, with a command before the others that builds the
-# library and checks none of it.
+# The gate `workspace-compiles` asks whether every target of every member
+# compiles, and one cargo command asks it. A second command before or beside it
+# compiles nothing the one does not, and what it holds back waits: cargo runs the
+# compiles of one command beside each other wherever none needs the other's
+# result, and those of two one after another.
 #
-# What makes a command that one is read here off the script and the manifests.
-# It names a test target of a crate whose build script links the generator, so
-# cargo builds the generator for it, and of what such a target is compiled with
-# (its crate, that crate's `[dependencies]` and `[dev-dependencies]`, and theirs
-# in turn) no crate is the generator's. The build is then found by the commands
-# after it only where they mean the same one: cargo resolves the features of
-# the crates it is built from by the packages, the features and the kinds of
-# target a command asks for, so the command asks for the whole workspace, for
-# the features the others name, and for a test, which turns on what the
-# `[dev-dependencies]` ask for as `--examples` and `--all-targets` do.
+# Its script held two and then three commands from 2026-12-26 to 2026-12-28, so
+# that the generator's library was not built beside its own check, 9,867 and
+# 4,775 MB. The generator is a crate for each of its parts since then, and the
+# build of the largest needs 3.6 GB (docs/adr/0196, the amendment of 2026-12-28 on
+# this command).
 #
-# And only where the root manifest says what debug information the crates of a
-# build script have (`[profile.dev.build-override]`). Where it does not, cargo
-# gives them none unless the same command runs a build script for the target as
-# well, and the commands after the first do so for crates the first does not
-# compile. On 2026-12-26 they resolved the same features and the second built
-# the generator again, for another 242 s of one core.
-#
-# A command that asks for anything but named tests is read as one that checks
-# the generator, since the generator is a member of the workspace.
-(GENERATOR_HOME,) = BUILT_INPUTS["sce-codegen"][1]
+# It refuses a warning (scripts/lib/rust_warnings.sh), and `--keep-going` has it
+# name every crate that has one.
+COMPILES_ASKED = (
+    'check --workspace --all-targets --keep-going --features "$SCE_WORKSPACE_FEATURES"',
+)
 
 
-def linked_closure(repo_root: Path, crates) -> set[str]:
-    """`crates` and the path dependencies a check of them checks: their
-    `[dependencies]` and those of each, without what a build script links."""
-    closure: set[str] = set()
-    pending = list(crates)
-    while pending:
-        crate = pending.pop()
-        if crate not in closure:
-            closure.add(crate)
-            pending += cargo_path_deps(
-                repo_root, crate, trigger_globs._CARGO_LINKED_DEP_TABLE)
-    return closure
-
-
-def generators_packages(crates) -> list[str]:
-    """Those of `crates` that are the generator's: `sce-build` and every
-    package under it."""
-    return sorted(c for c in crates
-                  if c == GENERATOR_HOME or c.startswith(f"{GENERATOR_HOME}/"))
-
-
-def states_debug_of_a_build(manifest: str) -> bool:
-    """Whether the root manifest `manifest` says what debug information a
-    build script and the crates it links are built with."""
-    table = re.search(r"^\[profile\.dev\.build-override\][ \t]*\n((?:(?!\[).*\n?)*)",
-                      manifest, re.M)
-    return table is not None and re.search(
-        r"^debug[ \t]*=", table.group(1), re.M) is not None
-
-
-# How a cargo command prints the warnings of what it compiles and refuses none,
-# under the setting every gate has (scripts/lib/rust_warnings.sh). It changes
-# nothing of what cargo builds.
-WARNINGS_SHOWN = "'build.warnings=\"warn\"'"
-
-
-def warnings_refused_before_the_end(text: str) -> list[str]:
-    """Why a run of the shell script `text` can end on a warning before its last
-    cargo command, and so name fewer crates than warn, a sentence each; or why
-    the last refuses none. Its last command compiles every target the others do
-    and cargo counts what was kept with each, so it alone refuses."""
-    commands = [(found.group("kind"), found.group("args").split())
-                for found in trigger_globs._CARGO_COMMAND.finditer(shell_code(text))]
-    failures = []
-    for at, (kind, words) in enumerate(commands, 1):
-        shows = any(pair == ("--config", WARNINGS_SHOWN)
-                    for pair in zip(words, words[1:]))
-        if shows == (at < len(commands)):
-            continue
-        failures.append(
-            f"command {at} of {len(commands)} (cargo {kind} {' '.join(words)}) "
-            + ("refuses no warning, and it is the one that answers for them all"
-               if shows else
-               f"refuses a warning itself, and hides those of what the commands "
-               f"after it compile: it is to say `--config {WARNINGS_SHOWN}`"))
-    return failures
-
-
-def generator_build_beside_its_check(
-        repo_root: Path, text: str, manifest: str | None = None) -> list[str]:
-    """Why the cargo commands of the shell script `text` can build the
-    generator's library while they check it, or build it twice, a sentence
-    each; empty when the first of them builds it and checks no crate of it and
-    the others find that build ("What stands beside the generator's build").
-    `manifest` is the text read for the workspace's own manifest."""
+def not_the_compile_of_every_target(text: str) -> list[str]:
+    """Why the cargo commands of the shell script `text` are not
+    `COMPILES_ASKED`, those and no other in that order, a sentence each; empty
+    when they are."""
     commands = [
-        (found.group("kind"), found.group("args").split())
+        " ".join([found.group("kind"), *found.group("args").split()])
         for found in trigger_globs._CARGO_COMMAND.finditer(shell_code(text))]
-    if len(commands) < 2:
-        return [f"{len(commands)} cargo command(s) were read, and one alone "
-                f"starts the build of the generator beside its check"]
-    kind, words = commands[0]
-    named, asked, rest = [], [], []
-    left = iter(words)
-    for word in left:
-        if word in ("--test", "--features"):
-            (named if word == "--test" else asked).append(next(left, ""))
-        else:
-            rest.append(word)
-    if kind != "check" or not named or [
-            word for word in rest if word not in ("--config", WARNINGS_SHOWN)
-    ] != ["--workspace"]:
-        return [f"the first command (cargo {kind} {' '.join(words)}) is not a "
-                f"`cargo check --workspace` of named test targets alone, so it "
-                f"is one that checks the generator beside its build"]
-    failures = []
-    if manifest is None:
-        manifest = (repo_root / "Cargo.toml").read_text(encoding="utf-8")
-    if not states_debug_of_a_build(manifest):
-        failures.append(
-            "Cargo.toml does not state `debug` in [profile.dev.build-override], "
-            "so cargo names the crates of a build script by what else a command "
-            "asks for, and the commands after the first build the generator again")
-    for other_kind, other in commands[1:]:
-        theirs = [other[at + 1:at + 2] for at, word in enumerate(other)
-                  if word == "--features"]
-        if other_kind != "check" or "--workspace" not in other \
-                or theirs != [[value] for value in asked]:
-            failures.append(
-                f"cargo {other_kind} {' '.join(other)} does not check the "
-                f"workspace with the features of the first command, so it "
-                f"builds the generator again")
-    members = [posixpath.dirname(m) for m in cargo_workspace_manifests(repo_root)
-               if m != "Cargo.toml"]
-    tracked = set(tracked_paths(repo_root))
-    builds = False
-    for name in named:
-        owners = [m for m in members if cargo_test_root(repo_root, m, name) in tracked]
-        if len(owners) != 1:
-            failures.append(f"the test target {name} of the first command is "
-                            f"one of {owners or 'no member'}, and it is to "
-                            f"name one crate's")
-            continue
-        checked = linked_closure(repo_root, owners + cargo_path_deps(
-            repo_root, owners[0], trigger_globs._CARGO_DEV_DEP_TABLE))
-        if generators_packages(checked):
-            failures.append(
-                f"the first command checks {', '.join(generators_packages(checked))} "
-                f"for the test target {name} of {owners[0]}, beside the build "
-                f"of it")
-        builds = builds or any(
-            generators_packages(linked_closure(repo_root, cargo_path_deps(
-                repo_root, crate, trigger_globs._CARGO_BUILD_DEP_TABLE)))
-            for crate in checked)
-    if not failures and not builds:
-        failures.append(
-            f"no build script of what the first command compiles links the "
-            f"generator, so the command after it builds it beside its check")
+    failures = [f"cargo {command} is none of the commands the gate asks"
+                for command in commands if command not in COMPILES_ASKED]
+    failures += [f"cargo {command} is not asked"
+                 for command in COMPILES_ASKED if command not in commands]
+    if not failures and commands != list(COMPILES_ASKED):
+        failures.append(f"{len(commands)} cargo command(s) were read, and the "
+                        f"gate asks each of {len(COMPILES_ASKED)} once, in their order")
     return failures
+
 
 # `parallelism` and `inputs` take their marks from `gate_table.py`, where
 # their reasons are written: `PARALLELISM_COMPILE`, `PARALLELISM_SCRIPT`,
@@ -4881,8 +4759,6 @@ SUITES_IN_ORDER: dict[str, str] = {
     "doc-content": "one of its two runs is a shard's, which ends the gate, and the "
                    "other the whole suite's",
     "w3c-rust": "the doc tests are run past a red suite, whose status is kept",
-    "workspace-compiles": "the later checks compile what the earlier ones did, so "
-                          "an error of one is an error of the next",
     "workspace-tests": "outside its parts it builds the generator and the Kotlin "
                        "programs that each of its suites runs with",
 }
@@ -17419,10 +17295,11 @@ def self_test(repo_root: Path) -> int:
                 f"compile of the workspace reads it")
 
     # What the key of that gate lacked until 2026-12-26: every directory a
-    # member's build script has cargo watch is walked whole by every command of
-    # the gate after the first, and the first landing of two lost its verdict to
-    # the 78 directories of `integration_resources/`, of whose names nothing in
-    # the key spoke. Its documents were each given, by a pattern of two levels.
+    # member's build script has cargo watch is walked whole by a command that
+    # finds the script run before, and the first landing of two commands lost its
+    # verdict to the 78 directories of `integration_resources/`, of whose names
+    # nothing in the key spoke. Its documents were each given, by a pattern of
+    # two levels.
     watched_trees = {f"{listed}**" for member in scripted
                      for listed in build_script_reads(repo_root, member)[1]}
     if "integration_resources/**" not in watched_trees:
@@ -17440,64 +17317,33 @@ def self_test(repo_root: Path) -> int:
             f"has to run again, and the inputs of {compile_gate}'s unit do not "
             f"give it: the run in bx's copy is no verdict")
 
-    # the-generator-is-built-before-it-is-checked. The memory the entry of
-    # `workspace-compiles` declares holds because its script never lets cargo
-    # build the generator's library while it checks it
-    # (`generator_build_beside_its_check`). The script as it stands is held to
-    # it, and each way it could stop being so is refused by its own words: one
-    # command, or the first asking for more than a named test; a test whose
-    # crate checks the generator for itself; one with no build of it; a name no
-    # crate or two crates have; and features, or packages, that make the build
-    # of the first another than the others look for.
+    # every-target-is-checked-by-one-command. The script of `workspace-compiles`
+    # is held to `COMPILES_ASKED` as it stands, and each way it could stop being
+    # so is told: no command, one twice, one that asks for less than every target
+    # or every member, one that stops at the first crate it refuses or refuses no
+    # warning, features of its own, and a build in place of a check.
     cases += 1
     compile_script = (repo_root / "scripts/gates/workspace-compiles.sh").read_text(
         encoding="utf-8")
-    for why in generator_build_beside_its_check(repo_root, compile_script):
-        failures.append(f"built-before-checked: workspace-compiles: {why}")
-    for why in warnings_refused_before_the_end(compile_script):
-        failures.append(f"built-before-checked: workspace-compiles: {why}")
-    shown = f"cargo check --config {WARNINGS_SHOWN} --workspace --lib\n"
-    refusing = "cargo check --workspace --all-targets\n"
-    for script, want in ((shown + shown + refusing, None), (refusing, None),
-                         (refusing + refusing, "hides those of what"),
-                         (shown + refusing + refusing, "command 2 of 3"),
-                         (shown.replace("warn", "deny") + refusing, "hides those of what"),
-                         (shown + shown, "refuses no warning")):
-        said = warnings_refused_before_the_end(script)
-        if bool(said) != (want is not None) or want and want not in " ".join(said):
-            failures.append(f"built-before-checked: of the warnings of {script!r} "
-                            f"{said} was said, and {want!r} was to be told")
-    in_order = ("cargo check --workspace --test {first} --features {features}\n"
-                "cargo check --workspace --all-targets --features cli\n")
-    of_a_build = "the_machine_for_every_build_is_the_machine_of_this_build"
+    for why in not_the_compile_of_every_target(compile_script):
+        failures.append(f"one-compile: workspace-compiles: {why}")
+    whole = "".join(f"cargo {command}\n" for command in COMPILES_ASKED)
     for script, want in (
-            (in_order.format(first=of_a_build, features="cli"), None),
-            ("cargo check --workspace --all-targets --features cli\n",
-             "one alone starts the build"),
-            (in_order.format(first=f"{of_a_build} --lib", features="cli"),
-             "of named test targets alone"),
-            (in_order.format(first=of_a_build, features="cli").replace(
-                "--workspace --test", "-p sce-feature-conformance --test"),
-             "of named test targets alone"),
-            (in_order.format(first="judged", features="cli"),
-             "for the test target judged of backends/rust/generator-judged, "
-             "beside the build"),
-            (in_order.format(first="tree_wide", features="cli"),
-             "for the test target tree_wide of sce-build, beside the build"),
-            (in_order.format(first="workflow_trigger_coverage", features="cli"),
-             "one of no member"),
-            (in_order.format(first="keyring", features="cli"),
-             "no build script of what the first command compiles links"),
-            (in_order.format(first="no_crate_has_this_test", features="cli"),
-             "one of no member"),
-            (in_order.format(first="a_text_is_normalised_by_the_pinned_unicode_data",
-                             features="cli"), "and it is to name one crate's"),
-            (in_order.format(first=of_a_build, features="cli,sce-build/ffi"),
-             "builds the generator again")):
-        said = generator_build_beside_its_check(repo_root, script)
+            (whole, None),
+            (whole.replace("cargo", "sce_gate_tested -- cargo"), None),
+            (whole.replace("cargo", "# cargo"), "is not asked"),
+            (whole + whole, "once, in their order"),
+            (whole.replace(" --all-targets", ""), "check --workspace --keep-going"),
+            (whole.replace("--workspace", "-p sce-build"), "check -p sce-build"),
+            (whole.replace(" --keep-going", ""), "--all-targets --features"),
+            (whole.replace("check", "check --config 'build.warnings=\"warn\"'"),
+             "check --config"),
+            (whole.replace('"$SCE_WORKSPACE_FEATURES"', "cli"), "--features cli"),
+            (whole.replace("cargo check", "cargo build"), "cargo build")):
+        said = not_the_compile_of_every_target(script)
         if bool(said) != (want is not None) or want and want not in " ".join(said):
-            failures.append(f"built-before-checked: {script!r} gave {said}, and "
-                            f"{want!r} was to be told")
+            failures.append(f"one-compile: {script!r} gave {said}, and {want!r} "
+                            f"was to be told")
     # The root of a target is the `path` of its table, whichever key stands first,
     # and a file beside it is a target only where cargo takes the files of
     # `tests/` for targets.
@@ -17524,18 +17370,6 @@ def self_test(repo_root: Path) -> int:
             if (told := cargo_test_root(Path(scratch), crate, name)) != want:
                 failures.append(f"test-target-roots: the root of {name} of {crate} is "
                                 f"{want}, and {told} was told")
-    # A manifest with no such table, with one that says something else, and with
-    # `debug` in the table after it, which is another table's.
-    for manifest, stated in (
-            ("[profile.dev]\ndebug = false\n", False),
-            ("[profile.dev.build-override]\nopt-level = 0\n\n"
-             "[profile.dev.package.sce-build]\ndebug = false\n", False),
-            ("[profile.dev.build-override]\n# why\n# debug = true\n", False),
-            ("[profile.dev.build-override]\n# why\ndebug = false\n", True)):
-        said = generator_build_beside_its_check(repo_root, compile_script, manifest)
-        if bool(said) == stated or not stated and "does not state" not in said[0]:
-            failures.append(f"built-before-checked: the manifest {manifest!r} "
-                            f"gave {said}")
 
     # the-embed-stamp's-gate-is-keyed-on-what-its-program-reads.
     # `embed-manifest-stamp` is keyed on what `scripts/embed_manifest.py`
