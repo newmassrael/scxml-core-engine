@@ -5064,6 +5064,9 @@ pub enum BoundedPoolGap {
     /// (docs/adr/0109, D10): what the deployment promised to keep, which a
     /// host with no store cannot.
     Durable,
+    /// `sessions.tables: rows` (docs/adr/0249, D8): tables a store keeps by their rows, which a
+    /// host with no store does not keep.
+    Tables,
     /// An open machine of the deployment (`instances: open`, docs/adr/0113,
     /// D1), whose instances only a Mesh core tells apart.
     OpenMachine { machine: String },
@@ -5086,6 +5089,7 @@ impl std::fmt::Display for BoundedPoolGap {
                     "`persistence: checkpoint` or a binding with `receipt: durable`"
                 )
             }
+            Self::Tables => write!(f, "`tables: rows`"),
             Self::OpenMachine { machine } => {
                 write!(f, "the open machine '{machine}' in its deployment")
             }
@@ -5102,6 +5106,7 @@ impl BoundedPoolGap {
             Self::KeyFromField { .. } => "key-from-field",
             Self::Journal => "journal",
             Self::Durable => "durable",
+            Self::Tables => "tables",
             Self::OpenMachine { .. } => "open-machine",
             Self::Transport { .. } => "transport",
         }
@@ -5116,6 +5121,7 @@ impl BoundedPoolGap {
             }
             Self::Journal => "remove `journal:`, `follows:` and `position_from:` from deploy.yaml",
             Self::Durable => "remove `persistence:` and every `receipt: durable` from deploy.yaml",
+            Self::Tables => "remove `tables:` from `sessions:` in deploy.yaml",
             Self::OpenMachine { .. } => "deploy it with no open machine beside it",
             Self::Transport { .. } => "bind it to no Mesh transport: its host hands it every input",
         }

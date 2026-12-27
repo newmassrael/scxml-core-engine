@@ -3813,7 +3813,13 @@ mod tests {
             // (docs/adr/0108, D13 item 1).
             assert_eq!(
                 lowering.record_lists,
-                lowering.records && target.nested_value(Some("row")).is_some(),
+                lowering.records
+                    && target
+                        .nested_value(Some((
+                            "row",
+                            crate::forge::static_lowering::CopiedKind::Other,
+                        )))
+                        .is_some(),
                 "{language:?}"
             );
             // ... and a record that holds a map exactly where it holds a record

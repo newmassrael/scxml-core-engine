@@ -12049,6 +12049,14 @@ pub fn apply_deploy_model_mutations(
     // docs/adr/0169, D2 item 5: the deadline of a reaction the deployment
     // declares, which the machine's macrostep is held to where it is written.
     model.reaction_budget = cfg.reaction_budget_ticks.map(std::num::NonZeroU64::get);
+    // docs/adr/0249, D1: the deployment keeps the machine's tables by their
+    // rows, so the machine is generated to give its store what moved in each.
+    model.tables_by_rows = entry
+        .and_then(|machine| machine.sessions.as_ref())
+        .and_then(|sessions| sessions.tables)
+        .is_some_and(|tables| match tables {
+            mesh::deploy::SessionTables::Rows => true,
+        });
     Ok(DeployFacts {
         static_analyzer: cfg.build.as_ref().and_then(|b| b.static_analyzer),
     })

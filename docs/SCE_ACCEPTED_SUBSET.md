@@ -2165,7 +2165,11 @@ position of the journals the pool follows its session must have read
 before it takes the request (`mesh/deploy-invalid-sessions`). An event a
 machine bound to it over the store sends it is read for the field too
 (ADR 0116, amendment of 2026-12-25).
-SCE_MESH.md section 14.4 gives its meaning.
+SCE_MESH.md section 14.4 gives its meaning. It takes `tables` too (amended by ADR
+0249, decision D1), whose one word is `rows`: the store keeps every `map` and `set`
+variable of the machine by its entries, and a write carries those that moved. It is
+refused on a document that declares neither, or of another data model than `sce-static`
+(`mesh/deploy-invalid-sessions`), and changes nothing of what the document means.
 
 What proves an `https` exchange end to end is declared by keys of the
 binding too (amended by ADR 0109, decision D9): the accepting side takes

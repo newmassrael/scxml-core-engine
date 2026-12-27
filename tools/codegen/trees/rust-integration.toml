@@ -407,6 +407,68 @@ arguments = ["generate", "sce-build/tests/fixtures/formal_properties/turnstile_a
 place = "backends/rust/tests/src/integration/formal_turnstile_altered"
 keep = ["*.rs"]
 
+# Every machine of the static datamodel that keeps a map or a set for its session, generated for a
+# deployment that keeps the tables by their rows (docs/adr/0249, D1): each holds its tables in the
+# storage that records what moved in them, and gives a store their rows beside the rest of its state.
+# tests/static_scenarios_rows.rs replays the scenario of each, restored from its rows before every
+# step. Only the Rust lane generates such a machine. Its peer table is left out: nothing here runs a
+# pool, and the library links no Mesh core.
+[[generation]]
+each = { list = [
+    "linkstate_interest",
+    "static_code_bits",
+    "static_map",
+    "static_map_composite_key",
+    "static_map_full",
+    "static_map_key_order",
+    "static_map_key_order_lent",
+    "static_map_list",
+    "static_map_nested",
+    "static_map_order",
+    "static_map_record",
+    "static_map_record_list",
+    "static_map_record_map",
+    "static_map_returned",
+    "static_map_take",
+    "static_set",
+], as = "machine" }
+arguments = [
+    "orchestrate", "--scxml", "sce-build/tests/fixtures/static_datamodel/{machine}.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/tables_by_rows/deploy.yaml", "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/tables_by_rows"
+keep = [
+    "*_sm.rs",
+    "amounts_above.rs",
+    "code_bits.rs",
+    "highest_id.rs",
+    "id_after.rs",
+    "id_before.rs",
+    "linkstate_qinfo.rs",
+    "linkstate_register.rs",
+    "linkstate_withdraw.rs",
+    "linkstate_zid.rs",
+    "protocol_before.rs",
+    "put_outcome.rs",
+    "rank_entry.rs",
+    "ranked_above.rs",
+    "remove_outcome.rs",
+    "schema_*.rs",
+    "take_generation.rs",
+    "take_kind.rs",
+    "union_*.rs",
+]
+
+# The machine that holds a view over a map (docs/adr/0151, D9), its map kept so: the view's circuit
+# follows the change of each entry, whatever the map records beside it.
+[[generation]]
+arguments = [
+    "orchestrate", "--scxml", "sce-build/tests/fixtures/view_machine/held_board.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/tables_by_rows/deploy.yaml", "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/tables_by_rows"
+keep = ["held_board_sm.rs", "held_task*.rs", "first_due.rs"]
+
 # Each directory's module index: a machine is a private module re-exported
 # whole, a transition function a public module of its own.
 [[index]]
@@ -416,6 +478,7 @@ except = [
     "backends/rust/tests/src/integration/waiting_seam_call",
     "backends/rust/tests/src/integration/pulling_seam",
     "backends/rust/tests/src/integration/carrying_seam",
+    "backends/rust/tests/src/integration/tables_by_rows",
 ]
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
@@ -423,6 +486,14 @@ entries = [
     { files = "*_sm.rs", line = "mod {module};\npub use {module}::*;\n" },
     { files = "*_transition_function.rs", line = "pub mod {module};\n" },
 ]
+
+# The index of the machines whose tables are kept by their rows: a public module each, as the index of
+# the static datamodel names them, since the machines share the records and algorithms beside them.
+[[index]]
+directories = "backends/rust/tests/src/integration/tables_by_rows"
+file = "mod.rs"
+header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
+entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
 
 # The index of the machines that call a seam: each machine as every other, and
 # the seams' units they name as their siblings, which are sce-seam-conformance's,

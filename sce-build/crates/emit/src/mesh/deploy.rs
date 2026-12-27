@@ -2462,6 +2462,7 @@ pub const MAX_SESSION_KEY_BYTES: u32 = 256;
 ///   max_inbox: 64            # optional: inputs waiting in one session's inbox
 ///   commit_delay_us: 0       # optional: how long a commit waits for more writes
 ///   position_from: data.after  # optional: where what it is asked carries a journal's position
+///   tables: rows             # optional: its maps and sets kept by their rows in the store
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2503,6 +2504,21 @@ pub struct SessionsConfig {
     /// pool that holds nothing it is asked; only on a machine that follows journals (`follows:`).
     #[serde(default)]
     pub position_from: Option<String>,
+    /// How the store keeps the tables of a session, the `map` and `set` variables of the machine
+    /// (docs/adr/0249, D1): `rows`, each by its rows, so that a write carries the rows its runs
+    /// moved and not the whole tables. No table is named: the deployment may not have written the
+    /// document. Absent, a session is kept whole. Only on a `sce-static` document that declares
+    /// one, and only in a pool of a host core, whose store keeps rows.
+    #[serde(default)]
+    pub tables: Option<SessionTables>,
+}
+
+/// How a store keeps the tables of a session ([`SessionsConfig::tables`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionTables {
+    /// `rows`: each table by its rows, beside the checkpoint that holds the rest of the session.
+    Rows,
 }
 
 /// The longest `sessions.commit_delay_us` may be (docs/adr/0109, D15): a tenth of a second,
@@ -10342,6 +10358,38 @@ topology:
             .clone()
             .expect("declared");
         assert_eq!(sessions.key_source(), Ok(SessionKeySource::One));
+        assert_eq!(sessions.tables, None);
+    }
+
+    /// docs/adr/0249, D1: `tables: rows` is the one word the key takes, and a session is kept whole
+    /// where it is not written. Red if another word is read as a wish the build does not grant.
+    #[test]
+    fn a_keyed_pool_says_that_its_tables_are_kept_by_their_rows() {
+        let by = |tables: &str| {
+            parse_deploy_str(&keyed(
+                &format!("{{ key_from: none, idle_ms: 1000, tables: {tables} }}"),
+                "",
+                "",
+            ))
+        };
+        let cfg = by("rows").expect("parse");
+        assert_eq!(
+            cfg.topology["cloud"].machines["rooms"]
+                .sessions
+                .as_ref()
+                .expect("declared")
+                .tables,
+            Some(SessionTables::Rows)
+        );
+        for other in ["whole", "[people]", "true"] {
+            let refused = match by(other) {
+                Err(refused @ DeployError::Yaml { .. }) => refused.to_string(),
+                answer => panic!("`tables: {other}`: expected a refusal, got {answer:?}"),
+            };
+            assert!(refused.contains("tables"), "{refused}");
+        }
+        let refused = by("whole").expect_err("no such word").to_string();
+        assert!(refused.contains("`rows`"), "{refused}");
     }
 
     /// A `sessions:` section is refused when its key source or idle time is

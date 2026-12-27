@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# Every document of sce-build/tests/fixtures/static_datamodel that keeps a map or a set for its
+# session, placed as a keyed pool whose store keeps the tables by their rows (docs/adr/0249, D1).
+# The tree `rust-integration` generates each machine from here, and
+# backends/rust/tests/tests/static_scenarios_rows.rs replays its scenario. No machine names a
+# `platform:`, so what is no table stays in the machine and only the tables are kept another way.
+# With them the machine that holds a view over a map, whose circuit follows a map kept so.
+version: "1.0"
+topology:
+  host:
+    machines:
+      linkstate_interest: { source: ../static_datamodel/linkstate_interest.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_code_bits: { source: ../static_datamodel/static_code_bits.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map: { source: ../static_datamodel/static_map.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_composite_key: { source: ../static_datamodel/static_map_composite_key.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_full: { source: ../static_datamodel/static_map_full.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_key_order: { source: ../static_datamodel/static_map_key_order.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_key_order_lent: { source: ../static_datamodel/static_map_key_order_lent.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_list: { source: ../static_datamodel/static_map_list.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_nested: { source: ../static_datamodel/static_map_nested.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_order: { source: ../static_datamodel/static_map_order.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_record: { source: ../static_datamodel/static_map_record.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_record_list: { source: ../static_datamodel/static_map_record_list.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_record_map: { source: ../static_datamodel/static_map_record_map.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_returned: { source: ../static_datamodel/static_map_returned.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_map_take: { source: ../static_datamodel/static_map_take.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      held_board: { source: ../view_machine/held_board.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }
+      static_set: { source: ../static_datamodel/static_set.scxml, sessions: { key_from: none, idle_ms: 60000, tables: rows } }

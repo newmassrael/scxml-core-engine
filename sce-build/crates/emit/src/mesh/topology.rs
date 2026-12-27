@@ -5654,6 +5654,10 @@ pub struct KeyedPool {
     /// `inbound` is the machine (docs/adr/0238, step 8), as [`resolve_inbound`]
     /// held it to the document; `None` for a pool that says no observation.
     pub observes: Option<String>,
+    /// Whether deploy.yaml's `sessions.tables` is `rows` (docs/adr/0249, D1): the machine is then
+    /// generated to give its store the rows its runs moved
+    /// ([`crate::model::SCXMLModel::tables_by_rows`]).
+    pub tables_by_rows: bool,
 }
 
 /// One kind of entry a keyed pool follows (docs/adr/0114, D4): the event its
@@ -5737,6 +5741,11 @@ pub fn resolve_keyed_pool_following(
             machine: machine.to_string(),
             reason,
         })?;
+    let tables_by_rows =
+        keeps_tables_by_rows(sessions, model).map_err(|reason| DeployError::InvalidSessions {
+            machine: machine.to_string(),
+            reason,
+        })?;
     let key_field = match source {
         // docs/adr/0116, D5: a position is one of the journals the pool follows, and a pool keyed
         // by its clients' names follows none (`validate_journal`).
@@ -5761,6 +5770,7 @@ pub fn resolve_keyed_pool_following(
                 followed: Vec::new(),
                 position_field: None,
                 observes: None,
+                tables_by_rows,
             })
         }
         // docs/adr/0114, D4: every input of a pool that keeps one session is that session's, so no
@@ -5846,7 +5856,39 @@ pub fn resolve_keyed_pool_following(
         position_field,
         // `resolve_inbound` reads it, of the deployment and the document.
         observes: None,
+        tables_by_rows,
     })
+}
+
+/// Whether `sessions` keeps the tables of the document `model` by their rows (docs/adr/0249, D1),
+/// or why it says so of a document that has none (D8): its data model declares no variable of a
+/// type, or it declares no map and no set.
+fn keeps_tables_by_rows(
+    sessions: &crate::mesh::deploy::SessionsConfig,
+    model: &SCXMLModel,
+) -> Result<bool, String> {
+    match sessions.tables {
+        None => Ok(false),
+        Some(crate::mesh::deploy::SessionTables::Rows) => {
+            if model.datamodel != crate::model::Datamodel::SceStatic {
+                return Err(format!(
+                    "`tables: rows` keeps the maps and sets of the machine by their rows, and its \
+                     document's data model is '{}', which declares none; only a `sce-static` \
+                     document has tables",
+                    model.datamodel.as_str()
+                ));
+            }
+            if model.tables().next().is_none() {
+                return Err(
+                    "`tables: rows` keeps the maps and sets of the machine by their rows, and its \
+                     document declares no `map` and no `set` variable; take `tables:` away, and \
+                     its sessions are kept whole"
+                        .to_string(),
+                );
+            }
+            Ok(true)
+        }
+    }
 }
 
 /// The most bytes the key field `field` of `machine`'s pool holds: the widest
@@ -9606,6 +9648,7 @@ topology:
             max_inbox: 8,
             commit_delay_us: 250,
             position_from: None,
+            tables: None,
         }
     }
 
@@ -9637,6 +9680,7 @@ topology:
                 followed: Vec::new(),
                 position_field: None,
                 observes: None,
+                tables_by_rows: false,
             }
         );
         let model = rooms_with(
@@ -9664,6 +9708,7 @@ topology:
                 followed: Vec::new(),
                 position_field: None,
                 observes: None,
+                tables_by_rows: false,
             }
         );
     }
@@ -9955,6 +10000,7 @@ topology:
             followed: Vec::new(),
             position_field: None,
             observes: None,
+            tables_by_rows: false,
         };
         assert_eq!(
             resolve_keyed_pool("rooms", &sessions("none"), &rooms_with(None, None))
@@ -9989,6 +10035,61 @@ topology:
                 );
             }
             other => panic!("expected InvalidSessions, got {other:?}"),
+        }
+    }
+
+    /// docs/adr/0249, D1 and D8: a pool keeps the tables of its machine by their rows where the
+    /// deployment says so of a `sce-static` document that declares a map or a set, wherever it stands
+    /// among its variables, and is refused by name on every other document. Red if a deployment that
+    /// asks it of a document with no table is taken, whose sessions would then be kept whole unsaid.
+    #[test]
+    fn a_pool_keeps_the_tables_its_document_declares_by_their_rows() {
+        use crate::mesh::error::DeployError;
+        let by_rows = crate::mesh::deploy::SessionsConfig {
+            tables: Some(crate::mesh::deploy::SessionTables::Rows),
+            ..sessions("none")
+        };
+        let document = |datamodel: &str, variables: &str| {
+            parse_model(
+                &format!(
+                    r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0"
+       datamodel="{datamodel}" name="rooms" initial="open">
+  <datamodel>{variables}</datamodel>
+  <state id="open"/>
+</scxml>"##
+                ),
+                "rooms",
+            )
+        };
+        const COUNT: &str = r#"<data id="count" sce:type="uint32" expr="0"/>"#;
+        const SEATS: &str = r#"<data id="seats" sce:type="map&lt;uint32, uint32&gt;[4]"/>"#;
+        const NAMES: &str = r#"<data id="names" sce:type="set&lt;string[8]&gt;[4]"/>"#;
+        const LOG: &str = r#"<data id="log" sce:type="list&lt;uint32&gt;[4]"/>"#;
+        const HANDED: &str =
+            r#"<data id="handed" sce:type="map&lt;uint32, uint32&gt;[4]" sce:from="deployment"/>"#;
+        for table in [SEATS, NAMES] {
+            let model = document("sce-static", &format!("{COUNT}{table}"));
+            let pool =
+                resolve_keyed_pool("rooms", &by_rows, &model).expect("a document of a table");
+            assert!(pool.tables_by_rows, "{table}");
+            let pool = resolve_keyed_pool("rooms", &sessions("none"), &model).expect("kept whole");
+            assert!(!pool.tables_by_rows, "{table}");
+        }
+        for (model, said) in [
+            (
+                document("sce-static", &format!("{COUNT}{LOG}{HANDED}")),
+                "declares no `map` and no `set` variable",
+            ),
+            (document("null", ""), "data model is 'null'"),
+        ] {
+            match resolve_keyed_pool("rooms", &by_rows, &model) {
+                Err(DeployError::InvalidSessions { machine, reason }) => {
+                    assert_eq!(machine, "rooms");
+                    assert!(reason.contains(said), "{reason}");
+                }
+                other => panic!("{said}: expected InvalidSessions, got {other:?}"),
+            }
         }
     }
 

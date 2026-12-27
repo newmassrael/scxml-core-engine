@@ -97,7 +97,7 @@ pub use rust::{
     rust_empty_map, rust_json_object_type, rust_machine_keeps_inline, rust_machine_storage,
     rust_map_type, rust_read_bytes, rust_read_regexp, rust_read_text, rust_regexp_checks,
     rust_text_type, rust_union_member, rust_union_tag_method, rust_unit_union_read,
-    RUST_EMPTY_LIST, RUST_PORTABLE, RUST_STORAGE,
+    RUST_EMPTY_LIST, RUST_PORTABLE, RUST_STORAGE, RUST_TABLE_STORAGE,
 };
 pub use swift::{
     swift_case_ident, swift_case_read, swift_raise_checks, swift_union_member,

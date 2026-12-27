@@ -686,6 +686,35 @@ mod tests {
         assert_eq!(back, Ok(set));
     }
 
+    /// A map copied into another storage is the map there, its entries in its
+    /// order and each found under its key, and what moved in the one is not the
+    /// other's: a table that takes a map whole is one no store has seen. Red if the
+    /// copy keeps what the map it copies recorded.
+    #[test]
+    fn a_map_copied_into_another_storage_is_one_no_store_has_seen() {
+        type Table<S> = BoundedMap<u16, u32, BOUND, S, Ascending>;
+        let mut table = Table::<Rows>::with_seed(SEED);
+        for key in [7, 3, 5] {
+            assert_eq!(table.put(key, u32::from(key)), PutOutcome::Inserted);
+        }
+        table.settle();
+        assert_eq!(table.put(4, 4), PutOutcome::Inserted);
+
+        let kept: Table<Heap> = table.in_storage();
+        assert_eq!(entries(&kept), [(3, 3), (4, 4), (5, 5), (7, 7)]);
+        assert_eq!(kept.get(&5u16), Some(&5));
+        let back: Table<Rows> = kept.in_storage();
+        assert_eq!(entries(&back), entries(&table));
+        assert!(!back.is_settled());
+
+        let mut set = BoundedSet::<u16, BOUND, Rows>::with_seed(SEED);
+        assert_eq!(set.put(9), PutOutcome::Inserted);
+        set.settle();
+        let copy: BoundedSet<u16, BOUND, Rows> = set.in_storage();
+        assert!(copy.iter().eq([&9]));
+        assert!(!copy.is_settled());
+    }
+
     /// What a store gives back that is no table of the type is refused by what is
     /// wrong with it, and so is a row it could not read, before a map is made of
     /// any. Red if a repeated key replaces the row before it, which is a table

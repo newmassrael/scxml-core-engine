@@ -11,6 +11,8 @@
   D10's suite and `docs/SCE_HOST_FEATURES.md` section 9, where they said the same; ADR 0237 Q3's last bullet, for a
   consumer that builds Rust (D5); `docs/SCE_SEAMS.md` section 6.4 (step 1, with this record) and sections 6.1 and 6.3
   (step 2); ADR 0114 D1 and D6, an entry a machine says of another system's thing (step 8).
+- Amended by: ADR 0249 (step 8, item 15): the deployment says that the tables of a machine are kept by their rows, and
+  names none.
 - Built: step 1 with this record (2026-12-17); step 2 on 2026-12-24 ("Decided while building step 2"); step 3 on
   2026-12-24 ("Decided while building step 3"), its repository rules held without Bazel and run by none yet; step 7 on
   2026-12-25 ("Decided while building step 7"), before steps 4 to 6, which wait for ADR 0237 step (b). Step 8 is decided

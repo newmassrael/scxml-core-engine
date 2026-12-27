@@ -102,6 +102,7 @@ pub(super) fn variable_field(
         starts_maps: None,
         parts: Vec::new(),
         open: None,
+        rows: false,
     }))
 }
 

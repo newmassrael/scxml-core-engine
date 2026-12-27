@@ -1371,6 +1371,31 @@ fn a_keyed_pool_reaches_the_rust_peer_table_and_no_other_core() {
     }
 }
 
+/// docs/adr/0249, D1 and D8: a deployment that keeps the tables of a machine by their rows is
+/// refused where the document has none to keep, with the code of every `sessions:` section that
+/// cannot be kept. Red if the build takes the word and keeps the sessions whole unsaid.
+#[test]
+fn a_pool_that_keeps_the_tables_of_a_document_without_one_is_refused() {
+    let (out, _dir) = generate_rooms(
+        "mesh-keyed-pool-no-tables",
+        "rust",
+        JOIN_SCHEMA,
+        "{ key_from: data.room, idle_ms: 30000, tables: rows }",
+    );
+    assert_eq!(out.status.code(), Some(10), "a DeployError");
+    let stderr = String::from_utf8(out.stderr).expect("stderr utf8");
+    let rec = sole_ndjson_record(&stderr);
+    assert_core_shape(&rec);
+    assert_eq!(rec["code"], "mesh/deploy-invalid-sessions", "record: {rec}");
+    assert_eq!(rec["actual"], "rooms", "record: {rec}");
+    assert!(
+        rec["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("only a `sce-static` document has tables")),
+        "record: {rec}"
+    );
+}
+
 /// Two keyed pools of one device bound to each other over the store (docs/adr/0182, D1):
 /// `rooms`, keyed by its requests' `room` field, which [`JOIN_SCHEMA`] bounds to sixteen bytes,
 /// and `row`, keyed by its clients' names.

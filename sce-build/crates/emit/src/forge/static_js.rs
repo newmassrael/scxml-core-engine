@@ -224,9 +224,9 @@ use crate::forge::model::{
 };
 use crate::forge::static_js_algorithm;
 use crate::forge::static_lowering::{
-    lower, AppendedList, Callee, CalleeImport, InPlaceCall, LiftStatement, Lifted, LoweredElement,
-    LoweredSite, MapEntry, MapOp, MapPathStep, MapWrite, NestedWalk, NestedWrite, PolicyAppend,
-    RenderCall, ReturnedMap, StaticTarget, TurnSamplePlaces, WalkOpening,
+    lower, AppendedList, Callee, CalleeImport, CopiedKind, InPlaceCall, LiftStatement, Lifted,
+    LoweredElement, LoweredSite, MapEntry, MapOp, MapPathStep, MapWrite, NestedWalk, NestedWrite,
+    PolicyAppend, RenderCall, ReturnedMap, StaticTarget, TurnSamplePlaces, WalkOpening,
 };
 use crate::forge::type_ctx::{StateArg, StaticCallee, StaticScope};
 use crate::forge::types::InferredType;
@@ -1591,8 +1591,8 @@ impl StaticTarget for JsTarget {
     // elements, and a record the plain object it is everywhere: never changed
     // in place, so the value named is its own copy, and the empty value is the
     // empty array.
-    fn nested_value(&self, named: Option<&str>) -> Option<String> {
-        Some(named.map_or_else(|| "[]".to_string(), str::to_string))
+    fn nested_value(&self, named: Option<(&str, CopiedKind)>) -> Option<String> {
+        Some(named.map_or_else(|| "[]".to_string(), |(named, _)| named.to_string()))
     }
     // The loop binds each entry of the array: a map's `[key, value]`, read in the
     // body as its value and its key, and a set's key, read as it is
@@ -4701,7 +4701,12 @@ mod tests {
             )
         );
         assert_eq!(target.nested_value(None).as_deref(), Some("[]"));
-        assert_eq!(target.nested_value(Some("peers")).as_deref(), Some("peers"));
+        assert_eq!(
+            target
+                .nested_value(Some(("peers", CopiedKind::Keyed)))
+                .as_deref(),
+            Some("peers")
+        );
         assert_eq!(
             target.nested_walk(
                 "$SceStatic.mapGet(m, {key: 'integer'}, k)",

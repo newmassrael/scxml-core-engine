@@ -345,6 +345,13 @@ pub const RUST_PORTABLE: &str = "::sce_rust_runtime::portable";
 /// holder chose.
 pub const RUST_STORAGE: &str = "SceStorage";
 
+/// The storage a Rust machine whose deployment keeps its tables by their rows
+/// holds each table in, one that records which of its rows moved
+/// (docs/adr/0249, D2): one identifier per module, as [`RUST_STORAGE`] is, which
+/// only such a machine declares. A map or a set a table, a record or a payload
+/// holds is held in [`RUST_STORAGE`], as every map of any other machine is.
+pub(crate) const RUST_TABLE_STORAGE: &str = "SceTableStorage";
+
 /// The storage a Rust machine of the platform class `class` declares
 /// [`RUST_STORAGE`] as (docs/adr/0086, section 16.3, item 2): `Heap`, grown as
 /// each collection fills and never past its bound, on an application processor
@@ -410,15 +417,22 @@ pub fn rust_read_bytes(max: u32, value: &str, storage: &str) -> String {
 /// type that names the comparison the map is walked in
 /// (`StaticTarget::map_order`, docs/adr/0207, D1), written after the storage;
 /// a map of the order its keys were put names none, the runtime's default.
-pub fn rust_map_type(key: &str, value: Option<&str>, bound: &str, order: Option<&str>) -> String {
+/// `storage` is the storage it is held in: [`RUST_STORAGE`], or
+/// [`RUST_TABLE_STORAGE`] for a table kept by its rows, or the name of one a
+/// function takes.
+pub fn rust_map_type(
+    key: &str,
+    value: Option<&str>,
+    bound: &str,
+    storage: &str,
+    order: Option<&str>,
+) -> String {
     let order = order.map(|order| format!(", {order}")).unwrap_or_default();
     match value {
         Some(value) => {
-            format!(
-                "::sce_rust_runtime::BoundedMap<{key}, {value}, {bound}, {RUST_STORAGE}{order}>"
-            )
+            format!("::sce_rust_runtime::BoundedMap<{key}, {value}, {bound}, {storage}{order}>")
         }
-        None => format!("::sce_rust_runtime::BoundedSet<{key}, {bound}, {RUST_STORAGE}{order}>"),
+        None => format!("::sce_rust_runtime::BoundedSet<{key}, {bound}, {storage}{order}>"),
     }
 }
 
@@ -1214,7 +1228,13 @@ impl ComposedSpelling for RustComposed<'_> {
     // holds one is the type a variable of the same parts is, in the order its
     // keys were put, the one order a record's field names.
     fn map_type(&self, key: &str, value: Option<&str>, max: u32) -> Option<String> {
-        Some(rust_map_type(key, value, &max.to_string(), None))
+        Some(rust_map_type(
+            key,
+            value,
+            &max.to_string(),
+            RUST_STORAGE,
+            None,
+        ))
     }
     // Empty under a seed of its own, drawn where the machine draws its
     // variables' (docs/adr/0108, D8 and D13 item 2, [`rust_empty_map`]).

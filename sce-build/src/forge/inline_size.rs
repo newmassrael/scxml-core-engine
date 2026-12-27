@@ -128,6 +128,9 @@ fn machine(model: &SCXMLModel, inline: bool, env: &dyn TypeEnv) -> HeldWhole {
         )
         .filter_map(|var| {
             let ty = var.value_type.clone()?.bounded().ok()?;
+            // A table the deployment keeps by its rows is held on the heap
+            // wherever the machine keeps its collections (docs/adr/0249, D2).
+            let inline = inline && !(model.tables_by_rows && var.is_table());
             Some(Part {
                 name: var.id.clone(),
                 ty: ty.to_string(),
@@ -366,6 +369,37 @@ mod tests {
         assert_eq!(in_place(&ty("list<record:Seat>[512]"), false, &scope), 0);
         assert_eq!(in_place(&ty("record:Seat"), false, &scope), 4);
         assert_eq!(in_place(&ty("bytes[262140]"), false, &scope), 0);
+    }
+
+    /// docs/adr/0249, D2: a table a deployment keeps by its rows is held on the heap, and every
+    /// other variable where the machine keeps its collections, a map its deployment supplies among
+    /// them. Turns red if the machine's size counts such a table's bound, which would refuse a
+    /// machine for a stack it does not take, or leaves out a bound that stands in the machine.
+    #[test]
+    fn a_table_kept_by_its_rows_reserves_nothing_in_the_machine() {
+        let mut model = crate::parser::SCXMLParser::new()
+            .parse_string(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+    version="1.0" name="rooms" datamodel="sce-static" initial="open">
+  <datamodel>
+    <data id="seats" sce:type="map&lt;uint32, uint32&gt;[8]"/>
+    <data id="names" sce:type="set&lt;uint64&gt;[4]"/>
+    <data id="log" sce:type="list&lt;uint16&gt;[3]"/>
+    <data id="prices" sce:type="map&lt;uint32, uint32&gt;[2]" sce:from="deployment"/>
+  </datamodel>
+  <state id="open"/>
+</scxml>"#,
+                "rooms",
+            )
+            .expect("a document");
+        let (seats, names, log, prices) = (8 * 8, 4 * 8, 3 * 2, 2 * 8);
+        assert_eq!(
+            machine_held_whole(&model, true).bytes,
+            seats + names + log + prices
+        );
+        model.tables_by_rows = true;
+        assert_eq!(machine_held_whole(&model, true).bytes, log + prices);
+        assert_eq!(machine_held_whole(&model, false).bytes, 0);
     }
 
     /// A bound that is an open value is the place the machine's opener lends,

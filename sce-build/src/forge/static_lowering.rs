@@ -179,6 +179,13 @@ pub struct StaticField {
     /// [`Self::init`] then names the map the open built before any field was
     /// written. `None` for every other variable.
     pub open: Option<StripedField>,
+    /// The variable is a table the machine's deployment keeps by its rows
+    /// (docs/adr/0249, D1; [`crate::model::Variable::is_table`]): it is held
+    /// in the storage that records what moved in it
+    /// ([`StaticTarget::table_type`]), and a save gives its rows beside the
+    /// state. `false` for every other variable, and in a machine whose session
+    /// is kept whole.
+    pub rows: bool,
 }
 
 /// What starts the maps and the sets a record variable holds
@@ -3138,6 +3145,39 @@ pub enum DelayUs<'a> {
     Text(&'a str),
 }
 
+/// What a statement copies whole into a place of its type, as far as the copy
+/// depends on it ([`StaticTarget::nested_value`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopiedKind {
+    /// A map or a set, which a target may hold in one storage where it is a
+    /// variable and in another where a place holds it.
+    Keyed,
+    /// Every other value, held one way wherever it stands.
+    Other,
+}
+
+impl CopiedKind {
+    /// What a value of the type `ty` is.
+    pub fn of<B>(ty: &crate::forge::value_type::TypeOf<B>) -> Self {
+        use crate::forge::value_type::TypeOf;
+        match ty {
+            TypeOf::Map { .. } | TypeOf::Set { .. } => Self::Keyed,
+            TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
+            | TypeOf::Inductive { .. } => Self::Other,
+        }
+    }
+}
+
 /// How one backend spells what a `sce-static` document says. The walk
 /// ([`lower`]) asks; the answer is the only thing that differs by backend.
 pub trait StaticTarget {
@@ -4907,11 +4947,11 @@ pub trait StaticTarget {
     /// lowering of a nested value holds (docs/adr/0108, D12): of a map, a set or
     /// a list, the empty one where `named` is `None` (rule 4), and of those and
     /// of a record that holds a composition, the variable or the record
-    /// `named` names, as the target spells it, copied whole; and the record an
-    /// `<sce:append>` appends to a list of records that hold a list, copied
-    /// whole the same way (D13 item 1). `None` for a target that lowers no
-    /// nested value yet.
-    fn nested_value(&self, _named: Option<&str>) -> Option<String> {
+    /// `named` names, as the target spells it, with what it is, copied whole;
+    /// and the record an `<sce:append>` appends to a list of records that hold a
+    /// list, copied whole the same way (D13 item 1). `None` for a target that
+    /// lowers no nested value yet.
+    fn nested_value(&self, _named: Option<(&str, CopiedKind)>) -> Option<String> {
         None
     }
     /// How the body of a `<foreach>` over a map (`set` false) or a set reads
@@ -4938,6 +4978,20 @@ pub trait StaticTarget {
     /// the order its keys were put. `None` for a target that holds no map in a
     /// type of its own, and for an order it does not name in one.
     fn map_type(
+        &self,
+        _key: &str,
+        _value: Option<&str>,
+        _capacity: u32,
+        _order: Option<&str>,
+    ) -> Option<String> {
+        None
+    }
+    /// The type a table of a machine whose deployment keeps its tables by their
+    /// rows is held in (docs/adr/0249, D1 and D2), its parts those of
+    /// [`Self::map_type`]: a map in the storage that records what moved in it.
+    /// `None` for a target that generates no such machine and for a machine kept
+    /// whole, either of which holds a table as it holds any map.
+    fn table_type(
         &self,
         _key: &str,
         _value: Option<&str>,
@@ -7103,10 +7157,21 @@ fn rust_lent_map_type(
             bounds.push(format!("{name}: ::sce_rust_runtime::MapOrder<{key}>"));
             name
         });
+    // A machine that keeps its tables by their rows lends a table and any other
+    // map it holds to one adapter, each in its own storage (docs/adr/0249, D2),
+    // as the algorithm takes either.
+    let storage = if target.tables_by_rows {
+        let name = format!("S{index}");
+        bounds.push(format!("{name}: ::sce_rust_runtime::MapStorage"));
+        name
+    } else {
+        crate::forge::composed_lowering::RUST_STORAGE.to_string()
+    };
     Some(rust_map_type(
         &key,
         value.as_deref(),
         bound,
+        &storage,
         order.as_deref(),
     ))
 }
@@ -7240,11 +7305,21 @@ pub struct RustTarget<'a> {
     /// document (`extern_unit::statechart_units`). `None` for a target that
     /// only spells ([`target_for`]) and for a machine generated with none.
     externs: Option<&'a crate::forge::extern_unit::ExternUnits>,
+    /// Whether the machine's deployment keeps its tables by their rows
+    /// ([`crate::model::SCXMLModel::tables_by_rows`], docs/adr/0249, D1). A
+    /// table is then held in another storage than a map a record, a payload or
+    /// another map holds, so the machine copies a map into the storage of the
+    /// place that takes it and lends one to a call in whatever storage it is
+    /// held in.
+    tables_by_rows: bool,
 }
 
 /// The Rust target of a machine generated with no unit named by its path, and
 /// of every spelling asked of the lane outside a machine's generation.
-pub const RUST_TARGET: RustTarget<'static> = RustTarget { externs: None };
+pub const RUST_TARGET: RustTarget<'static> = RustTarget {
+    externs: None,
+    tables_by_rows: false,
+};
 
 /// How a guard or a statement of a test component's Rust machine reaches the
 /// component's runtime context (docs/SCE_TEST_PROFILE.md §12.3): the policy's
@@ -7487,6 +7562,18 @@ fn rust_test_template_module(unit: &str) -> String {
 }
 
 impl RustTarget<'_> {
+    /// `named`, a value of the kind `kind` the machine holds, copied whole into
+    /// a place of the same type: its clone, and for a map or a set of a machine
+    /// that keeps its tables by their rows its entries copied into the storage
+    /// of the place, since one of the two may be a table and the other not
+    /// (docs/adr/0249, D2).
+    fn copied_whole(&self, named: &str, kind: CopiedKind) -> String {
+        match kind {
+            CopiedKind::Keyed if self.tables_by_rows => format!("{named}.in_storage()"),
+            CopiedKind::Keyed | CopiedKind::Other => format!("{named}.clone()"),
+        }
+    }
+
     /// docs/SCE_TEST_PROFILE.md §12.3: the statements taking the receive branch
     /// on `port` with `template`, which remove the head of the port, bind its
     /// value as the template's unit holds it to [`RUST_RECEIVED_VALUE`], hold
@@ -9620,7 +9707,7 @@ impl StaticTarget for RustTarget<'_> {
     ) -> Option<String> {
         use crate::forge::model::AlgorithmValueType;
         if from == to {
-            return Some(format!("{value}.clone()"));
+            return Some(self.copied_whole(value, CopiedKind::of(to)));
         }
         let part = |ty: &AlgorithmValueType| match ty {
             AlgorithmValueType::Text { max: Some(bound) } => format!(
@@ -10081,9 +10168,9 @@ impl StaticTarget for RustTarget<'_> {
     // it; one named by none is the empty one, built by the runtime's
     // `FromSeed` under the seed the map it is put into draws for what it
     // holds, which the put hands it ([`RUST_EMPTY_VALUE`], [`Self::map_write`]).
-    fn nested_value(&self, named: Option<&str>) -> Option<String> {
+    fn nested_value(&self, named: Option<(&str, CopiedKind)>) -> Option<String> {
         Some(match named {
-            Some(named) => format!("{named}.clone()"),
+            Some((named, kind)) => self.copied_whole(named, kind),
             None => RUST_EMPTY_VALUE.to_string(),
         })
     }
@@ -10184,7 +10271,33 @@ impl StaticTarget for RustTarget<'_> {
         capacity: u32,
         order: Option<&str>,
     ) -> Option<String> {
-        Some(rust_map_type(key, value, &capacity.to_string(), order))
+        Some(rust_map_type(
+            key,
+            value,
+            &capacity.to_string(),
+            crate::forge::composed_lowering::RUST_STORAGE,
+            order,
+        ))
+    }
+    // The same map in the storage that records what moved in it
+    // (docs/adr/0249, D2), which the machine names by one identifier of its
+    // module as it names its other.
+    fn table_type(
+        &self,
+        key: &str,
+        value: Option<&str>,
+        capacity: u32,
+        order: Option<&str>,
+    ) -> Option<String> {
+        self.tables_by_rows.then(|| {
+            rust_map_type(
+                key,
+                value,
+                &capacity.to_string(),
+                crate::forge::composed_lowering::RUST_TABLE_STORAGE,
+                order,
+            )
+        })
     }
     // docs/adr/0207, "Order of work", step 4: a unit type of the machine's
     // file, which the runtime's map takes as its order (`MapOrder`), its
@@ -11630,7 +11743,7 @@ fn map_part(
     };
     let nested = |named: Option<String>| {
         target
-            .nested_value(named.as_deref())
+            .nested_value(named.as_deref().map(|named| (named, CopiedKind::of(ty))))
             .map(|text| Receiving {
                 text,
                 can_fail: false,
@@ -12139,6 +12252,7 @@ fn union_variable_field(
         starts_maps: None,
         parts: Vec::new(),
         open: None,
+        rows: false,
     })
 }
 
@@ -12428,6 +12542,7 @@ fn composed_record_variable_field(
         starts_maps: None,
         parts,
         open: None,
+        rows: false,
     })
 }
 
@@ -13355,7 +13470,11 @@ pub fn lower_kotlin(
 /// Rewrite `model` — a clone the Rust backend renders — so every expression
 /// of a `sce-static` document is native Rust.
 pub fn lower_rust(model: &mut SCXMLModel, machine: &str) -> Result<StaticLowering, GenerateError> {
-    lower(model, machine, &RUST_TARGET)
+    let target = RustTarget {
+        tables_by_rows: model.tables_by_rows,
+        ..RUST_TARGET
+    };
+    lower(model, machine, &target)
 }
 
 /// [`lower_rust`] for a machine whose build names the units of `externs` by their
@@ -13366,13 +13485,11 @@ pub fn lower_rust_naming(
     machine: &str,
     externs: &crate::forge::extern_unit::ExternUnits,
 ) -> Result<StaticLowering, GenerateError> {
-    lower(
-        model,
-        machine,
-        &RustTarget {
-            externs: Some(externs),
-        },
-    )
+    let target = RustTarget {
+        externs: Some(externs),
+        tables_by_rows: model.tables_by_rows,
+    };
+    lower(model, machine, &target)
 }
 
 /// Rewrite `model` — a clone one backend renders — so every expression of a
@@ -14355,6 +14472,7 @@ pub fn lower(
                     starts_maps: None,
                     parts: Vec::new(),
                     open: None,
+                    rows: false,
                 });
                 continue;
             }
@@ -14413,7 +14531,7 @@ pub fn lower(
                 // reads a list, and the snapshot copies it.
                 let ordinal = map_ordinal;
                 map_ordinal += 1;
-                let (held_ty, view, read, init) = if target.types_maps() {
+                let (held_ty, view, read, init, rows) = if target.types_maps() {
                     let held = map_variable_type(var, ty, model, &records, &mut declarations)?;
                     let nested = map_value_types(var, ty, model, &records, &mut declarations)?;
                     if !nested.is_empty() {
@@ -14442,12 +14560,17 @@ pub fn lower(
                     rewrites
                         .map_types
                         .borrow_mut()
-                        .insert(var.id.clone(), held.clone());
+                        .insert(var.id.clone(), held.ty.clone());
+                    // docs/adr/0249, D1 and D2: a table the deployment keeps by
+                    // its rows is held in the storage that records what moved.
+                    let table = held.table.filter(|_| var.is_table());
+                    let rows = table.is_some();
+                    let held = table.unwrap_or(held.ty);
                     let (view, read) = target.map_published(&held, &name);
                     let init = target.map_start(&held, &name, ordinal).unwrap_or(empty);
-                    (held, view, read, init)
+                    (held, view, read, init, rows)
                 } else {
-                    (ty.as_attr(), None, None, empty)
+                    (ty.as_attr(), None, None, empty, false)
                 };
                 fields.push(StaticField {
                     start: None,
@@ -14474,6 +14597,7 @@ pub fn lower(
                     starts_maps: None,
                     parts: Vec::new(),
                     open: None,
+                    rows,
                 });
                 continue;
             }
@@ -14613,6 +14737,7 @@ pub fn lower(
                     starts_maps: None,
                     parts: Vec::new(),
                     open: None,
+                    rows: false,
                 });
                 continue;
             }
@@ -14666,6 +14791,7 @@ pub fn lower(
                     starts_maps: None,
                     parts: Vec::new(),
                     open: None,
+                    rows: false,
                 });
                 continue;
             }
@@ -14739,6 +14865,7 @@ pub fn lower(
                     starts_maps: None,
                     parts: Vec::new(),
                     open: None,
+                    rows: false,
                 });
                 continue;
             }
@@ -14798,6 +14925,7 @@ pub fn lower(
                     starts_maps: None,
                     parts: Vec::new(),
                     open: None,
+                    rows: false,
                 });
                 continue;
             }
@@ -14873,6 +15001,7 @@ pub fn lower(
                 starts_maps: None,
                 parts: Vec::new(),
                 open: None,
+                rows: false,
             });
         }
         declarations.target = target;
@@ -16510,12 +16639,12 @@ fn map_variable_type(
     model: &SCXMLModel,
     records: &BTreeMap<String, EntrySchema>,
     declarations: &mut TypeDeclarations<'_>,
-) -> Result<String, GenerateError> {
+) -> Result<HeldMapType, GenerateError> {
     let element = format!("<data id=\"{}\">", var.id);
     let capacity = var.capacity().ok_or_else(|| {
         GenerateError::unsupported(format!("{element}: a map or a set states its bound"))
     })?;
-    map_type_of(&element, ty, capacity, model, records, declarations)
+    held_map_type(&element, ty, capacity, model, records, declarations)
 }
 
 /// The landing of a map whose count and whose values' bound are open values
@@ -16699,6 +16828,7 @@ fn striped_field(
         starts_maps: None,
         parts: Vec::new(),
         start: None,
+        rows: false,
         open: Some(StripedField {
             key: key_held,
             order,
@@ -16925,6 +17055,27 @@ fn map_type_of(
     records: &BTreeMap<String, EntrySchema>,
     declarations: &mut TypeDeclarations<'_>,
 ) -> Result<String, GenerateError> {
+    held_map_type(element, ty, capacity, model, records, declarations).map(|held| held.ty)
+}
+
+/// The types a map or a set of one declared type is held in ([`held_map_type`]).
+struct HeldMapType {
+    /// The one every place but a table holds it in ([`StaticTarget::map_type`]).
+    ty: String,
+    /// The one a table of a machine whose deployment keeps its tables by their
+    /// rows is held in ([`StaticTarget::table_type`]).
+    table: Option<String>,
+}
+
+/// [`map_type_of`], with the type a table of the same parts is held in.
+fn held_map_type(
+    element: &str,
+    ty: &crate::forge::model::AlgorithmValueType,
+    capacity: u32,
+    model: &SCXMLModel,
+    records: &BTreeMap<String, EntrySchema>,
+    declarations: &mut TypeDeclarations<'_>,
+) -> Result<HeldMapType, GenerateError> {
     use crate::forge::model::AlgorithmValueType;
     let lang = declarations.target.name();
     let (key_part, value_part) = match ty {
@@ -16959,6 +17110,9 @@ fn map_type_of(
         .target
         .map_type(&key, value_held, capacity, order.as_deref())
         .ok_or_else(|| map_not_lowered(element, lang))?;
+    let table = declarations
+        .target
+        .table_type(&key, value_held, capacity, order.as_deref());
     // A target that declares its map types declares each once, after the
     // types of its parts, a map's value among them.
     // ... and one whose value is a record that holds a map over what starts
@@ -16991,7 +17145,7 @@ fn map_type_of(
         capacity,
     );
     declarations.map_type(&held, def, saved);
-    Ok(held)
+    Ok(HeldMapType { ty: held, table })
 }
 
 /// How a map holds its value ([`map_value_part`]): the type, the type each
@@ -30487,8 +30641,8 @@ impl StaticTarget for CTarget {
     }
     // A value held in place is named as it is read, and the empty one is
     // nothing more than the entry `_put_entry` makes ([`Self::map_write`]).
-    fn nested_value(&self, named: Option<&str>) -> Option<String> {
-        Some(named.unwrap_or_default().to_string())
+    fn nested_value(&self, named: Option<(&str, CopiedKind)>) -> Option<String> {
+        Some(named.map_or_else(String::new, |(named, _)| named.to_string()))
     }
     // A loop of its own over the map's positions in its order: a body that
     // writes the map walks a copy of it, held in the machine's `scratch` at the
@@ -36146,14 +36300,16 @@ fn lower_action(
                             // The machine's own record, one that holds a list or a
                             // record, is copied whole into the list as a map puts
                             // it at a key (docs/adr/0108, D13 item 1).
-                            None => target.nested_value(Some(&named)).ok_or_else(|| {
-                                GenerateError::unsupported(format!(
-                                    "<sce:append target=\"{list}\">: a record of `{alias}`, \
+                            None => target
+                                .nested_value(Some((&named, CopiedKind::Other)))
+                                .ok_or_else(|| {
+                                    GenerateError::unsupported(format!(
+                                        "<sce:append target=\"{list}\">: a record of `{alias}`, \
                                      which holds a composition, appended to a list has no \
                                      lowering on this target yet ({})",
-                                    crate::forge::value_type::HELD_RECORD_LANDING
-                                ))
-                            })?,
+                                        crate::forge::value_type::HELD_RECORD_LANDING
+                                    ))
+                                })?,
                         },
                     };
                     Receiving {

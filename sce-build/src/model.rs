@@ -2268,6 +2268,20 @@ impl Variable {
         self.direction == Some(crate::forge::model::Direction::Out)
     }
 
+    /// Whether this is a table of a `sce-static` statechart (docs/adr/0249, D1): a `map` or a
+    /// `set` variable of the machine's own state, which a store may keep by its rows. A value the
+    /// machine is given, by its host, its deployment or the event that opens it, is no part of
+    /// that state, and a map whose bound is an open value is held over the runs its opener lends.
+    pub fn is_table(&self) -> bool {
+        !self.is_input()
+            && !self.from_deployment
+            && !self.from_open
+            && self
+                .value_type
+                .as_ref()
+                .is_some_and(|ty| ty.map_key().is_some() && ty.open_values_named().is_empty())
+    }
+
     /// A list, text or byte string variable's bound: the most elements, or
     /// UTF-8 bytes, it ever holds, on every backend, at the number the build
     /// gave its limit name. An append or an assignment past it is an execution
@@ -6076,6 +6090,16 @@ pub struct SCXMLModel {
     #[cfg_attr(test, schemars(skip))]
     pub grown: GrownPlaces,
 
+    /// docs/adr/0249, D1: whether the deployment keeps the tables of the
+    /// machine this model is generated for by their rows
+    /// (`sessions.tables: rows`), so that the machine holds each table
+    /// ([`Self::tables`]) in the storage that records what moved in it and
+    /// saves it apart from the rest of its state. Set beside
+    /// [`Self::platform_class`], and `false` with no deployment.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub tables_by_rows: bool,
+
     /// `<scxml sce:transition-table="emit">`: the generated machine carries
     /// its own transitions as constant data (`docs/SCE_TRANSITION_TABLE.md`,
     /// [`EmittedTransitionTable`]). A fact of the document and not of the
@@ -7289,6 +7313,11 @@ impl State {
 }
 
 impl SCXMLModel {
+    /// The tables of the document ([`Variable::is_table`]), in declaration order.
+    pub fn tables(&self) -> impl Iterator<Item = &Variable> {
+        self.variables.iter().filter(|var| var.is_table())
+    }
+
     /// The kind of document this model was read from: a `test-component`
     /// when it carries the test profile's declarations
     /// (docs/SCE_TEST_PROFILE.md §11.5), a statechart otherwise.

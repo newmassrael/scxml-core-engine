@@ -333,6 +333,7 @@ sessions:
   max_inbox: <integer>              # optional, 64: envelopes waiting in one session's inbox
   commit_delay_us: <integer>        # optional, 0: how long a commit waits for more writes
   position_from: data.<field>       # optional: where what it is asked carries a position of what it follows
+  tables: rows                      # optional: the store keeps the machine's maps and sets by their rows
 ```
 
 `key_from` and `idle_ms` are required when the block is present, and neither has a default; `max_live` and
@@ -378,6 +379,21 @@ session that sent it is raised `error.communication` with the reason `sendRefuse
 section 16.7, row 21), and its place in the window comes back. A pool given no journal (`Pool::follow_from`) refuses
 every position so, with the status `internalError`. While the store does not answer the horizon the envelope is neither
 handed nor refused, the program is told (`PoolError::Store`), and the next `Pool::read_queues` judges it.
+
+`tables: rows` is for a session that holds a table: a directory, a list of who is a member of what, what a follower folds
+of a stream (ADR 0249, D1). Without it each input that changes the session writes all of it, a table's every entry
+included; with it the write carries the entries put and removed, whatever the table's size, and the rest of the session.
+It covers every `map` and `set` variable of the machine and names none.
+
+- **It is worth it by size.** A session of a few small variables is written whole for less than its rows would cost, so
+  leave the key out for it. The document is the same either way and does not know.
+- **It may be added and taken away.** Nothing is moved when the program starts: a session changes its form at its own
+  next write, which writes each table whole, once, and holds the store's one writer while it does. A session nobody
+  wakes stays as it is and is read as it is.
+- **It is no smaller session.** All of it is in memory while the session is, a restore reads every row, and `limits` of
+  the build still say how much a table may hold.
+- A machine whose document declares no `map` and no `set` is refused it, as is one of another data model than
+  `sce-static` (`mesh/deploy-invalid-sessions`).
 
 `idle_ms` is how long a session stays in memory after its last event. A session is dropped only when it also holds
 nothing pending (section 9), so `idle_ms` bounds the memory of quiet sessions and nothing else.
@@ -734,9 +750,10 @@ A request that would pass one is answered `507`, its detail naming the bound, an
 later, as it does after any failure, so what did not fit is not lost, and is not there either: `507` among the statuses
 of `sce_server_requests` (section 10) is a bound to raise.
 
-**Its size today.** The session is one, and each request that changes something writes the whole of it (section 3). That
-is right for a directory of some hundreds of accounts; keeping a session's tables by their rows, which serves a large
-one, is not built (ADR 0238, step 8, item 15). A request that changes nothing writes nothing.
+**Its size.** The session is one. Written whole, as the entry above has it, each request that changes something writes
+all of it, which is right for a directory of some hundreds of accounts. For a large one add `tables: rows` to
+`sessions:` (section 2.2): a request then writes the rows it moved, two for one member added to a group. Everything the
+endpoint holds is in memory either way. A request that changes nothing writes nothing.
 
 **What it does not serve** it says it does not: `/Bulk`, `/Me`, `/.search` and a method a resource does not take are
 `501`, a filter of more than comparisons by `eq` joined by `and` is `400` `invalidFilter`, and `/ServiceProviderConfig`,

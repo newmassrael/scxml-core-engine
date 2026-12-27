@@ -97,6 +97,9 @@ fn gap(inputs: &MeshCodegenInputs<'_>, pool: &KeyedPool) -> Option<BoundedPoolGa
     if inputs.durable {
         return Some(BoundedPoolGap::Durable);
     }
+    if pool.tables_by_rows {
+        return Some(BoundedPoolGap::Tables);
+    }
     if let Some(open) = inputs.open_machine {
         return Some(BoundedPoolGap::OpenMachine {
             machine: open.to_string(),
@@ -242,6 +245,7 @@ mod tests {
             followed: Vec::new(),
             position_field: None,
             observes: None,
+            tables_by_rows: false,
         }
     }
 
@@ -383,6 +387,19 @@ mod tests {
             assert_eq!(
                 refused(generate(durable, &client, language)),
                 BoundedPoolGap::Durable,
+                "{language:?}"
+            );
+            let by_rows = KeyedPool {
+                tables_by_rows: true,
+                ..client.clone()
+            };
+            assert_eq!(
+                refused(generate(
+                    deployment.inputs(&by_rows, no_std),
+                    &by_rows,
+                    language
+                )),
+                BoundedPoolGap::Tables,
                 "{language:?}"
             );
             let beside_open = MeshCodegenInputs {

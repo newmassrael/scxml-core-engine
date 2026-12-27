@@ -2984,6 +2984,20 @@ impl<K: MapKey, V, const N: usize, S: MapStorage<Owned = S>, O: MapOrder<K>>
     }
 }
 
+impl<K: MapKey + Clone, V: Clone, const N: usize, S: MapStorage, O: MapOrder<K>>
+    BoundedMap<K, V, N, S, O>
+{
+    /// A copy of the map in `S2`, a storage that holds its own slots: the same
+    /// entries in the same order, hashed under the same seed
+    /// ([`BoundedMap::widened_map`]). What a machine that keeps a map in one
+    /// storage where it is a variable and in another where a place holds it
+    /// takes a map whole by (docs/adr/0249, D2). Where the two are one storage
+    /// [`Clone`] is the cheaper copy.
+    pub fn in_storage<S2: MapStorage<Owned = S2>>(&self) -> BoundedMap<K, V, N, S2, O> {
+        BoundedMap::widened_map(self, K::clone, V::clone)
+    }
+}
+
 impl<'a, K, V, const N: usize, O> BoundedMap<K, V, N, Lent<'a>, O> {
     /// The empty map over the run of slots `slots` its host lends for the
     /// map's life (docs/adr/0154, D1): its limit is the run's length, which may
@@ -3371,6 +3385,14 @@ impl<K: MapKey, const N: usize, S: MapStorage<Owned = S>, O: MapOrder<K>> Bounde
         key: impl FnMut(&K2) -> K,
     ) -> Self {
         Self(BoundedMap::widened_map(&from.0, key, |_| ()))
+    }
+}
+
+impl<K: MapKey + Clone, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedSet<K, N, S, O> {
+    /// A copy of the set in `S2`, a storage that holds its own slots
+    /// ([`BoundedMap::in_storage`]).
+    pub fn in_storage<S2: MapStorage<Owned = S2>>(&self) -> BoundedSet<K, N, S2, O> {
+        BoundedSet(self.0.in_storage())
     }
 }
 

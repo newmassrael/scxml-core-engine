@@ -12,6 +12,10 @@
 //! `--platform-class` where no deployment is given, and from the class a build
 //! script names (`compile_scxml_for_class`) or, where it names none, its
 //! target's (section 16.11).
+//!
+//! docs/adr/0249, D2: a machine whose deployment keeps its tables by their rows holds each map and
+//! set it declares in the storage that records what moved in it, and all else, what a table's own
+//! entries hold among it, where its class keeps it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -56,9 +60,14 @@ fn repo_root() -> PathBuf {
 
 /// The machine written into a fresh directory, and its path.
 fn written() -> (tempfile::TempDir, PathBuf) {
+    written_as(DOCUMENT)
+}
+
+/// The machine `document` written into a fresh directory, and its path.
+fn written_as(document: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("a scratch directory");
     let path = dir.path().join("storage_probe.scxml");
-    std::fs::write(&path, DOCUMENT).expect("write the machine");
+    std::fs::write(&path, document).expect("write the machine");
     (dir, path)
 }
 
@@ -93,9 +102,14 @@ fn generated_by_cli(extra: &[&str]) -> Result<String, String> {
 /// The Rust the library generates for the machine under a deployment that
 /// places it on a platform of `class`.
 fn generated_with_deployment(class: &str) -> String {
-    let (dir, path) = written();
+    generated_under(DOCUMENT, &deployment(class))
+}
+
+/// The Rust the library generates for the machine `document` under `deployment`.
+fn generated_under(document: &str, deployment: &str) -> String {
+    let (dir, path) = written_as(document);
     let deploy = dir.path().join("deploy.yaml");
-    std::fs::write(&deploy, deployment(class)).expect("write the deployment");
+    std::fs::write(&deploy, deployment).expect("write the deployment");
     let output = sce_build::compile_scxml_lang_with_deploy(
         path.to_str().expect("a UTF-8 path"),
         &sce_build::find_template_dir_for(Language::Rust),
@@ -103,7 +117,7 @@ fn generated_with_deployment(class: &str) -> String {
         &deploy,
         None,
     )
-    .unwrap_or_else(|e| panic!("the machine generates for a deployment of {class}: {e}"));
+    .unwrap_or_else(|e| panic!("the machine generates under {deployment}: {e}"));
     output
         .files
         .iter()
@@ -182,6 +196,67 @@ fn a_machine_of_an_application_processor_grows_its_collections() {
         "Heap",
         "a deployment of class ap",
     );
+}
+
+/// docs/adr/0249, D2: only a table is held in the storage that records what moved in it, where the
+/// deployment says `tables: rows`, and a map a table's entry holds is not one. Red if a deployment
+/// that does not say so pays for the record, or if an inner map records its own rows, which no store
+/// keeps.
+#[test]
+fn only_the_tables_of_a_machine_record_what_moved_in_them() {
+    let document = DOCUMENT.replace(
+        "  </datamodel>",
+        r#"    <data id="shelves" sce:type="map&lt;uint32, map&lt;uint32, uint32&gt;[2]&gt;[4]"/>
+    <data id="seen" sce:type="set&lt;uint32&gt;[4]"/>
+  </datamodel>"#,
+    );
+    let pool = |tables: &str| {
+        generated_under(
+            &document,
+            &format!(
+                "version: \"1.0\"\ntopology:\n  device:\n    machines:\n      storage_probe:\n        \
+                 source: storage_probe.scxml\n        sessions: {{ key_from: none, idle_ms: \
+                 1000{tables} }}\n"
+            ),
+        )
+    };
+    let by_rows = pool(", tables: rows");
+    let whole = pool("");
+    const RECORDS: &str = "type SceTableStorage = ::sce_rust_runtime::portable::Rows;";
+    assert!(by_rows.contains(RECORDS), "{by_rows}");
+    assert!(!whole.contains("SceTableStorage"), "{whole}");
+    const INNER: &str = "::sce_rust_runtime::BoundedMap<u32, u32, 2, SceStorage>";
+    for (held, storage) in [
+        (
+            "::sce_rust_runtime::BoundedMap<u32, u32, 4".to_string(),
+            "SceTableStorage",
+        ),
+        (
+            format!("::sce_rust_runtime::BoundedMap<u32, {INNER}, 4"),
+            "SceTableStorage",
+        ),
+        (
+            "::sce_rust_runtime::BoundedSet<u32, 4".to_string(),
+            "SceTableStorage",
+        ),
+        (
+            "::sce_rust_runtime::portable::BoundedList<u16, 4".to_string(),
+            "SceStorage",
+        ),
+        (
+            "::sce_rust_runtime::portable::SceString<16".to_string(),
+            "SceStorage",
+        ),
+        (
+            "::sce_rust_runtime::portable::SceBytes<8".to_string(),
+            "SceStorage",
+        ),
+    ] {
+        let here = format!("{held}, {storage}>");
+        assert!(by_rows.contains(&here), "`{here}`:\n{by_rows}");
+        let there = format!("{held}, SceStorage>");
+        assert!(whole.contains(&there), "`{there}`:\n{whole}");
+    }
 }
 
 /// The Rust files a build script writes into its `OUT_DIR` for the machine,
