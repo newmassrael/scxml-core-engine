@@ -696,6 +696,49 @@
           "to": "    iterate(f, n, (n - 1) as nat)\n"
         }
       ]
+    },
+    {
+      "file": "backends/rust/forge-runtime/src/view_maintenance/ranked.rs",
+      "compiled_by": "backends/rust/forge-runtime/src/view_maintenance.rs",
+      "decision": "docs/adr/0194",
+      "verified": 40,
+      "mutants": [
+        {
+          "breaks": "a put leaves the siblings of its path out of balance",
+          "from": "        node.right = Some(put_at(right, place - before - 1, item));\n    }\n    level(node)\n",
+          "to": "        node.right = Some(put_at(right, place - before - 1, item));\n    }\n    counted(node)\n"
+        },
+        {
+          "breaks": "an item is put after the one at its place",
+          "from": "    if place <= before {\n        let left = node.left.take();",
+          "to": "    if place < before {\n        let left = node.left.take();"
+        },
+        {
+          "breaks": "a heavy sibling is let weigh four times the other",
+          "from": "    a >= b / 3\n",
+          "to": "    a >= b / 4\n"
+        },
+        {
+          "breaks": "one rotation is made of an inner subtree too heavy for it",
+          "from": "    inner - inner / 2 <= outer\n",
+          "to": "    inner / 2 <= outer\n"
+        },
+        {
+          "breaks": "an item with items on both sides leaves its node to one that is not its neighbour",
+          "from": "take_at(node.left.take(), before - 1)",
+          "to": "take_at(node.left.take(), 0)"
+        },
+        {
+          "breaks": "a partition point does not count the item it passed",
+          "from": "                count(&node.left) + 1 + count_before(",
+          "to": "                count(&node.left) + count_before("
+        },
+        {
+          "breaks": "a run leaves out its first item",
+          "from": "            if from <= before && before < to {",
+          "to": "            if from < before && before < to {"
+        }
+      ]
     }
   ]
 }

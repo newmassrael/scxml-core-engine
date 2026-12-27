@@ -1683,6 +1683,16 @@ every row the walk's changes do not move exactly once, in the order. It is `lemm
 read by the one comparison of ADR 0151 D2, and that it reads the rows of a binding from the plan with no selection as
 from the query with the values in place, which the test holds over generated changes.
 
+**T2 of the arrangement a view read by pages keeps** (ADR 0194, D5 and D9): the ordered, counted index of the Rust
+runtime (`backends/rust/forge-runtime/src/view_maintenance/ranked.rs`) is proved to be a sequence: a put is the
+sequence with one item more at its place, a take the sequence without one, a run its items from one place up to
+another, and the place a descent finds is where the items a condition holds of end. Every node is proved to keep the
+count of its subtree and the balance of its two sides after every change, with the integers (3, 2), and a tree so
+balanced is proved no deeper than the logarithm of its count to the base four thirds, and so is no recursion of the
+file. Taken as given, and held by the tests of the arrangement written over it (`arrangement.rs` beside it): that a
+place is compared by the one comparison of ADR 0151 D2; that a read asks for the ends of its own binding; and that an
+index holds fewer rows than a `usize` counts, each row being an allocation of its own.
+
 ## What all of this stands on
 
 - **TLC**, the release the judge pins, and the pinned Java runtime that runs it.
