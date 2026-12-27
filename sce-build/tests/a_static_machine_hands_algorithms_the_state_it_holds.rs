@@ -16,6 +16,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::generator::Language;
+use sce_build::ForgeCompileOptions;
 use tempfile::tempdir;
 
 fn sce_codegen_bin() -> PathBuf {
@@ -127,8 +129,8 @@ fn every_backend_lowers_the_machine_that_hands_algorithms_its_state() {
     }
 }
 
-#[test]
-fn the_interpreter_runs_the_machine_that_hands_algorithms_its_state() {
+/// What `lower` writes of the machine for the Interpreter, every file of it.
+fn lowered_machine() -> String {
     let dir = tempdir().expect("tempdir");
     for name in SIBLINGS {
         std::fs::copy(fixtures().join(name), dir.path().join(name)).expect("copy a sibling");
@@ -149,10 +151,15 @@ fn the_interpreter_runs_the_machine_that_hands_algorithms_its_state() {
         "lower must accept the machine:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let lowered = std::fs::read_dir(out_dir.path())
+    std::fs::read_dir(out_dir.path())
         .expect("the output directory")
         .map(|e| std::fs::read_to_string(e.expect("an entry").path()).unwrap_or_default())
-        .collect::<String>();
+        .collect::<String>()
+}
+
+#[test]
+fn the_interpreter_runs_the_machine_that_hands_algorithms_its_state() {
+    let lowered = lowered_machine();
     // The call hands the algorithm the variable itself, and the record the event
     // carries as the payload.
     assert!(
@@ -197,6 +204,130 @@ fn a_list_the_variable_cannot_hold_is_refused() {
             r#"sce:type="list&lt;record:Entry&gt;[4]""#,
         ))),
         "`AddEntry` may return at most 8, and `entries` holds at most 4",
+    );
+}
+
+/// What a line of `algorithm_ledger_add` in `language` holds where it appends to
+/// `out`, checked or not, and what it holds besides where the append refuses to
+/// pass the eight the list's type states.
+fn append_of(language: Language) -> (&'static [&'static str], &'static [&'static str]) {
+    match language {
+        // The list's own `push` refuses, and the `?` hands the refusal on; the
+        // bound is in the type of the caller's destination, asserted below.
+        Language::Rust => (&["out.push("], &[")?;"]),
+        Language::C11 => (
+            &[".items[(*out).len++]"],
+            &[
+                "if ((*out).len < 8u) {",
+                "SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED",
+            ],
+        ),
+        Language::Cpp => (
+            &["Checked::append(", "out.push_back("],
+            &["SCE::Forge::Checked::append(sce_failure_, out, 8u, "],
+        ),
+        Language::Go => (
+            &["scealgorithm.Append(", "out = append("],
+            &["out = scealgorithm.Append(&sceFailure, out, 8, "],
+        ),
+        Language::Kotlin => (&["out.add("], &["SceChecked.roomFor<", ">(out.size, 8, "]),
+        Language::Python => (&[".append("], &["sce_algorithm.append(out, 8, "]),
+        Language::Swift => (&[".append("], &["try Checked.append(&out, 8, "]),
+    }
+}
+
+/// A list a call gave back is within the bound of the variable that takes it
+/// because the bound of the call's own signature is, so no machine counts the
+/// list a second time (docs/adr/0086, section 16.4). Two facts make that so, and
+/// this holds both, on every backend and for the Interpreter:
+///
+/// - every append of the algorithm refuses to pass the bound its list states,
+///   which is the signature's;
+/// - a call whose signature may return one more than the variable holds is
+///   refused where the document is built, whether the machine calls the
+///   algorithm itself or through an adapter.
+///
+/// A backend this turns red for owes the check back, where its machine takes the
+/// list (`StaticTarget::taken_list` and `adapted_list`,
+/// sce-build/src/forge/static_lowering.rs).
+#[test]
+fn a_list_a_call_gave_back_is_within_its_bound_because_the_calls_signature_is() {
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/probe".to_string()),
+        ..ForgeCompileOptions::default()
+    };
+    // The document writes three appends to `out`, a list of at most eight.
+    for &language in Language::ALL {
+        let name = language.canonical_name();
+        let code: String = sce_build::compile_forge_file(
+            &fixtures().join("algorithm_ledger_add.scxml"),
+            language,
+            &[],
+            &options,
+        )
+        .unwrap_or_else(|e| panic!("{name}: the algorithm is generated: {}", e.error))
+        .files
+        .into_iter()
+        .map(|(_, text)| text + "\n")
+        .collect();
+        let (appends, refuses) = append_of(language);
+        let written: Vec<&str> = code
+            .lines()
+            .filter(|line| appends.iter().any(|append| line.contains(append)))
+            .collect();
+        assert_eq!(
+            written.len(),
+            3,
+            "{name}: the appends of the body:\n{written:#?}\n{code}"
+        );
+        for line in written {
+            assert!(
+                refuses.iter().all(|held| line.contains(held)),
+                "{name}: an append that does not refuse to pass the list's bound:\n{line}"
+            );
+        }
+        if matches!(language, Language::Rust) {
+            assert!(
+                code.contains("out: &mut BoundedList<") && code.contains(", 8, SceStorage>"),
+                "{name}: the destination is a list of eight:\n{code}"
+            );
+        }
+    }
+    let lowered = lowered_machine();
+    assert_eq!(
+        (
+            lowered.matches("out = $SceStatic.append(out, 8, ").count(),
+            lowered.matches("$SceStatic.append(out, ").count(),
+        ),
+        (3, 3),
+        "the Interpreter: the appends of the body:\n{lowered}"
+    );
+
+    // Through an adapter: the list of records of the machine above.
+    assert_refused(
+        &machine(Some((
+            r#"sce:type="list&lt;record:Entry&gt;[8]""#,
+            r#"sce:type="list&lt;record:Entry&gt;[7]""#,
+        ))),
+        "`AddEntry` may return at most 8, and `entries` holds at most 7",
+    );
+    // By the machine itself: a list of numbers.
+    let numbers = std::fs::read_to_string(fixtures().join("static_list_assign.scxml"))
+        .expect("the fixture machine");
+    let of_eight = r#"sce:type="list&lt;uint8&gt;[8]""#;
+    assert!(
+        numbers.contains(of_eight),
+        "`shown` no longer holds {of_eight}"
+    );
+    let imported = ["algorithm_day_run.scxml", "algorithm_day_repeat.scxml"];
+    let check = ["check", "-l", "rust"];
+    let (ok, out) = run_beside(&imported, &check, &numbers, &[]);
+    assert!(ok, "a list of eight takes what may be eight:\n{out}");
+    let narrower = numbers.replacen(of_eight, r#"sce:type="list&lt;uint8&gt;[7]""#, 1);
+    let (ok, out) = run_beside(&imported, &check, &narrower, &[]);
+    assert!(
+        !ok && out.contains("`Range` may return at most 8 of uint8, and `shown` holds at most 7"),
+        "a list of seven is refused what may be eight:\n{out}"
     );
 }
 

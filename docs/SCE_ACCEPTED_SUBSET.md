@@ -9557,15 +9557,15 @@ that fails is a failed statement like any other: the list is left as it was, the
 statement and the rest of its block do not run, and `error.execution` says so
 (W3C SCXML 4.9).
 
-The bound is held at run time as well: the algorithm fails past its own capacity
-on every backend (SCE_FORGE.md §4.12, "Bounded list"), and a list the machine would
-take that holds more than the variable's `sce:capacity` is that same capacity
-failure — the list is not held, and `error.execution` says so — so the machine's
-list is never longer than its declaration, whatever the algorithm did. The list is taken as a copy in the machine's own form (Rust a `BoundedList`,
-Kotlin an immutable `List`, C a `{len, data[bound]}` the library's view reads), never
-the algorithm's own. `scenarios/static_list_assign.json` holds all of this on every
-engine that runs the model, the Interpreter included, which holds the same bound
-through the library its lowered document installs.
+The machine does not count the list a second time when it takes it: the list is
+within the variable's bound because the call's signature is. An append that would
+pass `returns-max-size` fails the algorithm with `capacity-exceeded` on every
+engine (SCE_FORGE.md §4.12), which is a failed call like any other, and a larger
+`returns-max-size` was refused above. So the machine's list is never longer than
+its declaration. The list is taken in the machine's own form (Rust a `BoundedList`,
+Kotlin an immutable `List`, C a `{len, data[bound]}` the library's view reads).
+`scenarios/static_list_assign.json` holds all of this on every engine that runs the
+model, the Interpreter included.
 
 **A text or a byte string an algorithm returns.** `<assign location="key"
 expr="KeyOf(raw)"/>` replaces the `string[N]` variable `key` with the text the

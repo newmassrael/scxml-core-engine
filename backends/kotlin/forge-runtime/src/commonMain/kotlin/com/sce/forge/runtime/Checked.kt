@@ -35,10 +35,10 @@ public enum class AlgorithmError(
     /**
      * An append past the declared bound of a list ([SceChecked.roomFor]), of a
      * byte string or of a text ([SceChecked.addAll], [SceChecked.addText],
-     * [SceChecked.addCodePoint]), or a string or a list past the bound of the
-     * variable it is put in or of the return it is handed back by
-     * ([SceChecked.bounded], [SceChecked.within]). The failure has one name on
-     * every backend (SCE_FORGE.md Section 4.12).
+     * [SceChecked.addCodePoint]), or a string or a byte string past the bound
+     * of the variable it is put in or of the return it is handed back by
+     * ([SceChecked.bounded]). The failure has one name on every backend
+     * (SCE_FORGE.md Section 4.12).
      */
     CapacityExceeded("capacity-exceeded"),
 
@@ -147,18 +147,6 @@ public object SceChecked {
     public fun bounded(value: ByteArray, capacity: Int): ByteArray {
         if (value.size > capacity) fail(AlgorithmError.CapacityExceeded)
         return value.copyOf()
-    }
-
-    /**
-     * [items] when it holds no more than [capacity] elements — the bound a list
-     * variable of a `sce-static` machine declares — and a capacity failure
-     * otherwise. A list an algorithm returns is held to the bound the algorithm
-     * declared, which need not be the variable's, and a machine holds the same
-     * list wherever it runs, so the list it takes is held to its own.
-     */
-    public fun <T> within(items: List<T>, capacity: Int): List<T> {
-        if (items.size > capacity) fail(AlgorithmError.CapacityExceeded)
-        return items
     }
 
     /**

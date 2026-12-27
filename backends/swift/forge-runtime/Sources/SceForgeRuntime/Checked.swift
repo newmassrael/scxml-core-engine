@@ -200,18 +200,6 @@ public enum Checked {
         return value
     }
 
-    /// `items` when it holds no more than `capacity` elements (the bound a list
-    /// variable of a sce-static machine declares), and a capacity failure otherwise.
-    /// A list an algorithm returns is held to the bound the algorithm declared, which
-    /// need not be the variable's, and a machine holds the same list wherever it runs,
-    /// so the list it takes is held to its own.
-    public static func within<T>(_ items: [T], capacity: UInt32) throws(AlgorithmError) -> [T] {
-        if UInt64(items.count) > UInt64(capacity) {
-            throw .capacityExceeded
-        }
-        return items
-    }
-
     /// Appends `value` to `list`, an algorithm's list, or the byte string it builds,
     /// of at most `capacity` elements, where it has room for it; a capacity failure
     /// with nothing appended where it holds `capacity` already (SCE_FORGE.md §4.12).

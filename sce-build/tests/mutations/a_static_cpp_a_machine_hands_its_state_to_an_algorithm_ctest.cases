@@ -5,14 +5,15 @@
 # Run with
 # `scripts/mutate sce-build/tests/mutations/a_static_cpp_a_machine_hands_its_state_to_an_algorithm_ctest.cases`.
 #
-# `static_state_algorithm` puts lines in a ledger through `AddEntry`, totals them through
-# `TotalOf`, and is replayed against the C++ machine by `static_datamodel_generated_cpp`.
-# C++'s algorithm lists grow past their capacity, so the bound that keeps a ninth line out
-# is the variable's. A line that overflows the total is a failed statement: the variable
-# written by the statement before stays written, the one the call would have written does
-# not, and `error.execution` says so. The mutants take one decision away each:
+# `static_state_algorithm` puts lines in a ledger through `AddEntry`, totals them
+# through `TotalOf`, and is replayed against the C++ machine by
+# `static_datamodel_generated_cpp`. A ninth line fails the call in the algorithm's own
+# append; were that let through, the checked door of the variable's `OwnedList` would
+# refuse the list with the same failure, so no case of this scenario judges either
+# alone. A line that overflows the total is a failed statement: the variable written by
+# the statement before stays written, the one the call would have written does not, and
+# `error.execution` says so. The mutant takes one decision away:
 #
-#   a list the call gave back is written without the variable's bound;
 #   the failure of a call is answered as a value of nothing.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
@@ -21,12 +22,6 @@
 mutation_ctest --test-dir build -R '^static_datamodel_generated_cpp$'
 mutation_targets sce-build/src/forge/static_lowering.rs
 mutation_oracles tests/integration/static_scenarios/StaticScenarioReplay.h sce-build/tests/fixtures/static_datamodel/scenarios/static_state_algorithm.json
-
-mutation_case "a list the call gave back is written without the variable's bound" <<'PY'
-edit("sce-build/src/forge/static_lowering.rs",
-     "                    if let Some((adapter, capacity)) = state_list {",
-     "                    if let Some((adapter, capacity)) = state_list.filter(|_| false) {")
-PY
 
 mutation_case "the failure of a call is answered as a value of nothing" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",

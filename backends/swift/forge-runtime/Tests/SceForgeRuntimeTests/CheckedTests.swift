@@ -150,11 +150,6 @@ private func aStringIsHeldToItsBytes(c: BoundCase) {
     }
 }
 
-@Test func aListIsHeldToItsOwnBound() {
-    #expect(outcome { () throws(AlgorithmError) in try Checked.within([1, 2, 3], capacity: 3) } == .success([1, 2, 3]))
-    #expect(outcome { () throws(AlgorithmError) in try Checked.within([1, 2, 3, 4], capacity: 3) } == .failure(.capacityExceeded))
-}
-
 @Test func anAppendIsHeldToItsListsBound() throws {
     var list: [UInt8] = []
     try Checked.append(&list, 2, 7)

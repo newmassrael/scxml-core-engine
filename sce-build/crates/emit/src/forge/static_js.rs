@@ -1131,9 +1131,6 @@ impl StaticTarget for JsTarget {
             .expect("an algorithm the document imports travels in it")
             .call
     }
-    fn state_list_within(&self, _adapter: &str, value: &str, capacity: u32) -> String {
-        format!("{RUNTIME_GLOBAL}.within({value}, {capacity})")
-    }
     fn unsupported(&self, model: &SCXMLModel, _scope: &StaticScope) -> Option<String> {
         if !model.global_scripts.is_empty() {
             return Some("a top-level <script>".to_string());
@@ -1303,16 +1300,9 @@ impl StaticTarget for JsTarget {
     fn bounded_bytes(&self, value: &str, capacity: u32) -> String {
         format!("{RUNTIME_GLOBAL}.boundedBytes({value}, {capacity})")
     }
-    // The list an algorithm returned is the array the variable holds, which the
-    // library holds to the variable's bound and throws past it, as it does a string.
-    fn list_within(
-        &self,
-        value: &str,
-        capacity: u32,
-        _symbol: &str,
-        _elem: &crate::forge::model::SceType,
-    ) -> String {
-        format!("{RUNTIME_GLOBAL}.within({value}, {capacity})")
+    // The list an algorithm returned is the array the variable holds.
+    fn taken_list(&self, value: &str, _capacity: u32) -> String {
+        value.to_string()
     }
     fn assign(&self, _target: &str, _value: &str) -> String {
         String::new()

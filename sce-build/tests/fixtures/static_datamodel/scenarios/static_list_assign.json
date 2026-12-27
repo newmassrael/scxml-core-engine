@@ -27,10 +27,10 @@
       "event": "empty",
       "expect": { "variables": { "shown": [], "size": 0, "refusals": 1 } } },
 
-    { "note": "an algorithm that does not declare may-fail returns its list the same way",
+    { "note": "a second algorithm's list, into a variable of four",
       "event": "repeat",
       "expect": { "variables": { "few": [253, 253, 253], "count": 3, "refusals": 1 } } },
-    { "note": "five is more than the four `few` holds: the list is not held, `few` is left as it was and error.execution says so — whether the algorithm failed by its own capacity or returned five, the machine's list is never longer than its bound",
+    { "note": "five is more than the four the algorithm may return and `few` holds: the fifth append fails the call by the list's bound, `few` is left as it was and error.execution says so",
       "event": "overrun",
       "expect": { "variables": { "few": [253, 253, 253], "count": 3, "refusals": 2 } } }
   ]

@@ -3470,11 +3470,11 @@ pub trait StaticTarget {
         unreachable!("asked of a target that lowers_state_calls() refused")
     }
     /// What an adapter gave back as a list — `value`, its failure already passed on —
-    /// as the list variable of `capacity` elements holds it, or the capacity failure
-    /// recorded where every checked operation records one ([`Self::list_within`], for a
-    /// list that is already the machine's own kind).
-    fn state_list_within(&self, _adapter: &str, _value: &str, _capacity: u32) -> String {
-        unreachable!("asked of a target that lowers_state_calls() refused")
+    /// as the list variable of `capacity` elements holds it: [`Self::taken_list`], for
+    /// a list whose elements are already the machine's own, which is `value` itself by
+    /// default.
+    fn adapted_list(&self, value: &str, _capacity: u32) -> String {
+        value.to_string()
     }
     /// Whether a call is made through an adapter this target declares
     /// ([`Self::state_adapter`]). A target whose records and lists are already the
@@ -4520,7 +4520,7 @@ pub trait StaticTarget {
         None
     }
     /// `target = <the list value holds>` for the list variable `target`, `value`
-    /// being [`Self::list_within`] of what an imported algorithm returns. The
+    /// being [`Self::taken_list`] of what an imported algorithm returns. The
     /// assignment by default, which is right where that is the list variable's own
     /// kind of value.
     fn assign_list(&self, target: &str, value: &str) -> String {
@@ -4536,13 +4536,19 @@ pub trait StaticTarget {
         self.assign_field(target, field, value)
     }
     /// What an imported algorithm returned as a list — `value`, its failure
-    /// already passed on — as the list variable of `capacity` elements holds it, or
-    /// the capacity failure recorded where every checked operation records one. An
-    /// algorithm's list may hold more than the bound it declared on a backend whose
-    /// lists grow, and a machine holds the same list wherever it runs, so the list it
-    /// takes is held to the variable's own bound. `symbol` is the callee as the
-    /// target calls it, for a target whose helper is the algorithm's own.
-    fn list_within(&self, value: &str, capacity: u32, symbol: &str, elem: &SceType) -> String;
+    /// already passed on — in the list variable's own kind of list, of `capacity`
+    /// elements.
+    ///
+    /// Nothing counts the list again. The judge refuses a call that may return more
+    /// than the variable holds, and every backend's append refuses to pass the bound
+    /// the algorithm's list states (docs/adr/0086, section 16.4), so the list is
+    /// within the variable's bound because the call's signature is. Held by
+    /// `a_list_a_call_gave_back_is_within_its_bound_because_the_calls_signature_is`
+    /// (sce-build/tests/a_static_machine_hands_algorithms_the_state_it_holds.rs): a
+    /// backend whose append stops refusing owes the check here. A target whose list
+    /// type names its bound (Rust, C++) makes one through its checked door, which
+    /// then never refuses.
+    fn taken_list(&self, value: &str, capacity: u32) -> String;
     /// The annotation the machine's file begins with when it takes a list an
     /// algorithm returns: the opt-in to a type the call's result is held in, for a
     /// target whose language gates it. `None` for the others.
@@ -4562,8 +4568,8 @@ pub trait StaticTarget {
     }
     /// The statement that writes the list variable `target` from `value`, a call of
     /// `call` that writes its list into storage the machine holds (docs/adr/0082), or
-    /// into a destination the statement holds (docs/adr/0175, D9), held to the
-    /// variable's bound ([`Self::list_within`], [`Self::state_list_within`]).
+    /// into a destination the statement holds (docs/adr/0175, D9), as the variable
+    /// holds it ([`Self::taken_list`], [`Self::adapted_list`]).
     /// The variable is written, with `write` where the list is the variable's own kind,
     /// only after every way the statement can fail, so a call that fails leaves it as it
     /// was. `None` for a target whose call answers the list, which
@@ -5893,9 +5899,6 @@ impl StaticTarget for KotlinTarget {
     fn state_adapter_name(&self, _machine: &str, _callee: &StaticCallee, coded: &str) -> String {
         format!("call_{coded}")
     }
-    fn state_list_within(&self, _adapter: &str, value: &str, capacity: u32) -> String {
-        format!("com.sce.forge.runtime.SceChecked.within({value}, {capacity})")
-    }
     fn schema_import(&self, schema_name: &str) -> Option<String> {
         Some(
             crate::forge::import_identity::forge_import_identity(
@@ -6482,9 +6485,9 @@ impl StaticTarget for KotlinTarget {
         format!("{target} = {value}")
     }
     // An algorithm's list is an array of its element; the machine's own is the
-    // immutable `List` of it, which a failure past the bound is thrown from.
-    fn list_within(&self, value: &str, capacity: u32, _symbol: &str, _elem: &SceType) -> String {
-        format!("com.sce.forge.runtime.SceChecked.within(({value}).toList(), {capacity})")
+    // immutable `List` of it.
+    fn taken_list(&self, value: &str, _capacity: u32) -> String {
+        format!("({value}).toList()")
     }
     // The unsigned arrays an algorithm returns its list in are still
     // experimental in the standard library, and the machine holds one for the
@@ -7960,11 +7963,6 @@ impl StaticTarget for RustTarget<'_> {
             (None, false) => statement,
         })
     }
-    // The adapter's list as it gave it back, held to the variable's bound where
-    // it is written ([`StaticTarget::assign_list`]).
-    fn state_list_within(&self, _adapter: &str, value: &str, _capacity: u32) -> String {
-        value.to_string()
-    }
     // The line a forge kind importing the schema writes, which is where the
     // algorithm's own generation put the record type the adapter names.
     fn schema_import(&self, schema_name: &str) -> Option<String> {
@@ -9041,19 +9039,17 @@ impl StaticTarget for RustTarget<'_> {
     // An algorithm's list is a fixed-capacity owned list; the machine's own is
     // the `BoundedList` of its variable, which takes it where it is written
     // ([`StaticTarget::assign_list`]).
-    fn list_within(&self, value: &str, _capacity: u32, _symbol: &str, _elem: &SceType) -> String {
+    fn taken_list(&self, value: &str, _capacity: u32) -> String {
         value.to_string()
     }
     // `value`, a list an imported algorithm or an adapter gave back, copied
     // into the `BoundedList` of the variable, whose type names the bound
     // (docs/adr/0086, section 7.4), where the variable stands: one element at a
     // time, so no copy of the whole list at its bound is held in the frame of
-    // the statement (docs/adr/0175). Past the bound the copy answers
-    // `CapacityExceeded` before it writes anything, which the statement's `?`
-    // passes on as the capacity failure every checked operation records, the
-    // variable as it was. An algorithm's list may hold more than the bound it
-    // declared on a backend whose lists grow, and the machine holds the same
-    // list wherever it runs.
+    // the statement (docs/adr/0175). The copy is the list type's checked door:
+    // past the bound it answers `CapacityExceeded` before it writes anything,
+    // which the statement's `?` passes on, though no list a call gives back is
+    // past it ([`StaticTarget::taken_list`]).
     fn assign_list(&self, target: &str, value: &str) -> String {
         format!("{target}.assign_from_slice(({value}).as_slice())?;")
     }
@@ -20165,15 +20161,14 @@ impl CppTarget<'_> {
 
     /// `value`, the list an imported algorithm or an adapter gave back, in the
     /// call's own answer, held in the `OwnedList` of the variable it is written
-    /// to, whose type names the bound `capacity` (docs/adr/0086, section 7.4):
-    /// past it the runtime records the capacity failure every checked operation
-    /// records and answers the empty list, which the statement never writes.
-    /// The algorithm's list is held to the algorithm's bound
-    /// ([`crate::forge::composed_lowering::cpp_algorithm_list`]), and this one to
-    /// the variable's, as on every target whatever its lists do. In a machine that
-    /// holds places of both storages it stays in the answer, held to the bound, until
-    /// the statement stores it where it stays ([`Self::store`]): a record of it is
-    /// one the machine holds in itself, whatever the variable's are.
+    /// to, whose type names the bound `capacity` (docs/adr/0086, section 7.4). The
+    /// runtime's checked construction is the one way to make that type of a list of
+    /// another bound ([`crate::forge::composed_lowering::cpp_algorithm_list`]): past
+    /// the bound it records the capacity failure and answers the empty list, though
+    /// no list a call gives back is past it ([`StaticTarget::taken_list`]). In a
+    /// machine that holds places of both storages it stays in the answer until the
+    /// statement stores it where it stays ([`Self::store`]): a record of it is one
+    /// the machine holds in itself, whatever the variable's are.
     fn held_list(&self, value: &str, capacity: u32) -> String {
         use crate::forge::composed_lowering::CPP_FORGE;
         if self.held.mixed() {
@@ -20539,7 +20534,7 @@ impl StaticTarget for CppTarget<'_> {
     }
     // The list the adapter answers, of the algorithm's bound, held in the
     // variable's `OwnedList` ([`CppTarget::held_list`]).
-    fn state_list_within(&self, _adapter: &str, value: &str, capacity: u32) -> String {
+    fn adapted_list(&self, value: &str, capacity: u32) -> String {
         self.held_list(value, capacity)
     }
     fn schema_import(&self, schema_name: &str) -> Option<String> {
@@ -21506,7 +21501,7 @@ impl StaticTarget for CppTarget<'_> {
     }
     // An algorithm's list is the one it answers, of its own bound; the machine's
     // own is the `OwnedList` of its variable ([`CppTarget::held_list`]).
-    fn list_within(&self, value: &str, capacity: u32, _symbol: &str, _elem: &SceType) -> String {
+    fn taken_list(&self, value: &str, capacity: u32) -> String {
         self.held_list(value, capacity)
     }
     // The count is the engine's the action is handed, and the id the engine's
@@ -22748,9 +22743,6 @@ impl StaticTarget for GoTarget<'_> {
             crate::forge::expr::STATE_ADAPTER_PREFIX
         )
     }
-    fn state_list_within(&self, _adapter: &str, value: &str, capacity: u32) -> String {
-        format!("scealgorithm.Within(&sceFailure, {value}, {capacity})")
-    }
     fn schema_import(&self, schema_name: &str) -> Option<String> {
         let options = crate::compile_options::ForgeCompileOptions {
             go_module_prefix: self.import_root.map(str::to_owned),
@@ -23533,8 +23525,8 @@ impl StaticTarget for GoTarget<'_> {
         format!("{target} = {value}")
     }
     // An algorithm's list is the slice the machine's own is.
-    fn list_within(&self, value: &str, capacity: u32, _symbol: &str, _elem: &SceType) -> String {
-        format!("scealgorithm.Within(&sceFailure, {value}, {capacity})")
+    fn taken_list(&self, value: &str, _capacity: u32) -> String {
+        value.to_string()
     }
     // The count is the engine's the action is handed.
     fn fresh_send_id(&self) -> String {
@@ -24488,8 +24480,8 @@ impl StaticTarget for PythonTarget {
     fn state_adapter_name(&self, _machine: &str, _callee: &StaticCallee, coded: &str) -> String {
         format!("_call_{coded}")
     }
-    fn state_list_within(&self, _adapter: &str, value: &str, capacity: u32) -> String {
-        format!("sce_algorithm.bounded(list({value}), {capacity})")
+    fn adapted_list(&self, value: &str, _capacity: u32) -> String {
+        format!("list({value})")
     }
     fn schema_import(&self, schema_name: &str) -> Option<String> {
         Some(
@@ -25055,10 +25047,9 @@ impl StaticTarget for PythonTarget {
     fn assign(&self, target: &str, value: &str) -> String {
         format!("{target} = {value}")
     }
-    // The machine's list is its own: a copy of the one the algorithm returned,
-    // which a failure past the bound is raised from.
-    fn list_within(&self, value: &str, capacity: u32, _symbol: &str, _elem: &SceType) -> String {
-        format!("sce_algorithm.bounded(list({value}), {capacity})")
+    // The machine's list is its own: a copy of the one the algorithm returned.
+    fn taken_list(&self, value: &str, _capacity: u32) -> String {
+        format!("list({value})")
     }
     // The count is the engine's the action is handed, which spells the id
     // `_auto_send_` and the number, as every backend does.
@@ -28059,15 +28050,6 @@ impl StaticTarget for CTarget {
             (None, false) => format!("(void){};", call.call),
         })
     }
-    // The adapter has the algorithm write its list into the destination the machine
-    // holds for the adapter (docs/adr/0082) and answers whether it did, as a direct call
-    // does: only a list it wrote is held to the variable's bound.
-    fn state_list_within(&self, adapter: &str, value: &str, capacity: u32) -> String {
-        format!(
-            "({value} && sce_forge_algorithm_held_within(&sce_failure_, {}.r.len, {capacity}u))",
-            c11_scratch(adapter)
-        )
-    }
     // A function of the machine's header that builds the algorithm's records from the
     // machine's, calls it, and builds the machine's own from what it returns. It
     // answers the machine as an algorithm answers its caller (docs/adr/0175, D11):
@@ -29640,14 +29622,11 @@ impl StaticTarget for CTarget {
             .then(|| self.write_whole(&format!("sm->policy.{field}"), value))
     }
     // The algorithm writes its list into the destination the machine holds for the
-    // call (docs/adr/0082), and the call answers whether it did: only a list it wrote is
-    // held to the variable's bound, so a failed call's destination is never read.
-    // The machine's own list is the library's `{len, data[bound]}`.
-    fn list_within(&self, value: &str, capacity: u32, symbol: &str, _elem: &SceType) -> String {
-        format!(
-            "({value} && sce_forge_algorithm_held_within(&sce_failure_, {}.len, {capacity}u))",
-            c11_scratch(&c11_direct_storage(symbol))
-        )
+    // call (docs/adr/0082), and the call answers whether it did, so a failed call's
+    // destination is never read. The machine's own list is the library's
+    // `{len, data[bound]}`.
+    fn taken_list(&self, value: &str, _capacity: u32) -> String {
+        value.to_string()
     }
     fn assign_list(&self, target: &str, value: &str) -> String {
         format!(
@@ -29818,7 +29797,7 @@ impl StaticTarget for CTarget {
             ),
         };
         Some(format!(
-            "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; (void){value}; \
+            "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; (void)({value}); \
              if (sce_failure_.failed) {{ {failed} return; }} {commit} }}"
         ))
     }
@@ -32807,13 +32786,6 @@ impl StaticTarget for SwiftTarget {
             mapped
         })
     }
-    // What an adapter gave back as a list: held to the bound of the variable that
-    // takes it, which a list the algorithm built may exceed (an `Array` grows).
-    fn state_list_within(&self, _adapter: &str, value: &str, capacity: u32) -> String {
-        crate::forge::expr::swift::throwing(&format!(
-            "Checked.within({value}, capacity: {capacity})"
-        ))
-    }
     // A function of the machine's file that takes the machine's values, builds the
     // algorithm's from them, calls it, and builds the machine's own from what it
     // returns. It spells what an algorithm over numbers, truth values, values of an
@@ -33489,10 +33461,9 @@ impl StaticTarget for SwiftTarget {
     fn assign(&self, target: &str, value: &str) -> String {
         format!("{target} = {value}")
     }
-    // An algorithm's list is an `Array` of its element, which is the machine's own, held to the
-    // variable's bound by the one function the adapters hold a list to it with.
-    fn list_within(&self, value: &str, capacity: u32, _symbol: &str, _elem: &SceType) -> String {
-        self.state_list_within("", value, capacity)
+    // An algorithm's list is an `Array` of its element, which is the machine's own.
+    fn taken_list(&self, value: &str, _capacity: u32) -> String {
+        value.to_string()
     }
     // The count is the engine's the action is handed.
     fn fresh_send_id(&self) -> String {
@@ -35954,16 +35925,13 @@ fn lower_action(
                     // call and the variable to its bound.
                     //
                     // A call that takes or returns state is the adapter's, not the
-                    // algorithm's own: what it gives back is the adapter's, held to
-                    // the bound below as the adapter's.
+                    // algorithm's own: what it gives back is the adapter's.
                     let state_call = rewrites.whole_state_call(&action.expr);
                     let returned_list = whole_list
                         .as_ref()
                         .filter(|_| state_call.is_none())
                         .and_then(|(elem, capacity)| match elem {
-                            crate::forge::model::AlgorithmValueType::Scalar(elem) => {
-                                Some((elem.clone(), *capacity))
-                            }
+                            crate::forge::model::AlgorithmValueType::Scalar(_) => Some(*capacity),
                             crate::forge::model::AlgorithmValueType::Text { .. }
                             | crate::forge::model::AlgorithmValueType::Regexp { .. }
                             | crate::forge::model::AlgorithmValueType::Bytes { .. }
@@ -35978,33 +35946,32 @@ fn lower_action(
                             | crate::forge::model::AlgorithmValueType::JsonObject(_)
                             | crate::forge::model::AlgorithmValueType::Inductive { .. } => None,
                         })
-                        .and_then(|(elem, capacity)| {
+                        .and_then(|capacity| {
                             let (whole, _) = crate::forge::expr::called_names(&action.expr).ok()?;
-                            Some((elem, capacity, whole?))
+                            Some((capacity, whole?))
                         });
-                    // The list is taken as the variable holds it: held to the
-                    // variable's own bound, whatever the algorithm did past its own.
-                    if let Some((elem, capacity, alias)) = &returned_list {
-                        let symbol = renames.get(alias.as_str()).copied().unwrap_or(alias);
+                    // The list is taken in the variable's own kind of list, which holds
+                    // it: the judge refused a call that may return more. The call can
+                    // fail, since a statechart takes a list of no algorithm that does
+                    // not declare `may-fail`.
+                    if let Some((capacity, _)) = &returned_list {
                         value = Receiving {
-                            text: target.list_within(&value.text, *capacity, symbol, elem),
+                            text: target.taken_list(&value.text, *capacity),
                             can_fail: true,
                         };
                     }
                     // A call of an algorithm that takes or returns state, taken whole: what
-                    // an adapter gives back is the machine's own kind of value already. A
-                    // list is held to the bound of the variable it is written to all the
-                    // same: the algorithm's bound is advisory where lists grow, and the
-                    // machine holds the same list wherever it runs.
+                    // an adapter gives back is the machine's own kind of value already, and
+                    // a list of it is within the variable's bound as one above is.
                     let state_list = state_call.as_ref().and_then(|(adapter, ret)| match ret {
                         StaticSlot::ScalarList(_) | StaticSlot::RecordList(_) => whole_list
                             .as_ref()
                             .map(|(_, capacity)| (adapter.as_str(), *capacity)),
                         _ => None,
                     });
-                    if let Some((adapter, capacity)) = state_list {
+                    if let Some((_, capacity)) = state_list {
                         value = Receiving {
-                            text: target.state_list_within(adapter, &value.text, capacity),
+                            text: target.adapted_list(&value.text, capacity),
                             can_fail: true,
                         };
                     }
@@ -36020,7 +35987,7 @@ fn lower_action(
                     // (docs/adr/0082).
                     let list_call = returned_list
                         .as_ref()
-                        .map(|(_, _, alias)| {
+                        .map(|(_, alias)| {
                             ListCall::Direct(renames.get(alias.as_str()).copied().unwrap_or(alias))
                         })
                         .or_else(|| state_list.map(|(adapter, _)| ListCall::Adapter(adapter)));
@@ -43843,10 +43810,10 @@ mod tests {
     #[test]
     fn a_rust_list_variable_takes_a_returned_list_where_it_stands() {
         let target = RUST_TARGET;
-        let returned = target.list_within("call_f(&self.picked)?", 4, "call_f", &SceType::Uint8);
+        let returned = target.taken_list("call_f(&self.picked)?", 4);
         assert_eq!(returned, "call_f(&self.picked)?");
         assert_eq!(
-            target.state_list_within("call_A__v", "call_A__v(&self.picked)?", 4),
+            target.adapted_list("call_A__v(&self.picked)?", 4),
             "call_A__v(&self.picked)?"
         );
         assert_eq!(
@@ -45550,7 +45517,7 @@ mod tests {
              ::SCE::Forge::Inline>>(sce_failure_, v_blob)"
         );
         assert_eq!(
-            target.list_within("call()", 5, "call", &SceType::Uint8),
+            target.taken_list("call()", 5),
             "::SCE::Forge::Checked::heldList<5, ::SCE::Forge::Inline>(sce_failure_, call())"
         );
         let text = target

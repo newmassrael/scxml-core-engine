@@ -1927,6 +1927,12 @@ profiles, `GrowBytes`, `GrowStr` and `GrowVec`, "for a field of any bound" (ADR 
    it, answers the algorithm's capacity failure, the failure the bounded lanes answer now; `ListSpelling::push` prints
    that check on every lane. `HeapList`'s push refuses past `N` (and it folds into `BoundedList`, 16.3), so no Rust
    list holds more than its bound on any storage.
+   *Amended 2026-12-27.* A statechart that assigns such a list to a variable counts it no more. The count
+   (`StaticTarget::list_within` and `state_list_within`) was written while lists grew past their bound; since this
+   decision the list is within the return's bound, and a return's bound above the variable's is refused where the
+   document is built. `a_list_a_call_gave_back_is_within_its_bound_because_the_calls_signature_is`
+   (`sce-build/tests/a_static_machine_hands_algorithms_the_state_it_holds.rs`) holds both on every lane: a lane whose
+   append stops refusing owes the count again.
 2. **A codec's owned field holds what it states.** A storing form of a field takes its capacity from the deployment
    and, with none, the field's bound (ADR 0077 section 7, unchanged). A field with neither has no storing form on any
    lane: it is read as a view of the receive buffer, which holds it whole, and a storing form of it is refused at

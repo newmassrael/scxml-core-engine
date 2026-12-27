@@ -155,19 +155,6 @@ func BoundedBytes(f *Failure, value []byte, capacity uint32) []byte {
 	return append([]byte{}, value...)
 }
 
-// Within is `items` when it holds no more than capacity elements — the bound a
-// list variable of a sce-static machine declares — and nil with a capacity
-// failure recorded in f otherwise. A list an algorithm returns is held to the
-// bound the algorithm declared, which need not be the variable's, and a machine
-// holds the same list wherever it runs, so the list it takes is held to its own.
-func Within[T any](f *Failure, items []T, capacity uint32) []T {
-	if uint64(len(items)) > uint64(capacity) {
-		f.Fail(CapacityExceeded)
-		return nil
-	}
-	return items
-}
-
 // Append is list with value appended, where the list, an algorithm's list or
 // the byte string it builds, of at most capacity elements, has room for it; and
 // list as it was, with a capacity failure recorded in f, where it holds capacity
