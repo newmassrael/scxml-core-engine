@@ -4,7 +4,7 @@
 //! The run of the server's subscriptions that `docs/formal/runs/traces.json` judges a behaviour of
 //! `docs/formal/Subscriptions.tla` (docs/adr/0152, D10; docs/adr/0211, D8): an event run of the
 //! code that judges what a request names (`Subscriptions::judge`), keeps the due set
-//! (`Subscriptions::name`, `Due::due`), reads what is owed (`Subscriptions::owe`) and writes it
+//! (`Subscriptions::wait`, `Due::due`), reads what is owed (`Subscriptions::owe`) and writes it
 //! (`carry`), over a store that keeps a session's changelog, and of the client's holding
 //! (`Holding`) that takes it in and is kept across a stop (`Holding::saved`).
 //!
@@ -30,7 +30,7 @@ use sce_rust_session_store::{
 };
 
 use super::tests::{joined, served};
-use super::{carry, Subscriptions};
+use super::{carry, Subscriptions, Waiting};
 use crate::frame::LinkVersion;
 use crate::https::split_sequence;
 use crate::peers::KeyFrom;
@@ -112,6 +112,8 @@ struct Run {
     /// The store's versions of the writes, in order: the model's version of each is its place.
     versions: Vec<u64>,
     generations: Vec<[u8; 16]>,
+    /// The client's last exchange, as one that waits.
+    waiting: Option<Waiting>,
     /// What the last write made due.
     due: Vec<String>,
     holding: Holding,
@@ -136,6 +138,7 @@ impl Run {
             version: 0,
             versions: Vec::new(),
             generations: Vec::new(),
+            waiting: None,
             due: Vec::new(),
             holding,
             lines: Vec::new(),
@@ -254,7 +257,12 @@ impl Run {
             .expect("a write the store keeps")
             .version;
         self.versions.push(self.version);
-        self.due = self.served.due().due("", "board", self.version);
+        self.due = self
+            .served
+            .due()
+            .due("", "board", self.version)
+            .into_iter()
+            .collect();
     }
 
     /// The session's changelog starts again with the keys `present`: the model's `Restart`.
@@ -323,13 +331,13 @@ impl Run {
 
     /// What the server owes `sent` now, judged and read as an exchange is: the value envelopes of
     /// its response; none when nothing is owed.
-    fn owed(&self, sent: &Sent) -> Vec<Value> {
+    fn owed(&mut self, sent: &Sent) -> Vec<Value> {
         let judged = self
             .served
             .judge(CLIENT, self.incarnation, &sent.subscribes, 0)
             .expect("the subscribes are judged");
         assert!(judged.ends.is_empty(), "{:?}", judged.ends);
-        self.served.name(CLIENT, &judged.live);
+        self.waiting = Some(self.served.wait(CLIENT, &judged.live));
         let owes = self.served.owe(&judged.live, 1).expect("the store reads");
         if owes.is_empty() {
             return Vec::new();
@@ -455,7 +463,7 @@ impl Run {
 
     /// The server takes `sent` and holds it, owed nothing: it names the client's cursors in the
     /// due set, and records nothing the model takes a step for.
-    fn hold(&self, sent: &Sent) {
+    fn hold(&mut self, sent: &Sent) {
         assert!(
             self.owed(sent).is_empty(),
             "a held exchange is owed nothing"

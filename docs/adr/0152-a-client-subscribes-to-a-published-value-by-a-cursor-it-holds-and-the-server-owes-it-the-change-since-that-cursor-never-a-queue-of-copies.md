@@ -248,6 +248,16 @@ nothing: it names the cursor.
 - **A client's delivery is made at its own exchange**, from state the server keeps once, on the exchange's own task of
   the server's asynchronous runtime. A client that reads its response slowly holds its connection and nothing else; a
   client that is absent costs its subscription's record and no more.
+- **An exchange waits only while it names all its client subscribes to** (amended 2026-12-28). A client's subscribe
+  goes out beside the exchange it holds (D6), which names what the client held when it began and carries no change of
+  the new value. Left to wait, it kept the first change until its own hold ran out. So the server keeps, for each
+  client and under its incarnation, the numbers of the subscriptions made that no exchange that waits has named. An
+  exchange that would wait and leaves one out is answered at once, whether it was held before the subscribe or came
+  after it, and the client's next one names all. A number is struck off as such an exchange names it or is answered for
+  it, and as the subscription ends, so there is at most one early answer for each subscription made: a client that gave
+  a value up, or a page that came back with an older store and names less than its incarnation holds, waits as any
+  other. What a held exchange waits for is its own and leaves with it, so an exchange that names less, or comes late,
+  takes nothing from another.
 - **No bound one client can fill is one another depends on.** The outbox's bound pushes back by design, because each
   of its envelopes is owed exactly (ADR 0109 D10). A value is owed only its latest state, so a slow client is given
   less and later, and never stops another client or the session: conflation is the contract here, not a loss.
@@ -592,7 +602,7 @@ Step 4, the build (2026-12-09).
 
 Steps 5 and 6, the server and the client (2026-12-09).
 
-15. **The server keeps in memory only whether a client is due** (D5): a subscription is judged in the store under the
+15. **The server keeps in memory only what its held exchanges wait for** (D5): a subscription is judged in the store under the
     instance's incarnation, its audience and `max_subscriptions`, a number named twice in one request is judged
     once, and the subscribes are taken out of the request before the host is told of it, so they are no envelope of
     the session's. A binding that does not sign answers each `notSigned`, and one whose server was given no values

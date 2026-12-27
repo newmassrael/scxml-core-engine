@@ -10,9 +10,13 @@
 //!   was used before, or when the instance holds `max_subscriptions`; one that names no value
 //!   ends its number. The audience is judged at every exchange, not once.
 //! * **The server keeps nothing per subscriber but its record and what is due.** It keeps, in
-//!   memory, the cursors each client named last ([`Due`]), so that a write that keeps a change
-//!   of a value wakes the held exchanges of the clients whose cursor is below it (D5), and
-//!   forgets them with the client's entry. No copy of a change is made for a subscriber.
+//!   memory, the cursors each exchange that waits named ([`Due`]), so that a write that keeps a
+//!   change of a value wakes the held exchanges whose cursor is below it (D5), and forgets them
+//!   as the exchange is answered. No copy of a change is made for a subscriber.
+//! * **An exchange that waits names all its client subscribes to.** A subscribe goes out beside a
+//!   held exchange, which does not name it and so carries no change of it. That exchange is
+//!   answered at once, held before the subscribe or come after it, and the client's next one
+//!   names all; it is answered so once for each subscription made.
 //! * **What is owed is read from the changelogs, one session at one version** (D4,
 //!   `ValueStore::owed_together`): the pages of a reset, each carried on its own, and the one
 //!   unit of the session, all or none, which moves every value the client holds whole to the
@@ -23,7 +27,7 @@
 //!   completes) whole, and always the first, so that neither the mailbox nor a large value
 //!   starves the rest.
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -63,6 +67,8 @@ pub(super) struct Live {
 pub(super) struct Judged {
     pub(super) ends: Vec<End>,
     pub(super) live: Vec<Live>,
+    /// Whether one of them was made now, which an exchange held meanwhile does not name.
+    pub(super) made: bool,
 }
 
 /// Why the subscribes of a request were not judged.
@@ -88,23 +94,31 @@ impl Owes {
     }
 }
 
-/// The cursors each client named last, by the value of the session they are of: what a write of a
-/// change makes due (D3 and D5).
+/// Where a subscription's changes are made: the session's key, and the value.
+type Place = (String, String);
+
+/// What the exchanges that wait are waiting for, and what no exchange that waited has named yet
+/// (D5).
 #[derive(Debug, Default)]
 struct Due {
-    /// For each session and value some client named a cursor of, the clients that did, each with
-    /// the version its cursor holds: the version of a value held whole, a reset's first page's,
-    /// and 0 for none.
-    watching: HashMap<(String, String), HashMap<String, u64>>,
-    /// The places each client named last.
-    named: HashMap<String, Vec<(String, String)>>,
+    /// For each session and value an exchange that waits named a cursor of, those exchanges, each
+    /// with its client and the version its cursor holds: the version of a value held whole, a
+    /// reset's first page's, and 0 for none.
+    watching: HashMap<Place, HashMap<u64, (String, u64)>>,
+    /// The number the next exchange that waits is known by.
+    next: u64,
+    /// For each client, the subscriptions its incarnation made that no exchange of it that waits
+    /// has named: one begun before the subscribe does not carry their changes.
+    unheard: HashMap<String, (u64, BTreeSet<u64>)>,
 }
 
 impl Due {
-    /// `client` named `live`, in place of what it named before.
-    fn name(&mut self, client: &str, live: &[Live]) {
-        self.forget(client);
-        let mut named = Vec::with_capacity(live.len());
+    /// An exchange of `client` waits for changes of `live`: the number it is known by, and the
+    /// places it named. What another exchange of the client waits for stays as it is.
+    fn wait(&mut self, client: &str, live: &[Live]) -> (u64, Vec<Place>) {
+        let ticket = self.next;
+        self.next += 1;
+        let mut places = Vec::with_capacity(live.len());
         for subscription in live {
             let at = match &subscription.cursor {
                 Cursor::Whole { version, .. } => *version,
@@ -115,59 +129,110 @@ impl Due {
                 subscription.key.clone(),
                 subscription.value.value.to_string(),
             );
-            self.watching
-                .entry(place.clone())
-                .or_default()
-                .insert(client.to_string(), at);
-            named.push(place);
+            let waiting = self.watching.entry(place.clone()).or_default();
+            // Two subscriptions to one value wait for it from the lower of their cursors.
+            waiting
+                .entry(ticket)
+                .and_modify(|(_, lowest)| *lowest = at.min(*lowest))
+                .or_insert_with(|| (client.to_string(), at));
+            places.push(place);
         }
-        if !named.is_empty() {
-            self.named.insert(client.to_string(), named);
-        }
+        (ticket, places)
     }
 
-    /// Forget what `client` named.
-    fn forget(&mut self, client: &str) {
-        let Some(named) = self.named.remove(client) else {
-            return;
-        };
-        for place in named {
-            if let Some(clients) = self.watching.get_mut(&place) {
-                clients.remove(client);
-                if clients.is_empty() {
-                    self.watching.remove(&place);
+    /// The exchange `ticket`, which named `places`, waits no more.
+    fn leave(&mut self, ticket: u64, places: &[Place]) {
+        for place in places {
+            if let Some(waiting) = self.watching.get_mut(place) {
+                waiting.remove(&ticket);
+                if waiting.is_empty() {
+                    self.watching.remove(place);
                 }
             }
         }
     }
 
     /// The clients a change of `value` of the session `key` kept at `version` makes due: those
-    /// whose cursor is below it.
-    fn due(&self, key: &str, value: &str, version: u64) -> Vec<String> {
+    /// with an exchange that waits whose cursor is below it, each once.
+    fn due(&self, key: &str, value: &str, version: u64) -> BTreeSet<String> {
         self.watching
             .get(&(key.to_string(), value.to_string()))
-            .map(|clients| {
-                clients
-                    .iter()
-                    .filter(|(_, at)| **at < version)
+            .map(|waiting| {
+                waiting
+                    .values()
+                    .filter(|(_, at)| *at < version)
                     .map(|(client, _)| client.clone())
                     .collect()
             })
             .unwrap_or_default()
     }
 
-    /// Forget every client `present` does not hold.
-    fn keep_only(&mut self, present: &HashSet<String>) {
-        let gone: Vec<String> = self
-            .named
-            .keys()
-            .filter(|client| !present.contains(*client))
-            .cloned()
-            .collect();
-        for client in gone {
-            self.forget(&client);
+    /// `client` made the subscription `number` under `incarnation`. Those of an incarnation
+    /// before it are nobody's now.
+    fn made(&mut self, client: &str, incarnation: u64, number: u64) {
+        let (under, numbers) = self
+            .unheard
+            .entry(client.to_string())
+            .or_insert_with(|| (incarnation, BTreeSet::new()));
+        if *under > incarnation {
+            return;
+        }
+        if *under < incarnation {
+            *under = incarnation;
+            numbers.clear();
+        }
+        numbers.insert(number);
+    }
+
+    /// The subscription `number` of `client` ended: no exchange need name it.
+    fn ended(&mut self, client: &str, incarnation: u64, number: u64) {
+        let Some((under, numbers)) = self.unheard.get_mut(client) else {
+            return;
+        };
+        if *under == incarnation {
+            numbers.remove(&number);
+            if numbers.is_empty() {
+                self.unheard.remove(client);
+            }
         }
     }
+
+    /// Whether an exchange of `client` under `incarnation` that would wait, and named `named`,
+    /// leaves out a subscription no such exchange has named since it was made. The client makes its
+    /// next one knowing what it subscribed to, so each subscription is asked of once: a client that
+    /// names it no more is not answered at once again.
+    fn leaves_out(&mut self, client: &str, incarnation: u64, named: &[u64]) -> bool {
+        match self.unheard.get(client) {
+            Some((under, _)) if *under == incarnation => self
+                .unheard
+                .remove(client)
+                .is_some_and(|(_, numbers)| numbers.iter().any(|number| !named.contains(number))),
+            _ => false,
+        }
+    }
+
+    /// Forget what every client `present` does not hold made.
+    fn keep_only(&mut self, present: &HashSet<String>) {
+        self.unheard.retain(|client, _| present.contains(client));
+    }
+}
+
+/// An exchange that waits, for as long as it does: what a change of a value it named makes due.
+#[derive(Debug)]
+pub(super) struct Waiting {
+    due: Arc<Mutex<Due>>,
+    ticket: u64,
+    places: Vec<Place>,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        locked(&self.due).leave(self.ticket, &self.places);
+    }
+}
+
+fn locked(due: &Mutex<Due>) -> MutexGuard<'_, Due> {
+    due.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The subscriptions a server serves: the changelogs of its pool's values, what the deployment
@@ -181,7 +246,7 @@ pub(super) struct Subscriptions {
     subscribable: &'static [Subscribable],
     /// `members.max_subscriptions` of each open machine the server binds.
     bounds: HashMap<&'static str, u64>,
-    due: Mutex<Due>,
+    due: Arc<Mutex<Due>>,
 }
 
 impl Subscriptions {
@@ -205,7 +270,7 @@ impl Subscriptions {
                 .iter()
                 .map(|open| (open.peer.name, u64::from(open.members.max_subscriptions)))
                 .collect(),
-            due: Mutex::new(Due::default()),
+            due: Arc::default(),
         });
         // The changelogs outlive no server that reads them: what they tell holds the server
         // weakly, so neither keeps the other.
@@ -228,16 +293,29 @@ impl Subscriptions {
     }
 
     fn due(&self) -> MutexGuard<'_, Due> {
-        self.due.lock().unwrap_or_else(PoisonError::into_inner)
+        locked(&self.due)
     }
 
-    /// `client` named `live` in its last request: a change below one of its cursors makes it due.
-    pub(super) fn name(&self, client: &str, live: &[Live]) {
-        self.due().name(client, live);
+    /// An exchange of `client` that named `live` waits, until what is answered is dropped: a
+    /// change past one of its cursors makes it due.
+    pub(super) fn wait(&self, client: &str, live: &[Live]) -> Waiting {
+        let (ticket, places) = self.due().wait(client, live);
+        Waiting {
+            due: Arc::clone(&self.due),
+            ticket,
+            places,
+        }
     }
 
-    /// Forget what every client but those `present` names named: a client that is absent costs
-    /// its subscriptions' records and no more (D5).
+    /// Whether an exchange of `client` under `incarnation` that would wait, and named the
+    /// subscriptions `named`, is to be answered now, since the client subscribed to more
+    /// ([`Due::leaves_out`]).
+    pub(super) fn leaves_out(&self, client: &str, incarnation: u64, named: &[u64]) -> bool {
+        self.due().leaves_out(client, incarnation, named)
+    }
+
+    /// Forget what every client but those `present` names made: a client that is absent costs its
+    /// subscriptions' records and no more (D5).
     pub(super) fn keep_only(&self, present: &HashSet<String>) {
         self.due().keep_only(present);
     }
@@ -264,6 +342,7 @@ impl Subscriptions {
                 store
                     .unsubscribe(subscriber, incarnation, number, now_ms)
                     .map_err(|_| Refused::Store)?;
+                self.due().ended(subscriber, incarnation, number);
                 judged.ends.push(End { number, reason });
                 Ok::<(), Refused>(())
             };
@@ -289,6 +368,10 @@ impl Subscriptions {
             let answer = store
                 .subscribe(subscriber, incarnation, number, named, bound, now_ms)
                 .map_err(|_| Refused::Store)?;
+            if matches!(answer, Subscribing::Made) {
+                self.due().made(subscriber, incarnation, number);
+                judged.made = true;
+            }
             match answer {
                 // A number named twice in one request is one subscription, owed once.
                 Subscribing::Made | Subscribing::Held
@@ -589,7 +672,7 @@ mod tests {
             max_key_bytes: 8,
             subscribable: LISTED,
             bounds: HashMap::from([("phone", 2)]),
-            due: Mutex::new(Due::default()),
+            due: Arc::default(),
         }
     }
 
@@ -629,11 +712,6 @@ mod tests {
             key: key.to_vec(),
             bytes: bytes.to_vec(),
         }
-    }
-
-    fn sorted(mut clients: Vec<String>) -> Vec<String> {
-        clients.sort();
-        clients
     }
 
     /// Each subscribe is judged in order: a value no audience lists to the machine is refused, one
@@ -721,32 +799,76 @@ mod tests {
         );
     }
 
-    /// A change kept at a version makes due the clients whose cursor of that value is below it,
-    /// and none of another session; a client is forgotten once it names nothing, and once it is
-    /// absent. Red if a cursor at the change's version is woken, or if an absent client stays.
+    /// A change kept at a version makes due the clients an exchange of which waits with a cursor of
+    /// that value below it, each once, and none of another session; an exchange answered waits for
+    /// nothing, and one that comes takes nothing from another of its client. Red if a cursor at the
+    /// change's version is woken, or if what an exchange waits for is kept by its client.
     #[test]
-    fn a_change_makes_due_the_clients_whose_cursor_is_below_it_until_they_are_absent() {
-        let mut due = Due::default();
+    fn a_change_makes_due_the_clients_whose_exchange_waits_below_it() {
+        let served = served(&MemoryStore::new(), KeyFrom::Field("room"));
         let whole = Cursor::Whole {
             generation: [1; 16],
             version: 5,
         };
-        due.name("a", &[live(1, "r1", whole)]);
-        due.name("b", &[live(1, "r1", Cursor::Nothing)]);
-        due.name("c", &[live(1, "r2", Cursor::Nothing)]);
-        assert_eq!(sorted(due.due("r1", "board", 5)), vec!["b".to_string()]);
+        let due = |key: &str, value: &str, version: u64| -> Vec<String> {
+            served.due().due(key, value, version).into_iter().collect()
+        };
+        let first = served.wait("a", &[live(1, "r1", whole)]);
+        let second = served.wait("b", &[live(1, "r1", Cursor::Nothing)]);
+        let _third = served.wait("c", &[live(1, "r2", Cursor::Nothing)]);
+        assert_eq!(due("r1", "board", 5), ["b"]);
+        assert_eq!(due("r1", "board", 6), ["a", "b"]);
+        assert!(due("r1", "secret", 6).is_empty());
+
+        let empty = served.wait("a", &[]);
+        assert_eq!(due("r1", "board", 6), ["a", "b"]);
+        let again = served.wait("b", &[live(1, "r1", Cursor::Nothing)]);
+        assert_eq!(due("r1", "board", 6), ["a", "b"]);
+        drop(second);
+        assert_eq!(due("r1", "board", 6), ["a", "b"]);
+        drop(again);
+        drop(first);
+        drop(empty);
+        assert!(due("r1", "board", 6).is_empty());
+        assert_eq!(due("r2", "board", 1), ["c"]);
         assert_eq!(
-            sorted(due.due("r1", "board", 6)),
-            vec!["a".to_string(), "b".to_string()]
+            served.due().watching.len(),
+            1,
+            "a place no exchange waits at is kept"
         );
-        assert!(due.due("r1", "secret", 6).is_empty());
-        due.name("a", &[]);
-        assert_eq!(sorted(due.due("r1", "board", 6)), vec!["b".to_string()]);
-        due.keep_only(&HashSet::from(["c".to_string()]));
-        assert!(due.due("r1", "board", 6).is_empty());
-        assert_eq!(due.due("r2", "board", 1), vec!["c".to_string()]);
-        assert_eq!(due.watching.len(), 1, "a place no client names is kept");
-        assert_eq!(due.named.len(), 1);
+    }
+
+    /// An exchange that would wait and leaves out a subscription made since the last that waited is
+    /// told so once for it; one that names it, one after its end, one of another incarnation, and
+    /// one of an absent client are not. Red if it is told so for as long as it leaves it out, which
+    /// answers every exchange of a client that gave a value up at once.
+    #[test]
+    fn a_subscription_is_asked_of_the_exchanges_that_wait_once() {
+        let mut due = Due::default();
+        due.made("a", 7, 1);
+        due.made("a", 7, 2);
+        assert!(!due.leaves_out("b", 7, &[]), "another client made them");
+        assert!(!due.leaves_out("a", 6, &[1]), "an incarnation before");
+        assert!(due.leaves_out("a", 7, &[1]));
+        assert!(!due.leaves_out("a", 7, &[1]), "it is asked of once");
+
+        due.made("a", 7, 3);
+        assert!(!due.leaves_out("a", 7, &[1, 3]), "it is named");
+        due.made("a", 7, 4);
+        due.ended("a", 6, 4);
+        due.ended("a", 7, 4);
+        assert!(!due.leaves_out("a", 7, &[1, 3]), "it ended");
+
+        due.made("a", 7, 5);
+        due.made("a", 8, 1);
+        due.made("a", 7, 6);
+        assert!(!due.leaves_out("a", 7, &[]), "the incarnation ended");
+        assert!(!due.leaves_out("a", 8, &[1]), "only its own are asked of");
+
+        due.made("a", 8, 2);
+        due.keep_only(&HashSet::from(["b".to_string()]));
+        assert!(!due.leaves_out("a", 8, &[]), "the client is absent");
+        assert!(due.unheard.is_empty());
     }
 
     /// A page that is not the last is a part of its own; the last page goes with the session's

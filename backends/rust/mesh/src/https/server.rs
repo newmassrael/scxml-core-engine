@@ -2918,6 +2918,10 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     } else {
         taken_apart(split_sequence(&body), version)
     };
+    let named: Vec<u64> = subscribes
+        .iter()
+        .map(|subscribe| subscribe.number)
+        .collect();
     let (ends, live) = match (shared.subscriptions.get(), incarnation) {
         _ if subscribes.is_empty() => (Vec::new(), Vec::new()),
         // docs/adr/0152, D9: a subscription is served only over a binding whose requests and
@@ -2935,7 +2939,16 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
             })
             .await;
             match judging {
-                Ok(Ok(judging)) => (judging.ends, judging.live),
+                Ok(Ok(judging)) => {
+                    // D5: an exchange held since before does not name what was made now, so it is
+                    // woken to be answered.
+                    if judging.made {
+                        if let Some(client) = shared.mailboxes.lock().get(&name) {
+                            client.arrived.notify_waiters();
+                        }
+                    }
+                    (judging.ends, judging.live)
+                }
                 Ok(Err(Refused::Fenced)) => return fenced(&shared, answered.as_ref()),
                 _ => {
                     return shared.shed(
@@ -2953,11 +2966,6 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
             Vec::new(),
         ),
     };
-    // D3 and D5: what the request named is what a change makes due, in place of what the client
-    // named before.
-    if let Some(subscriptions) = shared.subscriptions.get() {
-        subscriptions.name(&name, &live);
-    }
 
     // Taken in: the acknowledgement, readiness and the envelopes, told in the order decided
     // (§mesh-22.3), under the client's own order (docs/adr/0109, D15): the exchanges of other
@@ -3038,6 +3046,13 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     // with its connection.
     let mut holding: Option<Holding> = None;
     let mut owes = Owes::default();
+    // docs/adr/0152, D5: while the exchange may wait, a change past a cursor it named makes its
+    // client due. Said before what is owed is read, so that no change falls between the two.
+    let waiting_for = shared
+        .subscriptions
+        .get()
+        .filter(|_| !hold.is_zero() && !live.is_empty())
+        .map(|subscriptions| subscriptions.wait(&name, &live));
     loop {
         let notified = arrived.notified();
         tokio::pin!(notified);
@@ -3071,6 +3086,17 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
         }
         let owing = !ends.is_empty() || !owes.is_empty();
         if waiting || owing || shared.front.is_stopping() || tokio::time::Instant::now() >= until {
+            break;
+        }
+        // docs/adr/0152, D5: an exchange that leaves out what its client subscribed to beside it
+        // would carry no change of it, so it does not wait: the client's next one names all.
+        let left_out = match (shared.subscriptions.get(), incarnation) {
+            (Some(subscriptions), Some(incarnation)) => {
+                subscriptions.leaves_out(&name, incarnation, &named)
+            }
+            _ => false,
+        };
+        if left_out {
             break;
         }
         if holding.is_none() {
