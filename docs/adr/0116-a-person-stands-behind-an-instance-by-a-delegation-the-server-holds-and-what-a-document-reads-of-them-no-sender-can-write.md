@@ -19,6 +19,8 @@
 - Amended (2026-12-27) by ADR 0117's amendment of that day, whose order of work lands it: the client that brings the
   proof, what a page is told of a sign-in's times, a join that asks for a new authentication, held with its offer, and
   a refusal `not_fresh` of its own (D2 and D8).
+- Amended (2026-12-28), proposed and not built: the address of an instance says for whom it was given, so that one a
+  session kept is good for nobody who came after (D1; section "Amendment of 2026-12-28").
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
@@ -100,7 +102,9 @@ as a store judges the fence of a lease (Kleppmann's fencing token):
 
 An envelope for an instance the session was told no incarnation of, one its document reached by its address alone, is
 kept for whoever stands there. A document that keeps an instance's address and goes on sending to it is not told by
-this that the person there changed: it reads the person of each event it is sent (D3).
+this that the person there changed: it reads the person of each event it is sent (D3). (Amended 2026-12-28.) That is the
+gap the section "Amendment of 2026-12-28" closes, once built: where a deployment has persons, an address alone reaches
+nobody.
 
 **Invariant 12 of §10.9**: what a machine reads of a person comes from the delegation its own server holds for the link
 the event came on, and from no field of an envelope.
@@ -687,6 +691,169 @@ second provider, a renewal without a login.
 Order of work: (1) the verifier behind the port, with the kit and a provider of the test's; (2) `members.person`, the
 configuration, the generated program and the page's address; (3) `proof_required` and the counts; (4) settled values. The
 wire of (2) and (3) is entered in SCE_MESH.md sections 22.4 and 22.5 and in docs/SCE_WIRE_CONTRACTS.md with the step.
+
+## Amendment of 2026-12-28: an address says for whom it was given
+
+Proposed 2026-12-28, before any code of it.
+
+D1 closed what is written late: an envelope names the incarnation its session knew. It left open what is sent on purpose
+to an address kept too long. A session keeps `_event.origin`, `mesh://phone/a1`, of an event a person sent. They sign
+out, another signs in at that device, the session hears of it and sends to the address it kept: the envelope is written
+for the incarnation that stands now, and the other person reads it. The document cannot see it, since the address is the
+same text for everyone who ever sat there. So the address says for whom it was given, and is good for nobody else.
+
+### What is decided
+
+**1. In a deployment whose open machine writes `members.person`, the address of an instance has three forms.**
+
+| The address | Whom a send to it reaches |
+|---|---|
+| `mesh://phone/a1;for=<tag>` | the person the tag is of, while they stand at that instance, signed in again or not |
+| `mesh://phone/a1;for=nobody` | whoever stands there for nobody (`proof: accepted`) |
+| `mesh://phone/a1` | nobody: it does not say |
+
+`;for=` is a parameter of a path segment (RFC 3986 section 3.3). Neither an instance id nor a session's key holds a `;`,
+so no name is read two ways, and a build of before takes such an address for none it can reach. `_event.origin` of an
+instance's event, an answer to an `<invoke>` among them, is one of the first two forms, by the delegation the edge read
+where it took the envelope in (invariant 12): no field of an envelope says it. Nothing is changed on the wire.
+
+**2. The tag** is HMAC-SHA-256 (RFC 2104) over the instance, the issuer and the subject, each after its length, and a
+name of its own for this use, under a secret of the open machine that the server's store keeps; its first 16 bytes in
+base64url, 22 characters.
+
+- It names nobody: without the secret no guess of a person can be tried on it, and none can be made.
+- Two addresses of one person at two instances cannot be linked by whoever holds them. Two at one instance are one text,
+  and are meant to be: a document compares origins, and keeps them as keys. Whoever holds both learns that one person
+  was there twice, which the session that was given them reads in `_x.principal` anyway.
+- It is of the person and not of the incarnation, so whoever signs in again at the device is reached by what was kept
+  for them. What was *sent* to their last incarnation still ends with it (D1).
+
+**3. The secret** is 32 bytes a start draws and the store keeps, if it holds none for that machine; a start that finds
+one reads it. It is kept with the sessions that keep the addresses, so both are backed up and restored together and two
+servers of one store read one. A store that seals keeps it sealed, one that does not keeps it as it keeps the persons,
+in the clear; a store in memory loses it with its sessions. It is no sealing key: `SealingKeys::rotate` and a re-seal
+pass write its record anew and leave its value, as the index key is left, since no pass could rewrite an address in a
+document's own data.
+
+**The write that keeps a secret ends every incarnation of the machine**, for a person or for nobody, as a revocation
+ends one: it stands at no moment after, and the sweep lets go of its outbox and leaves each session its notes. That one
+rule is the first start, a deployment that gains `members.person`, a store that lost the secret and a secret turned on
+purpose. After a turn every tag of before is of nobody: each send to one is refused and told, there is no time in which
+both are good, and whoever signs in again gives a new address with their next event. No operation that turns it is built
+with this; the rule is what one must do.
+
+**4. It is judged where the envelope is kept.** What a session sends says beside the incarnation it knew (`under`) for
+whom its address was given, and the place that keeps it judges both against the member it holds: the outbox in the
+transaction that appends, a mailbox in memory as it is put in. An address that says for whom is taken only where a
+member stands who acts for them: with nobody standing there, or none the mailbox was told of, it is refused at once, and
+is not kept for whoever comes. The router judges the same earlier by what it was told, which spares a write and decides
+nothing. A session that was told of no incarnation, or whose instance was unbound, is thus held as every other is.
+
+**What is refused is told to the session that sent it**, by the rows D1 has: row 2, row 3 once it was tried under a
+retry policy, row 15 by a note where an outbox judged it; an `<invoke>` ends as one whose peer cannot be reached. The
+words say that the address was given for someone who does not act there now, and not who does.
+
+### Each way a session comes to an address
+
+| The way | What holds |
+|---|---|
+| `_event.origin`, answered in the same macrostep | says for whom; reaches them, or is refused as the incarnation ended |
+| `_event.origin` kept: a variable, a table, a set, a `<send>` with a delay | says for whom; judged when it leaves |
+| the reply to a request (`service.response.*`, `sce:answers`) | its address by this rule, and its request by §10.7: both |
+| what the pool answers in a session's place | addressed to the incarnation that asked (`under`), by no text |
+| a computed `targetexpr`, or `srcexpr` of an `<invoke>` | the text it computes, by its form; the plain one reaches nobody |
+| `sce:targets="mesh://phone/{instance}"` | admits all three forms, `{instance}` being all past the `/`; it is a route and no grant |
+| an entry of `sce:targets`, a `target` or a `src` that writes one instance | plain or with a tag: refused at generation (`mesh/topology-open-machine-named-literally`). `;for=nobody` is taken, and refused where `proof: required` lets nobody stand for nobody |
+| `#phone` | refused at generation where it is written, told as a peer nobody bound where it is computed, as before |
+| from `_x.principal.instance`, or an id an event carried | plain, so it reaches nobody; `;for=nobody` added, it reaches nobody's incarnation and no person |
+| as data: an event, a journal's entry, a store queue, a value of the deployment | by its form. A tag another server gave is of nobody here |
+| from a checkpoint | by its form; one of before is plain |
+| the origin of a pool's session, a declared peer | no person stands behind either: unchanged |
+
+A tag is no permission. Whoever is given an address may have the server send to it only by a document that does, and it
+then reaches the person it was given for. **There is no address of "whoever is there now"**: a document that means the
+device and not the person has none, and says it by a value its viewers read (ADR 0152). Neither is one kept for somebody
+who is away: what is sent while they are signed out is refused, and the document sends it when it hears of them again.
+
+### What an earlier build left
+
+- **An address in a checkpoint or a table** is plain. It may be a person's, and nothing says whose, so it reaches
+  nobody, not even where nobody signed in since. It is refused and told as any other; it is not read as nobody's, which
+  would give a person's mail to the anonymous visitor after them.
+- **An envelope a checkpoint holds** (`unreleased`) does not say for whom. It is refused as it is released.
+- **What an outbox holds** may already be the leak: sent to an address kept too long, under the incarnation that stood.
+  The first start ends every incarnation with its outbox (point 3), so none of it is carried, and each session is told.
+  Everybody at a device joins anew once, a person by signing in.
+
+### How long an address may be
+
+The longest is the machine's name and 99 bytes: `mesh://`, a `/`, an id of 64, `;for=` and 22. It was 27 less. A script
+document holds a text of any length. A `sce-static` one names a bound, and a text past it is never cut: the statement
+fails with `error.execution`. Today no build says that `string[72]` is too short for an address, and the first device
+with a long id finds it.
+
+**So the build refuses it**, as a new `mesh/topology-origin-past-bound`: a document built with a deployment in which an
+instance of an open machine with `members.person` may send to it, that stores an expression of `_event.origin` where the
+bound is less than that expression can come to: a variable, a field, a key or an element, a `<param>` of an event's
+schema. It names the place, its bound, the machine, and the bound it needs (104 for `phone`). A shorter bound with a
+promise that ids are short is not taken: an id is the device's to choose. A text assigned on from a variable that is
+long enough is held to its own bound as it runs, as today, and so is a document built without a deployment.
+
+### A deployment without `members.person`
+
+Nothing of this is in it: every incarnation is nobody's, an address is `mesh://phone/a1`, a send to it reaches whoever
+stands, `under` is judged as D1 has it, no secret is kept, nobody is ended by a start and no bound is refused. A test
+holds each of these. One that drops the key again keeps addresses with `;for=`: `;for=nobody` reaches whoever stands,
+who is nobody, and a tag no one.
+
+### Every language that holds an origin
+
+Only the Rust host core serves an open machine, so it alone makes and judges these addresses. What the others hold:
+
+- **An instance's own machine**, on the Rust or the C++ client or in a page, is sent events by the server, whose origin
+  names a machine or a session and no person. It is unchanged. What waits there is held to its person by ADR 0117.
+- **An address with `;for=` reaches any of them as data**: a text. The table all of them read
+  (`tests/mesh/mesh_target_cases.json`) gains both forms and those that are wrong (`;for=`, two of them, another name),
+  and C11, C++, Go, Kotlin, Python and Swift answer all as they answer an instance's origin today: no peer, told as
+  unaddressable. The Rust core of a device or a page reads both, has no open machine bound, and tells a send to one as a
+  peer it cannot reach (row 1), as it does today. The build's own copy reads both, for the refusals above.
+
+### The model
+
+`docs/formal/PersonAddresses.tla`: a session that keeps an address and sends to it later, incarnations of two persons
+and of nobody, told to the session late or never, a secret kept and turned, and the store of an earlier build with a
+wrong envelope in its outbox. It checks that what is carried reaches only whom its address was given for
+(`ReachesItsOwn`), that an address is good for its person while they stand (`GoodForItsOwn`), that nothing is carried to
+a tag of a secret turned (`OfTheSecretInUse`), and that what was sent is carried or told (`Ended`).
+
+| Taken out | What TLC must find |
+|---|---|
+| the tag | a person whose own address is refused, since it says nothing |
+| that it is of the person and not of the incarnation | a person signed in again, refused what was kept for them |
+| the refusal of an address that does not say | one kept too long, carried to another |
+| that nobody is one of those it may be of | what was for nobody, carried to the first person who signs in |
+| the judgement where it is kept | a session told of no incarnation, whose envelope reaches another |
+| the end of every incarnation as a secret is kept | what an earlier outbox held, carried; and what was sent to a tag of the last secret |
+| the telling | a session that never hears of it |
+
+### Considered and not taken
+
+- **The incarnation in the address.** No secret is needed, and an address is of nobody after each login. What a document
+  keeps of a person for the next day would then reach nobody, which is what it keeps it for.
+- **A digest of the person.** Whoever holds an address tries every name of a directory on it.
+- **A random tag for each person and instance, in a table.** Nothing says when a row may go.
+- **A tag drawn anew for each event.** Two addresses of one person at one instance would not be one key.
+- **The plain form for nobody.** It cannot be told from what an earlier build kept of a person.
+- **Telling a session that the person changed, and leaving the rest to it.** Each document would have to be right, and
+  the telling comes late.
+
+### Order of work
+
+(1) The model, checked. (2) The three forms, their table and every language's copy of it. (3) The secret in the store
+contract, the store's layout and sealed form; the address judged in the append, the mailbox and the router; the
+checkpoint's field. (4) The two refusals of the build, with their rows in docs/SCE_ACCEPTED_SUBSET.md and the wire
+registry. (5) SCE_MESH.md sections 10.7, 10.11, 16.7 and 22.3, docs/SCE_SEALED_RECORD.md, and the entry for whoever
+moves a pin. Steps 2 to 5 land together: any one alone refuses what is sent, or lets it pass.
 
 ## Open questions
 

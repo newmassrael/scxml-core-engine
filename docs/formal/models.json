@@ -1320,6 +1320,83 @@
       ]
     },
     {
+      "module": "PersonAddresses",
+      "decision": "docs/adr/0116",
+      "parts": {
+        "Tagged": "TRUE",
+        "SaysWho": "TRUE",
+        "UnsaidIsRefused": "TRUE",
+        "NobodyIsAnother": "TRUE",
+        "JudgedAsKept": "TRUE",
+        "SecretEnds": "TRUE",
+        "EachTold": "TRUE"
+      },
+      "runs": [
+        {
+          "config": "PersonAddresses.cfg",
+          "expect": "holds",
+          "states": 121210
+        },
+        {
+          "config": "PersonAddresses_without_tag.cfg",
+          "expect": "violates",
+          "invariant": "GoodForItsOwn",
+          "without": "Tagged"
+        },
+        {
+          "config": "PersonAddresses_without_who.cfg",
+          "expect": "violates",
+          "invariant": "GoodForItsOwn",
+          "without": "SaysWho"
+        },
+        {
+          "config": "PersonAddresses_without_unsaid_refused.cfg",
+          "expect": "violates",
+          "invariant": "ReachesItsOwn",
+          "without": "UnsaidIsRefused"
+        },
+        {
+          "config": "PersonAddresses_without_nobody_apart.cfg",
+          "expect": "violates",
+          "invariant": "ReachesItsOwn",
+          "without": "NobodyIsAnother"
+        },
+        {
+          "config": "PersonAddresses_without_judging.cfg",
+          "expect": "violates",
+          "invariant": "ReachesItsOwn",
+          "without": "JudgedAsKept"
+        },
+        {
+          "config": "PersonAddresses_without_secret_ends.cfg",
+          "expect": "violates",
+          "invariant": "ReachesItsOwn",
+          "without": "SecretEnds"
+        },
+        {
+          "config": "PersonAddresses_without_secret_ends_turned.cfg",
+          "expect": "violates",
+          "invariant": "OfTheSecretInUse",
+          "without": "SecretEnds"
+        },
+        {
+          "config": "PersonAddresses_without_each_told.cfg",
+          "expect": "violates",
+          "property": "Ended",
+          "without": "EachTold"
+        },
+        {
+          "config": "PersonAddresses_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Ended",
+          "against": "the fairness of LiveSpec"
+        }
+      ],
+      "progress": [
+        "Ended"
+      ]
+    },
+    {
       "module": "Freshness",
       "decision": "docs/adr/0117",
       "parts": {
