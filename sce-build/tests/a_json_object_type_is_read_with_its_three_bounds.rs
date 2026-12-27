@@ -179,7 +179,17 @@ fn refused_on(
     naming: &[&str],
 ) {
     let name = lang.canonical_name();
-    let (ok, out) = run(&["check", "-l", name], probe, siblings, &[]);
+    // A Go unit names each import by the path of its module.
+    let module: &[&str] = match lang {
+        Language::Go => &["--go-module-prefix", "example.com/probe"],
+        Language::Rust
+        | Language::Cpp
+        | Language::Kotlin
+        | Language::Python
+        | Language::C11
+        | Language::Swift => &[],
+    };
+    let (ok, out) = run(&["check", "-l", name], probe, siblings, module);
     assert!(!ok, "{what} is accepted on {name}:\n{out}");
     assert!(
         out.contains(&format!("\"code\":\"{code}\"")),

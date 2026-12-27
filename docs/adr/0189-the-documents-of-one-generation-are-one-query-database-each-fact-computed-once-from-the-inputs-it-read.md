@@ -82,6 +82,9 @@ Each is a query of D2, and each caller that derived it becomes a lookup:
 3. `type_scope(document)`: the names its imports bring into scope (`forge::import_source::type_scope`,
    `forge::generator::import_type_scope`).
 4. `closure(statechart)`: every document it reaches (`import_closure::walk`, `import_closure::reads`).
+5. `named_unit(document, backend)`: that the backend writes the unit of the document (`forge::named_units`), which each
+   document that names it asks. Its value holds nothing: a refusal is not kept, and is made again where it is asked
+   again.
 
 Another fact joins the list when a second caller needs it, by the same rule.
 

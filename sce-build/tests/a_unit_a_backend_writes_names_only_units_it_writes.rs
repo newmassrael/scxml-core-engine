@@ -4,57 +4,102 @@
 //! A unit a backend writes names only units that backend writes.
 //!
 //! `sce-codegen generate` writes the unit of the one document it is given, and that
-//! unit names the unit of each document the document imports. A backend that
-//! refuses the import by name writes no such unit, so a unit that names it is one
-//! no build can compile: the document that imports it is refused as well, for the
-//! same reason. The backends are the generator's own list and the documents are the
-//! tracked ones, so a document or a backend that joins is held to the rule the day
-//! it joins.
+//! unit names the units of the documents it imports: the record of an event schema, the
+//! function of an algorithm, the configuration a test case runs. A backend that refuses
+//! one of those writes no such unit, so a unit that names it is one no build can
+//! compile, and the document is refused as well, for the same reason. The backends are
+//! the generator's own list and the documents are every fixture and every standard
+//! document, so a document or a backend that joins is held to the rule the day it joins.
 //!
 //! # What was wrong
 //!
 //! A backend that serves no JSON object of no schema refused the event schema that
-//! holds one, and accepted a union a case of which holds that schema's record, so
-//! the Swift package compiled an enum over a type no file declares.
+//! holds one, and accepted a union a case of which holds that schema's record, so the
+//! Swift package compiled an enum over a type no file declares. A backend that reads no
+//! byte of a text refused the algorithm that reads one, and accepted each that calls it.
+//!
+//! # What is not asked, and why
+//!
+//! * A document no backend can write because it is wrong itself is no answer of a
+//!   backend: what a backend declines leaves through the status 7
+//!   (SCE_ERROR_CONTRACT.md §6), and the rest is told where the document is generated.
+//! * A statechart that imports an event schema, a union or an enum declares the types
+//!   it holds of them itself (docs/adr/0086), so its unit names none of theirs. The
+//!   algorithms it calls are named, and asked.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use sce_build::forge::import_source::{imported_src, Imported};
+use sce_build::forge::model::ForgeKind;
 use sce_build::forge::type_param;
 use sce_build::generator::Language;
 use sce_build::import_closure::{walk, Role, Unit, UnitKind, WalkOptions};
-use sce_build::ForgeCompileOptions;
+use sce_build::{CompileError, ForgeCompileOptions};
+
+/// The exit status of a document the backend declines (SCE_ERROR_CONTRACT.md §6).
+const DECLINED: i32 = 7;
 
 /// Why `language` writes no unit of the document at `path`, or `None` where it
 /// writes one.
-fn refusal(path: &Path, kind: UnitKind, language: Language) -> Option<String> {
-    let mut options = ForgeCompileOptions::default();
-    // Go names every import by its module path.
-    if matches!(language, Language::Go) {
-        options.go_module_prefix = Some("example.com/consumer/generated".to_string());
-    }
+fn refusal(path: &Path, kind: UnitKind, language: Language) -> Option<CompileError> {
+    let options = ForgeCompileOptions {
+        // Go names every import by its module path.
+        go_module_prefix: matches!(language, Language::Go)
+            .then(|| "example.com/consumer/generated".to_string()),
+        ..Default::default()
+    };
     match kind {
-        UnitKind::Forge => sce_build::compile_forge_file(path, language, &[], &options)
-            .err()
-            .map(|refused| refused.to_string()),
+        UnitKind::Forge => sce_build::compile_forge_file(path, language, &[], &options).err(),
         UnitKind::Statechart => {
             let templates = sce_build::locate_template_dir_for(language)
                 .unwrap_or_else(|_| panic!("the templates of {}", language.canonical_name()));
-            let path = path.to_str().expect("a utf-8 path");
-            sce_build::compile_scxml_lang_typed(path, &templates, language)
-                .err()
-                .map(|refused| refused.to_string())
+            sce_build::compile_scxml_with_imports(
+                &[path],
+                &[],
+                &templates,
+                language,
+                &options,
+                None,
+            )
+            .err()
         }
     }
 }
 
-/// [`refusal`] of `unit`, the instance its arguments make where an import passes any.
-fn unit_refusal(unit: &Unit, language: Language) -> Option<String> {
+/// Why `language` declines the document of `unit`, the instance its arguments make
+/// where an import passes any, or `None` where it does not.
+fn declined(unit: &Unit, language: Language) -> Option<String> {
     let _arguments = unit
         .instance
         .as_ref()
         .map(|instance| type_param::scope(&instance.arguments));
     refusal(Path::new(&unit.document), unit.kind, language)
+        .filter(|refused| refused.error.exit_code() == DECLINED)
+        .map(|refused| refused.to_string())
+}
+
+/// Whether the unit of a document of `kind` names `unit`, which its imports reach.
+fn is_named(kind: UnitKind, unit: &Unit) -> bool {
+    if kind == UnitKind::Forge || unit.kind == UnitKind::Statechart {
+        return true;
+    }
+    let arguments = unit
+        .instance
+        .as_ref()
+        .map(|instance| instance.arguments.clone())
+        .unwrap_or_default();
+    let Ok(Imported {
+        parsed: Some(parsed),
+        ..
+    }) = imported_src(Path::new("."), &unit.document, &arguments)
+    else {
+        panic!("{} is read again", unit.document)
+    };
+    !matches!(
+        parsed.document.kind(),
+        ForgeKind::EventSchema | ForgeKind::Union | ForgeKind::Enum
+    )
 }
 
 /// Every document under `current`, at any depth, in path order.
@@ -92,7 +137,7 @@ fn documents() -> Vec<(PathBuf, UnitKind, Vec<Unit>)> {
             let kind = units.iter().find(|unit| unit.role == Role::Named)?.kind;
             let reached = units
                 .into_iter()
-                .filter(|unit| unit.role == Role::Imported)
+                .filter(|unit| unit.role == Role::Imported && is_named(kind, unit))
                 .collect();
             Some((path, kind, reached))
         })
@@ -115,7 +160,7 @@ fn unwritten(
             .find_map(|unit| {
                 refusals
                     .entry(unit.identity.clone())
-                    .or_insert_with(|| unit_refusal(unit, language))
+                    .or_insert_with(|| declined(unit, language))
                     .clone()
                     .map(|why| (unit.name.clone(), why))
             });

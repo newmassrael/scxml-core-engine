@@ -469,6 +469,7 @@ step = 10
 modules = [
     "crate",
     "forge::generator",
+    "forge::named_units",
     "formatter",
     "generator",
     "tests",

@@ -1938,6 +1938,24 @@ import for it. Go refuses an unused import outright, and the backends
 must agree on what a document depends on, so the question is answered
 once for all of them (`sce-build/src/forge/import_use.rs`).
 
+**A document is generated on a backend only where every unit it names
+is.** The unit of a document names the units of others: the record of an
+event schema, a union or an enum it holds a value of, the function of an
+algorithm, a transform, a condition, a lookup or an interpolation it
+calls, and the templates, the ports and the configuration a test is put
+together of. A backend that refuses one of those writes nothing for the
+name to stand for, so the document that names it is refused on that
+backend as well, by the refusal of the other: its code, its words and
+its place, with the `<sce:import>` that names it as a `reached-from` site
+(SCE_ERROR_CONTRACT §2.4). Whether a backend writes a unit is asked of
+that document's own generation and of no list
+(`sce-build/src/forge/named_units.rs`), any number of documents down, and
+once for all that name it. A codec is held to the narrower rule of what
+the backend prints of it. A statechart declares the types it holds
+itself and judges the algorithms it calls where it lowers the calls.
+`sce-build/tests/a_unit_a_backend_writes_names_only_units_it_writes.rs`
+holds every fixture and every standard document to it, on each backend.
+
 A procedure or a validator that imports a kind that keeps state (a
 codec, a filter) holds one unit of it, as a member under the prefix a
 statechart's variable is held under on the same backend (docs/adr/0213,

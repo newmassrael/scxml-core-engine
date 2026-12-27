@@ -7412,6 +7412,11 @@ pub fn compile_forge_from_parsed(
         ),
     }
     .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+    // The unit above names the unit of each document this one names, which a generation
+    // of its own writes: a document is refused where the backend refuses one of them,
+    // once nothing of its own is.
+    let named = |alias: &str| import_ctx.iter().any(|imp| imp.alias == alias);
+    forge::named_units::check(parsed, &named, base_dir, label.diagnostic_label, language)?;
     // The forge backends render from the AST and know nothing about the
     // filesystem, so the dependency slice is attached here, at the one
     // layer that resolved imports. `GeneratedOutput::deps` is documented

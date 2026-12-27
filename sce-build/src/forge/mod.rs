@@ -109,6 +109,7 @@ pub(crate) mod map_order;
 pub(crate) mod map_searches;
 pub mod model;
 pub mod model_answer;
+pub(crate) mod named_units;
 pub mod namespace;
 pub mod narrowing;
 pub mod native_action;
