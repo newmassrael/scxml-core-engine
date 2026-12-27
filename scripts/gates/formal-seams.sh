@@ -33,7 +33,7 @@
 # image's home and is not proved again while what it reads is the same; each
 # mutant is judged on every run.
 #
-# Last, a judgement whose every input is declared (docs/adr/0238, order step 3): the
+# Then a judgement whose every input is declared (docs/adr/0238, order step 3): the
 # tools are the ones the repository rule of this module installs
 # (`sce_seam_tools`, tools/bazel/seam_tools.bzl), fetched by the pinned Bazel the
 # image holds, by the same installer and the same pins, and the test of sce-build
@@ -41,6 +41,13 @@
 # given nothing else of this machine. Bazel's output base is under the image's home,
 # so the repository is made once for each change of its pins, its rule or its
 # installers.
+#
+# Last, the verdict as an action of a deployment's build (docs/adr/0238, order step
+# 4): the fixture tests/seam_deployment, built by Bazel, edited as an author would and
+# built again. What step 4 is accepted by is three things of those builds, and each
+# is said on a line of its own, held or not, whatever became of the others; before
+# them stands how many actions of the verdict each build ran, read from Bazel's
+# execution log.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -89,4 +96,139 @@ part_pinned_tools() {
         the_pinned_tools_reach_a_verdict_with_nothing_the_run_does_not_declare
 }
 
-sce_gate_parts bodies pinned_tools
+# The actions of a verdict the build that wrote the execution log `$1` ran, one a line:
+# its mnemonic (tools/bazel/seam_verdict.bzl) and its target. The log holds each action
+# that ran and none whose outputs were still there.
+verdict_actions() {
+    python3 -I - "$1" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as log:
+    text = log.read()
+decoder = json.JSONDecoder()
+at = 0
+while True:
+    while at < len(text) and text[at].isspace():
+        at += 1
+    if at == len(text):
+        break
+    spawn, at = decoder.raw_decode(text, at)
+    if spawn.get("mnemonic", "").startswith("SceSeam"):
+        print(spawn["mnemonic"], spawn["targetLabel"].rpartition(":")[2])
+PY
+}
+
+part_deployment() {
+    local work tree status ran log lost=0 flags
+    sce_bazel_select
+    command -v bazel >/dev/null 2>&1 \
+        || sce_gate_cannot_run "no Bazel on this machine (the host image holds the pinned one at BAZEL_ROOT)"
+    sce_gate_on_exit "bazel shutdown >/dev/null 2>&1 || true"
+    # Not in the directory for temporary files, whose files Bazel's sandbox hides from
+    # an action.
+    mkdir -p target
+    work="$(mktemp -d "$(cd target && pwd -P)/seam-deployment.XXXXXX")"
+    sce_gate_on_exit "rm -rf '$work'"
+    tree="$work/tree"
+    cp -R tests/seam_deployment "$tree"
+    flags=(--lockfile_mode=off --symlink_prefix=/ "--override_module=sce_seam_deployment=$tree")
+
+    # Builds the server, the build named `$1`: `status` is Bazel's, `log` what it said,
+    # and `ran` the actions of the verdict it ran, whose number is printed.
+    built() {
+        sce_gate_step "Bazel $SCE_BAZEL_VERSION: the deployment, $1"
+        log="$work/build.log"
+        status=0
+        rm -f "$work/actions.json"
+        bazel build "${flags[@]}" --execution_log_json_file="$work/actions.json" \
+            @sce_seam_deployment//:server >"$log" 2>&1 || status=$?
+        cat "$log"
+        # 1 is a target that did not build. Any other is Bazel's own: its command line,
+        # its server or its environment, and nothing was judged.
+        (( status <= 1 )) || sce_gate_cannot_run "Bazel ended with status $status before it judged the deployment (its output is above)"
+        # A build that ends before it runs anything writes no log.
+        ran=""
+        if [[ -f "$work/actions.json" || "$status" == 0 ]]; then
+            ran="$(verdict_actions "$work/actions.json")" \
+                || sce_gate_cannot_run "the execution log of the build is not read (above)"
+        fi
+        printf 'verdict actions, %s: %s proof(s) [%s], %s declaration(s)\n' \
+            "$1" "$(run_of SceSeamProof | wc -l)" "$(run_of SceSeamProof | tr '\n' ' ')" \
+            "$(run_of SceSeamDeclaration | wc -l)"
+    }
+    # The targets of the actions `$1` names, of those the last build ran.
+    run_of() { sed -n "s/^$1 //p" <<<"$ran"; }
+    # Puts `$3` in the place of `$2` in the file `$1` of the copy.
+    edited() {
+        local text
+        text="$(<"$tree/$1")"
+        [[ "$text" == *"$2"* ]] || sce_gate_fail "tests/seam_deployment/$1 holds no \"$2\", which this gate edits"
+        printf '%s\n' "${text/"$2"/"$3"}" >"$tree/$1"
+    }
+    # Says whether the acceptance `$1` held: it did where `$2`, why it did not, is empty.
+    acceptance() {
+        if [[ -z "$2" ]]; then
+            printf 'HELD: %s\n' "$1"
+        else
+            printf 'NOT HELD: %s: %s\n' "$1" "$2"
+            lost=$((lost + 1))
+        fi
+    }
+
+    built "first"
+    (( status == 0 )) || sce_gate_fail "the deployment of tests/seam_deployment does not build, so none of its acceptances is judged (Bazel's output is above)"
+    # What the counts below are read by: a build with nothing kept runs every action.
+    [[ "$(run_of SceSeamProof | sort | tr '\n' ' ')" == "counter_verdict till_verdict " \
+        && "$(run_of SceSeamDeclaration)" == "seams" ]] \
+        || sce_gate_fail "the first build ran other actions of a verdict than a proof of each body and one judgement of the declaration: $ran"
+    [[ "$(bazel run "${flags[@]}" @sce_seam_deployment//:server)" == "owed 15, change 5" ]] \
+        || sce_gate_fail "the server the deployment starts does not answer what its till counts"
+
+    local again="the same tree built again runs no action of the verdict"
+    local one="an edit of one body's entry proves that body again and no other"
+    local premise="a premise no assumption names fails the build, naming it"
+    local broken="a body that breaks its contract fails the build of the server"
+    local why
+
+    built "again, unchanged"
+    why=""
+    (( status == 0 )) || why="the build failed"
+    [[ -z "$ran" ]] || why="it ran $(tr '\n' ',' <<<"$ran")"
+    acceptance "$again" "$why"
+
+    edited seams.json "the display is handed the count held before, not the one given" "the display lags"
+    built "after an edit of the counter's entry"
+    why=""
+    (( status == 0 )) || why="the build failed"
+    [[ "$(run_of SceSeamProof)" == "counter_verdict" ]] || why="it proved [$(run_of SceSeamProof | tr '\n' ' ')]"
+    acceptance "$one" "$why"
+
+    cp "$tree/seams.json" "$work/seams.json"
+    python3 -I -c '
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as manifest:
+    held = json.load(manifest)
+del held["assumed"]
+with open(sys.argv[1], "w", encoding="utf-8") as manifest:
+    json.dump(held, manifest)
+' "$tree/seams.json"
+    built "with its assumption taken off"
+    why=""
+    (( status == 1 )) || why="the build held"
+    grep -qF "FAIL 1 premise(s) no seam judges and no assumption names" "$log" || why="no premise is refused"
+    grep -q "an unjudged premise: .*counter/counter\.c" "$log" || why="the premise is not named"
+    acceptance "$premise" "$why"
+    cp "$work/seams.json" "$tree/seams.json"
+
+    edited till/src/drawer.rs "fare as u16 + fee as u16" "fare as u16"
+    built "with a till that forgets the fee"
+    why=""
+    (( status == 1 )) || why="the build held"
+    grep -qF "FAIL Drawer of documents/till.scxml: " "$log" || why="no verdict of the body is refused"
+    acceptance "$broken" "$why"
+
+    (( lost == 0 )) || sce_gate_fail "$lost of what docs/adr/0238 accepts order step 4 by did not hold (each is above)"
+}
+
+sce_gate_parts bodies pinned_tools deployment

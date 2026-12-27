@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  till.scxml - the pure seam of the deployment's server: what a customer owes of a
+  fare and its fee, and the change of what is paid.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="till">
+  <sce:operation name="due" result="uint16">
+    <sce:param name="fare" type="uint8"/>
+    <sce:param name="fee" type="uint8"/>
+    <sce:ensure cond="result === fare + fee"/>
+  </sce:operation>
+  <sce:operation name="change" result="uint16">
+    <sce:param name="paid" type="uint16"/>
+    <sce:param name="owed" type="uint16"/>
+    <sce:require cond="owed &lt;= paid"/>
+    <sce:ensure cond="result === paid - owed"/>
+  </sce:operation>
+</scxml>

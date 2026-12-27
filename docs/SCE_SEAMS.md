@@ -1449,6 +1449,12 @@ manifest, judges the declaration and the premises alone: it needs no tool, and r
 names. An implementation it is not given, which no run would then judge, and a name of none are `formal/declaration`.
 The premise of a C11 body is judged there; the run of the body alone lists it.
 
+The rules of `tools/bazel/seam_verdict.bzl` make these runs the actions of a Bazel build, given the pinned tools as
+declared inputs: `sce_seam_body` proves one body over the files it names, `sce_seam_verdict` holds each body's verdict
+and the run of the declaration, and `sce_deployment` is the program whose build runs the verdict and fails with it.
+`tests/seam_deployment` is a deployment written with them, a Bazel module as a consumer's is. A body that takes a
+package of a registry is refused there by the package's name, since no attribute gives an action its archives yet.
+
 For each implementation the judge reaches these verdicts, printing each as it is reached ("Amended in order step 3",
 item 9; "Amended in order step 4", item 7; "Amended in order step 7", item 6):
 

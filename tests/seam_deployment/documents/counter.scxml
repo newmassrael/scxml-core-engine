@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  counter.scxml - the seam of a counter with a display: the abstract state is the
+  count it holds, and the world state the one its display shows. keep takes a count
+  and has the display show it, and read answers the one held.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="counter">
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="shown" type="uint16" initial="0"/>
+    </sce:world-state>
+    <sce:call name="show">
+      <sce:param name="count" type="uint16"/>
+      <sce:modifies field="shown"/>
+      <sce:ensure cond="shown === count"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="held" type="uint16" initial="0"/>
+  </sce:state>
+  <sce:operation name="keep">
+    <sce:param name="count" type="uint16"/>
+    <sce:modifies field="held"/>
+    <sce:modifies field="world.shown"/>
+    <sce:ensure cond="held === count &amp;&amp; world.shown === count"/>
+  </sce:operation>
+  <sce:operation name="read" result="uint16">
+    <sce:ensure cond="result === old(held)"/>
+  </sce:operation>
+</scxml>

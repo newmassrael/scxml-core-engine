@@ -71,6 +71,8 @@ struct Declaration {
     kept: String,
     releases: Installed,
     tools: Installed,
+    /// The tools a proof in each lane runs.
+    lanes: BTreeMap<String, BTreeSet<String>>,
 }
 
 fn declaration() -> Declaration {
@@ -124,10 +126,11 @@ fn procedure(name: &str) -> &'static str {
 }
 
 /// Turns red if the judge of seams runs a tool the repository does not hold, if it
-/// holds a tool no judgement of a seam runs, if a tool's Rust release is left out, or
-/// if anything is installed by another script than the one that installs it on a
-/// machine, or if the procedure that script runs for a tool is one the rule does not
-/// name, so that a change of it leaves the repository as it was.
+/// holds a tool no judgement of a seam runs, if a lane's target holds other tools than
+/// a proof in it runs, if a tool's Rust release is left out, or if anything is installed
+/// by another script than the one that installs it on a machine, or if the procedure
+/// that script runs for a tool is one the rule does not name, so that a change of it
+/// leaves the repository as it was.
 #[test]
 fn the_repository_holds_each_tool_the_judge_of_seams_runs() {
     let declared = declaration();
@@ -146,6 +149,17 @@ fn the_repository_holds_each_tool_the_judge_of_seams_runs() {
         .collect();
     let held: BTreeSet<&str> = declared.tools.of.iter().map(String::as_str).collect();
     assert_eq!(held, run);
+    let of_each_lane: BTreeMap<String, BTreeSet<String>> = [&of_rust, &of_c]
+        .iter()
+        .map(|lane| {
+            let tools = checkers(lane, true).split(',').map(str::to_string);
+            (lane.name().to_string(), tools.collect())
+        })
+        .collect();
+    assert_eq!(
+        declared.lanes, of_each_lane,
+        "a proof is given the tools of its lane"
+    );
 
     let pins = pins();
     let on_a_release: BTreeSet<&str> = run

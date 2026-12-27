@@ -321,7 +321,8 @@ backends/swift/**/.build/
 
 build_debug_qjs/
 
-# Bazel. The root module is the repository's own (docs/adr/0237, step b); a
+# Bazel. The root module is the repository's own (docs/adr/0237, step b), and the
+# fixture deployment's stands for a consumer's (docs/adr/0238, order step 4); a
 # module file anywhere else is a consumer's scratch. The convenience links a
 # build leaves at the root are links, which a pattern ending in `/` does not
 # match. A build writes the lock, which stays ignored until the lock of a
@@ -331,6 +332,7 @@ bazel-*/
 /bazel-*
 MODULE.bazel
 !/MODULE.bazel
+!/tests/seam_deployment/MODULE.bazel
 MODULE.bazel.lock
 .bazelrc.user
 

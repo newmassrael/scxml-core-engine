@@ -179,3 +179,13 @@ sce_seam_packages(
     name = "sce_seam_packages",
     lock = "//:Cargo.lock",
 )
+
+# The fixture deployment whose build holds the verdict of its seams (docs/adr/0238,
+# order step 4), a module as a consumer's is, which the gate `formal-seams` builds a
+# copy of. No build of this module alone names it, and no module that takes this one
+# does.
+bazel_dep(name = "sce_seam_deployment", dev_dependency = True)
+local_path_override(
+    module_name = "sce_seam_deployment",
+    path = "tests/seam_deployment",
+)

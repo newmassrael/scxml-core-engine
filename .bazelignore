@@ -4,7 +4,8 @@
 # The directories Bazel does not read as packages of this module: the build
 # directories, the worktrees and tool state under the root, and the consumer
 # smoke's packages, which are packages of a consumer module of their own
-# (scripts/smoke_bazel_consumer.sh copies them into one).
+# (scripts/smoke_bazel_consumer.sh copies them into one), and the fixture deployment,
+# which is a module (tests/seam_deployment/MODULE.bazel).
 .bx
 .claude
 .git
@@ -32,4 +33,5 @@ build_wasm_web
 embed
 target
 tests/bazel_consumer
+tests/seam_deployment
 tmp

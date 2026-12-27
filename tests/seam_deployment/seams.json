@@ -1,0 +1,43 @@
+{
+  "v": 1,
+  "implementations": [
+    {
+      "seam": "documents/till.scxml",
+      "lane": "rust",
+      "crate": "till",
+      "type": "Drawer",
+      "file": "till/src/drawer.rs",
+      "interface": "crate::generated::till",
+      "mutants": [
+        {
+          "breaks": "the change is counted from what is owed down, below zero",
+          "from": "        paid - owed\n",
+          "to": "        owed - paid\n"
+        }
+      ]
+    },
+    {
+      "seam": "documents/counter.scxml",
+      "lane": "c11",
+      "prefix": "counter",
+      "file": "counter/counter.c",
+      "interface": "counter/generated/counter.h",
+      "include": [
+        "backends/c/runtime/include"
+      ],
+      "mutants": [
+        {
+          "breaks": "the display is handed the count held before, not the one given",
+          "from": "    self->held = count;\n    counter_world_show(world, self->held);\n",
+          "to": "    counter_world_show(world, self->held);\n    self->held = count;\n"
+        }
+      ]
+    }
+  ],
+  "assumed": [
+    {
+      "body": "counter/counter.c",
+      "reason": "the program of the counter is one loop, which alone calls the body"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A deployment as another repository would hold it (docs/adr/0238, order step 4): two
+# seams, a body of each, the manifest that declares them, and a program whose build
+# holds the verdict of both. The rules are this repository's, taken as its module
+# `sce` (docs/adr/0238, D5), whose Rust toolchain compiles the program.
+#
+# scripts/gates/formal-seams.sh builds a copy of it with `--override_module`, edits the
+# copy as an author would and builds it again. It is built from the root of this
+# repository, whose module takes it as a development dependency: the one of the two
+# that is built is the root, and the other's `sce` is that root.
+
+module(name = "sce_seam_deployment")
+
+bazel_dep(name = "rules_rust", version = "0.75.0")
+bazel_dep(name = "sce")

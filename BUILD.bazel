@@ -123,6 +123,15 @@ filegroup(
     ],
 )
 
+# The headers of the C runtime a generated C11 header names, which the proof of a C11
+# body compiles against: a deployment's `sce_seam_body` takes them, and its manifest
+# names their directory as `include` (tools/bazel/seam_verdict.bzl).
+filegroup(
+    name = "c_seam_headers",
+    srcs = glob(["backends/c/runtime/include/**"]),
+    visibility = ["//visibility:public"],
+)
+
 # The generated trees, each declared by a file of tools/bazel/trees and named as
 # its manifest under tools/codegen/trees names it: `bazel build //:runtime_c`
 # generates the C11 runtime's headers (runtime-c.toml),

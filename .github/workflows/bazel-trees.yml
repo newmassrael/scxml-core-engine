@@ -38,6 +38,8 @@ on:
       - '**/*.bzl'
       - 'tools/bazel/**'
       - 'scripts/lib/bazel_pins.sh'
+      # The module this one takes for its own builds alone:
+      - 'tests/seam_deployment/MODULE.bazel'
       # crate_universe's manifests and lock, the crates the generator is built from:
       - 'Cargo.toml'
       - 'Cargo.lock'

@@ -47,6 +47,9 @@
     "extra": ["MODULE.bazel", ".bazelversion", ".bazelrc", ".bazelignore",
               "BUILD.bazel", "**/BUILD.bazel", "**/*.bzl", "tools/bazel/**",
               "scripts/lib/bazel_pins.sh",
+              # The module this one takes for its own builds alone, which every
+              # build of this one resolves.
+              "tests/seam_deployment/MODULE.bazel",
               "Cargo.toml", "Cargo.lock", "sce-build-wasm/Cargo.toml",
               "sce-forge-goldens/Cargo.toml", "sce-repository-tests/Cargo.toml",
               "sce-revision/Cargo.toml", "sce-specs/Cargo.toml",

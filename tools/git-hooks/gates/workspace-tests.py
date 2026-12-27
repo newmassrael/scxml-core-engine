@@ -386,6 +386,10 @@
         # which `the_seam_tools_repository_is_made_by_the_one_installer` finds by
         # the label the rule names it by (docs/adr/0238, order step 3).
         "scripts/install_rust.sh",
+        # The deployment whose build holds a verdict, whose actions
+        # `a_deployments_verdict_is_given_what_its_units_name` holds to the units
+        # of the judge (docs/adr/0238, order step 4).
+        "tests/seam_deployment/**",
     ],
     # The crate whose test suite this gate runs. `include-str-coverage`
     # in the self-test reads it: every file the sources under this root

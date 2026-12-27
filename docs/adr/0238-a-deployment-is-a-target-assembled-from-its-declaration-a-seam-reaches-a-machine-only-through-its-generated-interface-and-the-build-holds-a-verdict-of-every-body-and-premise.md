@@ -262,6 +262,10 @@ Each step lands with the test that is red without it.
 4. **The verdict as an action** (D3, first and second bullets), once ADR 0237 step (b) is on `main`. *Accepted when*: in
    a Bazel fixture deployment, a body edited so that a harness fails fails `bazel build` of the server; the same tree
    built again runs no verdict action (the execution log); a premise no assumption names fails the build naming it.
+   Tests: the part `deployment` of the gate `formal-seams`, which builds and edits `tests/seam_deployment`;
+   `sce-build/tests/a_deployments_verdict_is_given_what_its_units_name.rs`; and
+   `a_body_is_judged_alone_and_the_declaration_apart_from_it` of `sce-build/tests/formal_judge.rs` with the unit tests
+   of `--alone` and `--apart`.
 5. **The Rust lane and SCE as a module** (D2 first bullet, D5). *Accepted when*: `tests/bazel_consumer` holds a Rust
    consumer that builds, through `bazel_dep` and `local_path_override`, a generated machine calling a seam over a
    body, and `scripts/smoke_bazel_consumer.sh` builds and runs it; the C and C++ consumers build unchanged.
@@ -402,6 +406,20 @@ Each step lands with the test that is red without it.
    would give each proof hundreds of files it does not read. A body's target names its files and its packages, and what
    it leaves out is not there: the judge names it and reaches no verdict. What it names and the judge does not read
    costs a proof that was not needed, and is held to the judge's own list by a test.
+4. **An action makes the root of its judgement.** A manifest names files that are written, files the build generates
+   and headers of SCE's own module, which a build keeps in three places. The action lays each at its path in the
+   repository that holds it, in a directory of its own, and that is the root. So one manifest is read alike in a
+   checkout, in a consumer's build and in a copy, and names SCE's headers by their path in SCE. Two files that would
+   stand at one place are refused when the build is analysed.
+5. **A proof asks the machine for the memory it may use.** `--memory auto` is all of the machine, which is right for one
+   judge and wrong for an action that runs beside others. The bound is one number of the rules, 8 GiB, over the 7.5 GB
+   the judge of this repository's bodies was measured at, given to the checker and reserved by the action alike.
+6. **The fixture is a module, and the edit is an edit.** `tests/seam_deployment` is a module that takes `sce` as a
+   consumer's does (D5), and SCE's module takes it as a development dependency, which no module that takes SCE sees. The
+   gate builds a copy of it by `--override_module`, changes the copy's files as an author would and builds again, so
+   what is judged is a build after an edit and no variant written for the test. Its program is written by hand until
+   step 5 gives the Rust lane, and its bodies take no package: an attribute that gives a proof its archives comes with
+   the first body that needs one.
 
 ## Decided while building step 7 (2026-12-25)
 

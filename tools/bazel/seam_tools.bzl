@@ -25,7 +25,9 @@
 # module builds for, each unpacked beside a BUILD file.
 #
 # An action gives the judge `--tools` the directory of `@sce_seam_tools//:pins` and
-# `--crates` the directory of any archive.
+# `--crates` the directory of any archive. It takes the tools of the lane its body is
+# in, `@sce_seam_tools//:rust` or `:c11` (`lanes`), so a proof of a C11 body reads no
+# Rust release (tools/bazel/seam_verdict.bzl).
 #
 # What is installed, where and by what arguments is the JSON below, which
 # sce-build/tests/the_seam_tools_repository_is_made_by_the_one_installer.rs reads as
@@ -50,6 +52,10 @@ SEAM_TOOLS = json.decode("""
         "place": "{tool}/{version}",
         "arguments": ["{tool}", "{place}", "{scratch}"],
         "environment": {"HOME": "{home}"}
+    },
+    "lanes": {
+        "c11": ["cbmc"],
+        "rust": ["kani", "verus"]
     }
 }
 """)
@@ -89,15 +95,24 @@ def _watched(rctx, label):
     rctx.watch(path)
     return path
 
+def _values(name, pin):
+    """What the texts of SEAM_TOOLS name of the pin `name`."""
+    values = {"tool": name}
+    values.update(pin)
+    return values
+
+def _placed(kind, name, pin):
+    """Where the repository keeps what `kind`, a kind of SEAM_TOOLS, installs for the pin `name`."""
+    return "%s/%s" % (SEAM_TOOLS["kept"], _filled(SEAM_TOOLS[kind]["place"], _values(name, pin)))
+
 def _install(rctx, kind, name, pin):
     """Runs the installer of `kind`, a kind of SEAM_TOOLS, for the pin `name`."""
     declared = SEAM_TOOLS[kind]
-    values = {"tool": name}
-    values.update(pin)
+    values = _values(name, pin)
     script = _watched(rctx, declared["script"])
     for run in declared["runs"]:
         _watched(rctx, _filled(run, values))
-    place = rctx.path("%s/%s" % (SEAM_TOOLS["kept"], _filled(declared["place"], values)))
+    place = rctx.path(_placed(kind, name, pin))
     if place.exists:
         # Two tools may run on one release.
         return
@@ -116,6 +131,23 @@ def _install(rctx, kind, name, pin):
         {variable: _filled(value, values) for variable, value in declared["environment"].items()},
     )
     rctx.delete("scratch")
+
+def _lane(name, pins):
+    """The target of the tools a proof in the lane `name` runs, with the Rust releases they run on."""
+    patterns = []
+    for tool in SEAM_TOOLS["lanes"][name]:
+        for kind in ["tools", "releases"]:
+            if tool not in SEAM_TOOLS[kind]["of"]:
+                continue
+            pattern = _placed(kind, tool, pins[tool]) + "/**"
+            if pattern not in patterns:
+                patterns.append(pattern)
+    return """
+filegroup(
+    name = "%s",
+    srcs = glob(%s),
+)
+""" % (name, json.encode(patterns))
 
 def _sce_seam_tools_impl(rctx):
     if not (rctx.os.name.lower().startswith("linux") and rctx.os.arch in ["amd64", "x86_64"]):
@@ -155,12 +187,8 @@ filegroup(
     srcs = ["%s/%s"],
 )
 
-# Every file of the tools and of the Rust releases they run on.
-filegroup(
-    name = "tools",
-    srcs = glob(["%s/**"]),
-)
-""" % (kept, _PINS, kept))
+# Every file of the tools of each lane and of the Rust releases they run on.
+""" % (kept, _PINS) + "".join([_lane(name, pins) for name in SEAM_TOOLS["lanes"]]))
 
 sce_seam_tools = repository_rule(
     implementation = _sce_seam_tools_impl,

@@ -77,7 +77,10 @@
               # (the one of Rust is below), and the pinned Bazel.
               "MODULE.bazel", ".bazelversion", ".bazelrc", ".bazelignore",
               "BUILD.bazel", "sce-build/BUILD.bazel", "tools/bazel/**",
-              "scripts/lib/bazel_pins.sh"],
+              "scripts/lib/bazel_pins.sh",
+              # The deployment whose build holds a verdict (docs/adr/0238, order
+              # step 4), which the rules above judge.
+              "tests/seam_deployment/**"],
     # The test marked `#[ignore]` that this gate runs by name with `--ignored`: it
     # needs Kani, Verus, CBMC and the Rust releases they run on, which no Rust lane
     # has and this gate installs. The registry's self-test
@@ -100,7 +103,8 @@
     # Not timed as a gate yet: the judge alone took 1400s on a build machine
     # (2026-12-02), one core busy, beside the generator's build of
     # `codegen-build`. The test it runs by name adds the build of sce-build's
-    # `formal_judge` suite and the proof of two small bodies. Its first run reads
+    # `formal_judge` suite and the proof of two small bodies, and the fixture
+    # deployment a build of the generator by Bazel and four proofs. Its first run reads
     # it (UNMEASURED_COST_CEILING in gate_registry.py).
     "cost_s": 1400,
     "summary": "bodies of the seams under Kani, Verus and CBMC, each break refused",

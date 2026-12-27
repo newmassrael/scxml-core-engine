@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("@sce//tools/bazel:sce_tree.bzl", "sce_generation")
+load("@sce//tools/bazel:seam_verdict.bzl", "sce_deployment", "sce_seam_body", "sce_seam_verdict")
+load(":seams.bzl", "SEAMS")
+
+# What each body compiles against, written by the generator from its seam.
+sce_generation(
+    name = "till_interface",
+    outs = ["till/src/generated/till.rs"],
+    arguments = ["generate", "{src}", "--language", "rust", "--output-dir", "{out}"],
+    document = "documents/till.scxml",
+)
+
+sce_generation(
+    name = "counter_interface",
+    outs = ["counter/generated/counter.h"],
+    arguments = ["generate", "{src}", "--language", "c", "--output-dir", "{out}"],
+    document = "documents/counter.scxml",
+)
+
+# The verdict of each body and of the manifest, over the files seams.bzl names.
+[sce_seam_body(
+    name = name + "_verdict",
+    files = body["files"] + body["of_sce"],
+    manifest = SEAMS["manifest"],
+    unit = body["unit"],
+) for name, body in SEAMS["bodies"].items()]
+
+sce_seam_verdict(
+    name = "seams",
+    bodies = [name + "_verdict" for name in SEAMS["bodies"]],
+    files = SEAMS["declaration"],
+    manifest = SEAMS["manifest"],
+)
+
+rust_library(
+    name = "till",
+    srcs = [
+        "till/src/drawer.rs",
+        "till/src/generated/till.rs",
+        "till/src/lib.rs",
+    ],
+    crate_root = "till/src/lib.rs",
+    edition = "2021",
+    rustc_flags = ["--check-cfg=cfg(kani)"],
+)
+
+rust_binary(
+    name = "server_program",
+    srcs = ["server/src/main.rs"],
+    crate_root = "server/src/main.rs",
+    edition = "2021",
+    deps = [":till"],
+)
+
+# What the deployment starts: the program, and the verdict its build holds.
+sce_deployment(
+    name = "server",
+    program = ":server_program",
+    verdict = ":seams",
+    visibility = ["//visibility:public"],
+)
