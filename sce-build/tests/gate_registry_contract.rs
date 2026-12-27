@@ -2213,11 +2213,20 @@ fn staged_citation_fixture_files(dir: &Path, files: &[(&str, &str)]) {
     // tests in this file failed with `mnemosyne_pin_rev: command not found`
     // and blamed the workflow for carrying no pin. The sibling block below
     // learned the same thing for `tools/git-hooks` and answered it by copying
-    // the directory; here the answer is to follow the `source` lines, so the
-    // next shared helper needs no edit in this file.
-    for f in ["lib.sh", "ledger-citations.sh"] {
-        let text = std::fs::read_to_string(root.join("scripts/gates").join(f))
-            .unwrap_or_else(|e| panic!("read {f}: {e}"));
+    // the directory; here the answer is to follow the `source` lines, those of
+    // the files they name too, so the next shared helper needs no edit in this
+    // file, and neither does one that sources another.
+    let mut unread = vec![
+        PathBuf::from("scripts/gates/lib.sh"),
+        PathBuf::from("scripts/gates/ledger-citations.sh"),
+    ];
+    let mut read = BTreeSet::new();
+    while let Some(sourcing) = unread.pop() {
+        if !read.insert(sourcing.clone()) {
+            continue;
+        }
+        let text = std::fs::read_to_string(root.join(&sourcing))
+            .unwrap_or_else(|e| panic!("read {}: {e}", sourcing.display()));
         for line in text.lines() {
             let line = line.trim();
             if !line.starts_with("source ") {
@@ -2237,6 +2246,7 @@ fn staged_citation_fixture_files(dir: &Path, files: &[(&str, &str)]) {
             std::fs::create_dir_all(to.parent().expect("a sourced path has a parent"))
                 .unwrap_or_else(|e| panic!("mkdir for {rel}: {e}"));
             std::fs::copy(&from, &to).unwrap_or_else(|e| panic!("copy {rel}: {e}"));
+            unread.push(PathBuf::from(rel));
         }
     }
     std::fs::create_dir_all(dir.join("tools/git-hooks")).expect("mkdir tools/git-hooks");

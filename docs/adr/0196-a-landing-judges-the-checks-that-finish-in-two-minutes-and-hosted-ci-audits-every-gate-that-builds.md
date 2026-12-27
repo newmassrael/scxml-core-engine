@@ -673,6 +673,41 @@ more units since. So a gate says at the end of each build what its processes hel
 memory of the machine (`sce_gate_build`). Above three quarters of the machine, the rule has to take memory into
 account. The figure leaves out the files the kernel keeps in memory while there is room, which `memory.peak` counts.
 
+## Amendment, 2026-12-27: what a spec ledger claims of the tree is asked before main holds it
+
+On 2026-12-27 the validator of the mesh ledger gave ten violations on main: section 23 and its four parts had no code
+and no test bound to them. The commit hook had said nothing, and rightly so. It asks the validator of the staged files
+(`ledger-citations --staged`), and a section nothing is bound to is no file's fault: the validator names that question
+as not judged there. The gate that asks it of the whole tree is `ci_only`, so no landing did either.
+
+**One gate a ledger, asked where the ledger is touched.** `ledger-refs-<ledger>` asks the pinned validator
+`validate-code-refs` of that ledger alone. What touches it is its config, its store, and each file the store binds as
+implementing a section or referring to one, read from the store on every call (`ledger` in the entry). The commit and
+the push that submits an item ask it, as the amendment of 2026-12-26 says.
+
+**A landing asks all six in the unit of `spec-snapshot`.** The choice is made by what a unit waits and not by what it
+computes. In the landing of item 1050 units that run for seconds waited 8 to 11 minutes for a machine and were moved
+from one to another. Six units would each have waited like that, and one unit for the six once. As dependencies of `spec-snapshot` they wait for
+nothing: that gate is selected by every tree a ledger enrols, so its unit is in the landing already. They add 17 s of
+processor time to it.
+
+| ledger | processor time | at submission |
+|---|---|---|
+| tosa | 0.03 s | asked |
+| mesh | 0.9 s | asked |
+| wire | 2.7 s | asked |
+| scxml | 4.5 s | asked |
+| bytesguard | 3.5 s | not asked: the gates asked there have 20 s between them, and it would leave the next one none |
+| synth | 5.4 s | not asked: over 5 s |
+
+The times were read on a loaded machine, so they are of the processor and not of the clock. The 2.6 s for five ledgers
+that the registry gave until now were read in August.
+
+**The validator is a program a gate asked at submission may start,** the one beside the tools the self-test lists. It
+is started by one function of `scripts/lib/ledger_validator.sh`, at the revision a tracked workflow pins, and what it
+is asked reads the tree, writes no file and opens no connection. Where a machine lacks it the gate ends as could not
+run, which refuses nothing, and the landing judges.
+
 ## Amendment, 2026-12-28: a landing compares the goldens, and hosted CI compiles what is generated
 
 `forge_conformance` asked two things of each document: that the generator writes the golden of tests/forge/expected,

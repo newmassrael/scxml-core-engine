@@ -13,6 +13,9 @@ name: Spec Snapshot Drift (Mnemosyne adoption)
 #       versa) — the license-SSOT pattern applied to the spec mirror.
 #     - unit tests: the converter + drift-checker regression suites. The
 #       closed-loop mnemosyne-cli test self-skips when the CLI is absent.
+#     - ledger bindings: what each spec ledger claims of the tree holds, asked of
+#       the pinned mnemosyne-cli (the gates `ledger-refs-*`, which
+#       `spec-snapshot` depends on).
 #     - lockstep: each design ledger holds the sections of the document it is
 #       made from (the gate `ledger-source-lockstep`, which a commit, a
 #       submission and a landing ask as well).
@@ -76,6 +79,12 @@ on:
       - 'docs/spec/synth/.atomic/workspace.atomic.json'
       - 'docs/spec/synth/rfc-sce-protocol-synthesis.md'
       - 'scripts/gates/ledger-source-lockstep.sh'
+      # What touches a ledger and is not above, for the gates `ledger-refs-*`. The
+      # files a ledger binds reach a landing's selection from its store.
+      - 'docs/*/*/mnemosyne.toml'
+      - 'docs/spec/*/.atomic/workspace.atomic.json'
+      - 'scripts/gates/ledger-refs-*.sh'
+      - 'scripts/lib/ledger_validator.sh'
   pull_request:
     branches: [ main ]
     paths:
@@ -117,6 +126,12 @@ on:
       - 'docs/spec/synth/.atomic/workspace.atomic.json'
       - 'docs/spec/synth/rfc-sce-protocol-synthesis.md'
       - 'scripts/gates/ledger-source-lockstep.sh'
+      # What touches a ledger and is not above, for the gates `ledger-refs-*`. The
+      # files a ledger binds reach a landing's selection from its store.
+      - 'docs/*/*/mnemosyne.toml'
+      - 'docs/spec/*/.atomic/workspace.atomic.json'
+      - 'scripts/gates/ledger-refs-*.sh'
+      - 'scripts/lib/ledger_validator.sh'
   schedule:
     # Weekly upstream re-check (Mondays 04:17 UTC; off the hour to spread load).
     - cron: '17 4 * * 1'
@@ -130,12 +145,29 @@ jobs:
   verify:
     name: Snapshot integrity + tooling tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Under a minute of checks, and the build of the validator where no lane has
+    # left it in the cache since its pin moved.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.x'
+
+      - name: Install Rust toolchain
+        uses: ./.github/actions/install-rust
+
+      # What the gates `ledger-refs-*` ask the ledgers with, at the revision
+      # `spec-citations.yml` pins and under the key `tree-hygiene.yml` keeps it by.
+      - name: Cache mnemosyne-cli (rev-pinned)
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.local/share/mnemosyne-rev
+          key: mnemosyne-rev-${{ hashFiles('.github/workflows/spec-citations.yml') }}
+
+      - name: Install the rev-pinned mnemosyne-cli
+        run: scripts/install_mnemosyne_cli.sh
+
       # The four offline checks, delegated to the gate runner so the
       # list has one spelling. The scheduled `upstream-drift` job below
       # stays outside it: it reaches the network, which is why the

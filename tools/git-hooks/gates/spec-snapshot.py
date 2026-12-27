@@ -23,6 +23,20 @@
     # name. The workflow's own `paths:` cannot derive, so CI starts this
     # lane for fewer paths than a push selects it for.
     "enrolled_by": "docs/*/*/mnemosyne.toml",
+    # What the ledgers claim of those same trees, one gate each, which a commit and
+    # a submission ask of the ledger they touch. A landing asked none of it: the one
+    # gate that holds all the ledgers runs on hosted CI after it, and on 2026-12-27
+    # main held a section of the mesh ledger with no code bound to it.
+    #
+    # They are dependencies so that a landing pays for no unit of theirs. A unit
+    # waits for a machine before it runs: in the landing of item 1050 units that take
+    # seconds waited 8 to 11 minutes, and all six together take 17 s of processor
+    # time. Run in the unit of this gate they wait for nothing. Whatever selects one of them
+    # selects this gate, whose trigger is every tree a ledger enrols, so none is
+    # ever a unit of its own
+    # (`a-touched-ledger-is-asked-and-costs-a-landing-no-unit` in the self-test).
+    "deps": ["ledger-refs-bytesguard", "ledger-refs-mesh", "ledger-refs-scxml",
+             "ledger-refs-synth", "ledger-refs-tosa", "ledger-refs-wire"],
     "summary": "spec snapshot integrity + verifies-catalog drift",
     # `check_spec_drift.py --mode integrity` is the offline mode: it hashes
     # the snapshot against its recorded provenance. The `upstream` mode,
@@ -70,9 +84,6 @@
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,
-    "not_at_submission":
-        "it takes 13 s in a warm checkout, where a gate asked at submission may "
-        "take 5",
     # What its unit does that could write, and why no other unit on the machine
     # sees it ("The gates that run beside others on a machine" in
     # gate_registry.py).

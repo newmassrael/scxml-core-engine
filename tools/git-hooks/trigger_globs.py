@@ -15,7 +15,9 @@
 # answer (`cargo_answered_by`), and what the registry's self-test holds the
 # trigger of a narrowed gate to. A gate whose program follows the module trees of
 # the crates in a directory is given its trigger the same way
-# (`modules_followed_from`, "What a reader of the crates in a directory opens").
+# (`modules_followed_from`, "What a reader of the crates in a directory opens"), and
+# one that asks the validator of one spec ledger takes both from that ledger
+# (`ledger`, "A ledger, and what of the tree it speaks of").
 #
 # Apart from `gate_table.py` because a gate's run never asks it. The
 # registry asks it for every gate, to choose what a change reaches and to key
@@ -32,6 +34,7 @@ import bisect
 import contextlib
 import functools
 import importlib.util
+import json
 import posixpath
 import re
 import subprocess
@@ -241,6 +244,56 @@ def _read_enrolled(repo_root: Path, configs: str):
     except (Exception, SystemExit):
         return None
     return list(dict.fromkeys(globs))
+
+
+# ── A ledger, and what of the tree it speaks of: `ledger` ──────────
+#
+# A spec ledger of Mnemosyne names, for each of its sections, the files that
+# implement it and the files that refer to it, and each of those cites the section
+# in its text. The pinned validator holds the two to each other
+# (`validate-code-refs`). A gate that asks it of one ledger names the ledger's
+# directory in `ledger`, and both what selects the gate and what it reads come
+# from there on every call:
+#   * WHAT SELECTS IT (`ledger_touched`): the ledger's config, its store, and each
+#     file the store binds as implementing a section or referring to one. A change
+#     of any of them can break a claim the ledger makes. A file bound as verifying
+#     a section is not among them: the validator does not open it (the catalogs
+#     `spec-snapshot` compares speak for those). Neither is an enrolled file no
+#     section binds: what a cite newly written there breaks is asked file by file
+#     at the commit (`--staged` in scripts/gates/ledger-citations.sh).
+#   * WHAT IT READS (`ledger_reads`): the ledger's directory and every tree the
+#     ledger enrols (`enrolled_globs`), since a bound file that cites nothing and
+#     a cite nobody bound are both found by reading all of them; and the pin, whose
+#     revision is part of the answer, with the files that find the validator.
+# What cannot be read is the catch-all, as everywhere here.
+LEDGER_VALIDATOR = (".github/workflows/spec-citations.yml",
+                    "scripts/lib/ledger_validator.sh",
+                    "scripts/lib/mnemosyne_pin.sh")
+_LEDGER_STORE = ".atomic/workspace.atomic.json"
+_LEDGER_CITED_BY = ("implements", "references")
+
+
+@read_once
+def ledger_touched(repo_root: Path, ledger: str) -> list[str] | None:
+    """The paths a change of which touches the ledger in the directory `ledger`
+    ("A ledger, and what of the tree it speaks of"), sorted, or `None` where its
+    store cannot be read."""
+    try:
+        sections = json.loads((repo_root / ledger / _LEDGER_STORE).read_text(
+            encoding="utf-8"))["sections"].values()
+        bound = {binding["file"] for section in sections
+                 for binding in section.get("bindings", [])
+                 if binding["kind"] in _LEDGER_CITED_BY}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return sorted({f"{ledger}/mnemosyne.toml", f"{ledger}/{_LEDGER_STORE}", *bound})
+
+
+def ledger_reads(repo_root: Path, ledger: str) -> list[str] | None:
+    """What the validator reads to judge the ledger in the directory `ledger`, as
+    input patterns, or `None` where its config cannot be read."""
+    enrolled = enrolled_globs(repo_root, f"{ledger}/mnemosyne.toml")
+    return None if enrolled is None else [*enrolled, *LEDGER_VALIDATOR]
 
 
 # ── What a build reads: `builds` ──────────────────────────────────
@@ -2876,10 +2929,11 @@ def oracle_globs(repo_root: Path, action: str) -> list[str]:
 def triggers_of(repo_root: Path, spec: dict, changed=None) -> list[str]:
     """One gate's trigger globs, derived from its entry `spec`: its
     workflows' `paths:`, its own lists, the build context of the image it
-    runs in, what it builds, what the ledgers it names enrol, what the
-    action that writes the oracles it judges by reads and writes, what
-    changes the answers of the cargo commands its verdict is, and the sources
-    of the crate whose modules it follows.
+    runs in, what it builds, what the ledgers it names enrol, the ledger it
+    asks of with the files that one binds, what the action that writes the
+    oracles it judges by reads and writes, what changes the answers of the
+    cargo commands its verdict is, and the sources of the crate whose modules
+    it follows.
 
     `narrows` is the one case where a gate does not inherit its workflow's
     trigger. A workflow with no `paths:` filter is telling CI "run this on
@@ -2929,6 +2983,9 @@ def triggers_of(repo_root: Path, spec: dict, changed=None) -> list[str]:
         # a tree enrolled tomorrow selects the gate on the same commit.
         globs.extend(enrolled_globs(repo_root, spec["enrolled_by"])
                      or ["**"])
+    if spec.get("ledger"):
+        # The ledger's config, its store and the files the store binds.
+        globs.extend(ledger_touched(repo_root, spec["ledger"]) or ["**"])
     if spec.get("oracles_written_by"):
         # What the action that writes the oracles the gate judges by reads
         # and writes ("The oracles an action writes, judged by a gate").
@@ -2956,9 +3013,10 @@ def reads_of(repo_root: Path, spec: dict):
     `reads_declared_by` reads (`declared_reads`, "What a gate's program says
     it reads"), what cargo reads for the commands of the script it names
     in `cargo_run_by` beside what changes their answers (`cargo_run_reads`,
-    "What a gate's cargo commands read"). A gate keyed on its triggers is keyed
-    on these too, and a gate keyed on its reads is keyed on these and not on
-    its triggers (`gate_inputs` in gate_table.py).
+    "What a gate's cargo commands read"), and what the validator reads for the
+    ledger it names in `ledger` (`ledger_reads`). A gate keyed on its triggers is
+    keyed on these too, and a gate keyed on its reads is keyed on these and not
+    on its triggers (`gate_inputs` in gate_table.py).
 
     `None` when the entry names a script or a program whose reads cannot be
     derived: what the gate reads is then not known, and its key is the whole
@@ -2980,4 +3038,5 @@ READS_DERIVED_FROM = {
     "searched_by": searched_reads,
     "reads_declared_by": declared_reads,
     "cargo_run_by": cargo_run_reads,
+    "ledger": ledger_reads,
 }

@@ -39,79 +39,15 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 #
 # Scope is now every tracked file, decided by `git ls-files` rather than by a
 # suffix or a directory anyone has to remember to extend. Measured at 4.4s over
-# 6357 files. It used to be the cheap half — the binding axes were 108.9s —
-# and since the mnemosyne pin moved to c9b276bf (one symbol resolution per
-# file rather than per citation) they are 2.6s, so this sweep is now the
-# larger half of the gate.
+# 6357 files. The binding axes are what grew: 108.9s until the mnemosyne pin
+# moved to c9b276bf (one symbol resolution per file rather than per citation),
+# 2.6s for five ledgers after it, and 17s of processor time for six on
+# 2026-12-27, with four months of cites and axes added
+# (tools/git-hooks/gates/ledger-citations.py has them by ledger).
 
-# The rev-pinned binary, resolved once for both stages. Two stages reading
-# the pin would be two readers of one fact, and the commit stage is the one
-# that would drift silently — it runs on every commit and nobody watches its
-# version line. The resolution is the pin's whole point: `~/.cargo/bin` is a
-# shared slot any `cargo install` overwrites, so a PATH-resolved binary makes
-# this gate "whatever is installed" rather than the revision CI runs.
-sce_citation_binary() {
-    local rev short root bin have hint
-    # The revision and the install line come from `scripts/lib/mnemosyne_pin.sh`,
-    # which is the only shell reader of the pin. This function used to carry a
-    # second `sed` over the same workflow line; two readers of one fact are
-    # what the pin exists to prevent.
-    source "$SCE_REPO_ROOT/scripts/lib/mnemosyne_pin.sh"
-    rev="$(mnemosyne_pin_rev "$SCE_REPO_ROOT")" \
-        || sce_gate_fail "no MNEMOSYNE_REV pin found in .github/workflows/spec-citations.yml"
-    short="${rev:0:8}"
-    root="$(mnemosyne_pin_root "$rev")"
-    # Only the binary this gate RUNS is checked here, deliberately. The
-    # revision root must also carry `mnemosyne-mcp` for the MCP servers, and
-    # asserting that here would fail the citation gate for a reason that has
-    # nothing to do with citations — the fault this gate's own header calls
-    # "a status that does not carry a cause". Completeness is made true where
-    # the root is filled (`scripts/install_mnemosyne_cli.sh`), not re-checked
-    # by every consumer; CI installs only the CLI and passes MNEMOSYNE_BIN.
-    bin="${MNEMOSYNE_BIN:-${root}/bin/mnemosyne-cli}"
-    hint="$(mnemosyne_pin_install_hint "$rev")"
-    # Both of these are the gate's own tooling, not the tree it judges, so they
-    # exit 3 rather than 1 — see `sce_gate_cannot_run`.
-    [[ -x "$bin" ]] \
-        || sce_gate_cannot_run "no rev-pinned mnemosyne-cli at ${bin} — install it with: ${hint}"
-    have="$("$bin" --version 2>&1 || true)"
-    [[ "$have" == *"$short"* ]] \
-        || sce_gate_cannot_run "${bin} reports '${have}', expected revision ${short} — reinstall with: ${hint}"
-    printf '%s' "$bin"
-}
-
-# Run one validator in one workspace, and report what it reported.
-#
-# The tool collapses every failure into exit 1. Measured 2026-08-12 against the
-# pinned binary: a missing `mnemosyne.toml`, a `--paths` value outside the
-# workspace and an unknown flag all exit 1, exactly as a genuine unbound
-# citation does. A status therefore does not carry a cause, and a gate that
-# names one is stating something it did not measure — which is not a wording
-# problem, because the author is the one who reads it. This gate did exactly
-# that: when the mnemosyne pin was raised and the binary was not yet installed
-# under the new revision's path, the run ended with "a staged file carries a
-# citation whose binding does not hold". The citations were fine.
-#
-# So the verdict is left to the only party that measured it. The tool's own
-# output is surfaced instead of discarded, and this gate says what it knows:
-# which workspace, which validator, which status.
-#
-# `$BIN` is resolved by the caller, in a shell that can act on the failure. It
-# used to be resolved here, per workspace, inside a command substitution inside
-# a subshell — where `sce_gate_fail` ends the substitution and nothing else, so
-# the empty expansion ran as a command and its 127 arrived as an author's fault.
-sce_citation_run() {
-    local ws="$1" out rc
-    shift
-    [[ -n "${BIN:-}" ]] \
-        || sce_gate_fail "internal: ${ws}: \`$1\` was reached before the validator was resolved"
-    out="$( cd "$SCE_REPO_ROOT/$ws" && "$BIN" "$@" 2>&1 )" && rc=0 || rc=$?
-    if (( rc == 0 )); then
-        return 0
-    fi
-    printf '%s\n' "$out" >&2
-    sce_gate_fail "${ws}: \`$1\` exited ${rc} — its own report is above"
-}
+# Which binary answers and what a red one says: `sce_citation_binary` and
+# `sce_citation_run`, which the gates of the single ledgers use as well.
+source "$SCE_REPO_ROOT/scripts/lib/ledger_validator.sh"
 
 # ── Staged-scope mode (tools/git-hooks/pre-commit) ────────────────
 #
@@ -131,8 +67,9 @@ sce_citation_run() {
 # was true and stopped being true, which is why it is written here as a
 # measurement rather than as a property of the axes.
 #
-# What stays at push are the SPEC-side axes (binding_unbacked, impl_missing,
-# verification_missing, misclassified_coverage, blanket_verifies): they ask
+# What it leaves are the SPEC-side axes (binding_unbacked, impl_missing,
+# verification_missing, misclassified_coverage, blanket_verifies), which the gates
+# `ledger-refs-*` ask of each ledger a change touches, at the commit too: they ask
 # whether a claim in the store has a witness ANYWHERE, which no file list can
 # answer. The tool names them as not judged on every scoped run rather than
 # reporting them as zero, so that boundary is its statement, not ours.
@@ -215,8 +152,8 @@ if [[ "${1:-}" == "--staged" ]]; then
     # (mnemosyne 4-B) is that way, and its contract is the one this needs — a
     # scoped run's answer equals the full run's answer restricted to those
     # files, and every axis it did NOT judge is named rather than reported as
-    # zero. So the axes that stay at push stay there by the tool's own
-    # statement, not by ours.
+    # zero. So the axes left to the gates of the single ledgers are left by the
+    # tool's own statement, not by ours.
     #
     # Why a second scope split. `--paths` reads the WORKING TREE; the existence
     # half above reads the staged content. For a file whose worktree copy
@@ -274,7 +211,7 @@ if [[ "${1:-}" == "--staged" ]]; then
             sce_citation_run "$ws" validate-code-refs --paths "${abs[@]}"
         done
     fi
-    sce_gate_judged "the staged files' citations are judged; what the ledgers claim of the tree is judged at the push"
+    sce_gate_judged "the staged files' citations are judged; what a ledger claims of the tree is asked where a change touches it"
 fi
 
 BIN="$(sce_citation_binary)"

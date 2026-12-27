@@ -438,7 +438,10 @@ def judgment_seconds(costs) -> float:
 # 0.291 -> 0.305 on 2026-12-28, a rise for the reason of 2026-12-07: nothing became
 # paced, `embed-manifest-failfast` left a landing with its 4 measured seconds
 # (docs/adr/0196), and the denominator is 82s against `codegen-build`'s same 25.
-PACED_BUDGET_SHARE_CEILING = 0.305
+# 0.305 -> 0.234 on 2026-12-28, a fall for the reason of the falls before it: the
+# six `ledger-refs-*` joined with an estimated 25s together, in the unit of
+# `spec-snapshot`, so the denominator is 107s against `codegen-build`'s same 25.
+PACED_BUDGET_SHARE_CEILING = 0.234
 
 # ── When each cost_s was measured ─────────────────────────────────
 #
@@ -774,7 +777,10 @@ COST_MEASURED: dict[str, str] = {
 # since the comparing cases became a package of their own (docs/adr/0196), so the
 # reading of 2026-12-25 is of a gate that compiled what it generated. Its first run
 # reads it.
-UNMEASURED_COST_CEILING = 57
+# 57 -> 63 on 2026-12-28, the same direction: the six `ledger-refs-*` arrived when a
+# landing came to ask the validator of the spec ledgers, priced from the processor
+# time each took on a workstation. Their first run reads them.
+UNMEASURED_COST_CEILING = 63
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
@@ -4997,7 +5003,15 @@ SUBMISSION_BUILTINS = frozenset({
 # (`shell_start_refused`, `handed_on`).
 SUBMISSION_LIBRARY = frozenset({
     "sce_gate_cannot_run", "sce_gate_error", "sce_gate_fail", "sce_gate_judged",
-    "sce_gate_parts", "sce_gate_parts_passed", "sce_gate_skip", "sce_gate_step"})
+    "sce_gate_parts", "sce_gate_parts_passed", "sce_gate_skip", "sce_gate_step",
+    "sce_ledger_code_refs"})
+# The library beside it whose text is not read either. It starts the validator of
+# the spec ledgers, which is no tool of `SUBMISSION_TOOLS`: the program is the
+# revision a tracked workflow pins, looked for at the place that revision has, and
+# the one function above asks it one question, which reads the tree, writes no file
+# and opens no connection. A machine that lacks the program ends the gate with 3,
+# which refuses nothing.
+SUBMISSION_LIBRARY_FILES = frozenset({"scripts/lib/ledger_validator.sh"})
 # The modules of Python's library that open a connection, or start a program or
 # another module in a way `python_starts` does not read.
 SUBMISSION_PYTHON_APART = frozenset({
@@ -5172,7 +5186,7 @@ def submission_script_failures(repo_root: Path, slug: str) -> list[str]:
     while shells or programs:
         shell = bool(shells)
         path = (shells or programs).pop()
-        if path in read:
+        if path in read or path in SUBMISSION_LIBRARY_FILES:
             continue
         read[path] = []
         try:
@@ -5375,7 +5389,8 @@ def submission_selection(repo_root: Path, changed: list[str], table=None) -> lis
 # are the gate library and the runner, which write into directories of `mktemp`,
 # the home, and for a gate in an image `target/gate-containers/<slug>`.
 # `a-gate-beside-others-shares-no-write` in the self-test holds it.
-BESIDE_LIBRARY_FILES = frozenset({"scripts/gates/lib.sh", "scripts/lib/sce_codegen.sh"})
+BESIDE_LIBRARY_FILES = SUBMISSION_LIBRARY_FILES | {
+    "scripts/gates/lib.sh", "scripts/lib/sce_codegen.sh"}
 BESIDE_LIBRARY = SUBMISSION_LIBRARY | {
     "sce_build_jobs", "sce_codegen_given", "sce_gate_generator_names_no_machine",
     "sce_gate_require_jdk", "sce_gate_requires_subject", "sce_gate_requires_tool",
@@ -17525,6 +17540,64 @@ def self_test(repo_root: Path) -> int:
             "enrolment: a ledger glob matching no config yielded globs; the "
             "trigger has to fall back to the catch-all instead")
 
+    # a-touched-ledger-is-asked-and-costs-a-landing-no-unit. Each spec ledger has
+    # one gate that asks the validator of it alone (`ledger` in an entry, "A ledger,
+    # and what of the tree it speaks of" in trigger_globs.py). A ledger nobody gave a
+    # gate would be asked by hosted CI alone, after a landing. What selects such a
+    # gate selects `spec-snapshot` too, and that gate runs it, so a landing plans no
+    # unit for it, which would wait minutes for a machine to run for seconds. What
+    # touches a ledger is then read of a store of its own: a file bound as
+    # verifying is not among it, and a store that cannot be read is every path.
+    cases += 1
+    touched_case = "a-touched-ledger-is-asked-and-costs-a-landing-no-unit"
+    asks_ledger = {spec["ledger"]: slug for slug, spec in GATES.items()
+                   if spec.get("ledger")}
+    ledger_dirs = {config.parent.relative_to(repo_root).as_posix()
+                   for config in configs}
+    if set(asks_ledger) != ledger_dirs or len(asks_ledger) != sum(
+            1 for spec in GATES.values() if spec.get("ledger")):
+        failures.append(f"{touched_case}: gates ask of {sorted(asks_ledger)}, one "
+                        f"each, and the ledgers are {sorted(ledger_dirs)}")
+    snapshot_globs = [glob_to_regex(g) for g in triggers_now["spec-snapshot"]]
+    for ledger, slug in sorted(asks_ledger.items()):
+        unselected = [glob for glob in triggers_now[slug]
+                      if not any(r.match(glob) for r in snapshot_globs)]
+        if unselected or "**" in triggers_now[slug]:
+            failures.append(f"{touched_case}: {unselected[:3] or ['**']} selects "
+                            f"{slug} and not spec-snapshot, whose unit runs it, so a "
+                            f"landing gives it one of its own")
+        if f"scripts/gates/{slug}.sh" in tracked_now and f"sce_ledger_code_refs {ledger}\n" \
+                not in gate_script(repo_root, slug).read_text(encoding="utf-8"):
+            failures.append(f"{touched_case}: {slug} is selected by {ledger} and its "
+                            f"script asks of another ledger")
+    planned = [unit["name"] for unit in plan_units(
+        {"spec-snapshot", *asks_ledger.values()},
+        triggers=triggers_of_inputs, reads=reads_of_inputs)]
+    if planned != ["spec-snapshot"]:
+        failures.append(f"{touched_case}: a landing that touches every ledger plans "
+                        f"{planned}, not the one unit of spec-snapshot")
+    with tempfile.TemporaryDirectory() as scratch:
+        held = Path(scratch)
+        kept = held / "docs/a/.atomic/workspace.atomic.json"
+        kept.parent.mkdir(parents=True)
+        for label, text, wanted in (
+                ("a store that binds a file in each way", json.dumps({"sections": {
+                    "a-1": {"title": "bound", "bindings": [
+                        {"file": "src/does.rs", "kind": "implements"},
+                        {"file": "src/names.rs", "kind": "references", "symbol": "f"},
+                        {"file": "tests/asks.rs", "kind": "verifies"}]},
+                    "a-2": {"title": "bound to nothing"}}}),
+                 ["docs/a/.atomic/workspace.atomic.json", "docs/a/mnemosyne.toml",
+                  "src/does.rs", "src/names.rs"]),
+                ("a store that is no JSON", "{", ["**"]),
+                ("one of another shape", '{"sections": {"a-1": {"bindings": [{}]}}}',
+                 ["**"])):
+            kept.write_text(text, encoding="utf-8")
+            found = trigger_globs.triggers_of(held, {"ledger": "docs/a"})
+            if found != wanted:
+                failures.append(f"{touched_case}: {label} is touched by {found}, not "
+                                f"by {wanted}")
+
     # the-mesh-catalog's-witnesses-trigger-its-guard. `spec-snapshot` checks
     # the mesh verifies-catalog against the `SCE-VERIFIES:` markers in the
     # files `TEST_TREES` names in its generator, so each of those files is a
@@ -20523,6 +20596,18 @@ def self_test(repo_root: Path) -> int:
                     "scripts/probe.py": "import re, subprocess\nimport beside\n"
                                         "subprocess.run(['git', 'ls-files'])\n",
                     "scripts/beside.py": "import json\n"}, None),
+                ("a gate that asks the pinned validator of a ledger", {
+                    "scripts/gates/probe.sh": library + (
+                        'source "$SCE_REPO_ROOT/scripts/lib/ledger_validator.sh"\n'
+                        'sce_ledger_code_refs docs/a\n'),
+                    "scripts/lib/ledger_validator.sh": '"$bin" validate-code-refs\n'},
+                 None),
+                ("one that starts the validator itself", {
+                    "scripts/gates/probe.sh": library + (
+                        'source "$SCE_REPO_ROOT/scripts/lib/ledger_validator.sh"\n'
+                        '"$BIN" validate-code-refs\n'),
+                    "scripts/lib/ledger_validator.sh": ":\n"},
+                 "which its text does not name"),
                 ("a program that is no tool", {
                     "scripts/gates/probe.sh": library + "cmake -P a.cmake\n"},
                  "scripts/gates/probe.sh:2 starts cmake"),
@@ -20644,14 +20729,23 @@ def self_test(repo_root: Path) -> int:
             ("backends/go/tests/harness/harness.go", {"http-endpoint-ssot"}),
             ("sce/include/events/HttpEventReceiver.h",
              {"http-endpoint-ssot", "cpp-rule-set-text"}),
-            ("sce-build/src/lib.rs", {"http-endpoint-ssot", "crate-layers"}),
+            ("sce-build/crates/emit/src/lib.rs",
+             {"http-endpoint-ssot", "crate-layers", "ledger-refs-mesh",
+              "ledger-refs-scxml", "ledger-refs-wire"}),
             ("sce-repository-tests/src/executable.rs",
              {"http-endpoint-ssot", "crate-layers"}),
             ("tools/crate-layers/layers.toml", {"crate-layers"}),
             ("LICENSE-THIRD-PARTY.md", {"web-vendor-licenses"}),
             ("SCE_MESH.md", {"http-endpoint-ssot", "ledger-source-lockstep"}),
             ("docs/spec/synth/.atomic/workspace.atomic.json",
-             {"ledger-source-lockstep"})):
+             {"ledger-source-lockstep"}),
+            ("docs/sce-ledger/mesh/.atomic/workspace.atomic.json",
+             {"ledger-source-lockstep", "ledger-refs-mesh"}),
+            ("docs/spec/tosa/mnemosyne.toml", {"ledger-refs-tosa"}),
+            # A trigger of `ledger-refs-wire` no more than of the others: the
+            # ledger enrols the file and binds it to no section.
+            ("sce-repository-tests/tests/ledger_symbol_axis_reach.rs",
+             {"http-endpoint-ssot"})):
         if not (repo_root / changed).is_file():
             failures.append(f"{submitted}: {changed}, which the case names, is no file")
         found = set(submission_selection(repo_root, [changed]))

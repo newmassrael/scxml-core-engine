@@ -20,7 +20,7 @@
 # reading the run as evidence.
 
 mutation_tests -p sce-build --features cli --test gate_registry_contract
-mutation_runtime_targets scripts/gates/ledger-citations.sh
+mutation_runtime_targets scripts/gates/ledger-citations.sh scripts/lib/ledger_validator.sh
 
 # ── Where the validator is resolved ────────────────────────────────
 
@@ -35,13 +35,13 @@ PY
 # ── What the gate claims when it fails ─────────────────────────────
 
 mutation_case "the failure names a cause the exit status does not carry" <<'PY'
-edit("scripts/gates/ledger-citations.sh",
+edit("scripts/lib/ledger_validator.sh",
      'sce_gate_fail "${ws}: \\`$1\\` exited ${rc} — its own report is above"',
      'sce_gate_fail "${ws}: a staged file carries a citation whose binding does not hold"')
 PY
 
 mutation_case "the validator's own report is discarded again" <<'PY'
-edit("scripts/gates/ledger-citations.sh",
+edit("scripts/lib/ledger_validator.sh",
      '    printf \'%s\\n\' "$out" >&2\n',
      '')
 PY
@@ -56,7 +56,7 @@ PY
 # ── That the axes run at all ───────────────────────────────────────
 
 mutation_case "a validator that refuses is treated as agreement" <<'PY'
-edit("scripts/gates/ledger-citations.sh",
+edit("scripts/lib/ledger_validator.sh",
      "    if (( rc == 0 )); then\n        return 0\n    fi",
      "    if (( rc == 0 )) || true; then\n        return 0\n    fi")
 PY
