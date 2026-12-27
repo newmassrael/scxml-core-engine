@@ -4,8 +4,8 @@
 // The runner program of the generated suite `runtime_suite`
 // (docs/SCE_TTCN3_LANE.md §4), run as the downstream's lane runs it: a
 // process, given the directory of the suite's committed traces and a
-// directory for its logs, whose standard output, standard error, exit status
-// and log files are read. The program is tests/integration/runtime_suite_runner.cpp,
+// directory for its logs and one for its records, whose standard output,
+// standard error, exit status and files are read. The program is tests/integration/runtime_suite_runner.cpp,
 // whose path the build gives as SCE_RUNTIME_SUITE_RUNNER. The twin of the Rust
 // `the_suites_runner_program_writes_the_log_of_each_trace`
 // (backends/rust/suite-runners/tests/a_test_suite_runs_through_its_runner.rs).
@@ -92,15 +92,20 @@ ProgramRun runProgram(const std::filesystem::path &logs, const std::filesystem::
 /// its world selects against its trace and writes `<case>.log.json`, the
 /// canonical log with nothing after it, and prints each case's verdict. In the
 /// world of every feature it replays every trace of the directory, and each
-/// log it writes is its case's expected log (§12, §13.1 S2). A module
+/// log it writes is its case's expected log (§12, §13.1 S2), and each record it
+/// writes to the directory `--record-dir` names its case's expected record
+/// (docs/adr/0102, C-8). Without `--record-dir` it writes no record. A module
 /// parameter's value on its command line replaces its default. A world and
 /// values that do not fit the suite are refused with exit status 2 before any
 /// case runs, each on a line of its own.
 TEST(ARunnerProgram, WritesTheLogOfEachTrace) {
     const std::filesystem::path streams = scratch("streams");
 
-    const std::filesystem::path logs = scratch("every") / "logs";
-    const ProgramRun first = runProgram(logs, streams, {"--world", RuntimeSuiteExpectedLogs::kEveryFeature});
+    const std::filesystem::path every = scratch("every");
+    const std::filesystem::path logs = every / "logs";
+    const std::filesystem::path records = every / "records";
+    const ProgramRun first = runProgram(
+        logs, streams, {"--world", RuntimeSuiteExpectedLogs::kEveryFeature, "--record-dir", records.string()});
     ASSERT_EQ(first.status, 0) << first.err;
     EXPECT_EQ(first.out, RuntimeSuiteExpectedLogs::kEveryVerdict)
         << "the standard output is the contract's lines alone";
@@ -113,10 +118,13 @@ TEST(ARunnerProgram, WritesTheLogOfEachTrace) {
         }
     }
     RuntimeSuiteExpectedLogs::expectEveryLogIsItsExpectedLog(logs);
+    RuntimeSuiteExpectedLogs::expectEveryRecordIsItsExpectedRecord(records);
 
     const std::filesystem::path overridden = scratch("overridden") / "logs";
     const ProgramRun second = runProgram(overridden, streams, {"--world", "", "--module-parameter", "job=9"});
     ASSERT_EQ(second.status, 0) << second.err;
+    EXPECT_EQ(RuntimeSuiteExpectedLogs::fileNames(overridden), (std::vector<std::string>{"answers_the_job.log.json"}))
+        << "no record was asked for";
     const std::string log = bytesOf(overridden / "answers_the_job.log.json");
     EXPECT_NE(log.find("\"kind\":\"message-sent\",\"port\":\"sut\",\"type\":\"job_request\",\"value\":{\"job\":\"9\"}"),
               std::string::npos)

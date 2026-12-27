@@ -203,7 +203,7 @@ Every backend's runner takes one command line, so the downstream's lane calls th
 |---|---|
 | `--trace-dir <dir>` | the directory of the traces, `<test case>.json` each (§10.2) |
 | `--log-dir <dir>` | the directory the logs are written to, made where it is missing: `<test case>.log.json` each, the canonical log's text with nothing after it (TP §12.5) |
-| `--record-dir <dir>` | the directory the records are written to, made where it is missing: `<test case>.json` each, the trace of what crossed the system adapter of the run, its `outputs` given, in its canonical text with nothing after it (§10.2; docs/adr/0102, section 3); none for a test case whose trace was not played. In place on Rust; the other six runners refuse it as no option of theirs until step 6 of docs/adr/0102 lands on each |
+| `--record-dir <dir>` | the directory the records are written to, made where it is missing: `<test case>.json` each, the trace of what crossed the system adapter of the run, its `outputs` given, in its canonical text with nothing after it (§10.2; docs/adr/0102, section 3); none for a test case whose trace was not played. In place on Rust and C++; the other five runners refuse it as no option of theirs until step 6 of docs/adr/0102 lands on each |
 | `--world <feature>,...` | the features the world enables, by name, separated by commas, each with every feature it requires; none where it is not given (ADR 0057 §2) |
 | `--module-parameter <id>=<value>` | a module parameter's value, in place of its default where it has one, a literal of its type as the `value` of a `<sce:module-parameter>` writes one (TP §11.4, §11.8); repeated, one per parameter |
 
@@ -351,7 +351,8 @@ Slice S1 landed the surface as `SCE_WIRE_CONTRACTS.md` requires every surface to
   - Shape governance: this document §10, and `backends/rust/runtime/src/test/trace.rs`, held by
     `sce-repository-tests/tests/a_test_trace_is_held_to_its_wire_schema.rs`;
   - Producers: the corpus's traces, written by hand; the native runners' recorder, `--record-dir` (§4; Rust's
-    `sce_rust_runtime::test::RecordingAdapter`); and the downstream's recorder (DD §8.1);
+    `sce_rust_runtime::test::RecordingAdapter` and C++'s `SCE::Test::RecordingAdapter`); and the downstream's recorder
+    (DD §8.1);
   - Readers: the native trace players (§10.5) and the downstream's trace player.
 
 The reader refuses a text that is not JSON, not of the shape, out of the order of §10.2, or not the trace's one
@@ -460,10 +461,11 @@ twins of the Rust tests (`ATestSuiteRunsThroughItsRunnerTest.kt`, `ARecordReadsB
 `TraceTest.kt`), which replay the same trace to the same log byte for byte; a reader throws a `TraceRefusal` in the
 words of the Rust one.
 
-On C++ the same is in place: `sce/include/test/` (`Trace.h`, `FromCanonical.h`, `runSuiteWithTraces` of `Suite.h`,
-`Runner.h`) in the runtime, `CppReading` beside `CppCanonical`, and the C++ twins of the Rust tests
-(`tests/test_runtime/TraceTest.cpp`, `RunnerTest.cpp`, `ModuleParametersTest.cpp`, and `ATestSuiteRunsEndToEndTest.cpp`,
-`ARecordReadsBackTheFormItWritesTest.cpp` and `ARunnerProgramWritesTheLogOfEachTraceTest.cpp` under
+On C++ the same is in place: `sce/include/test/` (`Trace.h`, `FromCanonical.h`, `runSuiteWithTraces` and
+`recordSuiteWithTraces` of `Suite.h`, `Recorder.h`, `Runner.h`) in the runtime, `CppReading` beside `CppCanonical`, and the C++ twins of
+the Rust tests (`tests/test_runtime/TraceTest.cpp`, `RecorderTest.cpp`, `RunnerTest.cpp`, `ModuleParametersTest.cpp`,
+and `ATestSuiteRunsEndToEndTest.cpp`, `ARecordReadsBackTheFormItWritesTest.cpp` and
+`ARunnerProgramWritesTheLogOfEachTraceTest.cpp` under
 `tests/integration/`), in the words of the Rust reader. Its configuration of every form is the one Rust and Kotlin
 read, `trace_forms/forms_configuration.scxml`, whose `order_placed` holds a union, a value of each of its cases (one
 with a record, one with nothing, one with a byte string) written, read back in its case and replayed, and each
@@ -633,7 +635,8 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
   holds every log written to its expected log byte for byte, and the set of logs written to the set of expected
   logs. `sce-codegen check-trace` holds each trace to fit the suite (§10.4). Each trace's expected record,
   `expected_records/<test case>.json`, is the trace the runner's recorder writes of its run (`--record-dir`, §4;
-  docs/adr/0102, C-8), held byte for byte on Rust (`a_test_suite_runs_through_its_runner.rs`).
+  docs/adr/0102, C-8), held byte for byte on Rust (`a_test_suite_runs_through_its_runner.rs`) and on C++
+  (`ARunnerProgramWritesTheLogOfEachTraceTest.cpp`).
 - **`boundary_suite`** (`sce-build/tests/fixtures/test_profile/boundary/`) runs what `runtime_suite` leaves out of
   every run (§12.2), each test case in a world with no feature, its traces and expected logs under
   `sce-build/tests/fixtures/test_profile/runs/boundary_suite/` (design choice: every suite but `runtime_suite`
@@ -660,7 +663,8 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
   The suite's Rust runner, `boundary_suite_runner`, replays the directory and each log is held to its expected log
   and each record to its expected record, `expected_records/<test case>.json` (docs/adr/0102, C-8), and the records
   it writes replay to the same logs (`backends/rust/suite-runners/tests/the_corpus_replays_to_its_expected_logs.rs`, which
-  holds `job_suite`, `orders_suite` and `nested_suite` the same way); `sce-codegen check-trace` holds each
+  holds `job_suite`, `orders_suite` and `nested_suite` the same way, as the C++ test below holds the suites C++
+  generates); `sce-codegen check-trace` holds each
   trace to fit the suite, and the validator holds its export (`a_ttcn3_export_is_validated_apart_from_the_exporter`).
   The expected logs and records are written by the Rust runner, `scripts/regen_corpus_expected_logs.sh`, and
   reviewed before they are committed. The other six backends replay the same directory through their runners run in place, each

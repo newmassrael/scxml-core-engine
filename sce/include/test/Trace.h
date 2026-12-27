@@ -118,6 +118,17 @@ struct TraceMessage {
     std::string messageType;
     /// Its value, or the octets of a codec type.
     TracePayload payload;
+
+    /// @p crossing on the system port @p systemPort at @p at, as a trace holds it:
+    /// the octets of a codec type, and any other message's value in its canonical
+    /// form.
+    static TraceMessage crossed(Instant at, const std::string &systemPort, const Crossing &crossing) {
+        if (const auto *encoded = std::get_if<EncodedMessage>(&crossing)) {
+            return TraceMessage{at, systemPort, encoded->typeName, TracePayload{encoded->octets}};
+        }
+        const MessageValue &value = std::get<Message>(crossing).value;
+        return TraceMessage{at, systemPort, value.typeName(), TracePayload{value.canonical()}};
+    }
 };
 
 namespace detail {

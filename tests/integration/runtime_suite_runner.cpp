@@ -9,7 +9,8 @@
 // only makes it a program, as a build that holds a generated suite does. The
 // Rust twin is backends/rust/suite-runners/src/bin/runtime_suite_runner.rs.
 //
-//   runtime_suite_runner --trace-dir <dir> --log-dir <dir> [--world <feature>,...] [--module-parameter <id>=<value>]...
+//   runtime_suite_runner --trace-dir <dir> --log-dir <dir> [--record-dir <dir>]
+//       [--world <feature>,...] [--module-parameter <id>=<value>]...
 
 #include "runtime_suite.h"
 

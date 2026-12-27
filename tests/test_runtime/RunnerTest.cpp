@@ -56,22 +56,28 @@ template <typename Read> std::string refusal(Read read) {
 /// The command line every backend's runner takes.
 TEST(TheRunner, ReadsTheCommandLineAsEveryRunnerReadsIt) {
     const RunnerOptions options =
-        RunnerOptions::parse({"--trace-dir", "traces", "--log-dir", "logs", "--world", "ptcs,guard",
-                              "--module-parameter", "job=9", "--module-parameter", "label=a=b"});
+        RunnerOptions::parse({"--trace-dir", "traces", "--log-dir", "logs", "--record-dir", "records", "--world",
+                              "ptcs,guard", "--module-parameter", "job=9", "--module-parameter", "label=a=b"});
     EXPECT_EQ(options.traceDir.string(), "traces");
     EXPECT_EQ(options.logDir.string(), "logs");
+    ASSERT_TRUE(options.recordDir.has_value());
+    EXPECT_EQ(options.recordDir->string(), "records");
     EXPECT_EQ(options.world, (SCE::Test::Features{"ptcs", "guard"}));
     EXPECT_EQ(options.moduleParameters.names(), (std::vector<std::string>{"job", "label"}));
     EXPECT_EQ(textGiven(options, "job"), "\"9\"");
     EXPECT_EQ(textGiven(options, "label"), "\"a=b\"") << "the value begins after the first '='";
     const RunnerOptions bare = RunnerOptions::parse({"--log-dir", "l", "--trace-dir", "t"});
     EXPECT_TRUE(bare.world.empty());
+    EXPECT_FALSE(bare.recordDir.has_value()) << "no record is asked for";
     const std::vector<std::pair<std::vector<std::string>, std::string>> refused = {
         {{"--log-dir", "l"}, "--trace-dir is not given"},
         {{"--trace-dir", "t"}, "--log-dir is not given"},
         {{"--trace-dir", "t", "--log-dir", "l", "--trace-dir", "u"}, "--trace-dir is given twice"},
+        {{"--trace-dir", "t", "--log-dir", "l", "--record-dir", "r", "--record-dir", "s"},
+         "--record-dir is given twice"},
         {{"--trace-dir", "t", "--log-dir", "l", "--seed", "1"}, "--seed is no option"},
         {{"--trace-dir"}, "--trace-dir is given no value"},
+        {{"--trace-dir", "t", "--log-dir", "l", "--record-dir"}, "--record-dir is given no value"},
         {{"--trace-dir", "t", "--log-dir", "l", "--module-parameter", "0A0B"},
          "what --module-parameter is given is not <id>=<value>"},
         {{"--trace-dir", "t", "--log-dir", "l", "--module-parameter", "job=1", "--module-parameter", "job=2"},
@@ -104,6 +110,14 @@ public:
 
     const std::filesystem::path path;
 };
+
+/// The bytes of the file at @p path.
+std::string bytesOf(const std::filesystem::path &path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
 
 /// Writes @p text as the file at @p path.
 void put(const std::filesystem::path &path, const std::string &text) {
@@ -150,6 +164,73 @@ TEST(TheRunner, ATestCaseWithNoVerdictHasNoLineAndNoLogAndEndsTheProgramWithTwo)
     EXPECT_EQ(every.str(), "untraced fail\ntraced fail\n");
 }
 
+/// docs/SCE_TTCN3_LANE.md §4: a test case whose trace was not played has no record
+/// either, and the one an earlier run left is taken away. Where the records go to
+/// the directory of the traces, however it is written, what stands there under the
+/// test case's name is the trace that was refused, and it stays.
+TEST(TheRunner, ATraceThatIsNotPlayedLeavesNoRecordAndIsItselfLeft) {
+    using SCE::Test::Verdict;
+    SCE::Test::Suite suite;
+    suite.name = "half_played";
+    for (const char *name : {"refused", "played"}) {
+        suite.executes.push_back(
+            SCE::Test::Execute{ScriptedComponents::endsWith(name, "Only", Verdict::Pass), std::nullopt, nullptr});
+    }
+    const std::string refusedTrace = "{\"no\":\"trace\"}\n";
+    for (const bool amongTheTraces : {false, true}) {
+        const Scratch scratch("not-played");
+        const std::filesystem::path traces = scratch.path / "traces";
+        const std::filesystem::path records = amongTheTraces ? traces / "." : scratch.path / "records";
+        const std::filesystem::path logs = scratch.path / "logs";
+        for (const std::filesystem::path &dir : {traces, records}) {
+            std::filesystem::create_directories(dir);
+        }
+        put(records / "refused.json", "the record of an earlier run");
+        put(traces / "refused.json", refusedTrace);
+        put(traces / "played.json",
+            "{\"inputs\":[],\"schema\":\"sce-test-trace.v1\",\"suite\":\"half_played\",\"test_case\":\"played\"}");
+        std::ostringstream out;
+        std::ostringstream err;
+        EXPECT_EQ(SCE::Test::Runner::main(
+                      suite,
+                      {"--trace-dir", traces.string(), "--log-dir", logs.string(), "--record-dir", records.string()},
+                      out, err),
+                  2);
+        EXPECT_EQ(out.str(), "played pass\n") << err.str();
+        EXPECT_EQ(bytesOf(records / "played.json"),
+                  "{\"inputs\":[],\"outputs\":[],\"schema\":\"sce-test-trace.v1\",\"suite\":\"half_played\","
+                  "\"test_case\":\"played\"}")
+            << "a run that sends nothing says so";
+        EXPECT_EQ(bytesOf(traces / "refused.json"), refusedTrace) << "a trace is never removed";
+        EXPECT_EQ(std::filesystem::exists(records / "refused.json"), amongTheTraces);
+    }
+}
+
+/// A directory that cannot be made ends the program with 2, naming it, before
+/// anything is written.
+TEST(TheRunner, ARecordDirectoryThatCannotBeMadeEndsTheProgramWithTwo) {
+    SCE::Test::Suite suite;
+    suite.name = "one_case";
+    suite.executes.push_back(SCE::Test::Execute{ScriptedComponents::endsWith("only", "Only", SCE::Test::Verdict::Pass),
+                                                std::nullopt, nullptr});
+    const Scratch scratch("no-record-dir");
+    put(scratch.path / "only.json",
+        "{\"inputs\":[],\"schema\":\"sce-test-trace.v1\",\"suite\":\"one_case\",\"test_case\":\"only\"}");
+    put(scratch.path / "taken", "a file");
+    const std::filesystem::path logs = scratch.path / "logs";
+    const std::filesystem::path records = scratch.path / "taken" / "records";
+    std::ostringstream out;
+    std::ostringstream err;
+    EXPECT_EQ(SCE::Test::Runner::main(
+                  suite,
+                  {"--trace-dir", scratch.path.string(), "--log-dir", logs.string(), "--record-dir", records.string()},
+                  out, err),
+              2);
+    EXPECT_EQ(err.str().rfind(records.string() + " is not made: ", 0), 0u) << err.str();
+    EXPECT_EQ(out.str(), "");
+    EXPECT_FALSE(std::filesystem::exists(logs / "only.log.json"));
+}
+
 /// What the runner says of a run that has no verdict: that it was stopped, or what
 /// failed, with what failed as the adapter was closed on a line of its own.
 TEST(TheRunner, SaysWhyARunHasNoVerdict) {
@@ -159,8 +240,10 @@ TEST(TheRunner, SaysWhyARunHasNoVerdict) {
     const auto said = [&scratch](SCE::Test::TestCaseEnd end) {
         std::ostringstream out;
         std::ostringstream err;
-        EXPECT_FALSE(SCE::Test::Runner::report("a_suite", scratch.path, SCE::Test::CaseResult{"a_case", std::move(end)},
-                                               out, err));
+        RunnerOptions options;
+        options.logDir = scratch.path;
+        const SCE::Test::RecordedCase recorded{SCE::Test::CaseResult{"a_case", std::move(end)}, std::nullopt};
+        EXPECT_FALSE(SCE::Test::Runner::report("a_suite", options, recorded, out, err));
         EXPECT_EQ(out.str(), "");
         return err.str();
     };

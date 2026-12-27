@@ -10,13 +10,19 @@
 // tables; a build makes it a program with a one-line `main` that calls it. The
 // command line is the same on every backend:
 //
-//   <runner> --trace-dir <dir> --log-dir <dir> [--world <feature>,...] [--module-parameter <id>=<value>]...
+//   <runner> --trace-dir <dir> --log-dir <dir> [--record-dir <dir>] [--world <feature>,...]
+//            [--module-parameter <id>=<value>]...
 //
 // - `--trace-dir`: the directory of the traces, `<test case>.json` each
 //   (`schemas/sce-test-trace.v1.schema.json`);
 // - `--log-dir`: the directory the logs are written to, `<test case>.log.json`
 //   each, the canonical test log's text with nothing after it
 //   (`schemas/sce-test-log.v1.schema.json`), made where it is missing;
+// - `--record-dir`: the directory the records are written to, `<test case>.json`
+//   each, the canonical text of the trace of what crossed the system adapter of
+//   the run, its `outputs` given, with nothing after it (docs/adr/0102, section
+//   3), made where it is missing; none is written where it is not given, nor for a
+//   test case whose trace was not played;
 // - `--world`: the features the world enables, by name, separated by commas,
 //   each with every feature it requires; none where it is not given (ADR 0057
 //   §2);
@@ -28,13 +34,19 @@
 // Each test case run prints `<test case> <verdict>` on its own line. A test case
 // whose trace is missing or refused has no verdict: the test system failed before
 // it started, so no line is printed for it and no log written, its reason goes to
-// the standard error, and the next test case is run. A log of it that an earlier
-// run left in the directory is removed, so that what the directory holds is of
-// this run. The exit status is 0 when every selected test case ran and its log
-// was written, whatever its verdict: the verdict is the log's. It is 2 when a test
-// case has none, when the command line is not one of the above, when what it asks
-// for does not fit the suite (Suite::judged()), each thing of it on a line of the
-// standard error, or when a log cannot be written.
+// the standard error, and the next test case is run. A log or a record of it that
+// an earlier run left in the directories is removed, so that what they hold is of
+// this run; a trace is never removed, also where the records go to the directory
+// of the traces. The exit status is 0 when every selected test case ran and its
+// log was written, whatever its verdict: the verdict is the log's. It is 2 when a
+// test case has none, when the command line is not one of the above, when what it
+// asks for does not fit the suite (Suite::judged()), each thing of it on a line of
+// the standard error, or when a log or a record cannot be written.
+//
+// The record of a replay is a trace of the same test case (`--record-dir`): the
+// same inputs, each at the instant the run took it, and the run's sends to the
+// system ports. Replayed, it is the same run.
+//
 // The Rust sibling is `sce_rust_runtime::test::runner`, whose command line,
 // output and refusals these are, word for word.
 
@@ -55,6 +67,7 @@
 #include <streambuf>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "common/ILoggerBackend.h"
@@ -70,7 +83,7 @@
 namespace SCE::Test::Runner {
 
 /// The program's usage line.
-inline constexpr const char *USAGE = "usage: <runner> --trace-dir <dir> --log-dir <dir> "
+inline constexpr const char *USAGE = "usage: <runner> --trace-dir <dir> --log-dir <dir> [--record-dir <dir>] "
                                      "[--world <feature>,...] [--module-parameter <id>=<value>]...";
 
 /// What the command line asks of the runner.
@@ -79,6 +92,9 @@ struct RunnerOptions {
     std::filesystem::path traceDir;
     /// The directory the logs are written to, `<test case>.log.json` each.
     std::filesystem::path logDir;
+    /// The directory the records are written to, `<test case>.json` each; none
+    /// where no record is asked for.
+    std::optional<std::filesystem::path> recordDir;
     /// The features the world enables.
     Features world;
     /// Each `--module-parameter`, the literal it gives by its id.
@@ -106,6 +122,8 @@ struct RunnerOptions {
             } else if (option == "--log-dir" && !logDirGiven) {
                 options.logDir = value;
                 logDirGiven = true;
+            } else if (option == "--record-dir" && !options.recordDir) {
+                options.recordDir = value;
             } else if (option == "--world" && !worldGiven) {
                 world = value;
                 worldGiven = true;
@@ -120,7 +138,8 @@ struct RunnerOptions {
                     throw std::invalid_argument("the module parameter '" + id + "' is given twice");
                 }
                 options.moduleParameters.giveLiteral(id, value.substr(equals + 1));
-            } else if (option == "--trace-dir" || option == "--log-dir" || option == "--world") {
+            } else if (option == "--trace-dir" || option == "--log-dir" || option == "--record-dir" ||
+                       option == "--world") {
                 throw std::invalid_argument(option + " is given twice");
             } else {
                 throw std::invalid_argument(option + " is no option of the runner");
@@ -159,12 +178,45 @@ inline Trace readTrace(const std::filesystem::path &dir, const std::string &test
     return Trace::parse(text.str());
 }
 
-/// Writes what the run of @p result in the suite @p suite came to: its reasons on
-/// @p err, its log in @p logDir and its verdict on @p out. Whether it has a
-/// verdict; refused with std::runtime_error, naming the file, where its log cannot
-/// be written, or the one of an earlier run not removed.
-inline bool report(const std::string &suite, const std::filesystem::path &logDir, const CaseResult &result,
+namespace detail {
+
+/// Writes @p text to @p path; refused with std::runtime_error, naming the file,
+/// where it cannot be done.
+inline void written(const std::filesystem::path &path, const std::string &text) {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+    file.close();
+    if (!file) {
+        throw std::runtime_error(path.string() + " is not written");
+    }
+}
+
+/// Removes what an earlier run left at @p path, which may be nothing; refused with
+/// std::runtime_error, naming the file, where it cannot be done.
+inline void removed(const std::filesystem::path &path) {
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    if (error) {
+        throw std::runtime_error(path.string() + " is not removed: " + error.message());
+    }
+}
+
+/// Whether @p a and @p b are one directory, however each is written.
+inline bool oneDirectory(const std::filesystem::path &a, const std::filesystem::path &b) {
+    std::error_code error;
+    const bool one = std::filesystem::equivalent(a, b, error);
+    return !error && one;
+}
+
+}  // namespace detail
+
+/// Writes what the run of @p recorded in the suite @p suite came to: its reasons on
+/// @p err, its log and its record in the directories of @p options and its verdict
+/// on @p out. Whether it has a verdict; refused with std::runtime_error, naming the
+/// file, where one cannot be written, or that of an earlier run not removed.
+inline bool report(const std::string &suite, const RunnerOptions &options, const RecordedCase &recorded,
                    std::ostream &out, std::ostream &err) {
+    const CaseResult &result = recorded.ran;
     const std::string &name = result.testCase;
     for (const LogRecord &line : result.end.log()) {
         if (line.kind == LogKind::Error) {
@@ -179,24 +231,26 @@ inline bool report(const std::string &suite, const std::filesystem::path &logDir
             err << name << ": as the adapter was closed: " << failed->closeFailure->text() << "\n";
         }
     }
-    const std::filesystem::path path = logDir / (name + ".log.json");
-    const std::optional<std::string> log = result.canonicalLog(suite);
-    if (!log) {
-        std::error_code removed;
-        std::filesystem::remove(path, removed);
-        if (removed) {
-            throw std::runtime_error(path.string() + " is not removed: " + removed.message());
+    const std::filesystem::path logPath = options.logDir / (name + ".log.json");
+    if (const std::optional<std::string> log = result.canonicalLog(suite)) {
+        detail::written(logPath, *log);
+    } else {
+        detail::removed(logPath);
+    }
+    if (options.recordDir) {
+        const std::filesystem::path recordPath = *options.recordDir / (name + ".json");
+        if (recorded.record) {
+            detail::written(recordPath, recorded.record->canonicalText());
+        } else if (!detail::oneDirectory(*options.recordDir, options.traceDir)) {
+            // In the directory of the traces it is the trace that was not played.
+            detail::removed(recordPath);
         }
-        return false;
     }
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    file << *log;
-    file.close();
-    if (!file) {
-        throw std::runtime_error(path.string() + " is not written");
+    const std::optional<Verdict> verdict = result.verdict();
+    if (verdict) {
+        out << name << " " << verdictName(*verdict) << "\n";
     }
-    out << name << " " << verdictName(*result.verdict()) << "\n";
-    return true;
+    return verdict.has_value();
 }
 
 /// The runner program of @p suite on the command line @p args, the program's
@@ -211,26 +265,38 @@ inline int main(const Suite &suite, const std::vector<std::string> &args, std::o
         err << refused.what() << "\n" << USAGE << "\n";
         return 2;
     }
-    std::vector<CaseResult> results;
+    const TraceSource traces = [&options](const std::string &testCase) {
+        return readTrace(options.traceDir, testCase);
+    };
+    std::vector<RecordedCase> ran;
     try {
-        results = runSuiteWithTraces(
-            suite, options.world,
-            [&options](const std::string &testCase) { return readTrace(options.traceDir, testCase); },
-            options.moduleParameters);
+        if (options.recordDir) {
+            ran = recordSuiteWithTraces(suite, options.world, traces, options.moduleParameters);
+        } else {
+            for (CaseResult &result : runSuiteWithTraces(suite, options.world, traces, options.moduleParameters)) {
+                ran.push_back(RecordedCase{std::move(result), std::nullopt});
+            }
+        }
     } catch (const Refusals &refused) {
         err << refused.what() << "\n";
         return 2;
     }
-    std::error_code made;
-    std::filesystem::create_directories(options.logDir, made);
-    if (made) {
-        err << options.logDir.string() << " is not made: " << made.message() << "\n";
-        return 2;
+    std::vector<std::filesystem::path> dirs{options.logDir};
+    if (options.recordDir) {
+        dirs.push_back(*options.recordDir);
+    }
+    for (const std::filesystem::path &dir : dirs) {
+        std::error_code made;
+        std::filesystem::create_directories(dir, made);
+        if (made) {
+            err << dir.string() << " is not made: " << made.message() << "\n";
+            return 2;
+        }
     }
     bool everyVerdict = true;
-    for (const CaseResult &result : results) {
+    for (const RecordedCase &recorded : ran) {
         try {
-            everyVerdict = report(suite.name, options.logDir, result, out, err) && everyVerdict;
+            everyVerdict = report(suite.name, options, recorded, out, err) && everyVerdict;
         } catch (const std::runtime_error &refused) {
             err << refused.what() << "\n";
             return 2;

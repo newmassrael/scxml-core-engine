@@ -9,13 +9,17 @@
 // ATestSuiteRunsEndToEndTest.cpp, beside the rest of what that suite is held to.
 //
 // The expected logs are the files every backend is held to, the canonical logs
-// a reviewed run of the Rust runner wrote. Each test is the twin of the Rust
+// a reviewed run of the Rust runner wrote. Given `--record-dir`, the runner also
+// writes the record of each run, the trace of what crossed its system adapter
+// (docs/adr/0102, section 3, C-8), which is its expected record byte for byte;
+// the records, replayed, are the same runs, so they write the same logs. Each test is the twin of the Rust
 // case of the same name in
 // backends/rust/suite-runners/tests/the_corpus_replays_to_its_expected_logs.rs.
 
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -32,11 +36,10 @@
 
 namespace {
 
-using RuntimeSuiteExpectedLogs::bytesOf;
-using RuntimeSuiteExpectedLogs::fileNames;
-using RuntimeSuiteExpectedLogs::withoutSuffix;
+using RuntimeSuiteExpectedLogs::expectEachIsExpected;
 
-/// The directory of the runs of @p suite: its `traces/` and `expected_logs/`.
+/// The directory of the runs of @p suite: its `traces/`, `expected_logs/` and
+/// `expected_records/`.
 std::filesystem::path runsDir(const std::string &suite) {
     return std::filesystem::path(SCE_PROJECT_ROOT) / "sce-build/tests/fixtures/test_profile/runs" / suite;
 }
@@ -54,52 +57,54 @@ struct Replayed {
     std::string verdicts;
 };
 
-/// Runs the suite's runner over every trace of its directory, in the world
-/// that selects every test case, and holds what it prints to the verdicts it
-/// expects, every log it writes to its expected log, and the set of logs to
-/// the set of expected logs.
-void replays(const Replayed &replayed) {
-    const std::filesystem::path runs = runsDir(replayed.name);
-    const std::filesystem::path logs =
-        std::filesystem::temp_directory_path() / ("sce-cpp-corpus-runner-" + replayed.name);
-    std::filesystem::remove_all(logs);
+/// The directory this test writes @p what of the runs of @p replayed to, which is
+/// not there yet.
+std::filesystem::path outDir(const Replayed &replayed, const std::string &what) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / ("sce-cpp-corpus-runner-" + replayed.name + "-" + what);
+    std::filesystem::remove_all(dir);
+    return dir;
+}
+
+/// Runs the suite's runner over every trace of @p traces, in the world that selects
+/// every test case, writing its logs to @p logs and, where @p records is given, its
+/// records there, and holds what it prints to the verdicts it expects.
+void runRunner(const Replayed &replayed, const std::filesystem::path &traces, const std::filesystem::path &logs,
+               const std::optional<std::filesystem::path> &records) {
+    std::vector<std::string> args;
+    const auto give = [&args](const char *option, const std::string &value) {
+        args.push_back(option);
+        args.push_back(value);
+    };
+    give("--trace-dir", traces.string());
+    give("--log-dir", logs.string());
+    give("--world", replayed.world);
+    if (records) {
+        give("--record-dir", records->string());
+    }
     std::ostringstream printed;
     std::ostringstream refused;
-    const std::vector<std::string> args{
-        "--trace-dir", (runs / "traces").string(), "--log-dir", logs.string(), "--world", replayed.world};
     ASSERT_EQ(SCE::Test::Runner::main(replayed.suite, args, printed, refused), 0) << refused.str();
     EXPECT_EQ(printed.str(), replayed.verdicts) << refused.str();
-    const std::filesystem::path expectedDir = runs / "expected_logs";
-    std::vector<std::string> expected;
-    for (const std::string &name : fileNames(expectedDir)) {
-        const std::string testCase = withoutSuffix(name, ".json");
-        EXPECT_FALSE(testCase.empty()) << "the expected log " << name << " is a .json file";
-        expected.push_back(testCase.empty() ? name : testCase);
+}
+
+/// Runs the suite's runner over every trace of its directory, and holds every log
+/// it writes to its expected log and every record to its expected record
+/// (docs/adr/0102, C-8), and each set to the set expected. Then replays the records
+/// it wrote, which write the same logs again.
+void replays(const Replayed &replayed) {
+    const std::filesystem::path runs = runsDir(replayed.name);
+    const std::filesystem::path logs = outDir(replayed, "logs");
+    const std::filesystem::path records = outDir(replayed, "records");
+    ASSERT_NO_FATAL_FAILURE(runRunner(replayed, runs / "traces", logs, records));
+    expectEachIsExpected(logs, ".log.json", runs / "expected_logs", "log");
+    expectEachIsExpected(records, ".json", runs / "expected_records", "record");
+    const std::filesystem::path replayedLogs = outDir(replayed, "replayed");
+    ASSERT_NO_FATAL_FAILURE(runRunner(replayed, records, replayedLogs, std::nullopt));
+    expectEachIsExpected(replayedLogs, ".log.json", runs / "expected_logs", "log");
+    for (const std::filesystem::path &dir : {logs, records, replayedLogs}) {
+        std::filesystem::remove_all(dir);
     }
-    std::vector<std::string> written;
-    for (const std::string &name : fileNames(logs)) {
-        const std::string testCase = withoutSuffix(name, ".log.json");
-        written.push_back(testCase.empty() ? name : testCase);
-        if (testCase.empty()) {
-            ADD_FAILURE() << "the runner wrote " << name << ", which is no log of a case";
-            continue;
-        }
-        const std::filesystem::path expectedPath = expectedDir / (testCase + ".json");
-        if (!std::filesystem::exists(expectedPath)) {
-            ADD_FAILURE() << "the case " << testCase << " has no expected log " << expectedPath;
-            continue;
-        }
-        std::string want = bytesOf(expectedPath);
-        const bool endsInNewline = !want.empty() && want.back() == '\n';
-        EXPECT_TRUE(endsInNewline) << "the expected log of " << testCase << " ends in one newline";
-        if (endsInNewline) {
-            want.pop_back();
-        }
-        EXPECT_EQ(bytesOf(logs / name), want)
-            << "the log of " << testCase << " of " << replayed.name << " is not its expected log";
-    }
-    EXPECT_EQ(written, expected) << "the runner wrote a log of each case that has an expected log, and of no other";
-    std::filesystem::remove_all(logs);
 }
 
 /// docs/SCE_TTCN3_LANE.md §12.2: signed and 64-bit integers in a message, the

@@ -2347,8 +2347,9 @@ What crosses the system adapter of a run is recorded by a recorder, an adapter t
 section 3; Rust: `RecordingAdapter`, `record_suite_with_traces`): each input at the `NOW` of the step 1 that takes it,
 as the octets of a codec type or of the octets message type, a value handed for one as the octets the codec door
 encodes it to, or the value of an event schema, and each send to a system port at its `NOW`, as it crossed. A send has
-crossed once the adapter it was handed to has taken it, so one whose send failed is no part of the record. No other
-runtime has a recorder yet. Its record is a trace of the test case with its outputs, which replays to the same run.
+crossed once the adapter it was handed to has taken it, so one whose send failed is no part of the record. Its record is
+a trace of the test case with its outputs, which replays to the same run. C++ has the recorder as well
+(`RecordingAdapter`, `recordSuiteWithTraces`), with no codec door to ask yet, and no other runtime has one.
 Each generated suite is also a program that runs so and writes each test case's test log (docs/SCE_TTCN3_LANE.md §4;
 Rust: the suite unit's `main`, over `sce_rust_runtime::test::runner`). The other six runtimes follow the Rust one.
 Started with `--managed` the program runs one test case for a test manager in another process (docs/adr/0247; Rust
@@ -2440,10 +2441,10 @@ The records stand in the order the round scheduler produces them (§12.4): those
 statements run, and the components of a round in their creation order.
 
 **A sink of the test log.** The caller of a run may follow it while it runs: the run hands each record to a sink as it
-writes it, in the order above, on the thread the run is on (Rust: `TestCaseRun::with_record_sink`, which takes a
-`RecordSink`; no other runtime has one yet). The result holds the records it holds without a sink, and the wire
-surface does not change. The run's state is held while the sink runs, so a sink reaches nothing of the run, and it
-should not block.
+writes it, in the order above, on the thread the run is on (Rust: `TestCaseRun::with_record_sink`, C++:
+`TestCaseRun::withRecordSink`, each of which takes a `RecordSink`; no other runtime has one yet). The result holds the
+records it holds without a sink, and the wire surface does not change. The run's state is held while the sink runs, so
+a sink reaches nothing of the run, and it should not block.
 
 A caller that keeps its own account of what crossed the system adapter goes from a record to its message by the places
 the table gives. `message-sent` is written right before the adapter is handed the message, with no record between the

@@ -10,7 +10,7 @@
 // runtime_suite. The Rust twin is
 // backends/rust/suite-runners/src/bin/boundary_suite_runner.rs.
 //
-//   boundary_suite_runner --trace-dir <dir> --log-dir <dir>
+//   boundary_suite_runner --trace-dir <dir> --log-dir <dir> [--record-dir <dir>]
 //       [--world <feature>,...] [--module-parameter <id>=<value>]...
 
 #include "boundary_suite.h"

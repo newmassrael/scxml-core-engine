@@ -290,6 +290,10 @@ add_executable(sce_scxml_tests
     test_runtime/TestCaseEndTest.cpp
     test_runtime/StopTest.cpp
     test_runtime/RealClockTest.cpp
+    # What a caller sees of a run beside its result: the recorder of what crosses
+    # the system adapter (docs/adr/0102, section 3), and the sink of the test log
+    # (docs/SCE_TEST_PROFILE.md §12.5).
+    test_runtime/RecorderTest.cpp
     # The names of the classes of a failure of the test system, held to the
     # frames' schema it reads from SCE_PROJECT_ROOT.
     test_runtime/FailureTest.cpp

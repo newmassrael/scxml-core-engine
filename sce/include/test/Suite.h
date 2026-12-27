@@ -20,6 +20,7 @@
 #define SCE_CPP_TEST_SUITE_H
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -32,6 +33,7 @@
 #include "test/Configuration.h"
 #include "test/Failure.h"
 #include "test/ModuleParameters.h"
+#include "test/Recorder.h"
 #include "test/Refusal.h"
 #include "test/Stop.h"
 #include "test/SystemAdapter.h"
@@ -271,15 +273,44 @@ struct CaseResult {
     }
 };
 
+/// A test case run against its trace, with the record of what crossed its system
+/// adapter (recordSuiteWithTraces()).
+struct RecordedCase {
+    /// The test case's name and how its run ended.
+    CaseResult ran;
+    /// What crossed its system adapter, as a trace of the test case, `inputs` and
+    /// `outputs`, however its run ended; none for a test case whose trace was not
+    /// played, for which nothing crossed.
+    std::optional<Trace> record;
+};
+
 namespace detail {
 
 /// The adapter a test case runs against, or why it has none.
 using Adapted = std::variant<std::unique_ptr<SystemAdapter>, RunFailure>;
 
-/// The runner of runSuite() and runSuiteWithTraces(): the test cases @p world
-/// selects, with the values @p given gives, each against the adapter
-/// @p adapterOf makes for its test bed, or failed before it started where it makes
-/// none.
+/// The player of the trace @p traces gives for @p testCase of @p suite, or why
+/// there is none: the trace is not given, is of another suite or test case, or does
+/// not fit the test case's configuration.
+inline Adapted played(const Suite &suite, const TestCase &testCase, const TraceSource &traces) {
+    const auto unfit = [](std::string why) {
+        return RunFailure{RuntimeFailure::TraceUnfit, std::nullopt, std::move(why)};
+    };
+    try {
+        const Trace trace = traces(testCase.name);
+        if (trace.suite != suite.name || trace.testCase != testCase.name) {
+            return unfit("the trace is of the test case '" + trace.testCase + "' of the suite '" + trace.suite + "'");
+        }
+        return std::make_unique<TraceAdapter>(trace, testCase.inputs);
+    } catch (const TraceRefusal &refusal) {
+        return unfit("the trace is refused: " + refusal.reason());
+    }
+}
+
+/// The runner of runSuite(), runSuiteWithTraces() and recordSuiteWithTraces(): the
+/// test cases @p world selects, with the values @p given gives, each against the
+/// adapter @p adapterOf makes for its test bed, or failed before it started where
+/// it makes none.
 inline std::vector<CaseResult> runSelected(const Suite &suite, const Features &world, const GivenValues &given,
                                            const std::function<Adapted(const TestCase &, const TestBed &)> &adapterOf) {
     const ModuleParameters parameters = suite.judged(world, given);
@@ -357,21 +388,46 @@ inline std::vector<CaseResult> runSuite(const Suite &suite, const Features &worl
  */
 inline std::vector<CaseResult> runSuiteWithTraces(const Suite &suite, const Features &world, const TraceSource &traces,
                                                   const GivenValues &given = GivenValues()) {
-    const auto unfit = [](std::string why) {
-        return RunFailure{RuntimeFailure::TraceUnfit, std::nullopt, std::move(why)};
-    };
-    return detail::runSelected(suite, world, given, [&](const TestCase &testCase, const TestBed &) -> detail::Adapted {
-        try {
-            const Trace trace = traces(testCase.name);
-            if (trace.suite != suite.name || trace.testCase != testCase.name) {
-                return unfit("the trace is of the test case '" + trace.testCase + "' of the suite '" + trace.suite +
-                             "'");
-            }
-            return std::make_unique<TraceAdapter>(trace, testCase.inputs);
-        } catch (const TraceRefusal &refusal) {
-            return unfit("the trace is refused: " + refusal.reason());
-        }
+    return detail::runSelected(suite, world, given, [&](const TestCase &testCase, const TestBed &) {
+        return detail::played(suite, testCase, traces);
     });
+}
+
+/**
+ * @brief runSuiteWithTraces(), with the player of each test case's trace wrapped
+ *        in a RecordingAdapter (docs/adr/0102, section 3)
+ *
+ * It records what crosses the player as the trace the runner's `--record-dir`
+ * writes (docs/SCE_TTCN3_LANE.md §4): replayed, a record is the run it records.
+ */
+inline std::vector<RecordedCase> recordSuiteWithTraces(const Suite &suite, const Features &world,
+                                                       const TraceSource &traces,
+                                                       const GivenValues &given = GivenValues()) {
+    // One for each test case that is run, in the order they are: none where the
+    // trace was not played.
+    std::vector<Record> records;
+    std::vector<CaseResult> results =
+        detail::runSelected(suite, world, given, [&](const TestCase &testCase, const TestBed &) -> detail::Adapted {
+            detail::Adapted player = detail::played(suite, testCase, traces);
+            auto *inner = std::get_if<std::unique_ptr<SystemAdapter>>(&player);
+            if (inner == nullptr) {
+                records.emplace_back();
+                return player;
+            }
+            auto recorder = std::make_unique<RecordingAdapter>(std::move(*inner));
+            records.push_back(recorder->record());
+            return detail::Adapted(std::move(recorder));
+        });
+    std::vector<RecordedCase> recorded;
+    recorded.reserve(results.size());
+    for (std::size_t at = 0; at < results.size(); ++at) {
+        std::optional<Trace> record;
+        if (records[at]) {
+            record = records[at]->trace(suite.name, results[at].testCase);
+        }
+        recorded.push_back(RecordedCase{std::move(results[at]), std::move(record)});
+    }
+    return recorded;
 }
 
 }  // namespace SCE::Test

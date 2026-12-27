@@ -655,6 +655,10 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
    version, so the author of an adapter changes their code once. A backend whose test profile matches no union yet
    (`codegen_matrix::TEST_PROFILE_UNION_BACKENDS`) refuses by name a codec message type whose record view reaches one,
    as it refuses an event schema that does. Tests: C-5, C-6 and C-8 on each.
+   *The recorder of C++ lands before its codec door (2026-12-27)*, since docs/adr/0247 step 5 needs it: `RecordingAdapter`
+   (`sce/include/test/Recorder.h`), `recordSuiteWithTraces` and the runner's `--record-dir`, with C-8 over the suites
+   C++ generates. It keeps octets as octets and a value in its canonical form; a value handed for a codec type is kept
+   as the octets its door encodes it to once C++ has the door.
 7. **The corpus.** Codec documents for the message types of the system ports of the runnable suites, CBOR and
    content-line; octets traces of each codec kind with a refused frame among them; value traces of a codec type; the
    expected logs and records. Tests: C-9.

@@ -15,7 +15,9 @@
 // A run has three ends (docs/adr/0247, D6): the test case ends, with its verdict;
 // or a stop ends the run from outside; or the test system fails, which the
 // system adapter says as it is asked. A run looks in one order for what ended
-// it, so that one that could have had two ends has the first (TestCaseEnd).
+// it, so that one that could have had two ends has the first (TestCaseEnd). A
+// caller may be handed each record of the test log as the run writes it
+// (TestCaseRun::withRecordSink()), which changes nothing the run does.
 
 #ifndef SCE_CPP_TEST_TEST_CASE_RUN_H
 #define SCE_CPP_TEST_TEST_CASE_RUN_H
@@ -346,6 +348,10 @@ private:
     bool branchTaken_ = false;
 };
 
+/// What is handed each record of a run's test log as the run writes it
+/// (TestCaseRun::withRecordSink()).
+using RecordSink = std::function<void(const TestLogRecord &)>;
+
 /**
  * @brief One run of one test case (§2.3, §3, §4.9 to §4.11, §5)
  *
@@ -367,14 +373,47 @@ public:
 
     /// A run an exception left still has its components. Their machines are
     /// destroyed as those of a run that ended are, while what they may write to is
-    /// still here, and hand the adapter nothing.
+    /// still here, and hand the adapter and the sink nothing.
     ~TestCaseRun() {
         unhanded_ = true;
+        const RecordSink told = std::exchange(sink_, nullptr);
         std::exchange(entities_, {}).clear();
     }
 
     TestCaseRun(const TestCaseRun &) = delete;
     TestCaseRun &operator=(const TestCaseRun &) = delete;
+
+    /// Has @p sink handed each record of the test log as the run writes it, in the
+    /// order of TestCaseResult::records, which holds the same records as without
+    /// it: the sink is given those and no other. Returns this run.
+    ///
+    /// The sink is called on the thread that called run(), in the middle of what
+    /// the run does. So it reaches nothing of the run, and it should not block: the
+    /// run waits for it, and on a real clock its timers do not. It is never called
+    /// inside a call of the SystemAdapter, nor the adapter inside it, so the two may
+    /// share a lock. What it throws leaves the run by its caller as what the adapter
+    /// throws that is no TestSystemFailure does: at the next boundary of a round,
+    /// the adapter not closed.
+    ///
+    /// **A message record and the adapter's call of the same message.**
+    /// - TestLog::MessageSent on a mapped port comes before SystemAdapter::send() of
+    ///   that message, and nothing is written between the two: the last record the
+    ///   sink was given when `send` is called is the record of that message.
+    /// - TestLog::MessageDetected comes after SystemAdapter::takeInputsDue()
+    ///   returned the message, and after it returned every other message due then:
+    ///   the records of one answer follow it one by one, in the answer's order.
+    ///
+    /// A record names the component and its port, not the system port, which is the
+    /// one Configuration::mappings maps that port to; a message sent on a port with
+    /// no entry there never reaches the adapter. So the n-th `MessageDetected` of a
+    /// system port is the n-th message `takeInputsDue` returned for it, and the n-th
+    /// `MessageSent` of a system port is the n-th `send` to it, up to the run's first
+    /// dynamic error or the first send that failed: a message sent after that has its
+    /// record and is not handed on (docs/SCE_TEST_PROFILE.md §12.5).
+    TestCaseRun &withRecordSink(RecordSink sink) {
+        sink_ = std::move(sink);
+        return *this;
+    }
 
     /// Runs the test case to its end and returns its verdict and logs. Throws
     /// RunFailed where the test system failed, and std::logic_error where this
@@ -407,14 +446,18 @@ public:
     /// and never the error or the timeout that a wait with no input would, nor the
     /// failure a wait cut short may be taken for.
     ///
-    /// An exception of the adapter that is no TestSystemFailure leaves the run
-    /// from here, one of a send at the next boundary of a round, and the adapter
-    /// is not closed.
+    /// An exception of the adapter that is no TestSystemFailure, and any of the
+    /// sink, leaves the run from here, one of a send or of the sink at the next
+    /// boundary of a round, and the adapter is not closed.
     TestCaseEnd runUnlessStopped(const Stop &stop) {
         if (std::exchange(ran_, true)) {
             throw std::logic_error("a run of a test case is made once, and a second is another TestCaseRun");
         }
         TestCaseEnd end = endOf(drive(stop));
+        if (fault_) {
+            // The sink's, of a record the end of the test case wrote.
+            std::rethrow_exception(fault_);
+        }
         // Last, once the run is over: what the close says is of the whole run.
         try {
             adapter_.close();
@@ -488,6 +531,9 @@ private:
         if (cause == Cause::End) {
             removed = finish();
         }
+        // The sink goes with what was written, and last: letting go of what it holds
+        // is a call into its owner.
+        const RecordSink told = std::exchange(sink_, nullptr);
         TestCaseResult written = std::exchange(result_, TestCaseResult{});
         removed.clear();
         // Taken out of the run before one is destroyed, so that a machine that
@@ -920,9 +966,25 @@ private:
         result_.log.push_back(LogRecord{now_, component, kind, std::move(detail)});
     }
 
-    /// A record of the test log, at `NOW`.
+    /// A record of the test log, at `NOW`: kept, and handed to the sink of the run,
+    /// where it has one. The one place a record is written.
+    ///
+    /// Most records are written from inside a component's machine, so what the sink
+    /// throws is kept until the next boundary of a round, and no machine sees it.
+    /// The sink is then told no more.
     void trace(TestLogEvent event) {
         result_.records.push_back(TestLogRecord{now_, std::move(event)});
+        if (!sink_) {
+            return;
+        }
+        try {
+            sink_(result_.records.back());
+        } catch (...) {
+            if (!fault_) {
+                fault_ = std::current_exception();
+            }
+            sink_ = nullptr;
+        }
     }
 
     Configuration configuration_;
@@ -941,11 +1003,14 @@ private:
     /// The failure of the test system the run ends by at the next boundary of a
     /// round: the first.
     std::optional<RunFailure> failure_;
-    /// What a send threw that is no failure of the test system, which leaves the
-    /// run there.
+    /// What a send threw that is no failure of the test system, or the sink, which
+    /// leaves the run there.
     std::exception_ptr fault_;
     /// The adapter is handed nothing more: a send failed, or the run is over.
     bool unhanded_ = false;
+    /// Who is told of each record of the test log; none where nobody asked, once it
+    /// has thrown, and once the run is over.
+    RecordSink sink_;
     /// The run was made.
     bool ran_ = false;
     TestCaseResult result_;
