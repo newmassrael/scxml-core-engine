@@ -6254,12 +6254,32 @@ fn render_rust(
             ),
             None => held.what.clone(),
         };
+        // A machine nothing places keeps its collections in itself by default, so
+        // its platform is what is missing, where every payload fits once the heap
+        // holds them. One placed on a microcontroller is where it belongs.
+        let fits_on_the_heap = || {
+            crate::forge::inline_size::first_payload_over_budget(model, false, &payload.events)
+                .is_none()
+        };
+        let unplaced = match platform_class {
+            None if fits_on_the_heap() => Some(
+                model
+                    .deployed_as
+                    .clone()
+                    .unwrap_or_else(|| model.name.clone()),
+            ),
+            None
+            | Some(
+                crate::mesh::deploy::PlatformClass::Ap | crate::mesh::deploy::PlatformClass::Mcu,
+            ) => None,
+        };
         return Err(GenerateError::CodegenInlineValueOverStackBudget {
             document: model.name.clone(),
             value,
             bytes: held.bytes,
             budget,
             inline: keeps_inline,
+            unplaced,
             at: model.source_location.clone(),
         });
     }

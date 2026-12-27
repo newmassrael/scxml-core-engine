@@ -87,7 +87,12 @@ fn written(document: &str) -> (tempfile::TempDir, PathBuf) {
 /// the Rust it wrote, or the JSON records it refused with.
 fn generated(document: &str, extra: &[&str]) -> Result<String, Vec<String>> {
     let (dir, path) = written(document);
-    let out_dir = dir.path().join("out");
+    generated_in(dir.path(), &path, extra)
+}
+
+/// As [`generated`], for the document at `path` in the scratch directory `dir`.
+fn generated_in(dir: &Path, path: &Path, extra: &[&str]) -> Result<String, Vec<String>> {
+    let out_dir = dir.join("out");
     std::fs::create_dir(&out_dir).expect("an output directory");
     let run = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
         .arg("--workspace-root")
@@ -96,7 +101,7 @@ fn generated(document: &str, extra: &[&str]) -> Result<String, Vec<String>> {
         .args(["generate", "-l", "rust", "--no-format", "-o"])
         .arg(&out_dir)
         .args(extra)
-        .arg(&path)
+        .arg(path)
         .output()
         .expect("sce-codegen runs");
     let mut code = String::new();
@@ -277,6 +282,141 @@ fn a_payload_past_the_stack_is_refused_naming_its_event() {
             "the machine keeps its collections on the heap:\n{built}"
         );
     }
+}
+
+/// The `fix` of the one refusal `generate` gives `document` with `extra`, under
+/// `deploy` where there is one, or `None` where the record carries none.
+fn fix_offered(document: &str, deploy: Option<&str>, extra: &[&str]) -> Option<serde_json::Value> {
+    let beside = tempfile::tempdir().expect("a directory for the deployment");
+    let path = beside.path().join("deploy.yaml");
+    let mut args = extra.to_vec();
+    if let Some(text) = deploy {
+        std::fs::write(&path, text).expect("the deployment");
+        args.extend(["--deploy", path.to_str().expect("a UTF-8 path")]);
+    }
+    let records = generated(document, &args).expect_err("a payload past the stack is refused");
+    let record: serde_json::Value =
+        serde_json::from_str(the_refusal(&records)).expect("a record is JSON");
+    record.get("fix").cloned()
+}
+
+/// A deployment that places `big_frames.scxml` under the key `reader`, with
+/// `platform` beside its source.
+fn placed_as_reader(platform: &str) -> String {
+    format!(
+        "version: \"1.0\"\ntopology:\n  device:\n    machines:\n      reader:\n        \
+         source: big_frames.scxml\n        {platform}\n"
+    )
+}
+
+/// The refusal of a machine nothing places offers its `platform` as the repair,
+/// a program can read it, and it names the machine by the key its deployment
+/// gives it. Turns red when `unplaced` (`render_rust`,
+/// `sce-build/src/generator.rs`) is `None` for it, or when
+/// `apply_deploy_model_mutations` (`sce-build/src/lib.rs`) stops saying the key.
+#[test]
+fn a_machine_nothing_places_is_offered_its_platform() {
+    let offer = |machine: &str| {
+        Some(serde_json::json!({
+            "kind": "add_attribute",
+            "element": format!("machines.{machine}"),
+            "attr": "platform",
+        }))
+    };
+    assert_eq!(
+        fix_offered(FRAME_READER, None, &[]),
+        offer("big_frames"),
+        "with no deployment the machine is named as its document"
+    );
+    assert_eq!(
+        fix_offered(FRAME_READER, Some(&placed_as_reader("")), &[]),
+        offer("reader"),
+        "a deployment names it by its key"
+    );
+}
+
+/// A machine whose platform is stated is not offered one, on a microcontroller
+/// by the build or by the deployment, nor on a hosted system whose stack is too
+/// small. Turns red when `unplaced` (`render_rust`,
+/// `sce-build/src/generator.rs`) names a machine whose class is stated.
+#[test]
+fn a_machine_whose_platform_is_stated_is_offered_no_other() {
+    assert_eq!(
+        fix_offered(FRAME_READER, None, &["--platform-class", "mcu"]),
+        None
+    );
+    for platform in [
+        "platform: { class: mcu, os: bare_metal }",
+        "platform: { class: ap, os: linux, stack_budget: 2 }",
+    ] {
+        assert_eq!(
+            fix_offered(FRAME_READER, Some(&placed_as_reader(platform)), &[]),
+            None,
+            "{platform}"
+        );
+    }
+}
+
+/// A machine nothing places is offered no platform where the heap would not hold
+/// the payload either: its numbers alone are past the stack, 64 records of 64
+/// records of 64 numbers. Turns red when `unplaced` (`render_rust`,
+/// `sce-build/src/generator.rs`) stops asking whether the payload fits there.
+#[test]
+fn a_payload_no_heap_would_hold_is_offered_no_platform() {
+    let schema = |name: &str, import: &str, fields: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="{name}" sce:event-name="{}">
+{import}  <datamodel>
+{fields}  </datamodel>
+</scxml>
+"#,
+            name.replace('_', ".")
+        )
+    };
+    let import = |src: &str| {
+        format!("  <sce:import kind=\"event-schema\" src=\"{src}.scxml\" as=\"Part\"/>\n")
+    };
+    let field = |id: &str, ty: &str| {
+        format!("    <data id=\"{id}\" sce:type=\"{ty}\" sce:direction=\"in\"/>\n")
+    };
+    let sixty_four =
+        |ty: &str| -> String { (0..64).map(|at| field(&format!("part{at}"), ty)).collect() };
+    let (dir, path) = written(FRAME_READER);
+    for (name, text) in [
+        ("frame_row", schema("frame_row", "", &sixty_four("uint64"))),
+        (
+            "frame_sheet",
+            schema(
+                "frame_sheet",
+                &import("frame_row"),
+                &sixty_four("record:Part"),
+            ),
+        ),
+        (
+            "frame_book",
+            schema(
+                "frame_book",
+                &import("frame_sheet"),
+                &sixty_four("record:Part"),
+            ),
+        ),
+        (
+            "frame_arrived",
+            schema(
+                "frame_arrived",
+                &import("frame_book"),
+                &(field("id", "uint32") + &field("book", "record:Part")),
+            ),
+        ),
+    ] {
+        std::fs::write(dir.path().join(format!("{name}.scxml")), text).expect("a schema");
+    }
+    let records = generated_in(dir.path(), &path, &[]).expect_err("two MiB of numbers and an id");
+    let record: serde_json::Value =
+        serde_json::from_str(the_refusal(&records)).expect("a record is JSON");
+    assert_eq!(record.get("fix"), None, "{record}");
 }
 
 /// A machine that keeps its collections on the heap already is told the repairs

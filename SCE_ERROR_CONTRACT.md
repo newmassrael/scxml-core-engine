@@ -561,7 +561,7 @@ There is no fallback from `fix` to `expected`.
 
 | `kind` | Payload | Semantics |
 |---|---|---|
-| `add_attribute` | `element`, `attr` | Add the named attribute to the named element. For deploy.yaml errors, `element` is a dotted path (`machines.x.bindings.y`). Deterministic. |
+| `add_attribute` | `element`, `attr` | Add the named attribute to the named element. For an edit of the deployment, `element` is a dotted path (`machines.x.bindings.y`) and `attr` a key under it ([§3.1.1](#311-locating-the-edit)). Deterministic. |
 | `rename_duplicate` | `what`, `id` | The id `id` of kind `what` appears more than once; rename one occurrence. Under `validation/folded-code-identifier` the id is one name with another of its kind in snake_case, camelCase or PascalCase, or is no name in one of them; rename it wherever the document names it. Deterministic. |
 | `remove_fields` | `location`, `fields[]` | At the config path `location`, remove every key in `fields`. Deterministic. |
 | `replace_with` | `to` | Replace the value carried in the record's `actual` field with `to`. Emitted when exactly one legal replacement exists — e.g. `==` → `===` under strict equality, or a `<sce:import kind>` declaration corrected to the imported file's real kind. Deterministic. |
@@ -585,7 +585,20 @@ producer cannot ship the two readings of it from different sites.
 
 ### 3.1.1 Locating the edit
 
-Every `fix` names an edit the consumer performs on the document in
+An `add_attribute` whose `element` is a dotted path that begins with
+`machines.` names an edit of the deployment (`deploy.yaml`), whatever
+document `location` names: a document may be right and refused only for
+where it is built. `codegen/inline-value-over-stack-budget` stands on the
+statechart whose event is too large for a stack and asks for the
+`platform` of the machine, since a machine nothing places keeps its
+collections in itself and one placed on a hosted system keeps them on the
+heap. The machine is named by its key in the deployment, or by its
+document's name where the build was given none; `--platform-class ap` says
+the same to a build without a deployment. The record carries no `fix` where
+the machine's platform is stated, or where the heap would not hold the
+event either.
+
+Every other `fix` names an edit the consumer performs on the document in
 [`location.file`](#22-location-object), and every `actual` names a
 token the consumer looks for there — a record without a repair is still
 read by someone searching for the value it reports. Two properties make
@@ -861,7 +874,7 @@ references against a real document and drift silently.
 | `codegen/inline-chain-not-walkable` | `generate` | no | ADR 0225 D7 |
 | `codegen/inline-decode-codec-ambiguous` | `generate` | no | ADR 0140 |
 | `codegen/inline-decode-codec-not-in-set` | `generate` | no | ADR 0139 |
-| `codegen/inline-value-over-stack-budget` | `generate` | no | ADR 0086 §16.11 |
+| `codegen/inline-value-over-stack-budget` | `generate` | `add_attribute` | ADR 0086 §16.11 |
 | `codegen/mcu-class-kind-on-non-mcu-language` | `generate` | no |  |
 | `codegen/no-std-fs-load-not-supported` | `generate` | no | SCE Protocol-Synthesis RFC §5.J.2 |
 | `codegen/no-std-http-not-supported` | `generate` | no | SCE Protocol-Synthesis RFC §5.J.2 |

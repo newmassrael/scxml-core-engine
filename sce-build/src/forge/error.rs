@@ -10360,6 +10360,10 @@ pub enum GenerateError {
     /// machine's name; `value` the value and its largest part, by name, type
     /// and bytes; `bytes` what the value reserves at least; `budget` the
     /// stack; `inline` whether the machine keeps its collections in itself;
+    /// `unplaced` the machine by its key in the deployment (its name, where
+    /// there is none), where it does so only because nothing states its
+    /// platform and the heap would hold the payload, so a `platform:` of the
+    /// machine is what repairs it, and `None` otherwise;
     /// `at` the document's `<scxml>` element, when the model knows where it is
     /// written.
     #[error(
@@ -10375,6 +10379,7 @@ pub enum GenerateError {
         bytes: u64,
         budget: u64,
         inline: bool,
+        unplaced: Option<String>,
         at: Option<SourceLocation>,
     },
 

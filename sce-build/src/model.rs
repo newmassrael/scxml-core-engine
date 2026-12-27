@@ -6035,6 +6035,14 @@ pub struct SCXMLModel {
     #[cfg_attr(test, schemars(skip))]
     pub platform_class: Option<crate::mesh::deploy::PlatformClass>,
 
+    /// The key the deployment this model is generated for places the machine
+    /// under (`DeployConfig::machine_key_for`), which a refusal that asks for a
+    /// key of its entry names it by. Set beside [`Self::platform_class`], and
+    /// `None` with no deployment.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub deployed_as: Option<String>,
+
     /// docs/adr/0086, section 16.11: the `platform.stack_budget` of the
     /// machine this model is generated for, in bytes: the stack the threads
     /// that run it are given, which no value a Rust machine holds whole in a
