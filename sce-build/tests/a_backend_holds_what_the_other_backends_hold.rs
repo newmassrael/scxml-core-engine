@@ -471,6 +471,13 @@ const ACCEPTED: &[(Language, &str, Why)] = &[
     (Language::Kotlin, "host Mesh core over `store`", Why::Design(STORE_CORE)),
     (Language::Python, "host Mesh core over `store`", Why::Design(STORE_CORE)),
     (Language::Swift, "host Mesh core over `store`", Why::Design(STORE_CORE)),
+    // The HTTP API binding (docs/adr/0238, step 8): the Rust host core's alone.
+    (Language::C11, "host Mesh core over `http_api`", Why::Design(HTTP_API_CORE)),
+    (Language::Cpp, "host Mesh core over `http_api`", Why::Design(HTTP_API_CORE)),
+    (Language::Go, "host Mesh core over `http_api`", Why::Design(HTTP_API_CORE)),
+    (Language::Kotlin, "host Mesh core over `http_api`", Why::Design(HTTP_API_CORE)),
+    (Language::Python, "host Mesh core over `http_api`", Why::Design(HTTP_API_CORE)),
+    (Language::Swift, "host Mesh core over `http_api`", Why::Design(HTTP_API_CORE)),
     // Swift, which is decided at every site that decides per backend and writes a
     // statechart in part. Every entry below closes as its emitter grows, and the
     // stale check removes it then; the list is what is left of the backend.
@@ -571,6 +578,12 @@ const VIEW_LANE: &str =
 const STORE_CORE: &str =
     "the store binding is carried by the Rust host core, the one core that keeps a keyed pool; \
      every other backend refuses it as mesh/codegen-unsupported-transport (docs/adr/0182)";
+
+/// The HTTP API binding is carried by one host core (`mesh::transport::host_core_languages`).
+const HTTP_API_CORE: &str =
+    "the HTTP API binding is a server's, and the Rust host core is the one a server is generated \
+     on: a request is a run of a keyed pool, answered once the write of it is durable; every other \
+     backend refuses the binding as mesh/codegen-unsupported-transport (docs/adr/0238, step 8)";
 
 /// Swift writes the Forge kinds in part (`codegen_matrix::ships_in_part`).
 const SWIFT_NO_FORGE: &str =
