@@ -15,8 +15,9 @@
   names none.
 - Built: step 1 with this record (2026-12-17); step 2 on 2026-12-24 ("Decided while building step 2"); step 3 on
   2026-12-24 ("Decided while building step 3"), its repository rules held without Bazel and run by none yet; step 7 on
-  2026-12-25 ("Decided while building step 7"), before steps 4 to 6, which wait for ADR 0237 step (b). Step 8 is decided
-  ("Decided while building step 8", 2026-12-26), which amends D4, and not built.
+  2026-12-25 ("Decided while building step 7"), before steps 4 to 6, which waited for ADR 0237 step (b); step 4 on
+  2026-12-28 ("Decided while building step 4"); the first landing of step 5 on 2026-12-28 ("Decided while building step
+  5"). Step 8 is decided ("Decided while building step 8", 2026-12-26), which amends D4, and not built.
 
 ## Context
 
@@ -269,6 +270,8 @@ Each step lands with the test that is red without it.
 5. **The Rust lane and SCE as a module** (D2 first bullet, D5). *Accepted when*: `tests/bazel_consumer` holds a Rust
    consumer that builds, through `bazel_dep` and `local_path_override`, a generated machine calling a seam over a
    body, and `scripts/smoke_bazel_consumer.sh` builds and runs it; the C and C++ consumers build unchanged.
+   Tests: the part `rust` of that smoke, which the gate `bazel-trees` runs;
+   `sce-build/tests/a_rust_library_of_a_document_is_what_the_generator_writes.rs`.
 6. **Visibility** (D2, second bullet). *Accepted when*: a fixture target written by hand that depends on a machine's or
    on a body's target fails analysis on its visibility, and a statechart that calls an undeclared seam fails to build.
 7. **The composition root** (D1). *Accepted when*: the suite of `tests/server` runs against the server program generated

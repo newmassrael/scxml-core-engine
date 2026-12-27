@@ -20,6 +20,13 @@
 # inputs by a digest. A stale one is said to be stale here, with what writes it again,
 # since crate_universe's own words name neither.
 #
+# Then the module as another repository takes it (docs/adr/0238, D5 and order step 5):
+# scripts/smoke_bazel_consumer.sh rust, a consumer of its own whose build takes this
+# checkout as its module and runs a generated machine over the body of a seam. It is
+# judged here because what it builds first is the generator, so what starts this gate
+# is what can break it. It builds the generator once more: under another module's build
+# each file of this one has another path, and Bazel keeps none of the first build.
+#
 # Bazel is the pinned release (`SCE_BAZEL_VERSION` of scripts/lib/bazel_pins.sh),
 # found by `sce_bazel_select`: the host image's at BAZEL_ROOT, where the gate
 # runs, or the one bx installs on a build machine
@@ -43,6 +50,8 @@ sce_bazel_select
 command -v bazel >/dev/null 2>&1 \
     || sce_gate_cannot_run "no Bazel on this machine (the host image holds the pinned one at BAZEL_ROOT; bx installs it as [platform.linux.tools.bazel] of bx.toml)"
 
+sce_gate_on_exit "bazel shutdown >/dev/null 2>&1 || true"
+
 # What crate_universe resolved, held to what it was resolved from. The hub is all that
 # is fetched, which the build below needs in any case. A fetch that ends otherwise is
 # the build's to say, which meets the same.
@@ -64,8 +73,6 @@ BAZEL_TREE_TESTS="//:every_tree_is_the_committed_tree"
 # Every tree the root package declares, a committed one and any other.
 BAZEL_TREES="//:every_tree"
 
-sce_gate_on_exit "bazel shutdown >/dev/null 2>&1 || true"
-
 sce_gate_step "Bazel $SCE_BAZEL_VERSION: bazel test $BAZEL_TREES $BAZEL_TREE_TESTS"
 status=0
 bazel test --symlink_prefix=/ --lockfile_mode=off --keep_going --test_output=errors \
@@ -80,4 +87,15 @@ case "$status" in
     3) sce_gate_fail "an action of a tree wrote a file other than the committed one (the failing diff_test is above)" ;;
     4) sce_gate_fail "$BAZEL_TREE_TESTS names no test the module declares" ;;
     *) sce_gate_cannot_run "Bazel ended with status $status before it judged the trees (its output is above)" ;;
+esac
+
+# One Bazel server at a time: the consumer's build has a server of its own.
+bazel shutdown >/dev/null 2>&1 || true
+sce_gate_step "a consumer's build that takes this checkout as its module"
+status=0
+bash scripts/smoke_bazel_consumer.sh rust || status=$?
+case "$status" in
+    0) sce_gate_step "the consumer's machine ran over its seam's body" ;;
+    3) sce_gate_cannot_run "the consumer smoke found no Bazel to run" ;;
+    *) sce_gate_fail "the consumer that takes this checkout as its module did not build or run (its output is above)" ;;
 esac

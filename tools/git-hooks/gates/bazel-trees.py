@@ -16,13 +16,18 @@
 # sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs; this
 # is the run of what those two hold without Bazel.
 #
+# It then builds and runs a consumer that takes this checkout as its module
+# (scripts/smoke_bazel_consumer.sh rust; docs/adr/0238, D5 and order step 5), whose
+# first work is the generator again.
+#
 # `cost_s` is an ESTIMATE, absent from COST_MEASURED: the gate has no timed run
 # on a build host. A cold run fetches the Rust release and every crate of
 # Cargo.lock the generator links, and compiles them and the generator, as a cold
 # cargo build of the generator does, before it runs the generations. Those of the
 # trees whose files are declared are seconds; what the thousands of the trees
 # materialized whole take is not measured either. The hosted jobs of 2026-12-26 took
-# 689 to 932 seconds. Time `scripts/gate bazel-trees` on a build host and date it
+# 689 to 932 seconds, for the trees alone; the consumer's build is priced as another
+# such run. Time `scripts/gate bazel-trees` on a build host and date it
 # here.
 {
     "workflows": ["bazel-trees.yml"],
@@ -38,8 +43,8 @@
                "of the generator and its crates from a cold output base, "
                "which shares nothing with the cargo builds of the push's "
                "other gates. bazel-trees.yml runs it after landing.",
-    "cost_s": 1500,
-    "summary": "every tree Bazel generates is built, and is its committed tree",
+    "cost_s": 1900,
+    "summary": "every tree Bazel generates is its committed tree, and a consumer builds with the module",
     # What the run reads, which the workflow's `paths:` lists, as
     # `ci-only-coverage` holds: the module and its settings, every BUILD file
     # and rule, the pins, crate_universe's manifests and lock, the crates the
@@ -52,6 +57,14 @@
               # The module this one takes for its own builds alone, which every
               # build of this one resolves.
               "tests/seam_deployment/MODULE.bazel",
+              # The consumer that takes this checkout as its module: the smoke
+              # that writes it, its package, and the documents and the body
+              # it is given from the crate that runs the same machine.
+              "scripts/smoke_bazel_consumer.sh",
+              "tests/bazel_consumer/rust/**",
+              "tests/seam_consumer/documents/dispenser.scxml",
+              "tests/seam_consumer/documents/kiosk.scxml",
+              "tests/seam_consumer/src/cup_dispenser.rs",
               "Cargo.toml", "Cargo.lock", "cargo-bazel-lock.json",
               "sce-build-wasm/Cargo.toml",
               "sce-forge-goldens/Cargo.toml", "sce-repository-tests/Cargo.toml",
