@@ -289,6 +289,20 @@ fn a_client_that_has_to_prove_a_person_is_refused_where_its_core_cannot() {
             std::fs::copy(entry.path(), copy).expect("a document copied");
         }
     }
+    // The suite's client takes what it is sent and sends nothing, so it is written no peer table:
+    // the guest of this test comes in.
+    let guest = documents.join("client.scxml");
+    let takes = std::fs::read_to_string(&guest).expect("the client's document");
+    let opening = r#"  <state id="taking">
+"#;
+    assert!(takes.contains(opening), "{takes}");
+    let comes_in = r##"  <sce:import kind="event-schema" src="club_enter.scxml" as="Enter"/>
+  <state id="taking">
+    <onentry>
+      <send target="#club" event="club.enter"><param name="key" expr="'front'"/></send>
+    </onentry>
+"##;
+    std::fs::write(&guest, takes.replace(opening, comes_in)).expect("the guest's document written");
     let authored = std::fs::read_to_string(repo_root().join(CLUB)).expect("the deployment");
     let code_of = |proof: &str, language: &str| {
         let directory = scratch.path().join("deployments").join(proof);
