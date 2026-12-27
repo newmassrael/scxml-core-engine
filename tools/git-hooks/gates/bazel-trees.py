@@ -18,7 +18,8 @@
 #
 # It then builds and runs a consumer that takes this checkout as its module
 # (scripts/smoke_bazel_consumer.sh rust; docs/adr/0238, D5 and order step 5), whose
-# first work is the generator again.
+# first work is the generator again, and has Bazel refuse the targets that consumer may
+# not have (D2, order step 6).
 #
 # `cost_s` is an ESTIMATE, absent from COST_MEASURED: the gate has no timed run
 # on a build host. A cold run fetches the Rust release and every crate of

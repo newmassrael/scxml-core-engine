@@ -274,6 +274,10 @@ Each step lands with the test that is red without it.
    `sce-build/tests/a_rust_library_of_a_document_is_what_the_generator_writes.rs`.
 6. **Visibility** (D2, second bullet). *Accepted when*: a fixture target written by hand that depends on a machine's or
    on a body's target fails analysis on its visibility, and a statechart that calls an undeclared seam fails to build.
+   Tests: the part `rust` of `scripts/smoke_bazel_consumer.sh`, which adds the targets of
+   `tests/bazel_consumer/rust/refused.BUILD` to the consumer's package and has Bazel refuse each for its reason;
+   `the_smoke_has_refused_what_no_target_may_name` and `a_statechart_whose_seam_is_not_declared_is_refused` of
+   `sce-build/tests/a_rust_library_of_a_document_is_what_the_generator_writes.rs`.
 7. **The composition root** (D1). *Accepted when*: the suite of `tests/server` runs against the server program generated
    from its `deploy.yaml` with the same tests and counts as against the program written there by hand, which is then
    removed; every row of `docs/SCE_SERVER_DEPLOY.md` section 1 says which key or value of the declaration gives it; and
@@ -450,11 +454,27 @@ In two landings. The first is the Rust lane, SCE as a module and the consumer th
    of a kind that names another crate (a link's, the mesh's) does not compile here, until those are targets.
 6. **The consumer is judged with the generator.** Its build makes the generator first, so `bazel-trees`, which every
    source of it starts, runs that part of the smoke, and `embed-vendor` the C and C++ ones, given a generator as before.
-7. **The module commits what its crates resolve to.** crate_universe resolves in the root module alone, so the build of a
-   module that takes this one reads a file: `cargo-bazel-lock.json`, which the landing queue derives from `Cargo.lock`
-   (ADR 0237, the amendment of 2026-12-28). The hub is `sce_crates`, the name of the module's own that D5 asks for.
+7. **The module commits what its crates resolve to.** crate_universe resolves in the root module alone, so the build of
+   a module that takes this one reads a file: `cargo-bazel-lock.json`, which one action derives from
+   `Cargo.lock` (ADR 0237, the amendment of 2026-12-28). The hub is `sce_crates`, the name of the module's own that D5
+   asks for.
 8. **A consumer's build has its own Rust.** The rules read a toolchain's settings in the root module alone, so SCE's pin
    does not reach a consumer, which declares the release it wants or gets the default of rules_rust.
+
+## Decided while building step 6 (2026-12-28)
+
+1. **What is refused is refused beside what is built.** The targets written by hand stand in the package of the
+   libraries they name, where Bazel would let any target name a library a rule made there. That the machine, the unit it
+   is compiled from and the body are refused to them is what item 3 of step 5 rests on, so each is asked for, and Bazel
+   has to say that the library is not visible to it. They are added after the program has run, so the package they are
+   added to is one that builds.
+2. **An undeclared seam fails where the machine is generated.** The action is given the documents of the libraries the
+   statechart declares, and the generator reads an import from the directory of the path it is given, not from that of
+   the file a link names, so the seam's document standing beside the statechart changes nothing. It fails before there
+   is a unit to compile, and says which import has no file.
+3. **A deployment's own server is the edge step 5 still owes.** `sce_program` is the rule a program names its machines
+   and bodies to until `sce_deployment` makes that program (the second landing of step 5), and the narrower edge of D2,
+   a body to the verdict and the deployment that names it, comes with it.
 
 ## Decided while building step 7 (2026-12-25)
 

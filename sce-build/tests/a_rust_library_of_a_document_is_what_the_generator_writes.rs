@@ -9,8 +9,10 @@
 //   the libraries it imports alone, writes the one file the rule names, and that file
 //   names no crate but the runtimes the rule gives it and no unit but those its imports
 //   compile (`each_library_is_one_unit_that_names_what_the_rule_gives_it`);
-// - a statechart whose seam has no library is not generated
-//   (`a_statechart_whose_seam_is_not_declared_is_refused`);
+// - a statechart whose seam has no library is not generated, though the seam's document
+//   stands beside its own (`a_statechart_whose_seam_is_not_declared_is_refused`), and the
+//   smoke has Bazel refuse that and a target written by hand over each library no such
+//   target may name (`the_smoke_has_refused_what_no_target_may_name`, order step 6);
 // - the number of a bound moves the machine that imports the seam too, which is why the
 //   rule hands it on (`a_limit_of_a_seam_moves_the_machine_that_imports_it`);
 // - the body's crate names every unit of its interfaces where the rule writes them, and
@@ -30,6 +32,13 @@ use regex::Regex;
 const RULES: &str = "tools/bazel/generated_library.bzl";
 const PACKAGE: &str = "tests/bazel_consumer/rust";
 const SMOKE: &str = "scripts/smoke_bazel_consumer.sh";
+
+/// The targets the smoke adds to the package once its program has run, each of which
+/// Bazel has to refuse.
+const REFUSED: &str = "tests/bazel_consumer/rust/refused.BUILD";
+
+/// What the generator says of a seam it is given no document of.
+const UNDECLARED: &str = "<sce:import src=\"dispenser.scxml\">: file not found";
 
 /// The files the smoke gives the package from the crate that runs the same machine, by
 /// the place each has in the package.
@@ -93,7 +102,12 @@ fn between<'a>(text: &'a str, opens: &str, closes: &str) -> Option<&'a str> {
 
 /// Each call of `rule` in the package's BUILD file, by the name of its target.
 fn targets(rule: &str) -> BTreeMap<String, String> {
-    let build = read(&format!("{PACKAGE}/BUILD.bazel"));
+    calls(&format!("{PACKAGE}/BUILD.bazel"), rule)
+}
+
+/// Each call of `rule` in `file`, by the name of its target.
+fn calls(file: &str, rule: &str) -> BTreeMap<String, String> {
+    let build = read(file);
     let found: BTreeMap<String, String> = build
         .split(&format!("\n{rule}(\n"))
         .skip(1)
@@ -103,7 +117,7 @@ fn targets(rule: &str) -> BTreeMap<String, String> {
             (name.to_string(), format!("{call}\n"))
         })
         .collect();
-    assert!(!found.is_empty(), "{PACKAGE} declares no {rule}");
+    assert!(!found.is_empty(), "{file} declares no {rule}");
     found
 }
 
@@ -188,16 +202,23 @@ fn generated(
         std::fs::create_dir_all(place.parent().expect("a directory")).expect("made");
         std::fs::copy(repo_root().join(source), &place).expect("copied");
     }
-    let out = package.path().join("out");
-    std::fs::create_dir(&out).expect("made");
+    run(&package.path().join(&library.document), limits)
+}
 
+/// Runs the generator on the document at `document` with the rule's arguments and
+/// `limits`. Answers what the run said where it failed, and otherwise what it wrote.
+fn run(
+    document: &Path,
+    limits: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let out = tempfile::tempdir().expect("a directory");
     let rules = read(RULES);
     let arguments = quoted(between(&rules, "\n_ARGUMENTS = [", "]").expect("the arguments"));
     let mut command = Command::new(env!("CARGO_BIN_EXE_sce-codegen"));
     for argument in &arguments {
         match argument.as_str() {
-            "{src}" => command.arg(package.path().join(&library.document)),
-            "{out}" => command.arg(&out),
+            "{src}" => command.arg(document),
+            "{out}" => command.arg(out.path()),
             other => command.arg(other),
         };
     }
@@ -208,7 +229,7 @@ fn generated(
     if !ran.status.success() {
         return Err(String::from_utf8_lossy(&ran.stderr).into_owned());
     }
-    Ok(std::fs::read_dir(&out)
+    Ok(std::fs::read_dir(out.path())
         .expect("a directory")
         .map(|entry| {
             let path = entry.expect("an entry").path();
@@ -305,13 +326,79 @@ fn each_library_is_one_unit_that_names_what_the_rule_gives_it() {
 
 /// Turns red if a statechart is generated though the rule gave it no document of the seam
 /// it calls, which would leave an undeclared seam for the compiler to find, or for nobody.
+/// An action's documents are links to the files of the package, where the seam's stands
+/// beside the statechart's, so it turns red as well if an import is read beside the file
+/// a link names.
 #[test]
 fn a_statechart_whose_seam_is_not_declared_is_refused() {
     let library = libraries()["kiosk"].clone();
     let alone = BTreeSet::from([library.document.clone()]);
     let said = generated(&library, &alone, &BTreeMap::new())
         .expect_err("a statechart is generated without its seam");
-    assert!(said.contains("dispenser.scxml"), "{said}");
+    assert!(said.contains(UNDECLARED), "{said}");
+
+    #[cfg(unix)]
+    {
+        let action = tempfile::tempdir().expect("a directory");
+        let link = action.path().join("kiosk.scxml");
+        let file = repo_root().join("tests/seam_consumer/documents/kiosk.scxml");
+        assert!(file.with_file_name("dispenser.scxml").is_file());
+        std::os::unix::fs::symlink(&file, &link).expect("linked");
+        let said = run(&link, &BTreeMap::new())
+            .expect_err("a statechart is generated with a seam its action is not given");
+        assert!(said.contains(UNDECLARED), "{said}");
+    }
+}
+
+/// Turns red if a machine or a body of the program has no target written by hand over it
+/// among those the smoke adds, a machine's unit included, if the statechart added without
+/// its seam declares one, or if the smoke does not have each refused for its own reason.
+#[test]
+fn the_smoke_has_refused_what_no_target_may_name() {
+    let rules = read(RULES);
+    let generation =
+        between(&rules, "\n_GENERATION = \"", "\"").expect("what a generation's name ends in");
+    let mut hidden = BTreeSet::new();
+    for program in targets("sce_program").values() {
+        for machine in named(program, "machines") {
+            hidden.insert(format!("{machine}{generation}"));
+            hidden.insert(machine);
+        }
+        hidden.extend(named(program, "bodies"));
+    }
+
+    let smoke = read(SMOKE);
+    let refused = |target: &str, said: &str| {
+        let line = format!("    expect_refused consumer_module //kiosk:{target} {said}\n");
+        assert!(smoke.contains(&line), "{SMOKE} has no {line}");
+    };
+    let mut over = BTreeSet::new();
+    for (target, call) in calls(REFUSED, "filegroup") {
+        for library in named(&call, "srcs") {
+            refused(
+                &target,
+                &format!("\"//kiosk:{library}' is not visible from\""),
+            );
+            over.insert(library);
+        }
+    }
+    assert_eq!(over, hidden, "{REFUSED}");
+
+    for (target, call) in calls(REFUSED, "sce_generated_library") {
+        assert!(
+            call.contains("    statechart = \"documents/kiosk.scxml\",\n"),
+            "{target} is another statechart than the one that calls the seam"
+        );
+        assert!(named(&call, "imports").is_empty(), "{target} declares one");
+        refused(&target, &format!("'{UNDECLARED}'"));
+    }
+    let added = smoke
+        .find("/tests/bazel_consumer/rust/refused.BUILD\" >> ")
+        .expect("the smoke adds them");
+    let ran = smoke
+        .find("    run_probe consumer_module //kiosk:serve\n")
+        .expect("the smoke runs the program");
+    assert!(ran < added, "the program is built without them");
 }
 
 /// Turns red if the machine's text no longer moves with the number of the seam's bound: the

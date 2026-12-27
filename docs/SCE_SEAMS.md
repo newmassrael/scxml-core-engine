@@ -1146,7 +1146,7 @@ sce_program(
 - The body's crate declares the module `generated` with the units of its interfaces, as the crate the judge reads does,
   and the build writes them at the directory `generated` names.
 - A library can be named to these macros alone. Another target that depends on one is refused, in the same package too
-  (ADR 0238, D2).
+  (ADR 0238, D2), as the smoke has it for each target of `tests/bazel_consumer/rust/refused.BUILD`.
 - The documents a library may be generated from are files of a package. A standard document (`sce:std/...`) has no
   library yet, and neither has a kind whose unit names more than the runtimes, as a link's does.
 

@@ -45,7 +45,10 @@
 # documents and the body of tests/seam_consumer, declared as a machine, the interface
 # of the seam it calls, a body and a program, whose generations run the generator its
 # own build builds. It names no Rust release, so it builds with the one rules_rust
-# gives a root module that names none. SCE's module pins its Rust and its crates for
+# gives a root module that names none. Bazel then has to refuse what D2 leaves no edge
+# for (order step 6): a target written by hand over the machine, its unit or the body,
+# and the statechart with its seam undeclared, each a target of
+# tests/bazel_consumer/rust/refused.BUILD. SCE's module pins its Rust and its crates for
 # Linux hosts alone, so elsewhere this part is not built, which the verdict line says.
 #
 # SCE_BAZEL_SODIUM_PREFIX, when set, names the prefix of an installed libsodium:
@@ -225,7 +228,7 @@ expect_refused() {
     fi
 }
 # rust_consumer: the consumer that takes this checkout as its module `sce`, built and
-# run. Its settings are the module's own share of a machine, which Bazel reads from
+# run, and what it has to be refused. Its settings are the module's own share of a machine, which Bazel reads from
 # the root module alone.
 rust_consumer() {
     if [[ "$(uname -s)" != Linux ]]; then
@@ -253,6 +256,11 @@ local_path_override(
 )
 EOF
     run_probe consumer_module //kiosk:serve
+    cat "${SCE_ROOT}/tests/bazel_consumer/rust/refused.BUILD" >> "${dir}/kiosk/BUILD.bazel"
+    expect_refused consumer_module //kiosk:machine_by_hand "//kiosk:kiosk' is not visible from"
+    expect_refused consumer_module //kiosk:unit_by_hand "//kiosk:kiosk_generation' is not visible from"
+    expect_refused consumer_module //kiosk:body_by_hand "//kiosk:cups' is not visible from"
+    expect_refused consumer_module //kiosk:seam_undeclared '<sce:import src="dispenser.scxml">: file not found'
     (cd "${dir}" && bazel shutdown >/dev/null 2>&1) || true
 }
 
