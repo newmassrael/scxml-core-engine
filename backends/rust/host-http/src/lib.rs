@@ -176,7 +176,19 @@ pub struct NetworkTransport {
     policy: DestinationPolicy,
     settings: NetworkSettings,
     tls: Arc<ClientConfig>,
-    runtime: tokio::runtime::Runtime,
+    /// There until the transport is dropped, which lets go of it without waiting for it.
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+/// A transport may be dropped by a task of its host's runtime, as the last holder of what a server
+/// serves is, and there a runtime dropped as it is panics, since its drop waits for its threads.
+/// Nothing of this one is left to wait for: an exchange runs under a borrow of the transport.
+impl Drop for NetworkTransport {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
 }
 
 impl NetworkTransport {
@@ -197,7 +209,7 @@ impl NetworkTransport {
             policy,
             settings,
             tls,
-            runtime,
+            runtime: Some(runtime),
         })
     }
 
@@ -390,6 +402,8 @@ impl Transport for NetworkTransport {
         let (destination, outgoing) = self.judge(request)?;
         let total = self.settings.timeouts.total;
         self.runtime
+            .as_ref()
+            .expect("the runtime is held until the transport is dropped")
             .block_on(async {
                 tokio::time::timeout(total, self.carry(destination, outgoing))
                     .await
@@ -520,6 +534,22 @@ mod tests {
         let config = client_tls(&[], Arc::clone(&narrowed)).expect("the platform's verifier");
         assert!(Arc::ptr_eq(config.crypto_provider(), &narrowed));
         assert_eq!(names(config.crypto_provider()), vec![NamedGroup::secp256r1]);
+    }
+
+    /// A transport is dropped by a task of its host's runtime as well as by a thread of its own.
+    /// Red if its drop waits for the runtime it holds, which panics there.
+    #[test]
+    fn a_transport_is_dropped_by_a_task_of_its_hosts_runtime() {
+        let transport = NetworkTransport::new(
+            DestinationPolicy::public_internet(),
+            NetworkSettings::default(),
+            sce_rust_tls::default_provider(),
+        )
+        .expect("a transport");
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("the host's runtime")
+            .block_on(async move { drop(transport) });
     }
 
     /// docs/adr/0150, D1: a transport reads a body and a head to the named
