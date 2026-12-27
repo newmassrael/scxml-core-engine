@@ -12,6 +12,9 @@
 - Date: 2026-11-22
 - Amended 2026-12-17 by D11 (the node hosts the machine its page is written against and serves its port), which
   fills what D7 left to the node; ADR 0152 D7 is the value its port presents.
+- Amended 2026-12-27, and accepted that day before any code it is of: a page brings the proof of a person ADR 0116 has a
+  generated server judge, and a person signs out (section "Amendment of 2026-12-27"; D1, D5, D6 and D11). It moves ADR
+  0116 (an authentication asked for anew) and ADR 0113 (an instance that leaves, and who chooses its lease and count).
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: the wasm32 target is the Rust lane, not another backend; the
   contract is general; what is special to one application stays in the application.
@@ -289,6 +292,300 @@ Each step lands with a test that fails without it.
    (`PersistentPolicy::published`).
 
 Steps 3 and 4 need ADR 0113 step 4.
+
+## Amendment of 2026-12-27: a page brings the proof of a person
+
+ADR 0116 has a generated server judge the proof of a person. No client SCE generates can bring one, so a deployment that
+requires it (`members.person.proof: required`) serves nobody through SCE's own page. This is the client's half: the core
+of D1, and the browser's shell over it. The native shell over the same core lands after it; the C++ client core (ADR
+0181) refuses the word by name (point 11).
+
+### The textbook structure
+
+- **The core knows no provider.** To it a proof is bytes for an offer. What makes them, an authorization code with PKCE
+  (RFC 6749 section 4.1, RFC 7636), is the shell's, as the key and the store are. A passkey is another shell's proof.
+- **One transaction of authorization, kept whole.** RFC 9700 section 2.1 binds `state`, `nonce` and the PKCE verifier to
+  one transaction of one user agent. That transaction is a row of the node's store, not the memory of a page.
+- **An exchange may be repeated, a code may not.** So the proof is sent again as it is until the server says what became
+  of it, and only the server says that.
+- **Who stands behind an incarnation is the server's to say, each time a node starts.** What a store kept for a person is
+  shown to nobody on the store's word alone.
+
+### What is decided
+
+**1. The node joins for a person when the page asks, and not before.** The generated settings say what the deployment
+says, `required` or `accepted`. Under `required`, a node whose store holds no incarnation makes no exchange: no offer is
+spent on a page nobody signs in at, and no address grows stale on the screen. It tells `person_needed` as it starts, so
+a page opened for the first time knows that it has to ask. The page calls `node.signIn()` and is answered the address to
+send the person to. The node never navigates. It is one call for the first person and for the next: a node that already
+stands, for nobody or for a person, goes on under what it holds until the new proof is confirmed (ADR 0116, D2).
+
+**2. The trip is a row of the store.** Beside the incarnation, and not in its place, the store's membership keeps
+`proving`: the nonce of the join, the incarnation offered, `state` and the PKCE verifier, and once the person is back the
+code. Each step of it is one transaction that reads the row it changes:
+
+| Step | Written, if | |
+|---|---|---|
+| ask | no trip stands, or its offer's time has passed, or a fresh sign-in is asked and it is of none (point 9) | the nonce of the join |
+| offered | the row waits on that join | the incarnation, `state`, the verifier |
+| returned | the row's `state` is the one that came back | the code, and `iss` where one came; `state` is gone |
+| confirmed | the row is of that incarnation | the incarnation becomes the store's and the row goes; what was kept under the one before is deleted (D6), if any |
+| refused | the row is of that incarnation | the code, the verifier and `state` go, the offer stays |
+| ended | the row is of that incarnation | the row goes |
+
+The store takes no event before *confirmed* (`PAccept` asks for an incarnation): what a person does before they are known
+is not sent for whoever comes.
+
+**3. No tab owns the trip.** This is the answer to several tabs. `signIn()` in a second tab finds the row and is
+answered the same address, so there is one offer, one `state` and one verifier however many ask, and none is overwritten.
+A tab that is closed on the trip leaves nothing to release: the row stands, the person returns into any tab of the
+browser, or asks again in another and is given the same address. A lock would need an owner that can die on the trip and
+a bound to take it from them. If two tabs both leave, the first return spends the `state`; the second is told `stale`,
+and that tab is as signed in as the other by what the node publishes. After a refusal the next address has a `state` and
+a verifier of its own.
+
+*One `state` in two tabs is no weaker against a forged return.* What `state` proves is that the browser a return comes
+into is the one the request left from (RFC 6749 section 10.12), and the two tabs are that one browser: they share the
+origin, the store and the key, and either could read the other's value if it had its own. Whoever forges a return is
+outside it, and has to know the value, which is 256 bits of the platform's random source, written nowhere but in the
+store of this origin and in the request to the provider. A second tab puts the same bytes into a second request to the
+same provider, as a reload of the first does. It gives a forger no second value to hit and no second try: the row is one,
+its `state` is compared and removed in one transaction, and the first return that matches ends it for both. And a return
+that did carry it would still bring a code whose token must state this offer's challenge as its `nonce` and whose
+redemption needs this row's verifier, so another person's code signs nobody in.
+
+An address is good while its offer is. The server gives `login_ms` with what a person signs in with, as the member
+`offer_ms` beside `parameters`; `signIn()` answers the row's address until that has passed since the offer came, by the
+page's clock, and asks for a new offer after it. An earlier renewal would take the verifier from a tab that is on its
+trip. Whoever returns too late is told `offer_ended`: a wrong clock or a slow person costs a second trip, not a wrong
+answer. While a code waits for its answer `signIn()` answers what becomes of that one.
+
+**4. The return is read by the node, and first.** `takeRedirect()` of the module, one synchronous call the page makes
+before any other script of its own, reads the query of the address and replaces the address and the entry of the history
+by the same one without it. The page gives what it answered to `startNode`. The page has to make the call because no
+module runs before it is called; what is taken, and that it is gone from the address, is the module's. The page of the
+redirect is served with `Referrer-Policy: no-referrer`, which is the operator's to set and is said in the deployment
+guide.
+
+`state` is compared in the transaction above. `iss` is carried as it came and is judged by the server, before its first
+call (RFC 9207 asks the check of whoever knows the issuer, and here that is the server alone). An answer without a code
+spends the `state` and keeps the offer: `access_denied` is told as `cancelled`, any other as `not_signed_in` with the
+error's code of RFC 6749 section 4.1.2.1. `error_description` is text of whoever made the address and is dropped.
+
+**5. What is sent.** The join announces the proof (`Sce-Mesh-Joining: proof`); the core computes the challenge from the
+offer and gives it to the shell, which writes it as the `nonce`. The proof goes as the body of the exchange that names
+the offer, a JSON object of `code`, `code_verifier` and `iss`. Both are exchanges of the lane that carries, since the
+other may be holding a poll under the incarnation that stands. Nothing else is carried in them, and no exchange names an
+offer without a proof.
+
+**6. What the page is told.** Events, each published to every page of the origin, and none closes the link:
+
+| Tell | When | What the node does |
+|---|---|---|
+| `person_needed` | as it starts, where a proof is `required` and the store holds no incarnation and no code; or the server answered a join `proof_required` | waits for `signIn()` |
+| `signed_in` | the confirmation is in the store; and, in a node that starts under a person's incarnation, the server's first `200` under it | goes on under the incarnation, and shows (point 7); `joined` is told as before |
+| `cancelled`, `not_signed_in` | the return carried no code | waits for `signIn()` |
+| `stale` | the return's `state` is no trip's | nothing; told to the page that returned alone |
+| `proof_refused` | `401 invalid_proof` | drops the code; waits for `signIn()` |
+| `not_fresh` | `401 not_fresh`: the proof is good and of an authentication older than was asked for (point 9) | the same |
+| `provider_away` | `503` to a proof, once until it ends otherwise | sends the same proof again after `Retry-After` |
+| `offer_ended` | `412` to a proof | drops the trip; waits for `signIn()` |
+| `person_ended` | an incarnation that was confirmed by a proof is over, `by` the page's clock, the server or the next confirmation | point 8 |
+| `signed_out` | `signOut()` let go of it | point 9 |
+
+`signed_in` says for how long, `for_ms`, a duration, so that a page offers the next sign-in before the time ends under an
+open form. The server gives `person_ttl_ms` as the member `person_ms` beside `offer_ms`, and the node counts it from when
+it first sent the proof, which is before the server counted, so a page is told a little less and never more. A page that
+opens while another speaks asks it over the channel, and is told the same with the last snapshot and values.
+
+**The same code again.** A server that redeemed the code and lost its answer holds the member, and answers the repeat from
+its store, `200` (ADR 0116, the amendment of 2026-12-27). One that ended between the two has a spent code, the provider
+says so, and the repeat ends in `proof_refused`: the person signs in again. A transport that failed is repeated the same
+way and told as `interrupted` is. The code is in the store, so another page, or this one after a reload, repeats it; it
+is of use to nobody without the verifier, the node's key and the secret the server holds.
+
+Why a proof was refused is not in the answer and so not in the event, but for `not_fresh`. The server's log has it.
+
+**7. A person's values are shown once the server has answered for the person.** Today a page that takes the lock presents
+what the store kept and starts the machine at once, before any exchange (`#lead`). For an incarnation of nobody that
+stays: its values are the instance's, and a page without a network shows them. For one that was confirmed by a proof, the
+node that starts reads the store and shows nothing of it. The kept values are presented, the machine is started and the
+port gives a snapshot at the first `200` under that incarnation since this node started. A `412` in its place deletes them
+(point 8), so whoever opens the browser after the first person's time sees nothing of the first, and nothing while the
+server is not reached either. `accept()` is refused as `unjoined` until then: nothing is sent for a person by whoever sits
+there meanwhile. What was accepted before stays in the store and is carried once the server has answered.
+
+The same rule holds a node that goes on running. When the person's time (`for_ms`) has passed by the page's clock, as
+after a laptop slept through the night, the person's time ends as point 8 says, but for the store: nothing is deleted,
+since the clock is the page's and the word is the server's. The node is then where a start is, and the next exchange
+brings the word: a `412` deletes, and hands back what was not carried as `fenced` does today; a `200`, under a clock that
+was wrong, starts a new machine and is told as `signed_in`.
+
+**8. When the person's time ends.** There is one order of an ending, whoever says that it is over: the page's clock
+(point 7), the server, the person (point 9), or the next person's confirmation. The server fences the incarnation:
+`person_ttl_ms` passed, the directory took the person out, or the lease of a member that stopped polling ran out. They
+are one answer and the node cannot tell them apart. For an incarnation the store knows was confirmed by a proof the node
+tells `person_ended` with what `fenced` hands back today, and joins no more by itself: where a proof is only `accepted`
+it would otherwise go on for nobody while the page still shows a name. In the transaction of the fence everything kept
+under the incarnation is deleted (D5, D6), so the store has nothing of the first person to hand to the second. The node
+is not told who a person is and treats whoever comes as the next one.
+
+**The machine the node hosts ends with them** (D11), in this order:
+
+1. the store has let go, except where the page's clock alone says that it is over;
+2. the machine, where it runs, takes the fence as it does today: each request in flight has an unknown outcome
+   (SCE_MESH.md section 16.7, row 20). What it sends in that step goes nowhere;
+3. the snapshot it ends that step with is told to the pages that show it, which may need what is in it: the key a save was
+   asked under, whose outcome is now unknown, and the version a draft was made from. It is the last, and is kept in no
+   store;
+4. the machine is ended, the values presented are dropped, and the port tells `null`, which the generated surface
+   declares, so a page is written for a moment with nothing to show;
+5. `person_ended` is told, `by` whom, with what was let go of. At the next confirmation the node makes a new machine.
+
+What a person typed, and what a page kept from that last snapshot, is the page's own and is not touched. A machine that
+does not run, since the server had not answered yet, tells no snapshot, and none of it was shown.
+
+**A confirmation over one who still stands** is such an ending too: `for_ms` is told so that a page can offer the next
+sign-in early, under an open form, perhaps in another tab. The server ends the incarnation before in the write that
+confirms the next one (ADR 0116, D1), so what the store holds is carried *before the proof is sent*, under the incarnation
+that still stands. The proof waits for that, 5 s at most and no longer than it takes to know that the server is away or
+the exchange refused, since a code is good for as little as a minute and a lane that is broken must not hold up a sign-in.
+What is not carried by then, and what is accepted until the transaction of *confirmed*, that transaction lets go of and
+hands back with its number, as `signed_out` does. The old machine then ends by steps 2 to 5, and only after them the new
+one is made and `signed_in` is told. For an incarnation of nobody the same holds, and `fenced` is told in place of
+`person_ended`.
+
+**9. A person signs out.** `node.signOut()` does what the fence does, by the person's hand:
+
+- **It lets go here first.** One transaction of the store takes the incarnation, the trip if one stands, and everything
+  kept under them, and writes that a person left. Then steps 2 to 4 of the order above, and `signed_out`, with the
+  envelopes that were let go of. Any page can do it, whether or not the page that speaks answers, and without a network.
+- **What was accepted is not lost unasked** (D6). `node.uncarried()` answers how many events the store holds that the
+  server does not. `signOut()` while it holds any is refused by name with their number, in that same transaction, so one
+  accepted in between is counted too; `signOut({ discard: true })` says that they may go.
+- **Then it leaves at the server.** The page that speaks sends one signed exchange, once, after the store let go; nothing
+  waits for it, and it is sent so that it outlives the page (`keepalive`). Lost, the member stands until its lease ends,
+  as it would have without it.
+- **It answers where the provider signs out**, `logout`, or `null`. A provider that publishes an `end_session_endpoint`
+  (OpenID Connect RP-Initiated Logout 1.0) has it given to the page with what a person signs in with, as the address
+  with `client_id` and, where the configuration names one, `identity.signed_out` as `post_logout_redirect_uri`. The node
+  keeps it from the sign-in, so it is there without a network. Whether the page goes there is the page's to decide: it
+  ends the person's session with every application of that browser. No `id_token_hint` is sent, since no browser holds
+  the token, so a provider may ask the person to confirm.
+
+**The leave.** The protocol has none today: a member ends by its lease, by a revocation of the host's or by the next
+confirmation. The smallest one adds no header and nothing to what is signed: `DELETE` on the resource the instance posts
+to, `<base>/sce-mesh/<version>/<machine>/<instance>`, under the incarnation in `If-Match`, with no body. The method, the
+address and `if-match` are covered by the signature already (SCE_MESH.md section 22.9), which holds the method as the
+one value `POST` today and then holds two. A leave refused for its fresh value (`use_fresh`) is signed once more with
+the present one; no other answer has it repeated. The server ends exactly that incarnation, by the store's `end_revoked`
+with the `Revocation::Incarnation` that is there for it, and tells its pool as of a lease that ended, so nothing more is
+written for whoever left and their place is free. It answers `200`, and `412` where the incarnation does not stand,
+which a repeat gets; the node does nothing with either. A leave that arrives after the next person was confirmed names
+the incarnation before theirs and ends nothing. A server that does not know the method answers `405`, as today.
+
+**The next sign-in is a fresh one.** A provider that still knows the person would answer the next trip without a word, and
+the same person would be back. So the `signIn()` after a `signOut()` asks for a fresh authentication, until somebody is
+confirmed; `signIn({ fresh: true })` asks for one at any other time, as a page does that offers "somebody else". It is
+said in two places:
+
+- *in the address*, for the provider: `prompt=login` and `max_age=0` (OpenID Connect Core 3.1.2.1). Whoever has the
+  browser can cut them;
+- *in the join*, for the server: `Sce-Mesh-Joining: fresh-proof`, a second value of the header that is signed already.
+  The server keeps with the offer when it was made, and takes for it only a proof whose `auth_time` is not before that
+  moment, with the skew of 60 s every moment of a token is read with. A proof without a new authentication is refused,
+  and the offer stands.
+
+**A provider that ignores what the address asks** would leave whoever signed out once refused at every try, in that
+browser. So a proof that is good but of an authentication older than was asked for, by the offer or by `max_age_s`, is a
+refusal of its own: `not_fresh` among the outcomes of `sce_server_person_proofs_total`, a line of the server's log that
+names the provider as the cause, once a minute at most, and `401 error="not_fresh"` to the page. That gives nothing
+away: it is said only of a token that verified for this very offer, to whoever holds that offer and knows what they
+asked. A page can then say that the provider did not ask again, and offer the way out that is left, `logout`.
+
+So an address that was cut gets nobody in as the person who left, except within a minute of their having signed in.
+What this stops is a mistake, and whoever has only the page. Someone who runs code of their own in that browser can
+have the node ask without the word, or take a new instance: the server cannot tell their join from an honest first one.
+**A deployment that must exclude that asks a fresh authentication of everyone:** `identity.max_age_s: 0`. To make that
+exact, the oldest authentication taken is measured from the offer and not from the judgement where the offer is the later
+bound: `auth_time` must be within `max_age_s` of now, or not before the offer. With 0 it is the second alone, and the time
+a person takes at the provider does not count against them. No further key is needed.
+
+**10. How long and how many are the operator's to choose, under what the deployment states.** `lease_ms` and
+`max_instances` stand in deploy.yaml and so in the one program every installation runs, while `person_ttl_ms` is each
+operator's. The configuration may give both, `members.<machine>.lease_ms` and `members.<machine>.max_instances`; one left
+out is the deployment's.
+
+- **deploy.yaml states the most**, and a start whose configuration gives more is refused (78), saying both. A lease below
+  `provisional_ms` is refused as it is in deploy.yaml.
+- **Why there is a ceiling.** The routers of the generated machine are built for `max_instances`, the networks the
+  deployment's properties are checked on have at most that many instances, and `lease_ms` is what the author of the
+  deployment promises about a device that was lost. A smaller number is within all three.
+- **The configured number bounds the members of the store**, and a session's router keeps the deployment's. A session that
+  was kept with more instances bound than the new number would otherwise not be restored.
+- **A deployment that states fewer than before is refused by name at the start** (78), where sessions of the machine are
+  kept. Today such a session is found when it is loaded, by an error of its checkpoint. The store keeps the largest
+  `max_instances` its sessions were kept under, so the start compares two numbers and reads no session. The refusal says
+  both and the way out: the old number in deploy.yaml, and the smaller one in the configuration.
+- **A start under a smaller configured value puts nobody out.** Members past a smaller `max_instances` stand, and a new
+  one is shed `503` until fewer do. A member keeps the end its last exchange gave it and has the new lease from its next
+  exchange on, so one that never comes again stands at most as long as it would have.
+- An open page renews its lease with nobody at the desk. A long lease therefore gives up no limit on idleness; there is
+  none in it.
+
+**11. Who refuses.** `orchestrate --server` says in its report, where `proof: required` stands, which clients can join. A
+C++ binding of an instance of an open machine whose deployment requires a proof is refused when it is generated, with the
+machine and the key named, until ADR 0181's core has the word.
+
+### What it costs
+
+- **A person who is signed in has no use of the page offline.** A page opened, reloaded or taken over without the server
+  shows nothing of theirs and takes nothing from them until the server answers (point 7). One that is open and loses its
+  connection goes on until their time ends. A deployment that needs work without a network lets its instances act for
+  nobody.
+- A laptop that sleeps longer than `lease_ms` is signed out, since a delegation ends with its membership (ADR 0116, D1),
+  and what it had not carried is handed back as undone. The trip is short where the provider still knows the person, but
+  is one. The operator chooses `lease_ms` with that in mind (point 10); the deployment guide says so.
+- A page that holds the node's lock and is frozen by its browser answers no `signIn()` of another tab, as it makes no
+  exchange of any other kind today (D5). A sign-out in another tab lets go all the same; its leave waits, and may be lost.
+- A sign-out without a network leaves the member at the server until its lease ends. Nobody but this browser holds its
+  key, and this browser's store has forgotten the incarnation.
+
+### The protocol is a model before it is code
+
+`BrowserNode.tla` gains the row `proving`, a person who leaves and returns to any page or to none, a code that is redeemed
+once, a server that ends after redeeming, `Switch` as a second confirmation, and `signOut` as a step of any page, with a
+leave in the network that is lost, repeated or late. New promises:
+
+- an incarnation of the store that acts for a person was confirmed by a return to this browser;
+- what is shown was made for who is there, and **what a page shows of a person the server has answered for since the node
+  that speaks started**;
+- a leave ends no incarnation but the one it names;
+- every ending of a person tells the last snapshot of what was shown, or nothing was ever shown;
+- no accepted event is let go of in silence: by a sign-out only where it says so, and otherwise handed back;
+- whoever returns with a code ends signed in or told by name.
+
+Parts to take out, each of which TLC must then miss: the trip in the store, the comparison of `state`, the comparison of
+the incarnation at *confirmed*, the store asked before the provider, the deletion, the wait for the server's answer
+before anything is shown, the last snapshot at an ending by the clock, the incarnation a leave names, the count in the
+transaction of a sign-out. `Principals.tla` gains the fresh offer: no incarnation of one is bound by an authentication
+from before it.
+
+### Order of work
+
+1. The models, checked.
+2. The server: `offer_ms`, `person_ms` and `logout` in what a person signs in with, the leave, `fresh-proof` and the
+   measure from the offer, `not_fresh`, the two values of the configuration, the refusal of a smaller deployment, the
+   report's word, the refusal of C++; SCE_MESH.md sections 22.1, 22.4, 22.5 and 22.9 and the deployment guide with them.
+3. The core: the announced join, the proof, the four answers, the leave, with the trace. Its shell in the browser module.
+4. `node.mjs`: the row, `signIn()`, `takeRedirect()`, `signOut()`, the tells, the wait before anything is shown, the
+   machine's end; the kit's cases against the server's own binding with a provider of the test's, under Node and in both
+   engines: each row of point 6, two tabs, a tab closed on the trip, an answer lost after the redemption, a second
+   person who is shown nothing of the first with the server reached and not, the last snapshot before the `null` for
+   each of the four endings, a second tab that holds a form with an event not carried while the first makes the trip, a
+   sign-out with events waiting and without a network, a provider that answers the next trip without asking.
+5. The native shell: `HttpsClient::sign_in` answers the challenge, `prove` takes the bytes, `leave` ends it, the same
+   events.
 
 ## Open questions
 

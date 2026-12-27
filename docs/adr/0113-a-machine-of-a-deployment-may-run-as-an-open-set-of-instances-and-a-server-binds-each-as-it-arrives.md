@@ -24,6 +24,9 @@
 - Amended by: ADR 0248 (D4), in D4: an outbox may be ended by a later call than the membership it is of, where the store
   was away as it was to be ended. Taken back on 2026-12-27: the write that removes a member ends its outbox (D4), so
   no later call has one to end.
+- Amended by: ADR 0117's amendment of 2026-12-27, whose order of work lands it, in D4 and D6: an instance may end its own
+  incarnation (a `DELETE` under it), and the configuration of a server chooses `lease_ms` and `max_instances` under what
+  the deployment states.
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a new facility is built only on the backends a consumer needs,

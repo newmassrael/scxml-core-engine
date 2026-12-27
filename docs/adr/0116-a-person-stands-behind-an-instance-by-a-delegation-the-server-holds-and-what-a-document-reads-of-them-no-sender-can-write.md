@@ -16,6 +16,9 @@
   envelope for an instance names the incarnation it is written for (D1).
 - Amended (2026-12-27): a generated server judges the proof of a person itself, by OpenID Connect (D2, D8 and D10;
   section "Amendment of 2026-12-27").
+- Amended (2026-12-27) by ADR 0117's amendment of that day, whose order of work lands it: the client that brings the
+  proof, what a page is told of a sign-in's times, a join that asks for a new authentication, held with its offer, and
+  a refusal `not_fresh` of its own (D2 and D8).
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
