@@ -25,10 +25,14 @@
 # into them. They are declared by a pattern, so the parent and its in-line
 # child are both restored whatever the child's file is named.
 #
+# The test asks which language the machines hold, and refuses a run that does not
+# say it. They hold Lua, the language the generator writes Kotlin machines in
+# unless it is asked for the other (`Language::two_armed_default`).
+#
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_gradle . :sce-kotlin-tests:test --tests 'com.sce.integration.AChildTakesAHandedValueInPlaceOfItsDataTest'
+mutation_gradle . :sce-kotlin-tests:test --tests 'com.sce.integration.AChildTakesAHandedValueInPlaceOfItsDataTest' -Psce.script.language=lua
 mutation_oracles backends/kotlin/tests/src/test/kotlin/com/sce/integration/AChildTakesAHandedValueInPlaceOfItsDataTest.kt
 mutation_targets backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt
 mutation_targets backends/kotlin/rhino/src/main/kotlin/com/sce/scripting/RhinoScriptEngine.kt

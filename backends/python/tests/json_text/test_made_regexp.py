@@ -5,10 +5,15 @@ D3): the text where it is an I-Regexp within the bound of states, and otherwise
 the failure of the name every lane gives it, by the check a decode of a field of
 the type runs, which the machine hands the forge runtime as it does here."""
 
+import sys
+from pathlib import Path
+
 import pytest
 
-import sce_forge_runtime.algorithm as sce_algorithm
-import sce_runtime.iregexp as sce_iregexp
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "forge-runtime"))
+
+import sce_forge_runtime.algorithm as sce_algorithm  # noqa: E402 -- path inserted above
+import sce_runtime.iregexp as sce_iregexp  # noqa: E402
 
 
 def made(text, states):
