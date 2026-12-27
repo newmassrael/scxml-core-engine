@@ -1014,9 +1014,6 @@ pub struct ImportContext {
     /// `field.sce_type` maps `SceType::Enum(EnumRef { alias })` to the
     /// correct backend syntax without re-implementing the
     /// separator-per-backend matrix.
-    ///
-    /// [`crate::forge::lang_ctx::LangCtx::new`]: super::generator::LangCtx::new
-    /// [`crate::forge::lang_ctx::LangCtx::type_name`]: super::generator::LangCtx::type_name
     #[serde(skip)]
     pub enum_qualified_type: String,
     /// Variant names of an imported `sce:kind="enum"` document, in
@@ -1669,7 +1666,7 @@ pub fn import_type_scope(imports: &[ImportContext]) -> crate::forge::value_type:
 /// read it.
 ///
 /// So the table is carried rather than remembered: [`crate::forge::lang_ctx::LangCtx::new`] takes
-/// it, and [`type_name`](LangCtx::type_name) resolves an alias itself. A
+/// it, and [`type_name`](crate::forge::lang_ctx::LangCtx::type_name) resolves an alias itself. A
 /// render that builds its context from a document's imports cannot ask
 /// for an unresolved field type, because there is no longer a method
 /// that returns one.
@@ -1848,7 +1845,7 @@ pub struct MemberAccessor {
     /// The element's field.
     pub field: String,
     /// On a Go compile, what a reader knows of the element's codec, which
-    /// reads the field as the codec presents it ([`crate::forge::printed_form::PrintedCodec::go_read`]).
+    /// reads the field as the codec presents it (`go_read` of the Go printer).
     pub go: Option<PrintedCodec>,
 }
 

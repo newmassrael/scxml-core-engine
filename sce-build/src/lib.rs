@@ -364,7 +364,7 @@ pub mod scxml_recording_interception;
 /// target>`, `<state initial>`, `<initial>` and `<history>` default
 /// ids that name nothing in the document — the shapes that otherwise
 /// lower to a `State` enum variant the generator never declares.
-/// Invoked from [`analyzer::can_generate_static`], the one gate the
+/// Invoked from [`analyzer::can_generate_static_with`], the one gate the
 /// library entry and the `sce-codegen` CLI both pass through.
 pub mod scxml_references;
 // A `<send>` a statechart addresses to itself that nothing takes: a lint,

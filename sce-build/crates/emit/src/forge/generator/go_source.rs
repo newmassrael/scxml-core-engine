@@ -644,7 +644,7 @@ fn bounded_kind(text: bool) -> &'static str {
 /// ([`wire_method`]), answered to a reader where the method takes none of the
 /// inputs the encode is handed. A procedure, a validator and an algorithm that
 /// hold a value of the codec read and make it through this
-/// ([`PrintedCodec::go_read`], [`PrintedCodec::go_rebuilt`]), so none spells a
+/// ([`go_read`], [`go_rebuilt`]), so none spells a
 /// printed codec's interface of its own.
 pub(crate) fn printed_codec(plan: &EncodePlan<'_>, struct_name: &str) -> PrintedCodec {
     // In declaration order, each group where its first member is declared,

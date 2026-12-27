@@ -150,7 +150,7 @@ fn carriers(
 /// The sentence `generate` refuses the codec `m` with on Swift, or `None` for a codec it writes.
 ///
 /// A CBOR map's is the one sentence `cbor_codec::refusal` gives, which the conformance schedule
-/// reads too and which asks what is Swift's own last ([`cbor_unlowered`]); a content-line
+/// reads too and which asks what is Swift's own last (`swift_unlowered::cbor_unlowered`); a content-line
 /// component's is `content_line_codec::refusal`'s, or the construct of its own Swift refuses; a
 /// positional codec's names the construct [`unlowered`] finds. Each is the whole sentence, never
 /// wrapped a second time.

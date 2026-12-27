@@ -1053,7 +1053,7 @@ pub(crate) const CPP_REBUILT_ELEMENT: &str = "_sce_made";
 /// ([`wire_function`]), answered to a reader where a source says all of what
 /// it measures ([`source_says`]). A procedure and a validator that hold a
 /// value of the codec read it and make it again through this
-/// ([`PrintedCodec::cpp_read`], [`PrintedCodec::cpp_rebuilt`]), so neither
+/// ([`cpp_read`], [`cpp_rebuilt`]), so neither
 /// spells a printed codec's interface of its own. A CBOR or a content-line
 /// codec presents no field of the codec's own a reader names as a record's, so
 /// it is known by nothing.

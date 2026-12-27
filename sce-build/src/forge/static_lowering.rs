@@ -1728,7 +1728,7 @@ impl AdapterSpec<'_> {
 
     /// The type the algorithm holds the union `union` in, as an adapter names it:
     /// the one the union's own unit declares
-    /// ([`crate::forge::generator::union_unit_type`]), on C++ in the storage the
+    /// ([`crate::forge::unit_names::union_unit_type`]), on C++ in the storage the
     /// algorithm holds its values in where a case's record holds a text
     /// (docs/adr/0086, section 16.12). A Rust adapter names it with no storage,
     /// which the call it stands in infers. `None` for a target with no

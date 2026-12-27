@@ -54915,7 +54915,7 @@ enum CppTextAnswer {
     /// Rust answers from a `Result` and C11 as `false`.
     Text,
     /// A text that may be absent. Each one returned is proven within the bound
-    /// ([`crate::forge::int_ranges::check`]), so it has no failure of its own.
+    /// ([`crate::forge::algorithm_judgement::judge_algorithm_body`]), so it has no failure of its own.
     Optional,
 }
 
@@ -55294,7 +55294,7 @@ fn cpp_appended(
 /// a `may-fail` one returns it by the check after every statement, and one
 /// that returns a text by the check written here. In any other body the value
 /// is proven within the bound, or the algorithm was refused
-/// ([`crate::forge::int_ranges::check`]); a text buffer is only ever the text
+/// ([`crate::forge::algorithm_judgement::judge_algorithm_body`]); a text buffer is only ever the text
 /// the body returns, so no such body appends to one.
 fn cpp_text_written(
     pad: &str,

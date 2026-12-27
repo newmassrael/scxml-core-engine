@@ -4792,7 +4792,7 @@ pub enum ValidationError {
     /// cannot hold a full encoded frame; the link would silently
     /// stage-copy on every TX, defeating the whole point of pinning
     /// pool to framer in the schema. Fires only via
-    /// [`compile_forge_with_imports`] post-enrichment, when both the
+    /// `compile_forge_with_imports` post-enrichment, when both the
     /// `<sce:rx-pool>`/`<sce:tx-pool>` ref and the `<sce:framer>` ref
     /// resolve to imported documents whose [`ImportContext`] carries
     /// `buffer_pool_slot_size` and the framer's largest frame respectively.
@@ -4805,7 +4805,6 @@ pub enum ValidationError {
     /// §synth-5-E pool model on both sides of the byte-stream).
     ///
     /// [`ImportContext`]: crate::forge::import_context::ImportContext
-    /// [`compile_forge_with_imports`]: crate::compile_forge_with_imports
     #[error(
         "link '{link_name}': {pool_side}-pool '{pool_alias}' slot-size {pool_slot_size} bytes is smaller than framer '{framer_alias}' worst-case frame size {framer_max_bytes} bytes — raise <sce:slot-size> on the bound pool or shrink the codec's worst-case body"
     )]
