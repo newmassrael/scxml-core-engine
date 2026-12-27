@@ -1069,6 +1069,46 @@ pub trait ComposedSpelling {
     fn record_of(&self, _ty: &str, _fields: &[(String, String)]) -> Option<String> {
         None
     }
+    /// The value of the record the event schema's own unit declares, made of
+    /// `fields`, each field's id with the unit's value of it, in the schema's
+    /// order: what the walk into a unit's types makes a record of
+    /// ([`into_unit`]). `None`, the default, for a backend that makes no unit's
+    /// value from a machine's, which the walk refuses by name. A backend that
+    /// answers holds a value that names no record, enum or union in one type in
+    /// its units and its machine, as one that answers [`Self::unit_field`] does,
+    /// and answers [`Self::unit_enum_of`], [`Self::unit_list_of`] and
+    /// [`Self::unit_optional_of`] too.
+    fn unit_record_of(
+        &self,
+        _schema: &EventSchemaModel,
+        _fields: &[(String, String)],
+    ) -> Option<String> {
+        None
+    }
+    /// The value of the type the enum document named `document` declares in its
+    /// own unit, made from `held`, a value of the machine's enum `machine`: the
+    /// variant of the same declared name. `None` as for
+    /// [`Self::unit_record_of`].
+    fn unit_enum_of(
+        &self,
+        _machine: &MachineEnum,
+        _document: &str,
+        _held: &Held,
+    ) -> Option<String> {
+        None
+    }
+    /// The list a unit holds made from the machine's list `held`, `elem` the
+    /// unit's value of an element, made from the one bound to
+    /// [`Self::copy_binding`]. `None` as for [`Self::unit_record_of`].
+    fn unit_list_of(&self, _held: &Held, _elem: &str) -> Option<String> {
+        None
+    }
+    /// The value that may be absent a unit holds made from the machine's `held`,
+    /// `elem` the unit's value of its present value, made from the one bound to
+    /// [`Self::copy_binding`]. `None` as for [`Self::unit_record_of`].
+    fn unit_optional_of(&self, _held: &Held, _elem: &str) -> Option<String> {
+        None
+    }
     /// The empty list held in `ty`, the type the machine holds a list of no
     /// lower count in ([`Self::list_type`]): what a field of such a list starts
     /// at where a `record:R` variable of the record that holds it is declared
@@ -2795,6 +2835,93 @@ fn field_from_unit(
         | ValueType::Param { .. }
         | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => part_from_unit(&field, enums, spelling, held),
+    }
+}
+
+/// The value of `ty`, written in the scope `within` names, as the units of its
+/// types declare it, made from `held`, the machine's value of it: [`from_unit`]
+/// the other way, for a value the machine hands a function of a unit (a row of a
+/// table of a view, which the view's circuit takes in the type the row's unit
+/// declares; docs/adr/0151, D9). A record and an enum are made case by case at
+/// any depth, the parts of a list and of a present value through the map of
+/// them, and a value that names none of them is copied whole. `documents` as
+/// [`from_unit`]'s. `Err` names a part no unit's value is made of: a union,
+/// which nothing hands a unit yet, a map and a set, and any part on a backend
+/// that makes none.
+pub fn into_unit(
+    ty: &ValueType,
+    within: Option<&str>,
+    records: &dyn RecordEnv,
+    enums: &BTreeMap<String, MachineEnum>,
+    documents: &BTreeMap<String, String>,
+    spelling: &dyn ComposedSpelling,
+    held: &Held,
+) -> Result<String, String> {
+    let unmade = || format!("`{ty}` has no unit's value made from the machine's on this backend");
+    let element = Held::reference(spelling.copy_binding());
+    let part =
+        |part: &ValueType| into_unit(part, within, records, enums, documents, spelling, &element);
+    match ty {
+        ValueType::Optional { elem } if names_a_declared_type(elem) => spelling
+            .unit_optional_of(held, &part(elem)?)
+            .ok_or_else(unmade),
+        ValueType::List { elem, .. } if names_a_declared_type(elem) => {
+            spelling.unit_list_of(held, &part(elem)?).ok_or_else(unmade)
+        }
+        ValueType::Scalar(SceType::Enum(reference)) => {
+            let document = documents.get(&reference.alias).ok_or_else(|| {
+                format!(
+                    "`enum:{}` names an enum whose document the machine does not hold",
+                    reference.alias
+                )
+            })?;
+            spelling
+                .unit_enum_of(machine_enum(enums, &reference.alias)?, document, held)
+                .ok_or_else(unmade)
+        }
+        ValueType::Record { alias } => {
+            let record = records.record(within, alias)?;
+            let fields = record
+                .schema
+                .fields
+                .iter()
+                .map(|field| {
+                    Ok((
+                        field.id.clone(),
+                        into_unit(
+                            &field.sce_type,
+                            Some(record.alias),
+                            records,
+                            enums,
+                            documents,
+                            spelling,
+                            &Held::place(spelling.write_field(held, &field.id)),
+                        )?,
+                    ))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            spelling
+                .unit_record_of(record.schema, &fields)
+                .ok_or_else(unmade)
+        }
+        ValueType::Union { .. } => Err(unmade()),
+        ValueType::Decimal(_) => Err(crate::forge::value_type::decimal_unlowered(&ty.to_string())),
+        ValueType::Map { .. } | ValueType::Set { .. } => {
+            Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+        }
+        ValueType::Inductive { .. } => Err(crate::forge::value_type::inductive_unlowered(
+            &ty.to_string(),
+        )),
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::JsonObject(_)
+        | ValueType::Optional { .. }
+        | ValueType::List { .. } => Ok(spelling.copy_whole(held, plain(ty))),
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

@@ -4249,7 +4249,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
         }
 {% else %}
         for (key, value) in self.{{ table.field }}.iter() {
-            let _ = self.{{ view.circuit_field }}.{{ table.method }}(key, None, Some(value));
+            let _ = self.{{ view.circuit_field }}.{{ table.method }}(key, None, Some({% if table.crossed %}&{{ table.crossed }}(value){% else %}value{% endif %}));
         }
 {% endif %}
 {% endfor %}
@@ -4270,7 +4270,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
         self.{{ view.field }}.{{ view.total }} = sce_value.total;
         self.{{ view.field }}.{{ view.rows }}.clear();
         for row in sce_value.rows.iter() {
-            let v = row.clone();
+            let v = row{% if not view.row_lent %}.clone(){% endif %};
             let _ = self.{{ view.field }}.{{ view.rows }}.push({{ view.row }});
         }
     }

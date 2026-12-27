@@ -326,6 +326,31 @@ fn rust_copied(held: &Held) -> String {
     }
 }
 
+/// The `match` that takes `held`, a value of the enum `machine` names or of the
+/// type the enum document named `document` declares in its own unit, into the
+/// other of the two, each arm `arm` of the unit's variant and the machine's
+/// variant of one declared name.
+fn rust_enum_match(
+    machine: &MachineEnum,
+    document: &str,
+    held: &Held,
+    arm: impl Fn(&str, &str) -> String,
+) -> String {
+    use crate::language::Language;
+    let unit = crate::forge::unit_names::enum_qualified_type(document, Language::Rust);
+    let arms: Vec<String> = machine
+        .variants
+        .iter()
+        .map(|(declared, ident)| {
+            arm(
+                &crate::forge::enum_naming::variant_ref(Language::Rust, &unit, document, declared),
+                &format!("{}::{ident}", machine.ty),
+            )
+        })
+        .collect();
+    format!("match {} {{ {} }}", rust_copied(held), arms.join(", "))
+}
+
 /// The crate of the bounded storage a Rust machine holds a list, a text and a
 /// byte string in.
 ///
@@ -1160,29 +1185,9 @@ impl ComposedSpelling for RustComposed<'_> {
     // (`StaticTarget::enum_crossing`): exhaustive, so a variant either side
     // gains is a build error.
     fn unit_enum(&self, machine: &MachineEnum, document: &str, held: &Held) -> Option<String> {
-        use crate::language::Language;
-        let unit = crate::forge::unit_names::enum_qualified_type(document, Language::Rust);
-        let arms: Vec<String> = machine
-            .variants
-            .iter()
-            .map(|(declared, ident)| {
-                format!(
-                    "{} => {}::{ident}",
-                    crate::forge::enum_naming::variant_ref(
-                        Language::Rust,
-                        &unit,
-                        document,
-                        declared
-                    ),
-                    machine.ty
-                )
-            })
-            .collect();
-        Some(format!(
-            "match {} {{ {} }}",
-            rust_copied(held),
-            arms.join(", ")
-        ))
+        Some(rust_enum_match(machine, document, held, |unit, own| {
+            format!("{unit} => {own}")
+        }))
     }
     // A `match` over every case of the unit's sum, a case that holds a record
     // binding it by reference, each arm the machine's case of the same
@@ -1217,6 +1222,39 @@ impl ComposedSpelling for RustComposed<'_> {
             .map(|(id, value)| format!("{id}: {value}"))
             .collect();
         Some(format!("{ty} {{ {} }}", members.join(", ")))
+    }
+    // The payload struct of the record's unit, through the module the machine's
+    // unit imports, each field named as the unit names it.
+    fn unit_record_of(
+        &self,
+        schema: &EventSchemaModel,
+        fields: &[(String, String)],
+    ) -> Option<String> {
+        use crate::language::Language;
+        let members: Vec<String> = fields
+            .iter()
+            .map(|(id, value)| {
+                let field =
+                    crate::forge::local_spelling::event_schema_field_ident(id, Language::Rust);
+                format!("{field}: {value}")
+            })
+            .collect();
+        Some(format!(
+            "{} {{ {} }}",
+            crate::forge::payload_names::event_schema_payload_type(&schema.name, Language::Rust),
+            members.join(", ")
+        ))
+    }
+    fn unit_enum_of(&self, machine: &MachineEnum, document: &str, held: &Held) -> Option<String> {
+        Some(rust_enum_match(machine, document, held, |unit, own| {
+            format!("{own} => {unit}")
+        }))
+    }
+    fn unit_list_of(&self, held: &Held, elem: &str) -> Option<String> {
+        Some(self.copy_list(held, elem, ""))
+    }
+    fn unit_optional_of(&self, held: &Held, elem: &str) -> Option<String> {
+        Some(self.copy_optional(held, elem, ""))
     }
     // The portable list's own empty value, its element and bound inferred from
     // the place it starts (`BoundedList<T, N>`), as a list variable's is.
@@ -2223,6 +2261,56 @@ mod tests {
         )
         .unwrap_err()
         .contains("`enum:Level` names an enum whose document the machine does not hold"));
+    }
+
+    /// docs/adr/0151, D9: a row of a table a machine holds in its own type is made
+    /// the record of the row's unit, each field read by its id and named by the
+    /// unit's snake-case name: a list of records mapped element by element, an
+    /// enum matched into the unit's variant of the same declared name, and every
+    /// other value copied whole. Red if a field is dropped, read by the unit's name
+    /// or named by the machine's, or an enum's arms name the machine's variant.
+    #[test]
+    fn a_machines_record_is_made_the_record_its_unit_declares() {
+        let held = held();
+        let documents: BTreeMap<String, String> =
+            [("Level".to_string(), "level".to_string())].into();
+        let made = into_unit(
+            &ty("record:Batch"),
+            None,
+            &held,
+            &enums(),
+            &documents,
+            &RUST,
+            &Held::reference("v"),
+        );
+        assert_eq!(
+            made,
+            Ok("batch::BatchPayload { items: \
+                ::sce_rust_runtime::portable::BoundedList::widened_map(&v.items, |v| \
+                item::ItemPayload { id: v.id, level: match v.level { MLevelEnum::Low => \
+                level::Level::Low, MLevelEnum::High => level::Level::High }, due: v.due, blob: \
+                v.blob.clone(), tags: v.tags.clone() }), grid: v.grid.clone(), late: \
+                v.late.clone() }"
+                .to_string())
+        );
+        // A union is handed to no unit yet, and a spelling that makes no unit's
+        // value makes no record of one.
+        let shapes = shapes();
+        let refused = |text: &str, records: &dyn RecordEnv, spelling: &dyn ComposedSpelling| {
+            into_unit(
+                &ty(text),
+                None,
+                records,
+                &enums(),
+                &documents,
+                spelling,
+                &Held::reference("v"),
+            )
+            .expect_err("no unit's value is made")
+        };
+        assert!(refused("optional<union:Shape>", &shapes, &RUST).contains("`union:Shape` has no"));
+        let js = crate::forge::composed_lowering::JsComposed;
+        assert!(refused("record:Batch", &held, &js).contains("on this backend"));
     }
 
     /// docs/adr/0092, section 7: a union is made by a `match` over every case

@@ -2427,6 +2427,9 @@ pub struct ViewFeed {
     /// variable that holds the view ([`StaticView::publish`]); `None` for a
     /// view with a viewer, whose values are read through the holds.
     pub publish: Option<String>,
+    /// The function a value of the map crosses through into the type the
+    /// circuit takes a row in ([`StaticViewTable::crossed`]).
+    pub crossed: Option<String>,
 }
 
 /// A view a `sce-static` machine holds in a variable (docs/adr/0151, D9), as a
@@ -2458,8 +2461,11 @@ pub struct StaticView {
     /// The field of the value that holds the count of its rows.
     pub total: String,
     /// The machine's record of a row, built from `v`, a row of the circuit's
-    /// value held as its own.
+    /// value held as its own, or, where [`Self::row_lent`], a reference to it.
     pub row: String,
+    /// Whether [`Self::row`] copies each field out of the row it is built from,
+    /// as a row that holds a composition is ([`ViewRow::Composed`]).
+    pub row_lent: bool,
     /// Each table, with the variable bound to it.
     pub tables: Vec<StaticViewTable>,
     /// Its viewers, where it has a viewer (D9): its value is one per viewer
@@ -2503,6 +2509,25 @@ pub struct StaticViewTable {
     pub method: String,
     /// Whether the variable is a set.
     pub set: bool,
+    /// The function a reference to a value of the map crosses through into the
+    /// record its unit declares, which the circuit takes a row in, where the
+    /// machine holds the value in its own type: a record that holds a
+    /// composition (docs/adr/0108, D12 rule 9). `None` where the map holds the
+    /// unit's type itself (D6 item 4), and for a set.
+    pub crossed: Option<String>,
+}
+
+/// The machine's record of a row of a view it holds ([`StaticView::row`]), as
+/// the lowering hands it to a target ([`StaticTarget::held_view`]).
+#[derive(Debug, Clone, Copy)]
+pub enum ViewRow<'r> {
+    /// A record of entries, imported as this alias, which the target crosses as
+    /// it crosses an entry of a map.
+    Entries(&'r str),
+    /// A record that holds a composition, as the walk over its type made it from
+    /// `v`, a reference to the circuit's row
+    /// ([`crate::forge::composed_lowering::from_unit`]).
+    Composed(&'r str),
 }
 
 /// A `<foreach>` over a map or a set (docs/adr/0108, D5), as a target that
@@ -4879,8 +4904,8 @@ pub trait StaticTarget {
     }
     /// How the machine of `crossing` holds the view `view` in its variable
     /// `id` (docs/adr/0151, D9, [`StaticView`]): each row of the circuit's
-    /// value crosses into the machine's record of the result as an entry a map
-    /// holds in its unit's type does. `None` for a target that prints no
+    /// value crosses into the machine's record of the result as `row` says, an
+    /// entry as one a map holds in its unit's type does. `None` for a target that prints no
     /// view's circuit, which refuses the variable before it lowers anything
     /// (`crate::forge::view::held::refuse_unkept`), and for a row whose
     /// fields do not cross.
@@ -4889,7 +4914,21 @@ pub trait StaticTarget {
         _crossing: &UnitCrossing<'_>,
         _id: &str,
         _view: &crate::forge::view::held::ResolvedView,
+        _row: ViewRow<'_>,
     ) -> Option<StaticView> {
+        None
+    }
+    /// The definition of the function `name`, which takes a reference to a record
+    /// of the machine's type `ty` and answers `value`, the record of the type
+    /// `unit` its schema's unit declares, read from the parameter `v`
+    /// ([`StaticViewTable::crossed`]). `None` for a target that holds no view.
+    fn row_crossing_def(
+        &self,
+        _name: &str,
+        _ty: &str,
+        _unit: &str,
+        _value: &str,
+    ) -> Option<String> {
         None
     }
     /// The statement that calls `rebuild`, the function that builds a view's
@@ -9830,6 +9869,9 @@ impl StaticTarget for RustTarget<'_> {
             // that reads the map, and each such view's value published into its
             // variable; a put into a full map gives the entry as it was.
             let set = write.feeds.iter().any(|feed| feed.set);
+            // A value the machine holds in its own type crosses into the type
+            // the circuit takes a row in, once for every circuit that reads it.
+            let crossed = write.feeds.iter().find_map(|feed| feed.crossed.as_deref());
             let mut prelude = vec![rust_bound_local(
                 "sce_key",
                 write.place.map_key().as_ref().map(|key| &key.ty),
@@ -9838,6 +9880,9 @@ impl StaticTarget for RustTarget<'_> {
             let (was, now) = if set {
                 prelude.push(format!("let sce_was = {map}.contains_key(&sce_key);"));
                 ("sce_was", format!("{map}.contains_key(&sce_key)"))
+            } else if let Some(crossed) = crossed {
+                prelude.push(format!("let sce_was = {map}.get(&sce_key).map({crossed});"));
+                ("sce_was.as_ref()", "sce_now.as_ref()".to_string())
             } else {
                 prelude.push(format!("let sce_was = {map}.get(&sce_key).cloned();"));
                 ("sce_was.as_ref()", format!("{map}.get(&sce_key)"))
@@ -9850,6 +9895,9 @@ impl StaticTarget for RustTarget<'_> {
                 MapOp::Remove => format!("{map}.remove(&sce_key)"),
             };
             prelude.push(format!("let sce_done = {done};"));
+            if let (Some(crossed), false) = (crossed, set) {
+                prelude.push(format!("let sce_now = {map}.get(&sce_key).map({crossed});"));
+            }
             for feed in write.feeds {
                 prelude.push(format!(
                     "let _ = self.{}.{}(&sce_key, {was}, {now});",
@@ -10000,13 +10048,20 @@ impl StaticTarget for RustTarget<'_> {
         crossing: &UnitCrossing<'_>,
         id: &str,
         view: &crate::forge::view::held::ResolvedView,
+        row: ViewRow<'_>,
     ) -> Option<StaticView> {
         let identity = self.unit_identity(&view.document, true);
         let field = self.field_name(id);
         // The circuit and its two methods are the generator's own names, built
         // from the author's spelling of the variable.
         let stem = letter_case::to_snake_case(id.to_string());
-        let row = rust_record_from_unit(self, crossing, &view.row, "v", RustHeld::Owned)?;
+        let (row, row_lent) = match row {
+            ViewRow::Entries(alias) => (
+                rust_record_from_unit(self, crossing, alias, "v", RustHeld::Owned)?,
+                false,
+            ),
+            ViewRow::Composed(made) => (made.to_string(), true),
+        };
         let tables = view
             .tables
             .iter()
@@ -10021,6 +10076,8 @@ impl StaticTarget for RustTarget<'_> {
                     .collect::<Vec<_>>()
                     .join("_"),
                 set: table.set,
+                // What the lowering finds of the variable's type.
+                crossed: None,
             })
             .collect();
         // docs/adr/0151, D8 and D9: a view with a viewer keeps the viewers its
@@ -10050,10 +10107,18 @@ impl StaticTarget for RustTarget<'_> {
             rows: self.record_field(crate::forge::view::held::ROWS),
             total: self.record_field(crate::forge::view::held::TOTAL),
             row,
+            row_lent,
             field,
             tables,
             viewer,
         })
+    }
+    fn row_crossing_def(&self, name: &str, ty: &str, unit: &str, value: &str) -> Option<String> {
+        Some(format!(
+            "/// A record of `{ty}` as the record of the same fields `{unit}` declares.\n\
+             #[allow(non_snake_case, dead_code)]\n\
+             fn {name}(v: &{ty}) -> {unit} {{\n    {value}\n}}"
+        ))
     }
     fn rebuild_view(&self, rebuild: &str) -> Option<String> {
         Some(format!("self.{rebuild}();"))
@@ -11086,10 +11151,13 @@ pub struct MapUnitDefs {
 /// Whether every record and every enum the map or set type `ty` holds as its
 /// key or its value is held in the type its own unit declares (`map_units`,
 /// docs/adr/0108, D6 item 4): the types a view's circuit is given the change of
-/// an entry in (docs/adr/0151, D9). `false` for any other type.
+/// an entry in (docs/adr/0151, D9), or, for a value, is `crossed` into that type
+/// where the circuit is given it ([`ViewCrossings::table`]). `false` for any
+/// other type.
 fn held_in_unit_types(
     ty: &crate::forge::model::AlgorithmValueType,
     map_units: &crate::forge::types::MapUnits,
+    crossed: bool,
 ) -> bool {
     use crate::forge::model::AlgorithmValueType;
     let held = |part: &AlgorithmValueType| match part {
@@ -11100,7 +11168,7 @@ fn held_in_unit_types(
         _ => true,
     };
     match ty {
-        AlgorithmValueType::Map { key, value, .. } => held(key) && held(value),
+        AlgorithmValueType::Map { key, value, .. } => held(key) && (crossed || held(value)),
         AlgorithmValueType::Set { key, .. } => held(key),
         _ => false,
     }
@@ -14052,6 +14120,7 @@ pub fn lower(
         schemas: &records,
         enums: &held_enums,
     };
+    let mut view_crossings = ViewCrossings::new(model, target, machine, &held_enums);
     let mut views: Vec<StaticView> = Vec::new();
     let mut view_feeds: BTreeMap<String, Vec<ViewFeed>> = BTreeMap::new();
     let mut view_rebuilds: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -14066,21 +14135,43 @@ pub fn lower(
             .resolved
             .as_ref()
             .ok_or_else(|| unkept("the view was not read from the imports".to_string()))?;
-        let view = target
-            .held_view(&crossing, &held.id, resolved)
+        // A record of entries crosses as an entry of a map does, and one that
+        // holds a composition by the walk over its type.
+        let made = if records.contains_key(&resolved.row) {
+            None
+        } else {
+            Some(
+                view_crossings
+                    .row(&resolved.row)
+                    .map_err(|why| unkept(format!("a row of its value: {why}")))?,
+            )
+        };
+        let row = match &made {
+            None => ViewRow::Entries(&resolved.row),
+            Some(made) => ViewRow::Composed(made),
+        };
+        let mut view = target
+            .held_view(&crossing, &held.id, resolved, row)
             .ok_or_else(|| {
                 unkept(format!(
                     "the value of a view has no {lang} lowering, or a row of it has a field \
                      that does not cross into the machine's record"
                 ))
             })?;
-        for table in &view.tables {
-            let fed = variables.iter().any(|v| {
-                v.id == table.variable
-                    && v.value_type
-                        .as_ref()
-                        .is_some_and(|ty| held_in_unit_types(ty, &map_units))
-            });
+        for table in &mut view.tables {
+            let ty = variables
+                .iter()
+                .find(|v| v.id == table.variable)
+                .and_then(|v| v.value_type.as_ref());
+            if let Some(crate::forge::model::AlgorithmValueType::Map { value, .. }) = ty {
+                if let Some(alias) = value.record_alias().filter(|a| !records.contains_key(*a)) {
+                    table.crossed = Some(view_crossings.table(alias).map_err(|why| {
+                        unkept(format!("a row of the variable '{}': {why}", table.variable))
+                    })?);
+                }
+            }
+            let fed =
+                ty.is_some_and(|ty| held_in_unit_types(ty, &map_units, table.crossed.is_some()));
             if !fed {
                 return Err(unkept(format!(
                     "the variable '{}' bound to a table is not a map or a set whose records \
@@ -14097,6 +14188,7 @@ pub fn lower(
                     method: table.method.clone(),
                     set: table.set,
                     publish: view.viewer.is_none().then(|| view.publish.clone()),
+                    crossed: table.crossed.clone(),
                 });
             let rebuilds = view_rebuilds.entry(table.variable.clone()).or_default();
             if !rebuilds.contains(&view.rebuild) {
@@ -14155,13 +14247,13 @@ pub fn lower(
         next_if_ordinal: std::cell::Cell::new(max_if_ordinal(model) + 1),
         host_optional: std::cell::Cell::new(false),
         calls_seams: !model.imported_seams.is_empty(),
-        composed: ComposedNames::of(model, target, machine, &held_enums),
+        composed: view_crossings.names,
         held_enums: held_enums.clone(),
         type_scope: crate::forge::value_path::statechart_scope(model),
         lifts: std::cell::Cell::new(false),
-        composed_defs: Default::default(),
+        composed_defs: std::cell::RefCell::new(view_crossings.functions.into_values().collect()),
         printed_defs: Default::default(),
-        crossed_imports: Default::default(),
+        crossed_imports: std::cell::RefCell::new(view_crossings.imports),
         logs_a_value: std::cell::Cell::new(false),
         wires_bytes: std::cell::Cell::new(false),
         marks: crate::forge::sensitivity::Marks::of_statechart(model),
@@ -35141,12 +35233,159 @@ fn redirect_stores(
 /// value from a unit's names the unit's enum by
 /// ([`crate::forge::composed_lowering::from_unit`]).
 fn held_enum_documents(rewrites: &Rewrites<'_>) -> BTreeMap<String, String> {
-    rewrites
-        .held_enums
-        .iter()
+    enum_documents(&rewrites.held_enums)
+}
+
+/// [`held_enum_documents`] of the enums `held` a machine holds.
+fn enum_documents(held: &BTreeMap<String, EnumModel>) -> BTreeMap<String, String> {
+    held.iter()
         .map(|(held_as, model)| (held_as.clone(), model.name.clone()))
         .collect()
 }
+
+/// What crosses between a machine and the circuits of the views it holds
+/// (docs/adr/0151, D9) where a record holds a composition: a circuit takes a row
+/// of a table and gives a row of its value in the types the units of the
+/// documents declare, and the machine holds such a record, in a map and in the
+/// view's value alike, in its own (docs/adr/0108, D12 rule 9). A record of
+/// entries crosses as an entry of a map does ([`UnitCrossing`]).
+struct ViewCrossings<'m> {
+    target: &'m dyn StaticTarget,
+    machine: &'m str,
+    enums: &'m BTreeMap<String, EnumModel>,
+    /// The scope the statechart's types are read in, which says whether a unit's
+    /// record names the storage of what it holds.
+    scope: crate::forge::value_type::TypeScope,
+    /// What the walks read, handed on to the walk over the document's content.
+    names: Option<ComposedNames>,
+    /// The function each record of a table crosses through, by its alias, each
+    /// declared once however many views read the table.
+    functions: BTreeMap<String, String>,
+    /// The line of the unit of each record and enum a crossing names.
+    imports: BTreeSet<String>,
+}
+
+impl<'m> ViewCrossings<'m> {
+    fn new(
+        model: &SCXMLModel,
+        target: &'m dyn StaticTarget,
+        machine: &'m str,
+        enums: &'m BTreeMap<String, EnumModel>,
+    ) -> Self {
+        Self {
+            target,
+            machine,
+            enums,
+            scope: crate::forge::value_path::statechart_scope(model),
+            names: ComposedNames::of(model, target, machine, enums),
+            functions: BTreeMap::new(),
+            imports: BTreeSet::new(),
+        }
+    }
+
+    /// The machine's record `alias` made from `v`, a reference to the record of
+    /// the same schema its unit declares. `Err` says why the target makes none.
+    fn row(&mut self, alias: &str) -> Result<String, String> {
+        use crate::forge::composed_lowering as composed;
+        let (made, reached) = self.walked(alias, composed::from_unit)?;
+        self.import_enums(&reached);
+        Ok(made)
+    }
+
+    /// The name of the function that makes, from a reference to the machine's
+    /// record `alias`, the record of the same schema its unit declares, the
+    /// function declared and every unit it names imported. `Err` says why the
+    /// target makes none.
+    fn table(&mut self, alias: &str) -> Result<String, String> {
+        use crate::forge::composed_lowering::{self as composed, RecordEnv};
+        use crate::forge::schema_unit_type::{record_holds_storage, rust_storage_arguments};
+        let (made, reached) = self.walked(alias, composed::into_unit)?;
+        let ty = self.target.record_type(self.machine, alias);
+        let (name, _) = enum_crossing_function_names(&ty);
+        if self.functions.contains_key(alias) {
+            return Ok(name);
+        }
+        let unlowered = || format!("it has no {} lowering", self.target.name());
+        let names = self.names.as_ref().ok_or_else(unlowered)?;
+        let lang = self.target.expr_target().language().ok_or_else(unlowered)?;
+        let unit = format!(
+            "{}{}",
+            crate::forge::payload_names::event_schema_payload_type(
+                &names.records.record(None, alias)?.schema.name,
+                lang
+            ),
+            rust_storage_arguments(
+                self.scope
+                    .records
+                    .get(alias)
+                    .is_some_and(record_holds_storage)
+            )
+        );
+        let def = self
+            .target
+            .row_crossing_def(&name, &ty, &unit, &made)
+            .ok_or_else(unlowered)?;
+        for held in &reached.records {
+            let schema = names.records.record(None, held)?.schema;
+            self.imports.extend(self.target.schema_import(&schema.name));
+        }
+        self.functions.insert(alias.to_string(), def);
+        self.import_enums(&reached);
+        Ok(name)
+    }
+
+    /// The value `walk` makes of `v`, a reference to a record `alias`, and what
+    /// the record holds at any depth.
+    fn walked(
+        &self,
+        alias: &str,
+        walk: CompositionWalk,
+    ) -> Result<(String, crate::forge::composed_lowering::Reached), String> {
+        use crate::forge::composed_lowering as composed;
+        let (Some(names), Some(spelling)) = (
+            self.names.as_ref(),
+            self.target.composed_spelling(self.machine),
+        ) else {
+            return Err(format!("it has no {} lowering", self.target.name()));
+        };
+        let ty = crate::forge::value_type::ValueType::Record {
+            alias: alias.to_string(),
+        };
+        let made = walk(
+            &ty,
+            None,
+            &names.records,
+            &names.enums,
+            &enum_documents(self.enums),
+            &*spelling,
+            &composed::Held::reference("v"),
+        )?;
+        let mut reached = composed::Reached::default();
+        composed::held_records(&ty, None, &names.records, &mut reached)?;
+        Ok((made, reached))
+    }
+
+    fn import_enums(&mut self, reached: &crate::forge::composed_lowering::Reached) {
+        for alias in &reached.enums {
+            if let Some(model) = self.enums.get(alias) {
+                self.imports.extend(self.target.enum_import(&model.name));
+            }
+        }
+    }
+}
+
+/// A walk over a composed value from the types a machine holds it in to those its
+/// units declare, or back ([`crate::forge::composed_lowering::into_unit`],
+/// [`crate::forge::composed_lowering::from_unit`]).
+type CompositionWalk = fn(
+    &crate::forge::value_type::ValueType,
+    Option<&str>,
+    &dyn crate::forge::composed_lowering::RecordEnv,
+    &BTreeMap<String, crate::forge::composed_lowering::MachineEnum>,
+    &BTreeMap<String, String>,
+    &dyn crate::forge::composed_lowering::ComposedSpelling,
+    &crate::forge::composed_lowering::Held,
+) -> Result<String, String>;
 
 /// What the machine names once the walk has made its value of `ty`, written in
 /// the scope `within` names, from the value of the same type as the units of

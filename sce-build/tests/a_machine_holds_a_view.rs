@@ -247,6 +247,59 @@ fn the_rust_machine_keeps_the_view_by_its_circuit() {
     );
 }
 
+/// docs/adr/0151, D9, of a table and a result that hold a composition
+/// (`fixtures/view/asset_desk.scxml`, whose records carry JSON objects of no schema):
+/// the map holds a record in the machine's own type, so each value the circuit is given,
+/// before a write, after it and where the view is built again, crosses into the record
+/// its unit declares, and a row of the view's value crosses back. Red if the machine is
+/// refused, a value is given in the machine's type, or a field of a row is left out.
+/// backends/rust/forge-conformance/tests/forge_view_json_object.rs runs the machine.
+#[test]
+fn the_rust_machine_gives_its_circuit_a_record_that_holds_a_composition_in_its_units_type() {
+    let out = tempdir().expect("tempdir");
+    let output = Command::new(sce_codegen_bin())
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .args(["generate", "-l", "rust", "-o"])
+        .arg(out.path())
+        .arg(repo_root().join("sce-build/tests/fixtures/view/asset_desk.scxml"))
+        .output()
+        .expect("invoke sce-codegen");
+    assert!(
+        output.status.success(),
+        "the Rust machine holds the view:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut written = String::new();
+    for entry in std::fs::read_dir(out.path()).expect("read out").flatten() {
+        written.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
+    }
+    for said in [
+        "fn AssetDeskAssetRecordToDocument(v: &AssetDeskAssetRecord) -> \
+         asset::AssetPayload::<SceStorage> {\n    asset::AssetPayload { owner: v.owner, name: \
+         v.name.clone(), extra: v.extra.clone(), note: v.note.clone() }\n}",
+        "let sce_was = self.v_assets.get(&sce_key).map(AssetDeskAssetRecordToDocument);",
+        "let sce_now = self.v_assets.get(&sce_key).map(AssetDeskAssetRecordToDocument);",
+        "self.sce_view_listed.assets(&sce_key, sce_was.as_ref(), sce_now.as_ref());",
+        "self.sce_view_listed.assets(key, None, Some(&AssetDeskAssetRecordToDocument(value)));",
+        "let v = row;",
+        ".push(AssetDeskAssetLineRecord { asset: v.asset, name: v.name.clone(), extra: \
+         v.extra.clone(), note: v.note.clone() });",
+    ] {
+        assert!(
+            written.contains(said),
+            "the generated machine holds `{said}`:\n{written}"
+        );
+    }
+    assert_eq!(
+        written
+            .matches("fn AssetDeskAssetRecordToDocument(")
+            .count(),
+        1,
+        "the crossing is declared once:\n{written}"
+    );
+}
+
 /// docs/adr/0151, D11: only the Rust lane prints a view's circuit, so every other
 /// lane, and the Interpreter's lowering, refuses the machine by name. Red if a lane
 /// lowers the variable as a record nothing keeps.

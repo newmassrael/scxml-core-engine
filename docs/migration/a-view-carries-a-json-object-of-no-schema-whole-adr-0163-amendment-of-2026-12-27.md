@@ -11,6 +11,8 @@ An author of a view or of a machine that keeps records in a map; a Rust host of 
   variable of a `sce-static` machine and of a table of a view alike, and a row of a view's result or of a nest.
 - Put such a record into the map of a Rust machine from the event that brings it: `expr="_event.data"` where the event's
   schema is the record's own, whatever its fields hold. A payload that held a list or a JSON object was refused there.
+- Hold a view of such a map in the machine that keeps it, as a view of any other: a Rust machine gives the view's circuit
+  each entry in the type the row's unit declares, and its host builds with the generated units of those rows beside it.
 - A view carries such an object whole and tests an optional one for `null`. To filter, order, group or join by what an
   object says, keep that value as a field of its own beside the object: a view reads no member of one and compares none,
   and refuses each such use as `generate/unsupported-feature`.

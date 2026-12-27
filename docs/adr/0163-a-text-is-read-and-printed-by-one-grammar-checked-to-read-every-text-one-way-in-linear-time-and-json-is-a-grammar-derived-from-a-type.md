@@ -2234,6 +2234,11 @@ No variable of a record starts where the record holds an object that is never ab
 a map from an event: the payload whole, where its schema is the record's (`<sce:put target="assets"
 key="_event.data.owner" expr="_event.data"/>`, ADR 0108 D12 rule 9), or each item of a list the payload holds.
 
+A map holds such a record in the machine's own type (ADR 0108 D12 rule 9), and a circuit takes a row in the type the
+row's unit declares. So a machine that holds a view of such a table (ADR 0151 D9) makes the one from the other where it
+gives the circuit an entry, before a write, after it, and of every entry where the view is built again, and makes its
+own record of each row the view publishes. A record of entries needs neither, since its map holds the unit's type.
+
 ### V2. What a view does with one
 
 It carries one whole, from a row to a field of its result, and tests an `optional` one for `null`, in a `where` or a
