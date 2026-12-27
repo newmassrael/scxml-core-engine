@@ -826,9 +826,9 @@ class BrowserNode {
   #ending = false;
   /** Whether the core has the link to its server ready, which a machine that starts later is told. */
   #ready = false;
-  /** What the machine sent its server, oldest first, until the store accepted it, and the work that
-   * hands it over, while there is any. */
-  #outgoing = { envelopes: [], sending: null };
+  /** What the machine sent its server, oldest first, until the store accepted it; the work that
+   * hands it over, while there is any; and whether that was asked for since it handed the last. */
+  #outgoing = { envelopes: [], sending: null, asked: false };
   /** The machine's last snapshot, its JSON text, and the listeners of the page's port. */
   #snapshot = null;
   #snapshotListeners = new Set();
@@ -1852,7 +1852,7 @@ class BrowserNode {
     this.#machineTimer = null;
     this.#machine?.free();
     this.#machine = null;
-    this.#outgoing = { envelopes: [], sending: null };
+    this.#outgoing = { envelopes: [], sending: null, asked: false };
   }
 
   /** Give the machine the input `give` makes, after every input before it and its effects. */
@@ -1912,22 +1912,30 @@ class BrowserNode {
    */
   #sendOutgoing() {
     const outgoing = this.#outgoing;
-    if (outgoing.sending !== null) return;
+    outgoing.asked = true;
+    // With nothing to hand over no work is begun: what the machine sends next, in the same turn,
+    // would take it for work that still goes on, and would not be handed over.
+    if (outgoing.sending !== null || outgoing.envelopes.length === 0) return;
     const sending = async () => {
       // A machine that was ended has nothing more to send.
       while (outgoing.envelopes.length > 0 && outgoing === this.#outgoing && !this.#closed) {
+        outgoing.asked = false;
         try {
           await this.accept(outgoing.envelopes[0]);
         } catch (error) {
-          if (error instanceof NodeRefused && error.code === "unjoined") return;
+          if (error instanceof NodeRefused && error.code === "unjoined") {
+            // The node may have joined while the store's refusal was on its way here.
+            if (outgoing.asked) continue;
+            break;
+          }
           console.error("the node did not accept what its machine sent", error);
         }
         outgoing.envelopes.shift();
       }
-    };
-    outgoing.sending = sending().finally(() => {
+      // In the turn that found nothing more to do, so that nothing is sent between the two.
       outgoing.sending = null;
-    });
+    };
+    outgoing.sending = sending();
   }
 
   /**

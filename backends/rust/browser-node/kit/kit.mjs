@@ -1189,6 +1189,48 @@ const CASES = [
     },
   },
   {
+    // D5 and D11: what the machine sends before the node is joined waits in its order and is carried
+    // once it is, though the store's refusal reaches the node only after the join did.
+    name: "what a machine sends before the join is carried after it",
+    async run(env) {
+      const platform = env.platform();
+      let joins;
+      const joined = new Promise((resolve) => {
+        joins = resolve;
+      });
+      const refused = recorder();
+      const openStore = async (name) => {
+        const store = await platform.openStore(name);
+        const accept = async (...asked) => {
+          const number = await store.accept(...asked);
+          if (number === null) {
+            refused.onEvent({ tell: "refused" });
+            await joined;
+          }
+          return number;
+        };
+        return { ...store, accept };
+      };
+      const page = await pageOf(env, unique(env), {
+        platform: { ...platform, openStore },
+        person: "accepted",
+      });
+      try {
+        // Before the node had an exchange answered, and so before its join.
+        await page.seen.until(is("leading"), "lock");
+        await page.surface.raise({ name: "look" });
+        await refused.until(is("refused"), "refusal of the store");
+        await page.seen.until(is("joined"), "a join for nobody");
+        joins();
+        await page.snapshots.until((snapshot) => snapshot?.variables.answered === 1, "answer to what waited");
+        check(refused.events.length === 1, `the store refused ${refused.events.length} times`);
+      } finally {
+        joins();
+        await page.node.close();
+      }
+    },
+  },
+  {
     // Where an instance may act for nobody, its machine runs before anybody signs in: the person's
     // is another, and the one before takes a fence, being nobody's. Whoever signs out leaves nobody.
     name: "a person signs in where an instance acts for nobody",
