@@ -859,11 +859,19 @@ PY
 }
 
 # S5 — every test file the CMake lists cite exists.
+#
+# A citation is the path of a test file of any package, not of one: tests move
+# between packages, and a sweep for sce-build's alone went on answering closed
+# after the last citation of that package had left the list. A sweep that finds
+# no citation proves nothing, so the row is then not measured.
 row_S5() {
-    local missing=0 f
+    local missing=0 found=0 f
     while IFS= read -r f; do
+        found=1
         [[ -f "$f" ]] || missing=1
-    done < <(grep -ohE 'sce-build/tests/[A-Za-z0-9_]+\.rs' tests/CMakeLists.txt 2>/dev/null | sort -u)
+    done < <(grep -ohE '([A-Za-z0-9_-]+/)+tests/([A-Za-z0-9_-]+/)*[A-Za-z0-9_]+\.rs' tests/CMakeLists.txt 2>/dev/null | sort -u)
+    (( found )) \
+        || sce_gate_cannot_run "row S5 found no test file cited in tests/CMakeLists.txt, so finding none missing would prove nothing"
     [[ "$missing" -eq 0 ]]
 }
 
