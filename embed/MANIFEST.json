@@ -1,6 +1,6 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "9cbece8",
+  "embed_version": "db19a1d",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
   "symbol_count": 976,
@@ -5692,6 +5692,12 @@
     {
       "header": "sce/forge/codec.h",
       "kind": "enum",
+      "name": "SCE::Forge::ChainSite",
+      "values": []
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "enum",
       "name": "SCE::Forge::CodecError",
       "values": [
         "NeedMoreBytes",
@@ -5761,12 +5767,6 @@
       "kind": "function",
       "name": "SCE::Forge::chain_knows",
       "signature": "bool SCE::Forge::chain_knows(const ChainRules &, std::uint64_t) noexcept"
-    },
-    {
-      "header": "sce/forge/codec.h",
-      "kind": "function",
-      "name": "SCE::Forge::chain_site_eq",
-      "signature": "bool SCE::Forge::chain_site_eq(ChainSite, ChainSite) noexcept"
     },
     {
       "header": "sce/forge/codec.h",
@@ -5857,10 +5857,10 @@
       "header": "sce/forge/codec.h",
       "kind": "struct",
       "members": [
-        "field const char * codec",
-        "field const char * field"
+        "field std::string_view codec",
+        "field std::string_view field"
       ],
-      "name": "SCE::Forge::ChainSite"
+      "name": "SCE::Forge::ChainSiteName"
     },
     {
       "header": "sce/forge/codec.h",
