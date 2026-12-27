@@ -591,6 +591,279 @@ Step 5, on Rust (2026-12-27):
 21. **A machine holds a paged view with no parameter by its first page**, as it holds a view cut at its bound, and
     refuses one that declares a parameter by its name until D6's read of a page is built (step 6).
 
+## Amendment of 2026-12-27: whose a read is, and what a request reaches
+
+Accepted on 2026-12-27 by the main session, to which the owner has delegated the decisions of this line, after the
+deployment it is written for held its own cases to it. Not built yet: step 6 builds it, "everyone" (A3) before
+`readable:`.
+
+Written before step 6 builds `readable:`, for a deployment whose readers are not persons alone: a server is asked by a
+gate that judged the caller's credential itself, and the caller is a user, a license, a product, an environment, or
+nobody the gate knows. It says from what the viewer of a read is taken, who may state it, how a view says two different
+separations of its rows, and how a row every viewer may read is kept once. It amends D7 ("For whom"), D4 and D5 (a page
+of a view with a viewer is a merge of two runs, A3) and, of ADR 0151, D5 and D6 (`everyone`, `of=`); ADR 0116 D4's quote
+is its base.
+
+### A1. The viewer is a principal the server was told by one who may say it
+
+A reader is told apart by what Lampson, Abadi, Burrows and Wobber (1992) call the principal of a channel: what the
+server believes of the link the request came on. There are two such beliefs and a deployment names one for each entry
+of `readable:`:
+
+| `viewer:` | Whose word | For whom |
+|---|---|---|
+| `principal` | the server's own: the delegation of the incarnation that asks (ADR 0116 D2), a proof bound to its key | a client that dials the server itself |
+| `quoted`, with `by: [<machine>, ...]` | the machine that asks, which judged the credential and quotes the principal (ADR 0116 D4; "the gate quoting the user") | a gate in front of clients the server never meets |
+
+- **What stops a client from stating another's.** The viewer is read from neither a field of the request nor a
+  parameter of the view, so nothing a client writes in one names it. A quote is a part of the envelope and stands under
+  the signature of the instance that sent it (§22.9); the edge takes one from the machines `by:` lists, over a binding
+  under `authenticator: key` with `sign:` and `verify:`, and refuses any other request that carries one. A client
+  holds no key of the gate. A deployment that lists a machine and gives its binding no key is refused where it is read
+  (`view/readable-mismatch`).
+- **What remains trusted, and how far.** A gate can quote any principal of the kinds it is listed for: that is what
+  being the gate means, and no protocol takes it away while the credential is judged there. The deployment therefore
+  states which kinds each gate may quote (A2), and the audit row names the machine that quoted beside the principal
+  (ADR 0116 D7), so a wrong quote is a gate's and is seen as one.
+- **A read of nobody is refused.** A request with no principal, or a quote where `principal` is stated, is answered by
+  the error reply `no-viewer` (D7), never by the page of a default principal (Saltzer and Schroeder 1975).
+- This is the landing that lists a quote, which open question 2 of ADR 0116 waits for. It lists quotes for a read
+  alone: `sce:on-behalf` in a document stays refused.
+
+### A2. A principal has a kind, and the kind is part of who it is
+
+A relation tuple's subject is already a pair, `subject_type:subject_id` (ADR 0151 D5). A viewer is given the same pair:
+
+- `<sce:viewer of="principal" kinds="user license product environment staff anonymous"/>` declares a viewer of any of
+  the kinds it names; `of="person"` stays as it is, the one kind `person`. The filter compares the kind and the
+  identity, so the license 7 is never the user 7, and a viewer held counts once in `max_viewers` whatever its kind.
+- **The kind is of the principal and not of its credential.** Every token of the product 5 is the one viewer
+  `product:5`, and a license's token and its key are the one viewer `license:7`: what a credential may do is judged
+  before the read, and what its principal may see is judged by the read. Tokens as kinds would keep one copy of a
+  product's rows for each of its tokens.
+- The deployment gives each kind the issuer that vouches for it, one to one: `kinds: { user: "https://id.example" }`.
+  A subject is unique within its issuer alone (OpenID Connect Core 1.0, section 2), so two issuers under one kind are
+  refused, and so are a kind the view does not declare and one the entry leaves out.
+- The identity is the subject as its issuer wrote it, read into the type of the tuples' `subject_id`: a text as it is,
+  an unsigned integer where the subject is its one decimal spelling. One that does not fit is answered `no-viewer`:
+  neither cut nor folded, it would name another principal.
+- **`anonymous` is a kind with one principal in it**, written `anonymous: single` in `kinds:` in place of an issuer.
+  The gate quotes it for a request that brought no credential, so every such request is one viewer. It is a statement
+  of the gate's and not the lack of one: a request that quotes nobody is still answered `no-viewer` (A1).
+
+### A3. A row every viewer may read is said once, and kept once
+
+**Said.** `everyone` is a subject a tuple may name, `product:5#reader@everyone` (Zanzibar's `user:*`): whoever the
+viewer is, and of whatever kind, it stands in that relation. The tuple's `subject_type` is `everyone`, its
+`subject_id` the zero or the empty text of its type, its `subject_relation` empty.
+
+- A relation takes such a tuple only where its `<sce:direct everyone="true"/>` says so, as a schema of relations types
+  its subjects; to any other relation the tuple derives nothing. So which relations may hold for everyone is known
+  before any tuple is, and it is a union's member like any other: `everyone` passes through `<sce:computed>` and
+  `<sce:through>`, and the releases of an open product are open without a tuple of their own.
+- Under a `<sce:but-not>` or a `<sce:all>` a relation that may hold for everyone is refused
+  (`generate/unsupported-feature`). "Everyone but the banned" is a set with no finite list of members, and is a
+  decision of its own.
+- A table declared `public="true"` is one whose every row everyone may read. It is the same case.
+
+**Kept.** The lifted plan keeps its rows by viewer (ADR 0151 D6), so today a row a million viewers may read is kept once
+for each of them that is held. The partition of the rows gains one member, `everyone`, beside the viewers held:
+
+- **A row stands for everyone or for viewers, and never for both.** The filter enters a row everyone may read under
+  `everyone` alone, whoever else its tuples name. When the first tuple makes it so, the row leaves every viewer that
+  held it and enters `everyone`, and the way back is the reverse: one change of the row, in one step, at the cost of
+  the viewers held that its own tuples name.
+- **An operator that treats each row alone keeps the parts apart**: a selection, a projection, an inner join and an
+  order. A join of a row of `everyone` with one of `everyone` stands for everyone; of either with a viewer's row, for
+  that viewer. Each result row comes of one row of each table, so it too is of `everyone` or of viewers and not both.
+- **An operator that reads several rows at once does not**: a group, a nest, a left join (the lack of a match is the
+  lack of any match) and a cut. Before one of these the rows of `everyone` are handed to each viewer held, as they are
+  today. A list is a projection, joins and an order, which is where the size is; a count by group is small. The
+  report of the build says of such a view that it copies the rows of `everyone` for each viewer, which operator does,
+  and at most how many (`max_viewers` times the bound of the rows that operator reads): an author learns it there and
+  not from the memory of a server.
+- **A page is the merge of two runs**: the viewer's and everyone's, each found by its own descents in the one index,
+  within the same binding, seek bounds and `after`. The runs have no row in common and one order, total over both, so:
+  the page is the first `limit` rows of the merge; `total` is the sum of the two counts, and counts no row twice;
+  `next` is the seek key of the last row shown wherever either run has a row left, and is a place in that one order, so
+  the next read seeks both runs after it. A row that changes parts between two reads keeps its seek key, so a walk
+  reads it once (T4). A read costs the descents of two runs in place of one, and the rows it shows.
+
+A reader that does not want `total` is given it all the same. The two ends of a run are found to know where the page
+stops, so the count is their difference; a read of a first page spends nothing on it, and a later page one descent of
+each run. An answer without it would be a second shape of the page's record for that.
+
+The counted index and its contracts (D9) are as they were: a run of it is still found by its seeks and its ranks. What
+is new to prove is the merge (the first `n` of the merge of two sorted sequences with no key in common are the first
+`n` of their sorted union) and, beside T1, that each viewer's rows are those of its own part and of `everyone`.
+
+An anonymous viewer, whom few tuples or none name, then costs its place in `max_viewers` and no row.
+
+### A4. What a principal is related to is a relation; what a request is made in is a parameter
+
+Two rules separate the rows of such a deployment, and they are not of one sort.
+
+- **The principal's relation to the row** (it owns it, is attached to it, is its product, owns its group, administers
+  its environment) is a relation of ADR 0151 D5: one relation of the row's object, its members united.
+- **The reach of the environment the request is made in** (an isolated one shows its own rows; a shared one its own
+  and, to read, the global ones; a global request the global ones alone) is not a function of the principal: one
+  administrator reads in one environment now and in another next, and is to be shown each apart. A relation alone would
+  show the union of both. It is the level a subject runs at, below its clearance (Bell and LaPadula 1973; a session's
+  active roles, Sandhu, Coyne, Feinstein and Youman 1996), and the read supplies it: a parameter.
+
+So the answer to "one relation or two" is one relation of the row, and a parameter with a relation of its own:
+
+- `reaches` is a public table: one row for each environment and each environment it shows. Which environment shows
+  which is not a secret, and joined on it a row everyone may read stays everyone's.
+- **A parameter may state who may name a value**: a `<sce:visible relations relation/>` within the `<sce:param>`, whose
+  object is the value itself. The viewer who does not stand in the relation to it is shown no row, `total` 0, which
+  tells it nothing (ADR 0151, open question 4). It is asked once for a read, of the relations' own facts, and no row
+  carries it: a filter of the `reaches` rows by `actor` would say the same, and would make every joined row a
+  viewer's own.
+- **A value the viewer may not name and a value nothing is of are one answer**, in content and in work: the relation
+  is asked of either, and the same descents are made and counted, their rows neither shown nor counted where it does
+  not hold. A read that stopped at the relation would tell by its work that the environment exists.
+
+A row is shown where the viewer stands in the relation to it **and** in the relation `actor` to the environment the
+request names **and** that environment reaches the row's. A client may state any environment; the gate need not check
+it, and is not trusted to.
+
+"To read" is all a view says. Who may change a global row is a guard of the machine that decides the change.
+
+### A5. One view worked
+
+`reaches` holds `(e, e)` for every environment and `(e, global)` for a shared one.
+
+```xml
+<scxml sce:kind="view" name="assets_in">
+  <sce:viewer of="principal" kinds="user license product environment staff anonymous"/>
+  <sce:param name="environment" type="uint64">
+    <sce:visible relations="Access" relation="actor"/>
+  </sce:param>
+  <sce:table name="assets" type="map&lt;uint64, record:Asset&gt;[assets_max=1000000]">
+    <sce:visible relations="Access" relation="reader" object="key" at="row.relations_at"/>
+  </sce:table>
+  <sce:table name="reaches" type="map&lt;uint64, record:Reach&gt;[reaches_max=2000]" public="true"/>
+  <sce:query>
+    <sce:from table="assets" as="a"/>
+    <sce:join table="reaches" as="r" on="r.row.shows === a.row.environment"/>
+    <sce:where cond="r.row.environment === $environment"/>
+    <sce:select>
+      <sce:field name="id" expr="a.key"/>
+      <sce:field name="reach" expr="r.key"/>
+      <sce:field name="name" expr="a.row.name"/>
+      <sce:field name="created" expr="a.row.created"/>
+    </sce:select>
+    <sce:order by="created desc"/>
+  </sce:query>
+  <sce:result type="record:AssetLine" key="id reach" bound="assets_page=100"/>
+  <sce:page type="record:AssetPage" after="record:AssetAfter"/>
+</scxml>
+```
+
+```xml
+<sce:relation name="reader" object="asset">
+  <sce:direct everyone="true"/>                             <!-- its owner, who is attached to it, or everyone -->
+  <sce:through relation="product" then="reader"/>           <!-- its product, and whoever reads an open one -->
+  <sce:through relation="group" then="owner"/>              <!-- the owners of its group -->
+  <sce:through relation="environment" then="steward"/>      <!-- who administers its environment -->
+</sce:relation>
+<sce:relation name="reader" object="product">
+  <sce:direct everyone="true"/>
+</sce:relation>
+<sce:relation name="steward" object="environment">
+  <sce:direct subjects="environment#admin"/>                <!-- of a shared one, over the global one, to read -->
+  <sce:computed relation="admin"/>
+</sce:relation>
+<sce:relation name="actor" object="environment">
+  <sce:direct everyone="true"/>
+  <sce:computed relation="admin"/>
+</sce:relation>
+```
+
+```yaml
+readable:
+  - value: assets_in
+    event: list.assets
+    audience: viewer
+    viewer: quoted
+    by: [gate]
+    kinds:
+      user: "https://id.example"
+      license: "urn:gate:license"
+      product: "urn:gate:product"
+      environment: "urn:gate:environment"
+      staff: "urn:gate:staff"
+      anonymous: single
+    max_viewers: 500
+    read_hold_ms: 60000
+```
+
+`product`, `group` and `environment` of an asset, `owner` of a group and `admin` of an environment are relations of
+`<sce:direct/>`, left out here. With the environments 0 (global), 1 (shared) and 2 (isolated), an asset in each, the
+asset of 1 of product 5, and a second asset of 0 that everyone may read:
+
+| Who asks, in which environment | Its tuples | What it is shown |
+|---|---|---|
+| `user:7`, who owns the asset of 1 and one in 2, in 1 | `asset#reader@user:7` for each, `environment:1#actor` | the one in 1, and the open one of 0 |
+| the same user, in 2 | the same: no `actor` of 2 | none, `total` 0 |
+| `license:7`, attached to the asset of 1, in 1 | `asset#reader@license:7`, `environment:1#actor` | the one in 1, and the open one of 0 |
+| `product:5` by any of its tokens, in 1 | `product:5#reader@product:5`, `environment:1#actor` | the one in 1, and the open one of 0 |
+| `anonymous`, in 1, open to everyone | `environment:1#actor@everyone` | the open one of 0 |
+| `staff:1`, who administers 1, in 1 | `environment:1#admin@staff:1`, `environment:0#steward@environment:1#admin` | those of 1 and of 0, the open one once |
+| `staff:2`, in 2 | `environment:2#admin@staff:2` | those of 2 |
+| `staff:0`, in 0 | `environment:0#admin@staff:0` | those of 0 |
+| `user:9` quoted by a machine `by:` does not list | | refused at the edge |
+
+The key of the result holds `reach` because the build infers a key from the keys of the joined tables; within one
+environment `id` alone is unique, and nothing turns on it.
+
+### A6. What it costs
+
+- A row everyone may read is kept once for each environment that reaches it, however many viewers are held. Any other
+  is kept once for each viewer held that its tuples name, and for each environment that reaches it.
+- **Who is shown every row of an environment costs, while held, as many rows as the environment has.** Ten
+  administrators held at once keep ten copies of its index. The remedy the literature has is to hold the role and not
+  the person (Lampson et al., "`A as R`"): the gate quotes `staff:1`, and every administrator of 1 is one viewer. It
+  needs no mechanism but A1 and A2, and it is what a deployment of this size does.
+- **A role quoted names no person**, and the audit row of such a read names the role. A quote may carry beside it the
+  principal who acts in the role (the `A` of `A as R`), which the server writes into the audit row and into nothing
+  else: the view, its filter and `max_viewers` read the role alone, so a page never depends on who of the role asked.
+  It is optional: a gate that logs each request with the person has the record already.
+
+### A7. A read that waits
+
+Under `position_from:` a read waits in its session's inbox, as every request does (ADR 0116, "Decided while landing
+step 5", item 10), and is counted by `sessions.max_inbox`: the one past it is shed as any envelope past it is, answered
+`Unavailable`, and carried again by its client. Two things change for a read, both because the session of a read model
+is one for the whole deployment (ADR 0151 D9). An envelope that waits holds back the later ones behind it, so one
+client's read of a position not yet followed would hold back every client's. What must follow a waiting read is only
+what the same instance, and the same quoted principal, sent after it: the rest pass it.
+
+- **Why they may.** Two inputs may change places where one of them changes nothing the other reads. A read changes
+  nothing the session has: the circuit's `page` borrows it shared (`&self`), and so does the observer's
+  `view_<name>`, so the compiler refuses a read that writes the session, and the host hands a read no other borrow. The
+  one thing changed for a read is the set of viewers held, before it and by the host: it adds to the circuit's derived
+  state, which no input reads and no save holds. An input that passes a waiting read is then answered as it would have
+  been had the read come after it, which is the order the answers tell.
+- **How many wait.** `waiting_reads`, written beside `readable:`'s other bounds wherever the machine names a
+  `position_from:`, with no default: how many reads of one principal wait at once. The one past it is answered
+  `Unavailable` with the reason `reads-waiting`, and its client carries it again. A waiting read holds its viewer, so at
+  most `max_viewers` times `waiting_reads` wait of one entry, and a deployment whose `sessions.max_inbox` is not above
+  the sum of these over its entries is refused where it is read (`view/readable-mismatch`): no number of reads that wait
+  fills the inbox the machine's other inputs need.
+
+### A8. What is refused, and what is tested
+
+`view/readable-mismatch` also names: `viewer:` left out or given beside a view without one; `quoted` without `by:` or
+`by:` without `quoted`; a machine in `by:` that is none of the deployment's, or whose binding proves no key; and a
+`kinds:` that is not the view's. The tests of step 6 hold each row of A5's table over a server, and beside them: a
+request whose data states another principal, a quote from a machine not listed, a quote altered after it was signed, a
+forged `after` of another viewer's row, a token and a user of one number, and a read that waits while another client's
+is answered. Over the circuit they hold A3: random tuples of `everyone` put and taken among the others, each viewer's
+page equal to the reference's, which reads a table whole for each viewer and keeps no part; a walk across a row's
+change of part; and the count of rows held, which a new anonymous viewer does not move.
+
 ## Sources
 
 ISO/IEC 9075-2:2016 (SQL Part 2: Foundation; dynamic parameters); McSherry, Lattuada, Schwarzkopf and Roscoe 2020
@@ -602,7 +875,11 @@ SIGMOD); Winand 2012 (*SQL Performance Explained*, and its web edition "Use The 
 Through Results"); Cormen, Leiserson, Rivest and Stein 2009 (*Introduction to Algorithms*, third edition, chapter 14);
 Nievergelt and Reingold 1973 ("Binary search trees of bounded balance", SIAM Journal on Computing 2); Adams 1993
 ("Efficient sets: a balancing act", Journal of Functional Programming 3); Hirai and Yamamoto 2011 ("Balancing
-weight-balanced trees", Journal of Functional Programming 21).
+weight-balanced trees", Journal of Functional Programming 21); Lampson, Abadi, Burrows and Wobber 1992
+("Authentication in Distributed Systems: Theory and Practice", ACM Transactions on Computer Systems 10); Bell and
+LaPadula 1973 ("Secure Computer Systems: Mathematical Foundations", MITRE MTR-2547); Sandhu, Coyne, Feinstein and
+Youman 1996 ("Role-Based Access Control Models", IEEE Computer 29); Saltzer and Schroeder 1975 ("The Protection of
+Information in Computer Systems", Proceedings of the IEEE 63).
 They are cited from the texts as known and were not read again for this record; the passages D3, D4 and D5 rest on
 (the commutation of a selection with a join and a grouping, the seek method's statement of stability, the rank in an
 augmented tree) are to be checked against the texts in the step that builds each.
