@@ -558,6 +558,7 @@ fn whoever_acts_for_a_person_is_out_with_the_request_that_ends_them() {
             },
             until_ms: now + TERMS.lease_ms,
             sealed: Vec::new(),
+            tag: None,
         };
         let confirming = Exchange {
             incarnation: offered.incarnation,

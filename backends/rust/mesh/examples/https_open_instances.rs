@@ -122,6 +122,7 @@ fn machine(authenticator: HttpsAuthenticator) -> Machine {
             provisional_ms: 600_000,
             max_instances: 8,
             max_subscriptions: 0,
+            person: None,
         },
     }]));
     Machine {

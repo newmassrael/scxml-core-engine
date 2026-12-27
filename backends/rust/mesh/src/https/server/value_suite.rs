@@ -137,6 +137,7 @@ const CLOUD: Machine = Machine {
             provisional_ms: 600_000,
             max_instances: 1_000,
             max_subscriptions: 5,
+            person: None,
         },
     }],
     instances: Instances::One,

@@ -10,14 +10,15 @@
 //! an expiry writes are found by the entry of the session they are for, and its name inside the
 //! record. The incarnation an outbox numbers in is kept as it is: a random text the client is
 //! shown on every exchange. The incarnation of the client's membership an envelope is written for is
-//! given as it is too, a number of the wrapped store's own, which that store judges.
+//! given as it is too, a number of the wrapped store's own, which that store judges, and so is whom
+//! it was addressed to, by the tag the wrapped store keeps beside the person (module `membership`).
 
 use sce_forge_runtime::cbor::{
     read_array_len, read_bytes, read_text, write_array_head, write_bytes, write_text,
 };
 use sce_forge_runtime::codec::CodecError;
 use sce_rust_session_store::{
-    Append, Appended, Expired, Failure, Note, Outbox, OutboxEntry, SessionStore,
+    Addressee, Append, Appended, Expired, Failure, Note, Outbox, OutboxEntry, SessionStore,
 };
 use zeroize::Zeroizing;
 
@@ -35,6 +36,7 @@ pub(super) struct SealedAppend {
     client: String,
     sender: Option<String>,
     under: Option<u64>,
+    addressed: Addressee,
     record: Vec<u8>,
 }
 
@@ -46,6 +48,7 @@ impl SealedAppend {
             incarnation,
             sender: self.sender.as_deref(),
             under: self.under,
+            addressed: self.addressed,
             envelope: &self.record,
         }
     }
@@ -113,6 +116,7 @@ impl<S> Sealed<S> {
                     client,
                     sender: append.sender.map(|sender| self.digest_of(sender)),
                     under: append.under,
+                    addressed: append.addressed,
                     record,
                 })
             })

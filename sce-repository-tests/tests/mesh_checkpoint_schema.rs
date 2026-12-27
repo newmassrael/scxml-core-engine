@@ -100,7 +100,7 @@ type Breakage = (&'static str, fn(&mut serde_json::Value));
 fn the_checkpoint_schema_rejects_what_the_core_does_not_write() {
     let checkpoint = checkpoint_schema();
     let (_, valid) = instances().remove(0);
-    let broken: [Breakage; 15] = [
+    let broken: [Breakage; 18] = [
         ("another format", |v| v["format"] = serde_json::json!(3)),
         ("a session kept by its rows with no count of them", |v| {
             v["format"] = serde_json::json!(2)
@@ -137,6 +137,15 @@ fn the_checkpoint_schema_rejects_what_the_core_does_not_write() {
         }),
         ("an envelope written for no incarnation's number", |v| {
             v["endpoints"][0]["unreleased"][2]["under"] = serde_json::json!("n1")
+        }),
+        ("an envelope waiting for a person by no tag", |v| {
+            v["endpoints"][0]["peers"][1]["queued"][0]["for"] = serde_json::json!("alice")
+        }),
+        ("an envelope for a tag in another spelling", |v| {
+            v["endpoints"][0]["unreleased"][2]["for"] = serde_json::json!("_v7-_v7-_v7-_v7-_v7-_h")
+        }),
+        ("a retry for one it does not name", |v| {
+            v["endpoints"][0]["retries"][1]["for"] = serde_json::json!(null)
         }),
         ("a subscription's cursor of no form", |v| {
             v["endpoints"][0]["values"][0]["held"]["held"][0]["cursor"] = serde_json::json!({

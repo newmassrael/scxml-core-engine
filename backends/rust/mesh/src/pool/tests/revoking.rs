@@ -33,6 +33,7 @@ fn standing(store: &MemoryStore, clock: &Clock, member: &str, subject: &str) -> 
         },
         until_ms: now + TERMS.lease_ms,
         sealed: Vec::new(),
+        tag: None,
     };
     let confirming = Exchange {
         incarnation: offered.incarnation,

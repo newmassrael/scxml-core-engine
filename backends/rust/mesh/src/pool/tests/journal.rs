@@ -446,6 +446,7 @@ fn a_fact_said_under_an_ended_incarnation_is_dropped_with_its_run() {
     let under_first = Standing {
         incarnation: first,
         mark: 1,
+        behind: None,
     };
     let (key, kept) = pool.receive_member(
         "phone/a1",
@@ -478,6 +479,7 @@ fn a_fact_said_under_an_ended_incarnation_is_dropped_with_its_run() {
         Standing {
             incarnation: second,
             mark: 1,
+            behind: None,
         },
         said_by("a1", "r1", "after", 3, 1),
     );

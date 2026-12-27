@@ -849,17 +849,57 @@ pub fn mesh_peer(target: &str) -> Option<&str> {
         .filter(|peer| !peer.is_empty() && !peer.starts_with('_'))
 }
 
-/// The instance an origin `mesh://<machine>/<instance>` names (docs/adr/0113,
-/// D2), as the name `<machine>/<instance>` a router binds it under: a machine
-/// name that is a path segment as it stands (RFC 3986's unreserved characters)
-/// and an instance id (1 to 64 of `A-Z a-z 0-9 . _ -`).
+/// For whom an address of an instance says it was given (docs/adr/0116, the
+/// amendment of 2026-12-28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GivenFor<'a> {
+    /// It does not say.
+    Unsaid,
+    /// `;for=nobody`: whoever stands there for nobody.
+    Nobody,
+    /// `;for=<tag>`: one person, by the 22 characters of their tag.
+    Person(&'a str),
+}
+
+/// The instance an address `mesh://<machine>/<instance>` names (docs/adr/0113,
+/// D2), as the name `<machine>/<instance>` a router binds it under, and for
+/// whom it says it was given: a machine name that is a path segment as it
+/// stands (RFC 3986's unreserved characters), an instance id (1 to 64 of
+/// `A-Z a-z 0-9 . _ -`), and after them nothing, `;for=nobody`, or `;for=` and
+/// a tag, which is base64url of 16 bytes in its one spelling.
 ///
-/// The build's copy of the Rust core's `origin_instance`, held to the same
-/// table's `instance` column (`tests/mesh/mesh_target_cases.json`). Only the
-/// Rust host core routes it ([`serves_instance_origins`]); every other backend
-/// refuses a document that writes one.
+/// The build's copy of the Rust core's `instance_address`, held to the same
+/// table's `instance` and `for` columns (`tests/mesh/mesh_target_cases.json`).
+/// Only the Rust host core routes it ([`serves_instance_origins`]); every other
+/// backend refuses a document that writes one.
+pub fn instance_address(target: &str) -> Option<(&str, GivenFor<'_>)> {
+    let named = target.strip_prefix("mesh://")?;
+    let (name, given_for) = match named.split_once(";for=") {
+        None => (named, GivenFor::Unsaid),
+        Some((name, "nobody")) => (name, GivenFor::Nobody),
+        Some((name, tag)) => {
+            let spelled = tag.len() == 22
+                && tag
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+                && tag.ends_with(['A', 'Q', 'g', 'w']);
+            if !spelled {
+                return None;
+            }
+            (name, GivenFor::Person(tag))
+        }
+    };
+    instance_name(name).map(|name| (name, given_for))
+}
+
+/// The instance an address names, whoever it was given for
+/// ([`instance_address`]).
 pub fn instance_origin(target: &str) -> Option<&str> {
-    let name = target.strip_prefix("mesh://")?;
+    instance_address(target).map(|(name, _)| name)
+}
+
+/// `name` where it is `<machine>/<instance>` ([`instance_address`]).
+fn instance_name(name: &str) -> Option<&str> {
     let (machine, instance) = name.split_once('/')?;
     let segment = |text: &str, also: &[u8]| {
         text.bytes()
@@ -1378,9 +1418,9 @@ mod tests {
         }
     }
 
-    /// tests/mesh/mesh_target_cases.json, its `instance` column: the origin of
-    /// an instance of an open machine is read as the Rust core reads it
-    /// (docs/adr/0113, D2), and no `#peer` is one. Red if the build's copy reads
+    /// tests/mesh/mesh_target_cases.json, its `instance` and `for` columns: the
+    /// address of an instance of an open machine is read as the Rust core reads it
+    /// (docs/adr/0113, D2; docs/adr/0116), and no `#peer` is one. Red if the build's copy reads
     /// another form than the table's.
     #[test]
     fn an_instance_origin_is_read_by_the_shared_table() {
@@ -1394,6 +1434,16 @@ mod tests {
             let expected = case.get("instance").and_then(serde_json::Value::as_str);
             named += usize::from(expected.is_some());
             assert_eq!(instance_origin(target), expected, "{target:?}");
+            let given_for = match instance_address(target) {
+                None | Some((_, GivenFor::Unsaid)) => None,
+                Some((_, GivenFor::Nobody)) => Some("nobody"),
+                Some((_, GivenFor::Person(tag))) => Some(tag),
+            };
+            assert_eq!(
+                given_for,
+                case.get("for").and_then(serde_json::Value::as_str),
+                "{target:?}"
+            );
         }
         assert!(named >= 2, "the table lost its instance cases: {named}");
     }

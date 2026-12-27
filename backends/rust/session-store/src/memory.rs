@@ -23,8 +23,8 @@ use crate::journal::{
 use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
 use crate::membership::judge::{self, JoinJudged, Judged, OfferJudged};
 use crate::membership::{
-    Admission, Ended, Exchange, Join, Joined, Judging, Member, Membership, MembershipStore, Offer,
-    Offered, PersonKey, Renewal, Revocation, RevokedMember, Terms,
+    AddressSecret, Admission, Ended, Exchange, Join, Joined, Judging, Member, Membership,
+    MembershipStore, Offer, Offered, PersonKey, Renewal, Revocation, RevokedMember, Terms,
 };
 use crate::outbound_credentials::{
     OutboundCredentialRow, OutboundCredentialStore, OutboundWrite, OutboundWritten,
@@ -227,6 +227,8 @@ struct Records {
     /// (module [`crate::membership`]), by the member's name.
     members: BTreeMap<String, Member>,
     offers: BTreeMap<String, Offer>,
+    /// The secret the tags of addresses are made under, if one was kept.
+    address_secret: Option<Vec<u8>>,
     /// The values of the deployment the store holds its servers to (module [`crate::settled`]), by
     /// their names.
     settled: BTreeMap<String, HeldValue>,
@@ -351,7 +353,8 @@ impl Records {
 
     /// Append `appends` at `now_ms`, each to its client's outbox, opened in the append's
     /// incarnation when it is not held, each sent by a session of `machine`. One written for an
-    /// incarnation its client no longer stands under is let go in place of it.
+    /// incarnation its client no longer stands under, or addressed to another than stands there, is
+    /// let go in place of it.
     fn append(
         &mut self,
         machine: &str,
@@ -362,7 +365,11 @@ impl Records {
         appends
             .iter()
             .map(|append| {
-                if !judge::receives(self.members.get(append.client), append.under) {
+                if !judge::receives(
+                    self.members.get(append.client),
+                    append.under,
+                    append.addressed,
+                ) {
                     let entry = OutboxEntry {
                         number: 0,
                         at_ms,
@@ -494,9 +501,15 @@ impl Records {
     /// End every member `revocation` names, by the rule both a write's revocation and a host's are
     /// ([`judge::revoke`]), and answer those it ended, by name.
     fn revoke(&mut self, revocation: &Revocation<'_>) -> Vec<RevokedMember> {
+        self.end_each(|name, held| judge::revoke(revocation, name, held))
+    }
+
+    /// Put what `ends` makes of each member in its place, where it ends one, and answer those it
+    /// ended, by name.
+    fn end_each(&mut self, ends: impl Fn(&str, &Member) -> Option<Member>) -> Vec<RevokedMember> {
         let mut ended = Vec::new();
         for (name, held) in &mut self.members {
-            if let Some(revoked) = judge::revoke(revocation, name, held) {
+            if let Some(revoked) = ends(name, held) {
                 *held = revoked;
                 ended.push(RevokedMember {
                     member: name.clone(),
@@ -1982,19 +1995,42 @@ impl MembershipStore for MemoryStore {
                     .map(|machine| (*machine).to_string()),
             );
         }
-        let mut ended = Vec::new();
-        if replaced {
-            for (name, held) in &mut records.members {
-                if let Some(revoked) = judge::proved_under_another(held) {
-                    *held = revoked;
-                    ended.push(RevokedMember {
-                        member: name.clone(),
-                        incarnation: held.incarnation,
-                    });
-                }
-            }
-        }
+        let ended = if replaced {
+            records.end_each(|_, held| judge::proved_under_another(held))
+        } else {
+            Vec::new()
+        };
         Ok(Settlement::Kept { ended })
+    }
+
+    fn keep_address_secret(&self, drawn: &[u8]) -> Result<AddressSecret, Failure> {
+        let mut records = self.records();
+        if let Some(held) = &records.address_secret {
+            return Ok(AddressSecret {
+                secret: held.clone(),
+                ended: Vec::new(),
+            });
+        }
+        records.address_secret = Some(drawn.to_vec());
+        Ok(AddressSecret {
+            secret: drawn.to_vec(),
+            ended: records.end_each(|_, held| judge::addressed_before(held)),
+        })
+    }
+
+    fn address_secret(&self) -> Result<Option<Vec<u8>>, Failure> {
+        Ok(self.records().address_secret.clone())
+    }
+
+    fn reseal_address_secret(&self, held: &[u8], sealed: &[u8]) -> Result<bool, Failure> {
+        let mut records = self.records();
+        match records.address_secret.as_mut() {
+            Some(kept) if kept == held => {
+                *kept = sealed.to_vec();
+                Ok(true)
+            }
+            Some(_) | None => Ok(false),
+        }
     }
 }
 

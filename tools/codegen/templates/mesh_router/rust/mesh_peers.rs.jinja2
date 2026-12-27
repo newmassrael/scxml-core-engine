@@ -91,6 +91,9 @@ pub const MACHINE: Machine = Machine {
 {#- deploy.yaml `members.max_subscriptions` (docs/adr/0152, D8), written for an open machine an
     audience of a `subscribable:` admits; 0 for one no audience admits, whose members hold none. -#}
                 max_subscriptions: {% if peer.members.max_subscriptions %}{{ peer.members.max_subscriptions }}{% else %}0{% endif %},
+{#- Whether the instances act for persons, by which the router reads whom an address of one was given
+    for (docs/adr/0116, the amendment of 2026-12-28). -#}
+                person: {% if peer.members.person %}{{ person_proof(peer.members.person.proof) }}{% else %}None{% endif %},
             },
             peer:
 {%- endif %}

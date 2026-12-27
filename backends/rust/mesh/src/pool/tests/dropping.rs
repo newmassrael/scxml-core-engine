@@ -191,6 +191,7 @@ fn fenced() {
     let standing = Standing {
         incarnation: first,
         mark: 1,
+        behind: None,
     };
     let note = Envelope {
         id: (&id(0x33, 1)).into(),
@@ -263,6 +264,7 @@ fn a_removal_that_failed_gives_the_places_of_what_its_session_sent_back() {
         let standing = Standing {
             incarnation: first,
             mark: 1,
+            behind: None,
         };
         let asked = from_instance("a1", "r1", 1);
         let (key, _) = pool.receive_member("phone/a1", first, standing, asked);

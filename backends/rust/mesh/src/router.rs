@@ -32,8 +32,10 @@ use alloc::vec::Vec;
 
 use sce_forge_runtime::algorithm::AlgorithmError;
 use sce_forge_runtime::codec::{CodecError, SceCursor};
+use sce_rust_runtime::helpers::send::{instance_address, GivenFor};
 use sce_rust_runtime::{HostInvokeRequest, HostSendRequest};
 
+use crate::addressed::{self, Addressed, Addressee, Behind};
 use crate::causal::{
     envelope_partner, envelope_tag, stamp, CausalGroup, CausalLayer, Dot, OfferError, Refusal,
     Rejected, Replica, Start, Verdict,
@@ -141,13 +143,20 @@ impl PeerConfig {
 /// One thing the host must do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
-    /// Hand `bytes` to the transport bound to `peer`.
-    Transmit { peer: String, bytes: Vec<u8> },
+    /// Hand `bytes` to the transport bound to `peer`, for whom the address it was sent to was
+    /// given (docs/adr/0116, the amendment of 2026-12-28).
+    Transmit {
+        peer: String,
+        bytes: Vec<u8>,
+        addressed: Addressee,
+    },
     /// Raise `event` on the engine's external queue with `data` as
     /// `_event.data`; `source` is the machine that sent it, or the instance
     /// of an open machine that did as its name `<machine>/<instance>`, whose
     /// `mesh://<source>` is the event's `_event.origin` (docs/adr/0113,
-    /// D2); `send_id` the
+    /// D2), with whom the address is given for behind the name where the
+    /// machine's instances act for persons ([`Router::open_to_persons`]);
+    /// `send_id` the
     /// id its `<send>` carried (§mesh-10.7: the envelope's `subject`), and
     /// `invoke_id` the request's wire invokeid as RFC 4122 text when the envelope is an
     /// `RpcRequest` — the one field that comes back on the reply
@@ -268,7 +277,7 @@ pub enum Invoked {
 }
 
 struct Peer {
-    outbound: Outbound,
+    outbound: Outbound<Addressed>,
     config: PeerConfig,
     next_sequence: u64,
     /// The causal layer of a causal peer, once the host started it.
@@ -289,6 +298,11 @@ struct Peer {
     /// ([`Router::stand`]), which what is written for it is written for; `None` until one was
     /// told, and for a peer that is no instance.
     under: Option<u64>,
+    /// Whether the peer is an instance of a machine whose instances act for persons
+    /// ([`Router::open_to_persons`]): what is sent to it is held to whom its address was given for.
+    persons: bool,
+    /// Who the incarnation `under` acts for, as the last standing told; `None` while none did.
+    behind: Option<Behind>,
     /// The incarnation under which this machine, an instance of an open machine that dials the
     /// peer, acts for a person there ([`Router::act_under`]); `None` while it acts for nobody.
     acts: Option<u64>,
@@ -323,7 +337,7 @@ impl DurableOut {
         let (sent, unsent): (Vec<Unacked>, Vec<Unacked>) = core::mem::take(&mut self.unacked)
             .into_values()
             .partition(|held| held.sent_ms.is_some());
-        let bytes = |held: Vec<Unacked>| held.into_iter().map(|held| held.bytes).collect();
+        let bytes = |held: Vec<Unacked>| held.into_iter().map(|held| held.envelope.bytes).collect();
         (bytes(sent), bytes(unsent))
     }
 
@@ -341,7 +355,7 @@ impl DurableOut {
 
 /// An envelope sent with durable receipt, kept until its acknowledgement.
 struct Unacked {
-    bytes: Vec<u8>,
+    envelope: Addressed,
     /// When it was last sent, on the host's monotonic clock; `None` while it
     /// has not been, its link not being ready.
     sent_ms: Option<i64>,
@@ -446,6 +460,8 @@ struct OpenMachine {
     /// Whether its binding acknowledges what an instance sends only once a durable checkpoint of
     /// this machine holds it ([`Router::acknowledges_once_durable`]).
     acknowledges_once_durable: bool,
+    /// Whether its instances act for persons ([`Router::open_to_persons`]).
+    persons: bool,
 }
 
 /// How the keyed pool of a machine bound over the store (docs/adr/0182, D1) keys what it is sent:
@@ -630,9 +646,32 @@ impl Router {
                 max_instances,
                 durable: false,
                 acknowledges_once_durable: false,
+                persons: false,
             },
         );
         Ok(())
+    }
+
+    /// The instances of the open machine `machine` act for persons (deploy.yaml
+    /// `members.person`, docs/adr/0116, the amendment of 2026-12-28). The origin of
+    /// what one of them sends says then for whom its address is given, by who
+    /// stood there when its edge took the envelope in, and a send to one reaches
+    /// nobody but the one its address was given for: one whose address does not
+    /// say, or was given for someone who does not act there now, is refused.
+    /// Said before any of its instances is bound, and refused for a machine that
+    /// is not open here.
+    pub fn open_to_persons(&mut self, machine: &str) -> Result<(), RouterError> {
+        self.open
+            .get_mut(machine)
+            .ok_or_else(|| RouterError::UnknownPeer(machine.to_string()))?
+            .persons = true;
+        Ok(())
+    }
+
+    /// Whether `peer` is an instance of a machine whose instances act for persons
+    /// ([`Self::open_to_persons`]).
+    pub fn acts_for_persons(&self, peer: &str) -> bool {
+        self.open_of(peer).is_some_and(|open| open.persons)
     }
 
     /// Whether what arrives on `peer`'s link is judged by its instance's completion records: `peer`
@@ -713,6 +752,9 @@ impl Router {
             });
         }
         self.add_peer(peer, open.config);
+        if let Some(bound) = self.peers.get_mut(peer) {
+            bound.persons = open.persons;
+        }
         if let (Some(windows), Some(bound)) = (self.windows.get(machine), self.peers.get_mut(peer))
         {
             bound.window = windows(peer);
@@ -753,6 +795,8 @@ impl Router {
                 acknowledges_once_durable: false,
                 window: None,
                 under: None,
+                persons: false,
+                behind: None,
                 acts: None,
             },
         );
@@ -1105,10 +1149,14 @@ impl Router {
                 ));
                 continue;
             }
+            let envelope = Addressed {
+                addressed: addressed::held(bound.persons, unreleased.addressed),
+                bytes: unreleased.envelope,
+            };
             effects.extend(release(
                 &unreleased.peer,
                 bound,
-                unreleased.envelope,
+                envelope,
                 unreleased.sequence,
                 now_ms,
             ));
@@ -1216,7 +1264,13 @@ impl Router {
                 .map(|(index, queued)| {
                     clocks
                         .placed(queued.since)
-                        .map(|at| (queued.envelope.clone(), at))
+                        .map(|at| {
+                            let envelope = Addressed {
+                                bytes: queued.envelope.clone(),
+                                addressed: addressed::held(bound.persons, queued.addressed),
+                            };
+                            (envelope, at)
+                        })
                         .ok_or_else(|| {
                             CheckpointError::Malformed(format!(
                                 "the envelope {index} waiting for the peer '{}' was admitted at {} \
@@ -1239,7 +1293,10 @@ impl Router {
                             (
                                 held.sequence,
                                 Unacked {
-                                    bytes: held.envelope.clone(),
+                                    envelope: Addressed {
+                                        bytes: held.envelope.clone(),
+                                        addressed: Addressee::Incarnation,
+                                    },
                                     sent_ms: None,
                                 },
                             )
@@ -1262,7 +1319,7 @@ impl Router {
                     held.hold(unacked.envelope.clone());
                 }
                 for (envelope, _) in queued {
-                    held.hold(envelope);
+                    held.hold(envelope.bytes);
                 }
             } else {
                 for (envelope, at) in queued {
@@ -1330,10 +1387,14 @@ impl Router {
                 ));
                 continue;
             }
+            let envelope = Addressed {
+                addressed: addressed::held(bound.persons, unreleased.addressed),
+                bytes: unreleased.envelope.clone(),
+            };
             effects.extend(release(
                 &unreleased.peer,
                 bound,
-                unreleased.envelope.clone(),
+                envelope,
                 unreleased.sequence,
                 clocks.monotonic_ms,
             ));
@@ -1478,7 +1539,7 @@ impl Router {
         let released = causal_of(peer, bound)?.layer.committed(dot);
         let mut effects = Vec::new();
         for bytes in released {
-            effects.extend(dispatch(peer, bound, bytes, now_ms));
+            effects.extend(dispatch(peer, bound, by_the_router(bytes), now_ms));
         }
         Ok(effects)
     }
@@ -1515,7 +1576,7 @@ impl Router {
         let bytes = stamp(envelope, &tag)
             .map_err(|_| RouterError::Encode(CodecError::CborOutOfRange))?
             .encode_to_vec();
-        Ok(dispatch(peer, bound, bytes, now_ms))
+        Ok(dispatch(peer, bound, by_the_router(bytes), now_ms))
     }
 
     /// Perform a `<send target="#peer">` the engine handed the host. `id` is
@@ -1539,10 +1600,25 @@ impl Router {
         let stored = self.store_target(peer_name);
         let bound_name = stored.map_or(peer_name, |(machine, _)| machine);
         let keying = stored.and_then(|(machine, _)| self.stores.get(machine).copied());
+        // docs/adr/0116, the amendment of 2026-12-28: the address of an instance says for whom it
+        // was given, and a send to one that is good for nobody who acts there is refused before
+        // anything is written of it.
+        let addressed = match self.addressee(&request.target, peer_name) {
+            Ok(addressed) => Some(addressed),
+            Err(Misaddressed::NoPeer) => None,
+            Err(Misaddressed::Refused(why)) => {
+                return Ok(alloc::vec![Effect::Raise {
+                    peer: Some(peer_name.to_string()),
+                    signal: Signal::SendFailed {
+                        transport_error: Some(why.to_string()),
+                    },
+                }]);
+            }
+        };
         // docs/adr/0113, D3: a peer the one lookup cannot bind, unknown or past
         // its open machine's bound, is unreachable.
-        let bound = self.bind(bound_name);
-        let Some(peer) = self.peers.get_mut(bound_name).filter(|_| bound.is_ok()) else {
+        let addressed = addressed.filter(|_| self.bind(bound_name).is_ok());
+        let (Some(peer), Some(addressed)) = (self.peers.get_mut(bound_name), addressed) else {
             return Ok(alloc::vec![Effect::Raise {
                 peer: Some(peer_name.to_string()),
                 signal: Signal::TransportUnavailable,
@@ -1662,7 +1738,7 @@ impl Router {
             self.persist.as_mut(),
             held_for.as_deref().unwrap_or(peer_name),
             peer,
-            bytes,
+            Addressed { bytes, addressed },
             sequence,
             now_ms,
         ))
@@ -1694,8 +1770,16 @@ impl Router {
                 request.src
             ))));
         };
-        let bound = self.bind(peer_name);
-        let Some(peer) = self.peers.get_mut(peer_name).filter(|_| bound.is_ok()) else {
+        // docs/adr/0116, the amendment of 2026-12-28: as in [`Self::send`].
+        let addressed = match self.addressee(&request.src, peer_name) {
+            Ok(addressed) => Some(addressed),
+            Err(Misaddressed::NoPeer) => None,
+            Err(Misaddressed::Refused(why)) => {
+                return Ok(Invoked::Refused(rpc::src_not_found_data(why)));
+            }
+        };
+        let addressed = addressed.filter(|_| self.bind(peer_name).is_ok());
+        let (Some(peer), Some(addressed)) = (self.peers.get_mut(peer_name), addressed) else {
             return Ok(Invoked::Refused(rpc::src_not_found_data(&alloc::format!(
                 "no binding for '#{peer_name}'"
             ))));
@@ -1753,7 +1837,10 @@ impl Router {
             self.persist.as_mut(),
             peer_name,
             peer,
-            bytes.clone(),
+            Addressed {
+                bytes: bytes.clone(),
+                addressed,
+            },
             sequence,
             now_ms,
         );
@@ -1795,10 +1882,7 @@ impl Router {
         let mut effects: Vec<Effect> = drained
             .send
             .into_iter()
-            .map(|bytes| Effect::Transmit {
-                peer: peer.to_string(),
-                bytes,
-            })
+            .map(|envelope| transmit(peer, envelope))
             .collect();
         effects.extend(drained.signals.into_iter().map(|signal| Effect::Raise {
             peer: Some(peer.to_string()),
@@ -1809,10 +1893,7 @@ impl Router {
         if let Some(out) = bound.durable_out.as_mut() {
             for held in out.unacked.values_mut() {
                 held.sent_ms = Some(now_ms);
-                effects.push(Effect::Transmit {
-                    peer: peer.to_string(),
-                    bytes: held.bytes.clone(),
-                });
+                effects.push(transmit(peer, held.envelope.clone()));
             }
         }
         // docs/adr/0085, section 3.2: a link that comes back carries this
@@ -1907,7 +1988,7 @@ impl Router {
             .ok_or_else(|| RouterError::UnknownPeer(peer.to_string()))?;
         let mut effects = Vec::new();
         for request in again {
-            effects.extend(dispatch(peer, bound, request, now_ms));
+            effects.extend(dispatch(peer, bound, by_the_router(request), now_ms));
         }
         Ok(effects)
     }
@@ -1953,8 +2034,8 @@ impl Router {
                 .collect();
             for sequence in left {
                 if let Some(held) = out.unacked.remove(&sequence) {
-                    if !unknown.contains(&held.bytes) {
-                        unknown.push(held.bytes);
+                    if !unknown.contains(&held.envelope.bytes) {
+                        unknown.push(held.envelope.bytes);
                     }
                 }
             }
@@ -1962,11 +2043,14 @@ impl Router {
         let bound = &*bound;
         let waits = |request: &[u8]| {
             persist.is_some_and(|persist| persist.holds(peer, request))
-                || bound.outbound.queued().any(|(queued, _)| queued == request)
+                || bound
+                    .outbound
+                    .queued()
+                    .any(|(queued, _)| queued.bytes.as_slice() == request)
                 || bound.durable_out.as_ref().is_some_and(|out| {
-                    out.unacked
-                        .values()
-                        .any(|held| held.sent_ms.is_none() && held.bytes.as_slice() == request)
+                    out.unacked.values().any(|held| {
+                        held.sent_ms.is_none() && held.envelope.bytes.as_slice() == request
+                    })
                 })
         };
         let lost = self
@@ -2010,7 +2094,13 @@ impl Router {
             .as_mut()
             .map(DurableOut::let_go_all)
             .unwrap_or_default();
-        waited.append(&mut bound.outbound.let_go());
+        waited.extend(
+            bound
+                .outbound
+                .let_go()
+                .into_iter()
+                .map(|waiting| waiting.bytes),
+        );
         if let Some(persist) = self.persist.as_mut() {
             let mut unreleased = persist.let_go(peer);
             if let Some(out) = bound.durable_out.as_mut() {
@@ -2250,7 +2340,7 @@ impl Router {
             self.persist.as_mut(),
             &session,
             bound,
-            notice,
+            by_the_router(notice),
             None,
             now_ms,
         ))
@@ -2273,26 +2363,32 @@ impl Router {
     /// was not known before keeps what is held for it, and an incarnation
     /// before the latest known changes nothing.
     pub fn stand(&mut self, peer: &str, standing: Standing) -> Vec<Effect> {
-        let effects = self.stand_under(peer, standing.incarnation);
+        let effects = self.stand_under(peer, standing.incarnation, standing.behind);
         self.inbound.stand(peer, standing);
         effects
     }
 
-    /// The instance `peer` stands under `incarnation`: end what is held for the one before it.
-    fn stand_under(&mut self, peer: &str, incarnation: u64) -> Vec<Effect> {
+    /// The instance `peer` stands under `incarnation`, for `behind` where that is known: end what
+    /// is held for the one before it.
+    fn stand_under(&mut self, peer: &str, incarnation: u64, behind: Option<Behind>) -> Vec<Effect> {
         let by_records = self.judges_by_records(peer);
         let Some(bound) = self.peers.get_mut(peer) else {
             return Vec::new();
         };
-        if bound.under >= Some(incarnation) {
+        if bound.under > Some(incarnation) {
             return Vec::new();
         }
+        if bound.under == Some(incarnation) {
+            bound.behind = behind.or(bound.behind);
+            return Vec::new();
+        }
+        bound.behind = behind;
         if bound.under.replace(incarnation).is_none() {
             return Vec::new();
         }
         let mut ended = Vec::new();
-        for bytes in bound.outbound.let_go() {
-            ended.extend(undelivered(peer, bound, &bytes, ENDED_INCARNATION));
+        for waiting in bound.outbound.let_go() {
+            ended.extend(undelivered(peer, bound, &waiting.bytes, ENDED_INCARNATION));
         }
         // The completion records are of an incarnation themselves ([`Inbound::stand`]); a window
         // is the link's, and knows of none.
@@ -2309,6 +2405,12 @@ impl Router {
     /// for a peer that is no instance.
     pub fn stands_under(&self, peer: &str) -> Option<u64> {
         self.peers.get(peer).and_then(|bound| bound.under)
+    }
+
+    /// Who the incarnation of the instance `peer` acts for ([`Self::stands_under`]), where its
+    /// machine's instances act for persons and it was told: what leaves for it now is theirs.
+    pub fn acts_behind(&self, peer: &str) -> Option<Behind> {
+        self.behind(Some(peer))
     }
 
     /// Envelope `bytes` from `peer`, with the incarnation it was taken in
@@ -2554,10 +2656,7 @@ impl Router {
                     .is_none_or(|at| now_ms.saturating_sub(at) >= retry_ms)
                 {
                     held.sent_ms = Some(now_ms);
-                    effects.push(Effect::Transmit {
-                        peer: name.clone(),
-                        bytes: held.bytes.clone(),
-                    });
+                    effects.push(transmit(name, held.envelope.clone()));
                 }
             }
         }
@@ -2670,7 +2769,7 @@ impl Router {
                 if let Some(invoke) = request_invoke(&envelope) {
                     self.inbound.hold_open(peer, envelope.id.into(), invoke);
                 }
-                effects.extend(deliver(&envelope, Some(peer)));
+                effects.extend(deliver(&envelope, Some(peer), None));
             }
         }
         Ok(effects)
@@ -2698,6 +2797,7 @@ impl Router {
     /// followed by the rows it observed and the replies it answers duplicates
     /// with.
     fn effects_of(&mut self, outcome: Outcome, peer: Option<&str>, now_ms: i64) -> Vec<Effect> {
+        let behind = self.behind(peer);
         let mut effects: Vec<Effect> = outcome
             .released
             .iter()
@@ -2706,7 +2806,7 @@ impl Router {
                 match reply_to(&envelope) {
                     // Its responder was checked on arrival.
                     Some(wire_id) => self.answer(&envelope, &wire_id, peer),
-                    None => deliver(&envelope, peer),
+                    None => deliver(&envelope, peer, behind),
                 }
             })
             .collect();
@@ -2719,7 +2819,7 @@ impl Router {
         if let Some(name) = peer {
             if let Some(bound) = self.peers.get_mut(name) {
                 for reply in outcome.replays {
-                    effects.extend(dispatch(name, bound, reply, now_ms));
+                    effects.extend(dispatch(name, bound, by_the_router(reply), now_ms));
                 }
             }
         }
@@ -2739,6 +2839,72 @@ fn reply_to(envelope: &Envelope<'_>) -> Option<[u8; 16]> {
 }
 
 impl Router {
+    /// Who the instance `peer` acts for, where its machine's instances act for persons
+    /// ([`Self::open_to_persons`]) and it was told: what the origin of an event of it says its
+    /// address is given for.
+    fn behind(&self, peer: Option<&str>) -> Option<Behind> {
+        self.peers
+            .get(peer?)
+            .filter(|bound| bound.persons)
+            .and_then(|bound| bound.behind)
+    }
+
+    /// Whom a send to `target`, which names the peer `peer`, is for (docs/adr/0116, the amendment
+    /// of 2026-12-28), or why it is not sent.
+    ///
+    /// Judged by what this router was told of who stands there, which spares what is refused its
+    /// way to the store; the place that keeps an envelope for the instance judges it again and
+    /// decides. Where the router was told of nobody the one it is for goes with the envelope.
+    fn addressee(&self, target: &str, peer: &str) -> Result<Addressee, Misaddressed> {
+        let given = instance_address(target).map_or(GivenFor::Unsaid, |(_, given)| given);
+        let Some(open) = self.open_of(peer) else {
+            // Only an instance of an open machine has an address that says for whom.
+            return match given {
+                GivenFor::Unsaid => Ok(Addressee::Incarnation),
+                GivenFor::Nobody | GivenFor::Person(_) => Err(Misaddressed::NoPeer),
+            };
+        };
+        if !open.persons {
+            // Every incarnation here is nobody's.
+            return match given {
+                GivenFor::Unsaid | GivenFor::Nobody => Ok(Addressee::Incarnation),
+                GivenFor::Person(_) => Err(Misaddressed::Refused(addressed::GIVEN_FOR_ANOTHER)),
+            };
+        }
+        let meant = addressed::addressee(given);
+        let known = self.behind(Some(peer));
+        match addressed::refusal(meant, known) {
+            Some(why) if known.is_some() || meant == Addressee::Unsaid => {
+                Err(Misaddressed::Refused(why))
+            }
+            _ => Ok(meant),
+        }
+    }
+
+    /// End the request `envelope` is, which its peer was not given and never will be: nothing
+    /// answers it, so its invocation ends as one whose peer is unavailable, for `why`. No effect for
+    /// an envelope that is no request, and for a request nothing waits on.
+    pub fn undeliverable(&mut self, envelope: &[u8], why: &str) -> Vec<Effect> {
+        let wire_id = match Envelope::decode(&mut SceCursor::new(envelope)) {
+            Ok(Envelope {
+                pattern: PatternKind::RpcRequest,
+                invoke_id: Some(wire_id),
+                ..
+            }) => <[u8; 16]>::from(wire_id),
+            _ => return Vec::new(),
+        };
+        self.requests
+            .retire(&wire_id)
+            .map(|pending| Effect::Fail {
+                invoke_id: pending.invoke_id,
+                token: pending.token,
+                data: rpc::invoke_error_data(RpcStatus::Unavailable, Some(why), None, &wire_id),
+                source: None,
+            })
+            .into_iter()
+            .collect()
+    }
+
     /// How a released reply ends the request `wire_id` (§mesh-9.5), or
     /// `None` when no request is waiting on it any more — it was answered,
     /// cancelled or expired, and a late answer is dropped.
@@ -2755,6 +2921,7 @@ impl Router {
         peer: Option<&str>,
     ) -> Option<Effect> {
         let source = sender_name(envelope, peer);
+        let origin = origin_name(envelope, peer, self.behind(peer));
         let status = envelope.rpc_status.unwrap_or(RpcStatus::Ok);
         let completion = match status {
             RpcStatus::Ok => match payload_text(envelope) {
@@ -2777,7 +2944,7 @@ impl Router {
                 invoke_id: pending.invoke_id,
                 token: pending.token,
                 data,
-                source,
+                source: origin,
             },
             Err(status) => Effect::Fail {
                 invoke_id: pending.invoke_id,
@@ -2788,7 +2955,7 @@ impl Router {
                     Some(&source),
                     wire_id,
                 ),
-                source: Some(source),
+                source: Some(origin),
             },
         })
     }
@@ -2910,7 +3077,6 @@ pub enum RouterError {
 /// predicate, so the router and a generated send site's choice to reach it
 /// are one answer rather than two copies of it.
 pub use sce_rust_runtime::helpers::send::mesh_peer;
-
 /// Whether `envelope` names as its sender the one the link of `peer` names
 /// (SCE_MESH.md section 10.9, invariants 10 and 11): the machine `peer` and
 /// no instance, or, on the link of an instance of an open machine, that
@@ -2971,6 +3137,25 @@ fn sender_name(envelope: &Envelope<'_>, peer: Option<&str>) -> String {
     }
 }
 
+/// The origin a machine is told an event from `envelope` came from, past its `mesh://`: the sender's
+/// name ([`sender_name`]), and for an instance whose machine's instances act for persons the address
+/// that is good for `behind`, who stood there as its edge took the envelope in (docs/adr/0116, the
+/// amendment of 2026-12-28).
+fn origin_name(envelope: &Envelope<'_>, peer: Option<&str>, behind: Option<Behind>) -> String {
+    match peer.filter(|peer| instance_of(peer).is_some()) {
+        Some(instance) => addressed::sender_of_instance(instance, behind),
+        None => envelope.source.to_string(),
+    }
+}
+
+/// Why a send is refused before anything is written of it ([`Router::addressee`]).
+enum Misaddressed {
+    /// Its target names no peer of this router.
+    NoPeer,
+    /// The peer is one, and the address is good for nobody who acts there: the words of the row.
+    Refused(&'static str),
+}
+
 /// `envelope` as the bytes that go to `peer`, with the sequence number it is
 /// stamped with: the peer's next, when its binding stamps one (§mesh-10.6.3)
 /// and the envelope is one the receiver orders (`sequenced`: a reply takes
@@ -3015,19 +3200,19 @@ fn write_envelope(
     Ok((bytes, sequence))
 }
 
-/// Hand `bytes`, written for `peer` with `sequence`, on: held for the next
+/// Hand `envelope`, written for `peer` with `sequence`, on: held for the next
 /// checkpoint when the router checkpoints (`persist`, SCE_MESH.md section
 /// 10.11), released at once otherwise.
 fn hand_over(
     persist: Option<&mut Persist>,
     peer_name: &str,
     peer: &mut Peer,
-    bytes: Vec<u8>,
+    envelope: Addressed,
     sequence: Option<u64>,
     now_ms: i64,
 ) -> Vec<Effect> {
     let Some(persist) = persist else {
-        return release(peer_name, peer, bytes, sequence, now_ms);
+        return release(peer_name, peer, envelope, sequence, now_ms);
     };
     if let Some(out) = peer.durable_out.as_mut() {
         out.waiting += 1;
@@ -3035,7 +3220,8 @@ fn hand_over(
     persist.open.push(Unreleased {
         peer: peer_name.to_string(),
         sequence,
-        envelope: bytes,
+        addressed: addressed::kept(peer.persons, envelope.addressed),
+        envelope: envelope.bytes,
         under: peer.under,
     });
     Vec::new()
@@ -3071,14 +3257,14 @@ pub(crate) fn is_request(bytes: &[u8]) -> bool {
         .is_ok_and(|envelope| envelope.pattern == PatternKind::RpcRequest)
 }
 
-/// Release `bytes`, written for `peer` with `sequence`: a binding with durable
+/// Release `envelope`, written for `peer` with `sequence`: a binding with durable
 /// receipt keeps it until it is acknowledged and sends it now if its link is
 /// ready, at its readiness edge otherwise (SCE_MESH.md section 10.11); any
 /// other hands it to the peer's send half (§mesh-10.10).
 fn release(
     peer_name: &str,
     peer: &mut Peer,
-    bytes: Vec<u8>,
+    envelope: Addressed,
     sequence: Option<u64>,
     now_ms: i64,
 ) -> Vec<Effect> {
@@ -3087,7 +3273,7 @@ fn release(
             out.unacked.insert(
                 sequence,
                 Unacked {
-                    bytes,
+                    envelope,
                     sent_ms: None,
                 },
             );
@@ -3096,16 +3282,31 @@ fn release(
         out.unacked.insert(
             sequence,
             Unacked {
-                bytes: bytes.clone(),
+                envelope: envelope.clone(),
                 sent_ms: Some(now_ms),
             },
         );
-        return alloc::vec![Effect::Transmit {
-            peer: peer_name.to_string(),
-            bytes,
-        }];
+        return alloc::vec![transmit(peer_name, envelope)];
     }
-    dispatch(peer_name, peer, bytes, now_ms)
+    dispatch(peer_name, peer, envelope, now_ms)
+}
+
+/// `bytes` as the router sends them of its own: again, or as what answers an envelope of the peer.
+/// They are for the incarnation they were written for, and no address named anybody.
+fn by_the_router(bytes: Vec<u8>) -> Addressed {
+    Addressed {
+        bytes,
+        addressed: Addressee::Incarnation,
+    }
+}
+
+/// The host is to hand `envelope` to the transport of the peer `peer_name`.
+fn transmit(peer_name: &str, envelope: Addressed) -> Effect {
+    Effect::Transmit {
+        peer: peer_name.to_string(),
+        bytes: envelope.bytes,
+        addressed: envelope.addressed,
+    }
 }
 
 /// What a checkpoint holds of the bound peer `name`, its moments on the wall
@@ -3118,9 +3319,10 @@ fn peer_state(name: &str, bound: &Peer, waiting: Vec<[u8; 16]>, clocks: Clocks) 
         queued: bound
             .outbound
             .queued()
-            .map(|(bytes, at)| QueuedState {
-                envelope: bytes.to_vec(),
+            .map(|(waiting, at)| QueuedState {
+                envelope: waiting.bytes.clone(),
                 since: clocks.to_wall(at),
+                addressed: addressed::kept(bound.persons, waiting.addressed),
             })
             .collect(),
         unacked: bound
@@ -3131,7 +3333,7 @@ fn peer_state(name: &str, bound: &Peer, waiting: Vec<[u8; 16]>, clocks: Clocks) 
                     .iter()
                     .map(|(sequence, held)| UnackedState {
                         sequence: *sequence,
-                        envelope: held.bytes.clone(),
+                        envelope: held.envelope.bytes.clone(),
                     })
                     .collect()
             })
@@ -3196,13 +3398,10 @@ fn unknown_outcomes(peer: &str, lost: &[[u8; 16]], unknown: &[Vec<u8>]) -> Vec<E
     effects
 }
 
-/// Hand written envelope `bytes` to `peer`'s send half.
-fn dispatch(peer_name: &str, peer: &mut Peer, bytes: Vec<u8>, now_ms: i64) -> Vec<Effect> {
-    match peer.outbound.admit(bytes, now_ms) {
-        Admitted::Send(bytes) => alloc::vec![Effect::Transmit {
-            peer: peer_name.to_string(),
-            bytes,
-        }],
+/// Hand the written `envelope` to `peer`'s send half.
+fn dispatch(peer_name: &str, peer: &mut Peer, envelope: Addressed, now_ms: i64) -> Vec<Effect> {
+    match peer.outbound.admit(envelope, now_ms) {
+        Admitted::Send(envelope) => alloc::vec![transmit(peer_name, envelope)],
         Admitted::Queued => Vec::new(),
         Admitted::Dropped(signal) => alloc::vec![Effect::Raise {
             peer: Some(peer_name.to_string()),
@@ -3308,13 +3507,13 @@ fn param<'a>(request: &'a HostInvokeRequest, name: &str) -> Option<&'a str> {
 /// The event an admitted envelope raises, or §mesh-16.7 row 4 when its
 /// payload is not text the engine can be handed (see [`payload_text`]).
 /// `peer` is the binding it arrived on, when a receipt rather than a tick
-/// released it.
+/// released it, and `behind` who the instance it is acts for ([`origin_name`]).
 ///
 /// The one place an envelope is handed toward the engine, which every path that
 /// releases one passes, a binding's receive and a causal route's alike. An
 /// envelope whose pattern reaches no engine ([`reaches_engine`]) is handed
 /// nothing here, whichever path released it.
-fn deliver(envelope: &Envelope<'_>, peer: Option<&str>) -> Option<Effect> {
+fn deliver(envelope: &Envelope<'_>, peer: Option<&str>, behind: Option<Behind>) -> Option<Effect> {
     if !reaches_engine(envelope.pattern) {
         return None;
     }
@@ -3322,7 +3521,7 @@ fn deliver(envelope: &Envelope<'_>, peer: Option<&str>) -> Option<Effect> {
         Ok(data) => Effect::Deliver {
             event: envelope.event_type.to_string(),
             data,
-            source: sender_name(envelope, peer),
+            source: origin_name(envelope, peer, behind),
             send_id: envelope.subject.map(|subject| subject.to_string()),
             // §mesh-10.7: `_event.invokeid` of an inbound request is its
             // wire invokeid, as RFC 4122 text.
@@ -3453,7 +3652,7 @@ mod tests {
 
     fn transmitted(effects: Result<Vec<Effect>, RouterError>) -> Vec<u8> {
         match effects.unwrap().as_slice() {
-            [Effect::Transmit { peer, bytes }] if peer == "hmi" => bytes.clone(),
+            [Effect::Transmit { peer, bytes, .. }] if peer == "hmi" => bytes.clone(),
             other => panic!("expected one transmission to hmi, got {other:?}"),
         }
     }
@@ -4073,7 +4272,7 @@ mod tests {
 
     fn sent_to_ecu(effects: Result<Vec<Effect>, RouterError>) -> Vec<u8> {
         match effects.unwrap().as_slice() {
-            [Effect::Transmit { peer, bytes }] if peer == "ecu" => bytes.clone(),
+            [Effect::Transmit { peer, bytes, .. }] if peer == "ecu" => bytes.clone(),
             other => panic!("expected one transmission to ecu, got {other:?}"),
         }
     }
@@ -4362,7 +4561,10 @@ mod tests {
                 2,
             )
             .unwrap();
-        let [Effect::Transmit { peer, bytes: reply }] = answered.as_slice() else {
+        let [Effect::Transmit {
+            peer, bytes: reply, ..
+        }] = answered.as_slice()
+        else {
             panic!("expected the reply to bob, got {answered:?}");
         };
         assert_eq!(peer, "bob");
@@ -4375,6 +4577,7 @@ mod tests {
             alloc::vec![Effect::Transmit {
                 peer: "bob".to_string(),
                 bytes: reply.clone(),
+                addressed: Addressee::Incarnation,
             }]
         );
     }
@@ -4408,7 +4611,10 @@ mod tests {
         let to_bob = cloud
             .send(&reply_to("bob", r#"{"force":12}"#), [6; 16], 3)
             .unwrap();
-        let [Effect::Transmit { peer, bytes: reply }] = to_bob.as_slice() else {
+        let [Effect::Transmit {
+            peer, bytes: reply, ..
+        }] = to_bob.as_slice()
+        else {
             panic!("expected the reply to bob, got {to_bob:?}");
         };
         assert_eq!(peer, "bob");
@@ -4417,6 +4623,7 @@ mod tests {
             alloc::vec![Effect::Transmit {
                 peer: "bob".to_string(),
                 bytes: reply.clone(),
+                addressed: Addressee::Incarnation,
             }]
         );
     }
@@ -4505,7 +4712,7 @@ mod tests {
         );
         assert!(phone.peer_ready("cloud", 0).unwrap().is_empty());
         let to_cloud = |effects: Vec<Effect>| match effects.as_slice() {
-            [Effect::Transmit { peer, bytes }] if peer == "cloud" => bytes.clone(),
+            [Effect::Transmit { peer, bytes, .. }] if peer == "cloud" => bytes.clone(),
             other => panic!("expected one transmission to cloud, got {other:?}"),
         };
         let note = to_cloud(
@@ -4652,7 +4859,7 @@ mod tests {
                 1,
             )
             .unwrap();
-        let [Effect::Transmit { peer, bytes }] = answered.as_slice() else {
+        let [Effect::Transmit { peer, bytes, .. }] = answered.as_slice() else {
             panic!("expected the reply to the instance, got {answered:?}");
         };
         assert_eq!(peer, "phone/a1");
@@ -4665,6 +4872,259 @@ mod tests {
                 Err(RouterError::NotMeshTarget(target.to_string())),
                 "{target}"
             );
+        }
+    }
+
+    const ALICE: Behind = Behind::Person(addressed::PersonTag([7; 16]));
+    const BOB: Behind = Behind::Person(addressed::PersonTag([8; 16]));
+
+    /// [`open_server`], whose instances act for persons (docs/adr/0116, the amendment of
+    /// 2026-12-28).
+    fn persons_server() -> Router {
+        let mut cloud = open_server(4);
+        cloud.open_to_persons("phone").unwrap();
+        cloud
+    }
+
+    /// The address of `phone/a1` as it was given for `behind`, or as it does not say.
+    fn address(behind: Option<Behind>) -> String {
+        alloc::format!(
+            "{}{}",
+            sce_rust_runtime::MESH_ORIGIN_SCHEME,
+            addressed::sender_of_instance("phone/a1", behind)
+        )
+    }
+
+    /// For whom the one envelope of `effects` leaves, or the words it was refused by.
+    fn meant(effects: &[Effect]) -> Result<Addressee, String> {
+        match effects {
+            [Effect::Transmit {
+                peer, addressed, ..
+            }] if peer == "phone/a1" => Ok(*addressed),
+            [Effect::Raise {
+                peer: Some(peer),
+                signal:
+                    Signal::SendFailed {
+                        transport_error: Some(why),
+                    },
+            }] if peer == "phone/a1" => Err(why.clone()),
+            other => panic!("expected one envelope of phone/a1, sent or refused, got {other:?}"),
+        }
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-28: where the instances of a machine act for persons a
+    /// send to one of them is for whom its address was given. One that does not say is refused
+    /// whatever the router knows; one given for another than it was told of is refused; and where it
+    /// was told of nobody the envelope says for whom it is, for the store to judge. Red if the router
+    /// takes the plain address for whoever stands, or refuses by not knowing.
+    #[test]
+    fn a_send_to_an_instance_is_for_whom_its_address_was_given() {
+        let another = || Err(addressed::GIVEN_FOR_ANOTHER.to_string());
+        let unsaid = || Err(addressed::GIVEN_FOR_UNSAID.to_string());
+        for (stands, given, expected) in [
+            (None, None, unsaid()),
+            (None, Some(ALICE), Ok(Addressee::Behind(ALICE))),
+            (
+                None,
+                Some(Behind::Nobody),
+                Ok(Addressee::Behind(Behind::Nobody)),
+            ),
+            (Some(ALICE), None, unsaid()),
+            (Some(ALICE), Some(ALICE), Ok(Addressee::Behind(ALICE))),
+            (Some(ALICE), Some(BOB), another()),
+            (Some(ALICE), Some(Behind::Nobody), another()),
+            (Some(Behind::Nobody), None, unsaid()),
+            (Some(Behind::Nobody), Some(ALICE), another()),
+        ] {
+            let mut cloud = persons_server();
+            let told = Standing {
+                behind: stands,
+                ..standing(7)
+            };
+            cloud
+                .receive_member("phone/a1", 7, told, numbered(1), 0)
+                .unwrap();
+            assert_eq!(cloud.acts_behind("phone/a1"), stands);
+            let sent = cloud
+                .send(&request(&address(given), "remind", "{}"), [5; 16], 1)
+                .unwrap();
+            assert_eq!(meant(&sent), expected, "{given:?} at {stands:?}");
+
+            let asked = cloud
+                .invoke(&ask(&address(given), None), WIRE, [6; 16], 2, 1000)
+                .unwrap();
+            match (asked, expected) {
+                (Invoked::Started(effects), Ok(addressee)) => {
+                    assert_eq!(meant(&effects), Ok(addressee), "{given:?} at {stands:?}");
+                }
+                (Invoked::Refused(data), Err(why)) => assert!(data.contains(&why), "{data}"),
+                (other, _) => panic!("{given:?} at {stands:?}: {other:?}"),
+            }
+        }
+    }
+
+    /// The machine is told an instance's event came from an address that says for whom it is good: who
+    /// stood there as the edge took the envelope in. Red if the origin is the instance's name alone,
+    /// which reaches nobody.
+    #[test]
+    fn the_origin_of_an_instances_event_says_for_whom_it_is_good() {
+        for behind in [None, Some(Behind::Nobody), Some(ALICE)] {
+            let mut cloud = persons_server();
+            let told = Standing {
+                behind,
+                ..standing(7)
+            };
+            let taken = cloud
+                .receive_member("phone/a1", 7, told, numbered(1), 0)
+                .unwrap();
+            let [Effect::Deliver { source, .. }] = taken.as_slice() else {
+                panic!("expected the request, got {taken:?}");
+            };
+            assert_eq!(
+                source,
+                &addressed::sender_of_instance("phone/a1", behind),
+                "{behind:?}"
+            );
+        }
+    }
+
+    /// Where the instances of a machine act for nobody nothing is asked of an address: the plain one,
+    /// which is all their events give, and `;for=nobody`, which a deployment that had persons gave,
+    /// are for whoever stands there, and no person is one of them. Red if the rule is asked of every
+    /// open machine.
+    #[test]
+    fn an_open_machine_of_no_persons_is_reached_by_its_plain_address() {
+        let mut cloud = open_server(4);
+        let told = Standing {
+            behind: Some(Behind::Nobody),
+            ..standing(7)
+        };
+        let taken = cloud
+            .receive_member("phone/a1", 7, told, numbered(1), 0)
+            .unwrap();
+        assert!(
+            matches!(taken.as_slice(), [Effect::Deliver { source, .. }] if source == "phone/a1"),
+            "{taken:?}"
+        );
+        assert_eq!(cloud.acts_behind("phone/a1"), None);
+        for (given, expected) in [
+            (None, Ok(Addressee::Incarnation)),
+            (Some(Behind::Nobody), Ok(Addressee::Incarnation)),
+            (Some(ALICE), Err(addressed::GIVEN_FOR_ANOTHER.to_string())),
+        ] {
+            let sent = cloud
+                .send(&request(&address(given), "remind", "{}"), [5; 16], 1)
+                .unwrap();
+            assert_eq!(meant(&sent), expected, "{given:?}");
+        }
+        assert_eq!(
+            cloud.open_to_persons("tablet"),
+            Err(RouterError::UnknownPeer("tablet".to_string())),
+            "a machine that is not open here"
+        );
+    }
+
+    /// A machine that serves no instance keeps such an address as a text, and a send to it reaches no
+    /// peer, though one of its peers has the name of the instance: a peer the host bound by its name
+    /// has no address that says for whom. Red if the name alone decides.
+    #[test]
+    fn an_address_that_says_for_whom_is_of_no_peer_bound_by_its_name() {
+        let mut ecu = Router::new("ecu", 8, 50).unwrap();
+        ecu.add_peer(
+            "phone/a1",
+            PeerConfig {
+                buffer: None,
+                ..UNORDERED
+            },
+        );
+        let mut sent = |given| {
+            ecu.send(&request(&address(given), "remind", "{}"), [5; 16], 1)
+                .unwrap()
+        };
+        assert_eq!(meant(&sent(None)), Ok(Addressee::Incarnation));
+        for given in [Behind::Nobody, ALICE] {
+            assert_eq!(
+                sent(Some(given)),
+                [Effect::Raise {
+                    peer: Some("phone/a1".to_string()),
+                    signal: Signal::TransportUnavailable,
+                }]
+            );
+        }
+    }
+
+    /// A request its peer was not given and never will be ends its invocation, once; an envelope that
+    /// is no request ends nothing. Red if the invocation waits for an answer that cannot come.
+    #[test]
+    fn an_undeliverable_request_ends_its_invocation_once() {
+        let mut cloud = persons_server();
+        let Invoked::Started(effects) = cloud
+            .invoke(&ask(&address(Some(ALICE)), None), WIRE, [6; 16], 2, 1000)
+            .unwrap()
+        else {
+            panic!("whoever stands there is not known, so the request leaves");
+        };
+        let [Effect::Transmit { bytes, .. }] = effects.as_slice() else {
+            panic!("expected the request, got {effects:?}");
+        };
+        let ended = cloud.undeliverable(bytes, "nobody took it");
+        assert!(
+            matches!(
+                ended.as_slice(),
+                [Effect::Fail { invoke_id, token: 7, data, source: None }]
+                    if invoke_id == "ask" && data.contains("nobody took it")
+            ),
+            "{ended:?}"
+        );
+        assert!(cloud.undeliverable(bytes, "nobody took it").is_empty());
+        let event = cloud
+            .send(&request(&address(Some(ALICE)), "remind", "{}"), [5; 16], 3)
+            .unwrap();
+        let [Effect::Transmit { bytes, .. }] = event.as_slice() else {
+            panic!("expected the event, got {event:?}");
+        };
+        assert!(cloud.undeliverable(bytes, "nobody took it").is_empty());
+    }
+
+    /// What a checkpoint holds for an instance leaves after a restore for whom its address was given;
+    /// one of a build of before, which does not say, leaves for nobody where the instances act for
+    /// persons, and as before where they do not. Red if a restore takes what does not say for the
+    /// incarnation's: it then reaches whoever stands there.
+    #[test]
+    fn a_checkpoint_of_before_holds_nothing_for_whoever_stands_there_now() {
+        let released = |persons: bool, of_before: bool| {
+            let server = || {
+                let mut cloud = if persons {
+                    persons_server()
+                } else {
+                    open_server(4)
+                };
+                cloud.enable_checkpoints();
+                cloud
+            };
+            let mut cloud = server();
+            let given = persons.then_some(ALICE);
+            let waits = cloud
+                .send(&request(&address(given), "remind", "{}"), [5; 16], 0)
+                .unwrap();
+            assert!(waits.is_empty(), "it waits for its checkpoint: {waits:?}");
+            let mut state = cloud.seal(1, CLOCKS).unwrap();
+            for unreleased in &mut state.unreleased {
+                assert_eq!(
+                    unreleased.addressed,
+                    persons.then_some(Addressee::Behind(ALICE))
+                );
+                if of_before {
+                    unreleased.addressed = None;
+                }
+            }
+            let left = server().restore(&state, &[], 2, true, CLOCKS).unwrap();
+            meant(&left)
+        };
+        assert_eq!(released(true, false), Ok(Addressee::Behind(ALICE)));
+        assert_eq!(released(true, true), Ok(Addressee::Unsaid));
+        for of_before in [false, true] {
+            assert_eq!(released(false, of_before), Ok(Addressee::Incarnation));
         }
     }
 
@@ -4766,6 +5226,7 @@ mod tests {
         let standing = Standing {
             incarnation: 7,
             mark: 1,
+            behind: None,
         };
         let first = cloud
             .receive_member("phone/a1", 7, standing, numbered(1), 0)
@@ -4787,7 +5248,10 @@ mod tests {
         assert!(held.is_empty(), "a reply waits for its checkpoint");
         cloud.seal(1, CLOCKS).unwrap();
         let released = cloud.durable(1, 2).unwrap();
-        let [Effect::Transmit { peer, bytes: reply }] = released.as_slice() else {
+        let [Effect::Transmit {
+            peer, bytes: reply, ..
+        }] = released.as_slice()
+        else {
             panic!("expected the reply to leave, got {released:?}");
         };
         assert_eq!(peer, "phone/a1");
@@ -4807,6 +5271,7 @@ mod tests {
             alloc::vec![Effect::Transmit {
                 peer: "phone/a1".to_string(),
                 bytes: reply.clone(),
+                addressed: Addressee::Incarnation,
             }],
             "the repeat is answered from its record, nineteen requests later"
         );
@@ -4826,7 +5291,8 @@ mod tests {
                 7,
                 Standing {
                     incarnation: 9,
-                    mark: 1
+                    mark: 1,
+                    behind: None,
                 },
                 numbered(1),
                 0
@@ -4840,6 +5306,7 @@ mod tests {
         let now = Standing {
             incarnation: 9,
             mark: 1,
+            behind: None,
         };
         assert!(matches!(
             cloud
@@ -4855,7 +5322,8 @@ mod tests {
                     9,
                     Standing {
                         incarnation: 9,
-                        mark: 3
+                        mark: 3,
+                        behind: None,
                     },
                     numbered(2),
                     2
@@ -4870,7 +5338,8 @@ mod tests {
                 7,
                 Standing {
                     incarnation: 7,
-                    mark: 1
+                    mark: 1,
+                    behind: None,
                 },
                 numbered(3),
                 3
@@ -4889,6 +5358,7 @@ mod tests {
         Standing {
             incarnation,
             mark: 1,
+            behind: None,
         }
     }
 
@@ -4906,7 +5376,7 @@ mod tests {
         let (mut left, mut given_up) = (Vec::new(), 0);
         for effect in effects {
             match effect {
-                Effect::Transmit { peer, bytes } if peer == "phone/a1" => {
+                Effect::Transmit { peer, bytes, .. } if peer == "phone/a1" => {
                     let envelope = Envelope::decode(&mut SceCursor::new(bytes)).unwrap();
                     left.push(<[u8; 16]>::from(envelope.id)[0]);
                 }
@@ -5072,6 +5542,7 @@ mod tests {
         let standing = Standing {
             incarnation: 7,
             mark: 1,
+            behind: None,
         };
         cloud
             .receive_member("phone/a1", 7, standing, numbered(3), 0)
@@ -5114,6 +5585,7 @@ mod tests {
             Standing {
                 incarnation: 7,
                 mark: 4,
+                behind: None,
             },
         );
         let kept = records(&mut restored, 3);
@@ -5127,6 +5599,7 @@ mod tests {
             Standing {
                 incarnation: 7,
                 mark: 2,
+                behind: None,
             },
         );
         assert_eq!(records(&mut restored, 4).mark, 4, "a mark never falls");
@@ -5148,7 +5621,8 @@ mod tests {
                 7,
                 Standing {
                     incarnation: 7,
-                    mark: 1
+                    mark: 1,
+                    behind: None,
                 },
                 force_request_by("alice"),
                 0
@@ -5577,7 +6051,7 @@ mod tests {
             .unwrap()
             .into_iter()
             .map(|effect| match effect {
-                Effect::Transmit { peer, bytes } if peer == "cloud" => bytes,
+                Effect::Transmit { peer, bytes, .. } if peer == "cloud" => bytes,
                 other => panic!("expected only transmissions to cloud, got {other:?}"),
             })
             .collect()
@@ -6003,10 +6477,12 @@ mod tests {
                     QueuedState {
                         envelope: alloc::vec![1],
                         since: 0,
+                        addressed: None,
                     },
                     QueuedState {
                         envelope: alloc::vec![2],
                         since,
+                        addressed: None,
                     },
                 ],
                 unacked: Vec::new(),
@@ -6062,7 +6538,7 @@ mod tests {
         let waiting: Vec<(Vec<u8>, i64)> = placed.peers["hmi"]
             .outbound
             .queued()
-            .map(|(envelope, at)| (envelope.to_vec(), at))
+            .map(|(envelope, at)| (envelope.bytes.clone(), at))
             .collect();
         assert_eq!(
             waiting,
@@ -6158,7 +6634,7 @@ mod tests {
             .unwrap()
             .into_iter()
             .map(|effect| match effect {
-                Effect::Transmit { peer, bytes } if peer == "people" => bytes,
+                Effect::Transmit { peer, bytes, .. } if peer == "people" => bytes,
                 other => panic!("expected only transmissions, got {other:?}"),
             })
             .collect()

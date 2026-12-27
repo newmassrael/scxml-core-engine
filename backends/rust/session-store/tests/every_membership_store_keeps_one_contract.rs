@@ -40,6 +40,8 @@ macro_rules! kit {
                 a_settled_value_is_changed_by_its_own_before_it_is_used_and_by_name_after,
                 a_settled_value_holds_while_a_fact_was_said_under_it,
                 a_number_settled_as_the_most_shrinks_only_where_no_session_is_kept,
+                an_envelope_is_kept_for_the_one_it_was_addressed_to_alone,
+                the_first_secret_for_addresses_ends_every_member_and_stays,
             ]
         );
     };

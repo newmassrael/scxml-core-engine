@@ -50,6 +50,7 @@ use sce_forge_runtime::algorithm::AlgorithmError;
 use sce_forge_runtime::codec::{CodecError, SceCursor};
 use sce_portable_bytes::{BoundedList, Heap};
 
+use crate::addressed::Behind;
 use crate::checkpoint::{
     CheckpointError, Clocks, HeldState, RecordState, RecordsState, ReplyState, SenderState,
 };
@@ -193,6 +194,9 @@ pub(crate) struct Cached {
 pub struct Standing {
     pub incarnation: u64,
     pub mark: u64,
+    /// Who the incarnation acts for (docs/adr/0116, the amendment of 2026-12-28), `None` where the
+    /// store does not say: a member a build of before confirmed for a person, whom it holds no tag of.
+    pub behind: Option<Behind>,
 }
 
 /// What a responder keeps of one instance of an open machine whose binding receives durably
@@ -1024,6 +1028,7 @@ impl Inbound {
                 let mut records = Records::new(Standing {
                     incarnation: held.incarnation,
                     mark: held.mark,
+                    behind: None,
                 });
                 for record in &held.kept {
                     // A reply the checkpoint holds is released by its restore.

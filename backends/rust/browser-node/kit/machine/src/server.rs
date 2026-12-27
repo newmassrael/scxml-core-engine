@@ -56,7 +56,8 @@ mod host {
     use sce_rust_crypto::random::SystemRandom;
     use sce_rust_mesh::endpoint::Environment;
     use sce_rust_mesh::https::principal::{
-        Awaited, IdentityProof, Login, PersonProof, ProofError, ProofRefused, SignIn, Unjudged,
+        AddressKey, Awaited, IdentityProof, Login, PersonProof, ProofError, ProofRefused, SignIn,
+        Unjudged,
     };
     use sce_rust_mesh::https::server::{
         Authenticator, Durability, HttpsServer, Judgement, KeyPins, MailboxTransport,
@@ -346,6 +347,9 @@ mod host {
         server.keep_principals(
             Arc::clone(&provider) as Arc<dyn IdentityProof>,
             [(OPEN.to_string(), LOGIN)],
+            AddressKey::keep(&*store, &mut SystemRandom)
+                .expect("the store keeps a secret")
+                .0,
         );
         let pool = Pool::new(
             KIT,

@@ -156,6 +156,8 @@ fn capacity(machine: &str, open: &str) -> String {
 pub(crate) struct Door {
     pub(crate) listen: &'static str,
     pub(crate) server: DoorServer,
+    /// Whose proofs the server is to judge, until it is given them ([`Assembly::admit_persons`]).
+    people: Option<PeopleProved>,
 }
 
 /// The server of an address, by the transport of the bindings declared on it.
@@ -520,6 +522,7 @@ impl Assembly {
             pool.peer_ready(peer);
         }
         for (listen, server) in doors {
+            let mut people = None;
             match &server {
                 DoorServer::Https(server) => {
                     if let Some(outboxes) = pool.outboxes() {
@@ -530,8 +533,8 @@ impl Assembly {
                             self.terms_of(open.peer.name, open.members.terms())
                         });
                     }
-                    if let Some((proofs, logins)) = self.people_of(&machine) {
-                        server.keep_principals(proofs, logins);
+                    people = self.people_of(&machine);
+                    if people.is_some() {
                         self.settle_identity(machine.name);
                     }
                     if let Some(values) = pool.values() {
@@ -541,7 +544,11 @@ impl Assembly {
                 // Its client has no mailbox, is no member and subscribes to nothing.
                 DoorServer::HttpApi(_) => {}
             }
-            self.doors.push(Door { listen, server });
+            self.doors.push(Door {
+                listen,
+                server,
+                people,
+            });
         }
         for open in machine.open_peers {
             self.settle_capacity(machine.name, open.peer.name, open.members.max_instances);
@@ -712,6 +719,46 @@ impl Assembly {
                 ),
             }),
         }
+    }
+
+    /// Have the addresses whose instances act for persons judge their proofs, and say in the address
+    /// of an instance whose it is by the secret the store keeps (docs/adr/0116, the amendment of
+    /// 2026-12-28). The first start that needs one draws it, which ends every member the store
+    /// holds: so it is asked once nothing the deployment states refuses this start any more, after
+    /// [`Self::settle`].
+    pub(crate) fn admit_persons(&mut self) -> Result<(), Refusal> {
+        if self.doors.iter().all(|door| door.people.is_none()) {
+            return Ok(());
+        }
+        let (addresses, ended) = self.stores.address_key().map_err(|failure| {
+            Refusal::new(
+                exit::IO_ERROR,
+                format!(
+                    "the store did not give the secret the addresses of instances are made under: \
+                     {failure}"
+                ),
+            )
+        })?;
+        if !ended.is_empty() {
+            note(
+                Level::Info,
+                &format_args!(
+                    "{}: the addresses of instances say for whom they are from now on, and {} \
+                     instances that stood before are members no more: each joins again, and each \
+                     person signs in again",
+                    self.declared.name,
+                    ended.len()
+                ),
+            );
+        }
+        for door in &mut self.doors {
+            if let (DoorServer::Https(server), Some((proofs, logins))) =
+                (&door.server, door.people.take())
+            {
+                server.keep_principals(proofs, logins, addresses.clone());
+            }
+        }
+        Ok(())
     }
 
     /// What the configuration states of the address `listen`.

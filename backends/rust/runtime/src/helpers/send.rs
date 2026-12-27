@@ -167,15 +167,134 @@ pub fn instance_pair(name: &str) -> Option<(&str, &str)> {
     (is_path_segment(machine) && is_instance_id(instance)).then_some((machine, instance))
 }
 
-/// The instance an origin `mesh://<machine>/<instance>` names (docs/adr/0113,
-/// D2), as the name `<machine>/<instance>` a router binds it under. Each
-/// segment is percent-encoded in an origin, and both alphabets are unreserved
-/// characters, so the encoding of each is the segment itself: a target that
-/// encodes a character is not this form.
+/// For whom the address of an instance was given (docs/adr/0116, the amendment
+/// of 2026-12-28): whoever signs in at an instance has the same name for it, so
+/// the address says who stood there when it was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GivenFor {
+    /// It does not say: `mesh://<machine>/<instance>`, the form of a machine
+    /// whose instances act for no person.
+    Unsaid,
+    /// For whoever stands there for nobody: `...;for=nobody`.
+    Nobody,
+    /// For one person, by the tag the server's edge made of them:
+    /// `...;for=<tag>`.
+    Person([u8; PERSON_TAG_BYTES]),
+}
+
+impl GivenFor {
+    /// For whom an address was given that says `said` of it: `nobody`, or the
+    /// tag of a person in its one spelling. `None` for any other text.
+    pub fn of(said: &str) -> Option<Self> {
+        match said {
+            GIVEN_FOR_NOBODY => Some(GivenFor::Nobody),
+            tag => person_tag(tag).map(GivenFor::Person),
+        }
+    }
+
+    /// What an address says of it, which [`Self::of`] reads: `None` where it
+    /// says nothing.
+    #[cfg(feature = "std")]
+    pub fn said(&self) -> Option<String> {
+        match self {
+            GivenFor::Unsaid => None,
+            GivenFor::Nobody => Some(GIVEN_FOR_NOBODY.to_string()),
+            GivenFor::Person(tag) => Some(person_tag_text(tag)),
+        }
+    }
+}
+
+/// How many bytes the tag of a person in an address is.
+pub const PERSON_TAG_BYTES: usize = 16;
+
+/// How many characters spell a tag: base64url without padding (RFC 4648,
+/// section 5).
+pub const PERSON_TAG_CHARS: usize = 22;
+
+/// What stands between an instance's name and for whom its address was given: a
+/// parameter of the path segment (RFC 3986, section 3.3), which no instance id
+/// holds.
+const GIVEN_FOR: &str = ";for=";
+
+/// How an address says it was given for nobody. It is shorter than a tag, so no
+/// person has it.
+const GIVEN_FOR_NOBODY: &str = "nobody";
+
+/// The characters of base64url, each at the value it stands for.
+const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// The tag `text` spells, or `None` where it is not the one spelling of any: a
+/// tag's last character carries two bits of it, so one with another bit set
+/// would be a second address of one person.
+fn person_tag(text: &str) -> Option<[u8; PERSON_TAG_BYTES]> {
+    if text.len() != PERSON_TAG_CHARS {
+        return None;
+    }
+    let mut tag = [0; PERSON_TAG_BYTES];
+    let (mut held, mut bits, mut written) = (0u32, 0, 0);
+    for byte in text.bytes() {
+        let value = BASE64URL.iter().position(|digit| *digit == byte)?;
+        held = (held << 6) | value as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            *tag.get_mut(written)? = (held >> bits) as u8;
+            written += 1;
+            held &= (1 << bits) - 1;
+        }
+    }
+    (held == 0).then_some(tag)
+}
+
+/// The spelling of `tag` in an address ([`PERSON_TAG_CHARS`]).
+#[cfg(feature = "std")]
+fn person_tag_text(tag: &[u8; PERSON_TAG_BYTES]) -> String {
+    let mut text = String::with_capacity(PERSON_TAG_CHARS);
+    for three in tag.chunks(3) {
+        let held = three
+            .iter()
+            .fold(0u32, |held, byte| (held << 8) | u32::from(*byte))
+            << (8 * (3 - three.len()));
+        for digit in 0..=three.len() {
+            text.push(char::from(
+                BASE64URL[(held >> (18 - 6 * digit)) as usize & 63],
+            ));
+        }
+    }
+    text
+}
+
+/// The instance the address `target` names, as the name `<machine>/<instance>`
+/// a router binds it under (docs/adr/0113, D2), and for whom the address was
+/// given (docs/adr/0116, the amendment of 2026-12-28): `mesh://`, the name, and
+/// for an instance that may act for a person `;for=` with `nobody` or a tag.
+/// Each segment of the name is percent-encoded in an origin, and both alphabets
+/// are unreserved characters, so the encoding of each is the segment itself: a
+/// target that encodes a character is not this form.
+pub fn instance_address(target: &str) -> Option<(&str, GivenFor)> {
+    let named = target.strip_prefix(MESH_ORIGIN_SCHEME)?;
+    let (name, given_for) = match named.split_once(GIVEN_FOR) {
+        None => (named, GivenFor::Unsaid),
+        Some((name, said)) => (name, GivenFor::of(said)?),
+    };
+    instance_pair(name)?;
+    Some((name, given_for))
+}
+
+/// The address of the instance `name`, `<machine>/<instance>`, given for
+/// `given_for`: the one text [`instance_address`] reads as the two.
+#[cfg(feature = "std")]
+pub fn address_of_instance(name: &str, given_for: GivenFor) -> String {
+    match given_for.said() {
+        None => format!("{MESH_ORIGIN_SCHEME}{name}"),
+        Some(said) => format!("{MESH_ORIGIN_SCHEME}{name}{GIVEN_FOR}{said}"),
+    }
+}
+
+/// The instance an origin names, whoever its address was given for
+/// ([`instance_address`]).
 pub fn origin_instance(target: &str) -> Option<&str> {
-    target
-        .strip_prefix(MESH_ORIGIN_SCHEME)
-        .filter(|name| instance_pair(name).is_some())
+    instance_address(target).map(|(name, _)| name)
 }
 
 /// The most bytes the key of a session of a keyed pool holds (SCE_MESH.md section 14.4): the
@@ -281,9 +400,9 @@ pub fn segment_key(segment: &str) -> Option<String> {
 /// The peer a `<send target>` names, when it names one: `#` followed by at
 /// least one character, where `#_` stays reserved for the targets
 /// §scxml-6.2.4 defines (`#_internal`, `#_parent`, `#_<invokeid>`, ...); or the
-/// origin of an instance of an open machine, `mesh://<machine>/<instance>`
-/// ([`origin_instance`]), which this core routes as the instance's name
-/// (docs/adr/0113, D2), or of a session of a keyed pool,
+/// origin of an instance of an open machine, `mesh://<machine>/<instance>` with
+/// or without for whom it was given ([`origin_instance`]), which this core
+/// routes as the instance's name (docs/adr/0113, D2), or of a session of a keyed pool,
 /// `mesh://<machine>/<key>` ([`origin_session`], docs/adr/0182, D4): the
 /// `_event.origin` of their events, which a document answers with
 /// `<send targetexpr="_event.origin">` or keeps.
@@ -811,8 +930,9 @@ mod supported_send_types {
 #[cfg(all(test, feature = "std"))]
 mod mesh_target_table {
     use super::{
-        is_key_segment, is_mesh_target, key_segment, mesh_peer, origin_session, segment_key,
-        MAX_SESSION_KEY_BYTES,
+        address_of_instance, instance_address, is_key_segment, is_mesh_target, key_segment,
+        mesh_peer, origin_session, person_tag_text, segment_key, GivenFor, MAX_SESSION_KEY_BYTES,
+        PERSON_TAG_BYTES,
     };
     use crate::json::{parse, Value};
 
@@ -854,10 +974,27 @@ mod mesh_target_table {
                 peer.is_none() || (instance.is_none() && session.is_none()),
                 "{target:?}: a case names a peer or an origin, not both"
             );
+            let given_for = text("for");
             assert!(
-                instance.is_none() || instance == session,
+                instance.is_none() || given_for.is_some() || instance == session,
                 "{target:?}: an instance's origin is a session's origin too"
             );
+            let address = instance_address(target);
+            assert_eq!(address.map(|(name, _)| name), instance, "{target:?}");
+            let said = address.map_or(GivenFor::Unsaid, |(_, given_for)| given_for);
+            let spelled = match said {
+                GivenFor::Unsaid => None,
+                GivenFor::Nobody => Some("nobody".to_string()),
+                GivenFor::Person(tag) => Some(person_tag_text(&tag)),
+            };
+            assert_eq!(spelled.as_deref(), given_for, "{target:?}");
+            if let Some((name, _)) = address {
+                assert_eq!(
+                    address_of_instance(name, said),
+                    target.as_str(),
+                    "{target:?}: one spelling of one address"
+                );
+            }
             let expected = peer.or(instance).or(session);
             assert_eq!(mesh_peer(target), expected, "{target:?}");
             assert_eq!(is_mesh_target(target), expected.is_some(), "{target:?}");
@@ -873,6 +1010,24 @@ mod mesh_target_table {
                 );
             }
         }
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-28: a tag is base64url without
+    /// padding, every one of its bits read back, and no other text of its length
+    /// is one. Red if a bit is dropped, or if a tag has a second spelling.
+    #[test]
+    fn a_persons_tag_has_one_spelling_in_an_address() {
+        let of = |tag| address_of_instance("phone/a1", GivenFor::Person(tag));
+        let read = |target: &str| instance_address(target).map(|(_, given_for)| given_for);
+        for bit in 0..PERSON_TAG_BYTES * 8 {
+            let mut tag = [0u8; PERSON_TAG_BYTES];
+            tag[bit / 8] = 0x80 >> (bit % 8);
+            assert_eq!(read(&of(tag)), Some(GivenFor::Person(tag)), "bit {bit}");
+        }
+        let ones = [0xFF; PERSON_TAG_BYTES];
+        assert_eq!(person_tag_text(&ones), "_____________________w");
+        assert_eq!(read(&of(ones)), Some(GivenFor::Person(ones)));
+        assert_eq!(read("mesh://phone/a1;for=______________________"), None);
     }
 
     /// docs/adr/0182, D4: a key is spelled in an origin as its one segment, and read back from

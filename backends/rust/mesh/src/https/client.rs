@@ -1165,6 +1165,7 @@ mod tests {
                 bytes: &[9],
                 attempts: Attempts::default(),
                 under,
+                ..Sending::new(&[9])
             };
             match transport.transmit_attempt("cloud", sending) {
                 Ok(()) => true,

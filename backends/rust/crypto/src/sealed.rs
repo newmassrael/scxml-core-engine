@@ -100,7 +100,7 @@ pub use audit::{STORE_AUDIT_CHECKPOINTS, STORE_AUDIT_ROWS};
 pub use exchanges::STORE_EXCHANGE_REQUESTS;
 pub use journal::STORE_JOURNAL;
 pub use kv::STORE_KV_VALUES;
-pub use membership::STORE_MEMBERS;
+pub use membership::{STORE_ADDRESS_SECRET, STORE_MEMBERS};
 pub use outbound_credentials::STORE_OUTBOUND_CREDENTIALS;
 pub use outbox::STORE_OUTBOX;
 pub use queue::STORE_QUEUE;

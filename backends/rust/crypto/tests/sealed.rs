@@ -35,7 +35,7 @@ use sce_rust_session_store::subscription_conformance::{self, SubscriptionHarness
 use sce_rust_session_store::table_conformance::{self, TableHarness};
 use sce_rust_session_store::value_conformance::{self, ValueHarness};
 use sce_rust_session_store::{
-    Admission, Append, Conflict, CredentialStore, KeyRow, KeyState, KeyStore, KeyUse,
+    Addressee, Admission, Append, Conflict, CredentialStore, KeyRow, KeyState, KeyStore, KeyUse,
     MembershipStore, MemoryCredentials, MemoryKeys, MemoryStore, PinStore, SessionStore,
     SqliteStore, Terms, TokenRow, TokenStore, Under, Write, WriteError, LATEST_MOMENT,
 };
@@ -2013,6 +2013,8 @@ mod members_in_memory {
             a_settled_value_is_changed_by_its_own_before_it_is_used_and_by_name_after,
             a_settled_value_holds_while_a_fact_was_said_under_it,
             a_number_settled_as_the_most_shrinks_only_where_no_session_is_kept,
+            an_envelope_is_kept_for_the_one_it_was_addressed_to_alone,
+            the_first_secret_for_addresses_ends_every_member_and_stays,
         ]
     );
 }
@@ -2050,6 +2052,8 @@ mod members_on_sqlite {
             a_settled_value_is_changed_by_its_own_before_it_is_used_and_by_name_after,
             a_settled_value_holds_while_a_fact_was_said_under_it,
             a_number_settled_as_the_most_shrinks_only_where_no_session_is_kept,
+            an_envelope_is_kept_for_the_one_it_was_addressed_to_alone,
+            the_first_secret_for_addresses_ends_every_member_and_stays,
         ]
     );
 }
@@ -2057,12 +2061,13 @@ mod members_on_sqlite {
 /// ADR 0116, D7 under ADR 0109, D8: the file of a sealed store holds nothing of the person a
 /// member's incarnation acts for in the clear, and a renewal and a revocation find the person by
 /// their entry; a person moved to another member's row does not open; and a re-seal pass moves
-/// every person to the active key and changes no answer.
+/// every person to the active key and changes no answer. The secret addresses name them under (ADR
+/// 0116, the amendment of 2026-12-28) is not in the clear there either, and moves with them.
 mod members_sealed {
     use sce_rust_crypto::sealed::{record_key_id, Sealed};
     use sce_rust_session_store::{
         Admission, Delegation, Ended, Exchange, Join, Joined, Joining, MembershipStore, Person,
-        PersonKey, Renewal, Revocation, RevokedMember, SqliteStore, Terms,
+        PersonKey, PersonTag, Renewal, Revocation, RevokedMember, SqliteStore, Terms,
     };
 
     use super::{keys_of, on_sqlite, ID_1, ID_2, KEY_1, KEY_2};
@@ -2085,6 +2090,7 @@ mod members_sealed {
             },
             until_ms: 60_000,
             sealed: Vec::new(),
+            tag: Some(PersonTag([5; PersonTag::BYTES])),
         }
     }
 
@@ -2116,8 +2122,10 @@ mod members_sealed {
 
     #[test]
     fn a_file_read_without_the_key_holds_none_of_the_person() {
+        const SECRET: &[u8] = b"the-secret-addresses-are-made-of";
         let harness = on_sqlite("members-medium");
         let store = harness.sealed();
+        store.keep_address_secret(SECRET).expect("a secret");
         let phone = joined(&store, "phone/a1", "alice-subject-0001");
         let join = Join {
             nonce: "n1",
@@ -2144,6 +2152,7 @@ mod members_sealed {
             b"alice-subject-0001",
             b"webauthn",
             b"key-of-the-phone",
+            SECRET,
         ] {
             assert!(
                 !medium.windows(clear.len()).any(|window| window == clear),
@@ -2155,6 +2164,10 @@ mod members_sealed {
         assert_eq!(
             person_of(&store, "phone/a1"),
             Some(delegation("alice-subject-0001"))
+        );
+        assert_eq!(
+            store.address_secret().expect("reading the secret"),
+            Some(SECRET.to_vec())
         );
         let alice = PersonKey {
             issuer: "https://id.example",
@@ -2215,6 +2228,7 @@ mod members_sealed {
     fn a_reseal_pass_moves_every_person_to_the_active_key() {
         let harness = on_sqlite("members-reseal");
         let first = harness.sealed();
+        first.keep_address_secret(b"secret").expect("a secret");
         joined(&first, "phone/a1", "alice");
         joined(&first, "phone/b2", "bob");
         drop(first);
@@ -2225,7 +2239,18 @@ mod members_sealed {
         let resealed = rotated.reseal_members().expect("a pass");
         assert_eq!(
             (resealed.resealed, resealed.left, resealed.refused),
-            (2, 0, 0)
+            (3, 0, 0),
+            "the two people and the secret for their addresses"
+        );
+        let secret = rotated
+            .inner()
+            .address_secret()
+            .expect("reading")
+            .expect("a secret");
+        assert_eq!(record_key_id(&secret).expect("a record"), ID_2);
+        assert_eq!(
+            rotated.address_secret().expect("reading the secret"),
+            Some(b"secret".to_vec())
         );
         for (member, subject) in [("phone/a1", "alice"), ("phone/b2", "bob")] {
             let held = person_of(rotated.inner(), &rotated.digest_of(member))
@@ -3238,6 +3263,7 @@ fn an_outbox_envelope_is_sealed_for_its_client_and_nothing_of_it_is_in_the_clear
                         incarnation,
                         sender: Some("session-of-bob"),
                         under: None,
+                        addressed: Addressee::Incarnation,
                         envelope,
                     }],
                     now_ms: 1_000,
@@ -3279,6 +3305,7 @@ fn an_outbox_envelope_is_sealed_for_its_client_and_nothing_of_it_is_in_the_clear
                     incarnation,
                     sender: None,
                     under: None,
+                    addressed: Addressee::Incarnation,
                     envelope: &held.entries[0].envelope,
                 }],
                 2_000,
@@ -3512,6 +3539,7 @@ fn a_reseal_pass_moves_every_envelope_and_audit_record_to_the_active_key() {
             incarnation,
             sender,
             under: None,
+            addressed: Addressee::Incarnation,
             envelope,
         };
     s.append(

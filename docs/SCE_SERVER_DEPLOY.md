@@ -954,9 +954,11 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   layout 27 keeps the values of the deployment the store holds its servers to (the same amendment), and an earlier file
   holds none, so the first start over it keeps its own;
   layout 28 keeps when an offer was made and whether its join asked a new authentication (ADR 0117, the amendment of
-  2026-12-27), and the proof for an offer of an earlier file is held to its age alone.
+  2026-12-27), and the proof for an offer of an earlier file is held to its age alone;
+  layout 29 keeps how an address names the person of a member and the secret such names are made under (ADR 0116, the
+  amendment of 2026-12-28), and the first start over an earlier file whose server proves persons ends every member.
   A file of a layout this build does not know, or one that holds tables the store did not make, is refused. A later
-  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 28 refuses
+  build that changes the layout makes a rollback to an earlier build refuse the file: a build before layout 29 refuses
   a file this one opened.
 - **The tables of a session** (ADR 0249, D3, D4 and D6). A session may keep a table, a `map` or a `set` its document
   declares, by its rows beside its state, so that a write costs what it moved and not what the session holds. What a

@@ -97,6 +97,7 @@ fn a_write_refused_for_an_ended_incarnation_gives_the_queues_row_and_places_back
     let standing = Standing {
         incarnation: first,
         mark: 1,
+        behind: None,
     };
     let (key, asked) =
         lobby.receive_member("phone/a1", first, standing, from_instance("a1", "r1", 1));

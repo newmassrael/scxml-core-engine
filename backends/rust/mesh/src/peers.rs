@@ -546,6 +546,11 @@ pub struct Members {
     /// The most subscriptions one member holds at once (docs/adr/0152, D8), or `0` for a machine
     /// no audience of a `subscribable:` admits, whose members hold none.
     pub max_subscriptions: u32,
+    /// deploy.yaml's `members.person.proof`, of a machine whose instances act for persons
+    /// (docs/adr/0116, the amendments of 2026-12-27 and 2026-12-28); `None` for one whose instances
+    /// act for nobody. The router of the machine bound to it reads for whom an address of an
+    /// instance was given ([`Router::open_to_persons`]).
+    pub person: Option<PersonProof>,
 }
 
 impl Members {
@@ -670,6 +675,13 @@ impl Machine {
                 .map_err(|_| ConfigError::BadOpenMachine {
                     machine: open.peer.name,
                 })?;
+            if open.members.person.is_some() {
+                router.open_to_persons(open.peer.name).map_err(|_| {
+                    ConfigError::BadOpenMachine {
+                        machine: open.peer.name,
+                    }
+                })?;
+            }
             if open.peer.link.acknowledges_once_durable(self.instances) {
                 router
                     .acknowledges_once_durable(open.peer.name)
@@ -996,6 +1008,7 @@ mod tests {
                     provisional_ms: 1_000,
                     max_instances: 1,
                     max_subscriptions: 0,
+                    person: None,
                 },
             }],
             ..HTTPS_SERVER
@@ -1073,6 +1086,7 @@ mod tests {
                     provisional_ms: 1_000,
                     max_instances: 4,
                     max_subscriptions: 0,
+                    person: None,
                 },
             }],
             ..HTTPS_SERVER
@@ -1112,6 +1126,7 @@ mod tests {
                     provisional_ms: 1_000,
                     max_instances: 0,
                     max_subscriptions: 0,
+                    person: None,
                 },
             }],
             ..HTTPS_SERVER

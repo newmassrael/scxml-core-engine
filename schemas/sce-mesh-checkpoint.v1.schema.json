@@ -75,6 +75,11 @@
       "type": "string",
       "pattern": "^[0-9a-f]{32}$"
     },
+    "addressee": {
+      "description": "For whom the address of an instance of an open machine that acts for persons was given, to which the envelope was sent (docs/adr/0116, the amendment of 2026-12-28): 'nobody', whoever stands there for nobody; a person, by their tag, base64url of 16 bytes in its one spelling; or 'incarnation', whoever acts under the incarnation it was written for, which an answer the machine's own router or pool makes is for. Absent for a peer whose instances act for no person, and for an address that does not say: a restore then gives the envelope to nobody at a peer whose instances act for persons.",
+      "type": "string",
+      "pattern": "^(incarnation|nobody|[A-Za-z0-9_-]{21}[AQgw])$"
+    },
     "endpoint": {
       "type": "object",
       "required": ["machine", "peers", "senders", "unreleased", "retries", "calls"],
@@ -94,7 +99,8 @@
               "peer": { "type": "string", "minLength": 1 },
               "seq": { "description": "Its sequence number, or null when it carries none.", "oneOf": [{ "$ref": "#/definitions/count" }, { "type": "null" }] },
               "envelope": { "$ref": "#/definitions/bytes" },
-              "under": { "description": "The incarnation of the instance the peer is that it was written for (docs/adr/0116, D1): a restore releases it to no other. Absent when the peer is no instance, or its incarnation was not told.", "$ref": "#/definitions/count" }
+              "under": { "description": "The incarnation of the instance the peer is that it was written for (docs/adr/0116, D1): a restore releases it to no other. Absent when the peer is no instance, or its incarnation was not told.", "$ref": "#/definitions/count" },
+              "for": { "$ref": "#/definitions/addressee" }
             }
           }
         },
@@ -110,7 +116,8 @@
               "envelope": { "$ref": "#/definitions/bytes" },
               "attempts": { "description": "The sends made.", "$ref": "#/definitions/count" },
               "backoff": { "description": "The wait last chosen before jitter, or null before the first.", "oneOf": [{ "$ref": "#/definitions/signed" }, { "type": "null" }] },
-              "due": { "$ref": "#/definitions/count" }
+              "due": { "$ref": "#/definitions/count" },
+              "for": { "$ref": "#/definitions/addressee" }
             }
           }
         },
@@ -205,7 +212,11 @@
             "type": "object",
             "required": ["envelope", "since"],
             "additionalProperties": false,
-            "properties": { "envelope": { "$ref": "#/definitions/bytes" }, "since": { "$ref": "#/definitions/count" } }
+            "properties": {
+              "envelope": { "$ref": "#/definitions/bytes" },
+              "since": { "$ref": "#/definitions/count" },
+              "for": { "$ref": "#/definitions/addressee" }
+            }
           }
         },
         "unacked": {

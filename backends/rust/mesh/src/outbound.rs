@@ -37,9 +37,9 @@ use gate::{Admission, Gate};
 
 /// What became of an envelope handed to [`Outbound::admit`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Admitted {
-    /// Send these bytes now.
-    Send(Vec<u8>),
+pub enum Admitted<E = Vec<u8>> {
+    /// Send this envelope now.
+    Send(E),
     /// Held until the target is ready.
     Queued,
     /// Dropped: the queue was full (`Signal::BackpressureDrop`).
@@ -49,14 +49,14 @@ pub enum Admitted {
 /// What a target becoming ready releases: the queued envelopes still worth
 /// sending, in the order they were admitted, and a signal for each one that
 /// waited too long.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Drained {
-    pub send: Vec<Vec<u8>>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drained<E = Vec<u8>> {
+    pub send: Vec<E>,
     pub signals: Vec<Signal>,
 }
 
-struct Queued {
-    bytes: Vec<u8>,
+struct Queued<E> {
+    envelope: E,
     enqueued_at_ms: i64,
 }
 
@@ -80,16 +80,19 @@ pub struct OutboundBuffer {
 /// age at any now at or after its admission is at most the wall clock's count
 /// of milliseconds then, and `outbound_stale` judges it at every such now
 /// while that count fits an i64.
-pub struct Outbound {
+///
+/// An envelope is what the owner gives it, `E`: its bytes, or its bytes with
+/// what the owner must know of it as it leaves. Nothing here reads it.
+pub struct Outbound<E = Vec<u8>> {
     /// `None` when the machine declares no `outbound_buffer:` section: then
     /// §mesh-10.10 dispatches every envelope directly, ready or not, and the
     /// transport reports what it could not send.
     buffer: Option<OutboundBuffer>,
     gate: Gate,
-    queue: VecDeque<Queued>,
+    queue: VecDeque<Queued<E>>,
 }
 
-impl Outbound {
+impl<E> Outbound<E> {
     /// A target's outbound side with deploy.yaml's `outbound_buffer:`, or
     /// `None` for direct dispatch. A target starts not ready: nothing has
     /// said it is.
@@ -101,22 +104,22 @@ impl Outbound {
         }
     }
 
-    /// Admit `bytes`, sent by the host at `now_ms`. Without a buffer it is
+    /// Admit `envelope`, sent by the host at `now_ms`. Without a buffer it is
     /// sent at once (§mesh-10.10's opt-in gate). With one, it is sent at once
     /// only when the target is ready and nothing waits ahead of it — an
     /// envelope sent past a queue would overtake the ones waiting.
-    pub fn admit(&mut self, bytes: Vec<u8>, now_ms: i64) -> Admitted {
+    pub fn admit(&mut self, envelope: E, now_ms: i64) -> Admitted<E> {
         let depth = self.depth();
         let sends_now = outbound_sends_now(self.gate.is_ready(), depth);
         let overflows = self
             .buffer
             .is_some_and(|buffer| outbound_overflows(depth, buffer.max_pending));
         match Gate::admission(self.buffer.is_some(), sends_now, overflows) {
-            Admission::Send => Admitted::Send(bytes),
+            Admission::Send => Admitted::Send(envelope),
             Admission::Drop => Admitted::Dropped(Signal::BackpressureDrop { depth }),
             Admission::Queue => {
                 self.queue.push_back(Queued {
-                    bytes,
+                    envelope,
                     enqueued_at_ms: now_ms,
                 });
                 Admitted::Queued
@@ -135,7 +138,7 @@ impl Outbound {
     /// with every envelope waiting in the order it was admitted, and nothing
     /// to send or tell. Taking each from the queue as it was judged would lose
     /// the ones taken before the refusal with the release the error discards.
-    pub fn mark_ready(&mut self, now_ms: i64) -> Result<Drained, AlgorithmError> {
+    pub fn mark_ready(&mut self, now_ms: i64) -> Result<Drained<E>, AlgorithmError> {
         // Without a buffer nothing was queued, so there is nothing to release.
         let max_age_ms = self.buffer.map_or(0, |b| b.max_age_ms);
         let stale = self
@@ -144,7 +147,10 @@ impl Outbound {
             .map(|queued| outbound_stale(queued.enqueued_at_ms, now_ms, max_age_ms))
             .collect::<Result<Vec<bool>, AlgorithmError>>()?;
         self.gate.ready();
-        let mut out = Drained::default();
+        let mut out = Drained {
+            send: Vec::new(),
+            signals: Vec::new(),
+        };
         for (queued, stale) in self.queue.drain(..).zip(stale) {
             if stale {
                 // The rule subtracted the same two times without overflow.
@@ -154,7 +160,7 @@ impl Outbound {
                 });
                 continue;
             }
-            out.send.push(queued.bytes);
+            out.send.push(queued.envelope);
         }
         Ok(out)
     }
@@ -181,16 +187,16 @@ impl Outbound {
 
     /// What waits for the target, oldest first, each with when it was
     /// admitted on the host's monotonic clock: what a checkpoint holds of it.
-    pub(crate) fn queued(&self) -> impl Iterator<Item = (&[u8], i64)> + '_ {
+    pub(crate) fn queued(&self) -> impl Iterator<Item = (&E, i64)> + '_ {
         self.queue
             .iter()
-            .map(|queued| (queued.bytes.as_slice(), queued.enqueued_at_ms))
+            .map(|queued| (&queued.envelope, queued.enqueued_at_ms))
     }
 
     /// Let go of what waits for the target, oldest first, which is not sent: the instance it was
     /// written for ended its incarnation (docs/adr/0116, D1). The target's readiness is as it was.
-    pub(crate) fn let_go(&mut self) -> Vec<Vec<u8>> {
-        self.queue.drain(..).map(|queued| queued.bytes).collect()
+    pub(crate) fn let_go(&mut self) -> Vec<E> {
+        self.queue.drain(..).map(|queued| queued.envelope).collect()
     }
 
     /// Put an envelope a checkpoint held as waiting back behind what waits,
@@ -198,9 +204,9 @@ impl Outbound {
     /// was first admitted. The moment is one the restore placed exactly on
     /// the host's monotonic clock (`Clocks::placed`), as the type's
     /// admission times are.
-    pub(crate) fn requeue(&mut self, bytes: Vec<u8>, enqueued_at_ms: i64) {
+    pub(crate) fn requeue(&mut self, envelope: E, enqueued_at_ms: i64) {
         self.queue.push_back(Queued {
-            bytes,
+            envelope,
             enqueued_at_ms,
         });
     }

@@ -46,10 +46,10 @@ use sce_rust_metrics::{Histogram, Metrics};
 use sce_rust_runtime::saved_state::{SavedRow, SavedRows, SavedTable};
 use sce_rust_session_store::tables::IN_ONE_WRITE;
 use sce_rust_session_store::{
-    ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Enqueue, Extent, Fact,
-    FactData, Failure, FailureKind, Generation, Journal, KeptIdentity, Markers, Observed,
-    PersonKey, Published, Read, Row, SessionStore, Staged, TableChange, TableRow, TableWrite,
-    Under, ValueWrite, Write, WriteError, Written,
+    ActorName, Address, Addressee, Append, Batched, Change, Committed, Decided, Edit, Enqueue,
+    Extent, Fact, FactData, Failure, FailureKind, Generation, Journal, KeptIdentity, Markers,
+    Observed, PersonKey, Published, Read, Row, SessionStore, Staged, TableChange, TableRow,
+    TableWrite, Under, ValueWrite, Write, WriteError, Written,
 };
 
 /// The committer of one store. See the module documentation.
@@ -542,6 +542,7 @@ struct HeldAppend {
     incarnation: String,
     sender: Option<String>,
     under: Option<u64>,
+    addressed: Addressee,
     envelope: Vec<u8>,
 }
 
@@ -567,6 +568,7 @@ impl HeldWrite {
                     incarnation: append.incarnation.to_string(),
                     sender: append.sender.map(str::to_string),
                     under: append.under,
+                    addressed: append.addressed,
                     envelope: append.envelope.to_vec(),
                 })
                 .collect(),
@@ -623,6 +625,7 @@ impl HeldWrite {
                 incarnation: &append.incarnation,
                 sender: append.sender.as_deref(),
                 under: append.under,
+                addressed: append.addressed,
                 envelope: &append.envelope,
             })
             .collect()
@@ -1841,6 +1844,7 @@ mod tests {
             },
             until_ms: 50_000,
             sealed: Vec::new(),
+            tag: None,
         };
         let confirming = Exchange {
             incarnation: offered.incarnation,

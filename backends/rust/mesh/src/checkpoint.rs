@@ -70,6 +70,7 @@ use sce_rust_runtime::saved_state::{table_of_rows, SavedState, StateRefusal, Tab
 use sce_rust_session_store::{Failure, SessionStore, TableRows, WriteError, LATEST_MOMENT};
 use sha2::{Digest, Sha256};
 
+use crate::addressed::{self, Addressee};
 use crate::endpoint::Told;
 use crate::peers::store_session_of;
 use crate::router::RouterError;
@@ -179,6 +180,8 @@ pub(crate) struct PeerState {
 pub(crate) struct QueuedState {
     pub envelope: Vec<u8>,
     pub since: u64,
+    /// For whom the address it was sent to was given ([`addressed::kept`]).
+    pub addressed: Option<Addressee>,
 }
 
 /// An envelope held until its receiver acknowledges it.
@@ -206,6 +209,11 @@ pub(crate) struct Unreleased {
     pub sequence: Option<u64>,
     pub envelope: Vec<u8>,
     pub under: Option<u64>,
+    /// For whom the address it was sent to was given (docs/adr/0116, the amendment of 2026-12-28),
+    /// `None` where nothing is written of it ([`addressed::kept`]): then a restore holds it for
+    /// nobody where the peer's instances act for persons, and for the incarnation it was written
+    /// for anywhere else ([`addressed::held`]).
+    pub addressed: Option<Addressee>,
 }
 
 /// One sender's receive state: its duplicate window, oldest first; the sequence it is expected to
@@ -269,6 +277,8 @@ pub(crate) struct RetryState {
     pub made: u32,
     pub backoff: Option<i64>,
     pub due: u64,
+    /// For whom the address it was sent to was given ([`addressed::kept`]).
+    pub addressed: Option<Addressee>,
 }
 
 /// The two clocks a checkpoint is taken and restored against: the host's monotonic clock, which
@@ -953,10 +963,12 @@ impl PeerState {
                     self.queued
                         .iter()
                         .map(|queued| {
-                            object(alloc::vec![
+                            let mut members = alloc::vec![
                                 ("envelope", hex(&queued.envelope)),
                                 ("since", count(queued.since)),
-                            ])
+                            ];
+                            members.extend(for_whom(queued.addressed));
+                            object(members)
                         })
                         .collect(),
                 ),
@@ -1015,6 +1027,7 @@ impl PeerState {
                 Ok(QueuedState {
                     envelope: as_bytes(member(item, "envelope", &at)?, &at)?,
                     since: as_count(member(item, "since", &at)?, &at)?,
+                    addressed: for_whom_of(item, &at)?,
                 })
             })
             .collect::<Result<_, CheckpointError>>()?;
@@ -1222,6 +1235,30 @@ fn under_of(value: &Value, at: &str) -> Result<Option<u64>, CheckpointError> {
         .transpose()
 }
 
+/// The member `for` of an envelope a checkpoint holds: for whom the address it was sent to was given
+/// (docs/adr/0116, the amendment of 2026-12-28), written where the envelope's peer is an instance
+/// whose machine's instances act for persons, and where one kept it from such a deployment.
+fn for_whom(addressed: Option<Addressee>) -> Option<(&'static str, Value)> {
+    addressed
+        .and_then(addressed::said)
+        .map(|said| ("for", text(&said)))
+}
+
+/// What [`for_whom`] wrote; `None` where it wrote nothing. A text that names nobody is no checkpoint
+/// this core wrote.
+fn for_whom_of(value: &Value, at: &str) -> Result<Option<Addressee>, CheckpointError> {
+    value
+        .member("for")
+        .map(|said| {
+            let at = format!("{at}.for");
+            let said = as_text(said, &at)?;
+            addressed::of_said(said).ok_or_else(|| {
+                CheckpointError::Malformed(format!("'{at}' ('{said}') says for whom of nobody"))
+            })
+        })
+        .transpose()
+}
+
 impl Unreleased {
     fn to_value(&self) -> Value {
         let mut members = alloc::vec![
@@ -1232,6 +1269,7 @@ impl Unreleased {
         if let Some(under) = self.under {
             members.push(("under", count(under)));
         }
+        members.extend(for_whom(self.addressed));
         object(members)
     }
 
@@ -1244,13 +1282,14 @@ impl Unreleased {
             },
             envelope: as_bytes(member(value, "envelope", at)?, at)?,
             under: under_of(value, at)?,
+            addressed: for_whom_of(value, at)?,
         })
     }
 }
 
 impl RetryState {
     fn to_value(&self) -> Value {
-        object(alloc::vec![
+        let mut members = alloc::vec![
             ("peer", text(&self.peer)),
             ("envelope", hex(&self.envelope)),
             ("attempts", count(u64::from(self.made))),
@@ -1260,7 +1299,9 @@ impl RetryState {
                     .map_or(Value::Null, |ms| Value::Text(ms.to_string())),
             ),
             ("due", count(self.due)),
-        ])
+        ];
+        members.extend(for_whom(self.addressed));
+        object(members)
     }
 
     fn from_value(value: &Value, at: &str) -> Result<Self, CheckpointError> {
@@ -1278,6 +1319,7 @@ impl RetryState {
                 backoff => Some(as_signed(backoff, at)?),
             },
             due: as_count(member(value, "due", at)?, at)?,
+            addressed: for_whom_of(value, at)?,
         })
     }
 }
@@ -1491,6 +1533,7 @@ fn as_id(value: &Value, at: &str) -> Result<[u8; 16], CheckpointError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::addressed::{Behind, PersonTag};
     use crate::endpoint::{Endpoint, EngineCall, MESH_PROCESSOR_TYPE};
     use crate::generated::envelope::Envelope;
     use crate::generated::pattern_kind::PatternKind;
@@ -2893,6 +2936,7 @@ mod tests {
                             queued: vec![QueuedState {
                                 envelope: vec![0x00, 0xab],
                                 since: 1_000_050,
+                                addressed: None,
                             }],
                             unacked: vec![UnackedState {
                                 sequence: 3,
@@ -2971,27 +3015,40 @@ mod tests {
                             sequence: Some(3),
                             envelope: vec![0x30],
                             under: None,
+                            addressed: None,
                         },
                         Unreleased {
                             peer: "client".to_string(),
                             sequence: None,
                             envelope: vec![0x31],
                             under: None,
+                            addressed: None,
+                        },
+                        Unreleased {
+                            peer: "phone/a1".to_string(),
+                            sequence: None,
+                            envelope: vec![0x33],
+                            under: Some(12),
+                            addressed: Some(Addressee::Incarnation),
                         },
                         Unreleased {
                             peer: "phone/a1".to_string(),
                             sequence: None,
                             envelope: vec![0x32],
                             under: Some(12),
+                            addressed: Some(Addressee::Behind(Behind::Nobody)),
                         },
                     ],
                 },
                 retries: vec![RetryState {
-                    peer: "client".to_string(),
+                    peer: "phone/a1".to_string(),
                     envelope: vec![0x40],
                     made: 2,
                     backoff: Some(200),
                     due: 1_000_300,
+                    addressed: Some(Addressee::Behind(Behind::Person(PersonTag(
+                        [0xfe; PersonTag::BYTES],
+                    )))),
                 }],
                 calls: vec![
                     Told::Event {

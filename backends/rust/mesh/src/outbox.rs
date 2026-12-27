@@ -781,8 +781,8 @@ mod tests {
     use super::*;
     use sce_rust_metrics::recording::Recording;
     use sce_rust_session_store::{
-        AcquireError, Admission, Append, Due, Lease, LeaseError, MembershipStore, MemoryStore,
-        Stored, Terms, Write, WriteError, Written,
+        AcquireError, Addressee, Admission, Append, Due, Lease, LeaseError, MembershipStore,
+        MemoryStore, Stored, Terms, Write, WriteError, Written,
     };
     use std::time::Duration;
 
@@ -814,6 +814,7 @@ mod tests {
                     sender: None,
                     under: None,
                     envelope: &envelope,
+                    addressed: Addressee::Incarnation,
                 }],
                 at_ms,
             )

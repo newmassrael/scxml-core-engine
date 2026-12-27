@@ -101,8 +101,9 @@
 //! ([`Write::under`]): [`MemoryStore`] in memory, and `SqliteStore` in the same file (layout 9),
 //! held to [`membership_conformance`]. Beside a member, the person its incarnation acts for (ADR
 //! 0116, D1 and D6; [`Delegation`]) until a moment no exchange moves, which a renewal moves and a
-//! revocation ends with the incarnation (layout 10); and whether an offer waits for a proof of a
-//! person, which alone confirms it (layout 11).
+//! revocation ends with the incarnation (layout 10); whether an offer waits for a proof of a
+//! person, which alone confirms it (layout 11); and how an address names the person, with the one
+//! secret of the store such names are made under ([`PersonTag`], layout 29).
 //!
 //! The changelogs of the values a session publishes to its subscribers (ADR 0152, D2; module
 //! [`values`]) are kept behind [`ValueStore`]: each value's rows by key with the version at which
@@ -208,9 +209,9 @@ pub use journal::{
 pub use keys::{KeyRow, KeyState, KeyStore, KeyUse, MemoryKeys};
 pub use kv::{Identity, KvEntry, KvStore, Put, PutIf};
 pub use membership::{
-    Admission, Delegation, Ended, Exchange, Holder, Join, Joined, Joining, Judging, Member,
-    Membership, MembershipStore, NoMembership, Offer, Offered, Person, PersonKey, Renewal,
-    Revocation, RevokedMember, Terms, Under,
+    AddressSecret, Addressee, Admission, Behind, Delegation, Ended, Exchange, Holder, Join, Joined,
+    Joining, Judging, Member, Membership, MembershipStore, NoMembership, Offer, Offered, Person,
+    PersonKey, PersonTag, Renewal, Revocation, RevokedMember, Terms, Under,
 };
 pub use memory::MemoryStore;
 pub use outbound_credentials::{

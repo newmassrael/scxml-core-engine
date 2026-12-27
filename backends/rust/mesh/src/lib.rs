@@ -42,6 +42,7 @@
 
 extern crate alloc;
 
+pub mod addressed;
 pub mod causal;
 pub mod checkpoint;
 pub mod commit;

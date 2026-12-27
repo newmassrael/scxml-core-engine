@@ -119,6 +119,7 @@ pub static KIT: Machine = Machine {
             provisional_ms: 600_000,
             max_instances: 64,
             max_subscriptions: 4,
+            person: Some(PersonProof::Accepted),
         },
     }],
     instances: Instances::One,

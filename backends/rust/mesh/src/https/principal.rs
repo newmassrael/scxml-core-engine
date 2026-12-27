@@ -39,11 +39,14 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
+use sce_rust_crypto::mac::hmac_sha256;
+use sce_rust_crypto::random::RandomSource;
+use sce_rust_crypto::Zeroizing;
 #[cfg(feature = "https")]
 use sce_rust_runtime::json;
 use sce_rust_session_store::{
     Admission, Delegation, Exchange, Failure, Join, Joined, Joining, Judging, MembershipStore,
-    Person, Terms,
+    Person, PersonTag, RevokedMember, Terms,
 };
 
 use crate::peers::instance_peer;
@@ -360,6 +363,71 @@ pub enum Proved {
 /// could have it ask on and on; the next one ends the offer.
 pub const PROOFS_AN_OFFER: u32 = 5;
 
+/// The name the tag of a person in an address is an HMAC under, so that no tag of the same values
+/// made for another purpose is one.
+pub const ADDRESS_NAME: &str = "sce-mesh-person-address-1";
+
+/// The bytes of the secret the tags of addresses are made under.
+pub const ADDRESS_SECRET_BYTES: usize = 32;
+
+/// What the tag of a person in the address of an instance is made with (docs/adr/0116, the
+/// amendment of 2026-12-28): the secret the server's store keeps. Without it no tag can be made,
+/// and none tells whose it is by a guess.
+#[derive(Clone)]
+pub struct AddressKey(Zeroizing<[u8; ADDRESS_SECRET_BYTES]>);
+
+impl fmt::Debug for AddressKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AddressKey(..)")
+    }
+}
+
+impl AddressKey {
+    /// The key of the secret `store` keeps, of one `random` draws where it keeps none, and the
+    /// members the first secret ended ([`MembershipStore::keep_address_secret`]): each instance
+    /// joins again, and each person signs in again. A server asks it once, when nothing refuses its
+    /// start any more and before it answers an exchange.
+    pub fn keep<S: MembershipStore + ?Sized>(
+        store: &S,
+        random: &mut impl RandomSource,
+    ) -> Result<(Self, Vec<RevokedMember>), Failure> {
+        let mut drawn = Zeroizing::new([0u8; ADDRESS_SECRET_BYTES]);
+        if !random.fill(&mut drawn[..]) {
+            return Err(Failure::refused(
+                "the random source drew no secret for the addresses of instances",
+            ));
+        }
+        let kept = store.keep_address_secret(&drawn[..])?;
+        let mut secret = Zeroizing::new([0u8; ADDRESS_SECRET_BYTES]);
+        if kept.secret.len() != ADDRESS_SECRET_BYTES {
+            return Err(Failure::refused(format!(
+                "the store keeps {} bytes as the secret of the addresses of instances, which is \
+                 {ADDRESS_SECRET_BYTES}",
+                kept.secret.len()
+            )));
+        }
+        secret.copy_from_slice(&kept.secret);
+        Ok((Self(secret), kept.ended))
+    }
+
+    /// The tag of `person` at `instance` of `machine`: the first bytes of an HMAC-SHA-256 over the
+    /// instance's name, the issuer and the subject, each after its length, and [`ADDRESS_NAME`]
+    /// before them. One person has one tag at an instance, signed in again or not, and at two
+    /// instances two that nobody without the secret can tell are of one.
+    pub fn tag(&self, machine: &str, instance: &str, person: &Person) -> PersonTag {
+        let named = instance_peer(machine, instance);
+        let mut said = Vec::new();
+        for part in [ADDRESS_NAME, &named, &person.issuer, &person.subject] {
+            said.extend_from_slice(&(part.len() as u64).to_be_bytes());
+            said.extend_from_slice(part.as_bytes());
+        }
+        let whole = hmac_sha256(&self.0[..], &said);
+        let mut tag = [0u8; PersonTag::BYTES];
+        tag.copy_from_slice(&whole[..PersonTag::BYTES]);
+        PersonTag(tag)
+    }
+}
+
 /// The edge of a server machine whose open machine's instances act for people: the store its
 /// members are kept in, the port its proofs are judged by, and the terms of both.
 pub struct Edge<'a, S: ?Sized, P: ?Sized> {
@@ -369,6 +437,8 @@ pub struct Edge<'a, S: ?Sized, P: ?Sized> {
     pub server: &'a str,
     pub terms: Terms,
     pub login: Login,
+    /// What the address of an instance says a person by.
+    pub addresses: &'a AddressKey,
 }
 
 impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
@@ -475,10 +545,14 @@ impl<S: MembershipStore + ?Sized, P: IdentityProof + ?Sized> Edge<'_, S, P> {
             Err(ProofError::Refused(refused)) => return Ok(Proved::Refused(refused)),
             Err(ProofError::Unavailable(why)) => return Ok(Proved::Unavailable(why)),
         };
+        let tag = self
+            .addresses
+            .tag(exchange.machine, exchange.instance, &person);
         let delegation = Delegation {
             person,
             until_ms: now_ms.saturating_add(self.login.person_ttl_ms),
             sealed: Vec::new(),
+            tag: Some(tag),
         };
         self.admitted(exchange, Some(&delegation), now_ms)
             .map(Proved::Judged)
@@ -606,6 +680,75 @@ mod tests {
         );
     }
 
+    /// The key every edge of these tests makes the tags of addresses with.
+    fn addresses() -> AddressKey {
+        AddressKey(Zeroizing::new([7; ADDRESS_SECRET_BYTES]))
+    }
+
+    /// A random source that draws `0` alone, or nothing.
+    struct Drawing(bool);
+
+    impl RandomSource for Drawing {
+        fn fill(&mut self, bytes: &mut [u8]) -> bool {
+            bytes.fill(0);
+            self.0
+        }
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-28: a person has one tag at an instance, whenever
+    /// they proved who they are, and another at every other instance, under another secret, and from
+    /// another issuer; no two of its parts run together. Red if any of the values is left out.
+    #[test]
+    fn a_tag_is_of_one_person_at_one_instance_under_one_secret() {
+        let person = |issuer: &str, subject: &str, proved_ms| Person {
+            issuer: issuer.to_string(),
+            subject: subject.to_string(),
+            proved_ms,
+            method: "pwd".to_string(),
+        };
+        let alice = person(ISSUER, "alice", 1);
+        let key = addresses();
+        let tag = key.tag("phone", "a1", &alice);
+        assert_eq!(tag, key.tag("phone", "a1", &person(ISSUER, "alice", 2)));
+        for other in [
+            key.tag("phone", "a2", &alice),
+            key.tag("tablet", "a1", &alice),
+            key.tag("phone", "a1", &person(ISSUER, "bob", 1)),
+            key.tag("phone", "a1", &person("https://b.example", "alice", 1)),
+            key.tag(
+                "phone",
+                "a1",
+                &person(&ISSUER[..ISSUER.len() - 1], "ealice", 1),
+            ),
+            AddressKey(Zeroizing::new([8; ADDRESS_SECRET_BYTES])).tag("phone", "a1", &alice),
+        ] {
+            assert_ne!(tag, other);
+        }
+        assert_eq!(
+            format!("{key:?}"),
+            "AddressKey(..)",
+            "a log tells no secret"
+        );
+    }
+
+    /// A store's first key is of what was drawn, one more start is given it again, and a source that
+    /// draws nothing keeps nothing. Red if a key is of the bytes a failed draw left.
+    #[test]
+    fn a_key_is_kept_once_and_only_of_what_was_drawn() {
+        let store = MemoryStore::new();
+        assert!(AddressKey::keep(&store, &mut Drawing(false)).is_err());
+        assert_eq!(store.address_secret().expect("read"), None);
+        let (first, _) = AddressKey::keep(&store, &mut Drawing(true)).expect("a key");
+        assert_eq!(first.0[..], [0; ADDRESS_SECRET_BYTES]);
+        let (again, _) =
+            AddressKey::keep(&store, &mut sce_rust_crypto::random::SystemRandom).expect("a key");
+        assert_eq!(again.0[..], first.0[..]);
+
+        let short = MemoryStore::new();
+        short.keep_address_secret(b"short").expect("kept");
+        assert!(AddressKey::keep(&short, &mut Drawing(true)).is_err());
+    }
+
     /// docs/adr/0116, D2: a join that says a proof follows waits `login_ms`; an exchange without a
     /// proof does not confirm it, nor one whose proof was made for another incarnation or another
     /// key (a proof given by another device), and the offer stands; the exchange whose proof was
@@ -621,6 +764,7 @@ mod tests {
             server: SERVER,
             terms: TERMS,
             login: LOGIN,
+            addresses: &addresses(),
         };
         let offered = joined(&edge, 100);
         assert_eq!(offered.expires_ms, 30_100, "the offer waits login_ms");
@@ -676,6 +820,11 @@ mod tests {
             (ISSUER, "alice")
         );
         assert_eq!(delegation.until_ms, 25_000, "person_ttl_ms from the proof");
+        assert_eq!(
+            delegation.tag,
+            Some(addresses().tag("phone", "a1", &delegation.person)),
+            "what an address of theirs names them by"
+        );
     }
 
     /// A port whose identity provider does not answer: it judges no proof.
@@ -700,6 +849,7 @@ mod tests {
             server: SERVER,
             terms: TERMS,
             login: LOGIN,
+            addresses: &addresses(),
         };
         let offered = joined(&unanswered, 100);
         let good = proof("alice", &offering("key-a", offered.incarnation), 200);
@@ -720,6 +870,7 @@ mod tests {
             server: SERVER,
             terms: TERMS,
             login: LOGIN,
+            addresses: &addresses(),
         };
         assert_eq!(
             answering
@@ -747,6 +898,7 @@ mod tests {
             server: SERVER,
             terms: TERMS,
             login: LOGIN,
+            addresses: &addresses(),
         };
         let offered = joined(&edge, 0);
         let made = proof("alice", &offering("key-a", offered.incarnation), 100);
@@ -803,6 +955,7 @@ mod tests {
                     server: SERVER,
                     terms: TERMS,
                     login: LOGIN,
+                    addresses: &addresses(),
                 };
                 let offer = store
                     .membership("phone/a1")
@@ -835,6 +988,7 @@ mod tests {
                 server: SERVER,
                 terms: TERMS,
                 login: LOGIN,
+                addresses: &addresses(),
             };
             let offered = joined(&edge, 100);
             let good = proof("alice", &offering("key-a", offered.incarnation), 200);
@@ -872,6 +1026,7 @@ mod tests {
             server: SERVER,
             terms: TERMS,
             login: LOGIN,
+            addresses: &addresses(),
         };
         let offered = joined(&edge, 100);
         for asked in 1..=PROOFS_AN_OFFER {
@@ -903,6 +1058,7 @@ mod tests {
             server: SERVER,
             terms: TERMS,
             login: LOGIN,
+            addresses: &addresses(),
         };
         let good = proof("alice", &offering("key-a", next.incarnation), 300);
         assert!(matches!(

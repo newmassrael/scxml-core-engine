@@ -22,7 +22,9 @@
 //! D4), and what was sent to an incarnation is never given to the next one (ADR 0116, D1). The
 //! session that sends it may not have been told yet that another incarnation stands, so the
 //! envelope says which one it was written for ([`Append::under`]), and the store, which holds the
-//! membership, judges it as it appends: a fencing token, as the lease's is.
+//! membership, judges it as it appends: a fencing token, as the lease's is. An incarnation the
+//! session was told of is not yet the one whom an address it kept was given for, so the envelope
+//! says that beside it ([`Append::addressed`]; ADR 0116, the amendment of 2026-12-28).
 //!
 //! [`SessionStore::write`]: crate::SessionStore::write
 //! [`SessionStore::acknowledge`]: crate::SessionStore::acknowledge
@@ -33,7 +35,7 @@ use std::fmt;
 
 use crate::exchanges::KeptIdentity;
 use crate::journal::{Journal, Observation, Observed};
-use crate::membership::{PersonKey, Under};
+use crate::membership::{Addressee, PersonKey, Under};
 use crate::queue::{Enqueue, Queued};
 use crate::tables::TableWrite;
 use crate::values::ValueWrite;
@@ -55,6 +57,10 @@ pub struct Append<'a> {
     /// holds it no more, the envelope is not appended: it is let go as an expiry lets one go, with
     /// a [`Note`] for the session that sent it, in the same transaction.
     pub under: Option<u64>,
+    /// Whom its address named. When that is not who stands behind the member the store holds of the
+    /// client, the envelope is let go in the same way, so nothing sent to a person, or to nobody,
+    /// is given to another (ADR 0116, the amendment of 2026-12-28).
+    pub addressed: Addressee,
     /// The envelope's bytes, as the client receives them.
     pub envelope: &'a [u8],
 }
@@ -117,7 +123,8 @@ pub struct Note {
     /// The client the entry was for.
     pub client: String,
     /// The entry's number in the client's outbox; `0` for an envelope that was never in it, written
-    /// for an incarnation of the client that had ended ([`Append::under`]). Numbers begin at 1.
+    /// for an incarnation of the client that had ended ([`Append::under`]) or addressed to another
+    /// than stands there ([`Append::addressed`]). Numbers begin at 1.
     pub number: u64,
     /// When the entry was appended, or, for one that never was, when it was to be.
     pub at_ms: u64,
@@ -399,6 +406,7 @@ mod tests {
             incarnation: "i",
             sender: None,
             under: None,
+            addressed: Addressee::Incarnation,
             envelope: b"e",
         }];
         let under = [Under {

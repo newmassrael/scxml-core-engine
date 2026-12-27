@@ -84,8 +84,8 @@ use super::freshness::{Freshness, FRESH_HEADER, USE_FRESH};
 pub use super::front::address_key;
 use super::front::{self, credential, declares_more, unix_millis, whole_body, Came, Front, NoBody};
 use super::principal::{
-    Confirming, Edge as PersonEdge, IdentityProof, Login, PersonProof, ProofRefused, Proved,
-    Unjudged,
+    AddressKey, Confirming, Edge as PersonEdge, IdentityProof, Login, PersonProof, ProofRefused,
+    Proved, Unjudged,
 };
 use super::rate::{retry_seconds, Cidr, Edge, Verdict};
 pub use super::signature::ResponseSigner;
@@ -100,6 +100,7 @@ use super::{
     INSTALL_SCHEME, INVALID_PROOF, JOINING_FRESH_PROOF, JOINING_PROOF, LOGIN_PATH, NOT_FRESH,
     PATH_ROOT, PROOF_REQUIRED,
 };
+use crate::addressed::{self, Behind};
 use crate::endpoint::{Sending, Transport, TransportFailure};
 use crate::frame::{self, LinkVersion};
 use crate::health::Health;
@@ -612,6 +613,10 @@ struct Client {
     /// The latest incarnation of its instance's membership an exchange was admitted under, or an
     /// envelope was written for; `None` before one, and for a client that is no instance.
     under: Option<u64>,
+    /// Who the incarnation `under` acts for, `None` where nothing said it: an envelope whose address
+    /// was given for somebody is put in only while they are the one (docs/adr/0116, the amendment of
+    /// 2026-12-28).
+    behind: Option<Behind>,
     /// The envelopes not yet acknowledged, by number, oldest first; the numbers are consecutive.
     entries: VecDeque<(u64, Vec<u8>)>,
     /// The member of a group each entry that names one is for, by the entry's number
@@ -637,6 +642,7 @@ impl Client {
         Client {
             epoch,
             under: None,
+            behind: None,
             entries: VecDeque::new(),
             members: BTreeMap::new(),
             version: None,
@@ -801,17 +807,29 @@ impl Mailboxes {
     /// to the next, which may act for another person (docs/adr/0116, D1). What a session put in the
     /// mailbox before any exchange of an incarnation that stood reached it stays. An incarnation
     /// before the latest changes nothing. A durable client's outbox ends in the store
-    /// ([`Outboxes::open`]).
-    fn stand_under(&self, name: &str, incarnation: u64, confirmed: bool, epoch: String) {
+    /// ([`Outboxes::open`]). `behind` is who the store says it acts for.
+    fn stand_under(
+        &self,
+        name: &str,
+        incarnation: u64,
+        behind: Option<Behind>,
+        confirmed: bool,
+        epoch: String,
+    ) {
         let mut clients = self.lock();
         // The exchange is in flight, so its entry is held; one whose connection closed meanwhile
         // may have been the last to hold it, and it then held nothing.
         let Some(client) = clients.get_mut(name) else {
             return;
         };
-        if client.under >= Some(incarnation) {
+        if client.under > Some(incarnation) {
             return;
         }
+        if client.under == Some(incarnation) {
+            client.behind = behind.or(client.behind);
+            return;
+        }
+        client.behind = behind;
         let last = client.under.replace(incarnation);
         if last.is_some() || confirmed {
             client.begin_incarnation(epoch);
@@ -834,18 +852,19 @@ pub struct MailboxTransport {
 
 impl Transport for MailboxTransport {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
-        self.put(peer, bytes, None, None)
+        self.put(peer, None, Sending::new(bytes))
     }
 
     /// The envelope waits for the incarnation it was written for alone (docs/adr/0116, D1): one
     /// written for an incarnation the instance no longer stands under is refused for good, and one
-    /// written for a later one than any that filled the mailbox begins it.
+    /// written for a later one than any that filled the mailbox begins it. One whose address says for
+    /// whom it was given waits for nobody else (the amendment of 2026-12-28).
     fn transmit_attempt(
         &mut self,
         peer: &str,
         sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
-        self.put(peer, sending.bytes, None, sending.under)
+        self.put(peer, None, sending)
     }
 
     /// The answer to a causal vector, to the one member `member` of the group the client `peer`
@@ -859,7 +878,7 @@ impl Transport for MailboxTransport {
         member: &str,
         bytes: &[u8],
     ) -> Result<(), TransportFailure> {
-        self.put(peer, bytes, Some(member), None)
+        self.put(peer, Some(member), Sending::new(bytes))
     }
 }
 
@@ -875,15 +894,22 @@ fn no_epoch(peer: &str) -> TransportFailure {
 }
 
 impl MailboxTransport {
-    /// Put `bytes` in `peer`'s mailbox, for `member` alone when it names one, written for the
-    /// incarnation `under` of the instance `peer` is, when the machine knew it.
+    /// Put the envelope of `sending` in `peer`'s mailbox, for `member` alone when it names one,
+    /// written for the incarnation `under` of the instance `peer` is, when the machine knew it, and
+    /// for whom its address was given.
     fn put(
         &self,
         peer: &str,
-        bytes: &[u8],
         member: Option<&str>,
-        under: Option<u64>,
+        sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
+        let Sending {
+            bytes,
+            under,
+            behind,
+            addressed,
+            ..
+        } = sending;
         // docs/adr/0109, D10: a durable client's mailbox is its outbox, appended to only by the
         // write that keeps the checkpoint which holds the envelope; one handed to the transport
         // would be answered from nowhere, so it is refused aloud.
@@ -912,6 +938,17 @@ impl MailboxTransport {
                 queue_full: None,
             });
         }
+        // docs/adr/0116, the amendment of 2026-12-28: judged before an entry is made, by the later of
+        // the two standings, what the mailbox was told and what the machine was: an envelope for
+        // somebody waits for nobody to come.
+        let stands = match clients.get(peer) {
+            Some(client) if client.under > under => client.behind,
+            Some(client) if client.under == under => client.behind.or(behind),
+            _ => behind,
+        };
+        if let Some(why) = addressed::refusal(addressed, stands) {
+            return Err(TransportFailure::of_an_address(why));
+        }
         let client = match self.mailboxes.entry(&mut clients, peer) {
             Ok(client) => client,
             Err(NoEntry::Unrandom) => return Err(no_epoch(peer)),
@@ -939,6 +976,7 @@ impl MailboxTransport {
                 client.begin_incarnation(epoch);
             }
             client.under = Some(under);
+            client.behind = behind;
         }
         if client.entries.len() >= self.mailboxes.capacity {
             return Err(TransportFailure {
@@ -1007,6 +1045,7 @@ struct OpenMembers {
 struct Principals {
     port: Arc<dyn IdentityProof>,
     logins: HashMap<String, Login>,
+    addresses: AddressKey,
 }
 
 impl Shared {
@@ -1236,10 +1275,14 @@ impl HttpsServer {
 
     /// Judge the proofs of a person an instance's join says will follow (`Sce-Mesh-Joining:
     /// proof`, docs/adr/0116, D2) by `port`, for the instances of each open machine `logins`
-    /// names, under its terms: such a join is offered an incarnation that waits `login_ms` ([`Edge::join`](super::principal::Edge::join)), and only
-    /// the exchange under it whose body is a proof the port judges good for that offer, made for
-    /// the key that signed the exchange, confirms it, binding the person to the incarnation until
-    /// `person_ttl_ms` ([`Edge::confirm`](super::principal::Edge::confirm)). Needs the `key`
+    /// names, under its terms: such a join is offered an incarnation that waits `login_ms`
+    /// ([`Edge::join`](super::principal::Edge::join)), and only the exchange under it whose body is a
+    /// proof the port judges good for that offer, made for the key that signed the exchange,
+    /// confirms it, binding the person to the incarnation until `person_ttl_ms`
+    /// ([`Edge::confirm`](super::principal::Edge::confirm)). `addresses` makes the tag by which an
+    /// address of the instance names them from then on (docs/adr/0116, the amendment of
+    /// 2026-12-28), and is kept by the store of the members ([`AddressKey::keep`]), so that every
+    /// start over it, and every server of it, makes the same. Needs the `key`
     /// authenticator, whose signature names the key. Where a proof is required
     /// ([`PersonProof::Required`]), a join that announces none is refused `401` with the error
     /// `proof_required`, and an exchange under an incarnation that acts for nobody is fenced. Given
@@ -1248,10 +1291,12 @@ impl HttpsServer {
         &self,
         port: Arc<dyn IdentityProof>,
         logins: impl IntoIterator<Item = (String, Login)>,
+        addresses: AddressKey,
     ) {
         let _ = self.shared.principals.set(Principals {
             port,
             logins: logins.into_iter().collect(),
+            addresses,
         });
     }
 
@@ -2520,10 +2565,14 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
             // key whose signature over this exchange the authenticator verified.
             let people = shared.principals.get().and_then(|principals| {
                 let login = principals.logins.get(&machine)?;
-                Some((Arc::clone(&principals.port), *login))
+                Some((
+                    Arc::clone(&principals.port),
+                    *login,
+                    principals.addresses.clone(),
+                ))
             });
             terms.proof_required =
-                matches!(&people, Some((_, login)) if login.proof == PersonProof::Required);
+                matches!(&people, Some((_, login, _)) if login.proof == PersonProof::Required);
             let member = name.clone();
             let now = unix_millis();
             match asked {
@@ -2545,12 +2594,13 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                     }
                     let offer =
                         tokio::task::spawn_blocking(move || match people.filter(|_| proof) {
-                            Some((port, login)) => PersonEdge {
+                            Some((port, login, addresses)) => PersonEdge {
                                 store: &*store,
                                 port: &*port,
                                 server: &server,
                                 terms,
                                 login,
+                                addresses: &addresses,
                             }
                             .join(
                                 &machine,
@@ -2623,7 +2673,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                                 );
                             let (
                                 sce_rust_session_store::Admission::Unproved,
-                                Some((port, login)),
+                                Some((port, login, addresses)),
                                 Some(key),
                             ) = (admitted, people, key)
                             else {
@@ -2635,6 +2685,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                                 server: &server,
                                 terms,
                                 login,
+                                addresses: &addresses,
                             };
                             let confirming = Confirming {
                                 machine: &machine,
@@ -2664,30 +2715,42 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                             }) => Some(true),
                             _ => None,
                         };
-                        // Here, and not once the answer is back: an exchange whose connection
-                        // closed meanwhile has confirmed its incarnation all the same.
-                        if let Some(confirmed) = confirmed {
-                            mailboxes.stand_under(&member, incarnation, confirmed, epoch);
-                        }
-                        // docs/adr/0116, D1 and D3: the person the incarnation the exchange was
-                        // taken in under acts for, as the store holds it, which every event its
-                        // envelopes raise carries; a delegation is bound only where the program
-                        // keeps the people behind instances.
-                        let acting = match confirmed {
-                            Some(_) if reads_people => store
-                                .membership(&member)?
-                                .member
-                                .filter(|held| held.incarnation == incarnation)
-                                .and_then(|held| held.delegation)
-                                .map(|delegation| principal_of(&delegation.person, &instance)),
-                            _ => None,
+                        // docs/adr/0116, D1 and D3: the member the exchange was taken in under, as
+                        // the store holds it, read where the program keeps the people behind
+                        // instances: whom it acts for, which every event its envelopes raise
+                        // carries, and for whom an address of it is given (the amendment of
+                        // 2026-12-28).
+                        let held = match confirmed {
+                            Some(_) if reads_people => store.membership(&member).map(|held| {
+                                held.member.filter(|held| held.incarnation == incarnation)
+                            }),
+                            _ => Ok(None),
                         };
-                        Ok::<_, sce_rust_session_store::Failure>((judged, with_proof, acting))
+                        let behind = match &held {
+                            Ok(Some(held)) => held.behind(),
+                            Ok(None) | Err(_) => None,
+                        };
+                        // Here, and not once the answer is back: an exchange whose connection
+                        // closed meanwhile has confirmed its incarnation all the same, and so has one
+                        // whose member could not be read.
+                        if let Some(confirmed) = confirmed {
+                            mailboxes.stand_under(&member, incarnation, behind, confirmed, epoch);
+                        }
+                        let acting = held?
+                            .and_then(|held| held.delegation)
+                            .map(|delegation| principal_of(&delegation.person, &instance));
+                        Ok::<_, sce_rust_session_store::Failure>((
+                            judged, with_proof, acting, behind,
+                        ))
                     })
                     .await;
-                    let judgement = |mark, confirmed, acting| Judgement {
+                    let judgement = |mark, confirmed, acting, behind| Judgement {
                         incarnation,
-                        standing: Standing { incarnation, mark },
+                        standing: Standing {
+                            incarnation,
+                            mark,
+                            behind,
+                        },
                         confirmed,
                         acting,
                     };
@@ -2696,9 +2759,10 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                             Proved::Judged(sce_rust_session_store::Admission::Current { mark }),
                             with_proof,
                             acting,
+                            behind,
                         ))) => {
                             proof_taken = with_proof;
-                            Some(judgement(mark, false, acting))
+                            Some(judgement(mark, false, acting, behind))
                         }
                         Ok(Ok((
                             Proved::Judged(sce_rust_session_store::Admission::Confirmed {
@@ -2708,6 +2772,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                             }),
                             with_proof,
                             acting,
+                            behind,
                         ))) => {
                             // docs/adr/0109, D16: what the last incarnation's outbox still owed was
                             // let go of as an expiry lets an entry go.
@@ -2719,16 +2784,22 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                             }
                             // A body that was a proof of a person carries no envelope.
                             proof_taken = with_proof;
-                            Some(judgement(mark, true, acting))
+                            Some(judgement(mark, true, acting, behind))
                         }
                         Ok(Ok((
                             Proved::Judged(sce_rust_session_store::Admission::Fenced { .. }),
                             _,
                             _,
+                            _,
                         ))) => {
                             return fenced(&shared, answered.as_ref());
                         }
-                        Ok(Ok((Proved::Judged(sce_rust_session_store::Admission::Full), _, _))) => {
+                        Ok(Ok((
+                            Proved::Judged(sce_rust_session_store::Admission::Full),
+                            _,
+                            _,
+                            _,
+                        ))) => {
                             return shared.shed(
                                 ServerShed::MaxInstances,
                                 ResponseStatus::ServiceUnavailable,
@@ -2737,7 +2808,12 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                         }
                         // Another join took the name between the reading of who holds it and this
                         // write, or between this exchange's proof and its confirmation.
-                        Ok(Ok((Proved::Judged(sce_rust_session_store::Admission::Held), _, _))) => {
+                        Ok(Ok((
+                            Proved::Judged(sce_rust_session_store::Admission::Held),
+                            _,
+                            _,
+                            _,
+                        ))) => {
                             shared.edge(|edge, now| edge.failed(Some(&name), address, now));
                             return shared.unauthorized();
                         }
@@ -2746,7 +2822,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                         // offer stands, until it runs out, for a good one.
                         // It is told no more than that, but for a proof that is good and of too old
                         // an authentication, which the page mends by another sign-in.
-                        Ok(Ok((Proved::Refused(ProofRefused::NotFresh), _, _))) => {
+                        Ok(Ok((Proved::Refused(ProofRefused::NotFresh), _, _, _))) => {
                             return unproved(&shared, NOT_FRESH);
                         }
                         Ok(Ok((
@@ -2762,11 +2838,12 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
                             ),
                             _,
                             _,
+                            _,
                         ))) => return unproved(&shared, INVALID_PROOF),
                         // docs/adr/0116, D8: the port could not judge the proof, since the
                         // identity provider it asks did not answer. That is no refusal: it is load
                         // the server cannot take now, and the offer stands, as after a refusal.
-                        Ok(Ok((Proved::Unavailable(_), _, _))) => {
+                        Ok(Ok((Proved::Unavailable(_), _, _, _))) => {
                             return shared.shed(
                                 ServerShed::IdentityProvider,
                                 ResponseStatus::ServiceUnavailable,
@@ -3220,6 +3297,7 @@ mod tests {
     use core::sync::atomic::{AtomicBool, AtomicUsize};
 
     use super::*;
+    use crate::addressed::{Addressee, PersonTag};
 
     mod holding;
     mod incarnations;
@@ -3386,11 +3464,58 @@ mod tests {
         assert_eq!(held(), (second, alloc::vec![(1, 3)]));
 
         // An exchange of the next one begins the mailbox as an envelope of it does.
-        mailboxes.stand_under("phone/a1", 11, true, EPOCH.to_string());
+        mailboxes.stand_under("phone/a1", 11, None, true, EPOCH.to_string());
         assert_eq!(held(), (EPOCH.to_string(), Vec::new()));
         assert!(put(&[5], Some(9)).is_err());
         put(&[6], Some(11)).unwrap();
         assert_eq!(held(), (EPOCH.to_string(), alloc::vec![(1, 6)]));
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-28: a mailbox takes an envelope for whom its address
+    /// was given for alone, by the later of what the session was told and what an exchange here
+    /// confirmed, and one refused makes no mailbox. Red if the mailbox judges by the session's word
+    /// alone: it was told of alice, and bob signed in since at another process.
+    #[test]
+    fn a_mailbox_takes_only_what_is_for_whoever_stands_there() {
+        let alice = Behind::Person(PersonTag([1; PersonTag::BYTES]));
+        let bob = Behind::Person(PersonTag([2; PersonTag::BYTES]));
+        let (mailboxes, mut transport) = mailbox_transport(4, 4);
+        let mut put = |under, behind, addressed| {
+            transport.transmit_attempt(
+                "phone/a1",
+                Sending {
+                    under,
+                    behind,
+                    addressed,
+                    ..Sending::new(&[1])
+                },
+            )
+        };
+        let refused = |put: Result<(), TransportFailure>| {
+            let refused = put.expect_err("it is for someone else");
+            assert!(!refused.retryable, "sent again, it is still not theirs");
+            refused.message.expect("why")
+        };
+        for (under, behind) in [(None, None), (Some(7), Some(alice))] {
+            assert_eq!(
+                refused(put(under, behind, Addressee::Behind(bob))),
+                addressed::GIVEN_FOR_ANOTHER
+            );
+            assert_eq!(
+                refused(put(under, behind, Addressee::Unsaid)),
+                addressed::GIVEN_FOR_UNSAID
+            );
+        }
+        assert!(mailboxes.lock().is_empty());
+
+        put(Some(7), Some(alice), Addressee::Behind(alice)).unwrap();
+        mailboxes.stand_under("phone/a1", 9, Some(bob), true, EPOCH.to_string());
+        assert_eq!(
+            refused(put(Some(7), Some(alice), Addressee::Behind(alice))),
+            addressed::GIVEN_FOR_ANOTHER
+        );
+        put(None, None, Addressee::Behind(bob)).unwrap();
+        assert_eq!(mailboxes.lock()["phone/a1"].entries.len(), 1);
     }
 
     /// docs/adr/0085, section 3.4: an answer to one member of the group a client realises waits in
@@ -5157,6 +5282,7 @@ mod tests {
                         sender: Some("k"),
                         under: None,
                         envelope: &[0x01],
+                        addressed: Addressee::Incarnation,
                     },
                     Append {
                         client: "phone",
@@ -5164,6 +5290,7 @@ mod tests {
                         sender: Some("k"),
                         under: None,
                         envelope: &[0x02],
+                        addressed: Addressee::Incarnation,
                     },
                 ],
                 1_000,
@@ -5286,6 +5413,7 @@ mod tests {
                     sender: Some("k"),
                     under: None,
                     envelope: &[envelope],
+                    addressed: Addressee::Incarnation,
                 }];
                 store.append(&appends, 1_000).expect("an append")
             };
@@ -5782,6 +5910,7 @@ mod tests {
                 provisional_ms: 60_000,
                 max_instances: 1,
                 max_subscriptions: 0,
+                person: None,
             },
         }],
         instances: crate::peers::Instances::One,
@@ -6056,6 +6185,9 @@ mod tests {
                         proof,
                     },
                 )],
+                AddressKey::keep(&*store, &mut sce_rust_crypto::random::SystemRandom)
+                    .expect("the store keeps a secret")
+                    .0,
             );
             Proving {
                 serving: listening(server),
@@ -6653,6 +6785,7 @@ mod tests {
             peer: OPEN.open_peers[0].peer,
             members: Members {
                 max_subscriptions: 2,
+                person: None,
                 ..OPEN.open_peers[0].members
             },
         }],

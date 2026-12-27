@@ -184,6 +184,7 @@ fn a_fenced_exchange_tells_of_no_request_it_carried() {
     let standing = Standing {
         incarnation: second,
         mark: 1,
+        behind: None,
     };
     let long = "r".repeat(17);
     let receipts: Vec<Receipt> = [(long.as_str(), 1), ("r1", 2)]

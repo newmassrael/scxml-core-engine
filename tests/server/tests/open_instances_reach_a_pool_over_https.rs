@@ -23,13 +23,14 @@ use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use sce_forge_runtime::codec::Bounded;
+use sce_rust_crypto::random::SystemRandom;
 use sce_rust_mesh::endpoint::{Endpoint, EngineCall, MESH_RPC_INVOKE_TYPE};
 use sce_rust_mesh::generated::envelope::Envelope;
 use sce_rust_mesh::generated::pattern_kind::PatternKind;
 use sce_rust_mesh::generated::payload_codec::PayloadCodec;
 use sce_rust_mesh::https::adapter::{AdapterSettings, HyperTransport, ProxyPolicy};
 use sce_rust_mesh::https::client::{ClientSettings, HttpsClient, HttpsClientTransport};
-use sce_rust_mesh::https::principal::{Challenge, Login, Offering, PersonProof};
+use sce_rust_mesh::https::principal::{AddressKey, Challenge, Login, Offering, PersonProof};
 use sce_rust_mesh::https::principal_conformance::TestProof;
 use sce_rust_mesh::https::server::{
     Authenticator, Durability, HttpsServer, Judgement, MailboxTransport, ServerHost, ServerSettings,
@@ -375,6 +376,7 @@ fn two_hundred_instances_never_listed_are_each_answered_once() {
             provisional_ms: 600_000,
             max_instances: 256,
             max_subscriptions: 0,
+            person: None,
         },
     );
     let keys: Vec<String> = (0..20).map(|n| format!("k{n}")).collect();
@@ -417,6 +419,7 @@ fn a_request_whose_response_was_lost_is_answered_from_its_record() {
             provisional_ms: 600_000,
             max_instances: 8,
             max_subscriptions: 0,
+            person: None,
         },
     );
     let incarnation = served.join("a1", "join");
@@ -462,6 +465,7 @@ fn an_instance_whose_lease_ran_out_is_fenced_and_joins_again() {
             provisional_ms: 1_000,
             max_instances: 8,
             max_subscriptions: 0,
+            person: None,
         },
     );
     let first = served.join("a1", "join-1");
@@ -610,6 +614,7 @@ fn an_instance_acts_for_the_person_its_proof_bound_in_the_pools_session() {
         provisional_ms: 600_000,
         max_instances: 8,
         max_subscriptions: 0,
+        person: Some(PersonProof::Accepted),
     });
     let server_name = machine.name;
     let pool: Arc<OnceLock<Arc<PoolOf<Witnesses>>>> = Arc::new(OnceLock::new());
@@ -641,6 +646,9 @@ fn an_instance_acts_for_the_person_its_proof_bound_in_the_pools_session() {
                 proof: PersonProof::Accepted,
             },
         )],
+        AddressKey::keep(&*store, &mut SystemRandom)
+            .expect("the store keeps a secret")
+            .0,
     );
     let witnessed = Pool::new(
         machine,
@@ -772,6 +780,7 @@ fn an_instance_asks_again_of_a_killed_server_and_is_answered_once() {
         provisional_ms: 600_000,
         max_instances: 8,
         max_subscriptions: 0,
+        person: None,
     };
     let (asked, wire_id) = take("a1", 1, "k", "once", 1);
     let incarnation = {
@@ -962,6 +971,7 @@ fn an_instance_is_told_the_outcome_of_a_fenced_request_is_unknown_and_joins_anew
             provisional_ms: 600_000,
             max_instances: 8,
             max_subscriptions: 0,
+            person: None,
         },
     );
     let port = Arc::new(EndingBeforeASend {

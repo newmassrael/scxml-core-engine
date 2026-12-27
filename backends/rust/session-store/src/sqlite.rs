@@ -31,8 +31,9 @@ use crate::keys::{KeyRow, KeyState, KeyStore, KeyUse};
 use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
 use crate::membership::judge::{self, JoinJudged, Judged, OfferJudged};
 use crate::membership::{
-    Admission, Delegation, Ended, Exchange, Join, Joined, Joining, Judging, Member, Membership,
-    MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation, RevokedMember, Terms,
+    AddressSecret, Addressee, Admission, Delegation, Ended, Exchange, Join, Joined, Joining,
+    Judging, Member, Membership, MembershipStore, Offer, Offered, Person, PersonKey, PersonTag,
+    Renewal, Revocation, RevokedMember, Terms,
 };
 use crate::outbound_credentials::{
     OutboundCredentialRow, OutboundCredentialStore, OutboundWrite, OutboundWritten,
@@ -69,7 +70,7 @@ use turns::{Asks, Turn, Turns};
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 28;
+const LAYOUT_VERSION: i64 = 29;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -652,6 +653,17 @@ const LAYOUT_28: &str = "
     ALTER TABLE member_offers ADD COLUMN fresh INTEGER NOT NULL DEFAULT 0;
 ";
 
+/// What layout 29 adds to layout 28: how an address names the person of a member, and the one secret
+/// such names are made under (docs/adr/0116, the amendment of 2026-12-28). No address names the
+/// person of a delegation of layout 28, and the first secret kept ends it with every other member.
+const LAYOUT_29: &str = "
+    ALTER TABLE members ADD COLUMN person_tag BLOB;
+    CREATE TABLE address_secret (
+        id INTEGER PRIMARY KEY CHECK (id = 0),
+        secret BLOB NOT NULL
+    );
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -962,11 +974,11 @@ fn end_read(connection: &Connection) -> rusqlite::Result<()> {
 /// the database is waited for `within` at most.
 fn lay_out(file: &mut SharedFile, within: Duration) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 28] = [
+    const ADDITIONS: [&str; 29] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
         LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22, LAYOUT_23, LAYOUT_24, LAYOUT_25,
-        LAYOUT_26, LAYOUT_27, LAYOUT_28,
+        LAYOUT_26, LAYOUT_27, LAYOUT_28, LAYOUT_29,
     ];
     let transaction = file.begin(within)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1736,7 +1748,8 @@ fn member_of(connection: &Connection, member: &str) -> rusqlite::Result<Option<M
     connection
         .prepare_cached(
             "SELECT incarnation, mark, expires_ms, kept, lease_ms, person_issuer, person_subject, \
-             proved_ms, method, until_ms, person_sealed, credential FROM members WHERE member = ?1",
+             proved_ms, method, until_ms, person_sealed, credential, person_tag FROM members \
+             WHERE member = ?1",
         )?
         .query_row((member,), |row| {
             // A member that acts for nobody has no subject, and none of the person's columns.
@@ -1752,6 +1765,9 @@ fn member_of(connection: &Connection, member: &str) -> rusqlite::Result<Option<M
                         },
                         until_ms: row.get(9)?,
                         sealed: row.get(10)?,
+                        tag: row
+                            .get::<_, Option<[u8; PersonTag::BYTES]>>(12)?
+                            .map(PersonTag),
                     })
                 })
                 .transpose()?;
@@ -1871,8 +1887,9 @@ fn put_member(connection: &Connection, member: &str, held: &Member) -> rusqlite:
         .prepare_cached(
             "INSERT OR REPLACE INTO members \
              (member, incarnation, mark, expires_ms, kept, lease_ms, person_issuer, \
-              person_subject, proved_ms, method, until_ms, person_sealed, ends_ms, credential) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+              person_subject, proved_ms, method, until_ms, person_sealed, ends_ms, credential, \
+              person_tag) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         )?
         .execute(rusqlite::params![
             member,
@@ -1889,6 +1906,9 @@ fn put_member(connection: &Connection, member: &str, held: &Member) -> rusqlite:
             delegation.map(|delegation| delegation.sealed.as_slice()),
             held.ends_ms(),
             held.credential,
+            delegation
+                .and_then(|delegation| delegation.tag.as_ref())
+                .map(|tag| tag.0.as_slice()),
         ])?;
     Ok(())
 }
@@ -1953,18 +1973,30 @@ fn revoke_in(
 /// End every member of `connection` that acts for a person, as [`revoke_in`] ends one, since the
 /// value each was proved under was replaced, and answer those it ended, by name.
 fn end_the_proved(connection: &Connection) -> rusqlite::Result<Vec<RevokedMember>> {
-    let proved: Vec<String> = connection
-        .prepare_cached(
-            "SELECT member FROM members WHERE person_subject IS NOT NULL ORDER BY member",
-        )?
+    end_each(
+        connection,
+        "SELECT member FROM members WHERE person_subject IS NOT NULL ORDER BY member",
+        judge::proved_under_another,
+    )
+}
+
+/// Put what `ends` makes of each member `named` selects in its place, where it ends one, and answer
+/// those it ended, in the order they were selected in.
+fn end_each(
+    connection: &Connection,
+    named: &str,
+    ends: impl Fn(&Member) -> Option<Member>,
+) -> rusqlite::Result<Vec<RevokedMember>> {
+    let names: Vec<String> = connection
+        .prepare_cached(named)?
         .query_map((), |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut ended = Vec::new();
-    for name in proved {
+    for name in names {
         let Some(held) = member_of(connection, &name)? else {
             continue;
         };
-        if let Some(revoked) = judge::proved_under_another(&held) {
+        if let Some(revoked) = ends(&held) {
             put_member(connection, &name, &revoked)?;
             ended.push(RevokedMember {
                 member: name,
@@ -1973,6 +2005,14 @@ fn end_the_proved(connection: &Connection) -> rusqlite::Result<Vec<RevokedMember
         }
     }
     Ok(ended)
+}
+
+/// The secret for addresses `connection` holds, if it holds one.
+fn address_secret_of(connection: &Connection) -> rusqlite::Result<Option<Vec<u8>>> {
+    connection
+        .prepare_cached("SELECT secret FROM address_secret WHERE id = 0")?
+        .query_row((), |row| row.get(0))
+        .optional()
 }
 
 /// The value of the deployment `connection` holds under `name`, if it holds one.
@@ -2057,8 +2097,8 @@ fn acknowledge_in(
 
 /// Append `appends` at `now_ms` in the transaction `connection` holds, each to its client's
 /// outbox, opened in the append's incarnation when the store holds none for the client, each sent
-/// by a session of `machine`. One written for an incarnation its client no longer stands under is
-/// let go in place of it.
+/// by a session of `machine`. One written for an incarnation its client no longer stands under, or
+/// addressed to another than stands there, is let go in place of it.
 fn append_in(
     connection: &Connection,
     machine: &str,
@@ -2068,10 +2108,14 @@ fn append_in(
     let at_ms = moment(now_ms);
     let mut appended = Vec::with_capacity(appends.len());
     for append in appends {
-        // The member is read only for an envelope that names an incarnation of one.
-        let receives = match append.under {
-            None => true,
-            under => judge::receives(member_of(connection, append.client)?.as_ref(), under),
+        // The member is read only for an envelope that names an incarnation of one, or who stands
+        // behind it.
+        let receives = match (append.under, append.addressed) {
+            (None, Addressee::Incarnation) => true,
+            (under, addressed) => {
+                let held = member_of(connection, append.client)?;
+                judge::receives(held.as_ref(), under, addressed)
+            }
         };
         if !receives {
             let entry = OutboxEntry {
@@ -3505,6 +3549,45 @@ impl MembershipStore for SqliteStore {
         };
         transaction.commit()?;
         Ok(Settlement::Kept { ended })
+    }
+
+    fn keep_address_secret(&self, drawn: &[u8]) -> Result<AddressSecret, Failure> {
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
+        if let Some(held) = address_secret_of(&transaction)? {
+            return Ok(AddressSecret {
+                secret: held,
+                ended: Vec::new(),
+            });
+        }
+        transaction
+            .prepare_cached("INSERT INTO address_secret (id, secret) VALUES (0, ?1)")?
+            .execute((drawn,))?;
+        let ended = end_each(
+            &transaction,
+            "SELECT member FROM members ORDER BY member",
+            judge::addressed_before,
+        )?;
+        transaction.commit()?;
+        Ok(AddressSecret {
+            secret: drawn.to_vec(),
+            ended,
+        })
+    }
+
+    fn address_secret(&self) -> Result<Option<Vec<u8>>, Failure> {
+        let connection = self.reading()?;
+        Ok(address_secret_of(&connection)?)
+    }
+
+    fn reseal_address_secret(&self, held: &[u8], sealed: &[u8]) -> Result<bool, Failure> {
+        let mut connection = self.writing()?;
+        let transaction = begin(&mut connection)?;
+        let replaced = transaction
+            .prepare_cached("UPDATE address_secret SET secret = ?2 WHERE id = 0 AND secret = ?1")?
+            .execute((held, sealed))?;
+        transaction.commit()?;
+        Ok(replaced == 1)
     }
 }
 

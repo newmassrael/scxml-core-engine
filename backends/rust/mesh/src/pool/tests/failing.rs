@@ -5,11 +5,11 @@
 
 use super::*;
 use sce_rust_session_store::{
-    Address, Admission, Appended, AsOf, AsOfCursor, AsOfError, Changelog, Cursor, Ended, Exchange,
-    Expiry, Join, Joined, JournalPage, Judging, Membership, Named, Note, Observation, Outbox,
-    Owing, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember,
-    RowPlace, SealedRow, Settlement, Settling, Stream, Subscribing, Subscription,
-    SubscriptionStore, Terms,
+    Address, AddressSecret, Admission, Appended, AsOf, AsOfCursor, AsOfError, Changelog, Cursor,
+    Ended, Exchange, Expiry, Join, Joined, JournalPage, Judging, Membership, Named, Note,
+    Observation, Outbox, Owing, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal,
+    Revocation, RevokedMember, RowPlace, SealedRow, Settlement, Settling, Stream, Subscribing,
+    Subscription, SubscriptionStore, Terms,
 };
 
 /// What another thread does while a journal is read.
@@ -230,6 +230,18 @@ impl MembershipStore for HalfDown {
 
     fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure> {
         self.inner.settle(settling)
+    }
+
+    fn keep_address_secret(&self, drawn: &[u8]) -> Result<AddressSecret, Failure> {
+        self.inner.keep_address_secret(drawn)
+    }
+
+    fn address_secret(&self) -> Result<Option<Vec<u8>>, Failure> {
+        self.inner.address_secret()
+    }
+
+    fn reseal_address_secret(&self, held: &[u8], sealed: &[u8]) -> Result<bool, Failure> {
+        self.inner.reseal_address_secret(held, sealed)
     }
 }
 

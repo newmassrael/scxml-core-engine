@@ -32,6 +32,7 @@
 
 use crate::batch::{Batched, Committed};
 use crate::conformance::Harness;
+use crate::membership::Addressee;
 use crate::outbox::{Append, Appended, Write};
 use crate::{Conflict, Lease, SessionStore, WriteError, LATEST_MOMENT};
 
@@ -54,6 +55,7 @@ fn appends<'a>(
             incarnation: FIRST,
             sender,
             under: None,
+            addressed: Addressee::Incarnation,
             envelope,
         })
         .collect()
@@ -177,6 +179,7 @@ pub fn an_outbox_is_appended_to_by_its_sessions_write_or_not_at_all(harness: &im
                         incarnation: SECOND,
                         sender: Some("k"),
                         under: None,
+                        addressed: Addressee::Incarnation,
                         envelope: b"three",
                     },
                     other,
@@ -227,6 +230,7 @@ const SECOND_APPEND: Append<'static> = Append {
     incarnation: SECOND,
     sender: None,
     under: None,
+    addressed: Addressee::Incarnation,
     envelope: b"four",
 };
 
@@ -259,6 +263,7 @@ pub fn an_outbox_is_opened_once_and_numbers_on(harness: &impl Harness) {
                 incarnation: SECOND,
                 sender: None,
                 under: None,
+                addressed: Addressee::Incarnation,
                 envelope: b"by no session",
             }],
             700,
@@ -486,6 +491,7 @@ pub fn an_old_entry_expires_and_its_sender_is_noted(harness: &impl Harness) {
                 incarnation: SECOND,
                 sender: None,
                 under: None,
+                addressed: Addressee::Incarnation,
                 envelope: b"anew",
             }],
             30_000,

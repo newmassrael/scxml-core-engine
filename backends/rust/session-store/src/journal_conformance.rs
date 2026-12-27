@@ -74,6 +74,7 @@ use crate::journal::{
     JournalEntry, JournalPage, JournalStore, Observation, Observed, PastHorizon, Read, Stream,
     StreamName, ORIGIN_BYTES, VERSION_BYTES,
 };
+use crate::membership::Addressee;
 use crate::outbox::{Append, Write, Written};
 use crate::{Conflict, Failure, Lease, SessionStore, Stored, WriteError, LATEST_MOMENT};
 
@@ -1315,6 +1316,7 @@ pub fn observations_are_appended_by_the_write_that_keeps_the_checkpoint(
         incarnation: "00112233445566778899aabbccddeeff",
         sender: Some("k"),
         under: None,
+        addressed: Addressee::Incarnation,
         envelope: b"reply",
     }];
     let pulled = |state: &'static [u8], fence: u64| Write {
@@ -1590,6 +1592,7 @@ pub fn a_write_stopped_partway_leaves_its_state_and_its_entries_or_neither(
             incarnation: "00112233445566778899aabbccddeeff",
             sender: Some("k"),
             under: None,
+            addressed: Addressee::Incarnation,
             envelope: b"reply",
         }];
         let write = Write {

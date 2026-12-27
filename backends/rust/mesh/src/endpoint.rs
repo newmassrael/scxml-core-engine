@@ -30,6 +30,7 @@ use sce_rust_runtime::{
     MeshCall, Principal, PrincipalSlot, RevokedPerson, StatePolicy,
 };
 
+use crate::addressed::{self, Addressee, Behind};
 use crate::causal::{CausalLayer, Dot, Refusal, Start};
 use crate::checkpoint::{Checkpoint, CheckpointError, Clocks, EndpointSection, RetryState};
 use crate::outbound::{AfterFailure, Attempts};
@@ -80,6 +81,17 @@ impl TransportFailure {
             queue_full: None,
         }
     }
+
+    /// The end of an envelope to an instance where the one its address was given for does not
+    /// stand, for the reason `why` (docs/adr/0116, the amendment of 2026-12-28).
+    #[cfg(feature = "https")]
+    pub(crate) fn of_an_address(why: &str) -> Self {
+        Self {
+            retryable: false,
+            message: Some(why.to_string()),
+            queue_full: None,
+        }
+    }
 }
 
 /// An envelope the endpoint sends ([`Transport::transmit_attempt`]), with what the endpoint knows
@@ -101,15 +113,24 @@ pub struct Sending<'a> {
     /// client of such an instance refuses one sent for another than who acts by then, so nothing is
     /// carried for a person that was sent for somebody else.
     pub under: Option<u64>,
+    /// Who the incarnation `under` of the instance acts for, as the machine was told; `None` where it
+    /// was told of none, and where the machine's instances act for no person.
+    pub behind: Option<Behind>,
+    /// For whom the address it was sent to was given (docs/adr/0116, the amendment of 2026-12-28). A
+    /// transport that keeps what it is given for an instance gives it to nobody else.
+    pub addressed: Addressee,
 }
 
 impl<'a> Sending<'a> {
-    /// `bytes`, sent for the first time, for no incarnation known.
+    /// `bytes`, sent for the first time, for no incarnation known and to no address that names
+    /// anybody.
     pub fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
             attempts: Attempts::default(),
             under: None,
+            behind: None,
+            addressed: Addressee::Incarnation,
         }
     }
 }
@@ -348,6 +369,7 @@ struct Retry {
     bytes: Vec<u8>,
     attempts: Attempts,
     due_ms: i64,
+    addressed: Addressee,
 }
 
 /// One machine's Mesh endpoint on a host.
@@ -798,7 +820,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
                 source, principal, ..
             } = told
             {
-                if source.as_str() == peer {
+                if addressed::is_of(source, peer) {
                     *principal = Some(person.clone());
                 }
             }
@@ -1133,7 +1155,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             .partition::<Vec<_>, _>(|retry| retry.due_ms <= now);
         self.retries = waiting;
         for retry in due {
-            self.transmit(retry.peer, retry.bytes, retry.attempts);
+            self.transmit(retry.peer, retry.bytes, retry.addressed, retry.attempts);
         }
     }
 
@@ -1194,6 +1216,10 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
                     made: retry.attempts.made(),
                     backoff: retry.attempts.last_backoff_ms(),
                     due: clocks.to_wall(retry.due_ms),
+                    addressed: addressed::kept(
+                        self.router.acts_for_persons(&retry.peer),
+                        retry.addressed,
+                    ),
                 })
                 .collect(),
             calls: self.to_engine.clone(),
@@ -1285,6 +1311,10 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
                 bytes: retry.envelope.clone(),
                 attempts: Attempts::resumed(retry.made, retry.backoff),
                 due_ms: clocks.to_monotonic(retry.due),
+                addressed: addressed::held(
+                    self.router.acts_for_persons(&retry.peer),
+                    retry.addressed,
+                ),
             })
             .collect();
         self.to_engine = section.calls.clone();
@@ -1323,7 +1353,9 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     /// transport was handed them ([`Transport::transmit_attempt`]): the
     /// failure is counted on from them, and the envelope is sent again on the
     /// binding's schedule or given up as its row, so a send its peer keeps
-    /// refusing is given up after the policy's last retry.
+    /// refusing is given up after the policy's last retry. A transport hands
+    /// back the bytes and not for whom they were addressed, so at an instance
+    /// that may act for a person they are for nobody then.
     pub fn transmit_failed(
         &mut self,
         peer: &str,
@@ -1331,7 +1363,8 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         attempts: Attempts,
         failure: TransportFailure,
     ) {
-        self.after_failure(peer.to_string(), bytes, attempts, failure);
+        let addressed = addressed::held(self.router.acts_for_persons(peer), None);
+        self.after_failure(peer.to_string(), bytes, addressed, attempts, failure);
     }
 
     /// What the engine must now be told, in the order it arose.
@@ -1356,7 +1389,11 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         };
         for effect in effects {
             match effect {
-                Effect::Transmit { peer, bytes } => self.transmit(peer, bytes, Attempts::default()),
+                Effect::Transmit {
+                    peer,
+                    bytes,
+                    addressed,
+                } => self.transmit(peer, bytes, addressed, Attempts::default()),
                 Effect::Deliver {
                     event,
                     data,
@@ -1436,10 +1473,15 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         }
     }
 
-    /// Transmit `bytes` to `peer`, the attempts before this one being
-    /// `attempts`. A failure waits out the binding's backoff or is given up
-    /// as its row.
-    fn transmit(&mut self, peer: String, bytes: Vec<u8>, attempts: Attempts) {
+    /// Transmit `bytes` to `peer`, for whom `addressed` says, the attempts
+    /// before this one being `attempts`. A failure waits out the binding's
+    /// backoff or is given up as its row.
+    ///
+    /// Where the instances of the peer's machine act for persons, a request
+    /// the transport refuses for good was not kept for the instance, and an
+    /// answer to it can never come: its invocation ends with the row
+    /// (docs/adr/0116, the amendment of 2026-12-28).
+    fn transmit(&mut self, peer: String, bytes: Vec<u8>, addressed: Addressee, attempts: Attempts) {
         let sending = Sending {
             bytes: &bytes,
             attempts,
@@ -1447,10 +1489,26 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
                 .router
                 .stands_under(&peer)
                 .or_else(|| self.router.acts_under(&peer)),
+            behind: self.router.acts_behind(&peer),
+            addressed,
         };
-        if let Err(failure) = self.transport.transmit_attempt(&peer, sending) {
-            self.after_failure(peer, bytes, attempts, failure);
+        let Err(failure) = self.transport.transmit_attempt(&peer, sending) else {
+            return;
+        };
+        let undeliverable = (!failure.retryable && self.router.acts_for_persons(&peer))
+            .then(|| (bytes.clone(), failure.message.clone().unwrap_or_default()));
+        self.after_failure(peer, bytes, addressed, attempts, failure);
+        if let Some((bytes, why)) = undeliverable {
+            self.request_undelivered(&bytes, &why);
         }
+    }
+
+    /// The envelope `bytes` was given to nobody and never will be, for the reason `why`: where it
+    /// is a request the machine waits on, its invocation ends ([`Router::undeliverable`]). The row
+    /// that says the envelope was given up is told apart from it.
+    pub fn request_undelivered(&mut self, bytes: &[u8], why: &str) {
+        let ended = self.router.undeliverable(bytes, why);
+        self.apply(Ok(ended));
     }
 
     /// A send to `peer` failed after `attempts`: wait out the binding's
@@ -1459,6 +1517,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         &mut self,
         peer: String,
         bytes: Vec<u8>,
+        addressed: Addressee,
         attempts: Attempts,
         failure: TransportFailure,
     ) {
@@ -1469,7 +1528,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         if self.router.holds_until_acknowledged(&peer) {
             return;
         }
-        self.count_failure(peer, bytes, attempts, failure);
+        self.count_failure(peer, bytes, addressed, attempts, failure);
     }
 
     /// Count a failed send of `bytes` to `peer` on from `attempts`: a full
@@ -1479,6 +1538,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         &mut self,
         peer: String,
         bytes: Vec<u8>,
+        addressed: Addressee,
         mut attempts: Attempts,
         failure: TransportFailure,
     ) {
@@ -1495,6 +1555,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
                     bytes,
                     attempts,
                     due_ms,
+                    addressed,
                 });
             }
             Ok(AfterFailure::GiveUp(signal)) => self.raise(Some(&peer), &signal),
@@ -1512,9 +1573,11 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     /// holds its leaving, and a restore from one sealed before holds neither.
     pub fn peer_refused(&mut self, peer: &str, bytes: Vec<u8>, attempts: Attempts, words: String) {
         self.router.refused(peer, &bytes);
+        // Given up at once, whoever it was for.
         self.count_failure(
             peer.to_string(),
             bytes,
+            Addressee::Incarnation,
             attempts,
             TransportFailure {
                 retryable: false,
@@ -2549,6 +2612,7 @@ mod tests {
         Standing {
             incarnation,
             mark: 1,
+            behind: None,
         }
     }
 
@@ -2596,6 +2660,57 @@ mod tests {
         assert_eq!(cloud.transport.sent.len(), 2, "sent to the next");
         cloud.send(&to_a1("next"));
         assert_eq!(cloud.transport.under.last(), Some(&Some(9)));
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-28: where the instances of a machine act for persons a
+    /// request the transport refuses for good was kept for nobody, so its invocation ends beside the
+    /// row, once. One that waits out its backoff ends when it comes, and where they act for nobody the
+    /// request waits for its deadline as it did. Red if the document hears the row alone: it waits for
+    /// an answer that cannot come.
+    #[test]
+    fn a_request_the_transport_refuses_for_good_ends_where_persons_are_served() {
+        for (persons, retryable, ended) in [(true, false, 1), (true, true, 0), (false, false, 0)] {
+            let mut router = open_router(Some(RetryPolicy {
+                max_retries: 3,
+                initial_backoff_ms: 100,
+                backoff_multiplier: 1.0,
+                max_backoff_ms: 100,
+                jitter_pct: 0,
+            }));
+            let target = if persons {
+                router.open_to_persons("phone").unwrap();
+                "mesh://phone/a1;for=nobody"
+            } else {
+                "mesh://phone/a1"
+            };
+            let mut cloud = Endpoint::new(router, Recorder::default(), Fixed::default());
+            cloud.transport.failures.push_back(failure(retryable));
+            let mut params = std::collections::HashMap::new();
+            params.insert(
+                crate::rpc::MESH_EVENT_PARAM.to_string(),
+                vec!["service.request.force".to_string()],
+            );
+            let started = cloud.invoke(&HostInvokeRequest {
+                processor_type: MESH_RPC_INVOKE_TYPE.to_string(),
+                invoke_id: "ask".to_string(),
+                src: target.to_string(),
+                params,
+                token: 1,
+                ..HostInvokeRequest::default()
+            });
+            assert!(started.refusal.is_none(), "{started:?}");
+            let calls = cloud.take_calls();
+            let ends = calls
+                .iter()
+                .filter(|call| {
+                    matches!(call, EngineCall::EndInvoke { invoke_id, token: 1, failed: true, data, .. }
+                        if invoke_id == "ask" && data.contains("reset"))
+                })
+                .count();
+            assert_eq!(ends, ended, "{persons} {retryable}: {calls:?}");
+            let rows = usize::from(!retryable);
+            assert_eq!(calls.len(), ended + rows, "{calls:?}");
+        }
     }
 
     /// docs/adr/0113, D4: the end of an incarnation unbinds the instance that stood under it, and
@@ -2839,6 +2954,7 @@ mod tests {
         let standing = Standing {
             incarnation: 7,
             mark: 1,
+            behind: None,
         };
         cloud
             .receive_member_for("phone/a1", 7, standing, Some(alice()), ping_of_a1(1))
@@ -2869,6 +2985,7 @@ mod tests {
         let standing = Standing {
             incarnation: 7,
             mark: 1,
+            behind: None,
         };
         cloud
             .receive_member_for("phone/a1", 7, standing, Some(alice()), ping_of_a1(1))

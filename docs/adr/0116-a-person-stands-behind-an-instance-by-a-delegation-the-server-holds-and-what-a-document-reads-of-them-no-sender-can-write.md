@@ -19,8 +19,8 @@
 - Amended (2026-12-27) by ADR 0117's amendment of that day, whose order of work lands it: the client that brings the
   proof, what a page is told of a sign-in's times, a join that asks for a new authentication, held with its offer, and
   a refusal `not_fresh` of its own (D2 and D8).
-- Amended (2026-12-28), proposed and not built: the address of an instance says for whom it was given, so that one a
-  session kept is good for nobody who came after (D1; section "Amendment of 2026-12-28").
+- Amended (2026-12-28): the address of an instance says for whom it was given, so that one a session kept is good for
+  nobody who came after (D1; section "Amendment of 2026-12-28"). Its model was written and checked before any code.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
@@ -102,9 +102,9 @@ as a store judges the fence of a lease (Kleppmann's fencing token):
 
 An envelope for an instance the session was told no incarnation of, one its document reached by its address alone, is
 kept for whoever stands there. A document that keeps an instance's address and goes on sending to it is not told by
-this that the person there changed: it reads the person of each event it is sent (D3). (Amended 2026-12-28.) That is the
-gap the section "Amendment of 2026-12-28" closes, once built: where a deployment has persons, an address alone reaches
-nobody.
+this that the person there changed: it reads the person of each event it is sent (D3). (Amended 2026-12-28.) That is so
+only where no instance acts for a person. Where a deployment has persons an address says for whom it was given, and one
+that does not reaches nobody (section "Amendment of 2026-12-28").
 
 **Invariant 12 of §10.9**: what a machine reads of a person comes from the delegation its own server holds for the link
 the event came on, and from no field of an envelope.
@@ -694,7 +694,7 @@ wire of (2) and (3) is entered in SCE_MESH.md sections 22.4 and 22.5 and in docs
 
 ## Amendment of 2026-12-28: an address says for whom it was given
 
-Proposed 2026-12-28, before any code of it.
+Accepted 2026-12-28, before any code of it.
 
 D1 closed what is written late: an envelope names the incarnation its session knew. It left open what is sent on purpose
 to an address kept too long. A session keeps `_event.origin`, `mesh://phone/a1`, of an event a person sent. They sign
@@ -718,8 +718,8 @@ instance's event, an answer to an `<invoke>` among them, is one of the first two
 where it took the envelope in (invariant 12): no field of an envelope says it. Nothing is changed on the wire.
 
 **2. The tag** is HMAC-SHA-256 (RFC 2104) over the instance, the issuer and the subject, each after its length, and a
-name of its own for this use, under a secret of the open machine that the server's store keeps; its first 16 bytes in
-base64url, 22 characters.
+name of its own for this use, under a secret that the server's store keeps; its first 16 bytes in base64url, 22
+characters. The name of an instance has its machine's in it, so one secret serves every open machine of the store.
 
 - It names nobody: without the secret no guess of a person can be tried on it, and none can be made.
 - Two addresses of one person at two instances cannot be linked by whoever holds them. Two at one instance are one text,
@@ -728,26 +728,36 @@ base64url, 22 characters.
 - It is of the person and not of the incarnation, so whoever signs in again at the device is reached by what was kept
   for them. What was *sent* to their last incarnation still ends with it (D1).
 
-**3. The secret** is 32 bytes a start draws and the store keeps, if it holds none for that machine; a start that finds
-one reads it. It is kept with the sessions that keep the addresses, so both are backed up and restored together and two
-servers of one store read one. A store that seals keeps it sealed, one that does not keeps it as it keeps the persons,
-in the clear; a store in memory loses it with its sessions. It is no sealing key: `SealingKeys::rotate` and a re-seal
-pass write its record anew and leave its value, as the index key is left, since no pass could rewrite an address in a
-document's own data.
+**3. The secret** is 32 bytes a start draws and the store keeps, if it holds none; a start that finds one reads it. It
+is kept with the sessions that keep the addresses, so both are backed up and restored together and two servers of one
+store read one. A store that seals keeps it sealed, one that does not keeps it as it keeps the persons, in the clear; a
+store in memory loses it with its sessions. It is no sealing key: `SealingKeys::rotate` and a re-seal pass write its
+record anew and leave its value, as the index key is left, since no pass could rewrite an address in a document's own
+data.
 
-**The write that keeps a secret ends every incarnation of the machine**, for a person or for nobody, as a revocation
-ends one: it stands at no moment after, and the sweep lets go of its outbox and leaves each session its notes. That one
-rule is the first start, a deployment that gains `members.person`, a store that lost the secret and a secret turned on
-purpose. After a turn every tag of before is of nobody: each send to one is refused and told, there is no time in which
-both are good, and whoever signs in again gives a new address with their next event. No operation that turns it is built
-with this; the rule is what one must do.
+What somebody gains who reads the file of a clear store, by this record: of what the file holds, nothing, since each
+person, each member and each session's state lies there as clear as the secret does. Of what left the store they gain
+this: they can make the tag of any person at any instance, and so tell of an address they meet elsewhere (in a journal
+another reads, a log, a page) whose it is, which the address alone tells nobody. An address they make sends nothing:
+only a document of this server sends to one. A copy of the file taken once, a backup among them, gives this for every
+address of later, until the secret is turned. Who may not have that keeps a store that seals.
+
+**The write that keeps a secret ends every incarnation of the store**, for a person or for nobody, of every open
+machine, as a revocation ends one: it stands at no moment after, and the sweep lets go of its outbox and leaves each
+session its notes. That one rule is the first start, a deployment that gains `members.person`, a store that lost the
+secret and a secret turned on purpose. After a turn every tag of before is of nobody: each send to one is refused and
+told, there is no time in which both are good, and whoever signs in again gives a new address with their next event. No
+operation that turns it is built with this; the rule is what one must do.
 
 **4. It is judged where the envelope is kept.** What a session sends says beside the incarnation it knew (`under`) for
 whom its address was given, and the place that keeps it judges both against the member it holds: the outbox in the
 transaction that appends, a mailbox in memory as it is put in. An address that says for whom is taken only where a
 member stands who acts for them: with nobody standing there, or none the mailbox was told of, it is refused at once, and
-is not kept for whoever comes. The router judges the same earlier by what it was told, which spares a write and decides
-nothing. A session that was told of no incarnation, or whose instance was unbound, is thus held as every other is.
+is not kept for whoever comes. A mailbox judges by whom it was last told of, by an exchange of theirs or by the word of
+their confirmation. The router judges the same earlier, as a `<send>` or an `<invoke>` is made and by whom its session
+was told of, which spares a write. It may refuse one the store would have taken: where the session was last told of
+somebody else there, a person who signed in again since is not reached until it has heard of them, and it is told so as
+of any other. A session that was told of no incarnation, or whose instance was unbound, is thus held as every other is.
 
 **What is refused is told to the session that sent it**, by the rows D1 has: row 2, row 3 once it was tried under a
 retry policy, row 15 by a note where an outbox judged it; an `<invoke>` ends as one whose peer cannot be reached. The
@@ -789,15 +799,16 @@ who is away: what is sent while they are signed out is refused, and the document
 
 The longest is the machine's name and 99 bytes: `mesh://`, a `/`, an id of 64, `;for=` and 22. It was 27 less. A script
 document holds a text of any length. A `sce-static` one names a bound, and a text past it is never cut: the statement
-fails with `error.execution`. Today no build says that `string[72]` is too short for an address, and the first device
-with a long id finds it.
+fails with `error.execution`. Until now no build said that `string[72]` is too short for an address, and the first
+device with a long id found it.
 
 **So the build refuses it**, as a new `mesh/topology-origin-past-bound`: a document built with a deployment in which an
 instance of an open machine with `members.person` may send to it, that stores an expression of `_event.origin` where the
 bound is less than that expression can come to: a variable, a field, a key or an element, a `<param>` of an event's
-schema. It names the place, its bound, the machine, and the bound it needs (104 for `phone`). A shorter bound with a
-promise that ids are short is not taken: an id is the device's to choose. A text assigned on from a variable that is
-long enough is held to its own bound as it runs, as today, and so is a document built without a deployment.
+schema, a `<param>` a child starts with. It names the place, its bound, the machine, and the bound it needs (104 for
+`phone`), which is its fix. A shorter bound with a promise that ids are short is not taken: an id is the device's to
+choose. A text assigned on from a variable that is long enough is held to its own bound as it runs, as today, and so is
+a document built without a deployment.
 
 ### A deployment without `members.person`
 
@@ -824,7 +835,9 @@ Only the Rust host core serves an open machine, so it alone makes and judges the
 and of nobody, told to the session late or never, a secret kept and turned, and the store of an earlier build with a
 wrong envelope in its outbox. It checks that what is carried reaches only whom its address was given for
 (`ReachesItsOwn`), that an address is good for its person while they stand (`GoodForItsOwn`), that nothing is carried to
-a tag of a secret turned (`OfTheSecretInUse`), and that what was sent is carried or told (`Ended`).
+a tag of a secret turned (`OfTheSecretInUse`), and that what was sent is carried or told (`Ended`). TLC visits 121,210
+distinct states of it, and each of the nine configurations that take something out violates what
+`docs/formal/models.json` says of it.
 
 | Taken out | What TLC must find |
 |---|---|

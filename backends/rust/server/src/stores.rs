@@ -12,11 +12,13 @@ use sce_rust_crypto::random::SystemRandom;
 use sce_rust_crypto::sealed::{Sealed, SealingKeys};
 use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_crypto::Zeroizing;
+use sce_rust_mesh::https::principal::AddressKey;
 use sce_rust_mesh::pool::PoolStores;
 use sce_rust_mesh::queues::Queues;
 use sce_rust_session_store::{
     AuditStore, CredentialStore, ExchangeStore, Failure, JournalStore, KvStore, MembershipStore,
-    OutboundCredentialStore, PublishingStore, QueueStore, Settlement, Settling, SqliteStore,
+    OutboundCredentialStore, PublishingStore, QueueStore, RevokedMember, Settlement, Settling,
+    SqliteStore,
 };
 
 use crate::configuration::KEY_BYTES;
@@ -150,6 +152,17 @@ impl Stores {
         }
     }
 
+    /// What the address of an instance says a person by, under the secret the store keeps, and the
+    /// members the first one ended ([`AddressKey::keep`]). Asked of no machine's handle: an address
+    /// a session of one machine gives another in what it sends is read by one key.
+    pub(crate) fn address_key(&self) -> Result<(AddressKey, Vec<RevokedMember>), Failure> {
+        let file = self.file.of_machine("");
+        match &self.sealing {
+            None => AddressKey::keep(&file, &mut SystemRandom),
+            Some(keys) => AddressKey::keep(&Sealed::new(file, keys.clone()), &mut SystemRandom),
+        }
+    }
+
     /// What the pool of `machine` keeps its sessions in, joined to the store bindings of the server
     /// by `queues`.
     pub(crate) fn pooled(
@@ -200,7 +213,9 @@ mod tests {
     use crate::testing::Scratch;
     use sce_rust_crypto::keyring::Purpose;
     use sce_rust_mesh::pool::StorePart;
-    use sce_rust_session_store::{Changes, Fact, FactData, Journal, KeyUse, SessionStore, Write};
+    use sce_rust_session_store::{
+        Changes, Fact, FactData, Journal, KeyUse, Person, SessionStore, Terms, Write,
+    };
 
     const NOW: u64 = 1_700_000_000_000;
 
@@ -330,6 +345,50 @@ mod tests {
                 "{file}"
             );
             assert_eq!(bring("second"), kept, "{file}");
+        }
+    }
+
+    /// docs/adr/0116, the amendment of 2026-12-28: the first start draws the secret the addresses
+    /// are made under and ends who stood before, and each later one, another process's too, makes
+    /// the same tag and ends nobody. Red if a start draws one of its own: no address a session kept
+    /// reaches whom it was given for once the server started again.
+    #[test]
+    fn every_start_over_a_store_makes_the_tags_of_the_first() {
+        let alice = Person {
+            issuer: "https://id.example".to_string(),
+            subject: "alice".to_string(),
+            proved_ms: NOW,
+            method: "pwd".to_string(),
+        };
+        let scratch = Scratch::new("stores-addresses");
+        for (file, sealed) in [("clear.db", false), ("sealed.db", true)] {
+            let start = || {
+                Stores::open(&scratch.path(file), sealed, wrapping(7), NOW)
+                    .unwrap_or_else(|refusal| panic!("{file}: {refusal:?}"))
+            };
+            let stores = start();
+            let members = of_pool(&stores, "orders");
+            let terms = Terms {
+                lease_ms: 60_000,
+                provisional_ms: 60_000,
+                max_members: 1,
+                proof_required: false,
+            };
+            let offered = members
+                .offer("phone/a1", "n1", terms.provisional_ms, NOW)
+                .expect("a join");
+            members
+                .admit("phone/a1", offered.incarnation, 1, terms, NOW)
+                .expect("a confirmation");
+            let (first, ended) = stores.address_key().expect("a key");
+            assert_eq!(ended.len(), 1, "{file}: who stood before");
+            let (again, ended) = start().address_key().expect("a key");
+            assert_eq!(ended.len(), 0, "{file}: a later start ends nobody");
+            assert_eq!(
+                first.tag("phone", "a1", &alice),
+                again.tag("phone", "a1", &alice),
+                "{file}"
+            );
         }
     }
 

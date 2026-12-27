@@ -27,9 +27,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use sce_rust_session_store::{
-    AcquireError, Address, Admission, Append, Appended, AsOf, AsOfCursor, AsOfError, Batched,
-    Change, Changelog, Committed, Conflict, Cursor, Decided, Due, Ended, Exchange, Expiry, Fact,
-    Failure, HeldLease, Join, Joined, JournalPage, JournalStore, Judging, Lease, LeaseError,
+    AcquireError, Address, AddressSecret, Admission, Append, Appended, AsOf, AsOfCursor, AsOfError,
+    Batched, Change, Changelog, Committed, Conflict, Cursor, Decided, Due, Ended, Exchange, Expiry,
+    Fact, Failure, HeldLease, Join, Joined, JournalPage, JournalStore, Judging, Lease, LeaseError,
     Loaded, Membership, MembershipStore, Named, Note, Observation, Outbox, Owing, PersonKey,
     Published, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember,
     RowPlace, SealedRow, SessionStore, Settlement, Settling, Stage as StagedPiece, Staged, Stored,
@@ -979,6 +979,18 @@ impl<S: MembershipStore> MembershipStore for Watched<S> {
 
     fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure> {
         self.reach().settle(settling)
+    }
+
+    fn keep_address_secret(&self, drawn: &[u8]) -> Result<AddressSecret, Failure> {
+        self.reach().keep_address_secret(drawn)
+    }
+
+    fn address_secret(&self) -> Result<Option<Vec<u8>>, Failure> {
+        self.reach().address_secret()
+    }
+
+    fn reseal_address_secret(&self, held: &[u8], sealed: &[u8]) -> Result<bool, Failure> {
+        self.reach().reseal_address_secret(held, sealed)
     }
 }
 

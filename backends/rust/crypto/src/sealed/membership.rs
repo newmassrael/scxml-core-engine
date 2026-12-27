@@ -17,15 +17,20 @@
 //!   a colon and the incarnation in decimal, so a person moved to another incarnation, or to
 //!   another member, does not open. In the wrapped store the person's subject is the entry of the
 //!   person's key, by which a revocation or a renewal finds them, its issuer and its method are
-//!   empty, and its moment is 0.
+//!   empty, and its moment is 0. How an address names the person there is kept as it is given, for
+//!   the wrapped store to compare with an envelope's (ADR 0116, the amendment of 2026-12-28): it is
+//!   a keyed digest already, under a secret this store seals, and tells who reads the medium no
+//!   more than the person's entry does.
+//! - The secret such names are made under is the record of its bytes, sealed for
+//!   [`STORE_ADDRESS_SECRET`] with an empty entry, as the naming key of a key store is.
 
 use sce_forge_runtime::cbor::{
     read_bytes, read_text, read_uint, write_array_head, write_bytes, write_text, write_uint,
 };
 use sce_rust_session_store::{
-    moment, Admission, Delegation, Ended, Exchange, Failure, Join, Joined, Judging, Member,
-    Membership, MembershipStore, Person, PersonKey, Renewal, Revocation, RevokedMember, Settlement,
-    Settling, Terms,
+    moment, AddressSecret, Admission, Delegation, Ended, Exchange, Failure, Join, Joined, Judging,
+    Member, Membership, MembershipStore, Person, PersonKey, Renewal, Revocation, RevokedMember,
+    Settlement, Settling, Terms,
 };
 use zeroize::Zeroizing;
 
@@ -34,6 +39,12 @@ use crate::cose::put;
 
 /// The name the persons of a `MembershipStore` are sealed for.
 pub const STORE_MEMBERS: &str = "member_delegations";
+
+/// The name the secret for the addresses of a `MembershipStore` is sealed for.
+pub const STORE_ADDRESS_SECRET: &str = "address_secret";
+
+/// The entry of the one row that keeps the secret for addresses.
+const SECRET_ENTRY: &[u8] = &[];
 
 /// How many members one page of a re-seal pass lists.
 const PAGE: usize = 256;
@@ -122,6 +133,7 @@ impl<S> Sealed<S> {
             },
             until_ms: delegation.until_ms,
             sealed: record,
+            tag: delegation.tag,
         })
     }
 
@@ -147,6 +159,7 @@ impl<S> Sealed<S> {
             person,
             until_ms: held.until_ms,
             sealed,
+            tag: held.tag,
         })
     }
 
@@ -184,7 +197,7 @@ impl<S: MembershipStore> Sealed<S> {
     /// Write every person sealed under a key other than the active one again under the active
     /// one, each by the wrapped store's replacement from the bytes the pass read: one whose member
     /// changed or ended in between is left, and needs no later pass if it ended. One that does
-    /// not open is counted and left.
+    /// not open is counted and left. The secret for addresses is sealed again with them.
     pub fn reseal_members(&self) -> Result<Resealed, Failure> {
         let mut resealed = Resealed::default();
         let mut after: Option<String> = None;
@@ -213,6 +226,15 @@ impl<S: MembershipStore> Sealed<S> {
                 }
             }
             after = Some(last);
+        }
+        if let Some(held) = self.inner.address_secret()? {
+            match self.reseal_record(STORE_ADDRESS_SECRET, SECRET_ENTRY, &held)? {
+                Reseal::Current => {}
+                Reseal::Refused => resealed.refused += 1,
+                Reseal::Record(record) => {
+                    resealed.count(self.inner.reseal_address_secret(&held, &record)?);
+                }
+            }
         }
         Ok(resealed)
     }
@@ -412,5 +434,37 @@ impl<S: MembershipStore> MembershipStore for Sealed<S> {
             })
             .collect();
         self.inner.settle(&settling)
+    }
+
+    fn keep_address_secret(&self, drawn: &[u8]) -> Result<AddressSecret, Failure> {
+        let record = self.seal(STORE_ADDRESS_SECRET, SECRET_ENTRY, drawn)?;
+        let kept = self.inner.keep_address_secret(&record)?;
+        Ok(AddressSecret {
+            secret: self
+                .open(STORE_ADDRESS_SECRET, SECRET_ENTRY, &kept.secret)?
+                .to_vec(),
+            ended: kept.ended,
+        })
+    }
+
+    fn address_secret(&self) -> Result<Option<Vec<u8>>, Failure> {
+        let Some(record) = self.inner.address_secret()? else {
+            return Ok(None);
+        };
+        let secret = self.open(STORE_ADDRESS_SECRET, SECRET_ENTRY, &record)?;
+        Ok(Some(secret.to_vec()))
+    }
+
+    /// The secret, opened and held to `held`, `sealed` sealed in its place.
+    fn reseal_address_secret(&self, held: &[u8], sealed: &[u8]) -> Result<bool, Failure> {
+        let Some(record) = self.inner.address_secret()? else {
+            return Ok(false);
+        };
+        let opened = self.open(STORE_ADDRESS_SECRET, SECRET_ENTRY, &record)?;
+        if opened.as_slice() != held {
+            return Ok(false);
+        }
+        let replacement = self.seal(STORE_ADDRESS_SECRET, SECRET_ENTRY, sealed)?;
+        self.inner.reseal_address_secret(&record, &replacement)
     }
 }

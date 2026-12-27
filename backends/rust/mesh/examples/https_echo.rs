@@ -99,6 +99,7 @@ fn machine() -> Machine {
             provisional_ms: 600_000,
             max_instances: 64,
             max_subscriptions: 0,
+            person: None,
         },
     }]));
     Machine {

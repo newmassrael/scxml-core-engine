@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use sce_rust_session_store::{
-    AcquireError, Append, Batched, Committed, CredentialStore, Decided, Due, Held, KeyRow,
-    KeyState, KeyStore, KeyUse, PinStore, SessionStore, SqliteStore, Stored, TokenRow, TokenStore,
-    Write, WriteError, LATEST_MOMENT,
+    AcquireError, Addressee, Append, Batched, Committed, CredentialStore, Decided, Due, Held,
+    KeyRow, KeyState, KeyStore, KeyUse, PinStore, SessionStore, SqliteStore, Stored, TokenRow,
+    TokenStore, Write, WriteError, LATEST_MOMENT,
 };
 
 use common::Scratch;
@@ -45,12 +45,18 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 28;
+const LAYOUT: i64 = 29;
 
 /// What each layout brought a file to, undone in a file this build made, the latest layout first:
 /// undoing every one after a layout leaves the file as a build of that layout left it
 /// ([`left_by_layout`]). A layout that is not here is undone with the one before it.
-const UNDONE: [(i64, &str); 22] = [
+const UNDONE: [(i64, &str); 23] = [
+    // How an address names a person, and the secret it is made under (docs/adr/0116, the amendment of
+    // 2026-12-28).
+    (
+        29,
+        "DROP TABLE address_secret; ALTER TABLE members DROP COLUMN person_tag;",
+    ),
     // When an offer was made, and whether a new authentication was announced for it
     // (docs/adr/0117, the amendment of 2026-12-27).
     (
@@ -380,6 +386,7 @@ fn a_file_of_layout_4_is_brought_to_layout_5_and_keeps_an_outbox() {
                     incarnation: "0123456789abcdef0123456789abcdef",
                     sender: Some("k"),
                     under: None,
+                    addressed: Addressee::Incarnation,
                     envelope: b"reply",
                 }],
                 now_ms: 5_000,
@@ -411,6 +418,7 @@ fn an_outbox_and_its_notes_are_there_when_the_file_is_opened_again() {
                 incarnation,
                 sender: Some("k"),
                 under: None,
+                addressed: Addressee::Incarnation,
                 envelope: b"one",
             },
             Append {
@@ -418,6 +426,7 @@ fn an_outbox_and_its_notes_are_there_when_the_file_is_opened_again() {
                 incarnation,
                 sender: Some("k"),
                 under: None,
+                addressed: Addressee::Incarnation,
                 envelope: b"two",
             },
         ];
@@ -470,6 +479,7 @@ fn an_outbox_and_its_notes_are_there_when_the_file_is_opened_again() {
                 incarnation: "another incarnation, not taken",
                 sender: None,
                 under: None,
+                addressed: Addressee::Incarnation,
                 envelope: b"three",
             }],
             2_000,
@@ -1820,9 +1830,10 @@ mod journal {
 mod members {
     use rusqlite::Connection;
     use sce_rust_session_store::{
-        Admission, Changes, Conflict, Delegation, Exchange, Holder, Join, Joined, Joining, Judging,
-        MembershipStore, Person, SessionStore, Settlement, Settling, SqliteStore, Terms, Under,
-        Write, WriteError, LATEST_MOMENT,
+        Addressee, Admission, Append, Behind, Changes, Conflict, Delegation, Exchange, Holder,
+        Join, Joined, Joining, Judging, MembershipStore, Person, PersonTag, RevokedMember,
+        SessionStore, Settlement, Settling, SqliteStore, Terms, Under, Write, WriteError,
+        LATEST_MOMENT,
     };
 
     use super::{left_by_layout, LAYOUT};
@@ -1860,6 +1871,96 @@ mod members {
         INSERT INTO member_offers (member, incarnation, nonce, expires_ms)
             VALUES ('phone/c3', 8, 'n1', 5000);
     ";
+
+    /// docs/adr/0116, the amendment of 2026-12-28: a file a build of layout 28 kept is brought to
+    /// this layout: a person of it is named by no address, its first secret ends them with what
+    /// their outbox held, and a file opened again keeps both the secret and the name of whoever
+    /// signs in since. Red if such a file is refused, or if what was addressed before is given to
+    /// anybody.
+    #[test]
+    fn a_file_of_layout_28_is_brought_to_this_layout_and_no_address_names_its_people() {
+        let scratch = Scratch::new("layout-28");
+        let bound = |tag| Delegation {
+            person: Person {
+                issuer: "https://id.example".to_string(),
+                subject: "alice".to_string(),
+                proved_ms: 50,
+                method: "pwd".to_string(),
+            },
+            until_ms: 9_000,
+            sealed: Vec::new(),
+            tag,
+        };
+        let joins = |store: &SqliteStore, nonce, delegation: &Delegation| {
+            let offered = store
+                .offer("phone/a1", nonce, 1_000, 100)
+                .expect("a join of the member");
+            let proved = Exchange {
+                incarnation: offered.incarnation,
+                mark: 1,
+                credential: None,
+                delegation: Some(delegation),
+            };
+            assert!(matches!(
+                store.admit_as("phone/a1", &proved, TERMS, 100),
+                Ok(Admission::Confirmed { .. })
+            ));
+            offered.incarnation
+        };
+        let incarnation = {
+            let store = SqliteStore::open(scratch.database()).expect("making the store");
+            let incarnation = joins(&store, "n1", &bound(None));
+            let lease = store.acquire("k", "a", 60_000, 0).expect("a lease");
+            let outbox = [Append {
+                client: "phone/a1",
+                incarnation: "i",
+                sender: Some("k"),
+                under: Some(incarnation),
+                addressed: Addressee::Incarnation,
+                envelope: b"for whoever was there",
+            }];
+            store
+                .write(
+                    "k",
+                    &Write {
+                        outbox: &outbox,
+                        ..Write::put(b"kept", None, 0, lease.fence)
+                    },
+                )
+                .expect("a send of a build of layout 28");
+            incarnation
+        };
+        left_by_layout(&scratch, 28);
+        let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 28");
+        let member = store.membership("phone/a1").expect("reading").member;
+        assert_eq!(member.expect("the member").behind(), None);
+        assert_eq!(store.address_secret().expect("reading"), None);
+        let kept = store.keep_address_secret(b"secret").expect("a secret");
+        assert_eq!(
+            kept.ended,
+            [RevokedMember {
+                member: "phone/a1".to_string(),
+                incarnation,
+            }]
+        );
+        let tag = PersonTag([7; PersonTag::BYTES]);
+        joins(&store, "n2", &bound(Some(tag)));
+        let reopened = SqliteStore::open(scratch.database()).expect("opening it again");
+        assert_eq!(
+            reopened.address_secret().expect("reading"),
+            Some(b"secret".to_vec())
+        );
+        let member = reopened.membership("phone/a1").expect("reading").member;
+        assert_eq!(
+            member.expect("who signed in since").behind(),
+            Some(Behind::Person(tag))
+        );
+        assert_eq!(
+            reopened.outbox("phone/a1").expect("reading"),
+            None,
+            "nobody is given what was sent before"
+        );
+    }
 
     /// docs/adr/0116, the amendment of 2026-12-27: a file a build of layout 26 kept is brought to
     /// this layout, holds no value of the deployment, takes the one the first start brings though a
@@ -2072,6 +2173,7 @@ mod members {
             },
             until_ms: 9_000,
             sealed: Vec::new(),
+            tag: Some(PersonTag([1; PersonTag::BYTES])),
         };
         let offered = store
             .offer("phone/b2", "n1", 1_000, 4_000)

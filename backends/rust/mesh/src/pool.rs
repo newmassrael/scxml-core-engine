@@ -253,6 +253,7 @@ use sce_rust_session_store::{
 };
 use sha2::{Digest, Sha256};
 
+use crate::addressed::{self, Addressee};
 use crate::checkpoint::{self, Checkpoint, EndpointSection, LoadError, Loaded, Unreleased};
 use crate::commit::{Committer, HeldTable, HeldWrite};
 use crate::endpoint::{
@@ -3773,6 +3774,7 @@ where
                 incarnation: &incarnation,
                 sender: Some(key),
                 under: unreleased.under,
+                addressed: self.addressee(unreleased),
                 envelope: &unreleased.envelope,
             })
             .collect();
@@ -3825,6 +3827,7 @@ where
                         Standing {
                             incarnation: member.incarnation,
                             mark: member.mark,
+                            behind: member.behind(),
                         },
                     );
                     standing.push(instance);
@@ -4632,6 +4635,7 @@ where
                     incarnation: &incarnation,
                     sender: Some(key),
                     under: unreleased.under,
+                    addressed: self.addressee(unreleased),
                     envelope: &unreleased.envelope,
                 })
                 .collect();
@@ -4745,6 +4749,11 @@ where
                         Some(key),
                         true,
                     );
+                    self.end_unkept_requests(
+                        &mut lock(&session.endpoint),
+                        &sealed.outbound,
+                        &written.appended,
+                    );
                 }
                 self.appended(&sealed.outgoing);
                 session.earliest_due = sealed.earliest_due;
@@ -4752,6 +4761,41 @@ where
                 Checkpointed::Saved
             }
             Err(error) => self.not_kept(slot, error),
+        }
+    }
+
+    /// Whom `unreleased`, which a checkpoint of a session holds for a client, is for: what its address
+    /// said, and nobody it is known of where it says nothing and the client's machine is one whose
+    /// instances act for persons (docs/adr/0116, the amendment of 2026-12-28).
+    fn addressee(&self, unreleased: &Unreleased) -> Addressee {
+        addressed::held(
+            self.acts_for_persons(&unreleased.peer),
+            unreleased.addressed,
+        )
+    }
+
+    /// Whether `peer` is an instance of an open machine whose instances act for persons.
+    fn acts_for_persons(&self, peer: &str) -> bool {
+        instance_of(peer)
+            .and_then(|(machine, _)| self.machine.open_peer(machine))
+            .is_some_and(|open| open.members.person.is_some())
+    }
+
+    /// End each request of `sent` that the store kept for nobody, by `appended`, what it answered of
+    /// each: at an instance that may act for persons, where the session may never be told who came
+    /// after the one it wrote to, no answer to it can come (docs/adr/0116, the amendment of
+    /// 2026-12-28). The note the store kept is told apart from it.
+    fn end_unkept_requests(
+        &self,
+        endpoint: &mut Endpoint<SessionTransport<T>, E>,
+        sent: &[Unreleased],
+        appended: &[Option<Appended>],
+    ) {
+        let unkept = sent.iter().zip(appended).filter(|(_, kept)| kept.is_none());
+        for (unreleased, _) in unkept {
+            if self.acts_for_persons(&unreleased.peer) {
+                endpoint.request_undelivered(&unreleased.envelope, addressed::NOT_KEPT);
+            }
         }
     }
 
@@ -4905,6 +4949,7 @@ where
                             incarnation: &incarnation,
                             sender: Some(key),
                             under: unreleased.under,
+                            addressed: self.addressee(unreleased),
                             envelope: &unreleased.envelope,
                         })
                         .collect();
@@ -5240,6 +5285,7 @@ where
                 incarnation: &incarnation,
                 sender: None,
                 under: answer.under,
+                addressed: Addressee::Incarnation,
                 envelope: &answer.bytes,
             })
             .collect();
@@ -5676,6 +5722,7 @@ mod tests {
     use std::sync::Condvar;
     use std::time::{Duration, Instant};
 
+    mod addressed;
     mod asking;
     mod away;
     mod carrying;
@@ -5886,6 +5933,16 @@ mod tests {
         }
     }
 
+    /// The target a room writes to reach `peer`, an `_event.origin` past its `mesh://`: the origin
+    /// of an instance as it was given, and a bound peer by its name.
+    fn address_of(peer: &str) -> String {
+        if peer.contains('/') {
+            alloc::format!("mesh://{peer}")
+        } else {
+            alloc::format!("#{peer}")
+        }
+    }
+
     /// A room's machine, written by hand in the shape a generated one has to
     /// the pool: it reads what its endpoint tells it, answers requests through
     /// its endpoint, and keeps reminders that come due on the wall clock.
@@ -5907,7 +5964,7 @@ mod tests {
             lock(&self.endpoint).send(&HostSendRequest {
                 processor_type: MESH_PROCESSOR_TYPE.to_string(),
                 event_name: event.to_string(),
-                target: alloc::format!("#{peer}"),
+                target: address_of(peer),
                 event_data: data.to_string(),
                 invoke_id: invoke_id.to_string(),
                 ..HostSendRequest::default()
@@ -5957,7 +6014,8 @@ mod tests {
             });
         }
 
-        fn ask_other(&self) {
+        /// Start a request of the peer the target `src` names.
+        fn ask_of(&self, src: &str) {
             let mut params = std::collections::HashMap::new();
             params.insert(
                 MESH_EVENT_PARAM.to_string(),
@@ -5966,7 +6024,7 @@ mod tests {
             let started = lock(&self.endpoint).invoke(&HostInvokeRequest {
                 processor_type: MESH_RPC_INVOKE_TYPE.to_string(),
                 invoke_id: "lookup".to_string(),
-                src: "#other".to_string(),
+                src: src.to_string(),
                 params,
                 token: 1,
                 ..HostInvokeRequest::default()
@@ -6030,7 +6088,15 @@ mod tests {
                             .unwrap_or(0);
                         self.reminders.push((wall_now_ms + after, peer));
                     }
-                    "ask" => self.ask_other(),
+                    "ask" => self.ask_of("#other"),
+                    // A request of the address the client's event carries as data.
+                    "ask.at" => {
+                        let data = json::parse(&event.metadata.data).expect("the client's data");
+                        match data.member("at") {
+                            Some(Value::Text(address)) => self.ask_of(address),
+                            other => panic!("'at' is {other:?}"),
+                        }
+                    }
                     "forward" => self.ask_to_join(&event.metadata.data),
                     "ask.after" => self.ask_after(&event.metadata.data),
                     // A request answered in a later macrostep (SCE_MESH.md section 10.7): the
@@ -6091,7 +6157,7 @@ mod tests {
                     act: SavedAct::Host(SavedHostSend {
                         processor_type: MESH_PROCESSOR_TYPE.to_string(),
                         event: "reminded".to_string(),
-                        target: alloc::format!("#{peer}"),
+                        target: address_of(peer),
                         send_id: alloc::format!("reminder-{due}"),
                         ..SavedHostSend::default()
                     }),
@@ -6157,7 +6223,8 @@ mod tests {
             .map(|send| match &send.act {
                 SavedAct::Host(host) => host
                     .target
-                    .strip_prefix('#')
+                    .strip_prefix("mesh://")
+                    .or_else(|| host.target.strip_prefix('#'))
                     .map(|peer| (send.due, peer.to_string()))
                     .ok_or_else(|| "a reminder for no peer".to_string()),
                 other => Err(alloc::format!("a reminder that is {other:?}")),
@@ -8943,6 +9010,7 @@ mod tests {
             provisional_ms: 60_000,
             max_instances: 1,
             max_subscriptions: 0,
+            person: None,
         },
     };
 
@@ -8958,9 +9026,19 @@ mod tests {
         clock: &Clock,
         probe: &Arc<Probe>,
     ) -> (Pool<Rooms, Wire, Clock>, Wire) {
+        open_pool_of(OPEN_ROOMS, store, clock, probe)
+    }
+
+    /// A pool of `rooms`, bound to an open machine, over `store`, which keeps its members too.
+    fn open_pool_of(
+        rooms: Machine,
+        store: &MemoryStore,
+        clock: &Clock,
+        probe: &Arc<Probe>,
+    ) -> (Pool<Rooms, Wire, Clock>, Wire) {
         let wire = Wire::default();
         let pool = Pool::new(
-            OPEN_ROOMS,
+            rooms,
             PoolConfig {
                 owner: "p1".to_string(),
                 lease_ttl_ms: LEASE_TTL_MS,
@@ -9026,6 +9104,7 @@ mod tests {
         Standing {
             incarnation,
             mark: 1,
+            behind: None,
         }
     }
 
@@ -9061,6 +9140,7 @@ mod tests {
         let standing = Standing {
             incarnation: first,
             mark: 1,
+            behind: None,
         };
         let (key, taken) =
             pool.receive_member("phone/a1", first, standing, from_instance("a1", "r1", 1));
@@ -9107,6 +9187,7 @@ mod tests {
             Standing {
                 incarnation: second,
                 mark: 1,
+                behind: None,
             },
             from_instance("a1", "r1", 2),
         );
@@ -9133,6 +9214,7 @@ mod tests {
             Standing {
                 incarnation: a1,
                 mark: 1,
+                behind: None,
             },
             from_instance("a1", "r1", 1),
         );
@@ -9148,7 +9230,8 @@ mod tests {
                 "phone/a1",
                 Standing {
                     incarnation: a1,
-                    mark: 2
+                    mark: 2,
+                    behind: None,
                 }
             ),
             vec!["r1".to_string()]
@@ -9170,6 +9253,7 @@ mod tests {
             Standing {
                 incarnation: b2,
                 mark: 1,
+                behind: None,
             },
             from_instance("b2", "r1", 1),
         );
@@ -9196,6 +9280,7 @@ mod tests {
             Standing {
                 incarnation: a1,
                 mark: 1,
+                behind: None,
             },
             from_instance("a1", "r1", 1),
         );
@@ -9273,6 +9358,7 @@ mod tests {
         let standing = |incarnation| Standing {
             incarnation,
             mark: 1,
+            behind: None,
         };
         let (key, taken) = pool.receive_member(
             "phone/a1",
@@ -9494,6 +9580,7 @@ mod tests {
             Standing {
                 incarnation: a1,
                 mark: 1,
+                behind: None,
             },
             from_instance("a1", "r1", 1),
         );
@@ -9544,6 +9631,7 @@ mod tests {
             Standing {
                 incarnation: a1,
                 mark: 1,
+                behind: None,
             },
             from_instance("a1", "r1", 1),
         );
@@ -9569,6 +9657,7 @@ mod tests {
             Standing {
                 incarnation: b2,
                 mark: 1,
+                behind: None,
             },
             from_instance("b2", "r1", 1),
         );
@@ -9815,6 +9904,7 @@ mod tests {
             let standing = Standing {
                 incarnation: first,
                 mark: 1,
+                behind: None,
             };
             let (_, noted) = pool.receive_member("phone/a1", first, standing, note);
             pool.run("r1");
@@ -9860,6 +9950,7 @@ mod tests {
             let standing = Standing {
                 incarnation: first,
                 mark: 1,
+                behind: None,
             };
             let (_, late) =
                 pool.receive_member("phone/a1", first, standing, from_instance("a1", "r1", 1));
@@ -9905,6 +9996,7 @@ mod tests {
             let standing = Standing {
                 incarnation: first,
                 mark: 1,
+                behind: None,
             };
             let (_, taken) =
                 pool.receive_member("phone/a1", first, standing, from_instance("a1", "r1", 1));
@@ -9937,6 +10029,7 @@ mod tests {
                     sender: None,
                     under: None,
                     envelope: FOR_THE_NEXT,
+                    addressed: Addressee::Incarnation,
                 };
                 inner.append(&[sent], since.at()).expect("an envelope kept");
             }));
@@ -10062,25 +10155,7 @@ mod tests {
         clock: &Clock,
         probe: &Arc<Probe>,
     ) -> (Pool<Rooms, Wire, Clock>, Wire) {
-        let wire = Wire::default();
-        let pool = Pool::new(
-            TRANSPORT_ROOMS,
-            PoolConfig {
-                owner: "p1".to_string(),
-                lease_ttl_ms: LEASE_TTL_MS,
-                renew_every_ms: 3_000,
-            },
-            Rooms {
-                probe: Arc::clone(probe),
-            },
-            PoolStores::of(Arc::new(store.clone())).members(),
-            wire.clone(),
-            clock.clone(),
-            sce_rust_metrics::none(),
-        )
-        .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
-        pool.peer_ready("client");
-        (pool, wire)
+        open_pool_of(TRANSPORT_ROOMS, store, clock, probe)
     }
 
     /// docs/adr/0116, D1, for a binding that takes a `transport` receipt, whose instances answer in
@@ -10147,6 +10222,7 @@ mod tests {
             Standing {
                 incarnation,
                 mark: 1,
+                behind: None,
             },
             from_instance("a1", "r1", 1),
         );
@@ -10171,6 +10247,7 @@ mod tests {
             Standing {
                 incarnation: a1,
                 mark: 1,
+                behind: None,
             },
             from_instance("a1", "r1", 1),
         );
@@ -10184,6 +10261,7 @@ mod tests {
             Standing {
                 incarnation: a1 + 1,
                 mark: 1,
+                behind: None,
             },
             from_instance("b2", "r1", 1),
         );
@@ -10400,6 +10478,7 @@ mod tests {
                     Standing {
                         incarnation: a1,
                         mark: 1,
+                        behind: None,
                     },
                     from_instance("a1", "r1", 1),
                 );
@@ -10454,6 +10533,7 @@ mod tests {
                     Standing {
                         incarnation: a1,
                         mark: 1,
+                        behind: None,
                     },
                     from_instance("a1", "r1", 1),
                 );

@@ -48,6 +48,14 @@
 //!   offer and with the member and nowhere else, so it is forgotten with them: a name whose join
 //!   nothing confirmed is free again once the offer ran out, and one whose member ended is free
 //!   from then on.
+//! * **An envelope says who it was addressed to** ([`Addressee`]; ADR 0116, the amendment of
+//!   2026-12-28): the name of an instance is the same for whoever signs in there, so an address
+//!   given for one of them would reach the next. The address therefore says who stood behind the
+//!   incarnation it was given for ([`Behind`]): nobody, or a person, by a tag of them that the edge
+//!   made under a secret of the store ([`PersonTag`], [`MembershipStore::keep_address_secret`]). A
+//!   delegation keeps the tag beside its person, and the outbox of the member takes an envelope
+//!   only while the one it names is the one behind it ([`Append::addressed`]). The store makes no
+//!   tag: it keeps the secret, and compares.
 //! * **The low-water mark** of a member is the lowest number of its incarnation whose answer it
 //!   has not: it only rises, and a session drops the completion records below the one the store
 //!   holds, never below one a process saw and a crash may take back.
@@ -56,6 +64,7 @@
 //! (machine, instance), as an outbox's client is named. An incarnation is a number of the store's
 //! counter, so it names one member alone.
 //!
+//! [`Append::addressed`]: crate::Append::addressed
 //! [`Write::under`]: crate::Write::under
 //! [`Write::revoked`]: crate::Write::revoked
 
@@ -235,6 +244,80 @@ pub struct Delegation {
     /// record here in the one it wraps, and of the person in that one's other fields only the
     /// entry it finds them by.
     pub sealed: Vec<u8>,
+    /// How an address names the person at this member ([`PersonTag`]). `None` for a delegation the
+    /// store kept before addresses said for whom they were given: no address names it, so none
+    /// reaches it.
+    pub tag: Option<PersonTag>,
+}
+
+/// A person at one instance, as an address of the instance names them (ADR 0116, the amendment of
+/// 2026-12-28): a keyed digest of the member's name, their issuer and their subject under the
+/// store's secret for addresses ([`MembershipStore::keep_address_secret`]). It is the same whenever
+/// the same person signs in at the same instance, another at every other instance, and tells whoever
+/// reads an address nothing about who they are. The store never makes one: it keeps it with the
+/// delegation and compares it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PersonTag(pub [u8; PersonTag::BYTES]);
+
+impl PersonTag {
+    /// How many bytes a tag is.
+    pub const BYTES: usize = 16;
+}
+
+/// Who stands behind an incarnation, as an address says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Behind {
+    /// Nobody: the incarnation acts for no person.
+    Nobody,
+    /// The person of this tag.
+    Person(PersonTag),
+}
+
+/// Whom an envelope was addressed to, beside the incarnation it was written for
+/// ([`Append::under`](crate::Append::under)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Addressee {
+    /// The incarnation alone: a client whose machine's members act for no person, or an envelope
+    /// that answers one the incarnation itself sent.
+    Incarnation,
+    /// An instance whose members may act for persons, and not which of them: an address that says
+    /// for whom it was given of nobody. Nobody receives it, since the one it was meant for is not
+    /// known.
+    Unsaid,
+    /// Whoever is `Behind`: a member they stand behind, and no other.
+    Behind(Behind),
+}
+
+impl Addressee {
+    /// Whether an envelope addressed so is for the one `behind` a member, who is not known while it
+    /// is `None`.
+    pub fn reaches(self, behind: Option<Behind>) -> bool {
+        match self {
+            Addressee::Incarnation => true,
+            Addressee::Unsaid => false,
+            Addressee::Behind(meant) => behind == Some(meant),
+        }
+    }
+}
+
+/// The secret a store keeps for the tags of its addresses
+/// ([`MembershipStore::keep_address_secret`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct AddressSecret {
+    /// The secret the store holds from now on: the one that was drawn, or the one it held before.
+    pub secret: Vec<u8>,
+    /// The members the write that kept it ended, each by the entry the store keeps it under, in the
+    /// order of those entries' UTF-8 bytes: none where the store held a secret already.
+    pub ended: Vec<RevokedMember>,
+}
+
+impl fmt::Debug for AddressSecret {
+    /// The members alone: a secret is written into no log.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AddressSecret")
+            .field("ended", &self.ended)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A member as the store holds it.
@@ -281,6 +364,16 @@ impl Member {
     /// [`Write::revoked`]: crate::Write::revoked
     pub fn revoked(&self) -> bool {
         self.ends_ms() == 0
+    }
+
+    /// Who stands behind it, as an address says it: nobody, or the person of its delegation by their
+    /// tag. `None` for a person whose tag the store does not hold ([`Delegation::tag`]), whom no
+    /// address names.
+    pub fn behind(&self) -> Option<Behind> {
+        match &self.delegation {
+            None => Some(Behind::Nobody),
+            Some(delegation) => delegation.tag.map(Behind::Person),
+        }
     }
 }
 
@@ -618,6 +711,26 @@ pub trait MembershipStore: SessionStore {
     ///   sessions of its machines alone, and is kept past that when it is the greater number;
     /// * or else [`Settlement::Refused`](crate::Settlement::Refused), nothing written.
     fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure>;
+
+    /// Keep `drawn` as the secret the tags of addresses are made under ([`PersonTag`]) unless the
+    /// store holds one already, and answer the one it holds from then on, so that every process of
+    /// a store makes the same tags (ADR 0116, the amendment of 2026-12-28).
+    ///
+    /// The write that keeps the first one ends every member, whoever it acts for, as
+    /// [`Self::end_revoked`] ends one: what the store held for them was addressed by a build whose
+    /// addresses did not say for whom, so each instance joins again, and each person proves who they
+    /// are again, before anything is sent to them. Members a revocation ended before are not
+    /// answered.
+    fn keep_address_secret(&self, drawn: &[u8]) -> Result<AddressSecret, Failure>;
+
+    /// The secret the tags of addresses are made under, if the store holds one.
+    fn address_secret(&self) -> Result<Option<Vec<u8>>, Failure>;
+
+    /// Replace the bytes the secret for addresses is kept as with `sealed` when they are `held`, and
+    /// answer whether it did. It ends nobody, since the secret stays the one it was: this is how a
+    /// store that seals what it keeps seals it again under its active key (ADR 0109, D8). To give
+    /// another secret here would leave members with tags no address will name.
+    fn reseal_address_secret(&self, held: &[u8], sealed: &[u8]) -> Result<bool, Failure>;
 }
 
 /// The refusal of a store that keeps no members, given a write made under an incarnation: it
@@ -640,8 +753,8 @@ impl Error for NoMembership {}
 /// are.
 pub(crate) mod judge {
     use super::{
-        Admission, Delegation, Exchange, Holder, Join, Joining, Judging, Member, Offer, Offered,
-        Person, PersonKey, Renewal, Revocation, Terms,
+        Addressee, Admission, Delegation, Exchange, Holder, Join, Joining, Judging, Member, Offer,
+        Offered, Person, PersonKey, Renewal, Revocation, Terms,
     };
     use crate::outbox::Expired;
     use crate::{moment, rules, Conflict};
@@ -893,6 +1006,7 @@ pub(crate) mod judge {
             },
             until_ms: moment(delegation.until_ms),
             sealed: delegation.sealed.clone(),
+            tag: delegation.tag,
         }
     }
 
@@ -918,12 +1032,20 @@ pub(crate) mod judge {
     }
 
     /// Whether the outbox of a client the store holds as `held` takes an envelope written for the
-    /// incarnation `under` ([`crate::Append::under`]): the client is a member under that
-    /// incarnation, or the envelope is for one that is no member. A member whose lease or
+    /// incarnation `under` ([`crate::Append::under`]) and addressed to `addressed`
+    /// ([`crate::Append::addressed`]): the client is a member under that incarnation, or the envelope
+    /// is for one that is no member; and the one it was addressed to stands behind the member. An
+    /// envelope that names no incarnation is held to its addressee all the same. A member whose lease or
     /// delegation ran out and that no sweep removed yet still takes it: its outbox is the ended
     /// incarnation's own, and the write that removes the member lets go of all of it.
-    pub(crate) fn receives(held: Option<&Member>, under: Option<u64>) -> bool {
-        under.is_none_or(|under| held.is_some_and(|member| member.incarnation == under))
+    pub(crate) fn receives(
+        held: Option<&Member>,
+        under: Option<u64>,
+        addressed: Addressee,
+    ) -> bool {
+        let of_the_incarnation =
+            under.is_none_or(|under| held.is_some_and(|member| member.incarnation == under));
+        of_the_incarnation && addressed.reaches(held.and_then(Member::behind))
     }
 
     /// `member` once a write at `now_ms` kept a run made under it: kept, and leased for its
@@ -963,6 +1085,13 @@ pub(crate) mod judge {
     /// ended as a revocation ends one, or `None` where it acts for nobody or one ended it before.
     pub(crate) fn proved_under_another(held: &Member) -> Option<Member> {
         (held.delegation.is_some() && !held.revoked()).then(|| revoked(held))
+    }
+
+    /// The member `held` once the store keeps its first secret for addresses
+    /// ([`super::MembershipStore::keep_address_secret`]): ended as a revocation ends one, or `None`
+    /// where one ended it before.
+    pub(crate) fn addressed_before(held: &Member) -> Option<Member> {
+        (!held.revoked()).then(|| revoked(held))
     }
 
     /// What a renewal of the delegation of `incarnation` for `person` until `until_ms`, at
@@ -1031,8 +1160,8 @@ pub(crate) mod judge {
 #[cfg(test)]
 mod tests {
     use super::judge::{
-        admit, admit_under, join, kept, one_more_proof, renew, revoke, revoked, revokes, withdraws,
-        JoinJudged, Judged, OfferJudged,
+        admit, admit_under, join, kept, one_more_proof, receives, renew, revoke, revoked, revokes,
+        withdraws, JoinJudged, Judged, OfferJudged,
     };
     use super::*;
     use crate::outbox::OutboxEntry;
@@ -1103,6 +1232,7 @@ mod tests {
             },
             until_ms,
             sealed: Vec::new(),
+            tag: None,
         }
     }
 
@@ -1692,5 +1822,56 @@ mod tests {
             admit(None, Some(&offer(9, 450)), 0, &proved, TERMS, 400),
             Judged::Confirm { .. }
         ));
+    }
+
+    /// ADR 0116, the amendment of 2026-12-28: an outbox takes an envelope only for the one it was
+    /// addressed to, whichever incarnation it names or none. Red if a tag is not compared, if nobody
+    /// counts as somebody, or if an address that says nobody reaches whoever is there.
+    #[test]
+    fn an_envelope_is_received_by_the_one_it_was_addressed_to_alone() {
+        let alice = PersonTag([1; PersonTag::BYTES]);
+        let bob = PersonTag([2; PersonTag::BYTES]);
+        let standing_for = |tag| Member {
+            delegation: Some(Delegation {
+                tag,
+                ..delegation("alice", 500)
+            }),
+            ..member(7, 500)
+        };
+        let nobodys = member(7, 500);
+        let hers = standing_for(Some(alice));
+        let untold = standing_for(None);
+        let person = |tag| Addressee::Behind(Behind::Person(tag));
+        let nobody = Addressee::Behind(Behind::Nobody);
+        for under in [Some(7), None] {
+            for (held, addressed, taken) in [
+                (Some(&hers), person(alice), true),
+                (Some(&hers), person(bob), false),
+                (Some(&hers), nobody, false),
+                (Some(&nobodys), nobody, true),
+                (Some(&nobodys), person(alice), false),
+                (Some(&untold), person(alice), false),
+                (Some(&untold), nobody, false),
+                (None, nobody, false),
+                (None, person(alice), false),
+                (Some(&hers), Addressee::Unsaid, false),
+                (Some(&nobodys), Addressee::Unsaid, false),
+                (Some(&hers), Addressee::Incarnation, true),
+            ] {
+                assert_eq!(
+                    receives(held, under, addressed),
+                    taken,
+                    "{addressed:?} under {under:?} at {held:?}"
+                );
+            }
+        }
+        assert!(
+            !receives(Some(&hers), Some(6), person(alice)),
+            "an ended incarnation's"
+        );
+        assert!(
+            receives(None, None, Addressee::Incarnation),
+            "no member at all"
+        );
     }
 }

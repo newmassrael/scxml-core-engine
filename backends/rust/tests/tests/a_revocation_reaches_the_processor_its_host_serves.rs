@@ -297,6 +297,7 @@ impl World {
             },
             until_ms: now + TERMS.lease_ms,
             sealed: Vec::new(),
+            tag: None,
         };
         let confirming = Exchange {
             incarnation: offered.incarnation,

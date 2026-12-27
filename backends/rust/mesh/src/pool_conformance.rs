@@ -160,6 +160,7 @@ const PHONES: OpenPeer = OpenPeer {
         provisional_ms: 60_000,
         max_instances: 4,
         max_subscriptions: 4,
+        person: None,
     },
 };
 
@@ -625,6 +626,7 @@ impl<O: PooledStore> Run<O> {
                     let standing = Standing {
                         incarnation,
                         mark: 1,
+                        behind: None,
                     };
                     process
                         .pool

@@ -91,6 +91,16 @@
 //!   person are listed a page at a time, and the bytes a sealing store keeps are replaced only
 //!   from the ones read.
 //!
+//! Whom an envelope was addressed to (ADR 0116, the amendment of 2026-12-28), held to
+//! docs/formal/PersonAddresses.tla:
+//!
+//! * [`an_envelope_is_kept_for_the_one_it_was_addressed_to_alone`]: an outbox takes an envelope
+//!   only while the one its address named stands behind the member, one that names no incarnation
+//!   too, and nobody is somebody to no address.
+//! * [`the_first_secret_for_addresses_ends_every_member_and_stays`]: a store keeps the first
+//!   secret it is given for the tags of addresses, answers it to every handle, and ends, in the
+//!   write that keeps it, every member whose addresses were made before.
+//!
 //! Each function needs a harness whose store holds nothing when it starts. The clock is the one
 //! the functions give; nothing here waits on time. A failed expectation panics, as a test's does.
 //!
@@ -99,9 +109,9 @@
 use crate::batch::{Batched, Decided};
 use crate::journal::{Fact, FactData, Journal};
 use crate::membership::{
-    Admission, Delegation, Ended, Exchange, Holder, Join, Joined, Joining, Judging, Member,
-    Membership, MembershipStore, Offer, Offered, Person, PersonKey, Renewal, Revocation,
-    RevokedMember, Terms, Under,
+    AddressSecret, Addressee, Admission, Behind, Delegation, Ended, Exchange, Holder, Join, Joined,
+    Joining, Judging, Member, Membership, MembershipStore, Offer, Offered, Person, PersonKey,
+    PersonTag, Renewal, Revocation, RevokedMember, Terms, Under,
 };
 use crate::outbox::{Append, Appended, Expired, OutboxEntry, Write, Written};
 use crate::settled::{Changes, Settlement, Settling};
@@ -238,7 +248,7 @@ fn held(store: &impl MembershipStore, member: &str) -> Membership {
 const ISSUER: &str = "https://id.example";
 
 /// The delegation to the person `subject` of [`ISSUER`], proved at 50 by a password, until
-/// `until_ms`.
+/// `until_ms`, named by an address as [`tag`] says.
 fn delegation(subject: &str, until_ms: u64) -> Delegation {
     Delegation {
         person: Person {
@@ -249,7 +259,18 @@ fn delegation(subject: &str, until_ms: u64) -> Delegation {
         },
         until_ms,
         sealed: Vec::new(),
+        tag: Some(tag(subject)),
     }
+}
+
+/// The tag of the person `subject`: a store compares it and never makes one, so any bytes that
+/// differ for two people do.
+fn tag(subject: &str) -> PersonTag {
+    let mut bytes = [0; PersonTag::BYTES];
+    for (byte, of) in bytes.iter_mut().zip(subject.bytes()) {
+        *byte = of;
+    }
+    PersonTag(bytes)
 }
 
 /// The key of the person `subject` of [`ISSUER`].
@@ -524,6 +545,7 @@ pub fn a_write_keeps_a_run_only_under_an_incarnation_the_store_holds(
         incarnation: "i1",
         sender: Some("room"),
         under: None,
+        addressed: Addressee::Incarnation,
         envelope: b"answer",
     }];
     assert_eq!(
@@ -703,6 +725,7 @@ pub fn a_removed_members_outbox_ends_in_the_write_that_removes_it(
             incarnation: OUTBOX,
             sender: Some("room"),
             under: None,
+            addressed: Addressee::Incarnation,
             envelope,
         }
     }
@@ -838,6 +861,7 @@ pub fn an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone(
             incarnation: "00112233445566778899aabbccddeeff",
             sender,
             under: Some(under),
+            addressed: Addressee::Incarnation,
             envelope,
         }
     }
@@ -1126,6 +1150,7 @@ pub fn a_confirmation_ends_the_outbox_of_the_incarnation_before(harness: &impl M
         incarnation: LAST,
         sender: Some("room"),
         under: None,
+        addressed: Addressee::Incarnation,
         envelope,
     });
     store
@@ -2030,6 +2055,168 @@ pub fn a_member_acts_for_a_person_where_a_proof_is_required(harness: &impl Membe
         asks(PHONE, waiting.incarnation, 500),
         Admission::Current { mark: 5 }
     );
+}
+
+/// ADR 0116, the amendment of 2026-12-28 (docs/formal/PersonAddresses.tla): an envelope is kept only
+/// for the one its address named ([`Append::addressed`]). Whoever signs in at the same instance has
+/// the same name for it, so the incarnation alone does not say that they are the one an address was
+/// given for: a session that was told of the new incarnation writes for it, and so does one that
+/// was told of none. What is addressed to another, to nobody where somebody stands, to somebody
+/// where nobody does, or to an instance without saying for whom, is let go as one written for an
+/// ended incarnation is, noted for the session that sent it under number `0`. Red if the store
+/// judges by the incarnation alone.
+pub fn an_envelope_is_kept_for_the_one_it_was_addressed_to_alone(harness: &impl MembershipHarness) {
+    let store = harness.handle();
+    let another = harness.handle();
+    let lease = granted(store.acquire("room", "a", 60_000, 0));
+    let nobodys = joined(&store, PHONE, "n1", 0);
+    let alices = joined_as(&store, OTHER, "n1", &delegation("alice", 50_000), 0);
+    let person = |subject| Addressee::Behind(Behind::Person(tag(subject)));
+    let nobody = Addressee::Behind(Behind::Nobody);
+    let cases = [
+        (OTHER, Some(alices), person("alice"), true),
+        (OTHER, None, person("alice"), true),
+        (OTHER, Some(alices), person("bob"), false),
+        (OTHER, None, person("bob"), false),
+        (OTHER, Some(alices), nobody, false),
+        (OTHER, Some(alices), Addressee::Unsaid, false),
+        (OTHER, None, Addressee::Unsaid, false),
+        (OTHER, Some(alices), Addressee::Incarnation, true),
+        (PHONE, Some(nobodys), nobody, true),
+        (PHONE, None, nobody, true),
+        (PHONE, Some(nobodys), person("alice"), false),
+        (THIRD, None, person("alice"), false),
+        (THIRD, None, nobody, false),
+    ];
+    let envelopes: Vec<Vec<u8>> = (0..cases.len())
+        .map(|case| case.to_string().into_bytes())
+        .collect();
+    let appends: Vec<Append<'_>> = cases
+        .iter()
+        .zip(&envelopes)
+        .map(|(&(client, under, addressed, _), envelope)| Append {
+            client,
+            incarnation: "00112233445566778899aabbccddeeff",
+            sender: Some("room"),
+            under,
+            addressed,
+            envelope,
+        })
+        .collect();
+    let written = store
+        .write(
+            "room",
+            &Write {
+                now_ms: 100,
+                outbox: &appends,
+                ..Write::put(b"one", None, 0, lease.fence)
+            },
+        )
+        .expect("a run that sends to each");
+    for ((kept, case), envelope) in written.appended.iter().zip(&cases).zip(&envelopes) {
+        assert_eq!(kept.is_some(), case.3, "{case:?}, {envelope:?}");
+    }
+    let refused: Vec<(&str, u64, &[u8])> = cases
+        .iter()
+        .zip(&envelopes)
+        .filter(|(case, _)| !case.3)
+        .map(|(case, envelope)| (case.0, 0, envelope.as_slice()))
+        .collect();
+    let notes = another.notes("room").expect("the sender's notes");
+    assert_eq!(
+        notes
+            .iter()
+            .map(|note| (note.client.as_str(), note.number, note.envelope.as_slice()))
+            .collect::<Vec<_>>(),
+        refused,
+        "each is told to the session that sent it"
+    );
+    assert_eq!(
+        another.outbox(THIRD).expect("reading an outbox"),
+        None,
+        "and nothing is opened for an instance that is no member"
+    );
+}
+
+/// ADR 0116, the amendment of 2026-12-28: a store keeps one secret for the tags of its addresses, the
+/// first it is given, which every handle reads and which stays when its bytes are sealed again. The
+/// write that keeps it ends every member, whoever it acts for: what their outboxes hold was
+/// addressed by a build that did not say for whom. Red if a second process puts another in its
+/// place, which no address made before would then name, if a member of before still stands, or if
+/// giving one again ends whoever joined since.
+pub fn the_first_secret_for_addresses_ends_every_member_and_stays(
+    harness: &impl MembershipHarness,
+) {
+    let store = harness.handle();
+    let other = harness.handle();
+    let nobodys = joined(&store, PHONE, "n1", 100);
+    let alices = joined_as(&store, OTHER, "n1", &delegation("alice", 50_000), 100);
+    let gone = joined(&store, THIRD, "n1", 1_200);
+    store
+        .end_revoked(Revocation::Instance(THIRD))
+        .expect("a revocation");
+    assert_eq!(store.address_secret().expect("reading the secret"), None);
+
+    assert_eq!(
+        store.keep_address_secret(b"first").expect("a secret"),
+        AddressSecret {
+            secret: b"first".to_vec(),
+            ended: in_entry_order(vec![
+                revoked(&store, PHONE, nobodys),
+                revoked(&store, OTHER, alices),
+            ]),
+        },
+        "one a revocation ended before is not told again"
+    );
+    for (member, incarnation) in [(PHONE, nobodys), (OTHER, alices)] {
+        assert_eq!(
+            admit(&other, member, incarnation, 1, 1_200),
+            Admission::Fenced { current: None },
+            "{member} joins again"
+        );
+    }
+    let mut swept = store.end_expired(0, 10).expect("a sweep");
+    swept.sort_by(|a, b| a.incarnation.cmp(&b.incarnation));
+    assert_eq!(
+        swept,
+        [
+            ended(&store, PHONE, nobodys),
+            ended(&store, OTHER, alices),
+            ended(&store, THIRD, gone)
+        ],
+        "and the sweep tells whoever holds something of them"
+    );
+
+    joined_as(&store, OTHER, "n2", &delegation("alice", 50_000), 1_300);
+    assert_eq!(
+        other.keep_address_secret(b"second").expect("a secret"),
+        AddressSecret {
+            secret: b"first".to_vec(),
+            ended: Vec::new(),
+        }
+    );
+    assert_eq!(
+        other.address_secret().expect("reading the secret"),
+        Some(b"first".to_vec())
+    );
+    assert!(
+        held(&store, OTHER).member.is_some(),
+        "whoever came since stays"
+    );
+    assert!(
+        !store
+            .reseal_address_secret(b"second", b"third")
+            .expect("sealing again"),
+        "bytes the store does not hold are not replaced"
+    );
+    assert!(store
+        .reseal_address_secret(b"first", b"third")
+        .expect("sealing again"));
+    assert_eq!(
+        other.address_secret().expect("reading the secret"),
+        Some(b"third".to_vec())
+    );
+    assert!(held(&store, OTHER).member.is_some(), "it ends nobody");
 }
 
 /// The name and the two values of the functions that settle one.

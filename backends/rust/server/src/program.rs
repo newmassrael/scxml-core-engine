@@ -68,6 +68,7 @@ fn served(
     let mut assembly = Assembly::open(declared, configuration, &directory)?;
     assemble(&mut assembly)?;
     assembly.settle()?;
+    assembly.admit_persons()?;
     serve(assembly)
 }
 
@@ -198,7 +199,7 @@ fn open_doors(
 ) -> Result<Vec<(&'static str, SocketAddr)>, Refusal> {
     // Every address is taken before one is served, so a server that does not start answered no one.
     let mut opened = Vec::with_capacity(assembly.doors.len());
-    for Door { listen, server } in &assembly.doors {
+    for Door { listen, server, .. } in &assembly.doors {
         let configured = assembly.configuration.listeners.get(*listen);
         let address = configured
             .and_then(|configured| configured.address.as_deref())
