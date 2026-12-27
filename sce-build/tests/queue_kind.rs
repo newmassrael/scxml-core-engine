@@ -2890,7 +2890,7 @@ fn a_target_that_cannot_run_a_segmented_row_is_refused_by_name_in_c() {
             status,
             ..
         } => {
-            assert_eq!((language.as_str(), storage.as_str()), ("c11", "segmented"));
+            assert_eq!((language, storage), ("c11", "segmented"));
             assert!(status.contains("below 64 bits"), "{status}");
         }
         other => panic!("expected QueueStorageRuntimeMissing, got {other:?}"),
@@ -3208,7 +3208,7 @@ fn a_target_the_rust_runtime_has_no_row_for_is_refused_when_the_deploy_states_it
                     ..
                 } => {
                     assert_eq!(
-                        (language.as_str(), refused_storage.as_str()),
+                        (language, refused_storage),
                         ("rust", storage),
                         "{name} at {width}"
                     );

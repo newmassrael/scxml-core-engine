@@ -2318,7 +2318,7 @@ fn forge_const_integer_failure_refuses_an_overflowing_fold() {
                         GenerateError::ConstIntegerFailure {
                             ref const_name, ref operation, hazard, ref ty, ref observed, ..
                         } if const_name == "DOUBLED" && operation == "i * 2"
-                            && hazard == HazardKind::Overflow && ty == "uint8"
+                            && hazard == HazardKind::Overflow && **ty == *"uint8"
                             && observed == "128 * 2"
                     )
             ),

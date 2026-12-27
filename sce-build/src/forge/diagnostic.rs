@@ -16679,10 +16679,14 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             stage: Stage::Generate,
             // What the language's runtime does have is a closed fact the
             // repair names; which of them the author wants is theirs.
-            expected: Some(vec![implemented.clone()]),
-            actual: Some(storage.clone()),
+            expected: Some(vec![implemented.to_string()]),
+            actual: Some(storage.to_string()),
             fix: None,
-            key_fragments: vec![queue_name.clone(), storage.clone(), language.clone()],
+            key_fragments: vec![
+                queue_name.clone(),
+                storage.to_string(),
+                language.to_string(),
+            ],
         },
         GenerateError::QueueProgressInsufficientForIsr {
             queue_name,
@@ -16697,9 +16701,9 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             // the side in a thread, change the target) is the author's, so it
             // is metadata and not a `Fix`.
             expected: Some(vec!["lock-free".into()]),
-            actual: Some(reachable.clone()),
+            actual: Some(reachable.to_string()),
             fix: None,
-            key_fragments: vec![queue_name.clone(), side.clone(), algorithm.clone()],
+            key_fragments: vec![queue_name.clone(), side.to_string(), algorithm.to_string()],
         },
         GenerateError::QueueAllocInIsr { queue_name } => DiagnosticPayload {
             code: DiagnosticCode::QueueAllocInIsr,
@@ -16822,10 +16826,14 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             // What the backend gives is a closed fact the repair names;
             // declaring it is one repair among several (the other is another
             // backend), so it is metadata and not a `Fix`.
-            expected: Some(vec![reachable.clone()]),
-            actual: Some(declared.clone()),
+            expected: Some(vec![reachable.to_string()]),
+            actual: Some(declared.to_string()),
             fix: None,
-            key_fragments: vec![queue_name.clone(), declared.clone(), language.clone()],
+            key_fragments: vec![
+                queue_name.clone(),
+                declared.to_string(),
+                language.to_string(),
+            ],
         },
         GenerateError::BroadcastLogProgressUnreachableOnBackend {
             log_name,
@@ -16839,10 +16847,10 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             // As `queue/progress-unreachable-on-backend`: what the backend
             // gives is a closed fact the repair names, and declaring it is one
             // repair among several, so it is metadata and not a `Fix`.
-            expected: Some(vec![reachable.clone()]),
-            actual: Some(declared.clone()),
+            expected: Some(vec![reachable.to_string()]),
+            actual: Some(declared.to_string()),
             fix: None,
-            key_fragments: vec![log_name.clone(), declared.clone(), language.clone()],
+            key_fragments: vec![log_name.clone(), declared.to_string(), language.to_string()],
         },
         GenerateError::BroadcastLogWrapBoundUnstated {
             log_name,
@@ -17134,7 +17142,7 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
                 const_name.clone(),
                 operation.clone(),
                 hazard.described().to_string(),
-                ty.clone(),
+                ty.to_string(),
             ],
         },
         // docs/adr/0109, D11: a migration refused where the machine is built is
@@ -22680,9 +22688,9 @@ mod tests {
                 "forge/queue-storage-runtime-missing",
                 GenerateError::QueueStorageRuntimeMissing {
                     queue_name: "rx_events".into(),
-                    storage: "intrusive".into(),
-                    language: "rust".into(),
-                    implemented: "bounded".into(),
+                    storage: "intrusive",
+                    language: "rust",
+                    implemented: "bounded",
                     status: " yet. SCE Protocol-Synthesis RFC §5.P specifies it, and the runtimes land in the RFC's order; this document is valid and is refused rather than lowered to a queue that gives less".into(),
                 }
                 .into(),
@@ -22692,10 +22700,10 @@ mod tests {
                 "forge/queue-progress-unreachable-on-backend",
                 GenerateError::QueueProgressUnreachableOnBackend {
                     queue_name: "rx_events".into(),
-                    declared: "lock-free".into(),
-                    reachable: "blocking".into(),
-                    language: "python".into(),
-                    because: "it has no compare-and-swap primitive".into(),
+                    declared: "lock-free",
+                    reachable: "blocking",
+                    language: "python",
+                    because: "it has no compare-and-swap primitive",
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:fdf677359c170d3a","code":"queue/progress-unreachable-on-backend","stage":"generate","spec":"SCE Protocol-Synthesis RFC §5.P","message":"queue 'rx_events': <sce:progress>lock-free</sce:progress> cannot be met on the python backend: it has no compare-and-swap primitive, so its queue gives blocking at most. SCE Protocol-Synthesis RFC §5.P: progress is declared, checked, and never silently weakened. Repair: declare blocking, or generate for a target that gives lock-free.","expected":["blocking"],"actual":"lock-free"}"#,
@@ -22763,10 +22771,10 @@ mod tests {
                 "forge/queue-progress-insufficient-for-isr",
                 GenerateError::QueueProgressInsufficientForIsr {
                     queue_name: "rx_events".into(),
-                    side: "consumer".into(),
-                    operation: "pop".into(),
-                    reachable: "blocking".into(),
-                    algorithm: "a single ring under one lock".into(),
+                    side: "consumer",
+                    operation: "pop",
+                    reachable: "blocking",
+                    algorithm: "a single ring under one lock",
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:03af62f715ef545f","code":"queue/progress-insufficient-for-isr","stage":"generate","spec":"SCE Protocol-Synthesis RFC §5.P","message":"queue 'rx_events': the consumer runs in an interrupt handler, and its pop gives blocking on this target (a single ring under one lock). SCE Protocol-Synthesis RFC §5.P (Placement): an ISR-side operation must be lock-free or better, or run inside the interrupt-masked section of a single-core target without atomics. Repair: run the consumer in a thread (machines.<machine>.queues.rx_events.placement), or use a target whose queue gives lock-free (read-modify-write atomics, platform.atomic_rmw_width 32 or 64), or on a target without them keep platform.core_count 1.","expected":["lock-free"],"actual":"blocking"}"#,
@@ -22835,10 +22843,10 @@ mod tests {
                 "forge/broadcast-log-progress-unreachable-on-backend",
                 GenerateError::BroadcastLogProgressUnreachableOnBackend {
                     log_name: "event_ring".into(),
-                    declared: "wait-free".into(),
-                    reachable: "blocking".into(),
-                    language: "python".into(),
-                    because: "its log is one ring under one lock".into(),
+                    declared: "wait-free",
+                    reachable: "blocking",
+                    language: "python",
+                    because: "its log is one ring under one lock",
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:4a4bb0aa9cb94880","code":"broadcast-log/progress-unreachable-on-backend","stage":"generate","message":"broadcast-log 'event_ring': <sce:progress>wait-free</sce:progress> cannot be met on the python backend: its log is one ring under one lock, so its log gives blocking at most. ADR 0062 §3: progress is declared, checked, and never silently weakened. Repair: declare blocking, or generate for a target that gives wait-free.","expected":["blocking"],"actual":"wait-free"}"#,

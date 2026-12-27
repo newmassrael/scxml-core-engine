@@ -130,7 +130,7 @@ impl ConstFoldKind {
                 const_name: site.const_name.to_string(),
                 operation,
                 hazard,
-                ty: ty.describe(),
+                ty: ty.describe().into(),
                 observed,
             },
         }
@@ -1634,7 +1634,7 @@ mod tests {
                 ty,
                 observed,
                 ..
-            }) => (operation, hazard.described().into(), ty, observed),
+            }) => (operation, hazard.described().into(), ty.into(), observed),
             other => panic!("expected an integer failure, got {other:?}"),
         }
     }
@@ -1873,7 +1873,7 @@ mod tests {
                 observed,
                 ..
             }) => assert_eq!(
-                (operation, hazard.described().into(), ty, observed),
+                (operation, hazard.described().into(), ty.into(), observed),
                 failure("300", "overflow", "uint8", "300")
             ),
             other => panic!("expected an integer failure, got {other:?}"),

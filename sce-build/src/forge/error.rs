@@ -9474,6 +9474,16 @@ pub struct CIdentifierCollision {
 
 // ── Stage 7: Template rendering ────────────────────────────────
 
+/// The most bytes a [`GenerateError`] takes. It is the `Err` half of every
+/// renderer's signature, so its size is paid by every caller on the success path
+/// too, and `clippy::result_large_err` refuses it at 128. In this crate that lint
+/// reads the largest variant without its tag; the printers stand in a crate above,
+/// where it reads the whole type. What a producer takes from a table is therefore
+/// borrowed from it here, and a variant past the bound boxes a field.
+const GENERATE_ERROR_BYTES: usize = 120;
+
+const _: () = assert!(std::mem::size_of::<GenerateError>() <= GENERATE_ERROR_BYTES);
+
 /// Errors from Jinja2 template loading and rendering.
 #[derive(Debug, thiserror::Error)]
 pub enum GenerateError {
@@ -9899,12 +9909,12 @@ pub enum GenerateError {
         /// Queue name from `<scxml sce:kind="queue" name="...">`.
         queue_name: String,
         /// The storage mode the document selects.
-        storage: String,
+        storage: &'static str,
         /// The target language's wire name.
-        language: String,
+        language: &'static str,
         /// The storage modes that language's runtime implements, for the
         /// repair to name.
-        implemented: String,
+        implemented: &'static str,
         /// What follows "is not implemented by the {language} forge runtime":
         /// either that it is not implemented *yet* (the runtimes land in the
         /// RFC's order, and the document is valid), or that it will not be, and
@@ -9931,14 +9941,14 @@ pub enum GenerateError {
         /// Queue name from `<scxml sce:kind="queue" name="...">`.
         queue_name: String,
         /// The progress the document declares.
-        declared: String,
+        declared: &'static str,
         /// The strongest progress the target gives.
-        reachable: String,
+        reachable: &'static str,
         /// The target language's wire name.
-        language: String,
+        language: &'static str,
         /// Why the target gives no more, in a clause that follows "on the
         /// {language} backend: ".
-        because: String,
+        because: &'static str,
     },
 
     /// SCE Protocol-Synthesis RFC §synth-5-P (`queue/atomic-width-unstated`) —
@@ -10084,13 +10094,13 @@ pub enum GenerateError {
         /// Queue name from `<scxml sce:kind="queue" name="...">`.
         queue_name: String,
         /// `producer` or `consumer`.
-        side: String,
+        side: &'static str,
         /// `push` or `pop`.
-        operation: String,
+        operation: &'static str,
         /// What the operation gives on this target.
-        reachable: String,
+        reachable: &'static str,
         /// The algorithm the target gave the contract.
-        algorithm: String,
+        algorithm: &'static str,
     },
 
     /// SCE Protocol-Synthesis RFC §synth-5-P (`queue/alloc-in-isr`) — an
@@ -10138,14 +10148,14 @@ pub enum GenerateError {
         /// Log name from `<scxml sce:kind="broadcast-log" name="...">`.
         log_name: String,
         /// The progress the document declares.
-        declared: String,
+        declared: &'static str,
         /// The strongest progress the target gives.
-        reachable: String,
+        reachable: &'static str,
         /// The target language's wire name.
-        language: String,
+        language: &'static str,
         /// Why the target gives no more, in a clause that follows "on the
         /// {language} backend: ".
-        because: String,
+        because: &'static str,
     },
 
     /// ADR 0062 §4 (`broadcast-log/wrap-bound-unstated`) — a log whose stamp is
@@ -10504,8 +10514,9 @@ pub enum GenerateError {
         const_name: String,
         operation: String,
         hazard: crate::forge::int_ranges::HazardKind,
-        /// The integer type the operation computes in.
-        ty: String,
+        /// The integer type the operation computes in, boxed for the size of
+        /// this type ([`GENERATE_ERROR_BYTES`]).
+        ty: Box<str>,
         observed: String,
     },
 

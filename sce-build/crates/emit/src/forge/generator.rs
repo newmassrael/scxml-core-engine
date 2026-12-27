@@ -36885,10 +36885,10 @@ fn judge_broadcast_log_progress_on_backend(
         return Err(
             ForgeError::from(GenerateError::BroadcastLogProgressUnreachableOnBackend {
                 log_name: m.name.clone(),
-                declared: queue_progress_word(m.progress).to_string(),
-                reachable: queue_progress_word(ceiling).to_string(),
-                language: crate::forge::codegen_matrix::language_wire_name(language).to_string(),
-                because: because.to_string(),
+                declared: queue_progress_word(m.progress),
+                reachable: queue_progress_word(ceiling),
+                language: crate::forge::codegen_matrix::language_wire_name(language),
+                because,
             })
             .at_line(m.progress_line),
         );
@@ -38076,9 +38076,9 @@ fn resolve_queue_render_inputs(
             // that element spells, and the document names it elsewhere too.
             return Err(ForgeError::from(GenerateError::QueueStorageRuntimeMissing {
                 queue_name: m.name.clone(),
-                storage: "intrusive".to_string(),
-                language: crate::forge::codegen_matrix::language_wire_name(language).to_string(),
-                implemented: "bounded, segmented".to_string(),
+                storage: "intrusive",
+                language: crate::forge::codegen_matrix::language_wire_name(language),
+                implemented: "bounded, segmented",
                 status: ", and will not be: a node of a garbage-collected or reference-counted backend (Kotlin, Go, Python, Swift) is a plain object whose property cannot be an atomic in place, so there is no link for the list to use. SCE Protocol-Synthesis RFC §5.P specifies the mode for the backends that address memory (Rust, C++, C11); this document is valid and is refused rather than lowered to a queue that gives less".to_string(),
             })
             .at_line(m.storage_line));
@@ -38136,10 +38136,9 @@ fn resolve_queue_render_inputs(
     {
         return Err(ForgeError::from(GenerateError::QueueStorageRuntimeMissing {
             queue_name: m.name.clone(),
-            storage: "bounded".to_string(),
-            language: crate::forge::codegen_matrix::language_wire_name(language).to_string(),
-            implemented: "bounded with the rows that refuse and do not close (a Lamport ring, SCQ)"
-                .to_string(),
+            storage: "bounded",
+            language: crate::forge::codegen_matrix::language_wire_name(language),
+            implemented: "bounded with the rows that refuse and do not close (a Lamport ring, SCQ)",
             status: format!(
                 " yet for the {} that this queue selects (ADR 0157 D2): the ring lands language by language, and this document is valid and is refused rather than lowered to a queue whose outcomes differ",
                 selection.algorithm.name()
@@ -38205,10 +38204,9 @@ fn resolve_queue_render_inputs(
                 };
                 return Err(ForgeError::from(GenerateError::QueueStorageRuntimeMissing {
                     queue_name: m.name.clone(),
-                    storage: storage.to_string(),
-                    language: crate::forge::codegen_matrix::language_wire_name(language)
-                        .to_string(),
-                    implemented: implemented.to_string(),
+                    storage,
+                    language: crate::forge::codegen_matrix::language_wire_name(language),
+                    implemented,
                     status: format!(
                         " for the {algorithm} on a target whose widest read-modify-write atomic is {width} bits{from}: {why}. \
                          SCE Protocol-Synthesis RFC §5.P specifies the row; this document is valid and is refused rather than lowered to a queue that gives less",
@@ -38302,10 +38300,9 @@ fn resolve_queue_render_inputs(
             if let Some(why) = why {
                 return Err(ForgeError::from(GenerateError::QueueStorageRuntimeMissing {
                     queue_name: m.name.clone(),
-                    storage: "segmented".to_string(),
-                    language: crate::forge::codegen_matrix::language_wire_name(language)
-                        .to_string(),
-                    implemented: "bounded, intrusive, segmented".to_string(),
+                    storage: "segmented",
+                    language: crate::forge::codegen_matrix::language_wire_name(language),
+                    implemented: "bounded, intrusive, segmented",
                     status: format!(
                         "{why}. SCE Protocol-Synthesis RFC §5.P specifies the mode; this document is valid and is refused rather than lowered to a queue that gives less"
                     ),
@@ -38336,10 +38333,10 @@ fn resolve_queue_render_inputs(
         return Err(
             ForgeError::from(GenerateError::QueueProgressUnreachableOnBackend {
                 queue_name: m.name.clone(),
-                declared: word(m.progress).to_string(),
-                reachable: word(ceiling).to_string(),
-                language: crate::forge::codegen_matrix::language_wire_name(language).to_string(),
-                because: because.to_string(),
+                declared: word(m.progress),
+                reachable: word(ceiling),
+                language: crate::forge::codegen_matrix::language_wire_name(language),
+                because,
             })
             .at_line(m.progress_line),
         );
@@ -38595,10 +38592,10 @@ fn resolve_queue_render_inputs(
             return Err(
                 ForgeError::from(GenerateError::QueueProgressInsufficientForIsr {
                     queue_name: m.name.clone(),
-                    side: side.to_string(),
-                    operation: operation.to_string(),
-                    reachable: progress(given).to_string(),
-                    algorithm: algorithm.to_string(),
+                    side,
+                    operation,
+                    reachable: progress(given),
+                    algorithm,
                 })
                 .at_line(m.storage_line),
             );
