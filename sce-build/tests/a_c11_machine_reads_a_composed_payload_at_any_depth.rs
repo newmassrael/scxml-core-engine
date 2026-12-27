@@ -587,10 +587,9 @@ fn a_composed_record_whose_field_c_reserves_is_refused_where_it_is_declared() {
     }
 }
 
-/// Pinned by the gate's `<send>` arm (`first_unlowered_composed_use`,
-/// `sce-build/src/forge/event_schema_check.rs`): a composed field of the
-/// schema's first revision is carried by every delivery (docs/adr/0086,
-/// section 10.1), so a C11 send that gives one no value is refused by name,
+/// A composed field of the schema's first revision is carried by every delivery
+/// (docs/adr/0086, section 10.1), so a send that gives one no value is refused
+/// by name, whatever the backend, before the gate's `<send>` arm of C11 is asked,
 /// where a list a later revision adds may be left out (section 10.2).
 #[test]
 fn a_send_that_gives_a_first_revision_field_no_value_is_refused_on_c11() {
@@ -609,8 +608,11 @@ fn a_send_that_gives_a_first_revision_field_no_value_is_refused_on_c11() {
         &without_items,
     );
     assert!(!ok, "a send without `items` lacks its value:\n{out}");
-    assert!(out.contains("generate/unsupported-feature"), "{out}");
-    assert!(out.contains("the field `items`"), "{out}");
+    assert!(
+        out.contains("validation/event-payload-field-missing"),
+        "{out}"
+    );
+    assert!(out.contains("no value for the field 'items'"), "{out}");
     let without_late = text.replace("        <param name=\"late\" expr=\"late\"/>\n", "");
     assert_ne!(without_late, text, "the fixture gives `late` by its name");
     let (ok, out) = run(

@@ -760,7 +760,8 @@ fn every_backend_holds_an_optional_number_field_in_its_optional_type() {
 /// (docs/adr/0212, the order of work, step 6), where no algorithm's slot of the
 /// three holds one: Rust's `Option` over the bytes of the field's bound, in the
 /// storage the unit is generic over and converted by it where it is present;
-/// C++'s `std::optional` over the vector a present one is held in; C11's struct
+/// C++'s `std::optional` over the runtime's byte string of the field's bound, in
+/// the storage the payload is generic over (docs/adr/0086, section 16.12); C11's struct
 /// over the buffer of its bound, declared with the buffer under the guards every
 /// unit that holds either shares. Turns red where the unit reads an algorithm's
 /// rule for its field (`schema_optional_spelled`).
@@ -810,7 +811,8 @@ fn rust_cpp_and_c11_hold_an_optional_byte_string_field_of_a_schema() {
             "cpp",
             vec![
                 "#include <optional>",
-                "std::optional<std::vector<uint8_t>> probe{};",
+                "template <typename SceStorage> struct SchemaProbePayload {",
+                "std::optional<::SCE::Forge::OwnedBytes<4, SceStorage>> probe{};",
             ],
         ),
         (

@@ -320,8 +320,18 @@ fn documents() -> Vec<(&'static str, String)> {
 /// What `language` makes of the document `name`, written beside the others in
 /// a directory of their own: the header's text, or the refusal.
 fn generated(name: &str, language: Language) -> Result<String, String> {
+    generated_over(WIDE_PAGE, name, language)
+}
+
+/// [`generated`] over the record `page` declares.
+fn generated_over(page: &str, name: &str, language: Language) -> Result<String, String> {
     let dir = tempfile::tempdir().expect("a directory");
     for (stem, text) in documents() {
+        let text = if stem == "wide_page" {
+            page.to_string()
+        } else {
+            text
+        };
         std::fs::write(dir.path().join(format!("{stem}.scxml")), text).expect("write a document");
     }
     let path = dir.path().join(format!("{name}.scxml"));
@@ -471,7 +481,10 @@ fn a_record_returned_as_a_call_has_its_arguments_judged() {
 /// other lane returns the value the call answers and writes no place of its
 /// caller: C++ and Go hold the value in a local and read the failure before
 /// they return it (`ReturnChannel::value`), Rust passes the failure of the
-/// argument on before the call is made.
+/// argument on before the call is made. C++ holds the record of each of the
+/// two algorithms on one stack, so it is asked over a record of 65536 bytes,
+/// and refuses the one of 262141 that C11 writes where its caller holds it
+/// (docs/adr/0086, section 16.12).
 #[test]
 fn a_c11_return_reads_the_failure_of_an_argument_before_the_call_writes_its_callers_place() {
     let text = c11("page_restamped_checked");
@@ -493,7 +506,11 @@ fn a_c11_return_reads_the_failure_of_an_argument_before_the_call_writes_its_call
         !text.contains("page_stamped(page, sce_forge_checked_add_u32("),
         "the call computes no argument that can fail:\n{text}"
     );
-    let cpp = generated("page_restamped_checked", Language::Cpp)
+    let refused = generated("page_restamped_checked", Language::Cpp)
+        .expect_err("two algorithms' records of 262141 bytes pass C++'s stack");
+    holds(&refused, "past the stack budget of 524288 bytes");
+    let narrower = WIDE_PAGE.replace("string[262141]", "string[65536]");
+    let cpp = generated_over(&narrower, "page_restamped_checked", Language::Cpp)
         .unwrap_or_else(|why| panic!("C++ returns the call's record: {why}"));
     assert_in_order(
         &cpp,

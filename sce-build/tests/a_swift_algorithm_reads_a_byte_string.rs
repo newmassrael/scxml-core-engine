@@ -83,7 +83,8 @@ fn a_byte_string_is_handed_on_to_the_algorithm_that_measures_it() {
 
 /// A body that builds a byte string holds it in an `Array` of bytes pre-sized for the
 /// capacity its author declared, appends a byte or a byte string to it, reads its length
-/// and bytes back, and returns it by name.
+/// and bytes back, and returns it by name. The body declares `may-fail` and nothing bounds
+/// how many bytes it keeps, so each append is held to the capacity (SCE_FORGE.md §4.12).
 #[test]
 fn a_byte_string_a_body_builds_is_an_array_it_appends_to_and_returns() {
     let code = swift_of("tests/forge/resources/algorithm_bytes_squeeze.scxml")
@@ -91,7 +92,7 @@ fn a_byte_string_a_body_builds_is_an_array_it_appends_to_and_returns() {
     for needle in [
         "var out: [UInt8] = []",
         "out.reserveCapacity(16)",
-        "out.append(b)",
+        "try Checked.append(&out, 16, b)",
         "-> [UInt8]",
         "out.count",
     ] {
@@ -102,8 +103,8 @@ fn a_byte_string_a_body_builds_is_an_array_it_appends_to_and_returns() {
     }
 }
 
-/// The text a standard algorithm builds its output with: a byte at a time, into the buffer
-/// its `capacity` sizes, returned as the bytes it is.
+/// The text a standard algorithm that declares `may-fail` builds its output with: a byte at
+/// a time, each held to the capacity that sizes the buffer, returned as the bytes it is.
 #[test]
 fn a_standard_algorithm_builds_its_bytes_a_byte_at_a_time() {
     let code =
@@ -111,7 +112,7 @@ fn a_standard_algorithm_builds_its_bytes_a_byte_at_a_time() {
     for needle in [
         "var out: [UInt8] = []",
         "out.reserveCapacity(46)",
-        "out.append(digit)",
+        "try Checked.append(&out, 46, digit)",
         "-> [UInt8]",
     ] {
         assert!(
