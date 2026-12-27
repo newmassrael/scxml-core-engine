@@ -120,8 +120,10 @@ fn signed_in() -> ClientCore {
 /// person, one that holds no incarnation makes no exchange until its host asks, and says so; the
 /// join it then makes announces a proof under the host's nonce, and its offer is told with the
 /// challenge the server computes too; nothing is made under the offer before the proof, which is the
-/// whole body of the exchange that names it; and only then does the instance poll. Red if `start`
-/// polls, `begin` confirms an offer without its proof, or `take_announced` takes the incarnation.
+/// whole body of the exchange that names it; and only then does the instance poll. What waited since
+/// before the first person is carried for nobody, and told as let go of. Red if `start` polls,
+/// `begin` confirms an offer without its proof, `take_announced` takes the incarnation, or
+/// `hold_kept` leaves the outbox of nobody to the person who signed in.
 #[test]
 pub(super) fn an_instance_that_needs_a_person_joins_when_its_host_asks() {
     let mut core = ClientCore::new(people(PersonProof::Required));
@@ -157,11 +159,11 @@ pub(super) fn an_instance_that_needs_a_person_joins_when_its_host_asks() {
         core.step(answered(Lane::Send, ok(Some(1), &[0x05]))),
         [
             counted(ExchangeOutcome::Ok),
+            let_go(&[&[9]]),
             of_person(PersonEvent::SignedIn { incarnation: 7 }),
             wait_ms(Lane::Poll, 0),
-            carry(Lane::Send, under(7, 1, None, 0, &[9])),
         ],
-        "what the answer brought waits for a poll"
+        "what the answer brought waits for a poll, and what was sent for nobody is not theirs"
     );
     assert_eq!(
         core.step(Input::Woken(Lane::Poll)),
@@ -575,6 +577,7 @@ pub(super) fn a_leave_gives_up_each_incarnation_once_and_outlives_a_stop() {
         core.step(Input::Leave(alloc::vec![7, 9])),
         [
             let_go(&[&five]),
+            of_person(PersonEvent::Ended { by: EndedBy::Leave }),
             within(Lane::Poll, Duration::ZERO),
             within(Lane::Send, Duration::ZERO),
         ]
@@ -621,6 +624,7 @@ pub(super) fn a_leave_gives_up_each_incarnation_once_and_outlives_a_stop() {
         core.step(Input::Leave(alloc::vec![7])),
         [
             let_go(&[]),
+            of_person(PersonEvent::Ended { by: EndedBy::Leave }),
             within(Lane::Poll, Duration::ZERO),
             wait_ms(Lane::Send, 0),
         ]
@@ -636,5 +640,65 @@ pub(super) fn a_leave_gives_up_each_incarnation_once_and_outlives_a_stop() {
             counted(ExchangeOutcome::Ok),
             Effect::Ask(Lane::Send, Task::Stop),
         ]
+    );
+}
+
+/// The invariant of the amendment of 2026-12-27: what waits belongs to whoever it was sent for, and is
+/// carried for nobody else. A client takes an envelope only from a machine that knows who acts by
+/// now: not one sent for the person before, for nobody while a person stands, or for whoever comes
+/// next; and none while nobody may act. Where an instance may act for nobody, what it sends as nobody
+/// waits for its join. Red if `takes_from` takes one the endpoint sent before it was told of a
+/// change, which the next person would then be the sender of.
+#[test]
+fn a_client_takes_only_what_was_sent_for_whoever_acts() {
+    let takes = |core: &ClientCore| [None, Some(7), Some(9)].map(|acts| core.takes_from(acts));
+    let mut core = ClientCore::new(people(PersonProof::Required));
+    assert_eq!(takes(&core), [false, false, false], "nobody may act");
+    core.step(Input::Started);
+    core.step(prove(7));
+    core.step(Input::Woken(Lane::Send));
+    core.step(answered(Lane::Send, ok(None, &[])));
+    assert_eq!(takes(&core), [false, true, false]);
+    core.step(prove(9));
+    core.step(Input::Woken(Lane::Send));
+    assert_eq!(
+        takes(&core),
+        [false, true, false],
+        "the next is not confirmed"
+    );
+    core.step(answered(Lane::Send, ok(None, &[])));
+    assert_eq!(takes(&core), [false, false, true]);
+    core.step(Input::Leave(alloc::vec![9]));
+    assert_eq!(takes(&core), [false, false, false], "whoever stood left");
+
+    let accepted = ClientCore::new(people(PersonProof::Accepted));
+    assert_eq!(takes(&accepted), [true, false, false]);
+    assert_eq!(takes(&ClientCore::new(settings())), [true, true, true]);
+}
+
+/// A client that stops holds the incarnation of its person no more, so their time is over here with
+/// it, and what waited is told as let go of and not handed back, since whoever comes next would send
+/// it again as theirs. Where the shell's store keeps the membership the next client goes on for them.
+/// Red if `stop` hands a person's envelopes back, or ends one a store still holds.
+#[test]
+fn a_client_that_stops_ends_the_person_it_holds() {
+    let five = numbered(5);
+    let mut core = signed_in();
+    core.step(transmitted(five.clone()));
+    assert_eq!(
+        core.step(Input::Stop),
+        [
+            let_go(&[&five]),
+            of_person(PersonEvent::Ended { by: EndedBy::Leave }),
+            lost(),
+            Effect::Ask(Lane::Send, Task::Stop),
+        ]
+    );
+    let mut kept = ClientCore::new(holding(true));
+    kept.step(transmitted(five.clone()));
+    assert_eq!(
+        kept.step(Input::Stop)[..2],
+        [unsent(&five), lost()],
+        "the store holds it for the person"
     );
 }

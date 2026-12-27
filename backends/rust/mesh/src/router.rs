@@ -289,6 +289,9 @@ struct Peer {
     /// ([`Router::stand`]), which what is written for it is written for; `None` until one was
     /// told, and for a peer that is no instance.
     under: Option<u64>,
+    /// The incarnation under which this machine, an instance of an open machine that dials the
+    /// peer, acts for a person there ([`Router::act_under`]); `None` while it acts for nobody.
+    acts: Option<u64>,
 }
 
 impl Peer {
@@ -312,6 +315,16 @@ impl DurableOut {
     /// What counts against the window: produced and not yet acknowledged.
     fn held(&self) -> usize {
         self.waiting + self.unacked.len()
+    }
+
+    /// Hold what was released to the peer no more: the envelopes that were handed to its link, whose
+    /// outcome nothing here knows, and those that never were, each in the order they were released.
+    fn let_go_all(&mut self) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+        let (sent, unsent): (Vec<Unacked>, Vec<Unacked>) = core::mem::take(&mut self.unacked)
+            .into_values()
+            .partition(|held| held.sent_ms.is_some());
+        let bytes = |held: Vec<Unacked>| held.into_iter().map(|held| held.bytes).collect();
+        (bytes(sent), bytes(unsent))
     }
 
     /// Hold `bytes`, an envelope released to the peer, no more, by its sequence number; bytes
@@ -394,6 +407,21 @@ impl Persist {
             .iter()
             .chain(self.sealed.iter().flat_map(|(_, batch)| batch.iter()))
             .any(|unreleased| unreleased.peer == peer && unreleased.envelope.as_slice() == envelope)
+    }
+
+    /// Hold what was written for `peer` and not yet released no more: its envelopes, in the order
+    /// they were produced.
+    fn let_go(&mut self, peer: &str) -> Vec<Vec<u8>> {
+        let mut let_go = Vec::new();
+        let sealed = self.sealed.iter_mut().map(|(_, batch)| batch);
+        for batch in sealed.chain(core::iter::once(&mut self.open)) {
+            let (gone, kept): (Vec<Unreleased>, Vec<Unreleased>) = core::mem::take(batch)
+                .into_iter()
+                .partition(|unreleased| unreleased.peer == peer);
+            *batch = kept;
+            let_go.extend(gone.into_iter().map(|unreleased| unreleased.envelope));
+        }
+        let_go
     }
 }
 
@@ -725,6 +753,7 @@ impl Router {
                 acknowledges_once_durable: false,
                 window: None,
                 under: None,
+                acts: None,
             },
         );
     }
@@ -1068,7 +1097,12 @@ impl Router {
             }
             // docs/adr/0116, D1: one written for an incarnation that ended is released to no other.
             if bound.outlived(unreleased.under) {
-                effects.extend(undelivered(&unreleased.peer, bound, &unreleased.envelope));
+                effects.extend(undelivered(
+                    &unreleased.peer,
+                    bound,
+                    &unreleased.envelope,
+                    ENDED_INCARNATION,
+                ));
                 continue;
             }
             effects.extend(release(
@@ -1288,7 +1322,12 @@ impl Router {
                 continue;
             }
             if bound.outlived(unreleased.under) {
-                effects.extend(undelivered(&unreleased.peer, bound, &unreleased.envelope));
+                effects.extend(undelivered(
+                    &unreleased.peer,
+                    bound,
+                    &unreleased.envelope,
+                    ENDED_INCARNATION,
+                ));
                 continue;
             }
             effects.extend(release(
@@ -1890,7 +1929,9 @@ impl Router {
     /// left, is row 20 with its `envelope_id`, and durable receipt holds it no
     /// more. What has not left, a request a checkpoint not yet durable holds
     /// or one that waits for the link to be ready, waits on and goes under the
-    /// next incarnation. Readiness is the link's to tell.
+    /// next incarnation, of an instance that acts for nobody; of one that acted
+    /// for a person it is let go of, as [`Self::act_under`] says. Readiness is
+    /// the link's to tell.
     pub fn peer_fenced(
         &mut self,
         peer: &str,
@@ -1932,6 +1973,66 @@ impl Router {
             .requests
             .forget_left_for(peer, |request| !waits(request));
         Ok(unknown_outcomes(peer, &lost, &unknown))
+    }
+
+    /// This machine, an instance of an open machine that dials `peer`, acts there for the person
+    /// `person` names, the incarnation of its membership a proof of theirs confirmed, or for nobody
+    /// (`None`), from now on: what its link tells of it
+    /// ([`crate::link::PersonEvent`]; docs/adr/0117, the amendment of 2026-12-27).
+    ///
+    /// What waits belongs to whoever it was sent for, and is carried under no other. So where another
+    /// acts than before, everything the router holds for `peer` that has not left is let go of here,
+    /// what waits for the link (§mesh-10.10), for a checkpoint to be durable, or for a durable
+    /// binding's first send, and none of it is ever sent: each request waiting on `peer` is
+    /// §mesh-16.7 row 5, and each other envelope row 2. What left was told by the fence before
+    /// ([`Self::peer_fenced`]); what a durable binding handed its link since, which refused it, is
+    /// held to be sent again, and is row 20 as that was. Nobody is one of them: what an instance sent for nobody is not a
+    /// person's who signs in after it. The incarnation is what says who acts, since the client is not
+    /// told who a person is: one who comes back after their time ended is another here.
+    ///
+    /// A link that was interrupted, and one told the same again, changes nothing.
+    pub fn act_under(
+        &mut self,
+        peer: &str,
+        person: Option<u64>,
+    ) -> Result<Vec<Effect>, RouterError> {
+        self.bind(peer)?;
+        let bound = self
+            .peers
+            .get_mut(peer)
+            .ok_or_else(|| RouterError::UnknownPeer(peer.to_string()))?;
+        if bound.acts == person {
+            return Ok(Vec::new());
+        }
+        bound.acts = person;
+        let (sent, mut waited) = bound
+            .durable_out
+            .as_mut()
+            .map(DurableOut::let_go_all)
+            .unwrap_or_default();
+        waited.append(&mut bound.outbound.let_go());
+        if let Some(persist) = self.persist.as_mut() {
+            let mut unreleased = persist.let_go(peer);
+            if let Some(out) = bound.durable_out.as_mut() {
+                out.waiting = out.waiting.saturating_sub(unreleased.len());
+            }
+            waited.append(&mut unreleased);
+        }
+        let mut undone: Vec<Effect> = waited
+            .iter()
+            .filter_map(|envelope| undelivered(peer, bound, envelope, ENDED_PERSON))
+            .collect();
+        let mut effects = self.lose_requests(peer);
+        effects.append(&mut unknown_outcomes(peer, &[], &sent));
+        effects.append(&mut undone);
+        Ok(effects)
+    }
+
+    /// The incarnation under which this machine acts for a person at `peer`
+    /// ([`Self::act_under`]): what leaves for it now is that person's. `None` while it acts for
+    /// nobody there.
+    pub fn acts_under(&self, peer: &str) -> Option<u64> {
+        self.peers.get(peer).and_then(|bound| bound.acts)
     }
 
     /// Whether `peer` is bound.
@@ -2191,7 +2292,7 @@ impl Router {
         }
         let mut ended = Vec::new();
         for bytes in bound.outbound.let_go() {
-            ended.extend(undelivered(peer, bound, &bytes));
+            ended.extend(undelivered(peer, bound, &bytes, ENDED_INCARNATION));
         }
         // The completion records are of an incarnation themselves ([`Inbound::stand`]); a window
         // is the link's, and knows of none.
@@ -2946,14 +3047,20 @@ fn hand_over(
 pub(crate) const ENDED_INCARNATION: &str =
     "the instance stands under another incarnation than the one this was sent to";
 
-/// The row of `envelope`, written for an incarnation of the instance `peer_name` that ended and
-/// never sent (docs/adr/0116, D1): §mesh-16.7 row 2. None when the peer's outbox tells it, which the
-/// store did not append it to, and none for a request, whose own row says that it was lost.
-fn undelivered(peer_name: &str, peer: &Peer, envelope: &[u8]) -> Option<Effect> {
+/// Why an envelope is given up that an instance of an open machine sent for a person, or for nobody,
+/// and that was not carried before another acted there ([`Router::act_under`]).
+pub(crate) const ENDED_PERSON: &str =
+    "whoever this was sent for acts here no more, and it is carried for nobody else";
+
+/// The row of `envelope`, written for an incarnation that ended and never sent, for the reason
+/// `why`: §mesh-16.7 row 2. The incarnation is of the instance `peer_name` (docs/adr/0116, D1), or
+/// this machine's own at it (docs/adr/0117). None when the peer's outbox tells it, which the store
+/// did not append it to, and none for a request, whose own row says that it was lost.
+fn undelivered(peer_name: &str, peer: &Peer, envelope: &[u8], why: &str) -> Option<Effect> {
     (peer.window.is_none() && !is_request(envelope)).then(|| Effect::Raise {
         peer: Some(peer_name.to_string()),
         signal: Signal::SendFailed {
-            transport_error: Some(ENDED_INCARNATION.to_string()),
+            transport_error: Some(why.to_string()),
         },
     })
 }
@@ -5308,6 +5415,130 @@ mod tests {
             ecu.peer_ready("hmi", 40).unwrap().is_empty(),
             "nothing is sent again at the next readiness edge"
         );
+    }
+
+    /// `ecu`, an instance that acts at `hmi` as `person` says, with a request and a notification
+    /// waiting for the link.
+    fn waiting_for_the_link(person: Option<u64>) -> Router {
+        let mut ecu = Router::new("ecu", 8, 50).unwrap();
+        ecu.add_peer("hmi", UNORDERED);
+        assert!(ecu.act_under("hmi", person).unwrap().is_empty());
+        match ecu.invoke(&ask("#hmi", None), WIRE, [1; 16], 10, 1000) {
+            Ok(Invoked::Started(effects)) => assert!(effects.is_empty(), "{effects:?}"),
+            other => panic!("expected the request to start, got {other:?}"),
+        }
+        let note = ecu.send(&request("#hmi", "status.changed", ""), [2; 16], 20);
+        assert!(note.unwrap().is_empty(), "it waits for the link");
+        ecu
+    }
+
+    /// The row of an envelope given up because whoever it was sent for acts no more.
+    fn undone() -> Effect {
+        Effect::Raise {
+            peer: Some("hmi".to_string()),
+            signal: Signal::SendFailed {
+                transport_error: Some(ENDED_PERSON.to_string()),
+            },
+        }
+    }
+
+    /// docs/adr/0117, the amendment of 2026-12-27: what a person sent goes on waiting for them while
+    /// their link is away, and is carried under their incarnation once it is there. Red if
+    /// `act_under` lets go of what waits though the same person acts.
+    #[test]
+    fn what_waits_goes_on_for_the_same_person() {
+        let mut ecu = waiting_for_the_link(Some(7));
+        assert!(ecu.peer_interrupted("hmi").unwrap().is_empty());
+        assert!(ecu.act_under("hmi", Some(7)).unwrap().is_empty());
+        assert_eq!(ecu.acts_under("hmi"), Some(7));
+        let released = ecu.peer_ready("hmi", 30).unwrap();
+        assert!(
+            matches!(
+                released.as_slice(),
+                [Effect::Transmit { .. }, Effect::Transmit { .. }]
+            ),
+            "{released:?}"
+        );
+        assert!(ecu.awaits_reply(&WIRE));
+    }
+
+    /// The same: what waits belongs to whoever it was sent for, and is carried under no other. As
+    /// another person is confirmed, as nobody acts after a sign-out or the end of their time, and as
+    /// the first person signs in after what was sent for nobody, the request is row 5 and the
+    /// notification row 2, and the readiness of the link brings nothing of them. Red if
+    /// `act_under` leaves the buffer or the request.
+    #[test]
+    fn what_waits_is_carried_for_nobody_else() {
+        for (sent_for, acts) in [(Some(7), Some(9)), (Some(7), None), (None, Some(7))] {
+            let mut ecu = waiting_for_the_link(sent_for);
+            assert_eq!(
+                ecu.act_under("hmi", acts).unwrap(),
+                alloc::vec![
+                    Effect::Raise {
+                        peer: Some("hmi".to_string()),
+                        signal: Signal::InvokeChildLost {
+                            invoke_id: WIRE_TEXT.to_string(),
+                            target: "hmi".to_string(),
+                        },
+                    },
+                    undone(),
+                ],
+                "{sent_for:?} then {acts:?}"
+            );
+            assert!(!ecu.awaits_reply(&WIRE));
+            assert!(ecu.peer_ready("hmi", 30).unwrap().is_empty());
+        }
+    }
+
+    /// The same of a machine that checkpoints and sends with durable receipt: what is released and
+    /// was never sent, what a sealed checkpoint holds and what none holds yet are let go of alike, and
+    /// neither the checkpoint that becomes durable nor the link's readiness sends any of it. What was
+    /// handed to the link since the fence is of unknown outcome, and is not sent again. Red if
+    /// `act_under` leaves one of the three places, or what a durable binding would send again.
+    #[test]
+    fn what_a_checkpoint_or_durable_receipt_holds_is_carried_for_nobody_else() {
+        let clocks = Clocks {
+            monotonic_ms: 20,
+            wall_ms: 2000,
+        };
+        let note = request("#hmi", "status.changed", "");
+        let durable = || {
+            let mut ecu = requester(None);
+            ecu.enable_checkpoints();
+            ecu.send_durably("hmi", DurableSend::default()).unwrap();
+            assert!(ecu.act_under("hmi", Some(7)).unwrap().is_empty());
+            assert!(ecu.send(&note, [1; 16], 10).unwrap().is_empty());
+            ecu.seal(1, clocks).unwrap();
+            ecu
+        };
+        let mut ecu = durable();
+        assert!(ecu.durable(1, 30).unwrap().is_empty(), "the link is away");
+        ecu.send(&note, [2; 16], 40).unwrap();
+        ecu.seal(2, clocks).unwrap();
+        ecu.send(&note, [3; 16], 50).unwrap();
+        assert_eq!(
+            ecu.act_under("hmi", None).unwrap(),
+            alloc::vec![undone(), undone(), undone()]
+        );
+        assert!(!ecu.holds_for_durability());
+        assert!(ecu.durable(2, 60).unwrap().is_empty());
+        assert!(ecu.act_under("hmi", Some(9)).unwrap().is_empty());
+        assert!(ecu.peer_ready("hmi", 70).unwrap().is_empty());
+
+        let mut ecu = durable();
+        assert!(ecu.peer_ready("hmi", 20).unwrap().is_empty());
+        transmitted(ecu.durable(1, 30));
+        assert_eq!(
+            ecu.act_under("hmi", None).unwrap(),
+            alloc::vec![Effect::Raise {
+                peer: Some("hmi".to_string()),
+                signal: Signal::OutcomeUnknown {
+                    invoke_id: None,
+                    envelope_id: Some(rpc::uuid_text(&[1; 16])),
+                },
+            }]
+        );
+        assert!(!ecu.holds_for_durability(), "nothing is sent again");
     }
 
     /// `phone`, checkpointing, asking `cloud` over a binding that numbers what it sends and

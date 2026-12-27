@@ -55,11 +55,11 @@ use super::{is_path_segment, until, Credential, HttpsTransport, LinkEvent, PATH_
 use crate::endpoint::{Sending, Transport, TransportFailure, ValueAsk};
 use crate::frame;
 use crate::key::key_in;
-use crate::outbound::Attempts;
 use crate::peers::{
     is_instance_id, HttpsAuthenticator, KeyFrom, Peer, PeerLink, Receipt, Subscribed,
 };
 use crate::reconnect::Backoff;
+use crate::router::ENDED_PERSON;
 use crate::values::holding::Holding;
 
 /// How a client reaches its server.
@@ -308,17 +308,18 @@ impl Transport for HttpsClientTransport {
     /// An envelope for the group the server realises, or for the server's own machine: carried in
     /// a link frame that names no member (SCE_MESH.md section 22.2).
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
-        self.carry(peer, None, bytes, Attempts::default())
+        self.carry(peer, None, Sending::new(bytes))
     }
 
     /// Carried with its attempts, which the client hands back with it when an exchange did not
-    /// deliver it (SCE_MESH.md section 22.4), so that the endpoint counts on from them.
+    /// deliver it (SCE_MESH.md section 22.4), so that the endpoint counts on from them; and refused
+    /// where it was sent for another than who acts by now ([`Sending::under`]).
     fn transmit_attempt(
         &mut self,
         peer: &str,
         sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
-        self.carry(peer, None, sending.bytes, sending.attempts)
+        self.carry(peer, None, sending)
     }
 
     /// The answer to a causal vector, to the one member `member` of the group the server realises
@@ -330,7 +331,7 @@ impl Transport for HttpsClientTransport {
         member: &str,
         bytes: &[u8],
     ) -> Result<(), TransportFailure> {
-        self.carry(peer, Some(member), bytes, Attempts::default())
+        self.carry(peer, Some(member), Sending::new(bytes))
     }
 
     /// docs/adr/0152, D6: a subscribe to a value of the server, or its end, is the client's,
@@ -389,15 +390,15 @@ impl HttpsClientTransport {
         Ok(())
     }
 
-    /// Carry `envelope` to the server `peer` in a link frame for `member` alone, or, when it is
-    /// `None`, for every other member of the group the server realises (SCE_MESH.md section 22.2).
-    /// `attempts` are the attempts made to send it before this one, handed back with it.
+    /// Carry the envelope `sending` to the server `peer` in a link frame for `member` alone, or, when
+    /// it is `None`, for every other member of the group the server realises (SCE_MESH.md section
+    /// 22.2). One of an instance is judged under the one lock its client is stepped under, so
+    /// whoever acts as it is taken is who it is carried for (docs/adr/0117).
     fn carry(
         &self,
         peer: &str,
         member: Option<&str>,
-        envelope: &[u8],
-        attempts: Attempts,
+        sending: Sending<'_>,
     ) -> Result<(), TransportFailure> {
         if peer != self.shared.server {
             return Err(TransportFailure {
@@ -406,7 +407,7 @@ impl HttpsClientTransport {
                 queue_full: None,
             });
         }
-        let message = frame::frame(envelope, member).map_err(|_| TransportFailure {
+        let message = frame::frame(sending.bytes, member).map_err(|_| TransportFailure {
             retryable: false,
             message: Some(alloc::format!(
                 "the envelope to {peer} is larger than a link frame holds"
@@ -421,9 +422,16 @@ impl HttpsClientTransport {
                 queue_full: None,
             });
         }
+        if !state.core.takes_from(sending.under) {
+            return Err(TransportFailure {
+                retryable: false,
+                message: Some(ENDED_PERSON.to_string()),
+                queue_full: None,
+            });
+        }
         self.shared.step(
             &mut state,
-            Input::Transmitted(Transmission::new(message, attempts)),
+            Input::Transmitted(Transmission::new(message, sending.attempts)),
         );
         Ok(())
     }
@@ -581,7 +589,9 @@ impl HttpsClient {
 
     /// Leave the server (docs/adr/0117, point 9 of the amendment of 2026-12-27): the instance holds
     /// no incarnation from now on, its host is told what its server had not acknowledged
-    /// ([`LinkEvent::Fenced`]), and the incarnation is given up by one exchange, which a client
+    /// ([`LinkEvent::Fenced`]) and that whoever it acted for is over
+    /// ([`EndedBy::Leave`](super::EndedBy)), with which the machine's endpoint lets go of what still
+    /// waited for them ([`Endpoint::act_under`](crate::endpoint::Endpoint::act_under)), and the incarnation is given up by one exchange, which a client
     /// stopped after this still makes. The instance joins again only as [`Self::sign_in`] has it.
     pub fn leave(&self) {
         let mut state = self.shared.lock();
@@ -738,6 +748,7 @@ mod tests {
         FIRST_HEADER, HOLD_HEADER,
     };
     use super::*;
+    use crate::outbound::Attempts;
     use sce_rust_metrics::ExchangeOutcome;
     use std::sync::mpsc;
 
@@ -1098,8 +1109,9 @@ mod tests {
     /// person; its host asks for an offer and is told the challenge of the client's own key; the
     /// proof is the body of the exchange that names the offer; and an instance that leaves gives its
     /// incarnation up, also as its client stops at once after. A client that is no instance, or
-    /// signs nothing, is refused a person. Red if `start` passes the core no word of the people, or
-    /// `leave` is lost with the client.
+    /// signs nothing, is refused a person. The transport takes what the machine sent for whoever acts,
+    /// and refuses the rest for good. Red if `start` passes the core no word of the people, `leave`
+    /// is lost with the client, or `carry` takes for a person what was sent for nobody.
     #[test]
     fn an_instance_brings_the_proof_of_a_person_and_leaves_as_its_client_stops() {
         use super::super::principal::{Challenge, Offering};
@@ -1147,7 +1159,24 @@ mod tests {
         )
         .expect("a client of an instance");
         let of_person = |event| LinkEvent::Person("cloud".to_string(), event);
+        let mut transport = client.transport();
+        let mut takes = |under| {
+            let sending = Sending {
+                bytes: &[9],
+                attempts: Attempts::default(),
+                under,
+            };
+            match transport.transmit_attempt("cloud", sending) {
+                Ok(()) => true,
+                Err(refused) => {
+                    assert!(!refused.retryable, "sent again, it is still not theirs");
+                    assert_eq!(refused.message.as_deref(), Some(ENDED_PERSON));
+                    false
+                }
+            }
+        };
         assert_eq!(next(&rx), of_person(PersonEvent::Needed));
+        assert!(!takes(None), "nobody may act");
         assert!(
             port.asked.lock().unwrap().is_empty(),
             "nobody is joined for"
@@ -1169,18 +1198,25 @@ mod tests {
             next(&rx),
             of_person(PersonEvent::SignedIn { incarnation: 7 })
         );
+        assert!(!takes(None) && !takes(Some(5)) && takes(Some(7)));
         client.leave();
+        assert!(!takes(Some(7)), "they left");
         client.stop();
         let mut told = Vec::new();
         while let Ok(event) = rx.recv_timeout(Duration::from_millis(100)) {
             told.push(event);
         }
-        assert!(told.contains(&LinkEvent::Fenced("cloud".to_string(), Vec::new())));
-        assert!(
-            !told.contains(&of_person(PersonEvent::Ended {
-                by: EndedBy::Server
-            })),
-            "the host ended it"
+        assert!(told
+            .iter()
+            .any(|event| matches!(event, LinkEvent::Fenced(server, _) if server == "cloud")));
+        let ended: Vec<_> = told
+            .iter()
+            .filter(|event| matches!(event, LinkEvent::Person(_, PersonEvent::Ended { .. })))
+            .collect();
+        assert_eq!(
+            ended,
+            [&of_person(PersonEvent::Ended { by: EndedBy::Leave })],
+            "the host ended it, once"
         );
         let asked = port.asked.lock().unwrap();
         assert!(asked

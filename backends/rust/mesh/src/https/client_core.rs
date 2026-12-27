@@ -892,12 +892,14 @@ impl ClientCore {
     /// No exchange is begun after this, what waits in the outbox is handed back as not sent, and
     /// the server is lost. A lane with an exchange begun is over once that exchange ended; but an
     /// instance that leaves is not kept from it by its host's end, and the lane that carries ends
-    /// after it.
+    /// after it. A person the instance acted for is over with the client that holds their membership
+    /// ([`Self::end_with_client`]).
     fn stop(&mut self, effects: &mut Vec<Effect>) {
         if self.stopped {
             return;
         }
         self.stopped = true;
+        self.end_with_client(effects);
         let left: Vec<Transmission> = self.outbox.drain(..).collect();
         self.hand_back(left, effects);
         // A request waiting on the server can be answered only by an exchange this client makes,

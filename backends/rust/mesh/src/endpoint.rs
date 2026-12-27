@@ -35,6 +35,7 @@ use crate::checkpoint::{Checkpoint, CheckpointError, Clocks, EndpointSection, Re
 use crate::outbound::{AfterFailure, Attempts};
 use crate::router::{
     is_request, Effect, Invoked, Router, RouterError, Standing, StoredRefusal, ENDED_INCARNATION,
+    ENDED_PERSON,
 };
 use crate::signal::Signal;
 
@@ -94,6 +95,11 @@ pub struct Sending<'a> {
     /// the machine was not told. A transport that keeps what it is given for an instance until its
     /// next exchange (the HTTPS binding's mailbox) refuses one written for an incarnation that
     /// ended, and gives the next incarnation nothing that was written for the last.
+    ///
+    /// Where the machine itself is an instance that dials the peer, the incarnation under which it
+    /// acts for a person there ([`Endpoint::act_under`]), and `None` while it acts for nobody. The
+    /// client of such an instance refuses one sent for another than who acts by then, so nothing is
+    /// carried for a person that was sent for somebody else.
     pub under: Option<u64>,
 }
 
@@ -807,20 +813,25 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         let known = self.router.stands_under(peer);
         let effects = self.router.stand(peer, standing);
         if known.is_some_and(|known| known < standing.incarnation) {
-            let (ended, waiting) = core::mem::take(&mut self.retries)
-                .into_iter()
-                .partition::<Vec<_>, _>(|retry| retry.peer == peer);
-            self.retries = waiting;
-            // A request that waited is a row of its own, which the router raised.
-            for retry in ended.into_iter().filter(|retry| !is_request(&retry.bytes)) {
-                let given_up = retry.attempts.given_up(
-                    self.router.retry_policy(peer).as_ref(),
-                    Some(ENDED_INCARNATION.to_string()),
-                );
-                self.raise(Some(peer), &given_up);
-            }
+            self.give_up_retries(peer, ENDED_INCARNATION);
         }
         self.apply(Ok(effects));
+    }
+
+    /// Make no transmission to `peer` that waits out its backoff, for the reason `why`: each is given
+    /// up as its row, but a request, whose own row the router raises.
+    fn give_up_retries(&mut self, peer: &str, why: &str) {
+        let (ended, waiting) = core::mem::take(&mut self.retries)
+            .into_iter()
+            .partition::<Vec<_>, _>(|retry| retry.peer == peer);
+        self.retries = waiting;
+        let policy = self.router.retry_policy(peer);
+        for retry in ended.into_iter().filter(|retry| !is_request(&retry.bytes)) {
+            let given_up = retry
+                .attempts
+                .given_up(policy.as_ref(), Some(why.to_string()));
+            self.raise(Some(peer), &given_up);
+        }
     }
 
     /// The incarnation `incarnation` of the member whose instance is `peer` ended (docs/adr/0113,
@@ -928,6 +939,21 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         self.retries
             .retain(|retry| retry.peer != peer || !unacknowledged.contains(&retry.bytes));
         let effects = self.router.peer_fenced(peer, unacknowledged);
+        self.apply(effects);
+    }
+
+    /// This machine, an instance of an open machine that dials `peer`, acts there for the person
+    /// `person` names, or for nobody, from now on, as its link tells it
+    /// ([`crate::link::LinkEvent::Person`]; docs/adr/0117, the amendment of 2026-12-27). Where
+    /// another acts than before, nothing that waits is sent for them ([`Router::act_under`]): a
+    /// transmission waiting out its backoff is given up with it, and what the machine sends from now
+    /// on says whom it is sent for ([`Sending::under`]).
+    pub fn act_under(&mut self, peer: &str, person: Option<u64>) {
+        let before = self.router.acts_under(peer);
+        let effects = self.router.act_under(peer, person);
+        if self.router.acts_under(peer) != before {
+            self.give_up_retries(peer, ENDED_PERSON);
+        }
         self.apply(effects);
     }
 
@@ -1417,7 +1443,10 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         let sending = Sending {
             bytes: &bytes,
             attempts,
-            under: self.router.stands_under(&peer),
+            under: self
+                .router
+                .stands_under(&peer)
+                .or_else(|| self.router.acts_under(&peer)),
         };
         if let Err(failure) = self.transport.transmit_attempt(&peer, sending) {
             self.after_failure(peer, bytes, attempts, failure);
@@ -1853,6 +1882,54 @@ mod tests {
             )
         );
         assert!(hmi.is_quiet(), "the retry is not made");
+    }
+
+    /// docs/adr/0117, the amendment of 2026-12-27: however a person's time ends, a transmission of
+    /// theirs that waits out its backoff and one that waits for the link are given up and told, and
+    /// neither is made for the next; and each the machine sends says whom it is sent for. Red if
+    /// `deliver` drops the person's end, if a retry is left to run under the next person, or if the
+    /// transport is not told who acts.
+    #[test]
+    fn what_a_person_sent_is_given_up_with_them_and_sent_for_nobody_else() {
+        use crate::link::{deliver, EndedBy, LinkEvent, PersonEvent};
+
+        let retry = RetryPolicy {
+            max_retries: 3,
+            initial_backoff_ms: 100,
+            backoff_multiplier: 2.0,
+            max_backoff_ms: 300,
+            jitter_pct: 0,
+        };
+        let person = |event| LinkEvent::Person("hmi".to_string(), event);
+        for by in [EndedBy::Server, EndedBy::Confirmation, EndedBy::Leave] {
+            let mut ecu = endpoint("ecu", "hmi", Some(retry));
+            deliver(&mut ecu, person(PersonEvent::SignedIn { incarnation: 7 }));
+            ecu.send(&send("note", "s-1"));
+            assert_eq!(ecu.transport.under, [Some(7)]);
+            let (_, bytes) = ecu.transport.sent.pop().expect("sent at once");
+            ecu.transmit_failed("hmi", bytes, Attempts::default(), failure(true));
+            deliver(
+                &mut ecu,
+                LinkEvent::Interrupted("hmi".to_string(), "away".to_string()),
+            );
+            ecu.send(&send("note", "s-2"));
+            assert_eq!(raised(&mut ecu).len(), 1, "the link is away");
+            deliver(&mut ecu, person(PersonEvent::Ended { by }));
+            let events = raised(&mut ecu);
+            assert_eq!(events.len(), 2, "{events:?}");
+            assert!(
+                events
+                    .iter()
+                    .all(|event| event.metadata.data.contains(ENDED_PERSON)),
+                "{events:?}"
+            );
+            assert!(ecu.is_quiet(), "nothing of theirs waits");
+            deliver(&mut ecu, person(PersonEvent::SignedIn { incarnation: 9 }));
+            deliver(&mut ecu, LinkEvent::Ready("hmi".to_string()));
+            assert!(ecu.transport.sent.is_empty(), "nothing of theirs is sent");
+            ecu.send(&send("note", "s-3"));
+            assert_eq!(ecu.transport.under.last(), Some(&Some(9)));
+        }
     }
 
     /// What the machine is told when it sends to `target` and no binding for it is held: one

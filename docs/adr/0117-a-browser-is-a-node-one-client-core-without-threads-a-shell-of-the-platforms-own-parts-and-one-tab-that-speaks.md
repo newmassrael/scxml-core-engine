@@ -309,6 +309,12 @@ of D1, and the browser's shell over it. The native shell over the same core land
   one transaction of one user agent. That transaction is a row of the node's store, not the memory of a page.
 - **An exchange may be repeated, a code may not.** So the proof is sent again as it is until the server says what became
   of it, and only the server says that.
+- **What waits belongs to whoever it was sent for, and is carried under no other.** This is an invariant of every shell
+  and not a remedy: one person's act is never another's, nor is what was sent for nobody a person's who signs in after
+  it. Whoever acts next, what waited is let go of and told as undone, before they act. An incarnation is what says who
+  acts, since no client is told who a person is. So one who comes back after their time ended is another here, even a
+  few seconds later, and what waited for them does not go on under their next incarnation, in a page and on a native
+  host alike. Were the server to answer whose proof it took, that one case could be kept; it is not decided here.
 - **Who stands behind an incarnation is the server's to say, each time a node starts.** What a store kept for a person is
   shown to nobody on the store's word alone.
 
@@ -456,6 +462,21 @@ hands back with its number, as `signed_out` does. The old machine then ends by s
 one is made and `signed_in` is told. For an incarnation of nobody the same holds, and `fenced` is told in place of
 `person_ended`.
 
+**On a native host** the same invariant is held in two places, since its machine's endpoint and its client run beside each
+other and there is no store between them that takes an event under an incarnation. The client tells who acts, a person
+confirmed or a person over (`signed_in`, `person_ended`, whose `by` may be the leave of the host or the stop of its
+client), and the endpoint lets go of everything it holds that has not left as another acts: what waits for the link in an
+`outbound_buffer:`, for its backoff, for a checkpoint to be durable or for a durable binding's next send. A request is row
+5 of SCE_MESH.md section 16.7 and any other envelope row 2, and what had left was row 20 by the fence before it. The
+endpoint hears of a change later than the client makes it, so it says of each envelope it hands over whom it acts for,
+and the client refuses one that is not of whoever acts by then, a refusal no retry repeats. An interrupted link ends
+nothing: the same person's goes on waiting. An endpoint is therefore given every event of its link, those of the person
+among them (`sce_rust_mesh::https::deliver`); one that is not told who acts sends for nobody, and the client takes none
+of it for a person.
+
+A raise and a sign-out in one turn of a page that does not speak go by two ways, and the raise may reach the page that
+speaks after the store let go. It is then counted by nobody, is not accepted, and the last snapshot tells it as undone.
+
 **9. A person signs out.** `node.signOut()` does what the fence does, by the person's hand:
 
 - **It lets go here first.** One transaction of the store takes the incarnation, the trip if one stands, and everything
@@ -580,7 +601,9 @@ Parts to take out, each of which TLC must then miss: the trip in the store, the 
 the incarnation at *confirmed*, the store asked before the provider, the refusal of an authentication from before the
 offer, the deletion, the wait for the server's answer before anything is shown, the last snapshot at an ending by the
 clock, the incarnation a leave names, the leave under a trip whose proof is out, the offer a leave ends, the count in the
-transaction of a sign-out. What it takes as given is said in it;
+transaction of a sign-out. `PersonSends.tla` is the invariant on a native host, whose endpoint hears of a change later
+than its client makes it: what the endpoint lets go of, what the client judges and lets go of, and that nobody is one of
+those who act, each of which TLC must miss as well. What `BrowserPerson` takes as given is said in it;
 one thing no part of this can hold: another person who sits down within the time of one who did not sign out is that
 person to the browser, and one who comes after it gets a fresh authentication only if the page asks for one.
 

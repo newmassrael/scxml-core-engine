@@ -94,8 +94,10 @@ pub enum LinkEvent {
     /// cursors the machine held and is owed only the change since them.
     ValuesHeld(String, crate::values::holding::Holding),
     /// What becomes of the person this machine, an instance of an open machine that dials `peer`,
-    /// acts for (docs/adr/0117, the amendment of 2026-12-27). It is the host's, which brings the
-    /// proof of a person and shows what is theirs; the machine's endpoint takes nothing of it.
+    /// acts for (docs/adr/0117, the amendment of 2026-12-27). The host brings the proof of a person
+    /// and shows what is theirs; the machine's endpoint takes who acts from it, so that nothing it
+    /// sent for one is carried for another ([`Endpoint::act_under`]), and a host hands it on as it
+    /// hands on every other event ([`deliver`]).
     Person(String, PersonEvent),
 }
 
@@ -129,6 +131,24 @@ pub enum PersonEvent {
     Ended { by: EndedBy },
 }
 
+impl PersonEvent {
+    /// Who acts once this is told, where it changes who does: the person of the incarnation, or
+    /// nobody (`Some(None)`). What is told of a trip changes nothing, since whoever stands goes on
+    /// until the next is confirmed.
+    pub fn acts(&self) -> Option<Option<u64>> {
+        match self {
+            PersonEvent::SignedIn { incarnation } => Some(Some(*incarnation)),
+            PersonEvent::Ended { .. } => Some(None),
+            PersonEvent::Needed
+            | PersonEvent::Offered { .. }
+            | PersonEvent::ProofRefused { .. }
+            | PersonEvent::NotFresh { .. }
+            | PersonEvent::ProviderAway
+            | PersonEvent::OfferEnded { .. } => None,
+        }
+    }
+}
+
 /// Who ended a person's incarnation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndedBy {
@@ -136,6 +156,8 @@ pub enum EndedBy {
     Server,
     /// The confirmation of the next person on this instance.
     Confirmation,
+    /// The host, which had the instance leave, or stopped the client that held the incarnation.
+    Leave,
 }
 
 /// Hand a link's event to the endpoint it concerns.
@@ -170,7 +192,11 @@ pub fn deliver<T: Transport, E: Environment>(endpoint: &mut Endpoint<T, E>, even
             endpoint.peer_unsubscribed(&peer, &value, &why);
         }
         LinkEvent::ValuesHeld(peer, held) => endpoint.peer_values_held(&peer, held),
-        LinkEvent::Person(..) => {}
+        LinkEvent::Person(peer, event) => {
+            if let Some(person) = event.acts() {
+                endpoint.act_under(&peer, person);
+            }
+        }
     }
 }
 

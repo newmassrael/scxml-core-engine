@@ -1013,6 +1013,7 @@ fn told_of_person(peer: &str, event: PersonEvent) -> Value {
             "by": match by {
                 EndedBy::Server => "server",
                 EndedBy::Confirmation => "confirmation",
+                EndedBy::Leave => "leave",
             },
         }),
     }
@@ -1390,8 +1391,9 @@ mod tests {
     /// incarnation, where a proof is required, is told that it needs a person and carries nothing;
     /// the offer it asked for is told with the challenge of this node's own key; the proof goes as
     /// it was given; the store is asked to keep what it confirmed; and an incarnation the store let
-    /// go of is given up by a `DELETE`. Red if the module reads the settings' word, the store's or a
-    /// proof as another, or signs a leave as an exchange.
+    /// go of ends its person, told as by a leave, and is given up by a `DELETE`. Red if the module
+    /// reads the settings' word, the store's or a proof as another, ends a person untold, or signs a
+    /// leave as an exchange.
     #[test]
     fn a_page_brings_the_proof_of_a_person_and_gives_the_incarnation_up() {
         use super::super::principal::{Challenge, Offering};
@@ -1474,6 +1476,7 @@ mod tests {
             effects(client.leave(r#"["7"]"#).expect("incarnations")),
             json!([
                 { "tell": "fenced", "peer": "list", "envelopes": [] },
+                { "tell": "person_ended", "peer": "list", "by": "leave" },
                 { "ask": "wake", "lane": "send", "ms": 0 },
             ])
         );

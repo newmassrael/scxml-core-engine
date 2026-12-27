@@ -424,6 +424,7 @@ fn person_of(event: &PersonEvent) -> Value {
             "by": match by {
                 EndedBy::Server => "server",
                 EndedBy::Confirmation => "confirmation",
+                EndedBy::Leave => "leave",
             },
         }),
     }

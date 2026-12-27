@@ -184,6 +184,7 @@ impl ClientCore {
             return;
         };
         let stood = membership.incarnation.is_some();
+        let person = membership.person;
         membership.joins = false;
         self.trip = None;
         if stood {
@@ -192,6 +193,10 @@ impl ClientCore {
                 self.settings.server.clone(),
                 told_back(unknown),
             )));
+            if person {
+                let by = EndedBy::Leave;
+                self.tell_of_person(PersonEvent::Ended { by }, effects);
+            }
         } else {
             let left: Vec<Transmission> = self.outbox.drain(..).collect();
             self.hand_back(left, effects);
@@ -206,6 +211,29 @@ impl ClientCore {
             }
         }
         self.hurry(Lane::Send, effects);
+    }
+
+    /// The client stops, and holds its membership itself, so nobody goes on under the incarnation of
+    /// the person it acted for: their time is over here, as a leave ends it, though the server is not
+    /// told and their lease runs on. What waits is theirs, and is not handed back to be sent again by
+    /// whoever comes next. Where the shell's store keeps the membership, the next client goes on for
+    /// them, and nothing ends.
+    pub(super) fn end_with_client(&mut self, effects: &mut Vec<Effect>) {
+        let ends = self
+            .membership
+            .as_ref()
+            .is_some_and(|membership| membership.person && !membership.kept);
+        if !ends {
+            return;
+        }
+        let unknown = self.let_go(Vec::new());
+        effects.push(Effect::Tell(LinkEvent::Fenced(
+            self.settings.server.clone(),
+            told_back(unknown),
+        )));
+        let by = EndedBy::Leave;
+        self.tell_of_person(PersonEvent::Ended { by }, effects);
+        self.part(effects);
     }
 
     /// Whether the client's instances may act for a person: what the browser shell asks before it
@@ -511,14 +539,36 @@ impl ClientCore {
         Then::Continue
     }
 
+    /// Whether the client takes an envelope its machine sent as it acted under `acts`, the incarnation
+    /// of a person or none for nobody, as the machine's endpoint says it
+    /// ([`crate::endpoint::Sending::under`]): what waits here is carried under the incarnation the
+    /// client holds, so it takes only what is of whoever acts by it. The endpoint may not have heard
+    /// yet that another does; and where the instance joins for nobody no more, nobody acts, as a
+    /// page's node accepts nothing then. A client that is no instance takes every one. The browser
+    /// shell's store asks it of what its page accepts (docs/adr/0117, D6).
+    pub(in crate::https) fn takes_from(&self, acts: Option<u64>) -> bool {
+        match &self.membership {
+            None => true,
+            Some(membership) if membership.person => {
+                acts.is_some() && acts == membership.incarnation
+            }
+            Some(membership) => {
+                acts.is_none() && (membership.incarnation.is_some() || membership.joins)
+            }
+        }
+    }
+
     /// The client holds what `kept` says of its membership from now on. An incarnation it held till
     /// then and holds no more was ended by a confirmation: its host is told what is of unknown
-    /// outcome, and that its person's time is over where it had one.
+    /// outcome, and that its person's time is over where it had one. So is what waited for a join for
+    /// nobody, where a person's incarnation is the first it holds: it is not theirs. What waits in a client whose
+    /// membership the shell's store keeps is the store's, which gives it under what it holds.
     pub(super) fn hold_kept(&mut self, kept: Kept, effects: &mut Vec<Effect>) {
         let Some(membership) = self.membership.as_ref() else {
             return;
         };
         let changed = kept.incarnation != membership.incarnation;
+        let waited_for_nobody = !membership.kept && kept.person && !self.outbox.is_empty();
         if changed && membership.incarnation.is_some() {
             let person = membership.person;
             let unknown = self.let_go(Vec::new());
@@ -531,6 +581,12 @@ impl ClientCore {
                 self.tell_of_person(PersonEvent::Ended { by }, effects);
             }
             self.part(effects);
+        } else if changed && waited_for_nobody {
+            let unknown = self.let_go(Vec::new());
+            effects.push(Effect::Tell(LinkEvent::Fenced(
+                self.settings.server.clone(),
+                told_back(unknown),
+            )));
         }
         if let Some(membership) = self.membership.as_mut() {
             // docs/formal/BrowserNode.tla, `PTake`: the store numbers the requests of each
