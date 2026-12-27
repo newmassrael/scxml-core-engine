@@ -20,14 +20,17 @@
 //!
 //! A row that names the position of the relations' stream its writer read is
 //! given to no viewer while that position is above the one the relations were
-//! followed to; following them past it gives it as any change does (D9). The
-//! rows are held by their position as well, so following the relations reads
-//! the rows that cross and no other. Where the relations are not followed, the
-//! session's own facts ordered by its macrosteps, no position holds a row back.
+//! followed to; following them past it gives it as any change does (D9). Only
+//! the rows that wait for a position are held by it as well, so following the
+//! relations forward, as their stream is written, reads the rows it shows and no
+//! other. The first position followed, and one before the last, may hide any row
+//! shown, and reads them all. Where the relations are not followed, the session's
+//! own facts ordered by its macrosteps, no position holds a row back and none
+//! waits.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
-use core::ops::Bound;
+use core::mem;
 
 use super::atom::Atom;
 use super::delta::{Changes, Update};
@@ -42,20 +45,21 @@ pub struct FilterRule<'r> {
     pub key: &'r dyn Fn(&Atom) -> Atom,
 }
 
-/// A row of the table, and the position it was written under.
-#[derive(Debug, Clone)]
-struct Held {
-    row: Atom,
-    at: Option<i128>,
+impl FilterRule<'_> {
+    /// The position `row` was written under, where its table names one.
+    fn at(&self, row: &Atom) -> Option<i128> {
+        self.at.map(|at| at(row))
+    }
 }
 
-/// The state of a filter: the rows of its table by object and key, the same
-/// by position, the viewers kept that may read each object, and the position
-/// the relations were followed to, where they are followed.
+/// The state of a filter: the rows of its table by object and key, the object and
+/// the key of each row that waits for its position, by that position, the viewers
+/// kept that may read each object, and the position the relations were followed
+/// to, where they are followed.
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
-    rows: BTreeMap<Atom, BTreeMap<Atom, Held>>,
-    by_position: BTreeMap<i128, BTreeSet<(Atom, Atom)>>,
+    rows: BTreeMap<Atom, BTreeMap<Atom, Atom>>,
+    waiting: BTreeMap<i128, BTreeSet<(Atom, Atom)>>,
     readers: BTreeMap<Atom, BTreeSet<Atom>>,
     followed: Option<u64>,
 }
@@ -111,31 +115,24 @@ impl Filter {
                 if self.rows.get(&object).is_some_and(|rows| rows.is_empty()) {
                     self.rows.remove(&object);
                 }
-                if let Some(held) = held {
-                    if let Some(at) = held.at {
-                        self.unplace(at, &object, &update.key);
-                    }
-                    if self.shown(held.at) {
-                        self.give(&object, &held.row, false, rule, out, work);
+                if let Some(row) = held {
+                    match rule.at(&row) {
+                        Some(at) if !self.shown(Some(at)) => {
+                            self.waits_no_more(at, &object, &update.key);
+                        }
+                        _ => self.give(&object, &row, false, rule, out, work),
                     }
                 }
             }
             if let Some(new) = update.new {
                 let object = (rule.object)(&new);
-                let at = rule.at.map(|at| at(&new));
-                if let Some(at) = at {
-                    self.by_position
-                        .entry(at)
-                        .or_default()
-                        .insert((object.clone(), update.key.clone()));
+                match rule.at(&new) {
+                    Some(at) if !self.shown(Some(at)) => {
+                        self.waits(at, object.clone(), update.key.clone());
+                    }
+                    _ => self.give(&object, &new, true, rule, out, work),
                 }
-                if self.shown(at) {
-                    self.give(&object, &new, true, rule, out, work);
-                }
-                self.rows
-                    .entry(object)
-                    .or_default()
-                    .insert(update.key, Held { row: new, at });
+                self.rows.entry(object).or_default().insert(update.key, new);
             }
         }
     }
@@ -217,28 +214,40 @@ impl Filter {
         work: &mut ViewWork,
     ) {
         let before = self.followed.replace(position);
-        let crossed: Vec<(Atom, Atom)> = match before {
-            Some(was) if was == position => return,
-            Some(was) => self
-                .by_position
-                .range((
-                    Bound::Excluded(i128::from(was.min(position))),
-                    Bound::Included(i128::from(was.max(position))),
-                ))
-                .flat_map(|(_, rows)| rows.iter().cloned())
-                .collect(),
-            None => self
-                .by_position
-                .range((Bound::Excluded(i128::from(position)), Bound::Unbounded))
-                .flat_map(|(_, rows)| rows.iter().cloned())
-                .collect(),
-        };
-        let shows = before.is_some_and(|was| was < position);
-        for (object, key) in crossed {
-            if let Some(held) = self.rows.get(&object).and_then(|rows| rows.get(&key)) {
-                work.count_read(1);
-                self.give(&object, &held.row, shows, rule, out, work);
+        if rule.at.is_none() {
+            return;
+        }
+        if before.is_some_and(|was| was <= position) {
+            // Every row that waited up to the position comes.
+            let past = self.waiting.split_off(&(i128::from(position) + 1));
+            for (object, key) in mem::replace(&mut self.waiting, past)
+                .into_values()
+                .flatten()
+            {
+                if let Some(row) = self.rows.get(&object).and_then(|rows| rows.get(&key)) {
+                    work.count_read(1);
+                    self.give(&object, row, true, rule, out, work);
+                }
             }
+            return;
+        }
+        // Each row shown until now and written past the position waits for it.
+        let shown = |at: i128| before.is_none_or(|was| at <= i128::from(was));
+        let mut hidden = Vec::new();
+        for (object, rows) in &self.rows {
+            for (key, row) in rows {
+                work.count_read(1);
+                let Some(at) = rule.at(row).filter(|at| !self.shown(Some(*at))) else {
+                    continue;
+                };
+                if shown(at) {
+                    self.give(object, row, false, rule, out, work);
+                    hidden.push((at, object.clone(), key.clone()));
+                }
+            }
+        }
+        for (at, object, key) in hidden {
+            self.waits(at, object, key);
         }
     }
 
@@ -272,20 +281,27 @@ impl Filter {
         work: &mut ViewWork,
     ) {
         if let Some(rows) = self.rows.get(object) {
-            for held in rows.values() {
+            for row in rows.values() {
                 work.count_read(1);
-                if self.shown(held.at) {
-                    put(lift(viewer, &held.row), insert, rule, out);
+                if self.shown(rule.at(row)) {
+                    put(lift(viewer, row), insert, rule, out);
                 }
             }
         }
     }
 
-    fn unplace(&mut self, at: i128, object: &Atom, key: &Atom) {
-        if let Some(rows) = self.by_position.get_mut(&at) {
+    /// The row `key` of `object` waits for the position `at`.
+    fn waits(&mut self, at: i128, object: Atom, key: Atom) {
+        self.waiting.entry(at).or_default().insert((object, key));
+    }
+
+    /// The row `key` of `object`, which waited for the position `at`, has left the
+    /// table.
+    fn waits_no_more(&mut self, at: i128, object: &Atom, key: &Atom) {
+        if let Some(rows) = self.waiting.get_mut(&at) {
             rows.remove(&(object.clone(), key.clone()));
             if rows.is_empty() {
-                self.by_position.remove(&at);
+                self.waiting.remove(&at);
             }
         }
     }
@@ -314,6 +330,7 @@ fn put(lifted: Atom, insert: bool, rule: &FilterRule<'_>, out: &mut Changes) {
 mod tests {
     use super::{Filter, FilterRule};
     use crate::view_maintenance::{Atom, Changes, Update, ViewWork};
+    use alloc::collections::BTreeSet;
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -511,5 +528,103 @@ mod tests {
         let given = out.into_updates(&mut work);
         assert_eq!(given.len(), 1);
         assert_eq!(*given[0].new.as_ref().unwrap().part(0), Atom::Absent);
+    }
+
+    /// The rows a viewer of the project 10 is shown by what the filter gave it, taken
+    /// in as its changes come, each by its key.
+    #[derive(Default)]
+    struct Given(BTreeSet<i128>);
+
+    impl Given {
+        fn take_in(&mut self, out: Changes, work: &mut ViewWork) {
+            for update in out.into_updates(work) {
+                let key_of = |row: &Atom| row.at(&[1, 0]).as_integer();
+                if let Some(old) = &update.old {
+                    assert!(self.0.remove(&key_of(old)), "taken and not given");
+                }
+                if let Some(new) = &update.new {
+                    assert!(self.0.insert(key_of(new)), "given twice");
+                }
+            }
+        }
+    }
+
+    /// Ten tasks written at the positions 0 to 9, their keys as well: whatever
+    /// position the relations are followed to, and from, a viewer is shown those
+    /// written up to it. Only the rows that wait are held by their position, a row
+    /// that goes while it waits no longer does, and following forward reads the rows
+    /// it shows alone.
+    #[test]
+    fn only_the_rows_that_wait_are_held_by_their_position() {
+        let rule = FilterRule {
+            object: &object,
+            at: Some(&at),
+            key: &key,
+        };
+        let mut filter = Filter::new();
+        let mut work = ViewWork::default();
+        let mut out = Changes::new();
+        let viewer = Atom::Integer(7);
+        filter.grant(Atom::Integer(10), viewer, &rule, &mut out, &mut work);
+        filter.rows(
+            (0..10).map(|key| task(key, 10, key)).collect(),
+            &rule,
+            &mut out,
+            &mut work,
+        );
+        let mut given = Given::default();
+        given.take_in(out, &mut work);
+        assert_eq!(given.0, (0..10).collect(), "no relation is followed yet");
+        assert!(filter.waiting.is_empty());
+        for position in [4, 4, 7, 2, 9, 0, 3] {
+            let mut out = Changes::new();
+            filter.follow(position, &rule, &mut out, &mut work);
+            given.take_in(out, &mut work);
+            let position = i128::from(position);
+            assert_eq!(given.0, (0..=position).collect());
+            let waiting: Vec<i128> = filter.waiting.keys().copied().collect();
+            assert_eq!(waiting, (position + 1..10).collect::<Vec<_>>());
+        }
+
+        // The task written at 5 goes while it waits, and that at 1 while it is
+        // shown.
+        let mut out = Changes::new();
+        let gone = [1, 5].map(|key| {
+            let coming = task(key, 10, key);
+            Update {
+                old: coming.new,
+                new: None,
+                key: coming.key,
+            }
+        });
+        filter.rows(gone.into(), &rule, &mut out, &mut work);
+        given.take_in(out, &mut work);
+        assert_eq!(given.0, [0, 2, 3].into());
+        let (mut out, mut forward) = (Changes::new(), ViewWork::default());
+        filter.follow(6, &rule, &mut out, &mut forward);
+        // The tasks at 4 and 6, each read once and given to one viewer.
+        assert_eq!(forward.read, 4);
+        given.take_in(out, &mut work);
+        assert_eq!(given.0, [0, 2, 3, 4, 6].into());
+    }
+
+    /// A table that names no position has no row that waits, whatever the relations
+    /// are followed to, and following them reads none of it.
+    #[test]
+    fn a_table_of_no_position_waits_for_none() {
+        let rule = FilterRule {
+            object: &object,
+            at: None,
+            key: &key,
+        };
+        let mut filter = Filter::new();
+        let mut out = Changes::new();
+        let mut work = ViewWork::default();
+        filter.rows(vec![task(1, 10, 5)], &rule, &mut out, &mut work);
+        let mut following = ViewWork::default();
+        filter.follow(3, &rule, &mut out, &mut following);
+        filter.follow(1, &rule, &mut out, &mut following);
+        assert_eq!(following.read, 0);
+        assert!(filter.waiting.is_empty());
     }
 }
