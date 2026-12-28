@@ -12,9 +12,10 @@
 //! the group without it. So the body is printed in a module of the set no
 //! codec's gate covers, `shared_bodies` ([`MODULE`]), beside the codec modules,
 //! which each codec names it by as it names its siblings (`super::shared_bodies`).
-//! Its signature names no type of a codec of the group: a read of a view
-//! answers the fields it read as a value of a type of the module's own, and a
-//! write of a head is handed each field as its value.
+//! Its signature names no type of a codec of the group: a read of a view is
+//! handed the place of each field and stores it there, answering nothing
+//! (D4, second amendment of 2026-12-28), and a write of a head is handed each
+//! field as its value.
 //!
 //! The generation of each codec hands up the items of the module it names
 //! ([`SharedItem`], `generator::GeneratedOutput::shared`), each

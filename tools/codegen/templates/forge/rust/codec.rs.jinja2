@@ -1157,17 +1157,14 @@ impl{{ view_lifetime }} Default for {{ struct_name }}View{{ view_lifetime }} {
     embedded body, is read by its read into place, and its value read is that
     read into a place made of the view's default; any other view, a value of a
     few words, is read by its value read, and its read into place stores that
-    value whole. A view read by its table or by the one body of its shape stores
-    the value it builds (docs/adr/0180, D4; docs/adr/0225, D4).
+    value whole. A view read by its table stores the value it builds
+    (docs/adr/0180, D4). A view read by the one body of its shape is read into
+    its place, since that body writes each field into the place the view hands it
+    and answers nothing (docs/adr/0225, D4, amendment of 2026-12-28).
     Amendment of 2026-12-22: a view that keeps an entry of a chain in a field of
     its own (`view_kept`, docs/adr/0180, D6) holds a body of an entry for each,
     no value of a few words, and is read by its read into place too, the walk
-    keeping each entry in its field where the place stands. It is read so by the
-    one body of its shape as well where it hands that body the keep of the chain
-    (`view_shape.in_place`, docs/adr/0225, D4, amendment of 2026-12-26) or the
-    place of a body it embeds (amendment of 2026-12-28): what it keeps the walk
-    keeps in its place, the embedded body is read where it stands, and what the
-    body answers is stored there. #}
+    keeping each entry in its field where the place stands. #}
 {% set view_holds_ns = namespace(holds=(has_variant and not has_no_fields)) %}
 {% for field in wire_fields %}
 {% if field.view_embed_in_place_stmt is defined %}
@@ -1177,8 +1174,8 @@ impl{{ view_lifetime }} Default for {{ struct_name }}View{{ view_lifetime }} {
 {% if view_kept %}
 {% set view_holds_ns.holds = true %}
 {% endif %}
-{% set view_shape_in_place = view_shape is defined and view_shape.in_place %}
-{% set view_read_in_place = view_shape_in_place or (view_holds_ns.holds and not view_table_route and not (view_shape is defined)) %}
+{% set view_shaped = view_shape is defined %}
+{% set view_read_in_place = view_shaped or (view_holds_ns.holds and not view_table_route) %}
 #[allow(dead_code)]
 impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// A view with every field at its own type's [`Default`]: the destination
@@ -1223,7 +1220,13 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out{{ decode_forward_args_with_comma }}))
     }
 
-{% if view_read_in_place %}
+{% if view_shaped %}
+    /// Read the frame through `cursor`, the frame's reader, as a view: the
+    /// view's default read into by [`Self::read_into`], which hands the one body
+    /// of the views read alike with it the place of each field (docs/adr/0225,
+    /// D4, amendment of 2026-12-28). Every read is total, each refusal is
+    /// recorded in the reader and the first of them is the frame's verdict.
+{% elif view_read_in_place %}
     /// Read the frame through `cursor`, the frame's reader, as a view: the
     /// view's default read into by [`Self::read_into`], the one body of a view
     /// that holds a body, an arm of its variant or an embedded body, read where
@@ -1247,21 +1250,6 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
         let mut _out = Self::default();
         Self::read_into(cursor, &mut _out{{ decode_forward_args_with_comma }});
         _out
-    }
-{% elif view_shape is defined %}
-{# docs/adr/0225, D4, amendment of 2026-12-20: no read of this view reaches a
-   chain, and the views of its set read alike with it read by one body, a type
-   of the set's module of shared bodies handed no site and no hook. #}
-    ///
-    /// No read of this view reaches a chain, so no hook is shown an entry
-    /// (docs/adr/0195). The read is the one body of the views of its set read
-    /// alike with it, in the set's module of shared bodies (docs/adr/0225, D4
-    /// and D6); it answers the fields it read, which this view holds.
-    #[inline(always)]
-    pub fn read(cursor: &mut SceReader<{{ view_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) -> Self {
-        let {{ view_shape.path }} { {% for field in view_shape.fields %}{{ field.id }}, {% endfor %}{% for kept in view_kept %}{{ kept.id }}, {% endfor %}} =
-            {{ view_shape.path }}::read(cursor{{ decode_forward_args_with_comma }});
-        Self { {% for field in view_shape.fields %}{{ field.id }}, {% endfor %}{% for kept in view_kept %}{{ kept.id }}, {% endfor %}}
     }
 {% else %}
 {# docs/adr/0195: no read of this printed view reaches a chain, so no hook is
@@ -1290,37 +1278,7 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% endif %}
 
 {% for form in read_forms %}
-{% if not form and view_shape is defined and view_body_hooked and not view_shape_in_place %}
-{# docs/adr/0225, D4 and D6: the views of the set read alike with this one read
-   by one body, a type of the set's module of shared bodies that names nothing
-   of this module, which each view calls, handed the site of each of its
-   chains, and whose fields are this view's. The type is named by the digest of
-   its text, which this codec's generation hands up with its own text, so a
-   view whose read would differ names a type of another name, which its own
-   generation hands up. #}
-    /// [`Self::read`], each entry of every chain the frame holds, this view's
-    /// and those of every body it reads, shown to `_hook` right after the entry
-    /// is read (docs/adr/0130). What the hook refuses is the frame's refusal.
-    /// The read is the one body of the views of its set read alike with it, in
-    /// the set's module of shared bodies (docs/adr/0225, D4 and D6), handed
-    /// this view's sites; it answers the fields it read, which this view holds.
-{% if view_shape.asked %}
-    /// Other views of the shape keep an entry of a chain, so each hands the body
-    /// a keep of its own, and this one's keeps nothing (docs/adr/0225, D4,
-    /// amendment of 2026-12-26).
-{% endif %}
-    #[inline(always)]
-    pub fn read_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self {
-{% for field in fields %}
-{% if field.view_tlv_chain_handed_keep is defined %}
-        {{ field.view_tlv_chain_handed_keep }}
-{% endif %}
-{% endfor %}
-        let {{ view_shape.path }} { {% for field in view_shape.fields %}{{ field.id }}, {% endfor %}{% for kept in view_shape.kept %}{{ kept.id }}, {% endfor %}} =
-            {{ view_shape.path }}::read_with(cursor{{ decode_forward_args_with_comma }}{% for a in view_shape.arguments %}, {{ a.value }}{% endfor %}, _hook);
-        Self { {% for field in view_shape.fields %}{{ field.id }}, {% endfor %}{% for kept in view_kept %}{{ kept.id }}, {% endfor %}}
-    }
-{% elif not form and not view_body_hooked %}
+{% if not form and not view_body_hooked %}
     /// [`Self::read`], under the name every view reads with a chain hook
     /// (docs/adr/0130): no read of this view reaches a chain, so `_hook` is
     /// shown nothing and the read is one body whatever the hook
@@ -1333,9 +1291,15 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// [`Self::read`], each entry of every chain the frame holds, this view's
     /// and those of every body it reads, shown to `_hook` right after the entry
     /// is read (docs/adr/0130). What the hook refuses is the frame's refusal.
+{% if view_shaped %}
+    /// The view's default is read into by [`Self::read_into_with`], which hands
+    /// the one body of the views read alike with it the place of each field
+    /// (docs/adr/0225, D4, amendment of 2026-12-28).
+{% else %}
     /// The view's default is read into by [`Self::read_into_with`], the one
     /// body of a view that holds a body (docs/adr/0227, amendment of
     /// 2026-12-13), so no second copy of the body is printed here.
+{% endif %}
 {% if hot_body %}
     /// A body on the build's hot path reads the same body by
     /// [`Self::read_with{{ held_suffix }}`], held in place (docs/adr/0140).
@@ -1415,24 +1379,20 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
         Self::read_into_with(cursor, _out{{ decode_forward_args_with_comma }}, &mut ());
     }
 
-{% if view_shape_in_place %}
+{% if view_shaped %}
     /// [`Self::read_with`] into `_out`, the place the caller names
     /// (docs/adr/0227): the read is the one body of the views of its set read
     /// alike with it, in the set's module of shared bodies (docs/adr/0225, D4
-    /// and D6), handed this view's sites.
+    /// and D6), handed this view's sites and the place of each field of
+    /// `_out`, where it stores the field once and reads each body the view
+    /// embeds (docs/adr/0225, D4, amendment of 2026-12-28).
 {% if view_shape.asked %}
     /// Each entry the view keeps of a chain is kept by the walk in its field
     /// of `_out`, made none first, by the keep this view makes and hands the
     /// body (docs/adr/0225, D4, amendment of 2026-12-26).
 {% endif %}
-{% if view_shape.places %}
-    /// Each body the view embeds is read where it stands in `_out`, the place
-    /// this view hands the body, and each of its inputs the views of the shape
-    /// take from other places is handed as this one takes it (docs/adr/0225,
-    /// D4, amendment of 2026-12-28).
-{% endif %}
-    /// Each field the body answers is stored in `_out` once. On a refusal
-    /// `_out` holds what the reads made of the frame and is not to be read.
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
 {% if view_read_attr %}
     {{ view_read_attr }}
 {% endif %}
@@ -1467,10 +1427,6 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% if view_table_route %}
     /// The view is read by its table, which builds it as a value
     /// (docs/adr/0180, D4).
-{% elif view_shape is defined %}
-    /// The view is read by the one body of the views of its set read alike
-    /// with it, in the set's module of shared bodies (docs/adr/0225, D4 and
-    /// D6), which builds it as a value.
 {% else %}
     /// The view holds no body: it is a value of a few words, and its value read
     /// is its one body (docs/adr/0128; docs/adr/0227, amendment of
@@ -1479,7 +1435,7 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     #[inline(always)]
 {% endif %}
     pub fn read_into_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) {
-{% if view_shape_in_place %}
+{% if view_shaped %}
 {% for field in fields %}
 {% if field.view_tlv_chain_handed_keep is defined %}
 {% if field.view_tlv_chain_kept_slots_in_place is defined %}
@@ -1488,14 +1444,7 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
         {{ field.view_tlv_chain_handed_keep }}
 {% endif %}
 {% endfor %}
-        let {{ view_shape.path }} { {% for field in view_shape.fields %}{{ field.id }}, {% endfor %}{% for kept in view_shape.kept %}{{ kept.id }}, {% endfor %}} =
-            {{ view_shape.path }}::read_with(cursor{{ decode_forward_args_with_comma }}{% for a in view_shape.arguments %}, {{ a.value }}{% endfor %}, _hook);
-{% for field in view_shape.fields %}
-        _out.{{ field.id }} = {{ field.id }};
-{% endfor %}
-{% for kept in view_shape.kept %}
-        _out.{{ kept.id }} = {{ kept.id }};
-{% endfor %}
+        {{ view_shape.path }}::read_into_with(cursor{{ decode_forward_args_with_comma }}{% for a in view_shape.arguments %}, {{ a.value }}{% endfor %}, _hook);
 {% elif view_read_in_place %}
 {% with view_decode = true, view_in_place = true, site_suffix = "" %}
 {% include '_macros/forge_rust_codec_decode_body.jinja2' %}
@@ -1505,16 +1454,14 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% endif %}
     }
 {% else %}
-{% if view_shape_in_place %}
+{% if view_shaped %}
     /// [`Self::read`] into `_out`, the place the caller names
     /// (docs/adr/0227): the read is the one body of the views of its set read
     /// alike with it, in the set's module of shared bodies (docs/adr/0225, D4
-    /// and D6). Each body the view embeds is read where it stands in `_out`, the
-    /// place this view hands the body, and each of its inputs the views of the
-    /// shape take from other places is handed as this one takes it
-    /// (docs/adr/0225, D4, amendment of 2026-12-28); each field the body answers
-    /// is stored there once. On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
+    /// and D6), handed the place of each field of `_out`, where it stores the
+    /// field once and reads each body the view embeds (docs/adr/0225, D4,
+    /// amendment of 2026-12-28). On a refusal `_out` holds what the reads made
+    /// of the frame and is not to be read.
     ///
     /// No read of this view reaches a chain, so no hook is shown an entry
     /// (docs/adr/0195).
@@ -1522,11 +1469,7 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     {{ view_read_attr }}
 {% endif %}
     pub fn read_into(cursor: &mut SceReader<{{ view_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) {
-        let {{ view_shape.path }} { {% for field in view_shape.fields %}{{ field.id }}, {% endfor %}} =
-            {{ view_shape.path }}::read(cursor{{ decode_forward_args_with_comma }}{% for a in view_shape.arguments %}, {{ a.value }}{% endfor %});
-{% for field in view_shape.fields %}
-        _out.{{ field.id }} = {{ field.id }};
-{% endfor %}
+        {{ view_shape.path }}::read_into(cursor{{ decode_forward_args_with_comma }}{% for a in view_shape.arguments %}, {{ a.value }}{% endfor %});
     }
 {% elif view_read_in_place %}
     /// [`Self::read`] into `_out`, the place the caller names
@@ -1559,17 +1502,6 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% with view_decode = true, view_in_place = true, site_suffix = "" %}
 {% include '_macros/forge_rust_codec_decode_body.jinja2' %}
 {% endwith %}
-    }
-{% elif view_shape is defined %}
-    /// [`Self::read`] into `_out`, the place the caller names
-    /// (docs/adr/0227): the view is read by the one body of the views of its
-    /// set read alike with it, in the set's module of shared bodies
-    /// (docs/adr/0225, D4 and D6), which builds it as a value, stored whole
-    /// here. On a refusal `_out` holds what the reads made of the frame and is
-    /// not to be read.
-    #[inline(always)]
-    pub fn read_into(cursor: &mut SceReader<{{ view_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) {
-        *_out = Self::read(cursor{{ decode_forward_args_with_comma }});
     }
 {% else %}
     /// [`Self::read`] into `_out`, the place the caller names

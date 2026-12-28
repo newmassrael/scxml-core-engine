@@ -636,20 +636,19 @@ impl<'a> CodecWalksOneAView<'a> {
         cursor.read_frame(Self::read)
     }
 
-    /// [`Self::decode`] into a destination the caller owns: the view its one
-    /// read builds, stored there ([`Self::read_into`], docs/adr/0227). On
-    /// `Err`, `_out` holds what the reads made of the frame and is not to be
-    /// read.
+    /// [`Self::decode`] into a destination the caller owns, read where it
+    /// stands ([`Self::read_into`]): no view is built elsewhere and copied in
+    /// (docs/adr/0227). On `Err`, `_out` holds what the reads made of the
+    /// frame and is not to be read.
     pub fn decode_into(cursor: &mut SceCursor<'a>, _out: &mut Self) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out))
     }
 
-    /// Read the frame through `cursor`, the frame's reader, as a view built
-    /// once from what its reads return (docs/adr/0128): a view is a value of a
-    /// few words, so no field of it is written first with a default and then
-    /// with what the frame says, and no arm's body is installed before it is
-    /// read. Every read is total, each refusal is recorded in the reader and the
-    /// first of them is the frame's verdict.
+    /// Read the frame through `cursor`, the frame's reader, as a view: the
+    /// view's default read into by [`Self::read_into`], which hands the one body
+    /// of the views read alike with it the place of each field (docs/adr/0225,
+    /// D4, amendment of 2026-12-28). Every read is total, each refusal is
+    /// recorded in the reader and the first of them is the frame's verdict.
     pub fn read(cursor: &mut SceReader<'a>) -> Self {
         Self::read_with(cursor, &mut ())
     }
@@ -657,14 +656,13 @@ impl<'a> CodecWalksOneAView<'a> {
     /// [`Self::read`], each entry of every chain the frame holds, this view's
     /// and those of every body it reads, shown to `_hook` right after the entry
     /// is read (docs/adr/0130). What the hook refuses is the frame's refusal.
-    /// The read is the one body of the views of its set read alike with it, in
-    /// the set's module of shared bodies (docs/adr/0225, D4 and D6), handed
-    /// this view's sites; it answers the fields it read, which this view holds.
-    #[inline(always)]
+    /// The view's default is read into by [`Self::read_into_with`], which hands
+    /// the one body of the views read alike with it the place of each field
+    /// (docs/adr/0225, D4, amendment of 2026-12-28).
     pub fn read_with<H: CodecWalksOneAHook<'a>>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
-        let super::shared_bodies::ShapedViewB8419E610A6F7F5B { kind, extensions, trailer, } =
-            super::shared_bodies::ShapedViewB8419E610A6F7F5B::read_with(cursor, CODEC_WALKS_ONE_A_EXTENSIONS_SITE_RULE, _hook);
-        Self { kind, extensions, trailer, }
+        let mut _out = Self::default();
+        Self::read_into_with(cursor, &mut _out, _hook);
+        _out
     }
 
     /// [`Self::read_into_with`] with `()` for the hook, which is shown
@@ -674,16 +672,15 @@ impl<'a> CodecWalksOneAView<'a> {
     }
 
     /// [`Self::read_with`] into `_out`, the place the caller names
-    /// (docs/adr/0227): the view its one read builds, stored whole. On a
-    /// refusal `_out` holds what the reads made of the frame and is not to
-    /// be read.
-    ///
-    /// The view is read by the one body of the views of its set read alike
-    /// with it, in the set's module of shared bodies (docs/adr/0225, D4 and
-    /// D6), which builds it as a value.
-    #[inline(always)]
+    /// (docs/adr/0227): the read is the one body of the views of its set read
+    /// alike with it, in the set's module of shared bodies (docs/adr/0225, D4
+    /// and D6), handed this view's sites and the place of each field of
+    /// `_out`, where it stores the field once and reads each body the view
+    /// embeds (docs/adr/0225, D4, amendment of 2026-12-28).
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
     pub fn read_into_with<H: CodecWalksOneAHook<'a>>(cursor: &mut SceReader<'a>, _out: &mut Self, _hook: &mut H) {
-        *_out = Self::read_with(cursor, _hook);
+        super::shared_bodies::ShapedView47C38E595EB18C3C::read_into_with(cursor, CODEC_WALKS_ONE_A_EXTENSIONS_SITE_RULE, &mut _out.kind, &mut _out.extensions, &mut _out.trailer, _hook);
     }
 
     /// [`Self::decode_into`] with each chain entry shown to `hook`

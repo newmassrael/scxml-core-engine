@@ -68,7 +68,8 @@
   codec stood at the place).
 - Amended: 2026-12-28 (D4: two views are of one shape where their fields agree in order, type and gate; where an input
   of a codec they embed comes from, and the place that codec is read into, are handed to the shape's read; at a
-  downstream consumer's request for one read of its declarations of a key expression and of a token).
+  downstream consumer's request for one read of its declarations of a key expression and of a token). Amended the same
+  day: the place of every field is, and the read answers nothing, for the stack a value read asks of its caller.
 - Amended: 2026-12-26 (D4 and D6: arms that know other identities are read by one body; what a chain knows and what a
   view keeps of it are handed to the shape's read, and a read that names a codec some builds leave out is shared by
   none, at a downstream consumer's request for one read of its undeclarations alike). Amended 2026-12-27: what the
@@ -442,9 +443,10 @@ of one shape are two sites of one read, and the read is out of line for them as 
 - **The place of an embedded codec is handed too**, a borrow of the field of the view that holds it, and the read reads
   the codec there. The read answered it by value before, and each view moved it into place, which is what docs/adr/0227
   keeps every other view that holds a body from doing. A view whose shape hands such a place is read into its place
-  through the shape's read, as one that hands a keep is. What the read answers is the fields it read besides.
-- **Nothing rests on two views being laid out alike.** Each hands borrows of its own fields and stores what the read
-  answers in them; the read names no type of theirs.
+  through the shape's read, as one that hands a keep is. (Since the second amendment of the day, below, the place of
+  every field is handed, and the read answers nothing.)
+- **Nothing rests on two views being laid out alike.** Each hands borrows of its own fields; the read names no type of
+  theirs.
 - **What it costs.** A view that shares its read hands it three bytes for each input that differs and one address for
   each codec it embeds, and the read shifts a field by a number it was handed where it shifted it by one of its text.
 - **What it buys**, on the images of the amendment of 2026-12-27, in bytes of code, which the test holds them at since.
@@ -467,6 +469,32 @@ of one shape are two sites of one read, and the read is out of line for them as 
   | the declaration, its build naming none | 800 | 448 |
   | one declaration alone | 368 | 304 |
   | one undeclaration alone | 320 | 320 |
+
+Second amendment of 2026-12-28: what the read answered besides, the fields that hold no body, it answered as a value,
+a struct of the module each view took apart and stored in its own fields. An answer that does not fit the registers is
+written where the caller says, so each site of such a read held a slot for it beside the view, and an arm that embeds
+nothing and keeps nothing, which docs/adr/0227 made of that value, held the whole view twice. The frame of the function
+that reads a declaration is what a stack is sized by, and a consumer's grew by such a slot.
+
+**The read stores each field where the view that calls it holds it, and answers nothing.** It is handed a borrow of
+every field of the view, the entries a view keeps that no keep it hands is made over among them, in the order the
+document states the fields, and its type is a name alone (`pub(super) struct ShapedView<DIGEST>;`). So a view of a shape
+is read into its place whatever it holds, its value read is that read into its default, and a body its set reads so is
+read where it stands and made of no value (docs/adr/0227, amendment of 2026-12-28).
+
+- **Every field, and not the wide ones alone.** A number answered in a register would spare its address. Two numbers
+  and a list are what the reads of a declaration answer, so any answer in registers would have to be told apart by
+  width for each target, a fact of the machine the generator does not have. It was not measured.
+- **What it costs.** One address for each field: the frame of the read itself is up to 16 bytes larger. The default of
+  an arm that embeds nothing and keeps nothing is made again before it is read, as every other arm's is.
+- **What it buys**, on the same images, code and frame in bytes, which the test holds them at since:
+
+  | what the image reads | code before | code after | frame before | frame after |
+  |---|---:|---:|---:|---:|
+  | the declaration, its build naming a chain | 6,007 | 5,855 | 480 | 448 |
+  | the declaration, its build naming none | 5,494 | 5,391 | 448 | 384 |
+  | one declaration alone | 2,668 | 2,639 | 304 | 256 |
+  | one undeclaration alone | 2,682 | 2,653 | 320 | 272 |
 
 What a read answers does not move: the values, the first refusal and its place among the others, and the entries a hook
 is shown, in their order.
@@ -527,10 +555,10 @@ set's module is every item its codecs hand up, each once by its name, in the ord
 prints a body another reads, so no codec's build needs another codec's module, whatever feature gates it.
 
 The body's signature names nothing of a codec of the group. A read of views (D4) is a type of the module,
-`ShapedView<DIGEST>`, whose fields are the fields the read reads at the types each view holds them at, and whose
-`read_with` is the read: each view destructures what it answers into its own view. Its hook is bounded by the
-bounds of the view's hook trait (`ChainHook` of each chain's entry and the hook trait of each codec the read hands
-its hook to), each named by its codec's path, which every hook of the view's own trait meets; a view whose trait
+`ShapedView<DIGEST>`, a name that holds no field, whose `read_into_with` (`read_into` where no read of the views
+reaches a chain) is the read: each view hands it the place of each of its own fields, at the types the view holds them
+at, and the read stores each there (second amendment of 2026-12-28 of D4). Its hook is bounded by the bounds of the
+view's hook trait (`ChainHook` of each chain's entry and the hook trait of each codec the read hands its hook to), each named by its codec's path, which every hook of the view's own trait meets; a view whose trait
 asks for a codec through a trait of its own module, a codec its build compiles under a feature, shares no read. A
 write of heads (D5) is a free function, `write_shaped_<digest>`, handed each field as its value.
 
@@ -1806,7 +1834,10 @@ whichever codec stood at the place. No byte a codec reads or writes moves.
   declarations are one shape, though the header of a resource's holds no flag for the side of its wire expression:
   each hands the one read the place its expression stands at and what says its side, and none the input they take
   alike, and each value of the two bits of a header reads the expression by the side that arm's own document says, into
-  a place that held the other.
+  a place that held the other. By the second amendment of that day neither read answers a value, each view hands it the
+  place of every field, and the declaration reads each of the eight arms where its view holds it, in every build that
+  prints them; an arm its build reads by a table is made of its value read
+  (`an_arm_its_build_reads_by_a_table_is_made_of_its_value_read`).
 - `sce-build/src/forge/shared_view_reads.rs`, `tests` (D4, amendment of 2026-12-28): codecs that take an embedded
   codec's tag from one bit of their header, from another and from none are one shape, whatever flags no read reads
   their headers hold; one that takes it from another field, and two whose gates ask other bits, are of others; and
@@ -2066,7 +2097,9 @@ whichever codec stood at the place. No byte a codec reads or writes moves.
   they embed comes from, or but for a flag no read of them reads, moves (D4, amendment of 2026-12-28): the module of
   shared bodies gains the one body and each such view reads by it. So does one whose set shares a read of a view that
   embeds a codec: the read takes the place of that codec and answers no field of it, and the view is read into its
-  place through it. No view's type, no function a consumer calls and no answer of one moves.
+  place through it. By the second amendment of that day every set that shares a read of a view moves: the read takes
+  the place of every field and answers nothing, and the view is read into its place through it. No view's type, no
+  function a consumer calls and no answer of one moves.
 - Every generated Rust codec whose document names a set that reads a body by a codec moves (D7, seventeenth amendment):
   the body is `SetBody::of` its chain's bodies.
 - Every generated Rust codec with a chain moves (D7, sixteenth amendment): its site's constant is a number, its rule

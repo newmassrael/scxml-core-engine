@@ -40,8 +40,9 @@
 
     `shaped_read` is set by the one body of the views of a set read alike
     (`forge/rust/shared_view.rs.jinja2`, docs/adr/0225, D4): a chain is read by
-    the rule of the site the calling view hands it, and an embedded body where
-    that view says it stands, so neither statement names the codec. -#}
+    the rule of the site the calling view hands it, an embedded body where that
+    view says it stands, and each field is stored in the place the view hands
+    (`placed_store`), so no statement names the codec. -#}
 {#- One field of the positional prefix, bound to its own local. An
     enum-typed field travels on the wire as the enum's carrier, so
     `decode_expr` reads that carrier and the enum's own conversion
@@ -155,11 +156,9 @@
     `Maybe` of it (docs/adr/0180, D2), or the expression a group is built by,
     and each entry it keeps of a chain, the local the chain's scan kept it in
     (`kept_entries`, the view's `view_kept`, `view_tlv_chain_kept_slots`,
-    docs/adr/0180, D6; for the one body of a shape, those no view of it keeps by
-    a keep it hands the body, docs/adr/0225, D4, amendment of 2026-12-26). A group's
-    construction holds what the gates the reads found say of its elements, which
-    a frame the reader refused need not, so a refused frame is the view's
-    default; the verdict is the reader's. #}
+    docs/adr/0180, D6). A group's construction holds what the gates the reads
+    found say of its elements, which a frame the reader refused need not, so a
+    refused frame is the view's default; the verdict is the reader's. #}
 {% macro view_literal(fields, kept_entries, with_body) %}
 {% set grouped = namespace(any=false) %}
 {% for field in fields %}{% if field.view_assign_expr is defined or field.assign_expr is defined %}{% set grouped.any = true %}{% endif %}{% endfor %}
@@ -218,6 +217,18 @@
 {% else %}
         _out.{{ field.id }} = {{ field.id }};
 {% endif %}
+{% endfor %}
+{% endmacro %}
+{#- The fields of the one body of a shape, and the entries it keeps of a chain
+    no view hands a keep of, each stored in the place the calling view hands for
+    it (`place`, docs/adr/0225, D4, amendment of 2026-12-28). A body the views
+    embed is in its place already. No view of a shape holds a group. #}
+{% macro placed_store(fields, kept_entries) %}
+{% for field in fields %}
+        *{{ field.place }} = {{ field.id }}{% if field.view_maybe_type is defined %}.into(){% endif %};
+{% endfor %}
+{% for kept in kept_entries %}
+        *{{ kept.place }} = _kept_{{ kept.id }};
 {% endfor %}
 {% endmacro %}
 {#- The eager form's store of what its statements read into locals: a group
@@ -652,7 +663,9 @@
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if view_decode and view_in_place %}
+{% if shaped_read %}
+{{ placed_store(fields, view_kept) }}
+{% elif view_decode and view_in_place %}
 {{ view_store(fields) }}
 {% elif view_decode %}
 {# A view builds the chain of a membership over its bytes (docs/adr/0065 §6 R6a). #}

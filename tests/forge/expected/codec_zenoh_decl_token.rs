@@ -587,11 +587,10 @@ impl<'a> CodecZenohDeclTokenView<'a> {
     }
 
     /// Read the frame through `cursor`, the frame's reader, as a view: the
-    /// view's default read into by [`Self::read_into`], the one body of a view
-    /// that holds a body, an arm of its variant or an embedded body, read where
-    /// it stands (docs/adr/0227, amendment of 2026-12-13). Every read is total,
-    /// each refusal is recorded in the reader and the first of them is the
-    /// frame's verdict.
+    /// view's default read into by [`Self::read_into`], which hands the one body
+    /// of the views read alike with it the place of each field (docs/adr/0225,
+    /// D4, amendment of 2026-12-28). Every read is total, each refusal is
+    /// recorded in the reader and the first of them is the frame's verdict.
     pub fn read(cursor: &mut SceReader<'a>, n: u8) -> Self {
         let mut _out = Self::default();
         Self::read_into(cursor, &mut _out, n);
@@ -610,19 +609,15 @@ impl<'a> CodecZenohDeclTokenView<'a> {
     /// [`Self::read`] into `_out`, the place the caller names
     /// (docs/adr/0227): the read is the one body of the views of its set read
     /// alike with it, in the set's module of shared bodies (docs/adr/0225, D4
-    /// and D6). Each body the view embeds is read where it stands in `_out`, the
-    /// place this view hands the body, and each of its inputs the views of the
-    /// shape take from other places is handed as this one takes it
-    /// (docs/adr/0225, D4, amendment of 2026-12-28); each field the body answers
-    /// is stored there once. On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
+    /// and D6), handed the place of each field of `_out`, where it stores the
+    /// field once and reads each body the view embeds (docs/adr/0225, D4,
+    /// amendment of 2026-12-28). On a refusal `_out` holds what the reads made
+    /// of the frame and is not to be read.
     ///
     /// No read of this view reaches a chain, so no hook is shown an entry
     /// (docs/adr/0195).
     pub fn read_into(cursor: &mut SceReader<'a>, _out: &mut Self, n: u8) {
-        let super::shared_bodies::ShapedView29090264821EE67C { id, } =
-            super::shared_bodies::ShapedView29090264821EE67C::read(cursor, n, &mut _out.wireexpr);
-        _out.id = id;
+        super::shared_bodies::ShapedViewAB5770506EF17862::read_into(cursor, n, &mut _out.id, &mut _out.wireexpr);
     }
 
     /// [`Self::read_into`], under the name every view reads into its place

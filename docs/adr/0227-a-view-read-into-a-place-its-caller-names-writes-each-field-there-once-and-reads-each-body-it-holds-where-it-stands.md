@@ -33,6 +33,8 @@
   own form held in place; the entry points are unchanged.
 - Amended 2026-12-27 (section "Amendment of 2026-12-27" below): a body whose view its set reads by the one body of its
   shape, and that keeps no entry of a chain, is made where it stands of that read, with no default of it made first.
+- Amended 2026-12-28 (section "Amendment of 2026-12-28" below): that amendment is withdrawn. The one body of a shape
+  answers no value since docs/adr/0225, D4, second amendment of 2026-12-28, and a body it reads is read where it stands.
 - Related: ADR 0049 (a decoded codec is a view over its wire bytes), ADR 0081 (a codec is planned once and each
   backend prints the plan), ADR 0130 (a view's chain hook), ADR 0137 (a body read is placed by its sites), ADR 0140
   (hotness is a property of a site; forms held in place), ADR 0195 (a view no read of which reaches a chain is read by
@@ -504,6 +506,8 @@ of the arm before them were 154 to 167 bytes of the dispatcher's read.
 
 ### Decision
 
+(The first and the fourth point are withdrawn by the amendment of 2026-12-28 below.)
+
 - **A body its shape's one body reads is made where it stands of that read**, as the amendment of 2026-12-18 decided for
   a body of a value read by its model: an arm `_out.body = V::Arm(BodyView::read_with(cursor, .., _hook))`, the default
   arm with its tag beside the body, a gated body `_out.x.set(BodyView::read_with(cursor, .., _hook))`. The one body
@@ -544,10 +548,48 @@ of the arm before them were 154 to 167 bytes of the dispatcher's read.
 
 - `sce-build/tests/a_set_reads_the_arms_of_one_shape_by_one_body.rs`: an arm and a gated body that embed a body, of a
   shape its set shares and of one of its own, and one that is its own view, are read into their places, generated as a
-  set and alone alike (`a_place_that_holds_a_body_is_read_alike_whatever_its_set_shares`); an arm that keeps an entry is
-  read where it stands in every build (`the_arms_of_one_shape_share_one_body_in_every_build`).
+  set and alone alike (`a_body_that_embeds_one_is_read_where_it_stands_whatever_its_set_shares`); an arm that keeps an
+  entry is read where it stands in every build (`the_arms_of_one_shape_share_one_body_in_every_build`).
 - `sce-build/tests/arms_that_know_other_identities_are_read_by_one_body.rs`: every arm of the two shapes is read where
   it stands but the undeclaration that keeps no body, which is made of the read; every arm's frames are read as before.
+
+## Amendment of 2026-12-28: a body its shape's one body reads is read where it stands
+
+### Context
+
+The amendment of 2026-12-27 made an arm of the value its shape's one body answers, to spare the arm's default and the
+test of the arm before it. The value has to be somewhere before it is moved to where the arm stands, and that place is
+in the frame of the function that holds the view already: one for each such read the compiler gives no shared place. A
+downstream consumer whose images are held to their stack measured it: the frame of the function that reads its
+declaration grew from 480 to 800 bytes, the peak of a session's first message by 144 and that of one of its scenes by
+304, while the code fell. Since docs/adr/0225, D4, amendment of 2026-12-28, the arms that embed a body are read where
+they stand; the one that embeds nothing and keeps nothing was still made of a value.
+
+### Decision
+
+- **The one body of a shape stores each field where the view that calls it holds it, and answers nothing**
+  (docs/adr/0225, D4, second amendment of 2026-12-28). A body it reads is read where its place stands, as one that holds a body is: an
+  arm the place does not hold is made of its default first, and a gated body made present so.
+- **A body read by its value read is one of a view that holds no body, that no other view of its set is read alike
+  with, or that the build reads by a table**: the final arm of a declaration, a shape of its own. What the codec is
+  says the first (`CodecModel::view_is_read_by_value`); its set and its build say the rest, which the parent asks of
+  the build as the codec's own generation does (`rust_read_by_value`). A table's walker answers a value, and such a
+  body is made of it.
+
+### Consequences
+
+- What each read accepts, its refusals and their order are unchanged. A destination that holds the arm already is read
+  over where it stands, every field written.
+- The default of an arm that embeds nothing and keeps nothing is written before the arm is read again. On the images of
+  docs/adr/0225, D4, that is paid for by what the sites no longer hold: each image is smaller, by 29 to 152 bytes, and
+  the frame of each reader too, by 32 to 64.
+
+### How the result is held
+
+- `sce-build/tests/a_no_heap_image_reads_its_declarations_in_a_held_size.rs` holds the code and the frame of each image.
+- `sce-build/tests/arms_that_know_other_identities_are_read_by_one_body.rs`: every arm of a shape is read where it
+  stands, the final one made of its value read, and one its build reads by a table made of that
+  (`an_arm_its_build_reads_by_a_table_is_made_of_its_value_read`).
 
 ## Amendment of 2026-12-26: a view on a build's hot path is read into its place by a form held there
 

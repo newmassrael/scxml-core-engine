@@ -187,7 +187,8 @@ fn the_views_of_one_shape_are_read_by_one_body() {
         let code = flat(set.code(name));
         assert!(
             code.contains(&format!(
-                "super::shared_bodies::{body}::read_with(cursor, {site}_RULE, _hook)"
+                "super::shared_bodies::{body}::read_into_with(cursor, {site}_RULE, \
+                 &mut _out.header, &mut _out.id, &mut _out.extensions, _hook)"
             )) && code.contains(&format!("::ChainSiteRule::new({site}, ")),
             "{name} does not read by the body of its shape with the rule of its own site:\n{code}"
         );

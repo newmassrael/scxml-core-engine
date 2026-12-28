@@ -277,8 +277,8 @@ fn one_body_of(set: &GeneratedSet, names: &[&str], build: &str) -> String {
 /// Turns red where `generator.rs` gives a view a shape only where its read
 /// reaches a chain (`view_shape` under `codec_self_view_reaches_chain`), or
 /// where `shared_view.rs.jinja2` or `codec.rs.jinja2` print the read of a
-/// view that reaches no chain otherwise than one body each calls, or the body
-/// answers an expression it could read where the view holds it.
+/// view that reaches no chain otherwise than one body each calls, or where the
+/// body answers a field it could store where the view holds it.
 #[test]
 fn the_arms_of_the_declaration_of_one_shape_are_read_by_one_body() {
     let dir = tempfile::tempdir().expect("a scratch folder");
@@ -319,7 +319,7 @@ fn the_arms_of_the_declaration_of_one_shape_are_read_by_one_body() {
     }
     let module = flat(set.shared_without_names());
     assert!(
-        module.contains("pub(super) fn read(cursor: &mut SceReader<")
+        module.contains("pub(super) fn read_into(cursor: &mut SceReader<")
             && !module.contains("_hook: &mut H")
             && !module.contains("codec_zenoh_undecl")
             && !module.contains("CodecZenohUndecl")
@@ -335,28 +335,34 @@ fn the_arms_of_the_declaration_of_one_shape_are_read_by_one_body() {
         let code = flat(set.code(name));
         assert!(
             code.contains(&format!(
-                "super::shared_bodies::{undeclared}::read(cursor, z, &mut _out.ext_keyexpr)"
+                "super::shared_bodies::{undeclared}::read_into(cursor, z, &mut _out.id, \
+                 &mut _out.ext_keyexpr)"
             )),
             "{name} does not read by the body of its shape:\n{code}"
         );
     }
-    // The wire expression a declaration embeds is read where it stands in the
-    // view, whose place the view hands the body (docs/adr/0225, D4, amendment
-    // of 2026-12-28), so the body answers the identifier alone, which borrows
-    // nothing.
+    // Each field stands in the view, whose place the view hands the body
+    // (docs/adr/0225, D4, amendment of 2026-12-28): the identifier is stored
+    // there and the wire expression read there, so the body answers nothing.
+    for body in [&undeclared, &declared_by] {
+        assert!(
+            module.contains(&format!("pub(super) struct {body};")),
+            "the read {body} holds fields of its own:\n{module}"
+        );
+    }
     assert!(
-        module.contains(&format!(
-            "pub(super) struct {declared_by} {{ pub(super) id: u32, }}"
-        )),
-        "the declarations' read answers other than the identifier:\n{module}"
+        !module.contains("-> Self") && module.contains("*_place_id = id;"),
+        "a read of the module answers a value, or does not store the identifier in its \
+         place:\n{module}"
     );
     for name in ["codec_zenoh_decl_subscriber", "codec_zenoh_decl_token"] {
         let code = flat(set.code(name));
         assert!(
             code.contains(&format!(
-                "super::shared_bodies::{declared_by}::read(cursor, n, &mut _out.wireexpr)"
+                "super::shared_bodies::{declared_by}::read_into(cursor, n, &mut _out.id, \
+                 &mut _out.wireexpr)"
             )),
-            "{name} does not hand the body of its shape the place of its expression:\n{code}"
+            "{name} does not hand the body of its shape the place of its fields:\n{code}"
         );
     }
     for name in [
@@ -376,8 +382,8 @@ fn the_arms_of_the_declaration_of_one_shape_are_read_by_one_body() {
 /// read by the bodies of their shapes.
 ///
 /// Turns red where `shared_view.rs.jinja2` prints a read that reaches no chain
-/// with a name it does not carry, or where `codec.rs.jinja2` builds a view of
-/// fields the one body does not answer.
+/// with a name it does not carry, or where `codec.rs.jinja2` hands the one
+/// body a place of another type than the one it stores.
 #[test]
 fn the_declaration_set_compiles_with_its_arms_read_by_one_body() {
     if !rustc_present() {
@@ -459,8 +465,8 @@ fn holder() -> (String, String) {
     )
 }
 
-/// A place that holds a body is read into where it stands by what the body's
-/// codec is, whatever its set shares: each arm of the tree's declaration embeds
+/// A place that holds a body that embeds one is read into where it stands by
+/// what the body's codec is, whatever its set shares: each arm of the tree's declaration embeds
 /// a body, so none is made of a value read, in a set that reads the arms of a
 /// shape by one body, which the view hands the place of the embedded one
 /// (docs/adr/0225, D4, amendment of 2026-12-28), as where each document is
@@ -471,10 +477,9 @@ fn holder() -> (String, String) {
 ///
 /// Turns red where `CodecModel::view_is_read_by_value` answers `true` for a
 /// codec that embeds a body, whose default is then made in a value its place
-/// does not hold, or where the generator asks a codec's set as well whether its
-/// view is read by value.
+/// does not hold.
 #[test]
-fn a_place_that_holds_a_body_is_read_alike_whatever_its_set_shares() {
+fn a_body_that_embeds_one_is_read_where_it_stands_whatever_its_set_shares() {
     let documents: Vec<(String, String)> = DECLARATION_SET
         .iter()
         .copied()
@@ -609,8 +614,8 @@ fn the_arms_of_one_shape_share_one_body_in_every_build() {
             let site = format!("{}_EXTENSIONS_SITE_RULE", name.to_ascii_uppercase());
             assert!(
                 code.contains(&format!(
-                    "super::shared_bodies::{body}::read_with(cursor, z, {site}, \
-                     &mut _keep_extensions, _hook)"
+                    "super::shared_bodies::{body}::read_into_with(cursor, z, {site}, \
+                     &mut _keep_extensions, &mut _out.id, &mut _out.extensions, _hook)"
                 )),
                 "{name} does not read by the body of its shape with the rule of its own site \
                  and its own keep ({build}):\n{code}"

@@ -56,7 +56,9 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if view_decode and view_in_place %}
+{% if shaped_read %}
+{{ placed_store(fields, view_kept) }}
+{% elif view_decode and view_in_place %}
 {{ view_store(fields) }}
 {% elif view_decode %}
 {# A view builds the chain of a membership over its bytes (docs/adr/0065 §6 R6a). #}''',
@@ -72,7 +74,9 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if view_decode and view_in_place %}
+{% if shaped_read %}
+{{ placed_store(fields, view_kept) }}
+{% elif view_decode and view_in_place %}
 {{ view_store(fields) }}
 {% elif view_decode %}
 {# A view builds the chain of a membership over its bytes (docs/adr/0065 §6 R6a). #}''')

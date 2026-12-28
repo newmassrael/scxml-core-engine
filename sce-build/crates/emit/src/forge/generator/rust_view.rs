@@ -56,14 +56,6 @@ pub(super) fn view_lifetime(borrowed: bool) -> &'static str {
     }
 }
 
-/// Whether the type `ty`, as a view of a generated unit states it, names the
-/// lifetime of the frame a view borrows from ([`view_lifetime`]).
-pub(super) fn names_the_frame(ty: &str) -> bool {
-    ty.match_indices("'a").any(|(at, name)| {
-        !ty[at + name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-    })
-}
-
 /// Whether the view of the codec imported as `alias` is read by its value
 /// read, which a read into a place stores there whole
 /// ([`CodecModel::view_is_read_by_value`]). A view read in place holds such a
@@ -1981,10 +1973,11 @@ pub(super) fn chain_keep_param(field: &str) -> String {
 }
 
 /// The parameter the one body of the views a set reads alike is handed the
-/// place of the body the views embed as `field` by, a borrow of the field of
-/// the view that calls it (docs/adr/0225, D4, amendment of 2026-12-28):
-/// `_place_{field}`.
-pub(super) fn embed_place_param(field: &str) -> String {
+/// place of the view's `field` by, one it reads or an entry it keeps: a borrow
+/// of that field of the view that calls it, where the body stores what it reads
+/// or reads the body the views embed there (docs/adr/0225, D4, amendment of
+/// 2026-12-28): `_place_{field}`.
+pub(super) fn view_place_param(field: &str) -> String {
     format!("_place_{}", filters::to_snake_case(field.to_string()))
 }
 

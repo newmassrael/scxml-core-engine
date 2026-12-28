@@ -550,10 +550,14 @@ const PRINTED: [Build; 2] = [
 /// keeps, since three keep a body the fourth does not know, so the body holds
 /// no field of it and names no codec of it; none of the declarations keeps an
 /// entry, so their body makes the keep itself. The declarations hand theirs the
-/// place their wire expression stands at, so the body holds no field of it
-/// either, and what says its side: the bit of the header three name, and for
-/// the one of a resource, whose header has none, the arm the expression holds by
-/// default. The input they all take from one bit is read by the body's text.
+/// place their wire expression stands at, and what says its side: the bit of the
+/// header three name, and for the one of a resource, whose header has none, the
+/// arm the expression holds by default. The input they all take from one bit is
+/// read by the body's text. Each view of either shape hands its body the place
+/// of every other field too, so no body answers a value, and the declaration
+/// reads each of the eight arms where its view holds it and makes none of a value
+/// moved there; the final arm, which no body of the set reads and which holds no
+/// body, is made of its value read.
 ///
 /// Turns red where `as_its_read_is_told` of `shared_view_reads.rs` leaves an
 /// admission set, a known identity or the import of a body's codec in the key
@@ -567,7 +571,8 @@ const PRINTED: [Build; 2] = [
 /// a wire expression comes from, where
 /// `given_inputs` gives no constant for a tag bound to nothing, where
 /// `SetViewReads::hands_the_inputs_of` hands an input the declarations all take
-/// alike, or where the body answers the expression by value.
+/// alike, where the body answers a field by value, or where
+/// `rust_read_by_value` does not ask whether an arm's set reads it by one body.
 #[test]
 fn arms_that_know_other_identities_are_read_by_one_body() {
     let documents = documents(true);
@@ -635,8 +640,9 @@ fn arms_that_know_other_identities_are_read_by_one_body() {
              ({build}):\n{declared_read}"
         );
         for said in [
-            "_input0_keyexpr: ::sce_forge_runtime::codec::HandedInput, \
-             _place_keyexpr: &mut CodecArmWireexprView<'a>, _hook: &mut H",
+            "_place_header: &mut u8, _place_id: &mut u64, \
+             _input0_keyexpr: ::sce_forge_runtime::codec::HandedInput, \
+             _place_keyexpr: &mut CodecArmWireexprView<'a>, _place_extensions: &mut ",
             "CodecArmWireexprView::read_into_with(cursor, _place_keyexpr, (header >> 5) & 0x1, \
              _input0_keyexpr.of(u32::from(header)), _hook);",
         ] {
@@ -646,10 +652,21 @@ fn arms_that_know_other_identities_are_read_by_one_body() {
             );
         }
         assert!(
-            !declared_read.contains("pub(super) keyexpr:") && !declared_read.contains("_input1_"),
-            "the declarations' read answers the expression it reads in place, or is handed an \
-             input they all take alike ({build}):\n{declared_read}"
+            !declared_read.contains("_input1_"),
+            "the declarations' read is handed an input they all take alike \
+             ({build}):\n{declared_read}"
         );
+        for (shape, read) in [(&undeclared, &undeclared_read), (&declared, &declared_read)] {
+            assert!(
+                read.starts_with(&format!("{shape};"))
+                    && !read.contains("-> Self")
+                    && ["header", "id", "extensions"]
+                        .iter()
+                        .all(|field| read.contains(&format!("*_place_{field} = {field}"))),
+                "the read {shape} answers a field it could store where its view holds it \
+                 ({build}):\n{read}"
+            );
+        }
         for (name, _) in DECLARATIONS {
             let code = flat(set.code(name));
             let rule = format!("{}_EXTENSIONS_SITE_RULE", name.to_ascii_uppercase());
@@ -660,11 +677,13 @@ fn arms_that_know_other_identities_are_read_by_one_body() {
             };
             assert!(
                 code.contains(&format!(
-                    "super::shared_bodies::{declared}::read_with(cursor, {rule}, \
-                     ::sce_forge_runtime::codec::HandedInput::{side}, &mut _out.keyexpr, _hook)"
+                    "super::shared_bodies::{declared}::read_into_with(cursor, {rule}, \
+                     &mut _out.header, &mut _out.id, \
+                     ::sce_forge_runtime::codec::HandedInput::{side}, &mut _out.keyexpr, \
+                     &mut _out.extensions, _hook)"
                 )),
                 "{name} does not hand the body of its shape its own rule, the side of its \
-                 expression and the place it stands at ({build}):\n{code}"
+                 expression and the place of each field ({build}):\n{code}"
             );
         }
         for (name, _) in UNDECLARATIONS {
@@ -672,11 +691,12 @@ fn arms_that_know_other_identities_are_read_by_one_body() {
             let rule = format!("{}_EXTENSIONS_SITE_RULE", name.to_ascii_uppercase());
             assert!(
                 code.contains(&format!(
-                    "super::shared_bodies::{undeclared}::read_with(cursor, {rule}, \
-                     &mut _keep_extensions, _hook)"
+                    "super::shared_bodies::{undeclared}::read_into_with(cursor, {rule}, \
+                     &mut _keep_extensions, &mut _out.header, &mut _out.id, \
+                     &mut _out.extensions, _hook)"
                 )),
-                "{name} does not hand the body of its shape its own rule and keep \
-                 ({build}):\n{code}"
+                "{name} does not hand the body of its shape its own rule, its keep and the \
+                 place of each field ({build}):\n{code}"
             );
             assert_eq!(
                 code.contains("CodecWalksOrigin(&mut _out.resource)"),
@@ -684,15 +704,15 @@ fn arms_that_know_other_identities_are_read_by_one_body() {
                 "{name} keeps otherwise than its document says ({build}):\n{code}"
             );
         }
-        // An arm that keeps nothing is made of its shape's read whole; one that
-        // keeps a body is read where the declaration's view holds it, for the
-        // walk keeps the body there (docs/adr/0227, amendment of 2026-12-27),
-        // and so is one that embeds an expression, whose place it hands the
-        // read (docs/adr/0225, D4, amendment of 2026-12-28).
+        // An arm of a shape is read where the declaration's view holds it, for
+        // its body stores each field there (docs/adr/0225, D4, amendment of
+        // 2026-12-28): made of a value, the declaration's frame would hold the
+        // arm twice. The final arm is of a shape of its own and keeps nothing,
+        // so it is made of its value read (docs/adr/0227, amendment of
+        // 2026-12-18).
         let parent = flat(set.code(DECLARE));
-        for (name, _) in UNDECLARATIONS.into_iter().chain(DECLARATIONS) {
-            let stands =
-                names(&UNDECLARATIONS[1..]).contains(&name) || names(&DECLARATIONS).contains(&name);
+        for (name, _) in arms() {
+            let stands = name != FINAL.0;
             let view = format!("{}View", pascal(name));
             assert_eq!(
                 (
@@ -700,11 +720,50 @@ fn arms_that_know_other_identities_are_read_by_one_body() {
                     parent.contains(&format!("({view}::default());")),
                 ),
                 (!stands, stands),
-                "the arm of {name} is not made as its shape's read answers it \
-                 ({build}):\n{parent}"
+                "the arm of {name} is not made as its read answers it ({build}):\n{parent}"
             );
         }
     }
+}
+
+/// A build that reads the arms by their tables and keeps the declaration
+/// printed reads no arm by the one body of its shape, whatever the set shares
+/// in another build, so the arm that keeps nothing and embeds nothing is made of
+/// its value read, which the walker of its table answers.
+///
+/// Turns red where `rust_read_by_value` asks an arm's set alone and not
+/// whether the build reads the arm by its table.
+#[test]
+fn an_arm_its_build_reads_by_a_table_is_made_of_its_value_read() {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = generated_with(dir.path(), &documents(true), |sites: BodyReadSites| {
+        let lists = sites
+            .build_lists([] as [&str; 0], [DECLARE])
+            .expect("the declaration is a codec of the set");
+        ForgeCompileOptions {
+            views: true,
+            inline_decode: InlineDecode::Codecs(lists),
+            cold_codecs: ColdCodecs::Tables,
+            body_reads: sites,
+            ..ForgeCompileOptions::default()
+        }
+    });
+    let [(resource, _), ..] = UNDECLARATIONS;
+    let arm = flat(set.code(resource));
+    assert!(
+        shaped_views(&arm).is_empty() && arm.contains("::sce_forge_runtime::table::read_hooked("),
+        "{resource} is not read by its table:\n{arm}"
+    );
+    let parent = flat(set.code(DECLARE));
+    let view = format!("{}View", pascal(resource));
+    assert_eq!(
+        (
+            parent.contains(&format!("({view}::read_with(cursor, _hook)),")),
+            parent.contains(&format!("({view}::default());")),
+        ),
+        (true, false),
+        "the arm of {resource} is not made of the value its table answers:\n{parent}"
+    );
 }
 
 /// The type a codec named `name` is generated as.
