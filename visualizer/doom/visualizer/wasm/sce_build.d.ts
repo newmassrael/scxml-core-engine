@@ -5,7 +5,7 @@
  * What the diagram must be told to draw the annotation family — NL→IR
  * closure ledger row G2.
  *
- * Returns the JSON of [`sce_build::annotation_overlay::AnnotationOverlay`]:
+ * Returns the JSON of [`sce_gen_commands::annotation_overlay::AnnotationOverlay`]:
  * every node with the requirement ids it claims (empty where nothing
  * claims it), and per requirement the dependency closure its evidence
  * rests on.
@@ -47,7 +47,7 @@ export function get_machine_name(scxml_content: string): string;
  * The statechart structure the visualizer draws, from this crate's
  * model rather than the C++ engine's parser — so the GUI and every other
  * surface a reviewer reads show one interpretation. The contract is the
- * C++ builder's; see [`sce_build::gui_structure`].
+ * C++ builder's; see [`sce_gen_commands::gui_structure`].
  */
 export function gui_structure(scxml_content: string, scxml_name: string): string;
 
