@@ -35,6 +35,7 @@ use sce_rust_mesh::https::server::{
 };
 use sce_rust_mesh::https::{
     Credential, HttpsFailure, HttpsRequest, HttpsResponse, HttpsTransport, DEFAULT_MAX_BODY_BYTES,
+    PARTIAL_HEADER, UNTAKEN_HEADER,
 };
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::link::{deliver, LinkEvent};
@@ -334,32 +335,86 @@ fn adapter(authorities: &[Vec<u8>], proxy: SocketAddr) -> HyperTransport {
     .expect("the reference adapter")
 }
 
-/// What the server answered one exchange that carried envelopes: its status, and whether the
-/// store held the watched tag when the answer arrived.
-type Answer = (u16, bool);
+/// What the server answered one exchange that carried the watched request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Answer {
+    status: u16,
+    /// Whether the store held the watched tag when the answer arrived.
+    held: bool,
+    /// The places of the envelopes the answer named as not taken in (`Sce-Mesh-Untaken`), as it
+    /// wrote them; `None` where it named none.
+    untaken: Option<String>,
+}
+
+impl Answer {
+    /// The answer that acknowledges the request, a durable checkpoint holding it.
+    fn taken_in() -> Answer {
+        Answer {
+            status: 200,
+            held: true,
+            untaken: None,
+        }
+    }
+
+    /// The answer to an exchange shed whole while the store does not hold the request.
+    fn shed() -> Answer {
+        Answer {
+            status: 503,
+            held: false,
+            untaken: None,
+        }
+    }
+
+    /// The answer that names the envelopes at `places` as not taken in, while the store does not
+    /// hold the request.
+    fn left_out(places: &str) -> Answer {
+        Answer {
+            status: 200,
+            held: false,
+            untaken: Some(places.to_string()),
+        }
+    }
+}
 
 /// A port that carries each exchange on the reference adapter, and notes for each that carried
-/// envelopes what the server answered and whether the store held `tag` under `key` by then.
+/// the request `tag` what the server answered and whether the store held it under `key` by then.
 struct Watched {
     inner: HyperTransport,
     store: Arc<Refusing>,
     key: &'static str,
     tag: &'static str,
+    /// Whether what the client says of an exchange that may be taken in part
+    /// (`Sce-Mesh-Partial`) reaches the server; where it does not, the server is asked as by a
+    /// client that never says it.
+    partly: bool,
     answers: Arc<Mutex<Vec<Answer>>>,
 }
 
 impl HttpsTransport for Watched {
-    fn exchange(&self, request: HttpsRequest) -> Result<HttpsResponse, HttpsFailure> {
-        let carried = !request.body.is_empty();
+    fn exchange(&self, mut request: HttpsRequest) -> Result<HttpsResponse, HttpsFailure> {
+        // The request's data is text in its envelope, so its tag stands in the body as written.
+        let carried = request
+            .body
+            .windows(self.tag.len())
+            .any(|bytes| bytes == self.tag.as_bytes());
+        if !self.partly {
+            request
+                .headers
+                .retain(|(name, _)| !name.eq_ignore_ascii_case(PARTIAL_HEADER));
+        }
         let outcome = self.inner.exchange(request);
         if let (true, Ok(response)) = (carried, &outcome) {
             let taken =
                 taken_by_key(&*self.store, [self.key.to_string()]).expect("the store reads");
             let held = taken[self.key].iter().any(|tag| tag == self.tag);
-            self.answers
-                .lock()
-                .expect("the answers")
-                .push((response.status, held));
+            self.answers.lock().expect("the answers").push(Answer {
+                status: response.status,
+                held,
+                untaken: response.header(UNTAKEN_HEADER).map(|named| {
+                    let (places, _) = named.split_once(";after=").expect("a wait");
+                    places.to_string()
+                }),
+            });
         }
         outcome
     }
@@ -789,6 +844,7 @@ fn a_request_whose_checkpoint_the_store_refused_is_answered_once_it_is_durable()
         store: Arc::clone(&served.store),
         key: asked[0].0,
         tag: asked[0].1,
+        partly: true,
         answers: Arc::clone(&answers),
     };
     let mut client = Client::start(&served, port, None);
@@ -798,7 +854,7 @@ fn a_request_whose_checkpoint_the_store_refused_is_answered_once_it_is_durable()
     client.ask(asked[0].0, asked[0].1);
     client.until("two exchanges carrying the request to be shed", |_| {
         let answers = answers.lock().expect("the answers");
-        answers.iter().filter(|(status, _)| *status == 503).count() >= 2
+        answers.iter().filter(|answer| answer.status == 503).count() >= 2
     });
     assert!(
         served.refused() >= 2,
@@ -820,11 +876,11 @@ fn a_request_whose_checkpoint_the_store_refused_is_answered_once_it_is_durable()
     };
     assert_eq!(
         *last,
-        (200, true),
+        Answer::taken_in(),
         "the request is acknowledged once, after a durable checkpoint held it: {answers:?}"
     );
     assert!(
-        shed.len() >= 2 && shed.iter().all(|(status, _)| *status == 503),
+        shed.len() >= 2 && shed.iter().all(|answer| *answer == Answer::shed()),
         "every exchange before it was shed: {answers:?}"
     );
     assert!(
@@ -836,14 +892,36 @@ fn a_request_whose_checkpoint_the_store_refused_is_answered_once_it_is_durable()
     each_answered_once_where_the_store_holds_it(&served, &asked, &ended);
 }
 
-/// Another process holds the key of one of two requests the client makes (docs/adr/0248, D5). The
-/// server sheds each exchange that carries the first, whatever else it carries, and tells the client
-/// of no failure, since the client carries the request again; the other is answered meanwhile. Once
-/// the key is given up the first is served as well, so each ends once and well. Red if the request is
-/// told `Unavailable` as it is refused: it has then failed at the client, and is taken in after that.
+/// Another process holds the key of one of two requests the client makes (docs/adr/0248, D5). Each
+/// exchange that carries the first is answered `200` and names it as not taken in, whatever else it
+/// carries, and the client's machine is told of no failure, since the client carries the request
+/// again; the other is answered meanwhile. Once the key is given up the first is served as well, so
+/// each ends once and well. Red if an answer does not name the request while no store holds it: the
+/// client would let go of it as taken in, and it would be lost; if the exchange is shed whole; or if
+/// the request is told `Unavailable` as it is refused: it has then failed at the client, and is
+/// taken in after that.
 #[test]
 fn a_request_for_a_key_another_process_holds_is_answered_once_it_is_free() {
-    let served = Served::start("key-held-elsewhere");
+    // It was asked first, and what waits is carried before what is new: it is the first of each
+    // exchange that carries it.
+    each_ends_once_though_a_key_is_held("key-held-elsewhere", true, &Answer::left_out("0"));
+}
+
+/// As above, asked by a client that does not say an exchange may be taken in part, as one built
+/// before it could be said does not: the server has no way to name the request to it, so it sheds
+/// each exchange that carries it, whatever else it carries. Red if such an exchange is acknowledged,
+/// or if its client is answered with a name it does not read: the request would be lost.
+#[test]
+fn a_client_that_takes_no_part_answer_is_shed_whole_until_the_key_is_free() {
+    each_ends_once_though_a_key_is_held("key-held-elsewhere-whole", false, &Answer::shed());
+}
+
+/// Ask for `k1`, which another process holds, and for `k2`, which none does, and give `k1` up once
+/// two exchanges that carried its request were answered; `partly` as [`Watched::partly`]. Every
+/// exchange that carried it before then was answered `meanwhile`, the last acknowledged it, and each
+/// request ended once, where the store holds it.
+fn each_ends_once_though_a_key_is_held(name: &str, partly: bool, meanwhile: &Answer) {
+    let served = Served::start(name);
     let log = Arc::new(Mutex::new(ProxyLog::default()));
     let proxy = tunnelling_proxy(&served.runtime, Arc::clone(&log));
     let asked = [("k1", "k1.held"), ("k2", "k2.beside")];
@@ -853,6 +931,7 @@ fn a_request_for_a_key_another_process_holds_is_answered_once_it_is_free() {
         store: Arc::clone(&served.store),
         key: asked[0].0,
         tag: asked[0].1,
+        partly,
         answers: Arc::clone(&answers),
     };
     let mut client = Client::start(&served, port, None);
@@ -872,9 +951,8 @@ fn a_request_for_a_key_another_process_holds_is_answered_once_it_is_free() {
     client.until("the request beside it to be answered", |client| {
         client.ended.iter().any(|end| end.invoke_id == asked[1].1)
     });
-    client.until("two exchanges carrying the request to be shed", |_| {
-        let answers = answers.lock().expect("the answers");
-        answers.iter().filter(|(status, _)| *status == 503).count() >= 2
+    client.until("two exchanges carrying the request to be answered", |_| {
+        answers.lock().expect("the answers").len() >= 2
     });
     assert_eq!(client.ended.len(), 1, "told of k1: {:?}", client.ended);
 
@@ -887,7 +965,14 @@ fn a_request_for_a_key_another_process_holds_is_answered_once_it_is_free() {
     let ended = client.stop();
 
     let answers = answers.lock().expect("the answers").clone();
-    assert_eq!(answers.last(), Some(&(200, true)), "{answers:?}");
+    let Some((last, before)) = answers.split_last() else {
+        panic!("no exchange carried the request");
+    };
+    assert_eq!(*last, Answer::taken_in(), "{answers:?}");
+    assert!(
+        before.len() >= 2 && before.iter().all(|answer| answer == meanwhile),
+        "every exchange before it was answered {meanwhile:?}: {answers:?}"
+    );
     each_answered_once_where_the_store_holds_it(&served, &asked, &ended);
 }
 
