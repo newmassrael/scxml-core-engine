@@ -39,6 +39,10 @@
     <sce:param name="minute" type="int64"/>
     <sce:param name="hash" type="uint32"/>
     <sce:return type="list&lt;record:Node&gt;[merge_digest=2048]" may-fail="true"/>
+    <!-- Each node is met by at most 31 depths of the path, about 1500 ticks a
+         node (docs/adr/0169, D2 item 5). The budget is a term of
+         `merge_digest`, so it holds at every number a build gives it. -->
+    <sce:budget ticks="4096 * merge_digest=2048 + 8192"/>
   </sce:signature>
   <sce:body>
     <sce:require cond="minute &gt;= 0 &amp;&amp; minute &lt;= 153722867280912"/>

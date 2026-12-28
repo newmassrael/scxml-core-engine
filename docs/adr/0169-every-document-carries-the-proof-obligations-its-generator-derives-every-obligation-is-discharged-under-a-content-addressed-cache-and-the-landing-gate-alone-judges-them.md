@@ -315,7 +315,8 @@ it promises.
 - **Judged at one build's limits.** Whether an exemption of `cost` waives anything is asked where the document is built,
   so one of a cost that reads a named limit is needed in one build and refused as stale in another; a standard document,
   which is built at every deployment's limits and edited by none, therefore declares its budget, a term of the limits
-  its cost reads, and exempts no cost (2026-12-28; `no_standard_document_exempts_its_cost`).
+  its cost reads, and exempts no cost (2026-12-28; `no_standard_document_exempts_its_cost`,
+  `every_standard_algorithm_is_within_its_budget_at_every_limit`).
 - **Counted and isolated.** An exemption weakens what is checked, so a commit that adds one changes nothing but
   documents beside it and names its reason in a bullet (`- Spec: <why>`), as ADR 0115 D11 rules for every change of
   what a check says (`tools/git-hooks/spec_isolation.py`). The judge reports the ledger's count and its change with

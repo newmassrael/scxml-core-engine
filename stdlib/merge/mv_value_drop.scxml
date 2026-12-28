@@ -21,6 +21,10 @@
     <sce:param name="values" type="list&lt;record:Value&gt;[merge_values=512]"/>
     <sce:param name="gone" type="record:Value"/>
     <sce:return type="list&lt;record:Value&gt;[merge_values=512]" may-fail="true"/>
+    <!-- One walk of the values, about 36 ticks a value (docs/adr/0169, D2 item
+         5). The budget is a term of `merge_values`, so it holds at every number
+         a build gives it. -->
+    <sce:budget ticks="128 * merge_values=512 + 64"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;record:Value&gt;[merge_values=512]"/>

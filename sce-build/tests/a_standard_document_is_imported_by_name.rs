@@ -10,12 +10,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::codegen_matrix::{emitting, ALGORITHM_TEXT_BYTE_READ_BACKENDS};
+use sce_build::forge::cost_term::{document_cost, AlgorithmCost, ImportCost, DEFAULT_CALL_BUDGET};
 use sce_build::forge::diagnostic::DiagnosticCode;
 use sce_build::forge::model::ForgeKind;
+use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::standard_host::HostLane;
 use sce_build::generator::Language;
+use sce_build::limits::Limits;
 use sce_build::{
-    check_forge_files, compile_scxml_with_imports, ForgeCompileOptions, ForgeFileCheck,
+    check_forge_files, compile_scxml_with_imports, DocumentLabel, ForgeCompileOptions,
+    ForgeFileCheck,
 };
 
 const DAYS_FROM_CIVIL: &str = "sce:std/time/days_from_civil.scxml";
@@ -660,6 +664,83 @@ fn no_standard_document_exempts_its_cost() {
         "a standard document declares <sce:budget ticks> as a term of its limits, and these \
          exempt their cost instead: {exempting:?}"
     );
+}
+
+/// What a call of the algorithm at `path` costs under `limits`, and the limits
+/// its cost and its budget are read of.
+fn cost_under(path: &Path, limits: &Limits) -> (AlgorithmCost, Vec<String>) {
+    let _scope = sce_build::limits::scope(limits);
+    let label = path.display().to_string();
+    let text = std::fs::read_to_string(path).expect("read a standard document");
+    let parsed = parse_forge_with_imports(
+        &text,
+        DocumentLabel {
+            identifier: "standard",
+            diagnostic_label: &label,
+        },
+    )
+    .unwrap_or_else(|e| panic!("{label} at [{}] is read: {e:?}", limits.canonical()))
+    .expect("a forge document");
+    let beside = path.parent().expect("a standard document has a directory");
+    let cost = match document_cost(&parsed.document, &parsed.imports, beside) {
+        Some(ImportCost::Algorithm(cost)) => cost,
+        other => panic!("{label} is an algorithm: {other:?}"),
+    };
+    (cost, sce_build::limits::declared())
+}
+
+/// A call of a standard algorithm is within its budget at every number a build
+/// gives the limits it reads (docs/adr/0169, D4): each limit alone at 2^20, so a
+/// budget that leaves one of them out is found, all of them at 2^16, and all at
+/// 1. A deployment that moves a limit cannot declare the budget of a document it
+/// does not write. Red if a standard algorithm whose cost reads a limit declares
+/// no budget, a number, or a term that leaves a limit out.
+#[test]
+fn every_standard_algorithm_is_within_its_budget_at_every_limit() {
+    let root = repo_root().join("stdlib");
+    let (mut past, mut judged) = (Vec::new(), 0);
+    for (name, content) in sce_build::forge::stdlib::documents() {
+        let document = roxmltree::Document::parse(content).expect("a standard document parses");
+        let kind = document
+            .root_element()
+            .attribute(("http://sce.dev/ext", "kind"));
+        if kind != Some("algorithm") {
+            continue;
+        }
+        let path = root.join(name.trim_start_matches("sce:std/"));
+        let (_, read) = cost_under(&path, &Limits::none());
+        let every = |number: u32| {
+            read.iter().fold(Limits::none(), |limits, limit| {
+                limits.with(limit, number).expect("a limit")
+            })
+        };
+        let mut moved: Vec<Limits> = read
+            .iter()
+            .map(|limit| Limits::none().with(limit, 1 << 20).expect("a limit"))
+            .collect();
+        if !read.is_empty() {
+            moved.extend([every(1), every(1 << 16)]);
+        }
+        for limits in moved {
+            let (cost, _) = cost_under(&path, &limits);
+            // The cost of a generic is judged at each instance's arguments.
+            let Some(value) = cost.term.at_build() else {
+                continue;
+            };
+            judged += 1;
+            let budget = cost.budget.unwrap_or(DEFAULT_CALL_BUDGET);
+            if value > u128::from(budget) {
+                past.push(format!(
+                    "{name} at [{}]: {} is {value} ticks, past {budget}",
+                    limits.canonical(),
+                    cost.term
+                ));
+            }
+        }
+    }
+    // Eighteen algorithms read a limit, each judged at three sets or more.
+    assert!(judged >= 54, "the walk judged {judged} costs");
+    assert!(past.is_empty(), "{}", past.join("\n"));
 }
 
 /// The endpoint for provisioning and each algorithm of it whose work grows with

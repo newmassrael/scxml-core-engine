@@ -22,6 +22,10 @@
     <sce:param name="node" type="uint64"/>
     <sce:param name="role" type="uint8"/>
     <sce:return type="list&lt;record:Member&gt;[shared_roster=64]" may-fail="true"/>
+    <!-- One walk of the members, about 9 ticks a member (docs/adr/0169, D2 item
+         5). The budget is a term of `shared_roster`, so it holds at every
+         number a build gives it. -->
+    <sce:budget ticks="32 * shared_roster=64 + 64"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;record:Member&gt;[shared_roster=64]"/>

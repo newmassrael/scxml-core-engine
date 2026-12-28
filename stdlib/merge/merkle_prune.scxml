@@ -35,12 +35,12 @@
     <sce:param name="nodes" type="list&lt;record:Node&gt;[merge_digest=2048]"/>
     <sce:param name="keep" type="uint32"/>
     <sce:return type="list&lt;record:Node&gt;[merge_digest=2048]" may-fail="true"/>
-    <!-- A call costs at most about |nodes| * 30 * 32 * 20 ticks, 3.9e7 at
-         the bounds its parameters state (docs/adr/0169, D2 item 5): each
-         node walks at most 30 depths, each a binary search of at most 32
-         passes. That is past the default budget of a call, so a budget is
-         declared. -->
-    <sce:budget ticks="8589934592"/>
+    <!-- A call costs at most about 25000 ticks a node, 5.1e7 at the bounds
+         its parameters state (docs/adr/0169, D2 item 5): each node walks at
+         most 30 depths, each a binary search of at most 32 passes. The
+         budget is a term of `merge_digest`, so it holds at every number a
+         build gives it. -->
+    <sce:budget ticks="65536 * merge_digest=2048 + 4096"/>
   </sce:signature>
   <sce:body>
     <sce:require cond="keep &gt;= 1"/>

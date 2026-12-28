@@ -14,6 +14,11 @@
   <sce:import kind="event-schema" src="scim_said.scxml" as="ScimSaid"/>
   <sce:signature>
     <sce:return type="list&lt;record:ScimSaid&gt;[scim_config_values=32]" may-fail="true"/>
+    <!-- At most 32 texts of each kind stored, a byte a tick at their bounds
+         (docs/adr/0169, D2 item 5). The budget is a term of `json_name`,
+         `scim_name` and `json_text`, so it holds at every number a build gives
+         them. -->
+    <sce:budget ticks="32 * (json_name=256 + scim_name=64 + json_text=4096) + 1024"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;record:ScimSaid&gt;[scim_config_values=32]"/>

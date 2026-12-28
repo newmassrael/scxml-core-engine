@@ -47,6 +47,10 @@
     <sce:param name="a" type="list&lt;record:Node&gt;[merge_digest=2048]"/>
     <sce:param name="b" type="list&lt;record:Node&gt;[merge_digest=2048]"/>
     <sce:return type="record:Divergence" may-fail="true"/>
+    <!-- Each of the 90 children looked for is a walk of both digests, about
+         1630 ticks a node (docs/adr/0169, D2 item 5). The budget is a term of
+         `merge_digest`, so it holds at every number a build gives it. -->
+    <sce:budget ticks="8192 * merge_digest=2048 + 16384"/>
   </sce:signature>
   <sce:body>
     <sce:var name="rootA" type="uint32" init="0"/>

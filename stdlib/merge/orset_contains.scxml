@@ -15,6 +15,10 @@
     <sce:param name="live" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
     <sce:param name="element" type="uint64"/>
     <sce:return type="bool"/>
+    <!-- One walk of the entries, about 9 ticks an entry (docs/adr/0169, D2 item
+         5). The budget is a term of `merge_entries`, so it holds at every
+         number a build gives it. -->
+    <sce:budget ticks="32 * merge_entries=1024 + 64"/>
   </sce:signature>
   <sce:body>
     <sce:var name="found" type="bool" init="false"/>
