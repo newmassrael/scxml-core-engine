@@ -363,6 +363,7 @@
         "view/page-mismatch",
         "view/parameterized-view-read",
         "view/parameterized-view-subscribed",
+        "view/readable-mismatch",
         "view/backend-unsupported",
         "view/binding-mismatch",
         "view/assigned",

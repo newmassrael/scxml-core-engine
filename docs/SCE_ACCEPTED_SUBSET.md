@@ -16190,6 +16190,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `view/page-mismatch` | Validation |
 | `view/parameterized-view-read` | Validation |
 | `view/parameterized-view-subscribed` | Mesh Codegen |
+| `view/readable-mismatch` | Mesh Deploy |
 | `view/backend-unsupported` | Generate |
 | `view/binding-mismatch` | Validation |
 | `view/assigned` | Validation |

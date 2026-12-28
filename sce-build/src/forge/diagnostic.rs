@@ -2273,6 +2273,12 @@ pub enum DiagnosticCode {
     /// with parameters (docs/adr/0194, D10). `actual` is the value.
     #[serde(rename = "view/parameterized-view-subscribed")]
     ViewParameterizedViewSubscribed,
+    /// A view a deployment lets clients read by pages (`readable:`) that the
+    /// machine cannot answer them from, or whose readers the deployment does
+    /// not name (docs/adr/0194, D7). `actual` is the value, the event or the
+    /// machine the entry names.
+    #[serde(rename = "view/readable-mismatch")]
+    ViewReadableMismatch,
     /// A valid view document for a backend that does not lower a view
     /// (docs/adr/0151, D11). `actual` is absent: the language is the target.
     #[serde(rename = "view/backend-unsupported")]
@@ -5576,6 +5582,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ViewPageMismatch,
         ViewParameterizedViewRead,
         ViewParameterizedViewSubscribed,
+        ViewReadableMismatch,
         ViewBackendUnsupported,
         ViewBindingMismatch,
         ViewAssigned,
@@ -6305,6 +6312,7 @@ impl DiagnosticCode {
             ViewParameterNotKeyed | ViewParameterTypeMismatch => Some("ADR 0194 D2"),
             ViewPageMismatch => Some("ADR 0194 D4"),
             ViewParameterizedViewRead | ViewParameterizedViewSubscribed => Some("ADR 0194 D10"),
+            ViewReadableMismatch => Some("ADR 0194 D7"),
             InductiveMemberNotRecursive | InductiveUninhabited | InductiveMemberNameTaken => {
                 Some("ADR 0164 D2")
             }
@@ -8270,6 +8278,7 @@ impl DiagnosticCode {
             | ViewPageMismatch
             | ViewParameterizedViewRead
             | ViewParameterizedViewSubscribed
+            | ViewReadableMismatch
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
@@ -8824,6 +8833,7 @@ impl DiagnosticCode {
             ViewPageMismatch => "view/page-mismatch",
             ViewParameterizedViewRead => "view/parameterized-view-read",
             ViewParameterizedViewSubscribed => "view/parameterized-view-subscribed",
+            ViewReadableMismatch => "view/readable-mismatch",
             ViewBackendUnsupported => "view/backend-unsupported",
             ViewBindingMismatch => "view/binding-mismatch",
             ViewAssigned => "view/assigned",
@@ -27237,6 +27247,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ViewPageMismatch
             | ViewParameterizedViewRead
             | ViewParameterizedViewSubscribed
+            | ViewReadableMismatch
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned

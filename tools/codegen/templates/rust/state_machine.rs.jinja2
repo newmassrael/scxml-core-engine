@@ -2435,6 +2435,39 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
     ) -> Result<(), ::sce_rust_runtime::saved_state::StateRefusal> {
         <Engine<Self> as {{ machine_name }}Persist>::judge(saved)
     }
+{% if page_reads %}
+
+{# docs/adr/0194, D7: the requests the deployment lets clients ask pages by. #}
+    fn answer_read(
+        engine: &Engine<Self>,
+        event: &str,
+        data: &str,
+    ) -> Option<Result<String, ::sce_rust_runtime::event_payload::PayloadRefusal>> {
+        match event {
+{% for read in page_reads %}
+            "{{ read.event | escape_rust }}" => Some(
+                {{ read.request }}.map(|sce_request| {
+{% if read.params %}
+                    let sce_params = {{ read.params }};
+{% endif %}
+                    let sce_after = {{ read.after }};
+                    let sce_page = <Engine<Self> as {{ machine_name }}Observe>::{{ read.view }}(
+                        engine,
+{% if read.params %}
+                        &sce_params,
+{% endif %}
+                        sce_after.as_ref(),
+                        {{ read.limit }},
+                    );
+                    let sce_page = {{ read.page }};
+                    {{ read.json }}
+                }),
+            ),
+{% endfor %}
+            _ => None,
+        }
+    }
+{% endif %}
 
 {# docs/adr/0117, D11: the published variables by the writer a saved state
    holds them by, so a page is told each in the form its surface reads. #}

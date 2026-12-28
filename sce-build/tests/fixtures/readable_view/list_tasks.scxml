@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The request for a page of the tasks of one project in one state: the parameters of the
+     view tasks_in, the key it is read after and the most rows it shows (docs/adr/0194, D7). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="list_tasks"
+       sce:event-name="service.request.list.tasks">
+  <sce:import kind="enum" src="task_state.scxml" as="TaskState"/>
+  <sce:import kind="event-schema" src="task_after.scxml" as="After"/>
+  <datamodel>
+    <data id="project" sce:type="uint8" sce:direction="in"/>
+    <data id="state" sce:type="enum:TaskState" sce:direction="in"/>
+    <data id="after" sce:type="optional&lt;record:After&gt;" sce:direction="in"/>
+    <data id="limit" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>

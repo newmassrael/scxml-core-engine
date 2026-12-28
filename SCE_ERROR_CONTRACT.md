@@ -1554,6 +1554,7 @@ references against a real document and drift silently.
 | `mesh/topology-unresolved-targets` | `mesh-topology` | no | SCE Mesh §9 |
 | `timer/slot-overflow` | `mesh-deploy` | no | SCE Protocol-Synthesis RFC §5.D |
 | `view/parameterized-view-subscribed` | `mesh-codegen` | no | ADR 0194 D10 |
+| `view/readable-mismatch` | `mesh-deploy` | no | ADR 0194 D7 |
 
 ### 5.4 Formal
 

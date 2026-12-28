@@ -116,6 +116,22 @@ pub trait PersistentPolicy: StatePolicy {
         let _ = engine;
     }
 
+    /// The page of a view `engine` holds that a client asks for by the request
+    /// `event` with `data` (docs/adr/0194, D7), as the JSON of its record: what a
+    /// host answers the request with, whose deployment lists the view
+    /// `readable:`. It reads the machine as it stands between two macrosteps and
+    /// changes nothing in it. `Some(Err(_))` where `data` is no value of the
+    /// request's schema, and `None` where the deployment the machine was built for
+    /// lists no view under `event`.
+    fn answer_read(
+        engine: &Engine<Self>,
+        event: &str,
+        data: &str,
+    ) -> Option<Result<String, crate::event_payload::PayloadRefusal>> {
+        let _ = (engine, event, data);
+        None
+    }
+
     /// The variables the document publishes (`sce:direction="out"`), each by
     /// its id with its value in the saved form, in document order: what a
     /// host that is generic over the document tells of the machine beside its

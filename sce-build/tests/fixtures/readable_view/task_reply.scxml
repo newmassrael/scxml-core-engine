@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A record of the shape of a page that is no page of the view tasks_in: a test of the build
+     gives it as the answer, which is refused. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="task_reply"
+       sce:event-name="service.response.list.tasks">
+  <sce:import kind="event-schema" src="task_line.scxml" as="Line"/>
+  <sce:import kind="event-schema" src="task_after.scxml" as="After"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:Line&gt;[task_rows=2]" sce:direction="in"/>
+    <data id="total" sce:type="uint8" sce:direction="in"/>
+    <data id="next" sce:type="optional&lt;record:After&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

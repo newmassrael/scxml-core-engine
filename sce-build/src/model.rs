@@ -6174,6 +6174,15 @@ pub struct SCXMLModel {
     #[cfg_attr(test, schemars(skip))]
     pub tables_by_rows: bool,
 
+    /// docs/adr/0194, D7: the views of this model the deployment lets clients
+    /// read by pages (`readable:`), each with the request its host answers and
+    /// the records of the request and of the page, so that the machine is
+    /// generated to answer one. Set beside [`Self::platform_class`], and empty
+    /// with no deployment.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub readable: Vec<crate::forge::view::readable::ReadableView>,
+
     /// `<scxml sce:transition-table="emit">`: the generated machine carries
     /// its own transitions as constant data (`docs/SCE_TRANSITION_TABLE.md`,
     /// [`EmittedTransitionTable`]). A fact of the document and not of the

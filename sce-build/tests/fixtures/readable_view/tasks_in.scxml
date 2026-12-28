@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, D4: the tasks of the project and in the state a read names, the first due
+     first, read by pages of two. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="tasks_in">
+  <sce:import kind="enum" src="task_state.scxml" as="TaskState"/>
+  <sce:import kind="event-schema" src="task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="task_line.scxml" as="Line"/>
+  <sce:import kind="event-schema" src="task_after.scxml" as="After"/>
+  <sce:import kind="event-schema" src="task_page.scxml" as="Page"/>
+  <sce:param name="project" type="uint8"/>
+  <sce:param name="state" type="enum:TaskState"/>
+  <sce:table name="tasks" type="map&lt;uint64, record:Task&gt;[tasks_max=16]" public="true"/>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:where cond="t.row.project === $project &amp;&amp; t.row.state === $state"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+      <sce:field name="state" expr="t.row.state"/>
+      <sce:field name="due" expr="t.row.due"/>
+      <sce:field name="title" expr="t.row.title"/>
+    </sce:select>
+    <sce:order by="due asc"/>
+  </sce:query>
+  <sce:result type="record:Line" key="task" bound="task_rows=2"/>
+  <sce:page type="record:Page" after="record:After"/>
+</scxml>

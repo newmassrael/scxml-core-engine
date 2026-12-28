@@ -137,7 +137,7 @@ impl<'de> Deserialize<'de> for Audience {
 }
 
 /// Every machine of `cfg`, by its name, in name order.
-fn by_name(cfg: &DeployConfig) -> BTreeMap<&str, &MachineConfig> {
+pub(super) fn by_name(cfg: &DeployConfig) -> BTreeMap<&str, &MachineConfig> {
     cfg.topology
         .values()
         .flat_map(|device| device.machines.iter())
@@ -148,7 +148,7 @@ fn by_name(cfg: &DeployConfig) -> BTreeMap<&str, &MachineConfig> {
 /// Whether `a` and `b` are joined by a binding of each side: `a`, named
 /// `a_name`, binds `b_name`, and `b` binds `a_name`. An instance subscribes on
 /// the binding it dials, and the server answers on its own.
-fn joined(a_name: &str, a: &MachineConfig, b_name: &str, b: &MachineConfig) -> bool {
+pub(super) fn joined(a_name: &str, a: &MachineConfig, b_name: &str, b: &MachineConfig) -> bool {
     a.bindings.keys().any(|target| target.name() == b_name)
         && b.bindings.keys().any(|target| target.name() == a_name)
 }
@@ -1562,7 +1562,7 @@ topology:
                     viewer,
                     key: vec!["id".to_string()],
                     parameters: false,
-                    paged: false,
+                    page: None,
                     viewer_identity: None,
                     tables: Vec::new(),
                     reference: Err("the test resolves no plan of the view".to_string()),

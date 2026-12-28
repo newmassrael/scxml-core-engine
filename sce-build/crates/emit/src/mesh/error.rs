@@ -1499,6 +1499,22 @@ pub enum DeployError {
         reason: String,
     },
 
+    /// A view a machine's `readable:` lets clients ask pages of (docs/adr/0194,
+    /// D7) that its host cannot answer them from: an entry that does not name one
+    /// view, one request and its readers, a bound of the reads that wait not
+    /// written or past what the machine's inbox holds, and, once the machine's
+    /// document is read, a variable that holds no view with a page, a schema
+    /// that is not the request's or the page's, and a transition on the request.
+    /// One refusal for both, since either side may be the one written wrong.
+    #[error(
+        "machine '{machine}': {at} in deploy.yaml cannot be kept — {reason} (docs/adr/0194, D7)."
+    )]
+    ReadableMismatch {
+        machine: String,
+        at: ReadableAt,
+        reason: String,
+    },
+
     /// A server program of a device (`servers:`, docs/adr/0238, D1) cannot be
     /// generated as written: a name that is none, a number out of its range, a
     /// machine that is no keyed pool of the device or that two servers serve,
@@ -3615,6 +3631,7 @@ impl DeployError {
                 JournalDeclaration::Stream { stream } => P::root("streams").key(stream),
             },
             Self::InvalidSubscribable { machine, at, .. } => at.key_path(machine),
+            Self::ReadableMismatch { machine, at, .. } => at.key_path(machine),
             Self::InvalidServer(payload) => payload.key_path(),
             Self::SubscribableAudienceNotOpen {
                 machine,
@@ -4967,6 +4984,80 @@ impl std::fmt::Display for SubscribableAt {
     }
 }
 
+/// Where in a machine's `readable:` (docs/adr/0194, D7) a
+/// [`DeployError::ReadableMismatch`] stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadableAt {
+    /// The key itself.
+    List,
+    /// An entry, by the value it names.
+    Entry { value: String },
+    /// A field of the entry that names `value`, with what it says where that
+    /// is one word.
+    Field {
+        value: String,
+        field: &'static str,
+        said: Option<String>,
+    },
+    /// A machine the audience of the entry that names `value` lists.
+    Audience { value: String, machine: String },
+}
+
+impl ReadableAt {
+    /// The key of the deployment the refusal stands on, under `machine`'s entry.
+    pub fn key_path(&self, machine: &str) -> DeployKeyPath {
+        let list = DeployKeyPath::machine(machine).key("readable");
+        match self {
+            Self::List => list,
+            Self::Entry { value } => list.item("value", value),
+            Self::Field { value, field, .. } => list.item("value", value).key(field),
+            Self::Audience { value, machine } => {
+                list.item("value", value).key("audience").value(machine)
+            }
+        }
+    }
+
+    /// What the refusal stands on, as the deployment writes it (the record's
+    /// `actual`): the value or the event an entry names, or the machine an
+    /// audience lists; none for the key and for a field of no one word, which
+    /// stand by their key paths.
+    pub fn actual(&self) -> Option<String> {
+        match self {
+            Self::Entry { value } if !value.is_empty() => Some(value.clone()),
+            Self::Field { said, .. } => said.clone(),
+            Self::Audience { machine, .. } => Some(machine.clone()),
+            Self::List | Self::Entry { .. } => None,
+        }
+    }
+
+    /// A short tag of the place, which tells two refusals of one machine apart
+    /// in a diagnostic's identity.
+    pub fn tag(&self) -> String {
+        match self {
+            Self::List => "list".to_string(),
+            Self::Entry { value } => format!("entry:{value}"),
+            Self::Field { value, field, .. } => format!("field:{value}:{field}"),
+            Self::Audience { value, machine } => format!("audience:{value}:{machine}"),
+        }
+    }
+}
+
+impl std::fmt::Display for ReadableAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::List => write!(f, "`readable:`"),
+            Self::Entry { value } => write!(f, "`readable:` entry '{value}'"),
+            Self::Field { value, field, .. } => {
+                write!(f, "the `{field}` of `readable:` entry '{value}'")
+            }
+            Self::Audience { value, machine } => write!(
+                f,
+                "the machine '{machine}' in the audience of `readable:` entry '{value}'"
+            ),
+        }
+    }
+}
+
 /// What a machine is to the subscriptions of its deployment (docs/adr/0152,
 /// D1), which a backend that serves none refuses it for
 /// ([`CodegenError::SubscriptionsUnsupported`]).
@@ -5645,6 +5736,21 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
             actual: at.actual(),
             // The entry written otherwise, or removed: which depends on what
             // the deployment is for, so nothing is offered.
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone(), at.tag(), reason.clone()],
+        },
+        DeployError::ReadableMismatch {
+            machine,
+            at,
+            reason,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ViewReadableMismatch,
+            stage: Stage::MeshDeploy,
+            // What the refusal stands on, as the deployment writes it.
+            actual: at.actual(),
+            // The entry, a schema or the document written otherwise: which
+            // depends on what the author means, so nothing is offered.
             expected: None,
             fix: None,
             key_fragments: vec![machine.clone(), at.tag(), reason.clone()],
@@ -8536,6 +8642,18 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:2184ad5f8a8d433c","code":"mesh/deploy-invalid-subscribable","stage":"mesh-deploy","spec":"ADR 0152 D1","message":"machine 'rooms': the machine 'tablet' in the audience of `subscribable:` entry 'board' in deploy.yaml cannot be kept — no binding of each side joins the two machines: an instance subscribes on the binding it dials, and the server answers on its own.","actual":"tablet"}"#,
+            ),
+            (
+                "view/readable-mismatch",
+                DeployError::ReadableMismatch {
+                    machine: "inventory".into(),
+                    at: crate::mesh::error::ReadableAt::Entry {
+                        value: "assets".into(),
+                    },
+                    reason: "'assets' is no variable of the machine's document that holds a view".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:fbf08aaeb4ba978e","code":"view/readable-mismatch","stage":"mesh-deploy","spec":"ADR 0194 D7","message":"machine 'inventory': `readable:` entry 'assets' in deploy.yaml cannot be kept — 'assets' is no variable of the machine's document that holds a view (docs/adr/0194, D7).","actual":"assets"}"#,
             ),
             (
                 "mesh/deploy-invalid-server",

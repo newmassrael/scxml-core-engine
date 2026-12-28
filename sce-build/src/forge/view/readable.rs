@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! A view a machine holds whose pages its host answers requests for
+//! (docs/adr/0194, D7), as its document fits it: a deployment lists the variable
+//! that holds the view and the request a client asks for a page by
+//! (`readable:`), and the document imports the schema of each side of it.
+//!
+//! - **The request** declares the view's parameters, each by its name and of
+//!   its type, `after`, an optional value of the page's seek key, and `limit`, an
+//!   unsigned integer; and beside them only what the deployment reads out of
+//!   any request: the key of its session, and the position it waits for.
+//! - **The answer** is the page: its schema is the document the view's
+//!   `<sce:page>` names.
+//! - **The document takes no transition on the request**: the host answers it
+//!   from the view, and no event of its name reaches the machine.
+//!
+//! What does not fit is told in a sentence, which the deployment that lists the
+//! view is refused with (`view/readable-mismatch`).
+
+use std::collections::BTreeSet;
+
+use super::held::{ResolvedPage, ViewIdentity};
+use crate::forge::model::SceType;
+use crate::forge::value_type::{fits, ScopedRecord, TypeScope, ValueType};
+use crate::model::SCXMLModel;
+
+/// The field of a request that holds the seek key its page is read after.
+pub const AFTER: &str = "after";
+
+/// The field of a request that holds the most rows its page shows.
+pub const LIMIT: &str = "limit";
+
+/// What a deployment lists of a view whose pages it lets clients ask for
+/// (docs/adr/0194, D7).
+#[derive(Debug, Clone, Copy)]
+pub struct Listed<'a> {
+    /// The variable that holds the view.
+    pub value: &'a str,
+    /// The request a client sends for a page.
+    pub event: &'a str,
+    /// The event the page goes back as.
+    pub reply: &'a str,
+    /// The fields the deployment reads out of every request of the machine: the
+    /// key of its session and the position it waits for.
+    pub read_by_the_host: &'a [String],
+}
+
+/// A view whose pages the machine's host answers requests for, resolved against
+/// the document ([`resolve`]): what the machine is generated to answer one by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadableView {
+    /// The variable that holds the view.
+    pub value: String,
+    /// The request a client sends for a page.
+    pub event: String,
+    /// The alias the document imports the request's record under.
+    pub request: String,
+    /// The alias the document imports the page's record under.
+    pub page: String,
+}
+
+/// The view `listed` names, read by pages at a request, or why the document
+/// `model` does not fit it so.
+pub fn resolve(model: &SCXMLModel, listed: &Listed<'_>) -> Result<ReadableView, String> {
+    let Listed {
+        value,
+        event,
+        reply,
+        read_by_the_host,
+    } = *listed;
+    let held = model
+        .views
+        .iter()
+        .find(|held| held.id == value)
+        .ok_or_else(|| {
+            format!("'{value}' is no variable of the machine's document that holds a view")
+        })?;
+    let view = held.resolved.as_ref().ok_or_else(|| {
+        format!(
+            "'{value}' holds the view '{}', which the build has not read with the document's \
+             imports",
+            held.view
+        )
+    })?;
+    let page = view.page.as_ref().ok_or_else(|| {
+        format!(
+            "'{value}' holds the view '{}', which declares no page (`<sce:page>`), so no page \
+             of it can be asked for",
+            held.view
+        )
+    })?;
+    if let Some(state) = model.states.values().find(|state| {
+        state.transitions.iter().any(|transition| {
+            transition
+                .event
+                .split_whitespace()
+                .any(|descriptor| descriptor == event)
+        })
+    }) {
+        return Err(format!(
+            "the state '{}' of the machine's document takes a transition on '{event}', the \
+             request the host answers from the view, which never reaches the machine",
+            state.id
+        ));
+    }
+    let scope = crate::forge::value_path::statechart_scope(model);
+    let (request, asked) = imported(model, &scope, event)?;
+    declares(asked, page, read_by_the_host).map_err(|why| {
+        format!("the schema of the request '{event}', the document's '{request}', {why}")
+    })?;
+    let (answer, answered) = imported(model, &scope, reply)?;
+    if answered.identity != page.record.identity {
+        return Err(format!(
+            "the schema of the answer '{reply}', the document's '{answer}', is the record '{}', \
+             and a page of the view is the record '{}': the answer is the page, one document",
+            answered.name, page.record.name
+        ));
+    }
+    Ok(ReadableView {
+        value: value.to_string(),
+        event: event.to_string(),
+        request: request.to_string(),
+        page: answer.to_string(),
+    })
+}
+
+/// The alias the document imports the record of the event `event` under, and the
+/// record.
+fn imported<'m>(
+    model: &'m SCXMLModel,
+    scope: &'m TypeScope,
+    event: &str,
+) -> Result<(&'m str, &'m ScopedRecord), String> {
+    model
+        .imported_records
+        .iter()
+        .filter(|(_, schema)| schema.event_name == event)
+        .find_map(|(alias, _)| Some((alias.as_str(), scope.records.get(alias)?)))
+        .ok_or_else(|| {
+            format!(
+                "the machine's document imports no event schema of '{event}': import it with \
+                 <sce:import kind=\"event-schema\">"
+            )
+        })
+}
+
+/// Hold the request's record `asked` to what a read of `page` takes: each
+/// parameter of the view by its name and type, `after`, `limit`, and nothing
+/// else but what the host reads (`read_by_the_host`).
+fn declares(
+    asked: &ScopedRecord,
+    page: &ResolvedPage,
+    read_by_the_host: &[String],
+) -> Result<(), String> {
+    if let Some((name, _)) = page
+        .parameters
+        .iter()
+        .find(|(name, _)| name == AFTER || name == LIMIT)
+    {
+        return Err(format!(
+            "cannot supply the view's parameter '{name}': the field of that name says how a \
+             page is cut, so rename the parameter"
+        ));
+    }
+    let field = |name: &str| {
+        asked
+            .fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, ty)| ty)
+    };
+    for (name, ty) in &page.parameters {
+        let held = field(name)
+            .ok_or_else(|| format!("declares no field '{name}', a parameter of the view"))?;
+        // Each fits the other, so the two are one type and no value of either is
+        // refused by the other.
+        let one_type = fits(
+            held,
+            ty,
+            &ViewIdentity {
+                machine: &asked.scope,
+                view: &page.scope,
+            },
+        )
+        .is_ok()
+            && fits(
+                ty,
+                held,
+                &ViewIdentity {
+                    machine: &page.scope,
+                    view: &asked.scope,
+                },
+            )
+            .is_ok();
+        if !one_type {
+            return Err(format!(
+                "declares '{name}' of `{held}`, and the view's parameter is of `{ty}`"
+            ));
+        }
+    }
+    let after = field(AFTER);
+    let after_is_the_seek_key = match after {
+        Some(ValueType::Optional { elem }) => match elem.as_ref() {
+            ValueType::Record { alias } => asked
+                .scope
+                .records
+                .get(alias)
+                .is_some_and(|record| record.identity == page.after.identity),
+            _ => false,
+        },
+        _ => false,
+    };
+    if !after_is_the_seek_key {
+        return Err(format!(
+            "declares {}, and a page is read after an optional value of the record '{}'",
+            after.map_or_else(
+                || format!("no field '{AFTER}'"),
+                |ty| format!("'{AFTER}' of `{ty}`")
+            ),
+            page.after.name
+        ));
+    }
+    let limit = field(LIMIT);
+    if !matches!(
+        limit.and_then(ValueType::scalar),
+        Some(SceType::Uint8 | SceType::Uint16 | SceType::Uint32 | SceType::Uint64)
+    ) {
+        return Err(format!(
+            "declares {}, and the most rows a page shows are an unsigned integer",
+            limit.map_or_else(
+                || format!("no field '{LIMIT}'"),
+                |ty| format!("'{LIMIT}' of `{ty}`")
+            )
+        ));
+    }
+    let read: BTreeSet<&str> = page
+        .parameters
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .chain([AFTER, LIMIT])
+        .chain(read_by_the_host.iter().map(String::as_str))
+        .collect();
+    match asked
+        .fields
+        .iter()
+        .find(|(name, _)| !read.contains(name.as_str()))
+    {
+        Some((name, _)) => Err(format!(
+            "declares the field '{name}', which is no parameter of the view and which nothing \
+             reads"
+        )),
+        None => Ok(()),
+    }
+}

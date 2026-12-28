@@ -3201,6 +3201,12 @@ pub struct MachineConfig {
     /// [`crate::mesh::subscribable::validate`].
     #[serde(default)]
     pub subscribable: Option<Vec<crate::mesh::subscribable::SubscribableConfig>>,
+    /// The views of the machine's document whose pages its host answers requests
+    /// for (docs/adr/0194, D7), as [`crate::mesh::readable`] reads them; `None`
+    /// where the key is not written. Checked against the deployment at parse time
+    /// by [`crate::mesh::readable::validate`].
+    #[serde(default)]
+    pub readable: Option<Vec<crate::mesh::readable::ReadableConfig>>,
     /// The values the machine's deployment supplies (docs/adr/0109, D12), by
     /// the id of the `<data sce:from="deployment">` that declares each in the
     /// machine's document. Checked against the document's declarations when
@@ -4381,6 +4387,7 @@ pub fn parse_deploy_str(content: &str) -> Result<DeployConfig, DeployError> {
     crate::mesh::http_api::validate_bindings(&cfg)?;
     validate_journal(&cfg)?;
     crate::mesh::subscribable::validate(&cfg)?;
+    crate::mesh::readable::validate(&cfg)?;
     crate::mesh::server_program::validate(&cfg)?;
     validate_machine_config_sources(&cfg)?;
     validate_receipt(&cfg)?;

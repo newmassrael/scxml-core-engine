@@ -46,6 +46,7 @@ pub(crate) const RAISED_ABOVE: &[Family] = &[
             "link/per-link-budget-exceeds-tick-period",
             "timer/slot-overflow",
             "view/parameterized-view-subscribed",
+            "view/readable-mismatch",
         ],
     },
     // `formal::error`.
@@ -1715,6 +1716,7 @@ pub(crate) fn non_overlap_class(code: DiagnosticCode) -> NonOverlapClass {
         | ViewPageMismatch
         | ViewParameterizedViewRead
         | ViewParameterizedViewSubscribed
+        | ViewReadableMismatch
         | ViewBackendUnsupported
         | ViewBindingMismatch
         | ViewAssigned

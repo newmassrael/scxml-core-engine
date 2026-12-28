@@ -11821,6 +11821,9 @@ pub enum DeployMutationStage {
     /// The storage the deploy names for single places of the machine, against
     /// the places its document has (docs/adr/0086, section 16.12).
     PlaceStorage,
+    /// The views the deploy lets clients of the machine read by pages, against
+    /// the documents that hold them (docs/adr/0194, D7).
+    ReadableViews,
 }
 
 impl DeployMutationStage {
@@ -11834,6 +11837,7 @@ impl DeployMutationStage {
             Self::EventQueueCapacity => "Event-queue capacity injection error: ",
             Self::ChildSessions => "Child session check error: ",
             Self::PlaceStorage => "Place storage check error: ",
+            Self::ReadableViews => "Readable view check error: ",
         }
     }
 }
@@ -11981,6 +11985,13 @@ pub fn apply_deploy_model_mutations(
         .is_some_and(|tables| match tables {
             mesh::deploy::SessionTables::Rows => true,
         });
+    // docs/adr/0194, D7: the deployment lets clients read views of the machine
+    // by pages, so the machine is generated to answer the requests for them.
+    model.readable = mesh::readable::resolve(&cfg.machine_key_for(&model.name), model, &cfg)
+        .map_err(|source| DeployMutationError {
+            stage: DeployMutationStage::ReadableViews,
+            source: source.into(),
+        })?;
     Ok(DeployFacts {
         static_analyzer: cfg.build.as_ref().and_then(|b| b.static_analyzer),
     })
@@ -13269,6 +13280,7 @@ pub fn compile_mesh_transport(
                 model,
                 &followed_events,
                 &stored_events,
+                &mesh::readable::answered(&deploy_cfg, &effective_machine_name),
             )
         })
         .transpose()?

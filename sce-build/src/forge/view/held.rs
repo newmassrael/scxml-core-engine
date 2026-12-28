@@ -77,9 +77,10 @@ pub struct ResolvedView {
     /// Whether the view declares parameters (docs/adr/0194, D1): a value per
     /// binding of them, which no subscription names (D10).
     pub parameters: bool,
-    /// Whether the view is read by pages (docs/adr/0194, D4), which a host asks
-    /// of the machine by the values, the seek key and the limit it names (D6).
-    pub paged: bool,
+    /// How the view is read by pages (docs/adr/0194, D4), which a host asks of
+    /// the machine by the values, the seek key and the limit it names (D6);
+    /// `None` for a view that declares no page.
+    pub page: Option<ResolvedPage>,
     /// The type of a viewer's identity, where it has a viewer: a tuple's
     /// `subject_id` in the first document of relations it or a view it reads
     /// reads ([`viewer_identity`]); `None` where it has none, and where it
@@ -101,6 +102,22 @@ impl ResolvedView {
     pub fn has_one_value(&self) -> bool {
         !self.viewer && !self.parameters
     }
+}
+
+/// How a view a machine holds is read by pages (docs/adr/0194, D4): what a request
+/// for one, and the answer to it, are held to where a deployment lists the view
+/// `readable:` (D7, [`super::readable`]).
+#[derive(Debug, Clone)]
+pub struct ResolvedPage {
+    /// The record a page is.
+    pub record: ScopedRecord,
+    /// The record of the seek key a page is read after.
+    pub after: ScopedRecord,
+    /// The parameters whose values a read supplies, by name, in the order the
+    /// view declares them, each of a type written in [`Self::scope`].
+    pub parameters: Vec<(String, ValueType)>,
+    /// The scope of the view's document.
+    pub scope: TypeScope,
 }
 
 /// A table of a view a machine holds and the variable bound to it.
@@ -293,6 +310,36 @@ fn resolve_one(
             )
         })?;
     let tables = bind(model, scope, held, &typed.plan, &typed.typing, diag_label)?;
+    let page = query
+        .page
+        .as_ref()
+        .map(|page| {
+            let record = |alias: &str| {
+                typed
+                    .typing
+                    .types
+                    .records
+                    .get(alias)
+                    .cloned()
+                    .ok_or_else(|| {
+                        refused(
+                            alias,
+                            format!(
+                                "the view's page names the record '{alias}', which the view \
+                                 imports under no alias"
+                            ),
+                            at_data,
+                        )
+                    })
+            };
+            Ok::<_, Located<ForgeError>>(ResolvedPage {
+                record: record(&page.record)?,
+                after: record(&page.after)?,
+                parameters: typed.typing.params.clone(),
+                scope: typed.typing.types.clone(),
+            })
+        })
+        .transpose()?;
 
     let value = value_alias(&held.view);
     if model.imported_records.contains_key(&value) {
@@ -344,7 +391,7 @@ fn resolve_one(
             viewer: typed.plan.viewer.is_some(),
             key: query.result.key.clone(),
             parameters: !query.parameters.is_empty(),
-            paged: query.page.is_some(),
+            page,
             viewer_identity: typed
                 .plan
                 .viewer
@@ -609,9 +656,9 @@ fn bind(
 /// union and a member of an inductive document by the document it is, and an
 /// enum by its document's name and its values, since a lane names an enum's
 /// type by its document and a view and a machine name one type.
-struct ViewIdentity<'s> {
-    machine: &'s TypeScope,
-    view: &'s TypeScope,
+pub(super) struct ViewIdentity<'s> {
+    pub(super) machine: &'s TypeScope,
+    pub(super) view: &'s TypeScope,
 }
 
 impl ViewIdentity<'_> {

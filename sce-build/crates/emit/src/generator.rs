@@ -5059,6 +5059,8 @@ fn render_rust(
         static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
         // docs/adr/0151, D9: each view the machine holds, with the circuit that keeps it.
         static_views => minijinja::Value::from_serialize(&static_lowering.views),
+        // docs/adr/0194, D7: each request the machine answers with a page of one of them.
+        page_reads => minijinja::Value::from_serialize(&static_lowering.page_reads),
         // docs/adr/0165, D6: the working storage the machine keeps for its graphs, if any.
         static_graph_store => minijinja::Value::from_serialize(&static_lowering.graph_store),
         // docs/adr/0116, D3: the person behind an instance the machine reads, if any.

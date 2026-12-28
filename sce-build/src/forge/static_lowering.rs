@@ -48,6 +48,7 @@ use crate::test_component::snapshot::{SnapshotBranch, TemplateRef};
 use crate::test_component::TestStatement;
 
 pub mod json_object;
+pub mod page_read;
 
 /// The most states the automaton of `var`'s regular expression has
 /// ([`StaticField::regexp_states`]); `None` for a variable of any other type.
@@ -479,6 +480,10 @@ pub struct StaticLowering {
     /// (docs/adr/0151, D9), in declaration order; empty for a machine that
     /// holds none.
     pub views: Vec<StaticView>,
+    /// Each request the machine answers with a page of one of them
+    /// (docs/adr/0194, D7), in the order its deployment lists them; empty for a
+    /// machine whose deployment lists none.
+    pub page_reads: Vec<page_read::StaticPageRead>,
     /// The working storage the machine keeps for its graphs (docs/adr/0165,
     /// D6), `None` for a machine of a document that declares no graph.
     pub graph_store: Option<GraphStore>,
@@ -4915,6 +4920,14 @@ pub trait StaticTarget {
     /// whole. It cannot fail (docs/adr/0133, D1). `None` for a target that
     /// lowers no graph.
     fn graph_statement(&self, _statement: &GraphSearch<'_>) -> Option<String> {
+        None
+    }
+    /// How the machine answers a request for a page of a view it holds
+    /// (docs/adr/0194, D7): the request read out of the text `data`, the values
+    /// of the view's parameters as the view's unit takes them, and the most rows,
+    /// held to the width the view takes. `None` for a target whose host answers
+    /// none, which the deployment refuses by name.
+    fn page_read(&self, _read: &page_read::PageRead<'_>) -> Option<page_read::SpelledRead> {
         None
     }
     /// How the machine of `crossing` holds the view `view` in its variable
@@ -10128,10 +10141,72 @@ impl StaticTarget for RustTarget<'_> {
             field,
             tables,
             viewer,
-            page: view.paged.then(|| StaticViewPage {
+            page: view.page.is_some().then(|| StaticViewPage {
                 view: format!("view_{stem}"),
                 params: view.parameters,
             }),
+        })
+    }
+    // The request is lifted as a payload is, by the runtime's one reader. A limit
+    // of 64 bits past what 32 hold is the largest of 32, since no page is longer
+    // than the result's bound.
+    fn page_read(&self, read: &page_read::PageRead<'_>) -> Option<page_read::SpelledRead> {
+        const PAYLOAD: &str = "::sce_rust_runtime::event_payload";
+        let schema = literal_escape::escape_rust(read.alias.to_string());
+        let (depth, path_bound, reader) = (read.depth, read.path_bound, read.reader);
+        let request = if read.json_places.is_empty() {
+            format!(
+                "{PAYLOAD}::lift_value(data, \"{schema}\", {depth}, {path_bound}, |v| {reader})"
+            )
+        } else {
+            format!(
+                "{PAYLOAD}::lift_value_holding(data, \"{schema}\", {depth}, {places}, \
+                 {path_bound}, |v| {reader})",
+                places = json_object::rust_places(read.json_places),
+            )
+        };
+        let unit = self.unit_identity(read.view, true);
+        let params = (!read.params.is_empty()).then(|| {
+            let fields: Vec<String> = read
+                .params
+                .iter()
+                .map(|(name, value)| {
+                    format!(
+                        "{}: {value}",
+                        crate::forge::local_spelling::event_schema_field_ident(
+                            name,
+                            Language::Rust
+                        )
+                    )
+                })
+                .collect();
+            format!(
+                "{}::{}Params {{ {} }}",
+                unit.module,
+                unit.type_name,
+                fields.join(", ")
+            )
+        });
+        let (ty, at) = read.limit;
+        let limit = match ty {
+            SceType::Uint8 | SceType::Uint16 => format!("u32::from({at})"),
+            SceType::Uint32 => at.to_string(),
+            SceType::Uint64 => format!("u32::try_from({at}).unwrap_or(u32::MAX)"),
+            SceType::Int8
+            | SceType::Int16
+            | SceType::Int32
+            | SceType::Int64
+            | SceType::Float32
+            | SceType::Float64
+            | SceType::Bool
+            | SceType::String
+            | SceType::Bytes
+            | SceType::Enum(_) => return None,
+        };
+        Some(page_read::SpelledRead {
+            request,
+            params,
+            limit,
         })
     }
     fn row_crossing_def(&self, name: &str, ty: &str, unit: &str, value: &str) -> Option<String> {
@@ -15749,6 +15824,10 @@ pub fn lower(
             })?;
         }
     }
+    // docs/adr/0194, D7: the requests the machine answers with a page of a view, whose records
+    // it declares beside its own.
+    let (page_reads, read_imports) =
+        page_read::reads(model, &views, &held_enums, &mut declarations)?;
     let type_defs = declarations.type_defs;
     let saved_defs = declarations.saved_defs;
     let mut adapter_defs = payload_key_defs;
@@ -16081,6 +16160,8 @@ pub fn lower(
     // `<sce:lift codec>` read), whose values the copy into the machine's types
     // matches by.
     imports.extend(rewrites.crossed_imports.take());
+    // The units the answers to requests for a page name (docs/adr/0194, D7).
+    imports.extend(read_imports);
     for unit in test_template_units(model) {
         let line = target.test_template_import(&unit).ok_or_else(|| {
             GenerateError::unsupported(format!(
@@ -16169,6 +16250,7 @@ pub fn lower(
         wires_bytes: rewrites.wires_bytes.get(),
         seeds_algorithms,
         views,
+        page_reads,
         graph_store: rewrites.graph_store,
     })
 }

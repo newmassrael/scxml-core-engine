@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0194, D7): a machine that holds a view read by
+  pages, whose host answers the request for a page. The document imports the schema
+  of the request, service.request.list.tasks, and of the page that answers it, and
+  takes no transition on it: deploy.yaml lists the view `readable:`, and the machine
+  is generated with the answer. `task.put` puts a task at its key.
+
+  A machine of the Rust lane alone, the lane that prints a view's circuit.
+  backends/rust/tests/tests/a_request_is_answered_with_a_page_of_a_view.rs asks it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="running" datamodel="sce-static" name="readable_tasks">
+  <sce:import kind="enum" src="task_state.scxml" as="TaskState"/>
+  <sce:import kind="event-schema" src="task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="task_line.scxml" as="TaskLine"/>
+  <sce:import kind="event-schema" src="task_put.scxml" as="TaskPut"/>
+  <sce:import kind="event-schema" src="list_tasks.scxml" as="ListTasks"/>
+  <sce:import kind="event-schema" src="task_page.scxml" as="TaskPage"/>
+  <sce:import kind="view" src="tasks_in.scxml" as="TasksIn"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint64, record:Task&gt;[tasks_max=16]"/>
+    <data id="draft" sce:type="record:Task">
+      <sce:set name="project" expr="0"/>
+      <sce:set name="state" expr="TaskState.open"/>
+      <sce:set name="due" expr="0"/>
+      <sce:set name="title" expr="''"/>
+    </data>
+    <data id="listed" sce:view="TasksIn">
+      <sce:bind table="tasks" expr="tasks"/>
+    </data>
+  </datamodel>
+  <state id="running">
+    <transition event="task.put" type="internal">
+      <assign location="draft.project" expr="_event.data.project"/>
+      <assign location="draft.state" expr="_event.data.state"/>
+      <assign location="draft.due" expr="_event.data.due"/>
+      <assign location="draft.title" expr="_event.data.title"/>
+      <sce:put target="tasks" key="_event.data.key" expr="draft"/>
+    </transition>
+  </state>
+</scxml>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Where a task of the machine readable_tasks stands. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="enum" name="task_state" sce:underlying-type="uint8" version="1.0">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="open" value="0"/>
+      <sce:variant name="done" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

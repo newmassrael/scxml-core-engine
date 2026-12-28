@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A machine whose host answers requests for pages of a view it holds (docs/adr/0194, D7), and the
+# open machine whose instances ask. The tree `rust-integration` generates the first from here, and
+# backends/rust/tests/tests/a_request_is_answered_with_a_page_of_a_view.rs asks it.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      readable_tasks:
+        source: readable_tasks.scxml
+        platform: { class: ap, os: linux }
+        sessions: { key_from: none, idle_ms: 60000 }
+        readable:
+          - value: listed
+            event: service.request.list.tasks
+            audience: [task_console]
+        bindings:
+          "#task_console": { transport: https, listen: "127.0.0.1:9451", authenticator: key, fresh_ms: 60000 }
+  desk:
+    machines:
+      task_console:
+        source: task_console.scxml
+        instances: open
+        members: { lease_ms: 60000, provisional_ms: 60000, max_instances: 4 }
+        bindings:
+          "#readable_tasks": { transport: https, url: "http://localhost:9451", authenticator: key }

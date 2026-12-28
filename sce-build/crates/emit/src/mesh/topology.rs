@@ -4528,6 +4528,15 @@ pub(super) fn collect_transition_events(model: &SCXMLModel) -> BTreeSet<String> 
     events
 }
 
+/// The events the machine `name` of `deploy` takes: those its document `model` has
+/// a transition on, and the requests its host answers with a page of a view
+/// (`readable:`, docs/adr/0194, D7), which the document takes no transition on.
+fn events_taken(name: &str, model: &SCXMLModel, deploy: &DeployConfig) -> BTreeSet<String> {
+    let mut events = collect_transition_events(model);
+    events.extend(super::readable::answered(deploy, name));
+    events
+}
+
 /// Whether a sent event name matches any event descriptor in the
 /// receiver's transition set.
 ///
@@ -4557,10 +4566,10 @@ pub fn validate_event_coverage(
 ) -> Vec<EventCoverageWarning> {
     let mut warnings = Vec::new();
 
-    // Index: machine_name → transition events
+    // Index: machine_name → the events it takes
     let mut receiver_events: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for &(name, model) in models {
-        receiver_events.insert(name, collect_transition_events(model));
+        receiver_events.insert(name, events_taken(name, model, deploy));
     }
 
     for &(sender_name, sender_model) in models {
@@ -4925,7 +4934,9 @@ pub fn store_peer_pools(
         };
         let followed = followed_entry_events(peer, deploy, deploy_dir, reading)?;
         let stored = stored_events(peer, deploy, deploy_dir, reading)?;
-        let pool = resolve_keyed_pool_following(peer, sessions, &model, &followed, &stored)?;
+        let answered = super::readable::answered(deploy, peer);
+        let pool =
+            resolve_keyed_pool_following(peer, sessions, &model, &followed, &stored, &answered)?;
         pools.insert(peer.to_string(), pool);
     }
     Ok(pools)
@@ -5637,10 +5648,10 @@ pub fn check_sender_event_coverage(
     receiver_models: &[(String, SCXMLModel)],
     deploy: &DeployConfig,
 ) -> Vec<EventCoverageWarning> {
-    // Index receivers' transition event sets once.
+    // Index the events each receiver takes once.
     let receiver_events: BTreeMap<&str, BTreeSet<String>> = receiver_models
         .iter()
-        .map(|(name, m)| (name.as_str(), collect_transition_events(m)))
+        .map(|(name, m)| (name.as_str(), events_taken(name, m, deploy)))
         .collect();
 
     // Collect each receiver's §mesh-9.5 reply-event exemption set: for every
@@ -5804,6 +5815,7 @@ pub fn resolve_keyed_pool(
         model,
         &BTreeSet::new(),
         &StoredEvents::default(),
+        &BTreeSet::new(),
     )
 }
 
@@ -5822,12 +5834,18 @@ pub fn resolve_keyed_pool(
 /// pool served by such sends alone serves no request and follows nothing: a
 /// command between two machines of one store is a send, and no request waits
 /// there (docs/adr/0182, D5).
+///
+/// `answered` are the requests the host answers with a page of a view
+/// ([`super::readable::answered`], docs/adr/0194, D7), which the document takes no
+/// transition on: each is asked in a session, so it is keyed as a request the
+/// machine serves is, and waits for a position as one does.
 pub fn resolve_keyed_pool_following(
     machine: &str,
     sessions: &crate::mesh::deploy::SessionsConfig,
     model: &SCXMLModel,
     followed: &BTreeSet<String>,
     stored: &StoredEvents,
+    answered: &BTreeSet<String>,
 ) -> Result<KeyedPool, crate::mesh::error::DeployError> {
     use super::pattern::CommunicationPattern;
     use crate::mesh::deploy::{SessionKeySource, MAX_SESSION_KEY_BYTES};
@@ -5895,6 +5913,7 @@ pub fn resolve_keyed_pool_following(
                     .match_suffix(event)
                     .is_some_and(|suffix| !suffix.is_empty())
         })
+        .chain(answered.iter().cloned())
         .collect();
     let max_key_bytes = match &key_field {
         Some(field) => key_field_bytes(
@@ -10218,6 +10237,7 @@ topology:
                     sent: BTreeSet::from(["ask".to_string()]),
                     ..StoredEvents::default()
                 },
+                &BTreeSet::new(),
             )
         };
         assert_eq!(
@@ -10273,6 +10293,7 @@ topology:
                     by_name: sent.clone(),
                     sent: sent.clone(),
                 },
+                &BTreeSet::new(),
             )
         };
         let pool = resolve(&model, &sent).expect("a key of every event sent it");
@@ -10343,6 +10364,7 @@ topology:
             &serves_none,
             &followed,
             &StoredEvents::default(),
+            &BTreeSet::new(),
         ) {
             Err(DeployError::InvalidSessions { machine, reason }) => {
                 assert_eq!(machine, "rooms");
