@@ -678,7 +678,7 @@ if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
     # object each of two machines publishes. The right one is told two objects
     # alone, and the shapes neither has are said of it by its name.
     judge_properties open_shape_deployed_properties.scxml open_shape_deployed_exploration.scxml 0 \
-        "\`right\`: member(last, 'due') is judged of no object where the member is null, or an object or an array: the exploration names none" \
+        "\`right\`: member(right.last, 'due') is judged of no object where the member is null, or an object or an array: the exploration names none" \
         "every property holds as judged"
     # docs/adr/0214, the amendment of 2026-12-14: a property of a deployment
     # reads the call of the host a member's macrostep made, which the
