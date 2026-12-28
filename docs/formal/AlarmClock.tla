@@ -6,7 +6,7 @@
 \* semantics reads beside the tables, instantiates it over them as the
 \* reference and as the promise, and checks that each step of the flat
 \* module is the reference's (Refines).
-\* sce-semantics-sha256: 28ebf1c2ffd509cf29df81ac447575929d00cf4b0e476e8d8a44820dd0db2631
+\* sce-semantics-sha256: 58240be01fca8d1a4b1f8ed59e7c522465d95a3a19951fe2f781c8a37cecd2e5
 EXTENDS AlarmClockFlat
 
 \* @type: $structure;
