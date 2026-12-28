@@ -45,8 +45,8 @@
 
 use crate::forge::seam_names::{breach_clause, ENSURES, REQUIRES};
 pub(crate) use crate::forge::seam_names::{
-    by_pointer, by_reference, refused, seam_admit_ident, seam_c_sequence, seam_caller_names, snake,
-    variant, CNames, EntryCrossing, RustNames, Scope, SEAM_C_NO_FAULT,
+    by_pointer, refused, seam_admit_ident, seam_c_sequence, seam_caller_names, snake, variant,
+    CNames, EntryCrossing, RustNames, Scope, SEAM_C_NO_FAULT,
 };
 use crate::forge::seam_names::{
     entry_has, entry_len, entry_places, written, ByteBound, EntryPlaces, EntryShape, ENTRY_CALLER,

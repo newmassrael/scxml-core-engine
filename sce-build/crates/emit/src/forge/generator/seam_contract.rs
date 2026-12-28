@@ -42,7 +42,6 @@
 //! holds. A byte string or a text that may be absent is read where it stands,
 //! borrowed, since no read of a contract moves a buffer out of its place.
 
-pub(crate) use crate::forge::seam_names::quoted;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::seam_interface::{refused, snake, variant, Scope};

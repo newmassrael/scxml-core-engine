@@ -34,17 +34,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::seam_contract::{apply_method, param_shapes, quoted, Named, Reading, Shape, Translator};
-use super::seam_interface::{
-    by_reference, byte_bounds, refused, snake, text_bounds, variant, RustNames, Scope,
-};
+use super::seam_contract::{apply_method, param_shapes, Named, Reading, Shape, Translator};
+use super::seam_interface::{byte_bounds, refused, snake, text_bounds, variant, RustNames, Scope};
 use super::seam_world::{
     literal_text, message, shapes, unit_of, world_calls, world_state_fields, Units,
 };
 use super::*;
 use crate::forge::contract::{path_named, OLD, RESULT};
 use crate::forge::seam::{successes, Below, Enumeration, ResultRecord, CALL_HANDLE, WORLD};
-use crate::forge::seam_names::ByteBound;
+use crate::forge::seam_names::{by_reference, quoted, ByteBound};
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
@@ -138,7 +136,7 @@ fn function_scope(m: &SeamModel) -> Scope<'_> {
 
 /// The arguments of a call after its world: a byte string, a text and a list
 /// of a count by reference, as the seam's unit takes them
-/// (`seam_interface::by_reference`), every other value as it is.
+/// (`seam_names::by_reference`), every other value as it is.
 fn arguments(params: &[SeamParam]) -> String {
     params
         .iter()

@@ -854,13 +854,6 @@ pub fn belows(
 pub struct ReadSeam {
     pub parsed: ParsedForge,
     pub base_dir: PathBuf,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            dead_code,
-            reason = "read where a seam harness is generated, which wasm32 does not build"
-        )
-    )]
     pub label: String,
     pub below: Vec<Below>,
 }
@@ -936,13 +929,6 @@ pub struct Below {
     pub above_aliases: BTreeMap<String, String>,
     /// The seam's imports as the Rust lane resolves them; empty until a
     /// reader of that lane fills them.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            dead_code,
-            reason = "filled and read by the seam harness, which wasm32 does not build"
-        )
-    )]
     pub imports: Vec<ImportContext>,
 }
 

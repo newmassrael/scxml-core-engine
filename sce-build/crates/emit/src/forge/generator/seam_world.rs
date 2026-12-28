@@ -23,12 +23,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::seam_contract::{
-    applied_in_world, param_shapes, quoted, Equated, Named, Reading, Shape, Source, Translator,
+    applied_in_world, param_shapes, Equated, Named, Reading, Shape, Source, Translator,
 };
 use super::seam_interface::{refused, snake, variant, RustNames, Scope};
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
 use crate::forge::seam::Enumeration;
+use crate::forge::seam_names::quoted;
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 

@@ -42,9 +42,7 @@
 use std::collections::BTreeSet;
 
 use super::seam_contract::Translator;
-use super::seam_interface::{
-    by_reference, byte_bounds, refused, snake, text_bounds, RustNames, Scope,
-};
+use super::seam_interface::{byte_bounds, refused, snake, text_bounds, RustNames, Scope};
 use super::seam_world::{literal_text, message, world_calls, world_state_fields, Units};
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
@@ -52,6 +50,7 @@ use crate::forge::seam::{
     Below, Enumeration, CALL_HANDLE, DEFAULT_BYTE_VALUES, DEFAULT_INT_VALUES,
     DEFAULT_MAX_BYTES_LENGTH, DEFAULT_MAX_LIST_LENGTH,
 };
+use crate::forge::seam_names::by_reference;
 use crate::generator::Language;
 
 /// The names the simulated world takes at the level of its module.

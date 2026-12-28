@@ -48,12 +48,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::seam_contract::{c_same, c_text_holds, quoted, Named, Reading, Shape, Translator};
+use super::seam_contract::{c_same, c_text_holds, Named, Reading, Shape, Translator};
 use super::seam_interface::{by_pointer, c_string, refused, snake, variant, CNames, Scope};
 use super::seam_world::shapes;
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
 use crate::forge::seam::{successes, Enumeration, ResultRecord};
+use crate::forge::seam_names::quoted;
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
