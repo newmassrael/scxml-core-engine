@@ -453,6 +453,123 @@ fn one_run_of_the_documentation_names_every_crate_with_a_broken_link() {
     both_are_named(probe.path(), "lib doc", &words, "Documenting");
 }
 
+/// Cargo warns of a crate among a package's `[dependencies]` that only its tests
+/// use, and a check of every target is not told of two of them. It checks the
+/// library a second time with its unit tests, and that check counts as one of the
+/// library: a crate only the unit tests use is used. That check also stands on the
+/// `[dev-dependencies]`, and cargo says nothing of a crate that one of those takes
+/// too, for it may be there to turn a feature on. A check of the libraries, the
+/// programs and the examples is told of both, and compiles nothing where a check of
+/// every target came first.
+#[test]
+fn a_dependency_only_tests_use_is_named_where_no_test_is_asked_for() {
+    let two = "pub fn two() -> u32 {\n    2\n}\n";
+    let calls =
+        "#[test]\nfn one_and_two() {\n    assert_eq!(lower::value() + 1, upper::two());\n}\n";
+    let every = ["check", "--workspace", "--keep-going", "--all-targets"];
+    let used = [
+        "check",
+        "--workspace",
+        "--keep-going",
+        "--lib",
+        "--bins",
+        "--examples",
+    ];
+    let named = |ran: &Ran, what: &str| {
+        assert!(
+            !ran.ok
+                && ran.said.contains(REFUSED)
+                && ran.said.contains("cargo::unused_dependencies")
+                && ran.said.contains("upper/Cargo.toml"),
+            "{what}: a dependency only a test uses was taken:\n{}",
+            ran.said
+        );
+    };
+
+    // One a test target uses, and no crate the tests stand on: a check of every
+    // target names it.
+    let of_a_test_target = two_crates(CLEAN, two);
+    let dir = of_a_test_target.path();
+    put(dir, "upper/tests/oracle.rs", calls);
+    named(
+        &cargo(By::ACheck, dir, "target", &every, &[]),
+        "every target of a crate with a test target",
+    );
+
+    let of_the_unit_tests = two_crates(
+        CLEAN,
+        &format!(
+            "{two}\n{}",
+            calls
+                .replace("#[test]", "#[cfg(test)]\n#[test]")
+                .replace("upper::", "")
+        ),
+    );
+    let of_a_dev_dependency_too = two_crates(CLEAN, two);
+    let dir = of_a_dev_dependency_too.path();
+    put(
+        dir,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"lower\", \"middle\", \"upper\"]\nresolver = \"2\"\n",
+    );
+    let manifest = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nlower = {{ path = \"../lower\" }}\n"
+        )
+    };
+    put(dir, "middle/Cargo.toml", &manifest("middle"));
+    put(
+        dir,
+        "middle/src/lib.rs",
+        "pub fn twice() -> u32 {\n    2 * lower::value()\n}\n",
+    );
+    put(
+        dir,
+        "upper/Cargo.toml",
+        &format!(
+            "{}\n[dev-dependencies]\nmiddle = {{ path = \"../middle\" }}\n",
+            manifest("upper")
+        ),
+    );
+    put(
+        dir,
+        "upper/tests/oracle.rs",
+        &calls.replace("upper::two()", "middle::twice()"),
+    );
+
+    let asked = |dir: &Path, target: &str, given: &[(&str, &OsStr)]| {
+        let all = cargo(By::ACheck, dir, target, &every, given);
+        assert!(
+            all.ok && all.said.contains("Checking upper"),
+            "{target}: a check of every target names it now, so the second one has nothing \
+             left to say:\n{}",
+            all.said
+        );
+        for time in ["the first time", "the second"] {
+            let ran = cargo(By::ACheck, dir, target, &used, given);
+            named(&ran, time);
+            assert!(
+                !ran.said.contains("Checking"),
+                "{target}, {time}: what was kept was compiled again:\n{}",
+                ran.said
+            );
+        }
+    };
+    asked(of_the_unit_tests.path(), "target", &[]);
+    asked(dir, "target", &[]);
+    if let Some(sccache) = Sccache::of_this_run(dir) {
+        for target in ["sccache-a", "sccache-b"] {
+            asked(dir, target, &sccache.given());
+        }
+        assert!(
+            sccache.hits() >= 1,
+            "sccache answered no compile of the second directory: {}",
+            sccache.stats()
+        );
+    }
+}
+
 /// A compile cache of one crate: it compiles the probe once, keeps what the
 /// compiler wrote and printed, and hands both to every later call, as sccache
 /// does. Any other call goes to the compiler.
