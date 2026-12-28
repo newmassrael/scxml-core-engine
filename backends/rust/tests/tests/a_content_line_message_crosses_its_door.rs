@@ -384,7 +384,7 @@ fn lines_the_codec_refuses_are_taken_by_a_receive_any_alone() {
             .expect("the task is a codec type of the configuration")
             .expect_err("the octets are refused");
         assert!(refusal.contains(why), "{why}: {refusal}");
-        let held: String = octets.bytes().map(|octet| format!("{octet:02x}")).collect();
+        let held: String = octets.bytes().map(|octet| format!("{octet:02X}")).collect();
         let (results, _) = run(octets.into_bytes());
         let outcome = ended(&results[0]);
         assert_eq!(outcome.verdict, Verdict::Fail, "{why}");

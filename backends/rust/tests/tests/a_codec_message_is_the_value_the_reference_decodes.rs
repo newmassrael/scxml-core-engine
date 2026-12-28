@@ -6,7 +6,9 @@
 //! the numerical reference decodes the same octets to
 //! (`tests/forge/conformance/numerical_reference.json`), in the canonical form
 //! of the test log, and the door writes it back to those octets where they are
-//! the ones the encoding writes.
+//! the ones the encoding writes. Where the reference states a value that other
+//! octets follow, which the codec alone leaves unread, the door refuses the
+//! whole, since a message is every octet of its frame, and reads the value's own.
 //!
 //! The configuration is
 //! `sce-build/tests/fixtures/test_profile/codec_reference/codec_reference_configuration.scxml`,
@@ -52,6 +54,17 @@ const REFERENCE_CODECS: [(&str, &str, usize); 7] = [
     ("codec_content_line_enums", "tests/forge/resources", 96),
 ];
 
+/// The values of the reference that octets of no value follow, each with those
+/// octets: the line that ends the calendar an event stands in, and the lines of
+/// the event after it.
+const FOLLOWED: [(&str, &str); 2] = [
+    ("codec_content_line_event value 16", "END:VCALENDAR\r\n"),
+    (
+        "codec_content_line_event value 26",
+        "BEGIN:VEVENT\r\nUID:next\r\n",
+    ),
+];
+
 #[test]
 fn the_door_reads_and_writes_each_value_the_reference_states() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -59,6 +72,7 @@ fn the_door_reads_and_writes_each_value_the_reference_states() {
         .nth(3)
         .expect("the crate stands three directories below the checkout");
     let door = codec_reference_configuration::CODECS;
+    let mut followed = 0;
     for (codec, dir, stated) in REFERENCE_CODECS {
         let view = view_of(&repo.join(dir), &format!("{codec}.scxml"))
             .unwrap_or_else(|e| panic!("{codec} has a record view: {e:?}"));
@@ -66,9 +80,24 @@ fn the_door_reads_and_writes_each_value_the_reference_states() {
         assert!(cases.len() >= stated, "{codec}: {} value(s)", cases.len());
         for case in cases {
             let label = &case.label;
-            let message = (door.decode)(codec, &case.octets)
-                .unwrap_or_else(|| panic!("{codec} is a codec type of the configuration"))
-                .unwrap_or_else(|refusal| panic!("{label} decodes: {refusal}"));
+            let decode = |octets: &[u8]| {
+                (door.decode)(codec, octets)
+                    .unwrap_or_else(|| panic!("{codec} is a codec type of the configuration"))
+            };
+            let mut octets = case.octets.as_slice();
+            if let Some((_, rest)) = FOLLOWED.iter().find(|(name, _)| name == label) {
+                assert_eq!(
+                    decode(octets).expect_err("octets follow the value"),
+                    format!("{} octets follow the value of '{codec}'", rest.len()),
+                    "{label}"
+                );
+                octets = octets
+                    .strip_suffix(rest.as_bytes())
+                    .unwrap_or_else(|| panic!("{label} ends with {rest:?}"));
+                followed += 1;
+            }
+            let message =
+                decode(octets).unwrap_or_else(|refusal| panic!("{label} decodes: {refusal}"));
             let text = write_canonical(&message.canonical_value())
                 .unwrap_or_else(|e| panic!("{label} has a canonical form: {e:?}"));
             let read: Value = serde_json::from_str(&text).expect("the canonical form is JSON");
@@ -78,4 +107,5 @@ fn the_door_reads_and_writes_each_value_the_reference_states() {
             }
         }
     }
+    assert_eq!(followed, FOLLOWED.len(), "each followed value is stated");
 }

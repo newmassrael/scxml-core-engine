@@ -345,7 +345,7 @@ fn octets_the_codec_refuses_are_taken_by_a_receive_any_alone() {
             .expect("the note is a codec type of the configuration")
             .expect_err("the octets are refused");
         assert!(refusal.contains(why), "{why}: {refusal}");
-        let held: String = octets.iter().map(|octet| format!("{octet:02x}")).collect();
+        let held: String = octets.iter().map(|octet| format!("{octet:02X}")).collect();
         let (results, _) = run(octets);
         let outcome = ended(&results[0]);
         assert_eq!(outcome.verdict, Verdict::Fail, "{why}");
