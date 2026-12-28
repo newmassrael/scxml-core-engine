@@ -413,7 +413,7 @@ impl Repository {
         // Written beside the reading: git answers before it has every question,
         // and a pipe holds only so much of either.
         let (written, done) = std::thread::scope(|scope| {
-            let writer = scope.spawn(move || ids.write_all(asked.as_bytes()));
+            let writer = crate::stack::spawn_scoped(scope, move || ids.write_all(asked.as_bytes()));
             let done = process.wait_with_output();
             (writer.join(), done)
         });
