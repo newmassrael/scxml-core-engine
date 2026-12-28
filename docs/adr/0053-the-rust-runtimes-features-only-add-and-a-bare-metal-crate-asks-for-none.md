@@ -668,8 +668,13 @@ workspace to find.
   clippy's correctness group is by default, and the crate roots here that say `#![forbid(unsafe_code)]` or
   `#![deny(clippy::undocumented_unsafe_blocks)]` are the lowest ones, beneath most of the workspace. Capped, such a
   lint is a warning, and refused at the end with the others. Nothing it refused before is allowed by it.
-- **`workspace-compiles` refuses in its last command alone.** It runs three, and the first two print a warning and
-  go on. The last compiles every target they do and counts the warnings kept with each.
+- **Every command of `workspace-compiles` refuses.** While it ran three, the last alone did. It compiles in one since,
+  and asks a second for the dependencies that one cannot judge (docs/adr/0196, the amendment of 2026-12-28 on it).
+- **The unit tests of the libraries and those of the programs are a command each.** Cargo judges a package's
+  `[dependencies]` where a command names its library and every program, and `cargo test --lib --bins` has of a
+  program its unit tests alone. Those stand on the `[dev-dependencies]` too, so `latest-dependencies` was told on
+  2026-12-28 that `sce-rust-suite-runners`, which has programs and no library, does not use a crate that its test
+  targets do. For either word alone cargo judges none, and `workspace-compiles` asks the question.
 - **A compile error still hides what stands on its crate.** No setting changes that, and `--keep-going` has the
   lint and the last command of the compile go on to what does not stand on it.
 
@@ -678,6 +683,7 @@ the probes under `backends/rust/probes` deny warnings in their own source, each 
 generated code with `rustc -D warnings` compiles one crate, which hides nothing.
 
 What holds it: the registry's self-test refuses a script or a workflow that makes a warning an error, lints without the
-cap, without the setting or without `--keep-going` (`lint_setting_refusals` in `tools/git-hooks/gate_registry.py`), and a command of
-`workspace-compiles` before the last that refuses. The test that amendment names lints and documents a crate and one
-that depends on it, and finds both in one refusal, of a new build and of a kept one.
+cap, without the setting or without `--keep-going` (`lint_setting_refusals` in `tools/git-hooks/gate_registry.py`),
+and a `cargo test` that names the libraries and the programs together (`tests_judging_dependencies`). The test that
+amendment names lints and documents a crate and one that depends on it, and finds both in one refusal, of a new build
+and of a kept one, and it has cargo judge a package of one program by each of these commands.

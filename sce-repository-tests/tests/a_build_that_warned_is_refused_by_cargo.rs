@@ -570,6 +570,55 @@ fn a_dependency_only_tests_use_is_named_where_no_test_is_asked_for() {
     }
 }
 
+/// A package of programs and no library, with a crate among its
+/// `[dev-dependencies]` that a test target uses. A run of the unit tests that names
+/// the libraries and the programs at once is refused for it, since cargo judges the
+/// package by the unit tests of its programs. One that names either does not judge
+/// it, nor does a check of every target tell of it.
+#[test]
+fn a_crate_a_test_target_uses_is_unused_only_to_the_unit_tests_of_every_program() {
+    let probe = two_crates(CLEAN, CLEAN);
+    let dir = probe.path();
+    fs::remove_dir_all(dir.join("upper/src")).expect("the library is taken out");
+    put(dir, "upper/src/main.rs", "fn main() {}\n");
+    put(
+        dir,
+        "upper/Cargo.toml",
+        "[package]\nname = \"upper\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
+         [dev-dependencies]\nlower = { path = \"../lower\" }\n",
+    );
+    put(
+        dir,
+        "upper/tests/oracle.rs",
+        "#[test]\nfn the_value_is_one() {\n    assert_eq!(lower::value(), 1);\n}\n",
+    );
+
+    let together = ["test", "--workspace", "--lib", "--bins"];
+    let ran = cargo(By::ACheck, dir, "target", &together, &[]);
+    assert!(
+        !ran.ok
+            && ran.said.contains(REFUSED)
+            && ran.said.contains("unused dependency `lower`")
+            && ran.said.contains("upper/Cargo.toml"),
+        "cargo judges the package by all its targets now, so the commands need no parting:\n{}",
+        ran.said
+    );
+    for words in [
+        &["test", "--workspace", "--lib"][..],
+        &["test", "--workspace", "--bins"],
+        &["test", "--workspace"],
+        &["check", "--workspace", "--all-targets"],
+        &["check", "--workspace", "--lib", "--bins", "--examples"],
+    ] {
+        let ran = cargo(By::ACheck, dir, "target", words, &[]);
+        assert!(
+            ran.ok,
+            "{words:?} refused a crate a test target uses:\n{}",
+            ran.said
+        );
+    }
+}
+
 /// A compile cache of one crate: it compiles the probe once, keeps what the
 /// compiler wrote and printed, and hands both to every later call, as sccache
 /// does. Any other call goes to the compiler.

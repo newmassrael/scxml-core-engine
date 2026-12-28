@@ -7073,8 +7073,26 @@ def lint_setting_refusals(text: str) -> list[str]:
     return said
 
 
+def tests_judging_dependencies(text: str) -> list[str]:
+    """Each `cargo test` of the shell script or workflow `text` that names the
+    libraries and every program at once, a sentence each. Cargo then judges a
+    package's `[dependencies]`, and reads what the unit tests of its programs use
+    in their place: where the package has no library, a crate of its
+    `[dev-dependencies]` that a test target uses is told as unused. Asked for
+    either alone it judges none (cargo 1.100, `create_proposals`)."""
+    said = []
+    for found in trigger_globs._CARGO_COMMAND.finditer(shell_code(text)):
+        words = found.group("args").split(" -- ")[0].split()
+        if found.group("kind") == "test" and {"--lib", "--bins"} <= set(words):
+            said.append(f"`{found.group(0).strip()[:100]}` names --lib and --bins in one "
+                        f"command, so cargo judges which dependency is unused off unit "
+                        f"tests alone: give each a command (scripts/lib/rust_warnings.sh)")
+    return said
+
+
 def lint_setting_failures(repo_root: Path) -> list[str]:
-    """Where a script or a workflow lets one lint hide another."""
+    """Where a script or a workflow lets one lint hide another, or has cargo judge
+    what a package depends on off its unit tests."""
     failures: list[str] = []
     linting = 0
     for rel in tracked_paths(repo_root, ".github", "*.sh", "scripts"):
@@ -7086,7 +7104,8 @@ def lint_setting_failures(repo_root: Path) -> list[str]:
             continue
         linting += any(found.group("kind") == "clippy" for found in
                        trigger_globs._CARGO_COMMAND.finditer(shell_code(text)))
-        failures.extend(f"{rel}: {why}" for why in lint_setting_refusals(text))
+        failures.extend(f"{rel}: {why}" for why in
+                        lint_setting_refusals(text) + tests_judging_dependencies(text))
     if linting < 5:
         failures.append(f"{linting} script(s) were read as linting with clippy, "
                         f"and five gates do: the reader broke")
@@ -19782,6 +19801,21 @@ def self_test(repo_root: Path) -> int:
                             f"{said}, and {want!r} was to be told")
     failures.extend(f"one-run-of-a-check-names-every-lint: {f}"
                     for f in lint_setting_failures(repo_root))
+
+    # a-dependency-is-judged-by-the-targets-that-use-it.
+    cases += 1
+    for text, told in (
+            ("sce_gate_run_suite \"the unit tests\" \\\n    cargo test --workspace --lib --bins "
+             "--no-fail-fast\n", True),
+            ("cargo test --bins -p a --lib || exit 1\n", True),
+            ("cargo test --workspace --lib\ncargo test --workspace --bins\n", False),
+            ("cargo test --workspace --lib -- --bins\n", False),
+            ("cargo test --workspace --lib --bin a\n", False),
+            ("# cargo test --lib --bins\n", False),
+            ("cargo check --workspace --lib --bins --examples\n", False)):
+        if bool(said := tests_judging_dependencies(text)) != told:
+            failures.append(f"a-dependency-is-judged-by-the-targets-that-use-it: {text!r} "
+                            f"gave {said}")
 
     # every-ignored-test-is-named, its readers of the tests compiled or
     # registered only under a condition (`conditional_test_failures`,

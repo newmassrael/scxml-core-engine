@@ -52,6 +52,16 @@
 # The registry's self-test holds every command under scripts/ and .github/ to
 # it (`lint_setting_failures`, tools/git-hooks/gate_registry.py).
 #
+# A WARNING OF CARGO'S OWN is refused too: that a package depends on a crate it does
+# not use. Cargo judges the `[dependencies]` of a package where a command names its
+# library and every program, by those targets as the command builds them. A
+# `cargo test --lib --bins` builds the programs as their unit tests alone, which stand
+# on the `[dev-dependencies]`, so of a package without a library it told one that only
+# a test target uses as unused (2026-12-28). So a check runs the unit tests of the
+# libraries and those of the programs in a command each, for which cargo judges
+# none, and leaves the question to the commands that check
+# (scripts/gates/workspace-compiles.sh). The same self-test holds it.
+#
 # WHO SAYS OTHERWISE says it itself: the `rust-version` gate, which holds that
 # each package compiles with the oldest release it declares, whose warnings are
 # not the pinned one's, says `warn`. A mutation round refuses no warning either
@@ -60,8 +70,7 @@
 # out of what it starts. For its own builds it says so on cargo's command line
 # (`--config 'build.warnings="warn"'`, which wins over the environment), because
 # sccache hashes every variable named CARGO_*, all but four, and a round then
-# shares the dependencies the gates compiled. The commands of the gate
-# `workspace-compiles` before its last say it there for the same reason.
+# shares the dependencies the gates compiled.
 #
 # Sourced by the gate library (every gate, so every hosted lane and every bx
 # unit) and by the hosted steps that build the generator before a gate does.

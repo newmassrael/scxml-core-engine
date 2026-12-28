@@ -66,12 +66,23 @@ part_check() {
 # Every failure and not the first alone, at which `cargo test` ends and says
 # nothing of the crates after it: nobody waits here for the first, and the next
 # run is a week away.
-part_unit_tests() {
-    # The unit tests are linked, so they are built without debug information, as
-    # the lane that runs the whole suite builds them (rust-workspace-tests.yml).
+#
+# The libraries and the programs in a command each, since cargo judges what one
+# that names both depends on, off targets that cannot say it
+# (scripts/lib/rust_warnings.sh). Both select the same packages and features, so
+# the second compiles again nothing the first did. The unit tests are linked, so
+# they are built without debug information, as the lane that runs the whole suite
+# builds them (rust-workspace-tests.yml).
+part_library_tests() {
     export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
-    sce_gate_run_suite "the unit tests, newest compatible dependencies" \
-        cargo test --workspace --lib --bins --no-fail-fast --features "$SCE_WORKSPACE_SUITE_FEATURES" --target-dir "$target_dir"
+    sce_gate_run_suite "the unit tests of the libraries, newest compatible dependencies" \
+        cargo test --workspace --lib --no-fail-fast --features "$SCE_WORKSPACE_SUITE_FEATURES" --target-dir "$target_dir"
 }
 
-sce_gate_parts check unit_tests
+part_program_tests() {
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+    sce_gate_run_suite "the unit tests of the programs, newest compatible dependencies" \
+        cargo test --workspace --bins --no-fail-fast --features "$SCE_WORKSPACE_SUITE_FEATURES" --target-dir "$target_dir"
+}
+
+sce_gate_parts check library_tests program_tests

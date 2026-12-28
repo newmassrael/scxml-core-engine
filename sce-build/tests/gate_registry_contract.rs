@@ -3869,7 +3869,7 @@ fn reach_of(text: &str, root: &Path, depth: usize) -> Reach {
 
 /// The reach reads a `cargo test` by the targets its selection takes.
 ///
-/// Measured 2026-12-08: `scripts/gates/latest-dependencies.sh` runs
+/// Measured 2026-12-08: `scripts/gates/latest-dependencies.sh` ran
 /// `cargo test --workspace --lib --bins`, the unit tests alone, and the reach
 /// read `--workspace` as every target there is. So
 /// `every_job_that_runs_the_pinned_validator_installs_it` told a lane to
@@ -3976,8 +3976,8 @@ fn the_reach_of_a_command_follows_its_target_selection() {
         // The unit tests alone, as `scripts/gates/latest-dependencies.sh`
         // spells them: a workspace-wide run that reaches no integration target.
         (
-            r#"sce_gate_run_suite "the unit tests, newest compatible dependencies" \
-    cargo test --workspace --lib --bins --no-fail-fast --features "$features" \
+            r#"sce_gate_run_suite "the unit tests of the programs, newest compatible dependencies" \
+    cargo test --workspace --bins --no-fail-fast --features "$features" \
     --target-dir "$target_dir""#,
             false,
         ),
