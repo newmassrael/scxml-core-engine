@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "9f39219",
+  "embed_version": "d22d82c",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 1016,
+  "symbol_count": 1014,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -1224,7 +1224,6 @@
         "field bool isInternal",
         "field int transitionIndex",
         "field std::vector<EntryTarget<State, History>> targets",
-        "method EntryTransition<State, History> () const toEntryTransition",
         "method bool () const noexcept isTargetless"
       ],
       "name": "SCE::Core::EnabledTransition<T>"
@@ -1233,38 +1232,8 @@
       "header": "core/EntrySetHelper.h",
       "kind": "struct",
       "members": [
-        "field bool isInternal",
-        "field std::optional<State> source",
-        "field std::vector<EntryTarget<State, History>> targets"
-      ],
-      "name": "SCE::Core::EntryTransition<T>"
-    },
-    {
-      "header": "core/EntrySetHelper.h",
-      "kind": "struct",
-      "members": [
-        "field std::vector<State> statesForDefaultEntry",
-        "field std::vector<State> statesToEnter",
-        "field std::vector<std::pair<State, History>> defaultHistoryContent",
-        "method bool (const State &) const contains",
-        "method bool (const State &) const isDefaultEntry",
-        "method std::optional<History> (const State &) const defaultHistoryContentOf"
-      ],
-      "name": "SCE::Core::EntrySet<T>"
-    },
-    {
-      "header": "core/EntrySetHelper.h",
-      "kind": "struct",
-      "members": [
-        "template FunctionTemplateDecl addAncestorStatesToEnter",
-        "template FunctionTemplateDecl addDescendantStatesToEnter",
         "template FunctionTemplateDecl addOnce",
-        "template FunctionTemplateDecl addRegionDefaults",
-        "template FunctionTemplateDecl computeEntrySet",
-        "template FunctionTemplateDecl getEffectiveTargetStates",
-        "template FunctionTemplateDecl getProperAncestors",
-        "template FunctionTemplateDecl getTransitionDomain",
-        "template FunctionTemplateDecl setDefaultHistoryContent"
+        "template FunctionTemplateDecl getEffectiveTargetStates"
       ],
       "name": "SCE::Core::EntrySetAlgorithms"
     },
