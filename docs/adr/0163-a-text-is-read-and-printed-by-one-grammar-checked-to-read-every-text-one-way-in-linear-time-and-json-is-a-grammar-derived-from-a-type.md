@@ -2315,6 +2315,41 @@ scalar, and an object or an array. They stand in the report and in the record `-
   that data (it amends item 8 of A8).
 - A machine that holds a view is refused still where the view has no viewer (ADR 0151 D9). The table is held.
 
+### V6. What it costs, and why its text is not shared
+
+On Rust, 2026-12-28, one run of an optimized test build on a machine shared with other work; bytes are counted by the
+allocator the program was given. The view selects the key, a number and one column of the rows of one table, the newest
+first, and shows a hundred. That column is a `json_object[16384, depth 4, members 64]`, and in a second view a
+`string[16384]` that holds the same text. Each figure is the mean of 200 changes of the column alone, of a row the view
+shows and of one far below them. The circuit is measured without the machine and its table.
+
+| Octets of the text | Rows | Bytes kept a row | Bytes allocated a change, shown / below | Microseconds, object | Microseconds, text |
+|---|---|---|---|---|---|
+| 200 | 1 000 | 500 | 5 710 / 3 236 | 2.1 / 1.5 | 1.9 / 1.4 |
+| 200 | 100 000 | 500 | 5 713 / 3 236 | 2.3 / 1.8 | 2.1 / 1.7 |
+| 16 384 | 1 000 | 16 684 | 118 998 / 67 972 | 8.6 / 6.9 | 9.0 / 7.3 |
+| 16 384 | 10 000 | 16 684 | 119 027 / 67 972 | 10.7 / 9.6 | 18.0 / 14.4 |
+
+The bound was measured at 10 000 rows and not at 100 000, where the circuit alone would keep 1.7 GB.
+
+- **An object costs what a text of its length costs.** The bytes are the same in every row of the table, so they are
+  given once. The times are those of one run: at 200 octets the object took 7 to 8 percent more, and at the bound it
+  took less, which nothing in the circuit explains and which is read as the noise of a shared machine.
+- **The bytes of a change do not grow with the rows.** They grow with the text: at the bound a change allocates about
+  four times the text, and seven where the view shows the row.
+- **The circuit keeps the text once a row, with 300 bytes beside it.** The table of the machine keeps its own, so a
+  machine with such a view holds the text twice, and a third time in the view's value for each row it shows. A write of
+  the table copies the old row for the circuit, and the new one too where its record holds a composition, since the
+  circuit takes rows in the types of its unit. None of this is in the figures.
+
+**The one text could be shared** between the table and the circuit, and at the bound it is what a change and a row are
+made of: sharing would keep it once and not twice, and would leave most of the bytes of a change unallocated. It is not
+done here, because it is not a property of this type. A `string` costs the same, so the thing to share is the text of
+every value, in the tables and in the circuit; to share only the object's would leave the larger class as it is and give
+the circuit two ways to hold a text. And it is not free: a shared text keeps a count beside it, which a short text pays
+as a long one does, on every path. What it wins in bytes and costs in time is to be measured on views of short columns
+before it is decided. Until then a deployment that keeps many long objects in a view counts them twice.
+
 ## Sources
 
 - T. Rendel and K. Ostermann, "Invertible Syntax Descriptions: Unifying Parsing and Pretty Printing", Haskell Symposium,
