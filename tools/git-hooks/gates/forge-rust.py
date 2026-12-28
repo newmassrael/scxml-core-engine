@@ -11,8 +11,11 @@
     # holds its own to, are read from docs/formal/traces at test time.
     # What holds the session pool's loom models to have run
     # (`sce_gate_module_tests_passed`), which the gate script sources.
+    # The reader of the numerical reference that a test of
+    # `sce-rust-generator-judged` shares with the generator's own, by its path.
     "extra": ["backends/rust/**", "tools/ci-images/host/**", "docs/formal/traces/**",
-              "scripts/lib/module_tests.sh"],
+              "scripts/lib/module_tests.sh",
+              "sce-build/tests/common/message_codec.rs"],
     # The host image (ADR 0145, family `host`): the toolchains of the arm and
     # the packages the generator links against, the same wherever the gate
     # runs. The runner pulls the image its Containerfile's digest names and

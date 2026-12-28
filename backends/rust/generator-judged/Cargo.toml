@@ -3,8 +3,9 @@
 #
 # sce-rust-generator-judged -- what the Rust runtimes do, judged by what the generator knows: a
 # recorded run by the checker of its history, a trace by the replay of a scenario, a view by the
-# plan the build makes of it, and a table the runtimes hold by hand by the document it is of
-# (docs/adr/0245, the amendment of 2026-12-28).
+# plan the build makes of it, a table the runtimes hold by hand by the document it is of, and a
+# message a codec decodes by the record view the build derives of it (docs/adr/0245, the amendment
+# of 2026-12-28).
 #
 # The tests stood in the packages whose code they run, each of which linked the whole generator
 # for one or three of them. Cargo gives a dev-dependency to every test target of a package, so a
@@ -35,7 +36,8 @@ path = "tests/judged/main.rs"
 [lints]
 workspace = true
 
-# The printers write the views and the turnstiles into OUT_DIR, in-process. See build.rs.
+# The printers write the views, the turnstiles and the codecs of the numerical reference into
+# OUT_DIR, in-process. See build.rs.
 [build-dependencies]
 sce-gen-emit = { path = "../../../sce-build/crates/emit" }
 
@@ -51,8 +53,9 @@ sce-gen-formal = { path = "../../../sce-build/crates/formal" }
 sce-forge-runtime = { path = "../forge-runtime", features = ["std", "view-maintenance", "grammar-text"] }
 # `trace-port`: the run of a scenario is what the port is told. `inbox-preemption`: the history
 # test that preempts a post to a bounded inbox between the write of its input and its publication
-# (docs/adr/0147, D5).
-sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "trace-port", "inbox-preemption"] }
+# (docs/adr/0147, D5). `test-component`: the configuration a codec is a message type of is
+# generated with its test component.
+sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "trace-port", "inbox-preemption", "test-component"] }
 # The script engine of the turnstile's guards.
 sce-rust-lua = { path = "../lua" }
 # The bounded types the tests build values with.

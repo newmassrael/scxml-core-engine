@@ -4,6 +4,11 @@
 //! What the Rust runtimes do, judged by what the generator knows, one module a question. They are
 //! one program because each program links the generator (Cargo.toml).
 
+/// The emitter by the name of the generator's program, which a helper shared with the
+/// generator's own tests (`sce-build/tests/common/message_codec.rs`) says.
+extern crate sce_gen_emit as sce_build;
+
+mod a_codec_message_is_the_value_the_reference_decodes;
 mod a_largest_value_is_signed_in_the_bytes_the_build_counts;
 mod a_printed_value_is_read_back_by_the_lift;
 mod a_scenario_of_the_turnstile_is_its_run;

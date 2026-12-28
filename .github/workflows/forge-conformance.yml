@@ -97,6 +97,9 @@ on:
       # What holds the session pool's loom models to have run, which the Rust
       # arm's gate sources.
       - 'scripts/lib/module_tests.sh'
+      # The reader of the numerical reference a test of the Rust arm shares with
+      # the generator's own tests.
+      - 'sce-build/tests/common/message_codec.rs'
   pull_request:
     branches: [ main ]
     paths:
@@ -175,6 +178,9 @@ on:
       # What holds the session pool's loom models to have run, which the Rust
       # arm's gate sources.
       - 'scripts/lib/module_tests.sh'
+      # The reader of the numerical reference a test of the Rust arm shares with
+      # the generator's own tests.
+      - 'sce-build/tests/common/message_codec.rs'
   workflow_dispatch:
 
 # Re-measured 2026-09-02 over this lane's own last 25 runs: a 25.5 min median

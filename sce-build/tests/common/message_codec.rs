@@ -9,7 +9,7 @@
 //! an independent model decodes them. A codec message type is held to them
 //! twice, and both read them here, so that one value is asked of the two:
 //! `a_codec_is_a_message_type` reads each as a value of the record view, and
-//! `backends/rust/tests/tests/a_codec_message_is_the_value_the_reference_decodes.rs`
+//! `backends/rust/generator-judged/tests/judged/a_codec_message_is_the_value_the_reference_decodes.rs`
 //! holds the value the generated codec decodes through its door to it.
 
 #![allow(dead_code)]

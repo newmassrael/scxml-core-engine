@@ -811,7 +811,7 @@ byte.)
   and CBOR codecs of `numerical_reference.json`, converted to the record view, to the reader of the canonical form a
   trace's input is read by (`trace_check::read_canonical`); the Rust codec's own decode converted to the view is
   generated with the door of each encoding, steps 5c and 5d, which write the conversion, and holds C-2 through it:
-  `backends/rust/tests/tests/a_codec_message_is_the_value_the_reference_decodes.rs`.
+  `backends/rust/generator-judged/tests/judged/a_codec_message_is_the_value_the_reference_decodes.rs`.
   `codec_cbor_composed` is outside C-2: a float has no type of the profile (TP §8.1).
 
 ## Amendment, 2026-12-22: the bits a header shares, a chain its entries end, and a tag in a part of a byte
@@ -1308,6 +1308,6 @@ content-line codec, and the refusal of each value of no form, naming its entry;
 `sce-build/tests/generate_with_imports.rs` a set whose CBOR message holds a declared union, each unit written once;
 `backends/rust/tests/tests/a_cbor_message_crosses_its_door.rs` holds C-6 with a generated CBOR codec, an optional
 record, a list of `optional<T>`, a list of unions and a byte string of an exact length among its entries, and
-`a_codec_message_is_the_value_the_reference_decodes.rs` beside it C-2. Step 5d:
-`a_content_line_message_crosses_its_door.rs` holds C-6 with a generated content-line codec of every row of §4.1, and
-the reference test C-2 with each content-line codec of its table.
+`backends/rust/generator-judged/tests/judged/a_codec_message_is_the_value_the_reference_decodes.rs` C-2. Step 5d:
+`backends/rust/tests/tests/a_content_line_message_crosses_its_door.rs` holds C-6 with a generated content-line codec
+of every row of §4.1, and the reference test C-2 with each content-line codec of its table.

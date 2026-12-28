@@ -12,21 +12,28 @@
 //!
 //! The configuration is
 //! `sce-build/tests/fixtures/test_profile/codec_reference/codec_reference_configuration.scxml`,
-//! generated into the module `static_datamodel` (the build script of
-//! `sce-rust-scenarios`, tree `rust-static-datamodel`). The reference is read as
-//! `sce-build/tests/a_codec_is_a_message_type.rs` reads it, which holds each
-//! value to the record view.
+//! generated with every document it reaches by this package's build script and by
+//! no other. The reference is read as `sce-build/tests/a_codec_is_a_message_type.rs`
+//! reads it, which holds each value to the record view: by the view the generator
+//! derives, so the test stands where the generator is linked.
 
 use std::path::Path;
 
 use sce_rust_runtime::json::write_canonical;
-use sce_rust_scenarios::integration::static_datamodel::codec_reference_configuration;
 use serde_json::Value;
 
-#[path = "../../../../sce-build/tests/common/message_codec.rs"]
+#[path = "../../../../../sce-build/tests/common/message_codec.rs"]
 mod message_codec;
 
+use codec_reference::codec_reference_configuration;
 use message_codec::{reference_cases, view_of};
+
+/// The configuration and every unit it is generated with, which `build.rs`
+/// writes. They are the generator's, and the test calls the codec door alone.
+#[allow(clippy::all)]
+mod codec_reference {
+    include!(concat!(env!("OUT_DIR"), "/codec_reference.rs"));
+}
 
 /// The codecs the reference states values of, each with the directory its
 /// document stands in and how many values are stated: the flat CBOR map, the

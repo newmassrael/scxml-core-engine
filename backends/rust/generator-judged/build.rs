@@ -12,19 +12,28 @@
 //     `forge_view_json_object` runs;
 //   - the turnstile of the properties judge's fixture and its twin with one transition taken out
 //     (docs/adr/0115, D15; docs/adr/0156, D16), which `a_scenario_of_the_turnstile_is_its_run`
-//     replays each scenario on.
+//     replays each scenario on;
+//   - the configuration of `sce-build/tests/fixtures/test_profile/codec_reference/` with its
+//     component, its port type and the codecs and records those name (docs/adr/0102, C-2), whose
+//     codec door `a_codec_message_is_the_value_the_reference_decodes` hands the values of the
+//     numerical reference.
 //
 // A generated file opens with inner attributes, which `include!` cannot take, so each is declared
 // as a module by `#[path]`, in a file a test includes. A unit names the ones it is generated with
 // as its siblings (`super::task`), so the views and the machine stand side by side in one.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use sce_gen_emit::forge::parser::parse_forge_with_imports;
+use sce_gen_emit::forge::record_view::named_messages;
 use sce_gen_emit::generator::Language;
+use sce_gen_emit::import_closure::{walk, WalkOptions};
 use sce_gen_emit::parser::SCXMLParser;
 use sce_gen_emit::{
-    analyzer, compile_forge_with_imports, compile_set, emit_model_artifacts, find_template_dir_for,
+    analyzer, compile_forge_from_parsed, compile_forge_with_imports, compile_message_units,
+    compile_rust_shared_bodies, compile_set, emit_model_artifacts, find_template_dir_for,
     host_processor_analyzer, DesignLints, DocumentLabel, ForgeCompileOptions, ModelEmitOptions,
 };
 
@@ -83,6 +92,10 @@ const VIEW_MACHINE: &str = "asset_desk";
 
 /// The machine TLC gives scenarios and paths of, and the one a path has to part on.
 const TURNSTILES: &[&str] = &["turnstile", "turnstile_altered"];
+
+/// The configuration whose codecs the numerical reference states values of, below the fixtures.
+const CODEC_CONFIGURATION: &str =
+    "test_profile/codec_reference/codec_reference_configuration.scxml";
 
 fn main() {
     // The library goes as deep as a document asks of it, and the thread of a script's `main` has
@@ -150,6 +163,70 @@ fn script() {
         }
     }
     write(&out_dir.join("turnstiles.rs"), &mounted);
+
+    let units = out_dir.join("codec_reference");
+    std::fs::create_dir_all(&units).unwrap_or_else(|e| panic!("create {}: {e}", units.display()));
+    let mut mounted = String::new();
+    for (filename, code) in units_reached(&fixtures.join(CODEC_CONFIGURATION)) {
+        let file = units.join(&filename);
+        write(&file, &code);
+        mount(&mut mounted, &file);
+    }
+    write(&out_dir.join("codec_reference.rs"), &mounted);
+}
+
+/// The files of the document at `root` and of every document it reaches, by their names: what
+/// `sce-codegen generate --with-imports` writes of it, each unit, the bodies its codecs share
+/// (docs/adr/0225, D6) and the units of the record views of its message types (docs/adr/0102,
+/// section 1.1).
+fn units_reached(root: &Path) -> BTreeMap<String, String> {
+    let named = root.to_str().expect("a path of text").to_string();
+    let units = walk(&[named], WalkOptions::default())
+        .unwrap_or_else(|refusal| panic!("read what {} reaches: {refusal:?}", root.display()));
+    let options = ForgeCompileOptions::default();
+    let mut outputs = Vec::new();
+    let mut views = Vec::new();
+    for unit in units {
+        let document = &unit.document;
+        println!("cargo:rerun-if-changed={document}");
+        let text =
+            std::fs::read_to_string(document).unwrap_or_else(|e| panic!("read {document}: {e}"));
+        let label = DocumentLabel::for_input_path(document);
+        let directory = Path::new(document)
+            .parent()
+            .expect("a document stands in a directory");
+        let parsed = parse_forge_with_imports(&text, label)
+            .unwrap_or_else(|e| panic!("parse {document}: {e}"))
+            .unwrap_or_else(|| panic!("{document} is a statechart"));
+        views.extend(
+            named_messages(&parsed, directory, Language::Rust).unwrap_or_else(|(e, line)| {
+                panic!("read the messages of {document}: {line:?} {e}")
+            }),
+        );
+        outputs.push(
+            compile_forge_from_parsed(&parsed, label, Language::Rust, directory, &options)
+                .unwrap_or_else(|e| panic!("generate {document}: {e}")),
+        );
+    }
+    let shared =
+        compile_rust_shared_bodies(outputs.iter().flat_map(|output| &output.shared), &options)
+            .unwrap_or_else(|e| panic!("generate the shared bodies of {}: {e}", root.display()));
+    let messages = compile_message_units(&views, Language::Rust, &options)
+        .unwrap_or_else(|e| panic!("generate the messages of {}: {e}", root.display()));
+
+    let mut files = BTreeMap::new();
+    for (filename, code) in outputs
+        .into_iter()
+        .chain([shared, messages])
+        .flat_map(|output| output.files)
+    {
+        assert!(
+            files.insert(filename.clone(), code).is_none(),
+            "two units of {} write {filename}",
+            root.display()
+        );
+    }
+    files
 }
 
 /// The machine of the statechart at `document`, of whose imports the units are written apart.

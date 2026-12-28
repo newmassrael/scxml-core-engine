@@ -162,7 +162,7 @@ scan_exclusions = [
     # cite in it; its five section citations are the Mesh ledger's.
     "backends/rust/world/",
     # What the Rust runtimes do, judged by the generator's own checkers
-    # (`sce-rust-generator-judged`). Measured 2026-12-28 over its 13 Rust sources: no
+    # (`sce-rust-generator-judged`). Measured 2026-12-28 over its 14 Rust sources: no
     # §bytesguard- cite in it; its two section citations are the synth ledger's.
     "backends/rust/generator-judged/",
     # The reference host of the standard host features (`sce-rust-host-features`).

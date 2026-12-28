@@ -195,7 +195,7 @@ scan_exclusions = [
     # What the Rust runtimes do, judged by the generator's own checkers
     # (`sce-rust-generator-judged`), taken out of `backends/rust/forge-conformance/`,
     # `backends/rust/tests/` and `backends/rust/world/` (ADR 0245). Measured 2026-12-28
-    # over its 13 Rust sources: its two cites are §synth-5-P and §synth-5-S, none in this
+    # over its 14 Rust sources: its two cites are §synth-5-P and §synth-5-S, none in this
     # workspace's namespace, so excluding it swallows no section from this gate.
     "backends/rust/generator-judged/",
     # The Rust artifacts SCE writes from a deploy, compiled and run. Measured
