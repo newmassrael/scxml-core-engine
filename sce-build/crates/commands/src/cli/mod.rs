@@ -5309,7 +5309,7 @@ pub fn run<P: Program>(arguments: &[OsString]) {
         }
         let _ = READS.set(reads);
     }
-    cli.command.perform(error_format);
+    cli.command.run_the_command(error_format);
     finish_generated_output();
 }
 
@@ -5348,7 +5348,12 @@ pub trait Program: Subcommand {
     fn assert_unchanged_refusal(&self) -> Option<String>;
 
     /// Run the command.
-    fn perform(self, error_format: ErrorFormat);
+    ///
+    /// No other method has the name. The test that lists what reads the whole
+    /// tree (`workflow_trigger_coverage`) follows a method by its name alone,
+    /// and a judge's command reads it: under the name `perform`, which a call of
+    /// a seam has too, it took nearly every test for one that does.
+    fn run_the_command(self, error_format: ErrorFormat);
 }
 
 impl Program for Commands {
@@ -5376,8 +5381,8 @@ impl Program for Commands {
         assert_unchanged_refusal(self)
     }
 
-    fn perform(self, error_format: ErrorFormat) {
-        perform(self, error_format);
+    fn run_the_command(self, error_format: ErrorFormat) {
+        run_the_command(self, error_format);
     }
 }
 
@@ -5418,7 +5423,7 @@ pub fn refuse_argument_flags(given: &[(&str, &[String])]) -> Option<CliError> {
 }
 
 /// Run `command`. See each variant of [`Commands`].
-fn perform(command: Commands, error_format: ErrorFormat) {
+fn run_the_command(command: Commands, error_format: ErrorFormat) {
     match command {
         Commands::Generate(args) => run_generate(*args, error_format),
         Commands::Check(args) => cmd_check(*args, error_format),

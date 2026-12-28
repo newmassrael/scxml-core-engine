@@ -719,7 +719,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         ],
     ),
     (
-        "crates/facade/cli/formal.rs",
+        "crates/facade/cli/judges.rs",
         Why::Operator,
         &[
             // The verdicts a formal properties run is told were recorded (`--recorded`):

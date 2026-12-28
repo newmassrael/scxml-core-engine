@@ -26,12 +26,12 @@ use crate::cli_error::CliError;
 use crate::generator::with_trailing_newline;
 
 mod diagram;
-mod formal;
+mod judges;
 mod ttcn3;
 mod verify;
 
 use diagram::{cmd_diagram, registered_pages, DiagramFormat, SheetOptions};
-use formal::{cmd_contract_module, cmd_formal, cmd_model, FormalCommand, ModelText, ReadingArgs};
+use judges::{cmd_contract_module, cmd_formal, cmd_model, FormalCommand, ModelText, ReadingArgs};
 use ttcn3::{cmd_check_trace, cmd_export_ttcn3};
 use verify::cmd_verify_generator;
 
@@ -497,15 +497,15 @@ impl Program for Commands {
         }
     }
 
-    fn perform(self, error_format: ErrorFormat) {
-        perform(self, error_format);
+    fn run_the_command(self, error_format: ErrorFormat) {
+        run_the_command(self, error_format);
     }
 }
 
 /// Run `command`. See each variant of [`Commands`].
-fn perform(command: Commands, error_format: ErrorFormat) {
+fn run_the_command(command: Commands, error_format: ErrorFormat) {
     match command {
-        Commands::Generation(command) => command.perform(error_format),
+        Commands::Generation(command) => command.run_the_command(error_format),
         Commands::Diagram {
             document,
             out,

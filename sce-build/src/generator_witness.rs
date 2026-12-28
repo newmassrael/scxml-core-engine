@@ -1011,7 +1011,7 @@ mod tests {
             ("backends/rust/runtime/src/policy.rs", true),
             ("sce-codegen-build/src/lib.rs", true),
             ("sce-build/build.rs", false),
-            ("sce-build/crates/facade/cli/formal.rs", false),
+            ("sce-build/crates/facade/cli/judges.rs", false),
             ("sce-build/crates/formal/src/lib.rs", false),
             ("sce-build/crates/ttcn3-names/src/lib.rs", false),
             ("backends/rust/runtime/src/lib.rs", false),
