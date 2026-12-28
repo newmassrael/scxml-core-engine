@@ -17,8 +17,9 @@ use std::sync::PoisonError;
 
 use sce_rust_runtime::portable::{BoundedList, Inline, SceBytes, SceString};
 use sce_rust_runtime::test::{
-    run_suite, CaseResult, Crossing, Features, GivenValues, Instant, Message, RecordingAdapter,
-    SystemAdapter, TraceMessage, TracePayload, Verdict,
+    run_suite, CaseResult, Clock, Crossing, Features, GivenValues, Instant, Message,
+    RecordingAdapter, SystemAdapter, TestBed, TestCaseResult, TestSystemFailure, TraceMessage,
+    TracePayload, Verdict,
 };
 use sce_rust_scenarios::integration::static_datamodel::{
     cbor_message_batch_message, cbor_message_configuration, cbor_message_level, cbor_message_mark,
@@ -100,21 +101,38 @@ struct Answerer {
 }
 
 impl SystemAdapter for Answerer {
-    fn send(&mut self, _system_port: &str, _crossing: &Crossing, now: Instant) {
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        Ok(Clock::Virtual)
+    }
+
+    fn send(
+        &mut self,
+        _system_port: &str,
+        _crossing: &Crossing,
+        now: Instant,
+    ) -> Result<(), TestSystemFailure> {
         if self.answer.is_some() {
             self.due = Some(now);
         }
+        Ok(())
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        self.due
+    fn next_input(
+        &mut self,
+        _until: Option<Instant>,
+    ) -> Result<Option<Instant>, TestSystemFailure> {
+        Ok(self.due)
     }
 
-    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
+    fn take_inputs_due(
+        &mut self,
+        _now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
         if self.due.take().is_none() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        self.answer
+        Ok(self
+            .answer
             .take()
             .map(|octets| {
                 let answer = Crossing::Octets {
@@ -124,8 +142,19 @@ impl SystemAdapter for Answerer {
                 ("sut".to_string(), answer)
             })
             .into_iter()
-            .collect()
+            .collect())
     }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        Ok(())
+    }
+}
+
+/// The result of `case`, whose test case ended.
+fn ended(case: &CaseResult) -> &TestCaseResult {
+    case.end
+        .result()
+        .unwrap_or_else(|| panic!("the test case did not end: {:?}", case.end))
 }
 
 /// The suite's run, its system under test answering `octets`, with the messages
@@ -135,7 +164,7 @@ fn run(octets: Vec<u8>) -> (Vec<CaseResult>, Vec<TraceMessage>) {
     let results = run_suite(
         &cbor_message_suite::suite(),
         &Features::default(),
-        |_: &str| -> Option<Box<dyn SystemAdapter>> {
+        |_: &TestBed| -> Result<Box<dyn SystemAdapter>, TestSystemFailure> {
             let answerer = Answerer {
                 answer: Some(octets.clone()),
                 due: None,
@@ -143,7 +172,7 @@ fn run(octets: Vec<u8>) -> (Vec<CaseResult>, Vec<TraceMessage>) {
             let recorder =
                 RecordingAdapter::wrapping(Box::new(answerer), cbor_message_configuration::CODECS);
             record = Some(recorder.record());
-            Some(Box::new(recorder))
+            Ok(Box::new(recorder))
         },
         &GivenValues::default(),
     )
@@ -187,7 +216,7 @@ fn encoded<V: std::any::Any + Send + Sync>(
 fn a_note_crosses_as_its_octets_and_its_parts_are_read_at_any_depth() {
     let (results, sent) = run(NOTE_FULL.concat());
     assert_eq!(results.len(), 1);
-    let outcome = &results[0].result;
+    let outcome = ended(&results[0]);
     assert_eq!(outcome.verdict, Verdict::Pass, "{:?}", outcome.log);
     let sent: Vec<(&str, &TracePayload)> = sent
         .iter()
@@ -318,8 +347,9 @@ fn octets_the_codec_refuses_are_taken_by_a_receive_any_alone() {
         assert!(refusal.contains(why), "{why}: {refusal}");
         let held: String = octets.iter().map(|octet| format!("{octet:02x}")).collect();
         let (results, _) = run(octets);
-        assert_eq!(results[0].result.verdict, Verdict::Fail, "{why}");
-        let log = results[0].canonical_log(&cbor_message_suite::suite().name);
+        let outcome = ended(&results[0]);
+        assert_eq!(outcome.verdict, Verdict::Fail, "{why}");
+        let log = outcome.canonical_log(&cbor_message_suite::suite().name, &results[0].test_case);
         let detected = format!(
             "\"kind\":\"message-detected\",\"octets\":\"{held}\",\"port\":\"sut\",\"type\":\"{NOTE}\"}}"
         );

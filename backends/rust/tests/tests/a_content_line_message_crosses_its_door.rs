@@ -18,8 +18,9 @@ use std::sync::PoisonError;
 
 use sce_rust_runtime::portable::{BoundedList, Inline, SceString};
 use sce_rust_runtime::test::{
-    run_suite, CaseResult, Crossing, Features, GivenValues, Instant, Message, RecordingAdapter,
-    SystemAdapter, TraceMessage, TracePayload, Verdict,
+    run_suite, CaseResult, Clock, Crossing, Features, GivenValues, Instant, Message,
+    RecordingAdapter, SystemAdapter, TestBed, TestCaseResult, TestSystemFailure, TraceMessage,
+    TracePayload, Verdict,
 };
 use sce_rust_scenarios::integration::static_datamodel::{
     line_message_configuration, line_message_state, line_message_suite, line_message_task_message,
@@ -80,21 +81,38 @@ struct Answerer {
 }
 
 impl SystemAdapter for Answerer {
-    fn send(&mut self, _system_port: &str, _crossing: &Crossing, now: Instant) {
+    fn start(&mut self) -> Result<Clock, TestSystemFailure> {
+        Ok(Clock::Virtual)
+    }
+
+    fn send(
+        &mut self,
+        _system_port: &str,
+        _crossing: &Crossing,
+        now: Instant,
+    ) -> Result<(), TestSystemFailure> {
         if self.answer.is_some() {
             self.due = Some(now);
         }
+        Ok(())
     }
 
-    fn next_input(&self) -> Option<Instant> {
-        self.due
+    fn next_input(
+        &mut self,
+        _until: Option<Instant>,
+    ) -> Result<Option<Instant>, TestSystemFailure> {
+        Ok(self.due)
     }
 
-    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
+    fn take_inputs_due(
+        &mut self,
+        _now: Instant,
+    ) -> Result<Vec<(String, Crossing)>, TestSystemFailure> {
         if self.due.take().is_none() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        self.answer
+        Ok(self
+            .answer
             .take()
             .map(|octets| {
                 let answer = Crossing::Octets {
@@ -104,8 +122,19 @@ impl SystemAdapter for Answerer {
                 ("sut".to_string(), answer)
             })
             .into_iter()
-            .collect()
+            .collect())
     }
+
+    fn close(self: Box<Self>) -> Result<(), TestSystemFailure> {
+        Ok(())
+    }
+}
+
+/// The result of `case`, whose test case ended.
+fn ended(case: &CaseResult) -> &TestCaseResult {
+    case.end
+        .result()
+        .unwrap_or_else(|| panic!("the test case did not end: {:?}", case.end))
 }
 
 /// The suite's run, its system under test answering `octets`, with the messages
@@ -115,7 +144,7 @@ fn run(octets: Vec<u8>) -> (Vec<CaseResult>, Vec<TraceMessage>) {
     let results = run_suite(
         &line_message_suite::suite(),
         &Features::default(),
-        |_: &str| -> Option<Box<dyn SystemAdapter>> {
+        |_: &TestBed| -> Result<Box<dyn SystemAdapter>, TestSystemFailure> {
             let answerer = Answerer {
                 answer: Some(octets.clone()),
                 due: None,
@@ -123,7 +152,7 @@ fn run(octets: Vec<u8>) -> (Vec<CaseResult>, Vec<TraceMessage>) {
             let recorder =
                 RecordingAdapter::wrapping(Box::new(answerer), line_message_configuration::CODECS);
             record = Some(recorder.record());
-            Some(Box::new(recorder))
+            Ok(Box::new(recorder))
         },
         &GivenValues::default(),
     )
@@ -176,7 +205,7 @@ fn changed(line: &str, other: &str) -> String {
 fn a_task_crosses_as_its_lines_and_its_line_records_are_read_by_the_tester() {
     let (results, sent) = run(TASK_FULL.as_bytes().to_vec());
     assert_eq!(results.len(), 1);
-    let outcome = &results[0].result;
+    let outcome = ended(&results[0]);
     assert_eq!(outcome.verdict, Verdict::Pass, "{:?}", outcome.log);
     let sent: Vec<(&str, String)> = sent
         .iter()
@@ -357,8 +386,9 @@ fn lines_the_codec_refuses_are_taken_by_a_receive_any_alone() {
         assert!(refusal.contains(why), "{why}: {refusal}");
         let held: String = octets.bytes().map(|octet| format!("{octet:02x}")).collect();
         let (results, _) = run(octets.into_bytes());
-        assert_eq!(results[0].result.verdict, Verdict::Fail, "{why}");
-        let log = results[0].canonical_log(&line_message_suite::suite().name);
+        let outcome = ended(&results[0]);
+        assert_eq!(outcome.verdict, Verdict::Fail, "{why}");
+        let log = outcome.canonical_log(&line_message_suite::suite().name, &results[0].test_case);
         let detected = format!(
             "\"kind\":\"message-detected\",\"octets\":\"{held}\",\"port\":\"sut\",\"type\":\"{TASK}\"}}"
         );
