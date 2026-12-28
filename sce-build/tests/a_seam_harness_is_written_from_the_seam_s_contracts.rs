@@ -36,11 +36,16 @@
 //!   at any value of theirs, passed as the seam's unit takes them, and read by
 //!   `null`, `.value`, `??`, `len`, an index and `===` as the contract writes
 //!   them.
+//! - A harness compiles in a crate of a body that depends on what the seam's
+//!   unit names, and names the forge runtime where the unit does alone.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
+use crate::common;
 use sce_build::forge::generator::{BodyFields, HarnessTarget};
-use sce_build::{seam_harness_file, ForgeCompileOptions};
+use sce_build::generator::Language;
+use sce_build::{compile_forge_file, seam_harness_file, ForgeCompileOptions};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -827,6 +832,198 @@ fn a_harness_names_the_forge_runtime_for_the_bounded_types_of_its_seams_alone() 
         written.contains(BYTES) && !written.contains(TEXT),
         "{written}"
     );
+}
+
+/// The source of the crate `kani` as a harness names it: `proof` and `unwind`, attributes
+/// that leave the function they stand on as it is (of a crate of their own, since a crate
+/// of attributes holds nothing else), and the three calls a harness makes. It proves
+/// nothing: a harness is compiled against it, and never run.
+const STUB_ATTRIBUTES: &str = "extern crate proc_macro;
+use proc_macro::TokenStream;
+
+#[proc_macro_attribute]
+pub fn proof(_: TokenStream, harness: TokenStream) -> TokenStream {
+    harness
+}
+
+#[proc_macro_attribute]
+pub fn unwind(_: TokenStream, harness: TokenStream) -> TokenStream {
+    harness
+}
+";
+const STUB: &str = "pub use kani_attributes::{proof, unwind};
+
+pub fn any<T>() -> T {
+    unreachable!()
+}
+
+pub fn assume(_: bool) {}
+
+#[macro_export]
+macro_rules! cover {
+    ($condition:expr, $message:expr) => {{
+        let _: (bool, &str) = ($condition, $message);
+    }};
+}
+";
+
+/// `rustc`, writing `to`.
+fn rustc(to: &Path) -> Command {
+    let mut rustc = Command::new("rustc");
+    rustc.arg("--edition=2021").arg("-o").arg(to);
+    rustc
+}
+
+/// Run `command`, and answer what `rustc` refuses.
+fn run(command: &mut Command) -> Result<(), String> {
+    let output = command
+        .output()
+        .expect("rustc must be on PATH for the build environment");
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).into_owned())
+    }
+}
+
+/// Compile the harness of the body `body`, whose file holds `text` and which has no field, of
+/// the seam at `path`, as Kani does: a child module of the body's file in a crate that holds
+/// the unit of each of `units` at `crate::generated`, the last the seam's own. The crate is
+/// given `flags`, which name every crate it depends on, and the stub of `kani`. Answers what
+/// `rustc` refuses.
+fn compiled(
+    path: &Path,
+    units: &[PathBuf],
+    body: &str,
+    text: &str,
+    flags: &[String],
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().expect("a directory");
+    let put = |name: &str, text: &str| {
+        let file = dir.path().join(name);
+        std::fs::write(&file, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
+        file
+    };
+
+    let attributes = dir.path().join(format!(
+        "{}kani_attributes{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ));
+    run(rustc(&attributes)
+        .args(["--crate-name=kani_attributes", "--crate-type=proc-macro"])
+        .arg(put("kani_attributes.rs", STUB_ATTRIBUTES)))
+    .unwrap_or_else(|why| panic!("the stub's attributes: {why}"));
+    let kani = dir.path().join("libkani.rlib");
+    run(rustc(&kani)
+        .args(["--crate-name=kani", "--crate-type=rlib", "--extern"])
+        .arg(format!("kani_attributes={}", attributes.display()))
+        .arg(put("kani.rs", STUB)))
+    .unwrap_or_else(|why| panic!("the stub: {why}"));
+
+    std::fs::create_dir(dir.path().join("generated")).expect("made");
+    let mut seam = String::new();
+    let mut modules = String::new();
+    for unit in units {
+        let written =
+            compile_forge_file(unit, Language::Rust, &[], &ForgeCompileOptions::default())
+                .unwrap_or_else(|e| panic!("{}: {}", unit.display(), e.error));
+        for (name, text) in &written.files {
+            seam = name
+                .strip_suffix(".rs")
+                .unwrap_or_else(|| panic!("`{name}` is a Rust file"))
+                .to_string();
+            put(&format!("generated/{name}"), text);
+            modules.push_str(&format!("    pub mod {seam};\n"));
+        }
+    }
+    let written = harness(path, &target(&seam, body, BodyFields::Unit, 0))
+        .unwrap_or_else(|why| panic!("{seam}: {why}"));
+    let harness = put("harness.rs", &written);
+    put(
+        "body.rs",
+        &format!("{text}\n#[cfg(kani)]\n#[path = {harness:?}]\nmod harness;\n"),
+    );
+    let root = put(
+        "lib.rs",
+        &format!("#![no_std]\n\npub mod body;\npub mod generated {{\n{modules}}}\n"),
+    );
+    run(rustc(&dir.path().join("libbodies.rmeta"))
+        .args(["--crate-name=bodies", "--crate-type=lib", "--emit=metadata"])
+        .args(["--cfg=kani", "--cap-lints=allow"])
+        .args(flags)
+        .arg("--extern")
+        .arg(format!("kani={}", kani.display()))
+        .arg("-L")
+        .arg(format!("dependency={}", dir.path().display()))
+        .arg(root))
+    .map_err(|why| format!("{why}--- the harness ---\n{written}"))
+}
+
+/// A harness compiles in the crate of its body with the crates the seam's unit names and no
+/// other: that of the pure seam `measure`, whose unit names none, in a crate of no
+/// dependency; and that of a seam which takes a text and a list of a count, above one that
+/// takes a byte string, in a crate given the forge runtime. The judge's own expansion of a
+/// crate resolves no path in a function's body or an `impl`, so what a harness names is read
+/// by Kani's compiler alone, which no lane but the hosted proof runs. Turns red if the
+/// template writes the `Any` of a byte string or of a text where no seam of the harness writes
+/// one, or if `writes_any` in `seam_harness` leaves one out: that of the text, or that of the
+/// byte string of the seam below.
+#[test]
+fn a_harness_compiles_with_the_crates_its_seam_s_unit_names() {
+    let conformance = repo_root().join("backends/rust/seam-conformance");
+    let measure = conformance.join("documents/measure.scxml");
+    let ruler = std::fs::read_to_string(conformance.join("src/measure_bodies.rs"))
+        .expect("the body of measure");
+    compiled(
+        &measure,
+        std::slice::from_ref(&measure),
+        "Ruler",
+        &ruler,
+        &[],
+    )
+    .unwrap_or_else(|why| panic!("measure, in a crate of no dependency:\n{why}"));
+
+    let (_dir, above) = probe(
+        "above",
+        r#"  <sce:import kind="seam" src="sce:std/link/link_tx.scxml" as="link"/>
+  <sce:operation name="ping">
+    <sce:param name="name" type="optional&lt;string[8]&gt;"/>
+    <sce:param name="codes" type="list&lt;uint16&gt;[4]"/>
+  </sce:operation>"#,
+    );
+    let scratch = tempfile::tempdir().expect("a directory");
+    let runtime = common::rust_runtime::rustc_flags(scratch.path());
+    let stdlib = repo_root().join("stdlib");
+    compiled(
+        &above,
+        &[
+            stdlib.join("link/tx_result.scxml"),
+            stdlib.join("seam/init_outcome.scxml"),
+            link_tx(),
+            above.clone(),
+        ],
+        "Quiet",
+        "use crate::generated::above::{Above, AboveAbstraction, AboveText8, AboveWorld};
+use ::sce_forge_runtime::portable::{BoundedList, Inline};
+
+pub struct Quiet;
+
+impl<W: AboveWorld> Above<W> for Quiet {
+    fn ping(
+        &mut self,
+        _world: &mut W,
+        _name: &Option<AboveText8>,
+        _codes: &BoundedList<u16, 4, Inline>,
+    ) {
+    }
+}
+
+impl AboveAbstraction for Quiet {}
+",
+        &runtime,
+    )
+    .unwrap_or_else(|why| panic!("above, in a crate given the runtime:\n{why}"));
 }
 
 /// The two branches of a conditional are one type in Rust: a conditional one
