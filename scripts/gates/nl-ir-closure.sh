@@ -747,13 +747,49 @@ row_S1() {
 # S2 — a top-level <script> carries its annotations, and the walk reaches them.
 #
 # Both halves, because either alone leaves the annotation unread: a parser that
-# builds the action with defaults, and a shared walk that never visits the
-# global scripts at all. The parser takes an action's annotations from
-# `stamped_action`, so the row asks that the script is built by it.
+# builds the action with defaults drops the claim, and a walk that never visits
+# the global scripts leaves a stamped one unread.
+#
+# ASKED, not named, as rows G2 to G4 are. The predicate was twice a search of the
+# source for the words of the day, and read the row as open, or as closed, when a
+# function had moved or was named otherwise and nothing it asks had changed. The
+# overlay prints every node of the shared walk with what it claims, so one document
+# shows both halves.
+#
+# Two scripts, because a walk that gave every script a claim would answer the
+# first alone.
+S2_PROBE='<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="only" datamodel="ecmascript" name="s2_probe">
+  <script sce:req="REQ-S2">var claimed = 1;</script>
+  <script>var unclaimed = 1;</script>
+  <state id="only"/>
+</scxml>'
+
 row_S2() {
-    grep -qE 'global_scripts' sce-build/src/requirement_tree.rs 2>/dev/null || return 1
-    grep -qF 'stamped_action("script",' \
-        <<<"$(awk '/fn parse_global_scripts\(/,/^    }$/' sce-build/src/parser.rs 2>/dev/null)"
+    local bin dir
+    bin="$(sce_gate_codegen)" || sce_gate_cannot_run \
+        "row S2 is measured by running the overlay producer, and sce-codegen could not be provided"
+
+    # Absent entirely is this row REOPENING, not a broken gate.
+    "$bin" annotation-overlay --help >/dev/null 2>&1 || return 1
+
+    dir="$(mktemp -d)"
+    sce_gate_on_exit "rm -rf '$dir'"
+    printf '%s\n' "$S2_PROBE" >"$dir/probe.scxml"
+
+    # The control, and the only outcome here that stops the gate.
+    "$bin" annotation-overlay "$dir/probe.scxml" >"$dir/overlay.json" 2>/dev/null || sce_gate_fail \
+        "row S2's control was refused: the overlay producer rejected a document this gate wrote.
+  Either the probe in $0 owes an update, or the producer now refuses what it should accept. Until
+  that is settled the check below says nothing, so no verdict is given for the row."
+
+    python3 -I - "$dir/overlay.json" <<'PY'
+import json, sys
+nodes = json.load(open(sys.argv[1], encoding="utf-8"))["nodes"]
+claims = {node["node_path"]: node["requirements"] for node in nodes}
+sys.exit(claims.get("global_scripts[0]") != ["REQ-S2"] or claims.get("global_scripts[1]") != [])
+PY
 }
 
 # S3 — the dead constant is gone from every site that carried it, and

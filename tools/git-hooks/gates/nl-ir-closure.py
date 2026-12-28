@@ -40,7 +40,7 @@
 {
     "workflows": ["nl-ir-closure.yml"],
     "runner_workflow": True,
-    # Rows G2-G4 run `sce-codegen` through `sce_gate_codegen`. Without
+    # Rows S2 and G2-G4 run `sce-codegen` through `sce_gate_codegen`. Without
     # this edge the gate sorted ahead of the build on its 1.3s and paid
     # for it: 288s on 2026-09-24, the push after `sce-build`'s dev
     # profile changed. The self-test now derives the edge from the script.
