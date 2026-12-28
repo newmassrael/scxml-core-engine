@@ -660,6 +660,39 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     everyone of a relation that does not admit it derives nothing, which View.tla did not say while no document could.
 37. **The `<sce:visible>` of a parameter takes neither `object` nor `at`.** The object is the value; and the position a
     row was written under orders a row's writer against the relations' (ADR 0151, D9), and no row is written here.
+38. **`event:` is the whole name of the request, `service.request.<name>`**, as a client sends it, and the page goes back
+    as `service.response.<name>` (`SCE_MESH.md` §9.5). The document imports the schema of each: the request's declares
+    the parameters, `after` and `limit`, and the response's is the page record itself, the one document the view's
+    `<sce:page>` names, whose `sce:event-name` is therefore the response. A name of any other form would be an event no
+    client's request carries.
+39. **A machine that declares `readable:` is a keyed pool** (`sessions:`), and its readers are the instances of open
+    machines, whose binding is `https`. A binding of theirs that declares `ordering:` is refused: a read passes what waits
+    before it (A7), and a sender told of an order its reads do not keep is told a falsehood.
+40. **A read leaves nothing behind it.** The pool takes it before its endpoint keeps what it keeps of an input: no
+    completion record, no entry of a window of duplicates, no place in `max_instances`, no checkpoint. Those exist so that
+    an input's effect happens once, and a read has none. One carried twice is answered twice, each time from the state it
+    finds, and its client, which waits for one answer to one `invoke_id`, drops the second. What the endpoint asks before
+    it keeps anything it asks of a read as well: that the link names the sender, and that the sender's incarnation is not
+    one the server has fenced.
+41. **A read is answered from a state that is kept**, never from one a crash could take back. Between two macrosteps
+    whose changes the store holds it is answered at once; in a turn whose changes are not yet kept it is answered once the
+    turn's checkpoint is. Where the checkpoint is refused, or the session is lost to another host, it is answered
+    `Unavailable` and its client carries it again. A reader is told nothing the read model may still forget.
+42. **The machine reads its own page.** The deployment gives the build the entries, and the machine is generated with one
+    function that takes the event and its data, reads the request by the reader every payload is read by, and writes the
+    page by the writer every reply is written by. So the host names no type of the document, and a request whose data is
+    no value of its schema is answered as any such request is, `InvalidArgument` with the place in it. A machine no
+    deployment lists a view of has no such function.
+43. **`limit` is as wide as its schema makes it**, and a number past 32 bits reads as the largest of 32: a page is never
+    longer than the result's bound (D4), so nothing is lost by it.
+44. **A request carries beside the parameters, `after` and `limit` only what the deployment reads out of every request**: the
+    field its `sessions.key_from` names and the one its `position_from` names. A client asks a session, and says how far
+    it must have followed, in the request itself, as it does of any other. A field nothing reads is refused, and so is a
+    parameter named `after` or `limit`, which the request has no second place for.
+45. **`waiting_reads` of a view without a viewer is of one instance** (A7 says it of a principal): the most reads that wait
+    are then `waiting_reads` times the `max_instances` of each machine the audience lists, and their sum over the entries
+    is what `sessions.max_inbox` must be above. The bound is written exactly where the pool names a `position_from:`,
+    since no read waits without one.
 
 ## Measured
 
@@ -886,7 +919,7 @@ it, and is not trusted to.
 ```yaml
 readable:
   - value: assets_in
-    event: list.assets
+    event: service.request.list.assets
     audience: viewer
     viewer: quoted
     by: [gate]
