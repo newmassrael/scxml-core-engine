@@ -926,8 +926,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
 - **Many saves and many leases at a stop** (ADR 0248, D6). `Pool::stop` saves up to 250 sessions in one transaction and
   gives their leases back in the next (`SessionStore::release_many`), each lease judged alone. Section 4.1 says when it
   ends.
-- **Its layout.** The database's `user_version` names the layout, `28` today. A file of layout `1` to `27` is brought to
-  `28` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+- **Its layout.** The database's `user_version` names the layout, `29` today. A file of layout `1` to `28` is brought to
+  `29` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
   earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of; layout 13
   keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said for nobody;
@@ -1081,6 +1081,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | 26, the proofs judged for an offer (ADR 0116, the amendment of 2026-12-27) | `member_offers` gains `judged`: how many proofs of a person were judged for the offer, counted before each is; 0 in a row of an earlier file | none: a number |
 | 27, the values of the deployment that are settled (ADR 0116, the amendment of 2026-12-27) | `settled_values` (`name`, `value`), a value of the deployment the store holds every server to by the name it is settled under, and `settled_machines` (`name`, `machine`), each machine whose sessions are made under it, as its sessions and as its stream of the journal are kept | none: the deployment's own values, which name no person, and the names of its machines |
 | 28, when an offer was made (ADR 0117, the amendment of 2026-12-27) | `member_offers` gains `offered_ms`, the moment of the host's clock the offer was made at, which the proof of a person is held to, and `fresh`, whether its join announced a proof of a new authentication; an offer of an earlier file has the latest moment there is, so that its proof is held to its age alone, and no `fresh` | none: a moment and a flag |
+| 29, how an address names the person of a member (ADR 0116, the amendment of 2026-12-28) | `members` gains `person_tag`, the tag an address names the member's person by, made of the person under a secret the store holds, null where the member has none and in a row of an earlier file; `address_secret` (`secret`), that one secret, kept by the first start of a server that proves persons, which ends every member the file held | `person_tag` in the clear, since nobody reads the person out of it without the secret; `secret` a record |
 
 Every moment is milliseconds since the Unix epoch.
 
