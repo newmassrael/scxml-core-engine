@@ -157,6 +157,20 @@ inline constexpr const char *kMarkHeader = "Sce-Mesh-Mark";
 /// The request header of a join that says a proof of a person follows it
 /// (docs/adr/0116, D2).
 inline constexpr const char *kJoiningHeader = "Sce-Mesh-Joining";
+/// The request header by which an exchange that carries envelopes says it may
+/// be taken in part (docs/adr/0248, D5), and its one value.
+inline constexpr const char *kPartialHeader = "Sce-Mesh-Partial";
+inline constexpr const char *kPartial = "1";
+/// The header of a `200` to such an exchange that names what was not taken in
+/// (docs/adr/0248, D5): the places of the envelopes in the request's body, the
+/// first of them 0, as ranges in ascending order joined by commas, and after
+/// `;after=` the milliseconds to wait before they are carried again
+/// (`0-2,5;after=1000`).
+inline constexpr const char *kUntakenHeader = "Sce-Mesh-Untaken";
+/// The most envelopes an exchange that may be taken in part carries; the most
+/// a client keeps waiting to be carried again; and how far past the oldest of
+/// those it numbers what it carries.
+inline constexpr std::size_t kPartialMost = 1024;
 /// The transport's name in a CommunicationError.
 inline constexpr const char *kTransportName = "https";
 
@@ -591,7 +605,16 @@ private:
     /// Carry out `effects`: count, tell the router, or hand a lane its task.
     void perform(std::vector<Effect> effects);
     void tell(LinkEvent event);
-    bool waitStopping(std::chrono::milliseconds wait);
+    /// How a wait of a lane ended: it was waited out, the core asked something
+    /// else of the lane meanwhile, or the client stops.
+    enum class WaitEnd { Out, Asked, Stopping };
+    WaitEnd waitOut(Lane lane, std::chrono::milliseconds wait);
+
+    /// What `lane` was asked and has not begun. Read under `mutex_`.
+    std::vector<Task> &tasksOf(Lane lane) {
+        return lane == Lane::Poll ? pollTasks_ : sendTasks_;
+    }
+
     void raise(CommunicationError err);
 
     ClientConfig config_;

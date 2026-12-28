@@ -234,6 +234,65 @@
       ]
     },
     {
+      "name": "under_partial",
+      "kind": "request",
+      "about": "The same request saying that its server may take it in part.",
+      "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "public_key": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "url": "https://Cal.Example:9443/api/sce-mesh/1/phone/a1",
+      "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
+      "body": "a10102",
+      "created": 1763600040,
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:6LEarzy5abiYf8sQ/bRzpvCWnHsLK/FmtHmI8TXNK04=:"
+        ],
+        [
+          "Sce-Mesh-Ack",
+          "3"
+        ],
+        [
+          "Sce-Mesh-Epoch",
+          "0123456789abcdef0123456789abcdef"
+        ],
+        [
+          "Sce-Mesh-Hold-Ms",
+          "0"
+        ],
+        [
+          "Sce-Mesh-Nonce",
+          "ICEiIyQlJicoKSorLC0uLw"
+        ],
+        [
+          "If-Match",
+          "\"7\""
+        ],
+        [
+          "Sce-Mesh-Mark",
+          "2"
+        ],
+        [
+          "Sce-Mesh-Partial",
+          "1"
+        ]
+      ],
+      "signed": [
+        [
+          "Sce-Mesh-Key",
+          "owEBIAYhWCADoQe_884Qvh1w3RjnS8CZZ-TWMJulDV8d3IZkElUxuA"
+        ],
+        [
+          "Signature-Input",
+          "sce=(\"@method\" \"@target-uri\" \"content-digest\" \"sce-mesh-ack\" \"sce-mesh-epoch\" \"sce-mesh-hold-ms\" \"sce-mesh-nonce\" \"if-match\" \"sce-mesh-mark\" \"sce-mesh-partial\");created=1763600040;keyid=\"vl3i9LzcODrdP8mCfTRfGjfGoGAms4aW-zIpwAOzX0k\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:XcnCLemdryJBJSkZKHtS3oSy7KpDGYRj2MpJnhV9VBr90im8qHL8STpA8RBPR61Ch4TwzpvCCOcOVGUNSb1ZCw==:"
+        ]
+      ]
+    },
+    {
       "name": "mailbox",
       "kind": "response",
       "about": "A 200 that carries a closed client's mailbox, numbered from its first envelope.",
@@ -382,6 +441,47 @@
         [
           "Signature",
           "sce=:gA7BRitHiHP1SjbCbJMVpErDNvlOX1zhQPdC0/3b2HqaeUKlODq0h3se9CynV8ik1EdtqAzctusq2N8bv9GDAQ==:"
+        ]
+      ]
+    },
+    {
+      "name": "taken_in_part",
+      "kind": "response",
+      "about": "A 200 that names which envelopes of the request it does not acknowledge.",
+      "seed": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "public_key": "29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7",
+      "key_id": "server-2026",
+      "status": 200,
+      "body": "",
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+        ],
+        [
+          "Sce-Mesh-Epoch",
+          "0123456789abcdef0123456789abcdef"
+        ],
+        [
+          "Sce-Mesh-Untaken",
+          "0-2,5;after=1000"
+        ]
+      ],
+      "answered": {
+        "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
+        "ack": "3",
+        "nonce": "ICEiIyQlJicoKSorLC0uLw",
+        "content_digest": "sha-256=:6LEarzy5abiYf8sQ/bRzpvCWnHsLK/FmtHmI8TXNK04=:",
+        "if_match": "\"7\""
+      },
+      "signed": [
+        [
+          "Signature-Input",
+          "sce=(\"@status\" \"content-digest\" \"sce-mesh-epoch\" \"sce-mesh-untaken\" \"@method\";req \"@target-uri\";req \"content-digest\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req \"if-match\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:WcPamuaVj/hFXufb65o22gUix1Gi5OMOfxzuw78HiRtfW63Krq6zpeJ413mTMF1RP2SzfcMaPtGsxRFJnynCBg==:"
         ]
       ]
     },

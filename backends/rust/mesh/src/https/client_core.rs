@@ -38,6 +38,10 @@
 //! ([`Task::Draw`]), and what is at or past its deadline is told ([`LinkEvent::Expired`]) and
 //! carried by no exchange. The moment is in the trace, in the [`Drawn`] that says it.
 //!
+//! **What its server did not take in** (docs/adr/0248, D5, the amendment of 2026-12-28) is the
+//! module `left_out`'s: a `200` may name some of what its request carried as not taken in, which
+//! the send lane carries again after the wait the server asks, and goes on with the rest.
+//!
 //! **An instance of an open machine** (docs/adr/0113, D4 and D5; docs/formal/OpenInstances.tla).
 //! A client whose URL names the pair `<machine>/<instance>` joins before it carries anything: the
 //! poll lane's exchange is a join, which names no incarnation and carries a nonce, the same one
@@ -76,6 +80,7 @@ use sce_rust_metrics::ExchangeOutcome;
 use super::client_mailbox::{Mailbox, Mark, Numbering};
 use super::fresh_step::Held;
 use super::freshness::{step_of, FRESH_HEADER};
+use super::partly::{Untaken, PARTIAL, PARTIAL_HEADER, UNTAKEN_HEADER};
 use super::principal::PersonProof;
 use super::signature::{
     content_digest, field_value, verify_refusal, verify_response, Answered, Refusal,
@@ -98,8 +103,10 @@ use crate::values::ONE_ROW;
 use sce_forge_runtime::codec::SceCursor;
 use sce_rust_runtime::record_cbor;
 
+mod left_out;
 mod trip;
 
+use left_out::LeftOut;
 pub(super) use trip::PersonSettings;
 use trip::Trip;
 
@@ -306,6 +313,9 @@ pub(super) struct Transmission {
     /// An exchange of several envelopes carried it in a body its server found too large: it goes
     /// again in an exchange of its own, where a `413` is final.
     pub(super) alone: bool,
+    /// Its server left it out of what it took in of an exchange that carried it, and it goes again
+    /// after the wait its server asked (docs/adr/0248, D5).
+    pub(super) left_out: bool,
     /// The deadline of the request it is (`deadline_unix_ms`), in milliseconds since the Unix
     /// epoch, past which no exchange carries it ([`LinkEvent::Expired`]); none for an envelope
     /// that has none.
@@ -321,6 +331,7 @@ impl Transmission {
             attempts,
             credential_refused: false,
             alone: false,
+            left_out: false,
             deadline,
         }
     }
@@ -393,7 +404,8 @@ pub(super) enum Effect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Task {
     /// Draw a nonce and read the moment, for a request that is verified against or signed, or before
-    /// one is made of what waits, where a request with a deadline does: [`Input::Drawn`].
+    /// one is made of what waits, where a request with a deadline or something its server left out
+    /// does: [`Input::Drawn`].
     Draw,
     /// Make the fields that sign the request of `method` and of these `headers` to `target_uri`, as
     /// made at `created` (seconds since the Unix epoch): [`Input::Signed`].
@@ -446,6 +458,8 @@ pub struct Received {
 /// client verifies, what of it the response's signature covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Sent {
+    /// How many envelopes it carried, whose places its response names what it left out by.
+    carried: usize,
     mark: Mark,
     fresh: u64,
     answered: Option<Answered>,
@@ -617,6 +631,9 @@ enum Phase {
     Idle,
     /// It waits for [`Input::Woken`].
     Waiting,
+    /// It waits for [`Input::Woken`], for what its server left out, and for something to carry as an
+    /// idle lane does ([`ClientCore::rest`]).
+    Resting,
     /// It waits for [`Input::Drawn`], by whose moment what is past its deadline is withdrawn
     /// before an exchange is made of what waits ([`ClientCore::reads_the_moment`]).
     Reading,
@@ -694,8 +711,10 @@ enum Then {
 /// The client's state, and the one function that moves it ([`ClientCore::step`]).
 pub(super) struct ClientCore {
     settings: CoreSettings,
-    /// What the core of the machine transmitted and no exchange has carried yet, oldest first.
+    /// What the core of the machine transmitted and the next exchanges carry, oldest first.
     outbox: VecDeque<Transmission>,
+    /// What the server left out of what it took in, oldest first, until its wait is over.
+    left_out: VecDeque<LeftOut>,
     /// Where the client stands in its server's mailbox, which every request acknowledges.
     mailbox: Mailbox,
     ready: bool,
@@ -752,6 +771,7 @@ impl ClientCore {
         ClientCore {
             settings,
             outbox: VecDeque::new(),
+            left_out: VecDeque::new(),
             mailbox,
             ready: false,
             stopped: false,
@@ -837,7 +857,7 @@ impl ClientCore {
             return;
         }
         self.outbox.push_back(transmission);
-        if matches!(self.send.phase, Phase::Idle) {
+        if self.rests(Lane::Send) {
             self.wait(Lane::Send, Wait::For(Duration::ZERO), effects);
         }
     }
@@ -886,7 +906,7 @@ impl ClientCore {
         if moved {
             self.values_moved = true;
             self.tell_held(effects);
-            if matches!(self.send.phase, Phase::Idle) {
+            if self.rests(Lane::Send) {
                 self.wait(Lane::Send, Wait::For(Duration::ZERO), effects);
             }
         }
@@ -903,7 +923,7 @@ impl ClientCore {
     }
 
     fn wake(&mut self, lane: Lane, effects: &mut Vec<Effect>) {
-        if matches!(self.lane(lane).phase, Phase::Waiting) {
+        if matches!(self.lane(lane).phase, Phase::Waiting | Phase::Resting) {
             self.begin(lane, effects);
         }
     }
@@ -921,10 +941,10 @@ impl ClientCore {
         self.mailbox.hold(epoch, received.number);
     }
 
-    /// No exchange is begun after this, what waits in the outbox is handed back as not sent, and
-    /// the server is lost. A lane with an exchange begun is over once that exchange ended; but an
-    /// instance that leaves is not kept from it by its host's end, and the lane that carries ends
-    /// after it. A person the instance acted for is over with the client that holds their membership
+    /// No exchange is begun after this, what waits, what the server left out before the rest, is
+    /// handed back as not sent, and the server is lost. A lane with an exchange begun is over once
+    /// that exchange ended; but an instance that leaves is not kept from it by its host's end, and
+    /// the lane that carries ends after it. A person the instance acted for is over with the client that holds their membership
     /// ([`Self::end_with_client`]).
     fn stop(&mut self, effects: &mut Vec<Effect>) {
         if self.stopped {
@@ -932,7 +952,12 @@ impl ClientCore {
         }
         self.stopped = true;
         self.end_with_client(effects);
-        let left: Vec<Transmission> = self.outbox.drain(..).collect();
+        let left: Vec<Transmission> = self
+            .left_out
+            .drain(..)
+            .map(|left| left.transmission)
+            .chain(self.outbox.drain(..))
+            .collect();
         self.hand_back(left, effects);
         // A request waiting on the server can be answered only by an exchange this client makes,
         // and it makes none from now on: the link is lost whether or not it was ready.
@@ -945,7 +970,7 @@ impl ClientCore {
             let leaves = lane == Lane::Send && !self.leaving.is_empty() && !self.send.asked_to_wait;
             let over = match self.lane(lane).phase {
                 Phase::Idle => true,
-                Phase::Waiting => !leaves,
+                Phase::Waiting | Phase::Resting => !leaves,
                 Phase::Reading
                 | Phase::Drawing(..)
                 | Phase::Signing(..)
@@ -972,8 +997,10 @@ impl ClientCore {
     /// ([`Self::next_of_person`]), and joins for nobody only where it may
     /// ([`Self::joins_for_nobody`]).
     ///
-    /// Where a request with a deadline waits, the lane reads the moment first, and what is past its
-    /// deadline is carried by no exchange ([`Self::withdraw_expired`]).
+    /// Where a request with a deadline waits, or something its server left out, the send lane reads
+    /// the moment first: what is past its deadline is carried by no exchange
+    /// ([`Self::withdraw_expired`]), and what was left out is once its wait is over
+    /// ([`Self::bring_back`]).
     fn begin(&mut self, lane: Lane, effects: &mut Vec<Effect>) {
         self.lane(lane).asked_to_wait = false;
         if lane == Lane::Send && self.reads_the_moment() {
@@ -986,9 +1013,11 @@ impl ClientCore {
 
     /// Whether what waits to be carried has to be judged by the moment first.
     fn reads_the_moment(&self) -> bool {
-        self.outbox
-            .iter()
-            .any(|transmission| transmission.deadline.is_some())
+        !self.left_out.is_empty()
+            || self
+                .outbox
+                .iter()
+                .any(|transmission| transmission.deadline.is_some())
     }
 
     /// Withdraw what waits and whose deadline is at or before `moment`: a request that nobody waits
@@ -997,16 +1026,21 @@ impl ClientCore {
     /// Its answer is no more an answer the instance has not, so the low-water mark may pass it.
     fn withdraw_expired(&mut self, moment: Duration, effects: &mut Vec<Effect>) {
         let now = u64::try_from(moment.as_millis()).unwrap_or(u64::MAX);
-        let (expired, waiting): (VecDeque<Transmission>, VecDeque<Transmission>) =
-            mem::take(&mut self.outbox)
+        let is_past = |transmission: &Transmission| {
+            transmission
+                .deadline
+                .is_some_and(|deadline| deadline <= now)
+        };
+        let (left_out, waiting): (VecDeque<LeftOut>, VecDeque<LeftOut>) =
+            mem::take(&mut self.left_out)
                 .into_iter()
-                .partition(|transmission| {
-                    transmission
-                        .deadline
-                        .is_some_and(|deadline| deadline <= now)
-                });
+                .partition(|left| is_past(&left.transmission));
+        self.left_out = waiting;
+        let (expired, waiting): (VecDeque<Transmission>, VecDeque<Transmission>) =
+            mem::take(&mut self.outbox).into_iter().partition(is_past);
         self.outbox = waiting;
-        for Transmission { message, .. } in expired {
+        let left_out = left_out.into_iter().map(|left| left.transmission);
+        for Transmission { message, .. } in left_out.chain(expired) {
             if let Some(membership) = self.membership.as_mut() {
                 membership.uncovered.retain(|envelope| *envelope != message);
             }
@@ -1026,7 +1060,7 @@ impl ClientCore {
             if self.stopped {
                 self.end(lane, effects);
             } else {
-                self.lane(lane).phase = Phase::Idle;
+                self.rest(lane, effects);
             }
             return;
         };
@@ -1056,6 +1090,10 @@ impl ClientCore {
             (ACK_HEADER.to_string(), mark.ack.to_string()),
             (HOLD_HEADER.to_string(), hold.as_millis().to_string()),
         ];
+        // docs/adr/0248, D5: the client goes on without some of what it carried.
+        if !carried.is_empty() {
+            headers.push((PARTIAL_HEADER.to_string(), PARTIAL.to_string()));
+        }
         if let Some(epoch) = mark.epoch {
             headers.push((EPOCH_HEADER.to_string(), epoch_text(epoch)));
         }
@@ -1133,8 +1171,8 @@ impl ClientCore {
             timeout: hold.saturating_add(self.settings.exchange_timeout),
         };
         let exchange = Exchange {
-            carried,
             sent: Sent {
+                carried: carried.len(),
                 mark,
                 fresh,
                 answered: None,
@@ -1142,6 +1180,7 @@ impl ClientCore {
                 named,
                 nonce: None,
             },
+            carried,
         };
         // §mesh-22.9: a client that verifies or signs draws a nonce for each
         // exchange, which a response's signature covers so that it answers this request and no
@@ -1185,7 +1224,7 @@ impl ClientCore {
         };
         let goes = match lane {
             Lane::Poll => true,
-            Lane::Send => !self.outbox.is_empty() || self.values_moved,
+            Lane::Send => self.may_carry() || self.values_moved,
         };
         goes.then_some(under)
     }
@@ -1201,13 +1240,16 @@ impl ClientCore {
     }
 
     /// The envelopes the next exchange carries, oldest first: as many as its bound holds, and at
-    /// least one; one that goes alone, alone.
+    /// least one; one that goes alone, alone; and none past the bound of what its server left out
+    /// ([`Self::within_the_bound`]).
     fn take_outbox(&mut self) -> Vec<Transmission> {
         let mut carried = Vec::new();
         let mut size = 0usize;
+        let lowest = self.lowest_left_out();
         while let Some((length, alone)) = self
             .outbox
             .front()
+            .filter(|next| self.within_the_bound(next, carried.len(), lowest))
             .map(|transmission| (transmission.message.len(), transmission.alone))
         {
             // What a body too large carried goes again one envelope to an exchange (docs/adr/0181,
@@ -1231,7 +1273,7 @@ impl ClientCore {
     }
 
     /// The nonce and the moment: for the request the lane made, or for the one it makes now that
-    /// what is past its deadline is withdrawn.
+    /// what is past its deadline is withdrawn and what its server left out is due.
     fn take_drawn(&mut self, lane: Lane, drawn: Option<Drawn>, effects: &mut Vec<Effect>) {
         match self.leave(lane) {
             Phase::Drawing(exchange, request) => {
@@ -1240,6 +1282,7 @@ impl ClientCore {
             Phase::Reading => {
                 if let Some(drawn) = &drawn {
                     self.withdraw_expired(drawn.moment, effects);
+                    self.bring_back(drawn.moment);
                 }
                 self.make(lane, Moment::Read(drawn), effects);
             }
@@ -1531,10 +1574,22 @@ impl ClientCore {
         if let Some(why) = self.unverified(sent, response, verify_response) {
             return self.distrust(lane, carried, why, effects);
         }
+        // docs/adr/0248, D5: what the server did not take in is no more of this exchange. An answer
+        // that says it in words the client does not know says of nothing that it was taken in.
+        let carried = match response.header(UNTAKEN_HEADER) {
+            None => carried,
+            Some(text) => match Untaken::read(text, sent.carried) {
+                Some(untaken) => self.leave_out(carried, &untaken),
+                None => {
+                    self.hand_back(carried, effects);
+                    return Then::Wait(self.back_off(lane));
+                }
+            },
+        };
         self.lane(lane).failures = 0;
         self.unauthenticated = false;
-        // docs/adr/0113, D5: a `200` the client took covers what its exchange carried, which the
-        // server keeps the answer to, so the low-water mark may pass it.
+        // docs/adr/0113, D5: a `200` the client took covers what its exchange carried and the
+        // server took in, which it keeps the answer to, so the low-water mark may pass it.
         if let Some(membership) = self.membership.as_mut() {
             membership.uncovered.retain(|envelope| {
                 !carried
@@ -1844,8 +1899,9 @@ impl ClientCore {
     /// the exchange carries: the lowest number of what is uncovered or waits in the outbox, and
     /// one past the highest number carried when nothing is (`Mark(i)` of
     /// docs/formal/OpenInstances.tla). What the exchange carries is among the uncovered, so it
-    /// carries no number below its own mark; and since a `200` covers only what the server took
-    /// in, whose answer it keeps, the mark passes nothing whose answer is lost.
+    /// carries no number below its own mark; so is what the server left out, however long it waits;
+    /// and since a `200` covers only what the server took in, whose answer it keeps, the mark passes
+    /// nothing whose answer is lost.
     fn carrying(&mut self, carried: &[Transmission]) -> u64 {
         let Some(membership) = self.membership.as_mut() else {
             return 1;
@@ -1927,9 +1983,9 @@ impl ClientCore {
         Then::Continue
     }
 
-    /// The send lane, idle, goes on at once when the outbox holds something.
+    /// The send lane, at rest, goes on at once when the outbox holds something.
     fn wake_send(&mut self, effects: &mut Vec<Effect>) {
-        if !self.outbox.is_empty() && matches!(self.send.phase, Phase::Idle) {
+        if !self.outbox.is_empty() && self.rests(Lane::Send) {
             self.wait(Lane::Send, Wait::For(Duration::ZERO), effects);
         }
     }
@@ -2238,6 +2294,15 @@ mod tests {
         }
     }
 
+    /// A `200` that carries nothing and names what of its request was not taken in, `untaken`.
+    fn ok_but(untaken: &str) -> HttpsResponse {
+        let mut response = ok(None, &[]);
+        response
+            .headers
+            .push((UNTAKEN_HEADER.to_string(), untaken.to_string()));
+        response
+    }
+
     /// The request of a client that neither verifies nor signs.
     fn request(ack: u64, epoch: Option<&str>, hold_ms: u64, body: &[u8]) -> HttpsRequest {
         let mut headers = alloc::vec![
@@ -2245,6 +2310,13 @@ mod tests {
             (ACK_HEADER.to_string(), ack.to_string()),
             (HOLD_HEADER.to_string(), hold_ms.to_string()),
         ];
+        // One that carries an envelope, and not subscribes alone, may be taken in part.
+        if split_sequence(body)
+            .iter()
+            .any(|message| value_of(message).is_none())
+        {
+            headers.push((PARTIAL_HEADER.to_string(), PARTIAL.to_string()));
+        }
         if let Some(epoch) = epoch {
             headers.push((EPOCH_HEADER.to_string(), epoch.to_string()));
         }
@@ -2571,6 +2643,172 @@ mod tests {
         assert_eq!(
             core.step(Input::Drawn(Lane::Send, None)),
             [carry(Lane::Send, request(0, Some(EPOCH), 0, &late))]
+        );
+    }
+
+    /// The wait of the send lane until `after_ms` past [`MOMENT_MS`].
+    fn until(after_ms: u64) -> Effect {
+        let moment = Duration::from_millis(MOMENT_MS + after_ms);
+        Effect::Ask(Lane::Send, Task::Wake(Wait::Until(moment)))
+    }
+
+    /// docs/adr/0248, D5: what its server did not take in goes again after the wait the server
+    /// asked, counted from the first moment the lane read after the answer, and what was carried
+    /// beside it or is transmitted meanwhile does not wait for it. Red if `take_ok` takes the whole
+    /// exchange for taken in, if the lane waits before it carries what is new, or if a wait begins
+    /// again at each exchange.
+    #[test]
+    fn what_a_server_left_out_goes_again_after_its_wait_and_holds_up_nothing() {
+        let mut core = ready(settings());
+        for n in 1..=3 {
+            core.step(transmitted(alloc::vec![n]));
+        }
+        let sent = |body: &[u8]| carry(Lane::Send, request(0, Some(EPOCH), 0, body));
+        let reads = || Effect::Ask(Lane::Send, Task::Draw);
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [sent(&[1, 2, 3])]);
+        assert_eq!(
+            core.step(answered(Lane::Send, ok_but("1;after=1000"))),
+            [counted(ExchangeOutcome::Ok), reads()]
+        );
+        assert_eq!(core.step(drawn(Lane::Send, "n1")), [until(1000)]);
+
+        assert_eq!(
+            core.step(transmitted(alloc::vec![4])),
+            [wait_ms(Lane::Send, 0)],
+            "the lane rests"
+        );
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [reads()]);
+        assert_eq!(
+            core.step(drawn_at(Lane::Send, "n2", MOMENT_MS + 10)),
+            [sent(&[4])]
+        );
+        assert_eq!(
+            core.step(answered(Lane::Send, ok(None, &[]))),
+            [counted(ExchangeOutcome::Ok), reads()]
+        );
+        assert_eq!(
+            core.step(drawn_at(Lane::Send, "n3", MOMENT_MS + 20)),
+            [until(1000)]
+        );
+
+        core.step(transmitted(alloc::vec![5]));
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [reads()]);
+        assert_eq!(
+            core.step(drawn_at(Lane::Send, "n4", MOMENT_MS + 1000)),
+            [sent(&[2, 5])],
+            "due, and before what is new"
+        );
+        assert_eq!(
+            core.step(answered(Lane::Send, ok(None, &[]))),
+            [counted(ExchangeOutcome::Ok)]
+        );
+    }
+
+    /// A clock set back does not make the wait longer than was asked, and one that cannot be read
+    /// has the lane try again after its backoff. Red if `bring_back` keeps the moment it reckoned
+    /// first, or `rest` waits for a moment it does not know.
+    #[test]
+    fn the_wait_for_what_was_left_out_is_no_longer_than_asked() {
+        let mut core = ready(settings());
+        core.step(transmitted(alloc::vec![1]));
+        core.step(Input::Woken(Lane::Send));
+        core.step(answered(Lane::Send, ok_but("0;after=1000")));
+        assert_eq!(
+            core.step(Input::Drawn(Lane::Send, None)),
+            [wait_ms(Lane::Send, 250)]
+        );
+        core.step(Input::Woken(Lane::Send));
+        assert_eq!(
+            core.step(drawn_at(Lane::Send, "n1", MOMENT_MS + 5000)),
+            [until(6000)]
+        );
+        core.step(Input::Woken(Lane::Send));
+        assert_eq!(core.step(drawn(Lane::Send, "n2")), [until(1000)]);
+    }
+
+    /// A request its server left out is withdrawn at its deadline, before its wait is over, and
+    /// what was left out is handed back at a stop, before what waits. Red if `withdraw_expired` or
+    /// `stop` looks at the outbox alone, or `rest` waits past the deadline.
+    #[test]
+    fn what_was_left_out_ends_at_its_deadline_and_at_a_stop() {
+        let mut core = ready(settings());
+        let late = asking_until(1, MOMENT_MS + 500);
+        core.step(transmitted(late.clone()));
+        core.step(Input::Woken(Lane::Send));
+        core.step(drawn(Lane::Send, "n1"));
+        core.step(answered(Lane::Send, ok_but("0;after=1000")));
+        assert_eq!(core.step(drawn(Lane::Send, "n2")), [until(500)]);
+        core.step(Input::Woken(Lane::Send));
+        assert_eq!(
+            core.step(drawn_at(Lane::Send, "n3", MOMENT_MS + 500)),
+            [expired(&late)]
+        );
+
+        core.step(transmitted(alloc::vec![2]));
+        core.step(Input::Woken(Lane::Send));
+        core.step(answered(Lane::Send, ok_but("0;after=1000")));
+        core.step(drawn(Lane::Send, "n4"));
+        core.step(transmitted(alloc::vec![3]));
+        assert_eq!(
+            core.step(Input::Stop),
+            [
+                unsent(&[2]),
+                unsent(&[3]),
+                lost(),
+                Effect::Ask(Lane::Send, Task::Stop),
+            ]
+        );
+    }
+
+    /// An answer that names a place its request did not have says of nothing that it was taken in:
+    /// what was carried is handed back, to go again under the retry policy. Red if `take_ok` takes
+    /// what it could not read as nothing left out.
+    #[test]
+    fn an_answer_that_names_what_was_not_carried_takes_nothing_in() {
+        let mut core = ready(settings());
+        core.step(transmitted(alloc::vec![1]));
+        core.step(Input::Woken(Lane::Send));
+        assert_eq!(
+            core.step(answered(Lane::Send, ok_but("1;after=1000"))),
+            [
+                counted(ExchangeOutcome::Ok),
+                unsent(&[1]),
+                wait_ms(Lane::Send, 250),
+            ]
+        );
+    }
+
+    /// As many envelopes as a client carries at once may be left out, and no more: the lane then
+    /// carries nothing new until one is due. No scenario of the trace corpus, for its size. Red if
+    /// `within_the_bound` counts what an exchange carries and not what was left out.
+    #[test]
+    fn no_more_is_left_out_than_the_bound() {
+        use crate::https::partly::PARTIAL_MOST;
+        let mut core = ready(settings());
+        for _ in 0..=PARTIAL_MOST {
+            core.step(transmitted(alloc::vec![1]));
+        }
+        assert_eq!(
+            carried(&core.step(Input::Woken(Lane::Send))).body.len(),
+            PARTIAL_MOST
+        );
+        let all = alloc::format!("0-{};after=1000", PARTIAL_MOST - 1);
+        core.step(answered(Lane::Send, ok_but(&all)));
+        assert_eq!(
+            core.step(drawn(Lane::Send, "n1")),
+            [until(1000)],
+            "what is new waits"
+        );
+        core.step(Input::Woken(Lane::Send));
+        assert_eq!(
+            carried(&core.step(drawn_at(Lane::Send, "n2", MOMENT_MS + 1000)))
+                .body
+                .len(),
+            PARTIAL_MOST
+        );
+        assert_eq!(
+            carried(&core.step(answered(Lane::Send, ok(None, &[])))).body,
+            [1]
         );
     }
 
@@ -2935,6 +3173,7 @@ mod tests {
             ("Content-Type", CONTENT_TYPE),
             (ACK_HEADER, "0"),
             (HOLD_HEADER, "0"),
+            (PARTIAL_HEADER, "1"),
             (NONCE_HEADER, "n1"),
             (CONTENT_DIGEST_HEADER, content_digest(&[9]).as_str()),
         ]
@@ -2959,8 +3198,8 @@ mod tests {
             Some(alloc::vec![signature.clone()]),
         )));
         assert_eq!(sent.body, [9]);
-        assert_eq!(sent.headers[..5], headers[..]);
-        assert_eq!(sent.headers[5..], [signature]);
+        assert_eq!(sent.headers[..6], headers[..]);
+        assert_eq!(sent.headers[6..], [signature]);
     }
 
     /// A request no nonce could be drawn for, and one that could not be signed, end as a failure
@@ -3715,17 +3954,22 @@ mod tests {
 
     /// An envelope of the instance `a1` of `phone`, numbered `number` in its stream.
     fn numbered(number: u8) -> Vec<u8> {
+        numbered_far(u64::from(number))
+    }
+
+    /// [`numbered`], of a number past a byte.
+    fn numbered_far(number: u64) -> Vec<u8> {
         use crate::generated::pattern_kind::PatternKind;
         use crate::generated::payload_codec::PayloadCodec;
         use crate::router::within;
         Envelope {
-            id: (&[number; 16]).into(),
+            id: (&[number.to_le_bytes()[0]; 16]).into(),
             source: within("phone").unwrap(),
             instance: Some(within("a1").unwrap()),
             event_type: within("note").unwrap(),
             pattern: PatternKind::FireForget,
             datacontenttype: PayloadCodec::None,
-            sequence_no: Some(u64::from(number)),
+            sequence_no: Some(number),
             ..Envelope::new()
         }
         .encode_to_vec()
@@ -3806,6 +4050,83 @@ mod tests {
             [
                 expired(&late),
                 carry(Lane::Send, under(7, 2, None, 0, &two)),
+            ]
+        );
+    }
+
+    /// docs/adr/0113, D5, and docs/adr/0248, D5: the low-water mark of an instance stands at what
+    /// its server left out, which a fence tells with the rest; and nothing numbered
+    /// [`PARTIAL_MOST`] past it is carried until it was taken in, since the server keeps what it
+    /// knows of each request past the mark. Red if a `200` covers what it left out, or if
+    /// `within_the_bound` lets the numbers run on.
+    #[test]
+    fn an_instances_mark_stands_at_what_its_server_left_out() {
+        let mut core = joined();
+        let (one, two, last, past) = (
+            numbered(1),
+            numbered(2),
+            numbered_far(1024),
+            numbered_far(1025),
+        );
+        for envelope in [&one, &two] {
+            core.step(transmitted(envelope.clone()));
+        }
+        core.step(Input::Woken(Lane::Send));
+        core.step(answered(Lane::Send, ok_but("0;after=1000")));
+        core.step(drawn(Lane::Send, "n2"));
+        for envelope in [&last, &past] {
+            core.step(transmitted(envelope.clone()));
+        }
+        core.step(Input::Woken(Lane::Send));
+        assert_eq!(
+            core.step(drawn(Lane::Send, "n3")),
+            [carry(Lane::Send, under(7, 1, Some(EPOCH), 0, &last))]
+        );
+        core.step(answered(Lane::Send, ok(None, &[])));
+        assert_eq!(core.step(drawn(Lane::Send, "n4")), [until(1000)]);
+        core.step(Input::Woken(Lane::Send));
+        assert_eq!(
+            core.step(drawn_at(Lane::Send, "n5", MOMENT_MS + 1000)),
+            [carry(Lane::Send, under(7, 1, Some(EPOCH), 0, &one))],
+            "it goes again though the last is past it"
+        );
+        assert_eq!(
+            core.step(answered(Lane::Send, ok(None, &[]))),
+            [
+                counted(ExchangeOutcome::Ok),
+                carry(Lane::Send, under(7, 1025, Some(EPOCH), 0, &past)),
+            ]
+        );
+        core.step(answered(Lane::Send, ok_but("0;after=1000")));
+        assert_eq!(
+            core.step(answered(Lane::Poll, status(412, &[]))).get(1),
+            Some(&told(LinkEvent::Fenced(
+                "cloud".to_string(),
+                alloc::vec![past]
+            )))
+        );
+    }
+
+    /// Under `receipt: durable` the host is told carried what the server took in, and not what it
+    /// left out. Red if `take_ok` tells the exchange.
+    #[test]
+    fn a_durable_client_is_told_carried_only_what_was_taken_in() {
+        let mut core = ready(CoreSettings {
+            durable: true,
+            ..settings()
+        });
+        core.step(transmitted(alloc::vec![1]));
+        core.step(transmitted(alloc::vec![2]));
+        core.step(Input::Woken(Lane::Send));
+        assert_eq!(
+            core.step(answered(Lane::Send, ok_but("0;after=1000"))),
+            [
+                counted(ExchangeOutcome::Ok),
+                told(LinkEvent::Carried(
+                    "cloud".to_string(),
+                    alloc::vec![alloc::vec![2]]
+                )),
+                Effect::Ask(Lane::Send, Task::Draw),
             ]
         );
     }
@@ -4186,7 +4507,7 @@ mod tests {
     /// The tests above that drive the core by its steps alone, each a scenario of the trace corpus
     /// (docs/adr/0181, D7). One that reads what the core holds between steps
     /// (`take`, `at`) drives no step and is none of them.
-    const SCENARIOS: [(&str, fn()); 36] = [
+    const SCENARIOS: [(&str, fn()); 42] = [
         (
             "a_poll_is_held_and_the_next_acknowledges_what_it_brought",
             a_poll_is_held_and_the_next_acknowledges_what_it_brought,
@@ -4206,6 +4527,26 @@ mod tests {
         (
             "a_lane_that_read_the_moment_rests_ends_or_goes_on",
             a_lane_that_read_the_moment_rests_ends_or_goes_on,
+        ),
+        (
+            "what_a_server_left_out_goes_again_after_its_wait_and_holds_up_nothing",
+            what_a_server_left_out_goes_again_after_its_wait_and_holds_up_nothing,
+        ),
+        (
+            "the_wait_for_what_was_left_out_is_no_longer_than_asked",
+            the_wait_for_what_was_left_out_is_no_longer_than_asked,
+        ),
+        (
+            "what_was_left_out_ends_at_its_deadline_and_at_a_stop",
+            what_was_left_out_ends_at_its_deadline_and_at_a_stop,
+        ),
+        (
+            "an_answer_that_names_what_was_not_carried_takes_nothing_in",
+            an_answer_that_names_what_was_not_carried_takes_nothing_in,
+        ),
+        (
+            "an_instances_mark_stands_at_what_its_server_left_out",
+            an_instances_mark_stands_at_what_its_server_left_out,
         ),
         (
             "a_client_that_signs_draws_once_for_an_exchange_it_read_the_moment_for",
@@ -4318,6 +4659,10 @@ mod tests {
         (
             "a_confirmation_over_a_person_ends_them_after_what_waited_was_carried",
             person::a_confirmation_over_a_person_ends_them_after_what_waited_was_carried,
+        ),
+        (
+            "what_a_server_left_out_holds_no_proof_up",
+            person::what_a_server_left_out_holds_no_proof_up,
         ),
         (
             "a_lane_that_is_broken_holds_no_proof_up",

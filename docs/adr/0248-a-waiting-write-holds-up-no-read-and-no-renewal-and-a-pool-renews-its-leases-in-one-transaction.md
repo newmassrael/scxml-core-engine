@@ -1,7 +1,7 @@
 # ADR 0248 — A waiting write holds up no read and no renewal, and a pool renews its leases in one transaction
 
 - Status: Accepted (2026-12-26) by the main session, D7 with it, and D8 on 2026-12-27. Proposed on 2026-12-25.
-  D1 to D8 are built. The two tests that show the causes were seen red without them on 2026-12-26 ("The tests that show
+  D1 to D8 are built, with the amendments of 2026-12-28 to D5. The two tests that show the causes were seen red without them on 2026-12-26 ("The tests that show
   it"). The number of D3 was measured on that day, and showed what D7 repairs; both were measured again with D7 ("What
   was measured").
 - Date: 2026-12-25
@@ -308,7 +308,44 @@ free, as an event for one did already.
   `max_body_bytes` has room.
 - Two processes that serve at once, each holding some of one client's keys, would keep that client's exchanges from
   being acknowledged for as long. Such a deployment was not served before: routing a key to the process that holds it is
-  not built (ADR 0107, Open question 2).
+  not built (ADR 0107, Open question 2). (Amended 2026-12-28.) The amendment below ends it for the client's other keys.
+  A request for the key another process holds waits as it did.
+
+**Amended 2026-12-28: an exchange may be taken in part.** The cost above was worse than it says. Where the holder is
+alive the key is not free after a lease: its exchange is never acknowledged. All that the client sends is carried with
+it, served by its first copy and never let go of, so each exchange is longer than the one before until
+`max_body_bytes` leaves out what is new, and the client is at a stand for one key. A test of two processes over one
+store showed it (`a_request_for_a_key_another_process_holds_keeps_no_other_from_its_session`).
+
+- **The client says that it goes on without some of what it carried**, by `Sce-Mesh-Partial: 1` on an exchange that
+  carries envelopes. **The `200` names those that were not taken in**, by their places in the request
+  (`Sce-Mesh-Untaken: 0-2,5;after=1000`), and acknowledges the others (`SCE_MESH.md` section 22.3). So what is told,
+  and when, is as above. It is now asked of each envelope and not of the exchange.
+- **What is named is what no session took in for what passes by itself**: another process holds the key, a bound of the
+  pool turned it away, or its instance could not be bound. A store that was away, a session that lost what it had taken
+  in and a run that is not done withhold the `200` as before, since each may be so for more than one envelope
+  (`Pool::acknowledge_in_part`). An exchange that is fenced is fenced whole.
+- **A client that does not say it is answered as before**, and never sees the new field. A server from before this
+  reads no such header and answers `503` as before. Under `authenticator: key` a request's signature covers the header,
+  and a server that does not know it would refuse the signature: servers move before their clients.
+- **Both fields are signed** where the profile of ADR 0109 D9 signs the message. An answer that lost the field on its
+  way would have the client let go of what was not taken in. One whose field cannot be read, or names a place the
+  request did not have, takes nothing in: what was carried goes back as not sent.
+- **What was named goes again after `after`**, which is the server's `retry_after`, before what is new and in the order
+  it was transmitted. Meanwhile what is new goes without it. The client's core has no clock, so it reads the moment
+  before an exchange while something is left out, as it does for a deadline, and a request that is past its deadline is
+  withdrawn there too.
+- **The bound.** A client keeps at most 1,024 envelopes so, and an exchange that may be taken in part carries no more
+  than 1,024, so that the field has at most as many places. An instance also carries nothing numbered 1,024 or more
+  past the lowest that is left out: its low-water mark stands there (ADR 0113, D5), and the server keeps a completion
+  record of each request past the mark. At the bound the client carries nothing new until its server takes one in or
+  one's deadline passes. What is new waits in the outbox, which has its own bound, and nothing is lost or told.
+- **The order.** What a client sent after an envelope that is left out may be served before it. That is so already of a
+  send that failed and was sent again, and an envelope that needs its place among others is sent over a binding with
+  `ordering:`, whose receiver puts it there.
+
+The key itself is still served by one process, and a request that reaches the other one waits until the lease is given
+up or its deadline. To send it on to the holder is ADR 0107's Open question 2.
 
 When an answer cannot leave: the outbox of a durable client takes those of an exchange in one transaction, and when the
 store does not, none was told and the exchange is not acknowledged. A mailbox takes them one by one. When it refuses the
@@ -575,6 +612,17 @@ Beside the two, in the crates themselves:
 - D5, over the wire (`tests/server`): a client asks for two keys, one of which another process holds; it hears of no
   failure, has the other's answer meanwhile, and has both once the lease is given up
   (`a_request_for_a_key_another_process_holds_is_answered_once_it_is_free`).
+- D5, taken in part. The pool names a request for a key held elsewhere and acknowledges what was carried beside it, the
+  refused for good among it (`what_no_session_took_in_is_named_and_the_rest_is_acknowledged`), and names nothing where
+  the store was away (`an_exchange_the_store_was_away_for_is_named_nothing_of`). The server names it to the client
+  that asked, signs the field, and holds the exchange to its bound (`https/server/tests/partly.rs`). The client
+  (`https/client_core.rs`): `what_a_server_left_out_goes_again_after_its_wait_and_holds_up_nothing`,
+  `the_wait_for_what_was_left_out_is_no_longer_than_asked`, `what_was_left_out_ends_at_its_deadline_and_at_a_stop`,
+  `an_answer_that_names_what_was_not_carried_takes_nothing_in`, `an_instances_mark_stands_at_what_its_server_left_out`,
+  `a_durable_client_is_told_carried_only_what_was_taken_in` and `no_more_is_left_out_than_the_bound`; the C++ core
+  replays those it serves. The signatures are held by two cases of `tests/mesh/https_signature_cross_language.json`.
+  Over the wire, with two processes on one store:
+  `a_request_for_a_key_another_process_holds_keeps_no_other_from_its_session` (`tests/server`).
 - D6, `backends/rust/mesh/src/pool/tests/stopping.rs`, over a store that notes its transactions: 550 sessions are three
   transactions of saves and three that give their leases back, and each key is another process's to take at once
   (`a_stop_saves_its_sessions_together_and_gives_their_leases_back_together`; before it, 1,100); a deadline that
@@ -722,6 +770,16 @@ once for a batch.
 15. **A thread that writes the log back beside the writes** (D8), so that none waits for the copying. It is what loses a
     commit, unless a pass begins only while there is something to copy, which one process cannot know of another's. A
     log that is written to without a pause would then never start again either.
+16. **Each envelope in an exchange of its own once its exchange was `503`** (D5, the amendment of 2026-12-28), as a
+    `413` is answered. No header is needed, and one that is held up holds up none. But every other envelope then costs a
+    round trip and a commit of its own for as long as a key is held elsewhere, and an exchange that is shed for load
+    would come back as many.
+17. **To acknowledge the request and keep it at the server** (the same amendment) until its key is free. The process
+    that keeps it does not hold the key, so what it would keep is an inbox beside the sessions, durable under
+    `receipt: durable`, with a bound and an end of its own. It would be half of what routes a key to its holder (ADR
+    0107, Open question 2), without the other half.
+18. **An envelope of its own that says which were not taken in** (the same amendment), in the response's body. The body
+    is the mailbox's and numbered by it, and a client of an earlier build would hand what it does not know to its core.
 
 ## Open questions
 

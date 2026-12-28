@@ -750,6 +750,9 @@ struct Settling {
     fate: Fate,
     /// What [`Receipt::store_away`] answers.
     store_away: bool,
+    /// Whether it is [`Fate::Lost`] as one no session took in, and the store was not away for it
+    /// ([`Receipt::turned_away`]).
+    turned_away: bool,
     /// Whether the host reads the receipt, by which what the pool does not take in is carried again
     /// or answered with its exchange, where it is answered at once otherwise.
     acknowledged: bool,
@@ -783,6 +786,7 @@ impl Receipt {
             held: Arc::new(Mutex::new(Settling {
                 fate,
                 store_away: false,
+                turned_away: false,
                 acknowledged,
                 answer: None,
             })),
@@ -808,12 +812,13 @@ impl Receipt {
     }
 
     /// Whether the envelope was not taken in because the store was away when
-    /// the pool asked it: for room in memory, or whether the position the
-    /// envelope carries can come. A host that hands on more of one exchange
-    /// would wait for the store as long again for each, as it would after a
-    /// run that ended [`Ran::StoreAway`] (docs/adr/0248, D4), so it hands on
-    /// no more and counts what is left as [`Self::untaken`]. One that was taken
-    /// in names a session, and its run says it.
+    /// the pool asked it: for room in memory, whether the position the
+    /// envelope carries can come, or, once its session was to run, for that
+    /// session. A host that hands on more of one exchange would wait for the
+    /// store as long again for each, as it would after a run that ended
+    /// [`Ran::StoreAway`] (docs/adr/0248, D4), so it hands on no more and
+    /// counts what is left as [`Self::untaken`]. One that was taken in names a
+    /// session, and its run says it.
     pub fn store_away(&self) -> bool {
         lock(&self.held).store_away
     }
@@ -831,6 +836,23 @@ impl Receipt {
         if held.fate == Fate::Pending {
             held.fate = fate;
         }
+    }
+
+    /// Lose a pending envelope that no session took in, so that its sender carries it again. Where
+    /// the store was not away for it, what else its exchange carried need not wait for it
+    /// ([`Pool::acknowledge_in_part`]).
+    fn turn_away(&self) {
+        let mut held = lock(&self.held);
+        if held.fate == Fate::Pending {
+            held.fate = Fate::Lost;
+            held.turned_away = !held.store_away;
+        }
+    }
+
+    /// Whether no session took the envelope in, and not because the store was away: another process
+    /// holds its key, a bound of the pool turned it away, or its session could not be built.
+    fn turned_away(&self) -> bool {
+        lock(&self.held).turned_away
     }
 
     /// Refuse a pending request for good, `answer` kept for what carried it to
@@ -1896,8 +1918,41 @@ where
     /// when what refused it may have ended (docs/adr/0248, D5). When the first
     /// answer cannot leave none does, and the acknowledgement is withheld.
     pub fn acknowledge(&self, receipts: &[Receipt]) -> Acknowledgement {
+        self.acknowledge_but(receipts, &[])
+    }
+
+    /// [`Self::acknowledge`] for what carried envelopes its sender may be told apart (docs/adr/0248,
+    /// the amendment of 2026-12-28 to D5; the `https` binding's `Sce-Mesh-Partial`): the
+    /// acknowledgement, and the places in `receipts` of the envelopes it is not of, which their
+    /// sender carries again. Left out so is an envelope no session took in because another process
+    /// holds its key, a bound of the pool turned it away or its session could not be built: that
+    /// says nothing of what was carried beside it, which is acknowledged as if it had been carried
+    /// alone.
+    ///
+    /// Everything else is as there. An envelope its session took in and lost, one whose run is not
+    /// done and one the store was away for withhold the acknowledgement from all, as a session or a
+    /// store may have failed for more than it.
+    pub fn acknowledge_in_part(&self, receipts: &[Receipt]) -> (Acknowledgement, Vec<usize>) {
+        let left_out: Vec<usize> = receipts
+            .iter()
+            .enumerate()
+            .filter(|(_, receipt)| receipt.turned_away())
+            .map(|(place, _)| place)
+            .collect();
+        match self.acknowledge_but(receipts, &left_out) {
+            Acknowledgement::Given => (Acknowledgement::Given, left_out),
+            other => (other, Vec::new()),
+        }
+    }
+
+    /// The acknowledgement of what carried the envelopes of `receipts` but those at the places
+    /// `left_out`, ascending, and what is told with it.
+    fn acknowledge_but(&self, receipts: &[Receipt], left_out: &[usize]) -> Acknowledgement {
         let mut given = Acknowledgement::Given;
-        for receipt in receipts {
+        for (place, receipt) in receipts.iter().enumerate() {
+            if left_out.binary_search(&place).is_ok() {
+                continue;
+            }
             match receipt.fate() {
                 Fate::Settled | Fate::Refused => {}
                 Fate::Pending | Fate::Lost => given = Acknowledgement::Withheld,
@@ -1968,11 +2023,11 @@ where
                     Some(request) => self.refuse(peer, under, &request, &refusal, &receipt),
                     None => {
                         // The store did not answer the horizon: the envelope is carried again.
-                        receipt.settle(if refusal.passes() {
-                            Fate::Lost
+                        if refusal.passes() {
+                            receipt.turn_away();
                         } else {
-                            Fate::Settled
-                        });
+                            receipt.settle(Fate::Settled);
+                        }
                         self.error(PoolError::Unpositioned {
                             key,
                             event,
@@ -3184,7 +3239,7 @@ where
             Unposted::StoreAway(reason) => reason.clone(),
         });
         let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&bytes)) else {
-            receipt.settle(Fate::Lost);
+            receipt.turn_away();
             return;
         };
         match request_of(&envelope).filter(|_| !refusal.comes_again(&receipt)) {
@@ -3196,7 +3251,7 @@ where
                     Unposted::Full(_) => PoolError::Shed { key, event, reason },
                     Unposted::StoreAway(_) => PoolError::Dropped { key, event, reason },
                 });
-                receipt.settle(Fate::Lost);
+                receipt.turn_away();
             }
         }
     }
@@ -4249,7 +4304,7 @@ where
                             // D6: the session binds as many instances as the deployment allows, and
                             // none is put out for this one: it is shed, and carried again.
                             Err(refused) => {
-                                receipt.settle(Fate::Lost);
+                                receipt.turn_away();
                                 self.error(PoolError::Endpoint {
                                     key: key.to_string(),
                                     error: refused,
@@ -4272,7 +4327,7 @@ where
                     ) {
                         Ok(()) => session.unsaved.push(receipt),
                         Err(refused) => {
-                            receipt.settle(Fate::Lost);
+                            receipt.turn_away();
                             self.error(PoolError::Endpoint {
                                 key: key.to_string(),
                                 error: refused,
@@ -5171,8 +5226,11 @@ where
                 }
                 _ => continue,
             };
+            if refusal.store_away {
+                receipt.found_store_away();
+            }
             let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&bytes)) else {
-                receipt.settle(Fate::Lost);
+                receipt.turn_away();
                 continue;
             };
             match request_of(&envelope).filter(|_| !refusal.comes_again(&receipt)) {
@@ -5183,7 +5241,7 @@ where
                         event: envelope.event_type.to_string(),
                         reason: refusal.reason.clone(),
                     });
-                    receipt.settle(Fate::Lost);
+                    receipt.turn_away();
                 }
             }
         }

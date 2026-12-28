@@ -811,6 +811,10 @@ const char *componentName(Field field) {
         return "sce-mesh-mark";
     case Field::Joining:
         return "sce-mesh-joining";
+    case Field::Partial:
+        return "sce-mesh-partial";
+    case Field::Untaken:
+        return "sce-mesh-untaken";
     }
     return "";
 }
@@ -843,6 +847,10 @@ const char *headerName(Field field) {
         return kMarkHeader;
     case Field::Joining:
         return kJoiningHeader;
+    case Field::Partial:
+        return kPartialHeader;
+    case Field::Untaken:
+        return kUntakenHeader;
     }
     return nullptr;
 }

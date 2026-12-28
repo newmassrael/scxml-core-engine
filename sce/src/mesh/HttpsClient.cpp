@@ -920,7 +920,7 @@ void Client::runLane(Lane lane) {
         Task task;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            std::vector<Task> &tasks = lane == Lane::Poll ? pollTasks_ : sendTasks_;
+            std::vector<Task> &tasks = tasksOf(lane);
             wake_.wait(lock, [&] { return stopping_ || !tasks.empty(); });
             if (stopping_) {
                 return;
@@ -966,10 +966,15 @@ void Client::runLane(Lane lane) {
                 break;
             }
             }
-            if (waitStopping(wait)) {
+            switch (waitOut(lane, wait)) {
+            case WaitEnd::Out:
+                feed(Input::woken(lane));
+                break;
+            case WaitEnd::Asked:
+                break;
+            case WaitEnd::Stopping:
                 return;
             }
-            feed(Input::woken(lane));
             break;
         }
         case Task::Kind::Stop:
@@ -978,9 +983,13 @@ void Client::runLane(Lane lane) {
     }
 }
 
-bool Client::waitStopping(std::chrono::milliseconds wait) {
+Client::WaitEnd Client::waitOut(Lane lane, std::chrono::milliseconds wait) {
     std::unique_lock<std::mutex> lock(mutex_);
-    return wake_.wait_for(lock, wait, [&] { return stopping_; });
+    const std::vector<Task> &tasks = tasksOf(lane);
+    if (!wake_.wait_for(lock, wait, [&] { return stopping_ || !tasks.empty(); })) {
+        return WaitEnd::Out;
+    }
+    return stopping_ ? WaitEnd::Stopping : WaitEnd::Asked;
 }
 
 void Client::raise(CommunicationError err) {

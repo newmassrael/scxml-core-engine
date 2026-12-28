@@ -300,7 +300,9 @@ impl ClientCore {
             Some(_) => membership.answered || membership.person,
             None => !membership.joins,
         };
-        let waits = membership.incarnation.is_some() && !self.outbox.is_empty();
+        // What its server left out holds up no proof: it may be so for as long as another process
+        // serves a session.
+        let waits = membership.incarnation.is_some() && self.may_carry();
         match self.trip.as_mut()? {
             Trip::Joining { fresh, begun, .. } => settled.then(|| {
                 *begun = true;
@@ -690,6 +692,8 @@ impl ClientCore {
         membership.answered = false;
         membership.person = false;
         let mut unknown = mem::take(&mut membership.uncovered);
+        // What its server left out was carried, and so is among the uncovered.
+        self.left_out.clear();
         for envelope in messages(carried).chain(self.outbox.drain(..).map(|left| left.message)) {
             if !unknown.contains(&envelope) {
                 unknown.push(envelope);
@@ -742,7 +746,7 @@ impl ClientCore {
     fn hurry(&mut self, lane: Lane, effects: &mut Vec<Effect>) {
         let state = self.lane(lane);
         let goes = match state.phase {
-            Phase::Idle => true,
+            Phase::Idle | Phase::Resting => true,
             Phase::Waiting => !state.asked_to_wait,
             Phase::Reading
             | Phase::Drawing(..)
@@ -769,7 +773,7 @@ impl ClientCore {
                 (Lane::Poll, stands || self.joins_for_nobody())
             }
         };
-        if goes && matches!(self.lane(other).phase, Phase::Idle) {
+        if goes && self.rests(other) {
             self.wait(other, Wait::For(Duration::ZERO), effects);
         }
     }

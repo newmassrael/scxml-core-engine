@@ -961,6 +961,32 @@ TEST(HttpsClient, ASendCarriesWhatTheOutboxHoldsUpToMaxBodyBytes) {
     EXPECT_TRUE(seen.faults_.empty());
 }
 
+// docs/adr/0248, D5: a lane that waits for no more than what its server left
+// out goes on as soon as something new is sent. Red if Client::waitOut waits
+// its whole wait though the core asked another of the lane.
+TEST(HttpsClient, WhatAServerLeftOutHoldsUpNoSendAfterIt) {
+    Scripted transport;
+    transport.onSend = [](const HttpsRequest &, int attempt) {
+        std::vector<HttpsHeader> headers;
+        if (attempt == 1) {
+            headers.emplace_back(Https::kUntakenHeader, "0;after=600000");
+        }
+        return HttpsExchange::response(200, std::move(headers), {});
+    };
+    MemoryCredentials credentials("token");
+    Observed seen;
+    Https::Client client(config(), Https::ClientHost{&transport, &credentials}, seen.events());
+    ASSERT_TRUE(client.start());
+    ASSERT_TRUE(client.send(envelope("service.request.a", 1)));
+    ASSERT_TRUE(seen.waitFor([&] { return transport.bodies().size() == 1; }));
+    // Time for the lane to rest; one that has not yet is no less right.
+    std::this_thread::sleep_for(50ms);
+    ASSERT_TRUE(client.send(envelope("service.request.b", 2)));
+    ASSERT_TRUE(seen.waitFor([&] { return transport.bodies().size() == 2; }));
+    client.stop();
+    EXPECT_EQ(transport.bodies()[1], SCE::Mesh::encodeEnvelope(envelope("service.request.b", 2)));
+}
+
 // docs/adr/0181, D13 (RFC 9110 section 15.5.14): a `413` of an exchange that
 // carried one envelope is final: without a router that takes refusals it is
 // section 16.7 row 2, and no exchange carries it again. Red if the core sends

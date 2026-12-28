@@ -10,8 +10,8 @@
 //!
 //! * **A response** of status `200`, signed by the server's `sign:` key and verified by a client
 //!   under `verify:` against its trust set, the key chosen by `keyid`: `@status`,
-//!   `content-digest`, `sce-mesh-epoch`, `sce-mesh-first` and `sce-mesh-fresh` when the response
-//!   carries them, and of the request it answers (`;req`) `@method`, `@target-uri`,
+//!   `content-digest`, `sce-mesh-epoch`, `sce-mesh-first`, `sce-mesh-fresh` and
+//!   `sce-mesh-untaken` when the response carries them, and of the request it answers (`;req`) `@method`, `@target-uri`,
 //!   `content-digest` when that request carried one, `sce-mesh-ack` and `sce-mesh-nonce`. The
 //!   nonce is 16 random bytes the client draws for each exchange, so a response answers one
 //!   request and no other; the request's digest binds it to the body that request carried, the
@@ -31,8 +31,9 @@
 //! another. Both lists come from one table ([`TABLE`], docs/adr/0113 D4), a row for every field the
 //! binding defines and a party acts on, with the signature that covers it and when: the
 //! incarnation an exchange is made under (`If-Match`) and an instance's low-water mark
-//! (`Sce-Mesh-Mark`) in a request, the incarnation a join is offered (`ETag`) in a response, and
-//! the fence's `412` signed as a `200` is, over its status and the request it answers. The structured fields (RFC 8941) are read and written here as far as the profile
+//! (`Sce-Mesh-Mark`) in a request, that it may be taken in part (`Sce-Mesh-Partial`) and what an
+//! answer to it says was not (`Sce-Mesh-Untaken`; docs/adr/0248, D5), the incarnation a join is
+//! offered (`ETag`) in a response, and the fence's `412` signed as a `200` is, over its status and the request it answers. The structured fields (RFC 8941) are read and written here as far as the profile
 //! needs, and the signature base is RFC 9421's, so that any implementation of the RFC makes and
 //! checks the same bytes (Appendix B.2.6 is held below).
 
@@ -53,7 +54,7 @@ use sce_rust_crypto::random::RandomSource;
 use super::freshness::FRESH_HEADER;
 use super::{
     RequestMethod, ACK_HEADER, EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER,
-    IF_MATCH_HEADER, JOINING_HEADER, MARK_HEADER,
+    IF_MATCH_HEADER, JOINING_HEADER, MARK_HEADER, PARTIAL_HEADER, UNTAKEN_HEADER,
 };
 
 /// The field that names what a signature covers and how (RFC 9421 section 4.1).
@@ -662,6 +663,10 @@ pub enum Field {
     Mark,
     /// `Sce-Mesh-Joining`: a join that says a proof of a person follows (docs/adr/0116, D2).
     Joining,
+    /// `Sce-Mesh-Partial`: that a request may be taken in part (docs/adr/0248, D5).
+    Partial,
+    /// `Sce-Mesh-Untaken`: what of the request it answers was not taken in (docs/adr/0248, D5).
+    Untaken,
 }
 
 impl Field {
@@ -683,6 +688,8 @@ impl Field {
             Field::IfMatch => "if-match",
             Field::Mark => "sce-mesh-mark",
             Field::Joining => "sce-mesh-joining",
+            Field::Partial => "sce-mesh-partial",
+            Field::Untaken => "sce-mesh-untaken",
         }
     }
 
@@ -701,6 +708,8 @@ impl Field {
             Field::IfMatch => Some(IF_MATCH_HEADER),
             Field::Mark => Some(MARK_HEADER),
             Field::Joining => Some(JOINING_HEADER),
+            Field::Partial => Some(PARTIAL_HEADER),
+            Field::Untaken => Some(UNTAKEN_HEADER),
         }
     }
 
@@ -744,9 +753,10 @@ pub struct Row {
 /// Every field the binding defines and a party acts on, in the order each signature covers them
 /// (SCE_MESH.md section 22.9; docs/adr/0113, D4). A request is signed over its method, target,
 /// body, acknowledgement, numbering, hold and nonce, the value of the freshness step it carries
-/// (docs/adr/0117, D4), and the incarnation it is made under and the low-water mark it carries; an answer that changes what the client holds (`200`, and the
-/// fence's `412`) over its status, its body, what it numbers or offers, and the request it
-/// answers, the body and the incarnation that request named included.
+/// (docs/adr/0117, D4), the incarnation it is made under, the low-water mark it carries and
+/// whether it may be taken in part; an answer that changes what the client holds (`200`, and the
+/// fence's `412`) over its status, its body, what it numbers, offers or did not take in, and the
+/// request it answers, the body and the incarnation that request named included.
 pub const TABLE: &[Row] = &[
     Row {
         signer: Signer::Response,
@@ -781,6 +791,12 @@ pub const TABLE: &[Row] = &[
     Row {
         signer: Signer::Response,
         field: Field::ETag,
+        of_request: false,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::Untaken,
         of_request: false,
         when: When::Carried,
     },
@@ -883,6 +899,12 @@ pub const TABLE: &[Row] = &[
     Row {
         signer: Signer::Request,
         field: Field::Joining,
+        of_request: false,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Request,
+        field: Field::Partial,
         of_request: false,
         when: When::Carried,
     },

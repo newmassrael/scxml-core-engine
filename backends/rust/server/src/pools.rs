@@ -13,7 +13,7 @@ use sce_rust_mesh::endpoint::{Sending, Transport, TransportFailure};
 use sce_rust_mesh::health::Health;
 use sce_rust_mesh::http_api::{Answers, ApiHost, Failed};
 use sce_rust_mesh::https::server::{
-    Durability, Judgement, Listening, MailboxTransport, ServerHost,
+    Durability, InPart, Judgement, Listening, MailboxTransport, ServerHost,
 };
 use sce_rust_mesh::https::LinkEvent;
 use sce_rust_mesh::pool::{Pool, Ran, Receipt, SessionFactory, StopReport};
@@ -127,9 +127,15 @@ impl Transport for Outgoing {
 /// A machine served, whatever its document is.
 pub(crate) trait Serving: Send + Sync {
     /// Take in what an exchange carried, `judged` the edge's judgement of the instance that made
-    /// it, run each session it names, and say whether its `200` may acknowledge it. A store that is
-    /// away is waited for once, whatever the exchange carries (docs/adr/0248, D4).
-    fn take(&self, events: Vec<LinkEvent>, judged: Option<(&str, &Judgement)>) -> Durability;
+    /// it, run each session it names, and say whether its `200` may acknowledge it, and, where
+    /// `partly` says its client goes on without some of it, what the `200` is not of. A store that
+    /// is away is waited for once, whatever the exchange carries (docs/adr/0248, D4 and D5).
+    fn take(
+        &self,
+        events: Vec<LinkEvent>,
+        judged: Option<(&str, &Judgement)>,
+        partly: bool,
+    ) -> InPart;
 
     /// Do the clock's `work`, letting time pass for the sessions' endpoints when `tick`, and
     /// reading the journals and the queues when `read`. Whether there may be more to read now.
@@ -194,7 +200,12 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Kept<F> {
 }
 
 impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
-    fn take(&self, events: Vec<LinkEvent>, judged: Option<(&str, &Judgement)>) -> Durability {
+    fn take(
+        &self,
+        events: Vec<LinkEvent>,
+        judged: Option<(&str, &Judgement)>,
+        partly: bool,
+    ) -> InPart {
         let mut store = Ran::Done;
         // docs/adr/0113, D5: a confirmed offer ended the incarnation before it, whose records the
         // sessions that hold the member drop before they take in what it sent now.
@@ -206,7 +217,7 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
             let keys = match event {
                 LinkEvent::Ready(peer) => self.pool.peer_ready(&peer),
                 LinkEvent::Lost(peer, _) => self.pool.peer_not_ready(&peer),
-                // docs/adr/0248, D4: nothing of an exchange is acknowledged unless all of it is, so
+                // docs/adr/0248, D4: nothing of an exchange the store was away for is acknowledged, so
                 // its client carries it whole again, and one more envelope taken in now would have
                 // it wait for the store as long again to be told so.
                 LinkEvent::Received(..) if store == Ran::StoreAway => {
@@ -252,11 +263,15 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
                 Ran::StoreAway => self.runs.hand(keys),
             }
         }
-        let acknowledged = self.pool.acknowledge(&receipts);
+        let taken = if partly {
+            self.pool.acknowledge_in_part(&receipts).into()
+        } else {
+            Durability::from(self.pool.acknowledge(&receipts)).into()
+        };
         self.report();
         // A run may have armed a send due before the clock would look.
         self.pace.sooner();
-        acknowledged.into()
+        taken
     }
 
     fn work(&self, work: Work, tick: bool, read: bool) -> bool {
@@ -327,17 +342,22 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
 pub(crate) struct Edge(pub(crate) Arc<OnceLock<Arc<dyn Serving>>>);
 
 impl Edge {
-    fn take(&self, events: Vec<LinkEvent>, judged: Option<(&str, &Judgement)>) -> Durability {
+    fn take(
+        &self,
+        events: Vec<LinkEvent>,
+        judged: Option<(&str, &Judgement)>,
+        partly: bool,
+    ) -> InPart {
         match self.0.get() {
-            Some(machine) => machine.take(events, judged),
-            None => Durability::NotDurable,
+            Some(machine) => machine.take(events, judged, partly),
+            None => Durability::NotDurable.into(),
         }
     }
 }
 
 impl ServerHost for Edge {
     fn deliver(&self, events: Vec<LinkEvent>) -> Durability {
-        self.take(events, None)
+        self.take(events, None, false).durability
     }
 
     fn deliver_member(
@@ -346,7 +366,12 @@ impl ServerHost for Edge {
         events: Vec<LinkEvent>,
         judged: Judgement,
     ) -> Durability {
-        self.take(events, Some((member, &judged)))
+        self.take(events, Some((member, &judged)), false).durability
+    }
+
+    fn deliver_in_part(&self, events: Vec<LinkEvent>, member: Option<(&str, Judgement)>) -> InPart {
+        let judged = member.as_ref().map(|(member, judged)| (*member, judged));
+        self.take(events, judged, true)
     }
 }
 
@@ -387,7 +412,7 @@ fn failure_of(machine: &str, failed: &Failed) -> (Level, String) {
 impl ApiHost for ApiEdge {
     fn deliver(&self, request: Vec<u8>) -> Durability {
         let events = vec![LinkEvent::Received(self.peer.clone(), request)];
-        self.edge.take(events, None)
+        self.edge.take(events, None, false).durability
     }
 
     fn failed(&self, failed: Failed) {
@@ -832,7 +857,9 @@ mod tests {
 
         // Nothing keeps this pool's time: what waits is left to the next one.
         let first = kept(Arc::new(store.clone()), &sends);
-        let across = first.take(asked("across", &[40], 1), None);
+        let across = first
+            .take(asked("across", &[40], 1), None, false)
+            .durability;
         let stopped = first.stop(Instant::now() + Duration::from_secs(30));
 
         let second = kept(Arc::new(store.clone()), &sends);
@@ -844,7 +871,9 @@ mod tests {
                 });
             }
             scope.spawn(|| keep_running(&second, &second.runs));
-            let live = second.take(asked("live", &[0, 1, 30, 31, 90, 250], 2), None);
+            let live = second
+                .take(asked("live", &[0, 1, 30, 31, 90, 250], 2), None, false)
+                .durability;
             // Judged once the threads have ended: a panic here would wait for them for ever.
             let until = Instant::now() + Duration::from_secs(60);
             while made(&sends).len() < 7 && Instant::now() < until {
@@ -967,7 +996,7 @@ mod tests {
         };
         let take = |events: Vec<LinkEvent>| {
             let before = store.waited.load(Ordering::SeqCst);
-            let durability = kept.take(events, None);
+            let durability = kept.take(events, None, true).durability;
             (store.waited.load(Ordering::SeqCst) - before, durability)
         };
         let made_by_each = || {
@@ -1003,6 +1032,41 @@ mod tests {
         assert_eq!(made_by_each(), [2, 2, 2], "each envelope was taken in once");
     }
 
+    /// A session another process serves keeps none of what else its exchange carried from being
+    /// acknowledged to a client that goes on without some of it (docs/adr/0248, D5), and all of it
+    /// from one that does not. Red if the host does not say which envelope was not taken in.
+    #[test]
+    fn a_session_served_elsewhere_is_named_to_a_client_that_goes_on_without_it() {
+        let (store, sends) = (MemoryStore::new(), Made::default());
+        let kept = kept(Arc::new(store.clone()), &sends);
+        store
+            .acquire("a", "another", 600_000, system_ms())
+            .expect("a key no process holds");
+        let carried = || {
+            [
+                asked("b", &[0], 1),
+                asked("a", &[0], 2),
+                asked("c", &[0], 3),
+            ]
+            .concat()
+        };
+
+        assert_eq!(
+            kept.take(carried(), None, true),
+            InPart {
+                durability: Durability::Now,
+                untaken: vec![1],
+            }
+        );
+        assert_eq!(
+            kept.take(carried(), None, false),
+            Durability::NotDurable.into()
+        );
+        let mut made: Vec<String> = made(&sends).into_iter().map(|(of, ..)| of).collect();
+        made.sort_unstable();
+        assert_eq!(made, ["b", "c"], "what was taken in was, once");
+    }
+
     /// A machine one of whose keepers finds work it does not come back from until it is let go, as
     /// with a store that takes its time, or many sessions to write to it for.
     struct HeldUp {
@@ -1033,8 +1097,8 @@ mod tests {
     }
 
     impl Serving for HeldUp {
-        fn take(&self, _: Vec<LinkEvent>, _: Option<(&str, &Judgement)>) -> Durability {
-            Durability::Now
+        fn take(&self, _: Vec<LinkEvent>, _: Option<(&str, &Judgement)>, _: bool) -> InPart {
+            Durability::Now.into()
         }
 
         fn work(&self, _: Work, _: bool, _: bool) -> bool {

@@ -307,7 +307,7 @@ server reads each from its configuration, a member of `listeners.<listen>` under
 | `base_path` | empty | the path before `/sce-mesh/`, matching the `<base>` of the clients' `url` |
 | `max_exchanges` | 10000 | the most exchanges in flight at once; one more is answered `503` |
 | `max_exchanges_per_client` | 3 | the most exchanges in flight for one client; one more is answered `429` |
-| `retry_after` | 1 s | what a `429` or `503` asks the client to wait (`Retry-After`) |
+| `retry_after` | 1 s | what a `429` or `503` asks the client to wait (`Retry-After`), and a `200` that names envelopes it did not take in before they are carried again (`Sce-Mesh-Untaken`) |
 | `handshake_timeout` | 10 s | the longest a TLS handshake may take; the connection is closed past it |
 | `header_timeout` | 10 s | the longest a request's head may take to arrive; the connection is closed past it |
 | `body_timeout` | 30 s | the longest a request's body may take to arrive whole; the exchange is answered `408` |

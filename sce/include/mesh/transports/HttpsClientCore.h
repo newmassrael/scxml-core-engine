@@ -64,8 +64,18 @@
 // host the effects of a step in their order, and those of one step before
 // those of the next; it does what a lane is asked one task at a time, in the
 // order asked, and gives back the input each task names. A Task::Kind::Stop
-// ends a Task::Kind::Wake still being waited out; nothing else is asked of a
-// lane that has a task unanswered.
+// ends a Task::Kind::Wake still being waited out, and another
+// Task::Kind::Wake takes its place; nothing else is asked of a lane that has a
+// task unanswered.
+//
+// What its server did not take in (docs/adr/0248, D5, the amendment of
+// 2026-12-28): a `200` may name some of what its request carried as not taken
+// in. The client keeps it apart from what waits, carries it again before what
+// is new once the wait its server asked is over, and goes on with the rest
+// meanwhile. The core has no clock, so the wait counts from the first moment
+// the send lane reads after the `200`. How many are kept so, and how far past
+// the lowest number among them a new one is carried, is bounded by
+// kPartialMost; at the bound what is new waits in the outbox.
 
 #pragma once
 
@@ -413,10 +423,10 @@ public:
         return epoch_;
     }
 
-    /// How many envelopes wait for a send, those of an exchange in flight
-    /// not among them.
+    /// How many envelopes wait for a send, those its server left out of what
+    /// it took in among them and those of an exchange in flight not.
     std::size_t outboxSize() const noexcept {
-        return outbox_.size();
+        return leftOut_.size() + outbox_.size();
     }
 
 private:
@@ -435,10 +445,24 @@ private:
         /// found too large: it goes again in an exchange of its own, where a
         /// `413` is final.
         bool alone = false;
+        /// Its server left it out of what it took in of an exchange that
+        /// carried it, and it goes again after the wait its server asked
+        /// (docs/adr/0248, D5).
+        bool leftOut = false;
         /// The deadline of the request it is, in milliseconds since the Unix
         /// epoch, past which no exchange carries it
         /// (LinkEvent::Kind::Expired); none for an envelope that has none.
         std::optional<std::uint64_t> deadline;
+    };
+
+    /// An envelope its server did not take in.
+    struct LeftOut {
+        Pending pending;
+        /// How long after its server said so it is carried again.
+        std::chrono::milliseconds after{0};
+        /// The moment it is carried again, since the Unix epoch, once the lane
+        /// read one.
+        std::optional<std::chrono::milliseconds> due;
     };
 
     /// Where a request's acknowledgement stood: the highest number handed on
@@ -462,13 +486,15 @@ private:
     /// What a request was sent with that its answer is read against: its
     /// mark, the generation of the value of the freshness step it signed (0
     /// for none), what of it an answer's signature covers when the client
-    /// verifies, and what it asked of an instance's membership.
+    /// verifies, what it asked of an instance's membership, and how many
+    /// envelopes it carried, whose places its answer names what it left out by.
     struct Sent {
         Mark mark;
         std::uint64_t fresh = 0;
         std::optional<Signatures::Answered> answered;
         Asked asked = Asked::Nothing;
         std::uint64_t under = 0;
+        std::size_t carried = 0;
     };
 
     /// An exchange from the moment its lane began it: what its request
@@ -504,6 +530,9 @@ private:
         Idle,
         /// It waits for Input::Kind::Woken.
         Waiting,
+        /// It waits for Input::Kind::Woken, for what its server left out, and
+        /// for something to carry as an idle lane does.
+        Resting,
         /// It waits for Input::Kind::Drawn, by whose moment what is past its
         /// deadline is withdrawn before an exchange is made of what waits.
         Reading,
@@ -561,6 +590,27 @@ private:
     /// took it in would carry again. The router is told each, and the
     /// low-water mark may pass it.
     void withdrawExpired(std::chrono::milliseconds moment, std::vector<Effect> &effects);
+    /// Part what an exchange `carried` by `places`, those of what its server
+    /// did not take in, which is kept to be carried again after `after`: the
+    /// rest.
+    std::vector<Pending> leaveOut(std::vector<Pending> carried, const std::vector<std::size_t> &places,
+                                  std::chrono::milliseconds after);
+    /// The moment is `moment`: what its server left out goes to the front of
+    /// the outbox where its wait is over, in its order.
+    void bringBack(std::chrono::milliseconds moment);
+    /// The lane has nothing to carry: it rests, until what its server left out
+    /// is due if there is any.
+    void rest(Lane lane, std::vector<Effect> &effects);
+    /// Whether the lane has nothing to do, and goes on as soon as it has.
+    bool rests(Lane lane);
+    /// Whether an exchange may carry something of what waits.
+    bool mayCarry() const;
+    /// Whether `pending` may go beside the `carried` envelopes an exchange
+    /// carries, where `lowest` is lowestLeftOut(). One its server left out
+    /// before always may, or it would wait for itself.
+    bool withinTheBound(const Pending &pending, std::size_t carried, std::optional<std::uint64_t> lowest) const;
+    /// The lowest number of what its server left out and did not take in since.
+    std::optional<std::uint64_t> lowestLeftOut() const;
     /// Make the lane's next exchange, if it has one to make, with `read`, what
     /// was drawn as the moment was read; none when it was not read.
     void make(Lane lane, const std::optional<Drawn> *read, std::vector<Effect> &effects);
@@ -630,6 +680,9 @@ private:
     CoreSettings settings_;
     /// What the router sent and no exchange has carried yet, oldest first.
     std::deque<Pending> outbox_;
+    /// What the server left out of what it took in, oldest first, until its
+    /// wait is over.
+    std::deque<LeftOut> leftOut_;
     /// Where the client stands in its server's mailbox (SCE_MESH.md section
     /// 22.3), which every request acknowledges.
     std::uint64_t ack_ = 0;

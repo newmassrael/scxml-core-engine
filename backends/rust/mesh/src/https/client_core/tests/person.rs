@@ -74,7 +74,9 @@ fn announced(nonce: &str, joining: &str) -> HttpsRequest {
 
 /// The exchange that carries the proof of the offer of `incarnation`.
 fn proof_of(incarnation: u64) -> Effect {
-    carry(Lane::Send, under(incarnation, 1, None, 0, PROOF))
+    let mut proof = under(incarnation, 1, None, 0, PROOF);
+    proof.headers.retain(|(name, _)| name != PARTIAL_HEADER);
+    carry(Lane::Send, proof)
 }
 
 /// What the host is told of an offer of `incarnation` to the join of `nonce`.
@@ -315,6 +317,41 @@ pub(super) fn a_confirmation_over_a_person_ends_them_after_what_waited_was_carri
             carry(Lane::Poll, under(9, 1, None, 500, &[])),
         ],
         "what the poll of the person before brought is not the next one's"
+    );
+}
+
+/// Point 8, and docs/adr/0248, D5: what its server left out is carried, and holds the proof up no
+/// longer, though it waits to be carried again; the confirmation tells it with the rest of whoever
+/// was here before. Red if `next_of_person` waits for what was left out.
+#[test]
+pub(super) fn what_a_server_left_out_holds_no_proof_up() {
+    let mut core = signed_in();
+    let five = numbered(5);
+    core.step(transmitted(five.clone()));
+    core.step(prove(9));
+    assert_eq!(
+        core.step(Input::Woken(Lane::Send)),
+        [carry(Lane::Send, under(7, 5, None, 0, &five))]
+    );
+    assert_eq!(
+        core.step(answered(Lane::Send, ok_but("0;after=1000"))),
+        [
+            counted(ExchangeOutcome::Ok),
+            told(LinkEvent::Ready("cloud".to_string())),
+            Effect::Ask(Lane::Send, Task::Draw),
+        ]
+    );
+    assert_eq!(core.step(drawn(Lane::Send, "n1")), [proof_of(9)]);
+    assert_eq!(
+        core.step(answered(Lane::Send, ok(None, &[]))),
+        [
+            counted(ExchangeOutcome::Ok),
+            let_go(&[&five]),
+            of_person(PersonEvent::Ended {
+                by: EndedBy::Confirmation
+            }),
+            of_person(PersonEvent::SignedIn { incarnation: 9 }),
+        ]
     );
 }
 

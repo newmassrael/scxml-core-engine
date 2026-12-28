@@ -83,6 +83,7 @@ use sce_rust_metrics::{
 use super::freshness::{Freshness, FRESH_HEADER, USE_FRESH};
 pub use super::front::address_key;
 use super::front::{self, credential, declares_more, unix_millis, whole_body, Came, Front, NoBody};
+use super::partly::{Untaken, PARTIAL, PARTIAL_MOST};
 use super::principal::{
     AddressKey, Confirming, Edge as PersonEdge, IdentityProof, Login, PersonProof, ProofRefused,
     Proved, Unjudged,
@@ -98,7 +99,7 @@ use super::{
     is_path_segment, split_sequence, LinkEvent, RequestMethod, ACK_HEADER, BEARER_SCHEME,
     CONTENT_TYPE, EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER,
     INSTALL_SCHEME, INVALID_PROOF, JOINING_FRESH_PROOF, JOINING_PROOF, LOGIN_PATH, NOT_FRESH,
-    PATH_ROOT, PROOF_REQUIRED,
+    PARTIAL_HEADER, PATH_ROOT, PROOF_REQUIRED, UNTAKEN_HEADER,
 };
 use crate::addressed::{self, Behind};
 use crate::endpoint::{Sending, Transport, TransportFailure};
@@ -526,6 +527,41 @@ impl From<crate::pool::Acknowledgement> for Durability {
     }
 }
 
+/// What a host made of an exchange whose client goes on without some of what it carried
+/// ([`ServerHost::deliver_in_part`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InPart {
+    /// When a `200` may acknowledge the envelopes the exchange carried, but those of
+    /// [`Self::untaken`].
+    pub durability: Durability,
+    /// The envelopes that were not taken in, each by its place among those the exchange carried
+    /// (the events [`LinkEvent::Received`] and [`LinkEvent::Addressed`], the first of them 0). The
+    /// `200` names them (`Sce-Mesh-Untaken`), and the client carries them again after the
+    /// server's `retry_after`. Read only where `durability` lets a `200` go.
+    pub untaken: Vec<usize>,
+}
+
+/// All that the exchange carried is as the host says.
+impl From<Durability> for InPart {
+    fn from(durability: Durability) -> Self {
+        InPart {
+            durability,
+            untaken: Vec::new(),
+        }
+    }
+}
+
+/// What a pool says of an exchange that may be taken in part (`Pool::acknowledge_in_part`), for a
+/// host that handed it every envelope the exchange carried, in order.
+impl From<(crate::pool::Acknowledgement, Vec<usize>)> for InPart {
+    fn from((acknowledgement, untaken): (crate::pool::Acknowledgement, Vec<usize>)) -> Self {
+        InPart {
+            durability: acknowledgement.into(),
+            untaken,
+        }
+    }
+}
+
 /// How the edge admitted the exchange of an instance of an open machine (docs/adr/0113, D4 and
 /// D5), which the host hands its pool with each envelope the exchange carried
 /// (`Pool::receive_member`).
@@ -592,6 +628,20 @@ pub trait ServerHost: Send + Sync + 'static {
     ) -> Durability {
         let _ = (member, events, judged);
         Durability::NotDurable
+    }
+
+    /// [`Self::deliver`], or [`Self::deliver_member`] for the instance and the judgement `member`
+    /// gives, for an exchange whose client goes on without some of what it carried
+    /// (docs/adr/0248, the amendment of 2026-12-28 to D5; `Sce-Mesh-Partial`): the host may say of
+    /// single envelopes that they were not taken in (`Pool::acknowledge_in_part`), and the rest is
+    /// acknowledged. A host that does not say it takes the exchange whole or not at all, which is
+    /// what this does by default.
+    fn deliver_in_part(&self, events: Vec<LinkEvent>, member: Option<(&str, Judgement)>) -> InPart {
+        match member {
+            None => self.deliver(events),
+            Some((member, judged)) => self.deliver_member(member, events, judged),
+        }
+        .into()
     }
 }
 
@@ -1504,19 +1554,27 @@ async fn tell(shared: &Arc<Shared>, events: Vec<LinkEvent>) -> Durability {
         .unwrap_or(Durability::NotDurable)
 }
 
-/// [`tell`] for an exchange of an instance of an open machine admitted as `judged` says
+/// [`tell`] for an exchange of the client `name`, which may be taken in part where `partly` says so,
+/// and of an instance of an open machine admitted as `judged` says
 /// ([`ServerHost::deliver_member`]).
-async fn tell_member(
+async fn tell_exchange(
     shared: &Arc<Shared>,
-    member: &str,
+    name: &str,
     events: Vec<LinkEvent>,
-    judged: Judgement,
-) -> Durability {
+    judged: Option<Judgement>,
+    partly: bool,
+) -> InPart {
     let host = Arc::clone(&shared.host);
-    let member = member.to_string();
-    tokio::task::spawn_blocking(move || host.deliver_member(&member, events, judged))
-        .await
-        .unwrap_or(Durability::NotDurable)
+    let name = name.to_string();
+    tokio::task::spawn_blocking(move || match (partly, judged) {
+        (true, judged) => {
+            host.deliver_in_part(events, judged.map(|judged| (name.as_str(), judged)))
+        }
+        (false, Some(judged)) => host.deliver_member(&name, events, judged).into(),
+        (false, None) => host.deliver(events).into(),
+    })
+    .await
+    .unwrap_or(Durability::NotDurable.into())
 }
 
 /// Whether the store holds the instance `member` as a member under `incarnation` still, the person
@@ -2420,6 +2478,12 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     let Ok(asked) = asked(&request, &name) else {
         return answer(ResponseStatus::BadRequest);
     };
+    // docs/adr/0248, D5: whether the client goes on without some of what the request carries.
+    let partly = match header_field(request.headers(), PARTIAL_HEADER).as_deref() {
+        None => false,
+        Some(PARTIAL) => true,
+        Some(_) => return answer(ResponseStatus::BadRequest),
+    };
     if method == RequestMethod::Delete {
         // A leave carries nothing: the incarnation it names is all it says.
         return match whole_body(request.into_body(), 0, settings.body_timeout).await {
@@ -2918,6 +2982,10 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     } else {
         taken_apart(split_sequence(&body), version)
     };
+    // What an answer says was not taken in is bounded by what the request carried.
+    if partly && envelopes.len() > PARTIAL_MOST {
+        return answer(ResponseStatus::BadRequest);
+    }
     let named: Vec<u64> = subscribes
         .iter()
         .map(|subscribe| subscribe.number)
@@ -2992,7 +3060,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
             client.ready = true;
             (became_ready, Arc::clone(&client.arrived))
         };
-        let carried = !envelopes.is_empty();
+        let carried = envelopes.len();
         let mut events = Vec::new();
         if became_ready {
             events.push(LinkEvent::Ready(name.clone()));
@@ -3005,17 +3073,31 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
         // docs/adr/0113, D5: an instance's envelopes reach the host with the judgement of its
         // edge, and so does a confirmation that ended an incarnation, which the host tells the
         // sessions that hold the instance.
-        let durability = match judged {
+        let mut made = match judged {
             Some(judged) if judged.confirmed || !events.is_empty() => {
-                tell_member(&shared, &name, events, judged).await
+                tell_exchange(&shared, &name, events, Some(judged), partly).await
             }
-            _ if events.is_empty() => Durability::Now,
-            _ => tell(&shared, events).await,
+            _ if events.is_empty() => Durability::Now.into(),
+            _ => tell_exchange(&shared, &name, events, None, partly).await,
         };
         drop(telling);
+        made.untaken.retain(|place| *place < carried);
+        made.untaken.sort_unstable();
+        made.untaken.dedup();
         // Only what the request carried waits for a checkpoint: a poll took nothing in.
-        (arrived, if carried { durability } else { Durability::Now })
+        (
+            arrived,
+            if carried > 0 {
+                made
+            } else {
+                Durability::Now.into()
+            },
+        )
     };
+    let InPart {
+        durability: held_by,
+        untaken,
+    } = held_by;
 
     // A checkpointing host's envelopes are acknowledged by a `200` only once a durable checkpoint
     // holds them (SCE_MESH.md section 10.11). Ones the host could not make durable, or that are
@@ -3180,48 +3262,37 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     // docs/adr/0117, D4: every `200` gives the present value of the freshness step, which the
     // client's next request signs, and is signed over it.
     let fresh = shared.present_value(&name);
-    let signed = match (&settings.signer, &answered) {
-        (Some(signer), Some(answered)) => {
-            let digest = content_digest(&body);
-            let fields = signer.sign(
-                &digest,
-                &epoch,
-                first.as_deref(),
-                fresh.as_deref(),
-                answered,
-            );
-            Some((digest, fields))
-        }
-        _ => None,
-    };
+    // docs/adr/0248, D5: what of the request was not taken in, which its client carries again.
+    let untaken = Untaken {
+        places: untaken,
+        after: settings.retry_after,
+    }
+    .field();
+    let mut fields: Vec<(&str, String)> = alloc::vec![(EPOCH_HEADER, epoch)];
+    fields.extend(first.map(|first| (FIRST_HEADER, first)));
+    fields.extend(fresh.map(|fresh| (FRESH_HEADER, fresh)));
+    fields.extend(untaken.map(|untaken| (UNTAKEN_HEADER, untaken)));
+    let mut fields: Vec<(String, String)> = fields
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value))
+        .collect();
+    if let (Some(signer), Some(answered)) = (&settings.signer, &answered) {
+        fields.push((CONTENT_DIGEST_HEADER.to_string(), content_digest(&body)));
+        let signature = signer.sign_answer(200, &fields, answered);
+        fields.extend(signature.into_iter().flatten());
+    }
     let mut answered = answer(ResponseStatus::Ok);
     let response = &mut answered.response;
     *response.body_mut() = Full::new(Bytes::from(body));
     response
         .headers_mut()
         .insert(CONTENT_TYPE_NAME, HeaderValue::from_static(CONTENT_TYPE));
-    if let Ok(value) = HeaderValue::from_str(&epoch) {
-        response.headers_mut().insert(EPOCH_HEADER, value);
-    }
-    if let Some(first) = &first {
-        if let Ok(value) = HeaderValue::from_str(first) {
-            response.headers_mut().insert(FIRST_HEADER, value);
-        }
-    }
-    if let Some(fresh) = &fresh {
-        if let Ok(value) = HeaderValue::from_str(fresh) {
-            response.headers_mut().insert(FRESH_HEADER, value);
-        }
-    }
-    if let Some((digest, fields)) = signed {
-        let digest = core::iter::once((CONTENT_DIGEST_HEADER.to_string(), digest));
-        for (name, value) in digest.chain(fields) {
-            if let (Ok(name), Ok(value)) = (
-                HeaderName::from_bytes(name.as_bytes()),
-                HeaderValue::from_str(&value),
-            ) {
-                response.headers_mut().insert(name, value);
-            }
+    for (name, value) in fields {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(&value),
+        ) {
+            response.headers_mut().insert(name, value);
         }
     }
     answered
@@ -3330,6 +3401,7 @@ mod tests {
     mod holding;
     mod incarnations;
     mod leaving;
+    mod partly;
     mod waiting;
 
     /// §mesh-22.1: a server serves both versions of the binding and refuses any other at the path.

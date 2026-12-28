@@ -48,6 +48,7 @@ mod fresh_step_corpus;
 pub mod freshness;
 #[cfg(feature = "https")]
 pub(crate) mod front;
+mod partly;
 pub mod principal;
 pub mod principal_conformance;
 pub mod rate;
@@ -140,6 +141,8 @@ pub(crate) const PROOF_REQUIRED: &str = "proof_required";
 /// The request header naming an instance's low-water mark (docs/adr/0113, D5): the lowest number
 /// of its incarnation whose answer it has not, in decimal. Carried with `If-Match`.
 pub const MARK_HEADER: &str = "Sce-Mesh-Mark";
+
+pub use partly::{PARTIAL_HEADER, UNTAKEN_HEADER};
 
 /// The incarnation `incarnation` as a strong entity tag (RFC 9110, section 8.8.3): its decimal
 /// digits in double quotes.

@@ -10,6 +10,12 @@ use super::*;
 /// Hand `pool` what one exchange of the client carries, run the sessions it names, and answer
 /// whether the exchange is acknowledged.
 fn exchange(pool: &Pool<Rooms, Wire, Clock>, carried: &[Vec<u8>]) -> Acknowledgement {
+    pool.acknowledge(&taken_in(pool, carried))
+}
+
+/// The receipts of what one exchange of the client carries, handed `pool` with each session it
+/// names run.
+fn taken_in(pool: &Pool<Rooms, Wire, Clock>, carried: &[Vec<u8>]) -> Vec<Receipt> {
     let mut receipts = Vec::new();
     for bytes in carried {
         let (key, receipt) = pool.receive_with_receipt("client", bytes.clone());
@@ -18,7 +24,7 @@ fn exchange(pool: &Pool<Rooms, Wire, Clock>, carried: &[Vec<u8>]) -> Acknowledge
             pool.run(&key);
         }
     }
-    pool.acknowledge(&receipts)
+    receipts
 }
 
 /// The requests of the client `wire` was handed an answer to since the last call, each by its
@@ -77,6 +83,66 @@ fn a_request_for_a_key_another_process_holds_is_answered_once_it_is_served() {
         (2, 1),
         "each request was taken in once"
     );
+}
+
+/// To a client that goes on without some of what it carried, the pool names the request whose key
+/// another process holds, and acknowledges the rest: what a session took in, and what it refused
+/// for good, answered once with it (docs/adr/0248, D5, the amendment of 2026-12-28). Red if one
+/// key held elsewhere withholds the acknowledgement of all, or if the request is told refused.
+#[test]
+fn what_no_session_took_in_is_named_and_the_rest_is_acknowledged() {
+    let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+    let (first, _) = pool("p1", &store, &clock, &probe);
+    let (second, wire) = pool("p2", &store, &clock, &probe);
+    deliver(&first, join("r1", 1));
+
+    let carried = [join("r2", 2), join("r1", 3), unkeyed(4)];
+    let receipts = taken_in(&second, &carried);
+    assert_eq!(
+        second.acknowledge_in_part(&receipts),
+        (Acknowledgement::Given, vec![1])
+    );
+    assert_eq!(
+        answered(&wire),
+        [(2, RpcStatus::Ok), (4, RpcStatus::InvalidArgument)]
+    );
+    assert_eq!(receipts[1].fate(), Fate::Lost);
+
+    first.stop(Instant::now() + Duration::from_secs(5));
+    let again = taken_in(&second, &carried[1..2]);
+    assert_eq!(
+        second.acknowledge_in_part(&again),
+        (Acknowledgement::Given, Vec::new())
+    );
+    assert_eq!(answered(&wire), [(3, RpcStatus::Ok)]);
+}
+
+/// Where the store was away for one envelope, or the host did not hand the pool one, nothing of the
+/// exchange is acknowledged and nothing is named: what else it carried may not be kept either. Red
+/// if `acknowledge_in_part` names each envelope that is lost.
+#[test]
+fn an_exchange_the_store_was_away_for_is_named_nothing_of() {
+    let (inner, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+    let store = Fickle::over(inner, &clock);
+    let (pool, wire) = pool_of(
+        rooms_durable(16, 600_000),
+        "p1",
+        Arc::clone(&store),
+        &clock,
+        &probe,
+    );
+    store.go(true);
+    let receipts = taken_in(&pool, &[join("r1", 1)]);
+    let withheld = (Acknowledgement::Withheld, Vec::new());
+    assert_eq!(pool.acknowledge_in_part(&receipts), withheld);
+    store.go(false);
+    pool.take_errors();
+
+    let mut receipts = taken_in(&pool, &[join("r1", 1), unkeyed(2)]);
+    receipts.push(Receipt::untaken());
+    assert_eq!(pool.acknowledge_in_part(&receipts), withheld);
+    assert_eq!(receipts[1].fate(), Fate::Lost, "its answer waits");
+    assert!(wire.take().is_empty());
 }
 
 /// A request the pool refuses for good is answered by the exchange that acknowledges it: one whose

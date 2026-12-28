@@ -211,6 +211,12 @@ enum class Field {
     /// Sce-Mesh-Joining: a join that says a proof of a person follows
     /// (docs/adr/0116, D2).
     Joining,
+    /// Sce-Mesh-Partial: that a request may be taken in part (docs/adr/0248,
+    /// D5).
+    Partial,
+    /// Sce-Mesh-Untaken: what of the request it answers was not taken in
+    /// (docs/adr/0248, D5).
+    Untaken,
 };
 
 /// Its component name (RFC 9421 section 2): the derived component's, or the
@@ -252,11 +258,11 @@ struct Row {
 /// signature covers them: the rows of the Rust host core's TABLE
 /// (backends/rust/mesh/src/https/signature.rs), in its order. A request is
 /// signed over its method, target, body, acknowledgement, numbering, the value
-/// of the freshness step it carries, its hold and nonce, and the incarnation
-/// it is made under with its low-water mark, or the proof it says follows; an
-/// answer over its status, its body, what it numbers, gives or offers, and the
-/// request it answers, the body and the incarnation that request named
-/// included.
+/// of the freshness step it carries, its hold and nonce, the incarnation it is
+/// made under with its low-water mark, or the proof it says follows, and
+/// whether it may be taken in part; an answer over its status, its body, what
+/// it numbers, gives, offers or did not take in, and the request it answers,
+/// the body and the incarnation that request named included.
 inline constexpr Row kTable[] = {
     {Signer::Response, Field::Status, false, When::Always},
     {Signer::Response, Field::ContentDigest, false, When::Always},
@@ -264,6 +270,7 @@ inline constexpr Row kTable[] = {
     {Signer::Response, Field::First, false, When::Carried},
     {Signer::Response, Field::Fresh, false, When::Carried},
     {Signer::Response, Field::ETag, false, When::Carried},
+    {Signer::Response, Field::Untaken, false, When::Carried},
     {Signer::Response, Field::Method, true, When::Always},
     {Signer::Response, Field::TargetUri, true, When::Always},
     {Signer::Response, Field::ContentDigest, true, When::Carried},
@@ -281,6 +288,7 @@ inline constexpr Row kTable[] = {
     {Signer::Request, Field::IfMatch, false, When::Carried},
     {Signer::Request, Field::Mark, false, When::Carried},
     {Signer::Request, Field::Joining, false, When::Carried},
+    {Signer::Request, Field::Partial, false, When::Carried},
 };
 
 /// The statuses an answer is signed with: those that change what the client

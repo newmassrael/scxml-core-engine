@@ -30,8 +30,8 @@ use sce_rust_mesh::https::conformance::{
     inspecting_proxy, tunnelling_proxy, ProxyLog, TestAuthority,
 };
 use sce_rust_mesh::https::server::{
-    server_tls, Authenticator, Durability, HttpsServer, MailboxTransport, ServerHost,
-    ServerSettings,
+    server_tls, Authenticator, Durability, HttpsServer, InPart, Judgement, MailboxTransport,
+    ServerHost, ServerSettings,
 };
 use sce_rust_mesh::https::{
     Credential, HttpsFailure, HttpsRequest, HttpsResponse, HttpsTransport, DEFAULT_MAX_BODY_BYTES,
@@ -140,9 +140,21 @@ struct PoolHost {
 
 impl ServerHost for PoolHost {
     fn deliver(&self, events: Vec<LinkEvent>) -> Durability {
+        self.take(events, false).durability
+    }
+
+    fn deliver_in_part(&self, events: Vec<LinkEvent>, _: Option<(&str, Judgement)>) -> InPart {
+        self.take(events, true)
+    }
+}
+
+impl PoolHost {
+    /// Take in what an exchange carried, and say what its `200` may acknowledge: where `partly`
+    /// says its client goes on without some of it, the rest.
+    fn take(&self, events: Vec<LinkEvent>, partly: bool) -> InPart {
         let Some(pool) = self.pool.get() else {
             // No pool took anything in.
-            return Durability::NotDurable;
+            return Durability::NotDurable.into();
         };
         let mut receipts = Vec::new();
         for event in events {
@@ -181,12 +193,16 @@ impl ServerHost for PoolHost {
         }
         // Each session the envelopes named has run, and its run settled what it took in: held by
         // a durable checkpoint, or lost or still unwritten, which no `200` may acknowledge.
-        let acknowledged = pool.acknowledge(&receipts);
+        let taken = if partly {
+            pool.acknowledge_in_part(&receipts).into()
+        } else {
+            Durability::from(pool.acknowledge(&receipts)).into()
+        };
         self.errors
             .lock()
             .expect("the server's errors")
             .extend(pool.take_errors().iter().map(|error| format!("{error:?}")));
-        acknowledged.into()
+        taken
     }
 }
 

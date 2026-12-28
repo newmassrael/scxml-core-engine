@@ -60,7 +60,7 @@ mod host {
         Unjudged,
     };
     use sce_rust_mesh::https::server::{
-        Authenticator, Durability, HttpsServer, Judgement, KeyPins, MailboxTransport,
+        Authenticator, Durability, HttpsServer, InPart, Judgement, KeyPins, MailboxTransport,
         MemoryCredentials, ResponseSigner, ServerHost, ServerSettings,
     };
     use sce_rust_mesh::https::LinkEvent;
@@ -288,8 +288,33 @@ mod host {
             events: Vec<LinkEvent>,
             judged: Judgement,
         ) -> Durability {
+            self.take(member, events, judged, false).durability
+        }
+
+        fn deliver_in_part(
+            &self,
+            events: Vec<LinkEvent>,
+            member: Option<(&str, Judgement)>,
+        ) -> InPart {
+            match member {
+                None => self.deliver(events).into(),
+                Some((member, judged)) => self.take(member, events, judged, true),
+            }
+        }
+    }
+
+    impl Instances {
+        /// Take in what the exchange of `member` carried, and say what its `200` may acknowledge:
+        /// where `partly` says its client goes on without some of it, the rest.
+        fn take(
+            &self,
+            member: &str,
+            events: Vec<LinkEvent>,
+            judged: Judgement,
+            partly: bool,
+        ) -> InPart {
             let Some(pool) = self.pool.get() else {
-                return Durability::NotDurable;
+                return Durability::NotDurable.into();
             };
             if judged.confirmed {
                 Self::run(pool, pool.stand(member, judged.standing));
@@ -314,7 +339,11 @@ mod host {
                 };
                 Self::run(pool, keys);
             }
-            pool.acknowledge(&receipts).into()
+            if partly {
+                pool.acknowledge_in_part(&receipts).into()
+            } else {
+                Durability::from(pool.acknowledge(&receipts)).into()
+            }
         }
     }
 

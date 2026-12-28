@@ -665,6 +665,41 @@ TEST(HttpsClientCore, ABearerClientWithdrawsARequestPastItsDeadlineAndDrawsOnce)
     EXPECT_EQ(field(effects[1], "Authorization"), "Bearer first");
 }
 
+// As many envelopes as a client carries at once may be left out by its server
+// and no more (docs/adr/0248, D5): the lane then carries nothing new until one
+// is due. The runs of the corpus leave it out for its size. Red if the core
+// counts what an exchange carries and not what was left out, or if what is
+// kept to be carried again is not counted among what waits.
+TEST(HttpsClientCore, NoMoreIsLeftOutThanTheBound) {
+    ClientCore core = polling(plain());
+    const auto most = Https::kPartialMost;
+    auto effects = sending(core, std::vector<MeshEnvelope>(most + 1, envelope("one", 1)));
+    ASSERT_EQ(effects.size(), 1u);
+    ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Carry));
+    const std::size_t length = bytes(envelope("one", 1)).size();
+    EXPECT_EQ(effects[0].task.request.body.size(), most * length);
+    EXPECT_EQ(field(effects[0], Https::kPartialHeader), "1");
+
+    HttpsExchange answer = ok(kEpochA, 0, {});
+    answer.headers.emplace_back(Https::kUntakenHeader, "0-" + std::to_string(most - 1) + ";after=1000");
+    effects = core.step(Input::answered(Lane::Send, answer));
+    ASSERT_FALSE(effects.empty());
+    EXPECT_TRUE(asks(effects.back(), Lane::Send, Task::Kind::Draw));
+    EXPECT_EQ(core.outboxSize(), most + 1);
+    effects = core.step(Input::drew(Lane::Send, drawnWith("n1")));
+    ASSERT_EQ(effects.size(), 1u) << "what is new waits";
+    EXPECT_TRUE(waits(effects[0], Lane::Send, Wait::Kind::Until, std::chrono::milliseconds(1800000001000)));
+
+    effects = core.step(Input::woken(Lane::Send));
+    ASSERT_EQ(effects.size(), 1u);
+    Https::Drawn due = drawnWith("n2");
+    due.moment += 1s;
+    effects = core.step(Input::drew(Lane::Send, due));
+    ASSERT_EQ(effects.size(), 1u);
+    ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Carry));
+    EXPECT_EQ(effects[0].task.request.body.size(), most * length);
+}
+
 // A stop hands back what waits, tells the server lost, ends each lane with no
 // exchange begun at once and the others once their exchange ended, and hands
 // back what is sent after it. Red if stop lets the outbox go untold, or ends

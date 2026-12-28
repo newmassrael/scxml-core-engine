@@ -77,6 +77,57 @@ std::optional<std::uint64_t> deadlineOf(const Message &message) {
     return env ? env->deadline_unix_ms : std::nullopt;
 }
 
+/// What the field kUntakenHeader says was not taken in.
+struct Untaken {
+    /// The places of the envelopes in the request's body, ascending.
+    std::vector<std::size_t> places;
+    std::chrono::milliseconds after{0};
+};
+
+/// `count` milliseconds, held to the longest a duration of them holds.
+std::chrono::milliseconds millisecondsHeld(std::uint64_t count) {
+    using Rep = std::chrono::milliseconds::rep;
+    const auto most = static_cast<std::uint64_t>(std::numeric_limits<Rep>::max());
+    return std::chrono::milliseconds(static_cast<Rep>(std::min(count, most)));
+}
+
+/// What the field `text` of an answer to a request that carried `carried`
+/// envelopes says was not taken in; none for a text of another form, or one
+/// that names a place the request did not have.
+std::optional<Untaken> readUntaken(std::string_view text, std::size_t carried) {
+    constexpr std::string_view kAfter = ";after=";
+    text = trimField(text);
+    const auto end = text.find(kAfter);
+    if (end == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const auto after = parseUnsigned(text.substr(end + kAfter.size()));
+    if (!after) {
+        return std::nullopt;
+    }
+    Untaken untaken;
+    untaken.after = millisecondsHeld(*after);
+    std::string_view ranges = text.substr(0, end);
+    for (;;) {
+        const auto comma = ranges.find(',');
+        const std::string_view range = ranges.substr(0, comma);
+        const auto dash = range.find('-');
+        const auto first = parseUnsigned(range.substr(0, dash));
+        const auto last = dash == std::string_view::npos ? first : parseUnsigned(range.substr(dash + 1));
+        if (!first || !last || *first > *last || *last >= carried ||
+            (!untaken.places.empty() && untaken.places.back() >= *first)) {
+            return std::nullopt;
+        }
+        for (std::uint64_t place = *first; place <= *last; ++place) {
+            untaken.places.push_back(static_cast<std::size_t>(place));
+        }
+        if (comma == std::string_view::npos) {
+            return untaken;
+        }
+        ranges.remove_prefix(comma + 1);
+    }
+}
+
 bool holds(const std::vector<Message> &messages, const Message &message) {
     return std::find(messages.begin(), messages.end(), message) != messages.end();
 }
@@ -264,28 +315,34 @@ void ClientCore::transmit(Message message, RetryAttempts attempts, std::vector<E
         return;
     }
     const auto deadline = deadlineOf(message);
-    outbox_.push_back(Pending{std::move(message), attempts, false, false, deadline});
-    if (send_.phase == Phase::Idle) {
+    outbox_.push_back(Pending{std::move(message), attempts, false, false, false, deadline});
+    if (rests(Lane::Send)) {
         waitFor(Lane::Send, Https::Wait{Https::Wait::Kind::For, std::chrono::milliseconds(0)}, effects);
     }
 }
 
 void ClientCore::wake(Lane lane, std::vector<Effect> &effects) {
-    if (state(lane).phase == Phase::Waiting) {
+    if (state(lane).phase == Phase::Waiting || state(lane).phase == Phase::Resting) {
         begin(lane, effects);
     }
 }
 
 void ClientCore::stop(std::vector<Effect> &effects) {
-    // No exchange is begun after this, what waits in the outbox is handed
-    // back, and the server is lost: a request waiting on it can be answered
-    // only by an exchange this client makes. A lane with an exchange begun is
-    // over once that exchange ended.
+    // No exchange is begun after this, what waits, what the server left out
+    // before the rest, is handed back, and the server is lost: a request
+    // waiting on it can be answered only by an exchange this client makes. A
+    // lane with an exchange begun is over once that exchange ended.
     if (stopped_) {
         return;
     }
     stopped_ = true;
-    std::vector<Pending> waiting(std::make_move_iterator(outbox_.begin()), std::make_move_iterator(outbox_.end()));
+    std::vector<Pending> waiting;
+    waiting.reserve(leftOut_.size() + outbox_.size());
+    for (LeftOut &left : leftOut_) {
+        waiting.push_back(std::move(left.pending));
+    }
+    leftOut_.clear();
+    std::move(outbox_.begin(), outbox_.end(), std::back_inserter(waiting));
     outbox_.clear();
     handBack(std::move(waiting), kStoppedWords, effects);
     ready_ = false;
@@ -294,8 +351,7 @@ void ClientCore::stop(std::vector<Effect> &effects) {
     lost.words = kStoppedWords;
     tell(std::move(lost), effects);
     for (const Lane lane : {Lane::Poll, Lane::Send}) {
-        const Phase phase = state(lane).phase;
-        if (phase == Phase::Idle || phase == Phase::Waiting) {
+        if (rests(lane) || state(lane).phase == Phase::Waiting) {
             end(lane, effects);
         }
     }
@@ -316,18 +372,14 @@ void ClientCore::begin(Lane lane, std::vector<Effect> &effects) {
 }
 
 bool ClientCore::readsTheMoment() const {
-    return std::any_of(outbox_.begin(), outbox_.end(),
-                       [](const Pending &pending) { return pending.deadline.has_value(); });
+    return !leftOut_.empty() || std::any_of(outbox_.begin(), outbox_.end(),
+                                            [](const Pending &pending) { return pending.deadline.has_value(); });
 }
 
 void ClientCore::withdrawExpired(std::chrono::milliseconds moment, std::vector<Effect> &effects) {
     const auto now = moment.count() < 0 ? std::uint64_t{0} : static_cast<std::uint64_t>(moment.count());
-    std::deque<Pending> waiting;
-    for (Pending &pending : outbox_) {
-        if (!pending.deadline || *pending.deadline > now) {
-            waiting.push_back(std::move(pending));
-            continue;
-        }
+    const auto isPast = [now](const Pending &pending) { return pending.deadline && *pending.deadline <= now; };
+    const auto withdraw = [this, &effects](Pending &pending) {
         if (membership_) {
             auto &uncovered = membership_->uncovered;
             uncovered.erase(std::remove(uncovered.begin(), uncovered.end(), pending.message), uncovered.end());
@@ -336,8 +388,119 @@ void ClientCore::withdrawExpired(std::chrono::milliseconds moment, std::vector<E
         expired.kind = LinkEvent::Kind::Expired;
         expired.message = std::move(pending.message);
         tell(std::move(expired), effects);
+    };
+    std::deque<LeftOut> left;
+    for (LeftOut &item : leftOut_) {
+        if (isPast(item.pending)) {
+            withdraw(item.pending);
+        } else {
+            left.push_back(std::move(item));
+        }
+    }
+    leftOut_ = std::move(left);
+    std::deque<Pending> waiting;
+    for (Pending &pending : outbox_) {
+        if (isPast(pending)) {
+            withdraw(pending);
+        } else {
+            waiting.push_back(std::move(pending));
+        }
     }
     outbox_ = std::move(waiting);
+}
+
+std::vector<ClientCore::Pending> ClientCore::leaveOut(std::vector<Pending> carried,
+                                                      const std::vector<std::size_t> &places,
+                                                      std::chrono::milliseconds after) {
+    std::vector<Pending> taken;
+    for (std::size_t place = 0; place < carried.size(); ++place) {
+        if (!std::binary_search(places.begin(), places.end(), place)) {
+            taken.push_back(std::move(carried[place]));
+            continue;
+        }
+        carried[place].leftOut = true;
+        leftOut_.push_back(LeftOut{std::move(carried[place]), after, std::nullopt});
+    }
+    return taken;
+}
+
+void ClientCore::bringBack(std::chrono::milliseconds moment) {
+    // A wait that began now, or that a clock set back made longer than was
+    // asked, is as long as was asked.
+    std::vector<Pending> due;
+    std::deque<LeftOut> left;
+    for (LeftOut &item : leftOut_) {
+        const auto latest = item.after > std::chrono::milliseconds::max() - moment ? std::chrono::milliseconds::max()
+                                                                                   : moment + item.after;
+        item.due = item.due ? std::min(*item.due, latest) : latest;
+        if (*item.due <= moment) {
+            due.push_back(std::move(item.pending));
+        } else {
+            left.push_back(std::move(item));
+        }
+    }
+    leftOut_ = std::move(left);
+    putBack(std::move(due));
+}
+
+void ClientCore::rest(Lane lane, std::vector<Effect> &effects) {
+    if (lane == Lane::Poll || leftOut_.empty()) {
+        state(lane).phase = Phase::Idle;
+        return;
+    }
+    // Until the lane has something to do about one: to carry it again, or to
+    // say that its deadline passed; or, where no moment could be read, for the
+    // lane's backoff.
+    std::optional<std::chrono::milliseconds> next;
+    for (const LeftOut &item : leftOut_) {
+        if (!item.due) {
+            continue;
+        }
+        const auto moment =
+            item.pending.deadline ? std::min(*item.due, millisecondsHeld(*item.pending.deadline)) : *item.due;
+        next = next ? std::min(*next, moment) : moment;
+    }
+    waitFor(lane, next ? Https::Wait{Https::Wait::Kind::Until, *next} : backOff(lane), effects);
+    state(lane).phase = Phase::Resting;
+}
+
+bool ClientCore::rests(Lane lane) {
+    const Phase phase = state(lane).phase;
+    return phase == Phase::Idle || phase == Phase::Resting;
+}
+
+bool ClientCore::mayCarry() const {
+    return !outbox_.empty() && withinTheBound(outbox_.front(), 0, lowestLeftOut());
+}
+
+bool ClientCore::withinTheBound(const Pending &pending, std::size_t carried,
+                                std::optional<std::uint64_t> lowest) const {
+    if (carried + leftOut_.size() >= kPartialMost) {
+        return false;
+    }
+    if (pending.leftOut || !lowest) {
+        return true;
+    }
+    const auto number = numberOf(pending.message);
+    return !number || *number < *lowest || *number - *lowest < kPartialMost;
+}
+
+std::optional<std::uint64_t> ClientCore::lowestLeftOut() const {
+    std::optional<std::uint64_t> lowest;
+    const auto consider = [&lowest](const Pending &pending) {
+        if (const auto number = numberOf(pending.message)) {
+            lowest = lowest ? std::min(*lowest, *number) : *number;
+        }
+    };
+    for (const LeftOut &item : leftOut_) {
+        consider(item.pending);
+    }
+    for (const Pending &pending : outbox_) {
+        if (pending.leftOut) {
+            consider(pending);
+        }
+    }
+    return lowest;
 }
 
 void ClientCore::make(Lane lane, const std::optional<Drawn> *read, std::vector<Effect> &effects) {
@@ -346,7 +509,8 @@ void ClientCore::make(Lane lane, const std::optional<Drawn> *read, std::vector<E
     // made while the outbox holds nothing. An instance joins first
     // (docs/adr/0113, D4): while it holds no incarnation the poll lane's
     // exchange is a join, which names none, carries nothing and asks for no
-    // hold, and the send lane waits.
+    // hold, and the send lane waits. Of what the server left out nothing is
+    // kept without an incarnation.
     LaneState &line = state(lane);
     std::vector<Pending> carried;
     std::chrono::milliseconds hold{0};
@@ -359,8 +523,8 @@ void ClientCore::make(Lane lane, const std::optional<Drawn> *read, std::vector<E
         }
         asked = Asked::Join;
     } else {
-        if (lane == Lane::Send && outbox_.empty()) {
-            line.phase = Phase::Idle;
+        if (lane == Lane::Send && !mayCarry()) {
+            rest(lane, effects);
             return;
         }
         if (membership_) {
@@ -383,6 +547,10 @@ void ClientCore::make(Lane lane, const std::optional<Drawn> *read, std::vector<E
     request.headers.emplace_back("Content-Type", kContentType);
     request.headers.emplace_back(kAckHeader, std::to_string(mark.ack));
     request.headers.emplace_back(kHoldHeader, std::to_string(hold.count()));
+    // docs/adr/0248, D5: the client goes on without some of what it carried.
+    if (!carried.empty()) {
+        request.headers.emplace_back(kPartialHeader, kPartial);
+    }
     if (!mark.epoch.empty()) {
         request.headers.emplace_back(kEpochHeader, mark.epoch);
     }
@@ -409,7 +577,8 @@ void ClientCore::make(Lane lane, const std::optional<Drawn> *read, std::vector<E
         request.body.insert(request.body.end(), pending.message.begin(), pending.message.end());
     }
     request.timeout = hold + settings_.exchangeTimeout;
-    line.exchange = Exchange{std::move(carried), Sent{mark, fresh, std::nullopt, asked, under}};
+    const std::size_t count = carried.size();
+    line.exchange = Exchange{std::move(carried), Sent{mark, fresh, std::nullopt, asked, under, count}};
     line.request = std::move(request);
     // SCE_MESH.md section 22.9: a client that verifies or signs draws a nonce
     // for each exchange, which an answer's signature covers so that it
@@ -434,10 +603,12 @@ void ClientCore::make(Lane lane, const std::optional<Drawn> *read, std::vector<E
 
 std::vector<ClientCore::Pending> ClientCore::takeOutbox() {
     // As many as the bound of one exchange holds, oldest first, and at least
-    // one; one that goes alone, alone (docs/adr/0181, D13).
+    // one; one that goes alone, alone (docs/adr/0181, D13); and none past the
+    // bound of what its server left out.
     std::vector<Pending> carried;
     std::size_t size = 0;
-    while (!outbox_.empty()) {
+    const auto lowest = lowestLeftOut();
+    while (!outbox_.empty() && withinTheBound(outbox_.front(), carried.size(), lowest)) {
         const bool alone = outbox_.front().alone;
         if (alone && !carried.empty()) {
             break;
@@ -475,6 +646,7 @@ void ClientCore::takeDrawn(Lane lane, std::optional<Drawn> drawn, std::vector<Ef
     } else if (phase == Phase::Reading) {
         if (drawn) {
             withdrawExpired(drawn->moment, effects);
+            bringBack(drawn->moment);
         }
         if (stopped_) {
             // What waited was handed back at the stop, and none is begun.
@@ -637,11 +809,22 @@ ClientCore::Then ClientCore::takeOutcome(Lane lane, Exchange exchange, const Htt
         if (const auto why = unverified(sent, answer, false)) {
             return distrust(lane, std::move(carried), *why, effects);
         }
+        // docs/adr/0248, D5: what the server did not take in is no more of this
+        // exchange. An answer that says it in words the client does not know
+        // says of nothing that it was taken in.
+        if (const auto field = headerValue(answer.headers, kUntakenHeader)) {
+            const auto untaken = readUntaken(*field, sent.carried);
+            if (!untaken) {
+                handBack(std::move(carried), "the answer's Sce-Mesh-Untaken could not be read", effects);
+                return Then{Then::Kind::Wait, backOff(lane)};
+            }
+            carried = leaveOut(std::move(carried), untaken->places, untaken->after);
+        }
         state(lane).failures = 0;
         unauthenticated_ = false;
         refused_ = false;
         // docs/adr/0113, D5: a `200` the client took covers what its exchange
-        // carried, so the low-water mark may pass it.
+        // carried and the server took in, so the low-water mark may pass it.
         if (membership_) {
             auto &uncovered = membership_->uncovered;
             uncovered.erase(std::remove_if(uncovered.begin(), uncovered.end(),
@@ -944,7 +1127,7 @@ ClientCore::Then ClientCore::takeOffer(Lane lane, const Sent &sent, const HttpsE
         membership_->incarnation = offered;
         membership_->nonce.reset();
     }
-    if (!outbox_.empty() && send_.phase == Phase::Idle) {
+    if (!outbox_.empty() && rests(Lane::Send)) {
         waitFor(Lane::Send, Https::Wait{Https::Wait::Kind::For, std::chrono::milliseconds(0)}, effects);
     }
     return Then{};
@@ -982,6 +1165,8 @@ ClientCore::Then ClientCore::takeFence(Lane lane, std::vector<Pending> carried, 
         }
     }
     outbox_.clear();
+    // What its server left out was carried, and so is among the uncovered.
+    leftOut_.clear();
     state(lane).failures = 0;
     LinkEvent fenced;
     fenced.kind = LinkEvent::Kind::Fenced;
