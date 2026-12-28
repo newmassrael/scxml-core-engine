@@ -264,6 +264,30 @@ fn names_after(text: &str, before: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The crates of the toolchain, which the compiler gives every crate and no rule does.
+const TOOLCHAIN: [&str; 3] = ["alloc", "core", "std"];
+
+/// The crates `text` names and a build has to give it: each path that starts at a crate
+/// (`::name`), and each that starts with the name alone. A module of the unit starts one so
+/// too, so there a crate is what `locked`, the crates of the workspace's lock file, holds.
+fn crates_given(text: &str, locked: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut crates = names_after(text, "::");
+    crates.retain(|name| !TOOLCHAIN.contains(&name.as_str()));
+    let leading = pattern("(?:^|[^A-Za-z0-9_:.])([a-z_][a-z0-9_]*)::");
+    for line in text.lines() {
+        if line.trim_start().starts_with("//") {
+            continue;
+        }
+        crates.extend(
+            leading
+                .captures_iter(line)
+                .map(|found| found[1].to_string())
+                .filter(|name| locked.contains(name)),
+        );
+    }
+    crates
+}
+
 /// Turns red if the generator writes a unit under another name than the rule declares, if
 /// a unit names a crate the rule does not give it or a unit no import of it compiles, or if
 /// it needs a document none of its imports is generated from.
@@ -287,6 +311,15 @@ fn each_library_is_one_unit_that_names_what_the_rule_gives_it() {
         })
         .collect();
 
+    let locked: BTreeSet<String> = pattern("(?m)^name = \"([^\"]+)\"$")
+        .captures_iter(&read("Cargo.lock"))
+        .map(|found| found[1].replace('-', "_"))
+        .collect();
+    assert!(
+        runtimes.is_subset(&locked),
+        "{runtimes:?} are crates of the workspace"
+    );
+
     let libraries = libraries();
     let mut runtimes_named = BTreeSet::new();
     let mut units_named = BTreeSet::new();
@@ -299,7 +332,7 @@ fn each_library_is_one_unit_that_names_what_the_rule_gives_it() {
             .get(&file)
             .unwrap_or_else(|| panic!("{name}: no {file} in {:?}", written.keys()));
 
-        let crates = names_after(text, "::");
+        let crates = crates_given(text, &locked);
         let unknown: Vec<_> = crates.difference(&runtimes).collect();
         assert!(unknown.is_empty(), "{file} names the crates {unknown:?}");
         runtimes_named.extend(crates);

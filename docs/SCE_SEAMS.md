@@ -825,12 +825,12 @@ pub trait BadgeCalls: sce_sealed::Sealed {
   `<Seam>Calls` is sealed and `<Seam>Caller` is its one implementation, holding a body `T`, its world `W` and a clock
   `C: FnMut() -> u64` of microseconds (`new`, `body`, `world`, `into_parts`).
 - A `bytes[N]` is `<Seam>Bytes<N>` and a `string[N]` `<Seam>Text<N>` (`<Seam>BytesFrameMax` for a named bound),
-  aliases of the portable bounded types of `sce-portable-bytes`, held in place (`SceBytes<N, Inline>`,
-  `SceString<N, Inline>`), so the crate that compiles the unit depends on `backends/rust/portable-bytes`, as
-  `backends/rust/seam-conformance/Cargo.toml` does.
+  aliases of the portable bounded types, held in place (`SceBytes<N, Inline>`, `SceString<N, Inline>`), which the unit
+  names through its runtime (`::sce_forge_runtime::portable`), so the crate that compiles the unit depends on
+  `backends/rust/forge-runtime` alone, as `backends/rust/seam-conformance/Cargo.toml` does.
 - An `optional<T>` is `Option<T>`, passed and returned as a value, but one of a byte string or a text, which is
-  taken by reference (`&Option<<Seam>Text<N>>`) as the one it holds is. A `list<T>[N]` is the bounded list of that crate
-  held in place, which the unit names through its runtime as
+  taken by reference (`&Option<<Seam>Text<N>>`) as the one it holds is. A `list<T>[N]` is the bounded list of that
+  module held in place, which the unit names as
   `::sce_forge_runtime::portable::BoundedList<T, N, ::sce_forge_runtime::portable::Inline>`, taken by reference and
   returned as a value, its element of a text or a byte string the alias above; a body reads it by `as_slice`
   ("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", item 4).
@@ -992,7 +992,8 @@ built
   it hands the machine a `DispenserCaller` of the body over a world and runs it to each of its final states, a
   completion, a broken postcondition and a late return among them.
 - The crate depends on what a machine that calls a seam compiles against: `sce-rust-runtime` with its defaults (a breach
-  is raised through its `SeamBreach`, which the `std` profile holds), `sce-forge-runtime` and `sce-portable-bytes`.
+  is raised through its `SeamBreach`, which the `std` profile holds) and `sce-forge-runtime`. It depends on
+  `sce-portable-bytes` for its own sources, which name the bounded types by that crate.
 
 The C11 side is the probe `seam` of `tests/install_tree_consumer`, a C project that finds an installed SCE's C
 runtimes and no C++ tier (`find_package(SCE REQUIRED COMPONENTS seam_runtime_c)`) and calls

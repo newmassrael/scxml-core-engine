@@ -33,12 +33,12 @@ load(":sce_tree.bzl", "sce_generation")
 # The edition the generator writes Rust in, which is the one of this repository's crates.
 _EDITION = "2021"
 
-# The crates a generated unit may name (docs/SCE_SEAMS.md, section 4.3), which every
-# crate here is given. sce-build/tests/a_rust_library_of_a_document_is_what_the_generator_writes.rs
-# holds the units of the consumer smoke to them.
+# The crates a generated unit may name (docs/SCE_SEAMS.md, section 4.1), which every
+# crate here is given; the bounded types of a seam are the forge runtime's `portable`.
+# sce-build/tests/a_rust_library_of_a_document_is_what_the_generator_writes.rs holds the
+# units of the consumer smoke to them.
 _RUNTIMES = [
     Label("//backends/rust/forge-runtime:sce_forge_runtime"),
-    Label("//backends/rust/portable-bytes:sce_portable_bytes"),
     Label("//backends/rust/runtime:sce_rust_runtime"),
 ]
 

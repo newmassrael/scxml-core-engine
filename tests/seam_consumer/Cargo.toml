@@ -39,8 +39,8 @@ sce-rust-runtime = { path = "../../backends/rust/runtime" }
 # A `datamodel="sce-static"` machine checks its integer operations with the
 # forge runtime's helpers, with no feature: the runtime's no_std baseline.
 sce-forge-runtime = { path = "../../backends/rust/forge-runtime" }
-# The seam's text, `DispenserTextLabelMax`, is an alias of the portable bounded
-# text held in place, which the generated unit names by this crate's name.
+# The bounded texts, bytes and lists a seam takes, which this crate's own bodies
+# and tests name. A generated unit names them through the forge runtime.
 sce-portable-bytes = { path = "../../backends/rust/portable-bytes" }
 
 [build-dependencies]
