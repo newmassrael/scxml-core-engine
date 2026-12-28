@@ -166,7 +166,7 @@ fn row_of(node: &roxmltree::Node) -> u32 {
 
 /// The column `node`'s start tag begins in, counted as [`row_of`] counts.
 fn col_of(node: &roxmltree::Node) -> u32 {
-    node.document().text_pos_at(node.range().start).col
+    node.document().place_at(node.range().start).col
 }
 
 /// The attribute of `node` that holds the value `actual` a record reports as
