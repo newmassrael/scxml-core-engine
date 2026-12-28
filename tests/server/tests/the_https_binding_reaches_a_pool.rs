@@ -33,7 +33,9 @@ use sce_rust_mesh::https::server::{
     server_tls, Authenticator, Durability, HttpsServer, MailboxTransport, ServerHost,
     ServerSettings,
 };
-use sce_rust_mesh::https::{Credential, HttpsFailure, HttpsRequest, HttpsResponse, HttpsTransport};
+use sce_rust_mesh::https::{
+    Credential, HttpsFailure, HttpsRequest, HttpsResponse, HttpsTransport, DEFAULT_MAX_BODY_BYTES,
+};
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::link::{deliver, LinkEvent};
 use sce_rust_mesh::outbound::RetryPolicy;
@@ -384,11 +386,24 @@ impl Client {
         port: impl HttpsTransport + 'static,
         retry: Option<RetryPolicy>,
     ) -> Client {
+        let room = usize::try_from(DEFAULT_MAX_BODY_BYTES).expect("a bound this machine counts");
+        Client::start_with_room(served, port, retry, room)
+    }
+
+    /// As [`Client::start`], one exchange carrying envelopes of `max_body_bytes` together at most,
+    /// and always one.
+    fn start_with_room(
+        served: &Served,
+        port: impl HttpsTransport + 'static,
+        retry: Option<RetryPolicy>,
+        max_body_bytes: usize,
+    ) -> Client {
         let base = served.base();
         let (tx, events) = mpsc::channel();
         let settings = ClientSettings {
             hold: Duration::from_secs(1),
             exchange_timeout: Duration::from_secs(5),
+            max_body_bytes,
             backoff: Backoff {
                 initial: Duration::from_millis(50),
                 max: Duration::from_millis(500),
@@ -855,5 +870,52 @@ fn a_request_for_a_key_another_process_holds_is_answered_once_it_is_free() {
 
     let answers = answers.lock().expect("the answers").clone();
     assert_eq!(answers.last(), Some(&(200, true)), "{answers:?}");
+    each_answered_once_where_the_store_holds_it(&served, &asked, &ended);
+}
+
+/// A request for a key another process holds keeps no other request of its client from the session
+/// that would answer it, however full the exchange that carries it is: here one envelope fills an
+/// exchange, as what a client asked while a key was held elsewhere fills one of any size in time.
+/// Red while an exchange is carried again whole until all of it is taken in: the one that waits for
+/// its key is then all the client carries, and what it asks beside it never leaves.
+#[test]
+fn a_request_for_a_key_another_process_holds_keeps_no_other_from_its_session() {
+    let served = Served::start("key-held-keeps-no-other");
+    let log = Arc::new(Mutex::new(ProxyLog::default()));
+    let proxy = tunnelling_proxy(&served.runtime, Arc::clone(&log));
+    let asked = [("k1", "k1.held"), ("k2", "k2.after"), ("k3", "k3.after")];
+    let port = adapter(&[served.authority.der()], proxy);
+    let mut client = Client::start_with_room(&served, port, None, 1);
+    client.until("the server to be ready", |client| client.ready);
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("a wall clock set");
+    let now = u64::try_from(now.as_millis()).expect("a moment 64 bits count");
+    let lease = served
+        .store
+        .acquire("k1", "another", 600_000, now)
+        .expect("a key no process holds");
+    client.ask(asked[0].0, asked[0].1);
+    client.until("the request to reach the pool", |_| served.received() >= 1);
+    for (key, tag) in &asked[1..] {
+        client.ask(key, tag);
+    }
+    client.until("the requests after it to be answered", |client| {
+        client.ended.len() >= 2
+    });
+    assert!(
+        client.ended.iter().all(|end| end.invoke_id != asked[0].1),
+        "told of k1: {:?}",
+        client.ended
+    );
+
+    served
+        .store
+        .release("k1", lease.fence)
+        .expect("the lease is the other process's to give up");
+    client.until("every answer", |client| client.ended.len() >= asked.len());
+    client.settle(Duration::from_millis(500));
+    let ended = client.stop();
     each_answered_once_where_the_store_holds_it(&served, &asked, &ended);
 }
