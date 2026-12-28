@@ -6,11 +6,11 @@
 # when each was judged last (docs/adr/0251, D1, D3 and D4).
 #
 #   mutation_page.py jobs --selected FILE --into DIR [--most N] [--void]
-#   mutation_page.py jobs --selected FILE --into DIR --page FILE --minutes N
+#   mutation_page.py jobs --selected FILE --into DIR --page FILE [--minutes N]
 #   mutation_page.py verdict --into DIR --casefile C --verdict V --cases N \
 #                            --shard I/N --seconds S [--opened]
 #   mutation_page.py fetch --workflow FILE --lane LANE --into DIR
-#   mutation_page.py join --from DIR --corpus FILE --minutes N --into DIR \
+#   mutation_page.py join --from DIR --corpus FILE [--minutes N] --into DIR \
 #                         --unasked FILE SOURCE...
 #   mutation_page.py missed --unasked FILE --selected DIR
 #
@@ -50,9 +50,22 @@ OF_MAIN = ("push", "schedule", "workflow_dispatch")
 # created, and the run ends red with every job it has green.
 MOST_JOBS = 256
 
+# What a night is given. A night that has not ended when the next is due holds the
+# runners the pushes of main wait for, and the nights behind it. So it is given half
+# of a day, at the jobs the shared runners in fact gave a round at once, which is
+# not the eight the lane allows itself: 5263 job minutes in 45.7 hours of run
+# 51853826612 (2026-12-26). Measure that again before the hours are changed: a cycle
+# that is too long is cut by cheaper rounds and not by longer nights.
+NIGHT_HOURS = 12
+JOBS_AT_ONCE = 1.9
+NIGHT_MINUTES = round(NIGHT_HOURS * 60 * JOBS_AT_ONCE)
+
 # How many casefiles of a runner have run before what they took says anything of
-# one that has not.
+# one that has not, and what is taken until then: the minutes the jobs of the same
+# run took, of the minutes the model says of them. A runner that is not here took
+# too few for a word, and is priced by the model.
 ENOUGH_ROUNDS = 8
+FIRST_SHARE = {"cargo": (2760, 8105), "ctest": (2242, 4136), "go": (185, 1010)}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -250,7 +263,7 @@ def prices(lines: list[Line], page: dict[str, Row]) -> dict[str, tuple[int, int]
         ran = [(row.minutes, model(line)[0 if row.opened else 1]) for line in lines
                if line.runner == runner and (row := took_last(line, page))]
         enough = len(ran) >= ENOUGH_ROUNDS
-        share[runner] = tuple(map(sum, zip(*ran))) if enough else (1, 1)
+        share[runner] = tuple(map(sum, zip(*ran))) if enough else FIRST_SHARE.get(runner, (1, 1))
     asks = {}
     for line in lines:
         took, of = share[line.runner]
@@ -353,7 +366,7 @@ def jobs(args: argparse.Namespace) -> int:
     into.mkdir(parents=True, exist_ok=True)
     run, commit, now = here()
     left: list[Line] = []
-    if args.minutes is None:
+    if args.page is None:
         plan, left = packed(lines, args.most)
         asked = [line for line in lines if line not in left]
     else:
@@ -513,7 +526,7 @@ def main() -> int:
     verb.add_argument("--most", type=int)
     verb.add_argument("--void", action="store_true")
     verb.add_argument("--page")
-    verb.add_argument("--minutes", type=int)
+    verb.add_argument("--minutes", type=int, default=NIGHT_MINUTES)
 
     verb = verbs.add_parser("verdict")
     verb.add_argument("--into", required=True)
@@ -532,7 +545,7 @@ def main() -> int:
     verb = verbs.add_parser("join")
     verb.add_argument("--from", dest="page_from", required=True)
     verb.add_argument("--corpus", required=True)
-    verb.add_argument("--minutes", type=int, required=True)
+    verb.add_argument("--minutes", type=int, default=NIGHT_MINUTES)
     verb.add_argument("--into", required=True)
     verb.add_argument("--unasked", required=True)
     verb.add_argument("sources", nargs="*")
@@ -542,8 +555,6 @@ def main() -> int:
     verb.add_argument("--selected", required=True)
 
     args = parser.parse_args()
-    if args.verb == "jobs" and (args.page is None) != (args.minutes is None):
-        parser.error("a night is given its page and its minutes")
     return {"jobs": jobs, "verdict": verdict, "fetch": fetch, "join": join,
             "missed": missed}[args.verb](args)
 

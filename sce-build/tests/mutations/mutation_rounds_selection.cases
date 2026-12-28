@@ -661,6 +661,12 @@ edit(".github/workflows/mutation-rounds.yml",
      """        if false; then""")
 PY
 
+mutation_case "a night is given what the lane allows itself and not what it gets" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """JOBS_AT_ONCE = 1.9""",
+     """JOBS_AT_ONCE = 8""")
+PY
+
 # ── What a round leaves for the page ───────────────────────────────
 #
 # A round that could not run is no red casefile, and one that a night skips for having

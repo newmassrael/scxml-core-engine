@@ -89,6 +89,10 @@ cycle takes at the minutes measured: 24 at today's.
 
 As built (2026-12-28, `scripts/lib/mutation_page.py`):
 
+- A night is given 1368 minutes and not 3000: twelve hours at the 1.9 jobs the shared runners gave run 51853826612 at
+  once. The eight above are what the lane allows itself and not what it is given; at 1.9 a night of 3000 minutes is 26
+  hours, still running when the next is due and holding the runners from the pushes. The hours and the rate stand in
+  one place, `NIGHT_MINUTES`, and the rate is what a later measurement replaces.
 - A row of the page says when its casefile was last asked for, and that is its place in the line, whatever came of it:
   a round the platform cut goes to the end and is no green either, and one a push voided keeps its place. The missing
   and the red stand in one order by it. Missing before red would let what pushes void each day keep the red waiting.
@@ -98,25 +102,28 @@ As built (2026-12-28, `scripts/lib/mutation_page.py`):
   Without that the first cycle, whose casefiles have no verdict yet, gave half of each night to the few that had one.
 - Half is what the missing and the red take while an old green one waits; what the green ones leave, they take.
 - A casefile that never ran, or holds other cases since, is priced by the cost model times the share of the model that
-  the rounds of its runner took, once eight casefiles of that runner say it. The model is of the worst casefile: over
-  77 jobs of run 51853826612 cargo took 0.34 of it, ctest 0.54, and by the model alone a night planned 3000 minutes
-  and took about 2000.
-- A casefile longer than a night is in none, is named, and makes the page red. The longest is 2850 minutes by the
-  model alone (90 cargo cases).
+  the rounds of its runner took: of the page once eight casefiles of that runner say it, and until then of run
+  51853826612. The model is of the worst casefile. Over 77 jobs of that run cargo took 0.34 of it, ctest 0.54 and go
+  0.18, and by the model alone a night took two thirds of what it planned.
+- A casefile longer than a night is in none, is named, and makes the page red. The longest is 1270 minutes (25 ctest
+  cases), priced so.
 - Any run of main leaves rows, a push and a dispatch by name too, and only a night joins them. A night lays the rows of
   each run it has not read over the page in the order the runs were started.
 
 | | the sweep 51853826612 | a night, planned over the corpus of today by the shares above |
 |---|---:|---:|
-| jobs | 127 | 17 to 57 |
-| job minutes | about 9000 | at most 3000, 2900 in the mean |
-| at the 1.9 jobs at once that run was given | 77 hours (79 jobs in 46) | 26 hours |
-| at the eight at once of the lane | 19 hours | 6 to 7 hours |
-| every casefile judged once | 7 sweeps, 23 days at 1.9 at once | 30 to 40 nights the first time, 26 to 34 after |
+| jobs | 127 | 10 to 32 |
+| job minutes | about 9000 | at most 1368, 1350 in the mean |
+| at the 1.9 jobs at once that run was given | 77 hours (79 jobs in 46) | 12 hours |
+| at the eight at once of the lane | 19 hours | 3 hours |
+| every casefile judged once | 7 sweeps, 23 days at 1.9 at once | at most 82 nights the first time and 77 after |
 
-The nights are of four simulations, with a twentieth to a third of the corpus red and pushes that void 3% or 10% of it
-each day, and not of runs. A night does not end inside a day where the lane is given two runners; the next one waits
-for it and begins from its page, so none is lost and the cycle is longer.
+The nights are of five simulations of 250 nights, with none to a third of the corpus red and pushes that void none to
+10% of it each day, and not of runs. The cycle was 57 nights in the shortest of them.
+
+That is too long: a casefile the push did not find can be dead for eleven weeks. The corpus is 81000 minutes by the
+shares above, and a cycle of a month would need rounds that cost less than half of that. The answer is cheaper rounds,
+D2 first (the restore builds are about 28%), and not longer nights, which would take the runners from the pushes.
 
 ### D4. A push judges what it could have changed, as now
 

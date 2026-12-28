@@ -86,9 +86,9 @@ on:
   #
   # So each round leaves what it judged, the clock joins that to a page, one line
   # a casefile, and each firing takes from the page the casefiles that waited
-  # longest, until `SCE_NIGHT_MINUTES` below are planned by what each took last
-  # (scripts/lib/mutation_page.py). None waits for ever, and no night asks for
-  # more than its minutes. 17:17 UTC is 02:17 in Korea, so it runs while the
+  # longest, until what half of a day of the shared runners holds is planned, by
+  # what each took last (`NIGHT_MINUTES` in scripts/lib/mutation_page.py). None
+  # waits for ever, and no night asks for more than its minutes. 17:17 UTC is 02:17 in Korea, so it runs while the
   # pushes it shares runners with do not; the minute is deliberate, since GitHub
   # schedules cluster on the hour.
   schedule:
@@ -166,12 +166,10 @@ concurrency:
 
 # What a round leaves for the page (docs/adr/0251, D3): the run it is, in the image
 # and beside it alike (`made_here` in scripts/lib/kept_runs.py), and where its gate
-# puts the verdict of each casefile. And the minutes a night is given: of jobs, at
-# the eight at a time below about six hours of runners that are free.
+# puts the verdict of each casefile.
 env:
   SCE_KEPT_RUNS_AT: ${{ github.run_id }},${{ github.sha }}
   SCE_MUTATION_VERDICTS: tmp/mutation-verdicts
-  SCE_NIGHT_MINUTES: '3000'
 
 # ## A matrix of jobs, and why the lane is shaped that way
 #
@@ -355,8 +353,8 @@ jobs:
         SCE_ROUND_EVENT: ${{ github.event_name }}
         # ## A night is given minutes and not casefiles
         #
-        # `SCE_NIGHT_MINUTES` above, and the page the step before read. The clock
-        # and an empty dispatch are nights; what else is selected is selected by
+        # `NIGHT_MINUTES` in scripts/lib/mutation_page.py, which derives them, and
+        # the page the step before read. The clock and an empty dispatch are nights; what else is selected is selected by
         # name or by change set, and has its jobs bounded above or by nothing.
         SCE_NIGHT_PAGE: tmp/mutation-page/page.tsv
         SCE_NIGHT: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.casefiles == '')) && 'true' || '' }}
@@ -430,7 +428,7 @@ jobs:
         round="${RUNNER_TEMP:?}/round"
         ask=(--selected "$selected" --into "$round")
         if [ "${SCE_NIGHT:-}" = "true" ]; then
-          ask+=(--page "${SCE_NIGHT_PAGE:?}" --minutes "${SCE_NIGHT_MINUTES:?}")
+          ask+=(--page "${SCE_NIGHT_PAGE:?}")
         elif [ "${SCE_ROUND_EVENT:-}" = "push" ]; then
           ask+=(--void)
           [ "${SCE_PUSH_ROUND_JOBS:-0}" -eq 0 ] || ask+=(--most "$SCE_PUSH_ROUND_JOBS")
@@ -805,7 +803,7 @@ jobs:
           shopt -s nullglob
           status=0
           python3 scripts/lib/mutation_page.py join --from tmp/mutation-page --corpus tmp/corpus/selected.txt \
-            --minutes "$SCE_NIGHT_MINUTES" --into tmp/joined --unasked tmp/unasked tmp/parts/*/ > tmp/night.md || status=$?
+            --into tmp/joined --unasked tmp/unasked tmp/parts/*/ > tmp/night.md || status=$?
           echo "unasked=$(grep -c . tmp/unasked || true)" >> "$GITHUB_OUTPUT"
           cat tmp/night.md
           cat tmp/night.md >> "$GITHUB_STEP_SUMMARY"

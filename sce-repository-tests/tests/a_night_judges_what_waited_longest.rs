@@ -56,6 +56,8 @@ struct Casefile {
     red: bool,
 }
 
+/// A runner no run was measured of, so its casefiles are priced by the model until some have run.
+const RUNNER: &str = "gradle";
 /// The cases a job of the corpus holds, and what the cost model says of a job and of a case.
 const ROOM: u32 = 8;
 const SETUP: u32 = 20;
@@ -174,7 +176,7 @@ impl Lane {
             .iter()
             .map(|(name, casefile)| {
                 format!(
-                    "{name}\tcargo\t{}\t{}\t{ROOM}\tsuite {}\t{SETUP}\t{PER_CASE}\n",
+                    "{name}\t{RUNNER}\t{}\t{}\t{ROOM}\tsuite {}\t{SETUP}\t{PER_CASE}\n",
                     casefile.cases.div_ceil(ROOM),
                     casefile.cases,
                     casefile.suite
@@ -511,6 +513,28 @@ fn a_job_of_a_night_takes_those_of_its_suite_that_waited_too() {
     // The third would fit beside them, and was asked for lately.
     let (jobs, said) = lane.night(2, 100);
     assert_eq!(jobs, [job(&["a", "b"])], "{said}");
+}
+
+/// What never ran is priced by the share of the cost model that a real run of its runner took,
+/// before eight of the page say another: the model is of the worst casefile, and by it alone a
+/// night would take a third of its minutes.
+#[test]
+fn what_never_ran_is_priced_by_what_its_runner_took() {
+    let lane = Lane::new();
+    lane.page(&[]);
+    for (runner, setup, per_case, asks) in [
+        ("cargo", 20, 29, 17),
+        ("ctest", 88, 62, 82),
+        (RUNNER, 20, 29, 49),
+    ] {
+        let line = format!("a\t{runner}\t1\t1\t{ROOM}\ta suite\t{setup}\t{per_case}\n");
+        lane.write("selected", &line);
+        let (_, said) = lane.night(2, 1000);
+        assert!(
+            said.contains(&format!(" {asks} of 1000 minutes")),
+            "{runner}: {said}"
+        );
+    }
 }
 
 /// A casefile whose rounds are longer than a night is in none, is named, and makes the page of

@@ -1170,13 +1170,6 @@ fn a_night_is_the_step_with_a_page_and_minutes() {
     let workflow = fs::read_to_string(repo_root().join(".github/workflows/mutation-rounds.yml"))
         .expect("read the mutation-rounds workflow");
     let script = run_body(&workflow, "select");
-    let minutes = workflow
-        .lines()
-        .find_map(|line| line.strip_prefix("  SCE_NIGHT_MINUTES: "))
-        .unwrap_or_else(|| panic!("⚠ the lane names no `SCE_NIGHT_MINUTES`"))
-        .trim_matches('\'')
-        .to_string();
-    let bound: usize = minutes.parse().expect("⚠ a whole number of minutes");
 
     let cron = workflow
         .lines()
@@ -1201,7 +1194,6 @@ fn a_night_is_the_step_with_a_page_and_minutes() {
             ("SCE_MUTATION_ROUNDS", "all"),
             ("SCE_NIGHT", "true"),
             ("SCE_NIGHT_PAGE", page),
-            ("SCE_NIGHT_MINUTES", minutes.as_str()),
         ];
         let (outputs, log) = lane_selection_with(&script, "", &asked);
         assert_eq!(
@@ -1212,23 +1204,23 @@ fn a_night_is_the_step_with_a_page_and_minutes() {
         (jobs_of(&outputs, &log), log)
     };
 
-    // Of a page that knows nothing, each casefile is priced by the cost model.
+    // What the step says it planned: that it is what the casefiles took is held where the pages
+    // are made up. A night is half of a day at the 1.9 jobs a run of this lane was given at once.
     let (jobs, log) = night("");
-    let model = minutes_of_the_model();
-    let mut planned = 0;
-    let mut opened: BTreeSet<&str> = BTreeSet::new();
-    for job in &jobs {
-        for (place, casefile) in job.casefiles.iter().enumerate() {
-            let (setup, cases) = model[casefile.as_str()];
-            planned += if place == 0 { setup } else { 0 };
-            // The slices of one casefile hold its cases between them.
-            planned += if opened.insert(casefile) { cases } else { 0 };
-        }
-    }
+    let (planned, given) = log
+        .lines()
+        .find_map(|line| {
+            let (_, minutes) = line.split_once(&format!(" in {} job(s), ", jobs.len()))?;
+            minutes.split_once(" minutes: ")?.0.split_once(" of ")
+        })
+        .unwrap_or_else(|| panic!("⚠ the step does not say what the night plans:\n{log}"));
+    let planned: usize = planned.parse().expect("⚠ a number of minutes");
+    let given: usize = given.parse().expect("⚠ a number of minutes");
     assert!(
-        planned <= bound && planned > bound / 2,
-        "⚠ a night of {bound} minutes plans {planned}:\n{log}"
+        planned <= given && planned > given / 2,
+        "⚠ a night of {given} minutes plans {planned}:\n{log}"
     );
+    assert_eq!(given, 12 * 60 * 19 / 10, "⚠ a night is not twelve hours");
     assert!(
         jobs.len() <= GITHUB_MATRIX_LIMIT,
         "⚠ {} jobs:\n{log}",
@@ -1282,19 +1274,6 @@ fn columns_of_the_corpus() -> Vec<Vec<String>> {
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(|line| line.split('\t').map(str::to_string).collect())
-        .collect()
-}
-
-/// The minutes the cost model asks for each casefile: the build before the first
-/// case, and its cases.
-fn minutes_of_the_model() -> BTreeMap<String, (usize, usize)> {
-    let number = |column: &String| -> usize { column.parse().expect("⚠ a number of minutes") };
-    columns_of_the_corpus()
-        .iter()
-        .map(|line| {
-            let cases = number(&line[3]) * number(&line[7]);
-            (line[0].clone(), (number(&line[6]), cases))
-        })
         .collect()
 }
 

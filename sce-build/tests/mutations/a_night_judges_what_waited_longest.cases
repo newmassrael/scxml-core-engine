@@ -21,6 +21,12 @@ edit("scripts/lib/mutation_page.py",
      """        if ((is_owed and self.owed + asks > owed)""")
 PY
 
+mutation_case "what never ran is priced by the worst casefile" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """if enough else FIRST_SHARE.get(runner, (1, 1))""",
+     """if enough else (1, 1)""")
+PY
+
 # ── The turn of a casefile ─────────────────────────────────────────
 
 mutation_case "a night takes the casefiles by name" <<'PY'
