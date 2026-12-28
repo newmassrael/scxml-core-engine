@@ -12,6 +12,14 @@ repository.workspace = true
 authors.workspace = true
 description = "SCE W3C SCXML 1.0 conformance test harness (202 tests)"
 
+# No test target of its own: every test is under `tests/`, and with one a check of every target
+# checks each generated machine a second time, 34 CPU seconds, to find no test in it. A `#[test]`
+# written in `src/` is run by nothing (sce-repository-tests/tests/hook_ci_parity.rs,
+# `a_library_of_generated_text_has_no_test_target`).
+[lib]
+test = false
+bench = false
+
 [dependencies]
 # `macrostep-diagnostics`: the bounded-chain tests read the macrostep report
 # (`truncated_macrosteps` and its siblings), which is a feature of its own

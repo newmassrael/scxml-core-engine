@@ -73,9 +73,11 @@
     # the figure is the share of the batch the unit runs in.
     #
     # What the reading does not bound is which compiles meet. The four largest that
-    # can are the two checks of sce-rust-scenarios and the two of sce-gen-core, one
-    # of each with its unit tests, 11,809 MB with each at its peak, and what is
-    # compiled beside them comes on top. In the reading the first pair met.
+    # could were the two checks of sce-rust-scenarios and the two of sce-gen-core,
+    # one of each with its unit tests, 11,809 MB with each at its peak, and what is
+    # compiled beside them comes on top. In the reading the first pair met. The
+    # second of that pair is gone (docs/adr/0196, the last amendment of
+    # 2026-12-28), and no reading was taken without it, so the figure stays.
     #
     # The need grows with the compilers that run at once (`parallelism` below),
     # which decide what stands beside what, with sce-rust-scenarios, and with

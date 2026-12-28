@@ -80,8 +80,16 @@ sce-rust-runtime = { path = "../runtime", default-features = false, features = [
 # build, and the compile cache keeps no crate that has it, so the library was
 # compiled again after every change of the generator, whatever that change wrote
 # (docs/adr/0196, the amendment of 2026-12-28 on a third cut).
+#
+# It has no test target of its own either: with one, a check of every target checks every
+# machine a second time beside the first, 53 CPU seconds and 3.2 GB of it, for the few tests
+# of the replay itself, which are `tests/replay.rs`. A `#[test]` written in `src/` is run by
+# nothing. `bench` goes with `test`, since `--all-targets` asks for either
+# (sce-repository-tests/tests/hook_ci_parity.rs, `a_library_of_generated_text_has_no_test_target`).
 [lib]
 crate-type = ["rlib"]
+test = false
+bench = false
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The version `Cargo.lock` holds is the one `wasm-bindgen-cli` must be: the

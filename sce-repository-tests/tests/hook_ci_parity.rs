@@ -930,6 +930,158 @@ fn a_library_is_linked_as_a_module_only_by_the_build_that_asks_for_one() {
     );
 }
 
+/// The members whose build script links the generator and whose library has unit
+/// tests of its own all the same, and why.
+const TESTED_BESIDE_WHAT_IS_GENERATED: &[(&str, &str)] = &[
+    (
+        "sce-rust-mesh",
+        "a runtime written by hand, whose tests read its private parts; what it generates is one \
+         tree among its modules",
+    ),
+    (
+        "sce-rust-world",
+        "the simulation is written by hand, and the tests of its external world read its private \
+         parts",
+    ),
+    (
+        "sce-server-suite",
+        "what drives a server program is written by hand, and its tests read its private parts",
+    ),
+    (
+        "sce-specs",
+        "the store and the lives of a request are written by hand, and their tests read their \
+         private parts",
+    ),
+];
+
+/// A library whose build script writes what it compiles is among the largest
+/// compiles there are, and a check of every target makes it twice where the library
+/// has a test target of its own: once for what names it, and once for its unit
+/// tests. `sce-rust-scenarios` and `sce-rust-tests` had one, for eight tests and for
+/// none, and after a line of the generator the second checks were 87 of the 1,294 CPU
+/// seconds of the workspace's compile, one of them the last unit it waited for
+/// (`docs/adr/0196`, the amendment of 2026-12-28 on them). Their tests are files of
+/// `tests/`.
+///
+/// `--all-targets` takes a library with its unit tests for `test` and for `bench`
+/// alike, so a manifest states both, and `cargo metadata` answers for the first
+/// alone.
+///
+/// Turns red when a member whose build script links the generator states neither and
+/// is not listed, when one that states them holds a `#[test]` or a `#[cfg(test)]` in
+/// its sources, which nothing would run, and when one listed holds none.
+#[test]
+fn a_library_of_generated_text_has_no_test_target() {
+    let generator: BTreeSet<String> = common::generator_sources::packages(&repo_root())
+        .into_iter()
+        .map(|package| package.name)
+        .collect();
+    let metadata = cargo_metadata(&["--no-deps"]);
+    let mut written = BTreeSet::new();
+    let mut tested = BTreeSet::new();
+    for package in metadata["packages"].as_array().expect("packages") {
+        let name = package["name"].as_str().expect("a package name");
+        let links_the_generator = package["dependencies"]
+            .as_array()
+            .expect("dependencies")
+            .iter()
+            .any(|one| {
+                one["kind"].as_str() == Some("build")
+                    && one["name"].as_str().is_some_and(|n| generator.contains(n))
+            });
+        let library = package["targets"]
+            .as_array()
+            .expect("targets")
+            .iter()
+            .find(|target| {
+                target["crate_types"]
+                    .as_array()
+                    .is_some_and(|types| types.iter().any(|t| t == "lib" || t == "rlib"))
+            });
+        let Some(library) = library.filter(|_| links_the_generator && !generator.contains(name))
+        else {
+            continue;
+        };
+        written.insert(name);
+
+        let manifest = Path::new(package["manifest_path"].as_str().expect("a manifest path"));
+        let stated: toml::Table = fs::read_to_string(manifest)
+            .unwrap_or_else(|e| panic!("read {}: {e}", manifest.display()))
+            .parse()
+            .unwrap_or_else(|e| panic!("{} is TOML: {e}", manifest.display()));
+        let says_no = |key: &str| {
+            stated
+                .get("lib")
+                .and_then(|lib| lib.get(key))
+                .and_then(|value| value.as_bool())
+                == Some(false)
+        };
+        let sources = Path::new(library["src_path"].as_str().expect("a source path"))
+            .parent()
+            .expect("the directory of a library's sources");
+        let holding = files_holding_a_test(sources);
+        if says_no("test") && says_no("bench") {
+            assert!(
+                holding.is_empty(),
+                "the library of `{name}` has no test target, so nothing runs the tests of \
+                 {holding:?}: write them as a file of its `tests/`"
+            );
+        } else {
+            tested.insert(name);
+            assert!(
+                !holding.is_empty(),
+                "the library of `{name}` holds what the generator wrote and no test, and a check \
+                 of every target checks it twice: state `test = false` and `bench = false` in its \
+                 [lib]"
+            );
+        }
+    }
+    assert!(
+        written.len() > 5,
+        "read {written:?} as the members whose build script links the generator — the reading is \
+         broken, not the manifests"
+    );
+    let listed: BTreeSet<&str> = TESTED_BESIDE_WHAT_IS_GENERATED
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(
+        tested, listed,
+        "the libraries with generated text that have a test target of their own (left) are not \
+         those TESTED_BESIDE_WHAT_IS_GENERATED gives a reason for (right). A check of every target \
+         checks such a library twice: write its tests as files of its `tests/`, and state \
+         `test = false` and `bench = false` in its [lib]"
+    );
+}
+
+/// The Rust files under `dir` with a line that opens a test or a part only a test
+/// build compiles.
+fn files_holding_a_test(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let entries =
+            fs::read_dir(&current).unwrap_or_else(|e| panic!("read {}: {e}", current.display()));
+        for entry in entries {
+            let path = entry.expect("an entry of a directory").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let text = fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+                if text.lines().any(|line| {
+                    let line = line.trim_start();
+                    line.starts_with("#[test]") || line.starts_with("#[cfg(test)]")
+                }) {
+                    found.push(path);
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 // ── The audit hook must not change behaviour with the caller's cwd ──
 
 /// Drive `.claude/hooks/commit_audit.sh` with a synthetic payload and

@@ -14,8 +14,13 @@ description = "One Rust machine for every build of a product line (docs/adr/0057
 publish = false
 build = "build.rs"
 
+# No test target of its own: what it holds is generated, or driven from `tests/`, and a check
+# of every target would check all of it a second time to find no test in it
+# (sce-repository-tests/tests/hook_ci_parity.rs, `a_library_of_generated_text_has_no_test_target`).
 [lib]
 path = "src/lib.rs"
+test = false
+bench = false
 
 [features]
 # The features of `tests/product_line/features.scxml`, as the model states them

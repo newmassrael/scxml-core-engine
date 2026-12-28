@@ -1040,3 +1040,35 @@ runs among them.
 - **Two commands that compile.** By the figures computed they need no less than one and take longer.
 - **Four compiles at once.** It is the one thing here that lowers the need, by some 3 GB, and it takes 240 s more. The
   need decides how long a landing waits for a place, so this is the choice to come back to if it grows.
+
+## Amendment, 2026-12-28: a library of generated text has no test target
+
+**What was found.** The one command asks for every target, and cargo takes a library with a test target for two: the
+library, and the library with its unit tests. Read with `scripts/measure_compile_peaks.py`, eight cores asked and nine
+given on a shared machine, a compile cache that answered nothing, after one line of the emitter: 370 s, 1,294 s of
+processor time. Two of the second checks were of libraries that hold what the generator wrote:
+
+| the library, checked with its unit tests | CPU s | need, MB | from, to (s) | its tests |
+|---|---|---|---|---|
+| `sce-rust-scenarios` | 53 | 3,247 | 200, 272 | 8, of the replay |
+| `sce-rust-tests` | 34 | 2,001 | 307, 352 | none |
+
+The second was the last link of the longest chain. It waits for the crates the tests name, `sce-rust-scenarios` among
+them, and in the last tenth of the time little ran beside it.
+
+**What is decided.** A library whose build script links the generator states `test = false` and `bench = false` in its
+`[lib]`, and its tests are files of `tests/`. Both are stated because `--all-targets` asks for a library with its unit
+tests on either. Beside the two these are `sce-forge-conformance`, `sce-deploy-conformance`, `sce-feature-conformance`
+and `sce-browser-node-kit`, whose libraries hold no test. The eight tests of the replay are
+`backends/rust/scenarios/tests/replay.rs`: each asks for what the library offers its callers.
+
+**What stays as it is.** Four libraries with generated text among their modules are written by hand for the rest, and
+their unit tests read their private parts: `sce-rust-mesh`, `sce-rust-world`, `sce-server-suite` and `sce-specs`.
+
+**What it gives up.** A `#[test]` written into one of the six libraries is run by nothing, so none may be there.
+
+**What was not read.** The compile without the two checks. They are 87 s of processor time less by the table; how much
+shorter the command is depends on what else waits, and is for the next reading.
+
+**What holds it.** `a_library_of_generated_text_has_no_test_target`, which reads the members and their dependencies of
+cargo, and holds the four to a list with their reasons.

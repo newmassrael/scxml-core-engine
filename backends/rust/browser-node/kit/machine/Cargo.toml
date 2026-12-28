@@ -26,8 +26,14 @@ publish = false
 # The rlib the server and the tests link. The module a page loads is a cdylib, which the gate
 # asks for (`cargo rustc --lib --crate-type cdylib`, scripts/gates/wasm32-scenarios.sh): the
 # compile cache keeps no crate that has the type, in whichever build.
+#
+# No test target of its own: what it holds is generated, or driven from `tests/`, and a check
+# of every target would check all of it a second time to find no test in it
+# (sce-repository-tests/tests/hook_ci_parity.rs, `a_library_of_generated_text_has_no_test_target`).
 [lib]
 crate-type = ["rlib"]
+test = false
+bench = false
 
 [[bin]]
 name = "sce-browser-node-kit-server"

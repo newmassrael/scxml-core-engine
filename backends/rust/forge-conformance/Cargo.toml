@@ -14,8 +14,13 @@ description = "Rust half of the SCE Forge conformance suite: generated forge fix
 publish = false
 build = "build.rs"
 
+# No test target of its own: what it holds is generated, or driven from `tests/`, and a check
+# of every target would check all of it a second time to find no test in it
+# (sce-repository-tests/tests/hook_ci_parity.rs, `a_library_of_generated_text_has_no_test_target`).
 [lib]
 path = "src/lib.rs"
+test = false
+bench = false
 
 [features]
 # The runtime's heap tier, which every test here needs: the generated
