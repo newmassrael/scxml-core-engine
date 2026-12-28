@@ -355,7 +355,9 @@ impl Repository {
             .collect())
     }
 
-    /// The paths `commit` changes.
+    /// The paths `commit` changes. Asked by the judge of a run, which the command alone has: the
+    /// commits of a range are read with their paths at once.
+    #[cfg(any(test, feature = "cli"))]
     pub(crate) fn changed(&self, commit: &str) -> Result<Vec<String>, String> {
         let listed = self.git(&[
             "diff-tree",
