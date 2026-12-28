@@ -96,6 +96,10 @@
         # What a mutation round judges and the page of when each casefile was,
         # which `a_night_judges_what_waited_longest` runs over nights it makes up.
         "scripts/lib/mutation_page.py",
+        # The gate `a_red_tree_does_not_hide_the_bazel_consumer` runs over a Bazel
+        # of its own, and the settings the consumer's smoke takes over.
+        "scripts/gates/bazel-trees.sh",
+        ".bazelrc",
         "docs/SCE_ACCEPTED_SUBSET.md",
         "schemas/**",
         "apis/**",

@@ -180,5 +180,8 @@ jobs:
       uses: ./.github/actions/gate-image
 
     # Delegates to the gate runner rather than restating the Bazel run.
+    # `SCE_GATE_NO_FAIL_FAST` has it go on to the consumer past a red tree.
     - name: scripts/gate bazel-trees
+      env:
+        SCE_GATE_NO_FAIL_FAST: "1"
       run: scripts/gate bazel-trees

@@ -37,7 +37,11 @@
 #
 # It goes on past a target that does not build (`--keep_going`), so one run names
 # every tree that is not given what it reads: on 2026-12-28 the first of them ended
-# the run before most of the others had started.
+# the run before most of the others had started. The trees and the consumer are the two
+# parts of the gate ("A gate of several judgements says every one that is red",
+# scripts/gates/lib.sh): neither reads what the other made, so where the lane asks for
+# every failure a red tree does not hide the consumer. The lock is no part, since Bazel
+# builds nothing of either from a stale one.
 #
 # The run leaves nothing in the checkout: no `bazel-*` links at its root
 # (`--symlink_prefix=/`), and no MODULE.bazel.lock, which the repository does
@@ -75,29 +79,38 @@ BAZEL_TREE_TESTS="//:every_tree_is_the_committed_tree"
 # Every tree the root package declares, a committed one and any other.
 BAZEL_TREES="//:every_tree"
 
-sce_gate_step "Bazel $SCE_BAZEL_VERSION: bazel test $BAZEL_TREES $BAZEL_TREE_TESTS"
-status=0
-bazel test --symlink_prefix=/ --lockfile_mode=off --keep_going --test_output=errors \
-    "$BAZEL_TREES" "$BAZEL_TREE_TESTS" || status=$?
+part_trees() {
+    local status=0
+    sce_gate_step "Bazel $SCE_BAZEL_VERSION: bazel test $BAZEL_TREES $BAZEL_TREE_TESTS"
+    bazel test --symlink_prefix=/ --lockfile_mode=off --keep_going --test_output=errors \
+        "$BAZEL_TREES" "$BAZEL_TREE_TESTS" || status=$?
+    # One Bazel server at a time: the consumer's build has a server of its own.
+    bazel shutdown >/dev/null 2>&1 || true
 
-# Bazel's exit codes: 1 a target did not build, 3 a test failed, 4 the
-# patterns named no test. Each is the tree's failure. Any other is Bazel's own
-# (its command line, its server, its environment), which judged nothing.
-case "$status" in
-    0) sce_gate_step "every tree is built, and every file of a committed one is the committed file" ;;
-    1) sce_gate_fail "a target of the trees did not build (Bazel's output is above)" ;;
-    3) sce_gate_fail "an action of a tree wrote a file other than the committed one (the failing diff_test is above)" ;;
-    4) sce_gate_fail "$BAZEL_TREE_TESTS names no test the module declares" ;;
-    *) sce_gate_cannot_run "Bazel ended with status $status before it judged the trees (its output is above)" ;;
-esac
+    # Bazel's exit codes: 1 a target did not build, whatever became of the tests,
+    # 3 a test failed, 4 the patterns named no test. Each is the tree's failure. Any
+    # other is Bazel's own (its command line, its server, its environment), which
+    # judged nothing.
+    case "$status" in
+        0) sce_gate_step "every tree is built, and every file of a committed one is the committed file" ;;
+        1) sce_gate_fail "a target of the trees did not build (Bazel's output is above, with each target and test it went on to)" ;;
+        3) sce_gate_fail "an action of a tree wrote a file other than the committed one (the failing diff_test is above)" ;;
+        4) sce_gate_fail "$BAZEL_TREE_TESTS names no test the module declares" ;;
+        *) sce_gate_cannot_run "Bazel ended with status $status before it judged the trees (its output is above)" ;;
+    esac
+}
 
-# One Bazel server at a time: the consumer's build has a server of its own.
-bazel shutdown >/dev/null 2>&1 || true
-sce_gate_step "a consumer's build that takes this checkout as its module"
-status=0
-bash scripts/smoke_bazel_consumer.sh rust || status=$?
-case "$status" in
-    0) sce_gate_step "the consumer's machine ran over its seam's body" ;;
-    3) sce_gate_cannot_run "the consumer smoke found no Bazel to run" ;;
-    *) sce_gate_fail "the consumer that takes this checkout as its module did not build or run (its output is above)" ;;
-esac
+# The smoke itself goes on past a probe that is red to what Bazel has to refuse, and
+# says each that did not hold.
+part_consumer() {
+    local status=0
+    sce_gate_step "a consumer's build that takes this checkout as its module"
+    bash scripts/smoke_bazel_consumer.sh rust || status=$?
+    case "$status" in
+        0) sce_gate_step "the consumer's machine ran over its seam's body, and Bazel refused what it may not have" ;;
+        3) sce_gate_cannot_run "the consumer smoke found no Bazel to run" ;;
+        *) sce_gate_fail "the consumer that takes this checkout as its module did not build or run, or was not refused what it may not have (its output is above)" ;;
+    esac
+}
+
+sce_gate_parts trees consumer
