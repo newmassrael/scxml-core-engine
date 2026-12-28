@@ -121,6 +121,13 @@ const REFUSED_BY_EVERY_BACKEND: &[(&str, Refusals, &str)] = &[
          gives 2 (tools/codegen/trees/rust-static-datamodel.toml) and this sweep gives none",
     ),
     (
+        "sce-build/tests/fixtures/formal_properties/view_pages.scxml",
+        HELD_VIEW_WITH_A_VIEWER,
+        "it holds a view with a viewer, read by pages, which only the Rust lane lowers \
+         and only under the max_viewers a deployment gives (docs/adr/0151, D8); it is the \
+         subject of the model of a page (docs/adr/0194, D9) and no tree generates it",
+    ),
+    (
         "sce-build/tests/fixtures/formal_properties/projects_desk.scxml",
         HELD_VIEW_WITH_A_VIEWER,
         "it holds a view with a viewer, which only the Rust lane lowers and only under \
