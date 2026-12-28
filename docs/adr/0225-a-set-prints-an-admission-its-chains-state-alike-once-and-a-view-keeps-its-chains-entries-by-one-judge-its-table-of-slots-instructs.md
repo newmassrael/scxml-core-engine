@@ -457,6 +457,17 @@ of one shape are two sites of one read, and the read is out of line for them as 
   | one declaration alone | 2,736 | 2,668 |
   | one undeclaration alone | 2,682 | 2,682 |
 
+- **The stack it gives back.** The function that reads the frame holds the view besides its own locals, and an arm made
+  of a value read is held there twice, once where the value is answered and once where it stands. Its frame, in bytes,
+  read off the instructions that open it, which the test holds beside the code:
+
+  | what the image reads | before | after |
+  |---|---:|---:|
+  | the declaration, its build naming a chain | 800 | 480 |
+  | the declaration, its build naming none | 800 | 448 |
+  | one declaration alone | 368 | 304 |
+  | one undeclaration alone | 320 | 320 |
+
 What a read answers does not move: the values, the first refusal and its place among the others, and the entries a hook
 is shown, in their order.
 

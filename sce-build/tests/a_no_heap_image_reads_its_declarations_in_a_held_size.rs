@@ -11,7 +11,8 @@
 //! generates one (views, codecs off the hot path in the smaller of their forms),
 //! and compiled into a static library of one function, with the runtime at no
 //! feature, whole-program optimisation and no unwinding. The code of the library
-//! is summed by its symbols, the compiler's own arithmetic aside.
+//! is summed by its symbols, the compiler's own arithmetic aside, and the frame
+//! of the function that reads is taken from the instructions that open it.
 //!
 //! The figures are those of the release `rust-toolchain.toml` pins, on x86_64:
 //! the test is compiled there alone.
@@ -24,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use object::read::archive::ArchiveFile;
-use object::{Object, ObjectSymbol, SymbolKind};
+use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
 
 /// A codec named `name`, `body` what its document holds.
 fn codec(name: &str, body: &str) -> (String, String) {
@@ -334,6 +335,9 @@ struct Image {
     named: bool,
     /// The bytes of its code, measured.
     bytes: u64,
+    /// The bytes of stack the function that reads the frame holds ([`frame`]),
+    /// the view among them, measured.
+    frame: u64,
     /// The bytes of its code before the arms of a shape were read by one body
     /// whatever identities they know, the entry of a named chain was read in
     /// place and a text was checked by words: what a downstream consumer's
@@ -341,8 +345,9 @@ struct Image {
     before: u64,
 }
 
-/// How far the code of an image may lie from its figure, either way, before the
-/// figure is measured again: what a change of a few instructions moves.
+/// How far the code of an image, or the frame of its reader, may lie from its
+/// figure, either way, before the figure is measured again: what a change of a
+/// few instructions moves.
 const TOLERANCE: u64 = 32;
 
 /// The images that read the declaration whole reach every arm, so each body a
@@ -354,6 +359,7 @@ const EVERY_ARM: [Image; 2] = [
         view: "image_declare::ImageDeclareView",
         named: true,
         bytes: 6007,
+        frame: 480,
         before: 6427,
     },
     Image {
@@ -361,6 +367,7 @@ const EVERY_ARM: [Image; 2] = [
         view: "image_declare::ImageDeclareView",
         named: false,
         bytes: 5494,
+        frame: 448,
         before: 6078,
     },
 ];
@@ -375,6 +382,7 @@ const ONE_ARM: [Image; 2] = [
         view: "image_decl_reader::ImageDeclReaderView",
         named: true,
         bytes: 2668,
+        frame: 304,
         before: 2575,
     },
     Image {
@@ -382,6 +390,7 @@ const ONE_ARM: [Image; 2] = [
         view: "image_undecl_reader::ImageUndeclReaderView",
         named: true,
         bytes: 2682,
+        frame: 320,
         before: 2614,
     },
 ];
@@ -543,12 +552,75 @@ fn library(dir: &Path, target: &Path, modules: &[(String, String)], view: &str) 
     target.join("release/libsce_image.a")
 }
 
+/// A function of an image.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Function {
+    /// The bytes of its code.
+    size: u64,
+    /// The bytes of stack it holds ([`frame`]).
+    frame: u64,
+    name: String,
+}
+
+/// The function of an image that reads its frame ([`PROGRAM`]).
+const READER: &str = "image_read";
+
+/// The bytes of stack a function of x86_64 holds whose code is `code`: its
+/// return address, each register its first instructions push, and what they then
+/// take off the stack pointer.
+fn frame(code: &[u8]) -> u64 {
+    const WORD: u64 = 8;
+    let mut held = WORD;
+    let mut rest = code;
+    loop {
+        rest = match rest {
+            // push r8 to r15, and push rax to rdi.
+            [0x41, 0x50..=0x57, after @ ..] | [0x50..=0x57, after @ ..] => after,
+            // sub rsp of a byte, and of four.
+            [0x48, 0x83, 0xec, taken, ..] => return held + u64::from(*taken),
+            [0x48, 0x81, 0xec, a, b, c, d, ..] => {
+                return held + u64::from(u32::from_le_bytes([*a, *b, *c, *d]))
+            }
+            _ => return held,
+        };
+        held += WORD;
+    }
+}
+
+/// The frame of a function is what its first instructions take: the return
+/// address, the registers they push and the bytes they take off the stack
+/// pointer, in one byte or in four, and nothing of what comes after them.
+///
+/// Turns red where [`frame`] misses a push of either length, or reads on past
+/// the instruction that ends them.
+#[test]
+fn a_frame_is_what_the_first_instructions_of_a_function_take() {
+    let of: [(&[u8], u64); 4] = [
+        // ret
+        (&[0xc3], 8),
+        // push rbp; push r15; push rbx; sub rsp, 0x1a8; push rbx
+        (
+            &[
+                0x55, 0x41, 0x57, 0x53, 0x48, 0x81, 0xec, 0xa8, 0x01, 0, 0, 0x53,
+            ],
+            8 + 3 * 8 + 0x1a8,
+        ),
+        // push rbx; sub rsp, 0x10
+        (&[0x53, 0x48, 0x83, 0xec, 0x10], 8 + 8 + 0x10),
+        // push rbx; mov rbx, rdi; push rax
+        (&[0x53, 0x48, 0x89, 0xfb, 0x50], 8 + 8),
+    ];
+    for (code, held) in of {
+        assert_eq!(frame(code), held, "{code:02x?}");
+    }
+}
+
 /// The functions of the static library `library` that are the program's, the
 /// runtime's or the core library's, each with its bytes, the largest first. What
 /// the compiler links for its own arithmetic (`compiler_builtins`, and the
 /// functions whose names start with two underscores) is no code of the image: a
 /// link takes of it what is called.
-fn functions(library: &Path) -> Vec<(u64, String)> {
+fn functions(library: &Path) -> Vec<Function> {
     let bytes = std::fs::read(library).expect("read the library");
     let archive = ArchiveFile::parse(&*bytes).expect("the library is an archive");
     let mut functions = Vec::new();
@@ -565,7 +637,20 @@ fn functions(library: &Path) -> Vec<(u64, String)> {
                 && !symbol.is_undefined()
                 && !name.starts_with("__")
             {
-                functions.push((symbol.size(), name.to_string()));
+                let section = symbol
+                    .section_index()
+                    .expect("a function of the library stands in a section");
+                let code = object
+                    .section_by_index(section)
+                    .expect("the section of a function")
+                    .data_range(symbol.address(), symbol.size())
+                    .expect("read a section")
+                    .expect("a function lies whole in its section");
+                functions.push(Function {
+                    size: symbol.size(),
+                    frame: frame(code),
+                    name: name.to_string(),
+                });
             }
         }
     }
@@ -577,7 +662,7 @@ fn functions(library: &Path) -> Vec<(u64, String)> {
 /// in an image whose build names a chain and in one whose build names none, and
 /// neither more than before the arms of a shape were read by one body; and the
 /// code that reads one arm alone weighs what it does, though it holds one body
-/// for one reader.
+/// for one reader. And each is read in the frame it is measured at.
 ///
 /// Turns red where a body the set reads by stands in an image twice, as the body
 /// of the entry a named chain reads in place did (`read_entry` of the runtime's
@@ -611,23 +696,29 @@ fn the_code_that_reads_a_declaration_is_held_to_its_measure() {
             image.view,
         );
         let functions = functions(&library);
-        let bytes: u64 = functions.iter().map(|(size, _)| size).sum();
+        let bytes: u64 = functions.iter().map(|function| function.size).sum();
+        let held = functions
+            .iter()
+            .find(|function| function.name == READER)
+            .expect("the image holds the function that reads")
+            .frame;
         println!(
-            "{}: {bytes} bytes ({} measured, {} before)",
-            image.what, image.bytes, image.before
+            "{}: {bytes} bytes ({} measured, {} before), read in a frame of {held} ({} measured)",
+            image.what, image.bytes, image.before, image.frame
         );
-        if bytes.abs_diff(image.bytes) <= TOLERANCE {
+        if bytes.abs_diff(image.bytes) <= TOLERANCE && held.abs_diff(image.frame) <= TOLERANCE {
             continue;
         }
         writeln!(
             moved,
-            "{}: {bytes} bytes, where {} are measured, {TOLERANCE} either way. Its functions, \
-             the largest first:",
-            image.what, image.bytes
+            "{}: {bytes} bytes, where {} are measured, read in a frame of {held}, where {} are, \
+             {TOLERANCE} either way. Its functions, the largest first, each by its bytes and its \
+             frame:",
+            image.what, image.bytes, image.frame
         )
         .expect("write to a text");
-        for (size, name) in &functions {
-            writeln!(moved, "  {size:6}  {name}").expect("write to a text");
+        for Function { size, frame, name } in &functions {
+            writeln!(moved, "  {size:6}  {frame:5}  {name}").expect("write to a text");
         }
     }
     assert!(

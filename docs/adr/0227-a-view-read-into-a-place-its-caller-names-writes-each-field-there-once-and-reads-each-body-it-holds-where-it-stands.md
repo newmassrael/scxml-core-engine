@@ -512,7 +512,10 @@ of the arm before them were 154 to 167 bytes of the dispatcher's read.
   view's own field (amendment of 2026-12-22), and a value read would move it once more.
 - **One that embeds a body is read where its place stands too**, since docs/adr/0225, D4, amendment of 2026-12-28: its
   view hands the one body the place the embedded one is read into, a field of the view that must stand by then. The
-  arms of a declaration are such, so none of them is made of a value read any more.
+  arms of a declaration are such, so none of them is made of a value read any more. While they were, the compiler gave
+  each such read a slot of its own beside the place: on a downstream consumer's image the frame of the function that
+  reads a declaration grew from 480 to 800 bytes, and its stack peak by 304. Read where they stand it is 480 again on
+  the image of docs/adr/0225, D4, whose test holds the frame beside the code.
 - **The model of the codec answers it alone** (`CodecModel::view_is_read_by_value`), to the place that holds a body and
   to the walk of a chain that keeps one. This amendment asked the build besides, whether its set prints another view of
   the shape alike, for the views of a shape that embed a body. Since the bullet above those are read where they stand,
