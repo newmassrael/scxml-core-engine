@@ -575,6 +575,67 @@ fn a_lockfile_checksum_line_is_not_read_loosely_and_nothing_else_is_spared() {
     );
 }
 
+/// The resolution of the Bazel crates holds a digest of each crate, as `Cargo.lock` does, in a JSON
+/// member of its own line. The loose tier spares that line in that file alone: the same line in
+/// another file, any other line of the file, and the strict tier are read as before.
+#[test]
+fn a_digest_of_the_bazel_crates_is_not_read_loosely_and_nothing_else_is_spared() {
+    let sb = Sandbox::new("loose-bazel-digest");
+    let terms = sb.terms("\\bfacade\n");
+    let line = |digest: &str| format!("          \"sha256\": \"{digest}\",\n");
+    let inside = format!("3facade{}", "0".repeat(57));
+    let lock = "cargo-bazel-lock.json";
+
+    sb.stage(lock, line(&inside).as_bytes());
+    let spared = sb.run_gate(&terms, None);
+    assert!(
+        spared.status.success(),
+        "a digest that holds the term inside it is not a hit:\n{}",
+        String::from_utf8_lossy(&spared.stderr)
+    );
+
+    let url = "          \"url\": \"https://example.invalid/xfacade\"\n";
+    let leading = format!("facade{}", "0".repeat(58));
+    for (what, text) in [
+        ("another member", url.to_string()),
+        ("63 digits", line(&inside[..63])),
+        ("a digest that begins with the term", line(&leading)),
+        (
+            "text after the digest",
+            format!("\"sha256\": \"{inside}\", \"note\": \"xfacade\"\n"),
+        ),
+    ] {
+        sb.stage(lock, text.as_bytes());
+        let read = sb.run_gate(&terms, None);
+        assert!(!read.status.success(), "{what} is read");
+    }
+
+    // The push-range scan spares the same line of the same file, and no other file's.
+    sb.stage(lock, line(&inside).as_bytes());
+    sb.commit("resolve the crates");
+    let range = sb.run_range(&terms, &["HEAD"]);
+    assert!(
+        range.status.success(),
+        "the range scan spares the digest line:\n{}",
+        String::from_utf8_lossy(&range.stderr)
+    );
+    sb.stage("other.json", line(&inside).as_bytes());
+    let elsewhere = sb.run_gate(&terms, None);
+    assert_eq!(
+        loose_lines(&elsewhere),
+        vec!["  other.json: line(s) 1 — loose term #0"],
+        "the same line of another file is read: {}",
+        String::from_utf8_lossy(&elsewhere.stderr)
+    );
+    sb.commit("a digest elsewhere");
+    let refused = sb.run_range(&terms, &["HEAD"]);
+    assert!(
+        !refused.status.success(),
+        "the range scan reads the same line of another file:\n{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+}
+
 #[test]
 fn many_files_that_match_loosely_are_reported_in_bounded_time() {
     // `grep_runs_once_per_pattern_however_many_files_are_staged` stages clean

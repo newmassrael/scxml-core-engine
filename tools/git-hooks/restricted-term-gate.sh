@@ -156,6 +156,15 @@ _rt_is_lockfile_checksum() {
     [[ "$1" =~ ^[[:space:]]*checksum[[:space:]]*=[[:space:]]*\"[0-9a-f]{64}\"[[:space:]]*$ ]]
 }
 
+# The one other lockfile whose digests the loose tier leaves out, for the same reason: what
+# crate_universe resolves of Cargo.lock (docs/adr/0237), several hundred `"sha256": "<64 hex
+# digits>"` lines that a program writes. It is spared by its path, since a line of that shape in
+# any other file may be a person's.
+RT_BAZEL_CRATES_LOCK="cargo-bazel-lock.json"
+_rt_is_bazel_crate_digest() {
+    [[ "$1" =~ ^[[:space:]]*\"sha256\":[[:space:]]*\"[0-9a-f]{64}\",?[[:space:]]*$ ]]
+}
+
 # Whether line $2 of staged path $1 is one the commit adds.
 _rt_is_added() {
     [[ "$RT_UNMAPPED" == "1" ]] && return 0
@@ -553,6 +562,8 @@ restricted_term_gate_staged() {
                 rel="${path#"$root"/}"
                 n="${hit%%:*}"
                 _rt_is_lockfile_checksum "${hit#*:}" && continue
+                [[ "$rel" == "$RT_BAZEL_CRATES_LOCK" ]] \
+                    && _rt_is_bazel_crate_digest "${hit#*:}" && continue
                 if _rt_is_added "$rel" "$n"; then
                     lfound["${RT_LOOSE_IDX[$j]}:$rel"]+="$n,"
                 fi
@@ -810,6 +821,10 @@ restricted_term_gate_range() {
     for j in "${!RT_LOOSE_PATS[@]}"; do
         while IFS= read -r hit; do
             _rt_is_lockfile_checksum "${hit#*:}" && continue
+            # The path of the line is in the map beside the text, read only for a line of the shape.
+            _rt_is_bazel_crate_digest "${hit#*:}" \
+                && [[ "$(sed -n "${hit%%:*}p" "$work/where" | cut -f2)" == "$RT_BAZEL_CRATES_LOCK" ]] \
+                && continue
             printf 'L %d %s\n' "${RT_LOOSE_IDX[$j]}" "${hit%%:*}" >> "$work/hits"
         done < <(grep -n -i -E -- "${RT_LOOSE_PATS[$j]}" "$work/text" 2>/dev/null)
     done
