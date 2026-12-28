@@ -3,8 +3,8 @@
 //
 // build.rs for the cross-language numerical conformance harness (Rust half).
 //
-// Code generation runs in-process via sce_build, into OUT_DIR, in the steps
-// numbered below:
+// Code generation runs in-process via sce_gen_commands, into OUT_DIR, in the
+// steps numbered below:
 //
 //   - every fixture listed in tests/forge/conformance/fixtures.json, compiled
 //     by compile_forge_with_imports() (Steps 1-2), and again in the two forms
