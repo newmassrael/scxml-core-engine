@@ -878,10 +878,42 @@ fn held_scalar(scalar: &SceType, scope: &TypeScope) -> Result<Held, Unheld> {
     }
 }
 
-/// Each event of `model` whose schema declares fields, by its name: the kind
-/// of each field in the schema's order, or none where a field has no form the
-/// model holds or a name no record of TLA+ holds.
-pub fn event_payloads(model: &SCXMLModel) -> BTreeMap<String, Option<Vec<(String, Held)>>> {
+/// The data of an event whose schema declares fields, as the model holds it:
+/// the kind of each field in the schema's order, or why it holds none.
+pub type EventPayload = Result<Vec<(String, Held)>, LeftOut>;
+
+/// The data of an event the model holds none of. It holds the record of all
+/// the fields a schema declares or no record, so one field of no form leaves
+/// out the others with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    /// Each field in the schema's order, with why it has no form where it has
+    /// none.
+    fields: Vec<(String, Option<Unheld>)>,
+    /// The first of them that has none, and why.
+    cause: (String, Unheld),
+}
+
+impl LeftOut {
+    /// The field that leaves the data out, the first of no form, and why it
+    /// has none.
+    pub fn cause(&self) -> (&str, Unheld) {
+        (&self.cause.0, self.cause.1)
+    }
+
+    /// Whether the schema declares the field `name`, and why the field has no
+    /// form where it has none of its own.
+    pub fn field(&self, name: &str) -> Option<Option<Unheld>> {
+        self.fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, why)| *why)
+    }
+}
+
+/// Each event of `model` whose schema declares fields, by its name, with its
+/// data as the model holds it.
+pub fn event_payloads(model: &SCXMLModel) -> BTreeMap<String, EventPayload> {
     model
         .imported_event_schemas
         .iter()
@@ -913,32 +945,63 @@ pub fn event_payloads(model: &SCXMLModel) -> BTreeMap<String, Option<Vec<(String
                         .find(|(_, imported)| imported.name == schema.name)
                         .and_then(|(alias, _)| model.imported_type_scope.records.get(alias))
                 });
-            let fields: Option<Vec<(String, Held)>> = match record {
-                Some(record) => record
-                    .fields
-                    .iter()
-                    .map(|(id, ty)| held_field(id, ty, &record.scope))
-                    .collect(),
-                None => schema
-                    .fields
-                    .iter()
-                    .map(|field| held_field(&field.id, &field.sce_type, &model.imported_type_scope))
-                    .collect(),
+            let payload = match record {
+                Some(record) => payload_of(
+                    record.fields.iter().map(|(id, ty)| (id.as_str(), ty)),
+                    &record.scope,
+                ),
+                None => payload_of(
+                    schema
+                        .fields
+                        .iter()
+                        .map(|field| (field.id.as_str(), &field.sce_type)),
+                    &model.imported_type_scope,
+                ),
             };
-            (event.clone(), fields)
+            (event.clone(), payload)
         })
         .collect()
 }
 
+/// The data of an event whose schema declares `fields`, each by its id with
+/// its type, read in `scope`, the scope of the document that writes the types.
+fn payload_of<'f>(
+    fields: impl Iterator<Item = (&'f str, &'f ValueType)>,
+    scope: &TypeScope,
+) -> EventPayload {
+    let read: Vec<(String, Result<Held, Unheld>)> = fields
+        .map(|(id, ty)| (id.to_string(), held_field(id, ty, scope)))
+        .collect();
+    let cause = read
+        .iter()
+        .find_map(|(id, held)| held.as_ref().err().map(|why| (id.clone(), *why)));
+    match cause {
+        Some(cause) => Err(LeftOut {
+            fields: read
+                .into_iter()
+                .map(|(id, held)| (id, held.err()))
+                .collect(),
+            cause,
+        }),
+        None => Ok(read
+            .into_iter()
+            .filter_map(|(id, held)| Some((id, held.ok()?)))
+            .collect()),
+    }
+}
+
 /// What the field `id` of an event's data holds, its type `ty` read in
-/// `scope`, the scope of the document that writes the type: nothing of a kind
-/// the model holds no value of, and nothing under a name TLA+ has no
-/// identifier of.
-fn held_field(id: &str, ty: &ValueType, scope: &TypeScope) -> Option<(String, Held)> {
-    held(ty, scope)
-        .ok()
-        .filter(|_| is_tla_identifier(id))
-        .map(|held| (id.to_string(), held))
+/// `scope`, or why the model holds nothing of it: a kind it holds no value
+/// of, or a name TLA+ has no identifier of.
+fn held_field(id: &str, ty: &ValueType, scope: &TypeScope) -> Result<Held, Unheld> {
+    let held = held(ty, scope)?;
+    if is_tla_identifier(id) {
+        Ok(held)
+    } else {
+        Err(Unheld::Kind(
+            "a value under a name no record of TLA+ holds a field by",
+        ))
+    }
 }
 
 /// The events of `model` whose data its model holds (docs/adr/0156, D17):
@@ -1003,7 +1066,7 @@ pub fn events_with_data(model: &SCXMLModel) -> Vec<String> {
     let lent = crate::forge::lent::lent_fields(model);
     let mut events: BTreeSet<String> = payloads
         .into_iter()
-        .filter_map(|(event, fields)| fields.map(|_| event))
+        .filter_map(|(event, payload)| payload.ok().map(|_| event))
         .filter(|event| !lent.contains_key(event))
         .collect();
     events.extend(one_values);
@@ -1013,6 +1076,35 @@ pub fn events_with_data(model: &SCXMLModel) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/adr/0156, D17: the model holds an event's data whole or not at
+    /// all, so where a field has no form each field the schema declares is
+    /// left out, one of no form with why it has none, and the first of them
+    /// is the cause. Turns red if a field is left out unsaid, a name no record
+    /// of TLA+ holds is held, or data of no such field is left out.
+    #[test]
+    fn an_event_s_data_is_held_whole_or_each_field_says_why_not() {
+        let scope = TypeScope::default();
+        let flag = ValueType::Scalar(SceType::Bool);
+        let real = ValueType::Scalar(SceType::Float64);
+        let text = ValueType::Scalar(SceType::String);
+        assert_eq!(
+            payload_of([("ready", &flag)].into_iter(), &scope),
+            Ok(vec![("ready".to_string(), Held::Boolean)])
+        );
+        let fields = [
+            ("ready", &flag),
+            ("note", &text),
+            ("level", &real),
+            ("IF", &flag),
+        ];
+        let left_out = payload_of(fields.into_iter(), &scope).expect_err("a text of no bound");
+        assert_eq!(left_out.cause(), ("note", Unheld::Kind(UNBOUNDED_TEXT)));
+        assert_eq!(left_out.field("ready"), Some(None));
+        assert_eq!(left_out.field("level"), Some(Some(Unheld::Real)));
+        assert!(matches!(left_out.field("IF"), Some(Some(Unheld::Kind(_)))));
+        assert_eq!(left_out.field("gone"), None);
+    }
 
     /// docs/adr/0207, D1: a map or a set whose type names a comparison is
     /// walked in that order, which the model holds none in, so it is named;

@@ -40,7 +40,7 @@ use sce_rust_regexp::{Expanded, Step, Test};
 use crate::forge::expr::{
     BinOp, CheckedOp, ConcatOperand, ExprKind, TypedExpr, UnaryOp, MEMBER_READ,
 };
-pub use crate::forge::held_kinds::{enum_identity, held, record_identity, Unheld};
+pub use crate::forge::held_kinds::{enum_identity, held, record_identity, LeftOut, Unheld};
 use crate::forge::model::EnumModel;
 use crate::forge::normal_form::{Formed, NormalForm};
 use crate::forge::ring_ops::{LatticeOp, OverflowRule, RingOp, TotalOp};
@@ -388,10 +388,10 @@ impl Computation {
         match self {
             Computation::Data(id) => reading.variables.get(id).cloned(),
             Computation::Payload { field, .. } => reading
-                .payload
+                .payload_held()
                 .and_then(|payload| payload.field(field))
                 .cloned(),
-            Computation::PayloadRecord(_) => reading.payload.map(|payload| Held::Record {
+            Computation::PayloadRecord(_) => reading.payload_held().map(|payload| Held::Record {
                 alias: payload.schema.to_string(),
                 identity: payload.identity.to_string(),
                 fields: payload.fields.to_vec(),
@@ -792,6 +792,15 @@ impl<'p> Payload<'p> {
     }
 }
 
+/// What an event whose schema declares fields carries, as the model holds it.
+#[derive(Debug, Clone, Copy)]
+pub enum Carried<'p> {
+    /// The record of its schema's fields.
+    Held(Payload<'p>),
+    /// Nothing: a field of the schema has no form.
+    LeftOut(&'p LeftOut),
+}
+
 /// A variable a `<foreach>` binds in its body, as an expression of the body
 /// reads it: the term the model's fold names it by, and its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -871,7 +880,7 @@ pub struct Reading<'r> {
     pub inputs: &'r [String],
     /// The event's data, where the expression stands on a transition whose
     /// event's schema declares fields.
-    pub payload: Option<Payload<'r>>,
+    pub payload: Option<Carried<'r>>,
     /// How the origin of the event being processed is read from it
     /// (`_event.origin`), where the model's events carry one
     /// (docs/adr/0214, the amendment of 2026-12-09, S15).
@@ -893,6 +902,16 @@ pub struct Reading<'r> {
     /// The calls of the expression that hand an algorithm a value the
     /// document keeps ([`NO_STATE_CALLS`] where it makes none).
     pub state: StateCalls<'r>,
+}
+
+impl<'r> Reading<'r> {
+    /// The event's data, where the model holds it.
+    fn payload_held(&self) -> Option<Payload<'r>> {
+        match self.payload {
+            Some(Carried::Held(payload)) => Some(payload),
+            Some(Carried::LeftOut(_)) | None => None,
+        }
+    }
 }
 
 /// Why an expression has no computation here.
@@ -1112,15 +1131,7 @@ fn named(name: &str, reading: &Reading<'_>) -> Result<Computation, Untranslated>
 fn state_argument(arg: &StateArg, reading: &Reading<'_>) -> Result<Computation, Untranslated> {
     let value = match arg.code {
         'n' => return Ok(Computation::Absent),
-        'p' => match reading.payload {
-            Some(payload) => Computation::PayloadRecord(payload.record.to_string()),
-            None => {
-                return Err(why(format!(
-                    "`{}` reads no event's data the model holds",
-                    crate::forge::event_schema_check::EVENT_DATA_PATH
-                )))
-            }
-        },
+        'p' => event_data(reading)?,
         // A name, however it is parenthesised.
         _ => named(
             arg.written
@@ -1241,6 +1252,72 @@ fn width_of(node: &TypedExpr) -> Result<Width, Untranslated> {
     })
 }
 
+/// A value of no form, in the words that name its kind.
+pub fn unheld_words(unheld: Unheld) -> String {
+    match unheld {
+        Unheld::Real => "a binary floating number, which the model holds no form of".to_string(),
+        Unheld::Decimal => "a decimal, whose form no translation writes yet".to_string(),
+        Unheld::Inductive => {
+            "a value of a recursive type, whose form no translation writes yet".to_string()
+        }
+        Unheld::Kind(reason) => reason.to_string(),
+    }
+}
+
+/// Why the data of an event is left out of the model: the field of no form.
+fn left_out_words(left_out: &LeftOut) -> String {
+    let (field, unheld) = left_out.cause();
+    format!(
+        "the model holds none of the event's data, whose field `{field}` holds {}",
+        unheld_words(unheld)
+    )
+}
+
+/// The event's data read whole, `_event.data`.
+fn event_data(reading: &Reading<'_>) -> Result<Computation, Untranslated> {
+    let data = crate::forge::event_schema_check::EVENT_DATA_PATH;
+    match reading.payload {
+        Some(Carried::Held(payload)) => Ok(Computation::PayloadRecord(payload.record.to_string())),
+        Some(Carried::LeftOut(left_out)) => Err(why(format!(
+            "`{data}` is not held: {}",
+            left_out_words(left_out)
+        ))),
+        None => Err(why(format!(
+            "`{data}` reads no event's data the model holds"
+        ))),
+    }
+}
+
+/// The field `name` of the event's data. One its schema declares and the model
+/// leaves out is refused by the kind that has no form, its own or that of the
+/// field it is left out with.
+fn event_field(name: &str, reading: &Reading<'_>) -> Result<Computation, Untranslated> {
+    let data = crate::forge::event_schema_check::EVENT_DATA_PATH;
+    let undeclared = || {
+        Err(why(format!(
+            "`{data}.{name}` reads no field of the event's data the model holds"
+        )))
+    };
+    match reading.payload {
+        Some(Carried::Held(payload)) if payload.field(name).is_some() => Ok(Computation::Payload {
+            record: payload.record.to_string(),
+            field: name.to_string(),
+        }),
+        Some(Carried::LeftOut(left_out)) => match left_out.field(name) {
+            Some(Some(unheld)) => Err(why(format!(
+                "`{data}.{name}` holds {}",
+                unheld_words(unheld)
+            ))),
+            Some(None) => Err(why(format!(
+                "`{data}.{name}` is not held: {}",
+                left_out_words(left_out)
+            ))),
+            None => undeclared(),
+        },
+        Some(Carried::Held(_)) | None => undeclared(),
+    }
+}
+
 /// A member: the event's data or a field of it, a variant of an enum, the
 /// turn's instant, a field of a record, a union's tag or a field of its case,
 /// or the value of an optional value.
@@ -1290,24 +1367,11 @@ fn member(
             };
         }
         if path == data {
-            return match reading.payload {
-                Some(payload) => Ok(Computation::PayloadRecord(payload.record.to_string())),
-                None => Err(why(format!(
-                    "`{data}` reads no event's data the model holds"
-                ))),
-            };
+            return event_data(reading);
         }
     }
     if crate::forge::expr::dotted_path(object).as_deref() == Some(data) {
-        return match reading.payload {
-            Some(payload) if payload.field(property).is_some() => Ok(Computation::Payload {
-                record: payload.record.to_string(),
-                field: property.to_string(),
-            }),
-            _ => Err(why(format!(
-                "`{data}.{property}` reads no field of the event's data the model holds"
-            ))),
-        };
+        return event_field(property, reading);
     }
     if let ExprKind::Ident(alias) = &object.kind {
         if let Some(model) = reading
@@ -1568,7 +1632,7 @@ fn object_place(value: &Computation, reading: &Reading<'_>) -> Option<Place> {
         Computation::Value(inner) | Computation::Present(inner) => object_place(inner, reading),
         Computation::Data(id) => Some(Place::variable(id)),
         Computation::Payload { field, .. } => reading
-            .payload
+            .payload_held()
             .map(|payload| Place::field(payload.identity, field)),
         Computation::Field(holder, field)
         | Computation::CaseField {
@@ -2510,12 +2574,12 @@ mod tests {
             unheld: &unheld,
             viewed: &NO_VIEWS,
             inputs: &[],
-            payload: Some(Payload {
+            payload: Some(Carried::Held(Payload {
                 fields: &fields,
                 record: "DocData1",
                 schema: "Entry",
                 identity: "Entry",
-            }),
+            })),
             origin: None,
             states: &states,
             enums: &enums,
@@ -2592,6 +2656,70 @@ mod tests {
         assert_eq!(
             state_argument(&arg('v', "gone", record()), &reading),
             Err(why("`gone` is no <data> of the document"))
+        );
+    }
+
+    /// docs/adr/0156, D17: a name an event's schema does not declare is no
+    /// field, whether the model holds the event's data, leaves it out or the
+    /// event carries none, and the data left out is refused whole by the field
+    /// that leaves it out. Turns red if a name of no field is told a kind, or
+    /// the data left out is read as an event's that has none.
+    #[test]
+    fn a_name_no_schema_declares_is_no_field_of_the_event_s_data() {
+        let model = {
+            let path = format!(
+                "{}/tests/fixtures/static_datamodel/formal_model.scxml",
+                crate::PACKAGE_DIR
+            );
+            crate::parser::SCXMLParser::new()
+                .parse_file_text(
+                    r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                            version="1.0" datamodel="sce-static" initial="a">
+                        <sce:import kind="event-schema" src="event_counted.scxml" as="Counted"/>
+                        <state id="a"/>
+                    </scxml>"#,
+                    &path,
+                )
+                .expect("the document is valid")
+        };
+        let payloads = crate::forge::held_kinds::event_payloads(&model);
+        let left_out = payloads["counted.sent"]
+            .as_ref()
+            .expect_err("a list of a lower count");
+        let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
+        let (enums, algorithms) = (BTreeMap::new(), Callees::new());
+        let types = TypeScope::default();
+        let fields = [("hops".to_string(), Held::Boolean)];
+        let held = Carried::Held(Payload {
+            fields: &fields,
+            record: "DocData1",
+            schema: "Counted",
+            identity: "Counted",
+        });
+        let read = |text: &str, payload: Option<Carried<'_>>| {
+            let reading = Reading {
+                payload,
+                ..bare_reading(&variables, &unheld, &states, &enums, &algorithms, &types)
+            };
+            let expr = crate::forge::expr::parse_to_ast(text).expect("a member");
+            computation(&expr, &reading)
+        };
+        for payload in [None, Some(held), Some(Carried::LeftOut(left_out))] {
+            assert_eq!(
+                read("_event.data.gone", payload),
+                Err(why(
+                    "`_event.data.gone` reads no field of the event's data the model holds"
+                )),
+                "{payload:?}"
+            );
+        }
+        assert_eq!(
+            read("_event.data", Some(Carried::LeftOut(left_out))),
+            Err(why(
+                "`_event.data` is not held: the model holds none of the event's data, whose \
+                 field `kept` holds a list of a lower count, whose form (docs/adr/0156, D17) no \
+                 translation writes yet"
+            ))
         );
     }
 

@@ -54,8 +54,8 @@ use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::event_descriptor::EventDescriptor;
 use crate::forge::delay_count::{DelayCount, DelayUnit};
 use crate::forge::error::{ForgeError, Located, SourceLocation};
-use crate::forge::held_kinds::event_payloads;
 pub(super) use crate::forge::held_kinds::is_tla_identifier;
+use crate::forge::held_kinds::{event_payloads, EventPayload};
 pub use crate::forge::held_kinds::{events_with_data, Held, HeldCase, Width};
 use crate::forge::model::{ExploredOrigins, ExploredValues, FieldStart, RecordFieldInit};
 use crate::forge::narrowing::{self, Writes};
@@ -74,8 +74,8 @@ use super::lift_text;
 use super::named_operator::{defining, NamedOperator};
 pub use super::semantics::SEMANTICS_MODULES;
 use super::static_terms::{
-    self, At, Computation, Local, Locals, Operation, Payload, Printed, Printer, Unheld,
-    Untranslated, INSTANT_DATA,
+    self, At, Carried, Computation, LeftOut, Local, Locals, Operation, Payload, Printed, Printer,
+    Unheld, Untranslated, INSTANT_DATA,
 };
 use super::text_forms::{self, Gathered, SentField, SentTo, Site, Written};
 use super::FormalError;
@@ -2791,9 +2791,8 @@ struct StaticData {
     /// The id of every state.
     states: BTreeSet<String>,
     /// Each event whose schema declares fields, by its name: the kind of each
-    /// field in the schema's order, or none where a field has no form the
-    /// model holds or a name no record of TLA+ holds.
-    payloads: BTreeMap<String, Option<Vec<(String, Held)>>>,
+    /// field in the schema's order, or why the model holds none of its data.
+    payloads: BTreeMap<String, EventPayload>,
     /// Each algorithm the document imports, by the alias it calls it by: the
     /// operator its body is written as, or why it has none
     /// ([`Writer::read_algorithms`]). None before they are read.
@@ -2827,7 +2826,7 @@ impl StaticData {
     /// none.
     fn event_data(&self, name: &str) -> String {
         match self.payloads.get(name) {
-            Some(Some(fields)) => record_type(fields),
+            Some(Ok(fields)) => record_type(fields),
             _ => "UNIT".to_string(),
         }
     }
@@ -5154,7 +5153,7 @@ impl<'m> Writer<'m> {
             self.values.payloads = statics
                 .payloads
                 .iter()
-                .filter_map(|(event, fields)| Some((event.clone(), fields.clone()?)))
+                .filter_map(|(event, fields)| Some((event.clone(), fields.clone().ok()?)))
                 .collect();
         }
         let tags: Vec<String> = self
@@ -5382,7 +5381,7 @@ impl<'m> Writer<'m> {
                     .iter()
                     .filter(|(name, _)| self.events.contains(name.as_str()))
                 {
-                    if let Some(fields) = fields.as_ref().filter(|fields| !fields.is_empty()) {
+                    if let Some(fields) = fields.as_ref().ok().filter(|fields| !fields.is_empty()) {
                         let event = tla_string(&event_tag(name));
                         let carried = Held::Record {
                             alias: name.clone(),
@@ -6893,7 +6892,7 @@ impl<'m> Writer<'m> {
                 .statics
                 .as_ref()
                 .and_then(|statics| statics.payloads.get(&given.name));
-            let Some(Some(fields)) = fields else {
+            let Some(Ok(fields)) = fields else {
                 continue;
             };
             for data in given.values.iter().filter_map(read) {
@@ -7319,11 +7318,11 @@ impl<'m> Writer<'m> {
                 }
                 vec!["UNIT".to_string()]
             }
-            Some(None) => {
+            Some(Err(_)) => {
                 self.refuse(PLACE, Construct::OutsideUnheld(name.to_string()));
                 return;
             }
-            Some(Some(fields)) => {
+            Some(Ok(fields)) => {
                 let Some(given) = given else {
                     self.refuse(PLACE, Construct::OutsideData(name.to_string()));
                     return;
@@ -7895,16 +7894,15 @@ impl<'m> Writer<'m> {
         // until the computation is made, and no longer.
         let outcome = {
             let statics = self.statics.as_ref()?;
-            let event_data: Option<EventData<'_>> =
-                trigger.and_then(|event| match statics.payloads.get(event) {
-                    Some(Some(fields)) => Some(EventData {
-                        fields: fields.as_slice(),
-                        record: payload_record(event, fields, self.carriage),
-                        schema: statics.scope.payload_schema(event).unwrap_or(event),
-                        identity: payload_identity(&statics.scope, event),
-                    }),
-                    _ => None,
-                });
+            let event_data: Option<Result<EventData<'_>, &LeftOut>> = trigger.and_then(|event| {
+                let payload = statics.payloads.get(event)?;
+                Some(payload.as_ref().map(|fields| EventData {
+                    fields: fields.as_slice(),
+                    record: payload_record(event, fields, self.carriage),
+                    schema: statics.scope.payload_schema(event).unwrap_or(event),
+                    identity: payload_identity(&statics.scope, event),
+                }))
+            });
             typed
                 .map_err(|refusal| Untranslated::Why(refusal.to_string()))
                 .and_then(|tree| {
@@ -7913,11 +7911,14 @@ impl<'m> Writer<'m> {
                         unheld: &statics.unheld,
                         viewed: &statics.viewed,
                         inputs: &self.inputs,
-                        payload: event_data.as_ref().map(|data| Payload {
-                            fields: data.fields,
-                            record: data.record.as_str(),
-                            schema: data.schema,
-                            identity: data.identity.as_str(),
+                        payload: event_data.as_ref().map(|carried| match carried {
+                            Ok(data) => Carried::Held(Payload {
+                                fields: data.fields,
+                                record: data.record.as_str(),
+                                schema: data.schema,
+                                identity: data.identity.as_str(),
+                            }),
+                            Err(left_out) => Carried::LeftOut(left_out),
                         }),
                         origin,
                         states: &statics.states,
@@ -9723,11 +9724,11 @@ impl<'m> Writer<'m> {
                 self.refuse(place, Construct::Send(NO_SCHEMA_FIELD));
                 return None;
             }
-            Some(None) => {
+            Some(Err(_)) => {
                 self.refuse(place, Construct::Send(UNHELD_DATA));
                 return None;
             }
-            Some(Some(fields)) => {
+            Some(Ok(fields)) => {
                 let mut values: Vec<(String, Computation)> = Vec::with_capacity(fields.len());
                 let mut whole = true;
                 for pair in &pairs {
@@ -19930,6 +19931,122 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         );
     }
 
+    /// The refusals of a document that reads `read` into the number `n` as the
+    /// event `event` of the schema `schema` arrives, none where it has a model.
+    fn refusals_of_a_read(schema: &str, event: &str, read: &str) -> Vec<String> {
+        let document = static_fixture(&format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="event-schema" src="{schema}" as="Read"/>
+                <datamodel><data id="n" sce:type="uint8" expr="0"/></datamodel>
+                <state id="a">
+                    <transition event="{event}" type="internal">
+                        <assign location="n" expr="{read}"/>
+                    </transition>
+                </state>
+            </scxml>"#
+        ));
+        match write(&document, "doc.scxml", Options::default()) {
+            Ok(_) => Vec::new(),
+            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
+            Err(other) => panic!("{read}: {other:?}"),
+        }
+    }
+
+    /// docs/adr/0156, D17 and docs/adr/0086, section 15: the read of a field an
+    /// event's schema declares as a list of a lower count is refused by that
+    /// kind, as the `<data>` that holds one is, and the same two documents
+    /// with a list of no lower count have a model. Turns red if the refusal
+    /// says that the event has no such field, or if the list of no lower count
+    /// is refused with it.
+    #[test]
+    fn an_event_s_list_of_a_lower_count_is_refused_by_its_kind() {
+        let dir = tempfile::tempdir().expect("a directory of the documents");
+        let refusals = |list: &str| {
+            std::fs::write(
+                dir.path().join("items.scxml"),
+                format!(
+                    r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                            version="1.0" sce:kind="event-schema" name="items"
+                            sce:event-name="items">
+                        <datamodel>
+                            <data id="items" sce:type="{list}" sce:direction="in"/>
+                        </datamodel>
+                    </scxml>"#
+                ),
+            )
+            .expect("the schema is written");
+            let path = dir.path().join("lower_ev.scxml");
+            let path = path.to_str().expect("a path of UTF-8");
+            let mut model = SCXMLParser::new()
+                .parse_file_text(
+                    r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                            version="1.0" datamodel="sce-static" name="lower_ev" initial="a">
+                        <sce:import kind="event-schema" src="items.scxml" as="Items"/>
+                        <datamodel>
+                            <data id="n" sce:type="uint8" expr="0" sce:direction="out"/>
+                        </datamodel>
+                        <state id="a">
+                            <transition event="items" type="internal">
+                                <assign location="n" expr="len(_event.data.items)"/>
+                            </transition>
+                        </state>
+                    </scxml>"#,
+                    path,
+                )
+                .expect("the document is valid");
+            crate::analyzer::analyze(&mut model, path);
+            match write(&model, "lower_ev.scxml", Options::default()) {
+                Ok(_) => Vec::new(),
+                Err(FormalError::NoTranslation { refusals, .. }) => refusals,
+                Err(other) => panic!("{list}: {other:?}"),
+            }
+        };
+        let lower = refusals("list&lt;uint8&gt;[1..4]");
+        assert!(
+            matches!(lower.as_slice(), [said] if said.contains(
+                "`_event.data.items` holds a list of a lower count, whose form \
+                 (docs/adr/0156, D17) no translation writes yet"
+            )),
+            "{lower:#?}"
+        );
+        assert_eq!(refusals("list&lt;uint8&gt;[4]"), Vec::<String>::new());
+    }
+
+    /// docs/adr/0156, D17: one field of no form leaves an event's data out of
+    /// the model whole, so the read of any other field, and of the data as one
+    /// value, names the field that does and its kind. Turns red if a field
+    /// that has a form is refused as one the schema does not declare, or the
+    /// refusal names no cause.
+    #[test]
+    fn a_field_left_out_with_another_is_refused_by_the_other_s_kind() {
+        for (schema, event, read, cause) in [
+            (
+                "event_counted.scxml",
+                "counted.sent",
+                "_event.data.hops",
+                "`kept` holds a list of a lower count, whose form (docs/adr/0156, D17) no \
+                 translation writes yet",
+            ),
+            (
+                "schema_reading.scxml",
+                "reading.taken",
+                "_event.data.sensor",
+                "`value` holds a binary floating number, which the model holds no form of",
+            ),
+        ] {
+            let found = refusals_of_a_read(schema, event, read);
+            let expected = format!(
+                "`{read}` is not held: the model holds none of the event's data, whose field \
+                 {cause}"
+            );
+            assert!(
+                matches!(found.as_slice(), [said] if said.contains(&expected)),
+                "missing {expected:?} in {found:#?}"
+            );
+        }
+    }
+
     /// docs/adr/0115, D15 and docs/adr/0108, D5: an event from outside whose
     /// data holds a list is given as each record the exploration names, the
     /// list the sequence of its elements, and a loop over that list walks the
@@ -21673,7 +21790,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             let level = statics
                 .payloads
                 .get("batch.item")
-                .and_then(|fields| fields.as_ref())
+                .and_then(|fields| fields.as_ref().ok())
                 .and_then(|fields| fields.iter().find(|(id, _)| id == "level"))
                 .map(|(_, held)| held.clone());
             assert_eq!(
@@ -21741,7 +21858,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         let fields = statics
             .payloads
             .get("batch.sent")
-            .and_then(|fields| fields.as_ref())
+            .and_then(|fields| fields.as_ref().ok())
             .expect("the data of batch.sent is held");
         let field = |id: &str| {
             fields

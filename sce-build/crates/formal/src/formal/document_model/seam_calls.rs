@@ -579,7 +579,7 @@ impl<'m> Writer<'m> {
             .statics
             .as_ref()
             .and_then(|statics| statics.payloads.get(done_event))
-            .and_then(Option::as_ref)
+            .and_then(|payload| payload.as_ref().ok())
             .cloned()
             .unwrap_or_default();
         let record = completion.iter().find_map(|(name, held)| match held {
@@ -1142,7 +1142,7 @@ impl<'m> Writer<'m> {
                 .statics
                 .as_ref()
                 .and_then(|statics| statics.payloads.get(&done_event))
-                .and_then(Option::as_ref)
+                .and_then(|payload| payload.as_ref().ok())
                 .is_some_and(|fields| {
                     let mut named: Vec<&str> =
                         fields.iter().map(|(field, _)| field.as_str()).collect();

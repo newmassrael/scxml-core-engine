@@ -57,7 +57,7 @@ use crate::model::SCXMLModel;
 
 use super::document_model::{fitted_value, is_tla_identifier, record_type, Held, TlaForm, Width};
 use super::static_terms::{
-    self, At, Computation, Local, Locals, Printed, Printer, Reading, Unheld, Untranslated,
+    self, At, Computation, Local, Locals, Printed, Printer, Reading, Untranslated,
 };
 use super::text_forms::{Summaries, Summary};
 
@@ -581,14 +581,7 @@ fn kind_of(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, String> {
     if let Some(kind) = collection_named(ty) {
         return Err(unwritten(kind.to_string()));
     }
-    let held = static_terms::held(ty, scope).map_err(|unheld| match unheld {
-        Unheld::Real => "a binary floating number, which the model holds no form of".to_string(),
-        Unheld::Decimal => "a decimal, whose form no translation writes yet".to_string(),
-        Unheld::Inductive => {
-            "a value of a recursive type, whose form no translation writes yet".to_string()
-        }
-        Unheld::Kind(reason) => reason.to_string(),
-    })?;
+    let held = static_terms::held(ty, scope).map_err(static_terms::unheld_words)?;
     match held.collection() {
         Some(kind) => Err(unwritten(kind.to_string())),
         None => Ok(held),
