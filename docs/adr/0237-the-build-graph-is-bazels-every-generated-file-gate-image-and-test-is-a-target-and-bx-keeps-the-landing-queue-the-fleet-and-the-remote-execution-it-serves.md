@@ -791,6 +791,29 @@ its directory nor its cache can pass the ten, and one alone does not say that th
 What the module holds is kept for its other user: ADR 0238 builds the generator and the verdict of a deployment's seams
 with it. No landing is judged by the trees themselves.
 
+**9. Read since, on 2026-12-28.** Points 1 to 8 stand as they were written. These figures are newer, and two of them
+answer point 7.
+
+| `cargo check` of the workspace, eight cores given | Took, s | Processor time, s | Cores used |
+|---|---|---|---|
+| From empty, three commands, in a landing | 637 | 1,703 | 2.7 |
+| From empty, three commands, nothing answered by a cache | 837 | 1,959 | 2.3 |
+| From empty, one command, the same | 575 | 2,049 | 3.6 |
+| One command after a line of the emitter, the same | 364 | 1,273 | 3.5 |
+
+- **They are not readings of eight cores really given.** The machines were shared: some process of the second run
+  waited for a core 31.6% of the time, and of the third 23.4%. So the first of the two figures that open step (d) is
+  not decided by them. The three commands are over ten minutes and the one is under it, each read once.
+- **The gate runs one command now,** the first point of 8 (ADR 0196, the amendment of 2026-12-28 on that command). What
+  that point says of the four checks holds, and is not all: one command also has the check of a library beside the
+  check of it with its unit tests, and at its peak it did.
+- **The model of point 5 is too high after a change.** A build script links no judge in the tree these readings are of
+  (ADR 0245). On one core it took 1,897 s from empty, where the model has 2,091 for that tree, and 768 after a line of
+  the emitter, where it has 1,135. The first is the better agreement. The table of point 5 is of the tree before.
+- **The chain after a line of the emitter** is the emitter's build (84 s), the commands that generate (13), the build
+  script of `sce-rust-scenarios` (102) and the check of that crate (70). A generation is the longest link of it, and
+  the generator is in its key, so nothing answers for it, under Bazel or under cargo.
+
 ## References
 
 - Andrey Mokhov, Neil Mitchell, Simon Peyton Jones, "Build Systems a la Carte", Proc. ACM Program. Lang. 2 (ICFP 2018);

@@ -1198,3 +1198,36 @@ and be a list of some dozens of names to keep true with every change of a depend
 
 **What holds it.** `every_package_of_the_generator_is_built_alike`, which holds this table beside those of the generator
 and of the profiles.
+
+## Amendment (2026-12-28): the emitter is not cut further
+
+The amendment of 2026-12-27 on the second landing has the layers of `sce-gen-emit` cut from each other afterwards. The
+next cut was written, on a branch: what every printer uses, the mesh and the records leave the emitter, which keeps
+about two thirds of its source. It was to be finished if the emitter's one compile was the longest part of the time a
+check of the workspace takes after a line of it.
+
+**It is not.** Read on 2026-12-28 with `scripts/measure_compile_peaks.py`, eight cores given on a shared machine and a
+compile cache that answered nothing, after one line added to `emit/src/forge/generator.rs`. The check took 364 s, and
+this is its longest chain:
+
+| What | Seconds |
+|---|---|
+| The build of `sce-gen-emit` for the build scripts | 84 |
+| The commands that generate, and the compile of the script | 17 |
+| The build script of `sce-rust-scenarios` | 102 |
+| The check of `sce-rust-scenarios` | 70 |
+| The check of `sce-rust-tests` with its unit tests, after 26 s of others | 45 |
+
+A third off the first is 28 s of the 364, and that at best. From an empty directory the emitter's build is 76 s, behind
+112 of the core. So the branch is given up, at 9ea07c0714, and nothing of it is taken: about half of the places it moves
+in tests and pages name a file that only the cut makes.
+
+**What opens it again.** A reading in which the emitter's build is the longest link after a line of it. The script above
+it is a generation of each static machine, so that is what to shorten first.
+
+**Read for the cuts that landed.** D6 asks for a build from nothing and for what one line builds again. On one core, in
+processor seconds, with a build script that links no judge: 1,897 from nothing, 1,009 after a line of the core's
+`parser.rs`, 768 after one of the emitter, 821 after one of the Rust runtime. Before that step the last three were
+1,679, 1,406 and 1,571. The two are not one comparison: a compile cache took part in both, the crates from outside the
+workspace were at another level, and the scripts themselves became shorter in between. The step alone accounts for about
+33 s of the difference after a line of the emitter, by the crates it no longer builds.
