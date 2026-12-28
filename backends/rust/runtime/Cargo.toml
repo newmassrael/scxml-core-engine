@@ -48,10 +48,13 @@ default = ["std", "http-send", "macrostep-diagnostics", "log"]
 # built for its own target by a command that selects it alone, and Cargo
 # unifies features only across the packages one command builds.
 #
+# `thiserror`: the script engine seam's error is written with it, and nothing of
+# the bare-metal profile is.
+#
 # `libc`: the program of a test suite moves the standard streams of its process
 # out of reach of the system adapter it links (`test`, docs/adr/0247, D5), which
 # the standard library has no call for.
-std = ["sce-portable-bytes/alloc", "bounded-inbox", "dep:sce-json-text", "sce-json-text/alloc", "dep:libc"]
+std = ["sce-portable-bytes/alloc", "bounded-inbox", "dep:sce-json-text", "sce-json-text/alloc", "dep:thiserror", "dep:libc"]
 
 # The bare-metal profile's inbox (docs/adr/0084): `BoundedInbox`, which a
 # deployment declares in a `static`, and `Engine::attach_inbox`, which hands
@@ -263,16 +266,15 @@ record-cbor = ["std", "sce-forge-runtime/alloc"]
 # feature does not compile it and its image carries none of its globals.
 log = { workspace = true, optional = true }
 # `thiserror` is consumed only inside `pub mod scripting` (gated to
-# `cfg(feature = "std")`). `default-features = false` drops the
-# crate's `std` feature so a `--no-default-features --target=thumbv7em-none-eabihf`
-# build does not pull `thiserror`'s `extern crate std` into the dependency
-# tree — bare-metal MCU targets have no `std` to resolve. Declared directly
-# (not via `workspace.dependencies`) because the workspace dep declares
+# `cfg(feature = "std")`), so it is optional and asked for by `std`: a
+# bare-metal build compiles neither it nor its derive. The derive writes
+# `core::error::Error`, so the crate's own `std` feature is left off. Declared
+# directly (not via `workspace.dependencies`) because the workspace dep declares
 # the crate without an inline `default-features` toggle and a local
 # `default-features = false` override on a workspace dep is silently
 # ignored by Cargo (`workspace = true` requires the workspace declaration
 # to opt out of defaults). The version string mirrors workspace policy.
-thiserror = { version = "2.0", default-features = false }
+thiserror = { version = "2.0", default-features = false, optional = true }
 # Fixed-capacity collections for the profile without `std`. Not optional:
 # Cargo can turn a dependency on with a feature but not with the absence of
 # one, and the bare-metal profile is that absence. `sce-portable-bytes` below
