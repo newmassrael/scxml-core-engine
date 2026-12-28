@@ -44,10 +44,12 @@
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
     # What the lane hands the run inside: the casefiles or the slice of one a round
-    # job runs and when the job started, and for the selection, the change set
-    # and the switch that only names what it chose.
+    # job runs, when the job started, and where it leaves its verdicts and of which
+    # run they are, and for the selection, the change set and the switch that only
+    # names what it chose.
     "container_env": ["SCE_MUTATION_ROUNDS", "SCE_MUTATION_SHARD",
-                      "SCE_MUTATION_JOB_STARTED", "SCE_MUTATION_ROUNDS_DRY_RUN",
+                      "SCE_MUTATION_JOB_STARTED", "SCE_MUTATION_VERDICTS",
+                      "SCE_KEPT_RUNS_AT", "SCE_MUTATION_ROUNDS_DRY_RUN",
                       "SCE_GATE_CHANGED_FILE"],
     "runner_workflow": True,
     "narrows": "the workflow is unfiltered so CI starts it on every push; "
@@ -75,8 +77,8 @@
     "audited_after_landing": "one build and one test run per mutation case "
                              "its change set reaches, so its cost has no "
                              "bound in the tree; mutation-rounds.yml "
-                             "shards it and the weekly sweep runs the "
-                             "corpus whole",
+                             "shards it and each night judges what "
+                             "waited longest",
     # The harness itself. The gate invokes `scripts/mutate` twice — once
     # to ask a casefile what it declares, once to run the round — so an
     # edit to it changes every verdict this lane produces. It was not
@@ -86,6 +88,9 @@
     # The cost model, because the gate sizes every job from it and judges
     # every job's duration against it: an edit to a runner's row changes
     # how many jobs the lane schedules and which of them turn red.
+    #
+    # The page, because the lane takes from it which casefiles a night judges and
+    # in which jobs, and the gate writes to it what each round ended with.
     #
     # And the lockfile: a change to it moves every tree a `<tree>:<path>`
     # target names (docs/adr/0097), so it selects the rounds that mutate one.
@@ -102,7 +107,8 @@
     #
     # And the image the rounds run in, and the installer of the rev-pinned
     # validator the gate runs there.
-    "extra": ["scripts/mutate", "scripts/lib/mutation_rounds_cost.sh", "Cargo.lock",
+    "extra": ["scripts/mutate", "scripts/lib/mutation_rounds_cost.sh",
+              "scripts/lib/mutation_page.py", "scripts/lib/kept_runs.py", "Cargo.lock",
               "scripts/prepare_ctest_tree.sh",
               "scripts/lib/compile_showing_warnings.sh",
               "tools/ci-images/host/**", "scripts/install_mnemosyne_cli.sh",

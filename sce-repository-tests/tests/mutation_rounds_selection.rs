@@ -154,8 +154,8 @@ fn report(stdout: &str) -> BTreeMap<String, String> {
             };
             // A shard count is what stops a round reaching the lane's ceiling,
             // so it has to be a number a job can be expanded from. Zero is the
-            // dangerous spelling: `for (shard = 1; shard <= 0; ...)` emits no
-            // job at all, and a casefile that quietly stops being run is the
+            // dangerous spelling: a casefile of no jobs is in no
+            // matrix, and a casefile that quietly stops being run is the
             // absent verdict this whole lane exists to end.
             let count: usize = shards.parse().unwrap_or_else(|_| {
                 panic!("⚠ the shard column of {casefile:?} is not a number: {shards:?}")
@@ -892,15 +892,13 @@ fn a_casefile_too_large_for_one_job_is_expanded_into_all_of_them() {
 /// What it must not do is lose the rest. Every selected casefile is either in
 /// the matrix or in `deferred`, which is what the annotation and the summary
 /// are written from — a deferred casefile that nothing mentions is an absent
-/// verdict that reads as green. And the cap is for a PUSH: a dispatch and the
-/// weekly clock run what they are asked in groups no push waits behind, and a
-/// pull request has a group of its own, so none of the three is cut.
+/// verdict that reads as green. And the cap is for a PUSH: a dispatch runs what
+/// it is asked in a group no push waits behind, and a pull request has a group
+/// of its own, so neither is cut.
 ///
 /// The whole corpus is named explicitly to make a selection past the ceiling,
 /// since the cap keys on the event and not on how the selection was reached.
-/// For the uncapped events it is narrowed to one sweep slice, which is still
-/// past a push's ceiling and is inside the matrix limit the whole corpus is
-/// refused for.
+/// The uncapped events are asked for a part of it (`a_part_of_the_corpus`).
 #[test]
 fn a_push_runs_a_bounded_number_of_jobs_and_names_what_it_left_out() {
     let workflow = fs::read_to_string(repo_root().join(".github/workflows/mutation-rounds.yml"))
@@ -962,14 +960,12 @@ fn a_push_runs_a_bounded_number_of_jobs_and_names_what_it_left_out() {
         "⚠ the step does not say in its log which casefiles it left out:\n{log}"
     );
 
-    let slices = sweep_slices(&env);
-    for event in ["schedule", "workflow_dispatch", "pull_request"] {
+    let part = a_part_of_the_corpus();
+    for event in ["workflow_dispatch", "pull_request"] {
         let uncapped = [
             ("SCE_ROUND_EVENT", event),
             ("SCE_PUSH_ROUND_JOBS", ceiling_text.as_str()),
-            ("SCE_MUTATION_ROUNDS", "all"),
-            ("SCE_SWEEP_SLICES", slices.as_str()),
-            ("SCE_SWEEP_SLICE", "0"),
+            ("SCE_MUTATION_ROUNDS", part.as_str()),
         ];
         let (outputs, log) = lane_selection_with(&script, "", &uncapped);
         assert_eq!(
@@ -1066,140 +1062,114 @@ fn lane_selection_status(
 /// `failure` with every job it does have green.
 const GITHUB_MATRIX_LIMIT: usize = 256;
 
-/// The selection step's `SCE_SWEEP_SLICES`, the number of slices the sweep
-/// cuts the corpus into.
-fn sweep_slices(env: &BTreeMap<String, String>) -> String {
-    let slices = env
-        .get("SCE_SWEEP_SLICES")
-        .unwrap_or_else(|| {
-            panic!(
-                "⚠ the selection step sets no `SCE_SWEEP_SLICES`, so the sweep has \
-                 nothing to cut the corpus by"
-            )
-        })
-        .trim_matches('\'')
-        .to_string();
-    let count: usize = slices
-        .parse()
-        .expect("⚠ `SCE_SWEEP_SLICES` is a whole number of slices");
-    assert!(count > 0, "⚠ a sweep of zero slices runs nothing");
-    slices
+/// Every fifth casefile, by name: more jobs than a push's ceiling, and fewer
+/// than the matrix limit the whole corpus is refused for.
+fn a_part_of_the_corpus() -> String {
+    let part: Vec<String> = casefiles().into_iter().step_by(5).collect();
+    part.join(",")
 }
 
-/// The sweep reaches the whole corpus, a slice at a time, and no slice is a
-/// matrix GitHub refuses to expand.
+/// A night judges what waited longest, inside its minutes and inside what GitHub
+/// expands from one matrix (docs/adr/0251, D3).
 ///
-/// The sweep used to be the whole corpus in one run. GitHub expands at most
+/// The clock used to start the whole corpus in one run. GitHub expands at most
 /// [`GITHUB_MATRIX_LIMIT`] jobs from one matrix, and by 2026-10-18 the corpus
-/// was 401 casefiles in 513 jobs, so from 2026-09-20 every weekly run ended
-/// `failure` with the selection job green and no round job created. No test
-/// asked how big the sweep's matrix was: the one beside this one asserted only
-/// that it was bigger than a push's.
+/// was 401 casefiles in 513 jobs, so from 2026-09-20 every run of the clock ended
+/// `failure` with the selection job green and no round job created. A seventh of
+/// the corpus a day was then more than a day of the shared runners.
 ///
-/// So this drives the selection step once per slice and holds three things:
-/// every slice is inside the limit, no casefile is in two slices, and the
-/// slices together are the corpus — a casefile in no slice would never be swept
-/// and nothing would say so. The clock fires daily, which is what makes
-/// `SCE_SWEEP_SLICES` days one pass over the corpus, so the cron is held to
-/// daily as well. And what the step must not do is let a matrix past the limit
-/// through to the runner: the whole corpus asked for by name is refused, with
-/// the reason in the log.
+/// So this drives the selection step as the clock does, over the page of nothing
+/// and over one that says of a single casefile that it waited longest. How a night
+/// chooses over many nights is `a_night_judges_what_waited_longest`'s. What the
+/// step must not do is let a matrix past the limit through to the runner: the
+/// whole corpus asked for by name is refused, with the reason in the log.
 #[test]
-fn the_weekly_sweep_runs_the_corpus_in_slices_the_platform_can_expand() {
+fn a_night_is_the_step_with_a_page_and_minutes() {
     let workflow = fs::read_to_string(repo_root().join(".github/workflows/mutation-rounds.yml"))
         .expect("read the mutation-rounds workflow");
     let script = run_body(&workflow, "select");
-    let env = step_env(&workflow, "Which casefiles does this change reach");
-    let slices = sweep_slices(&env);
-    let count: usize = slices.parse().expect("checked by sweep_slices");
+    let minutes = workflow
+        .lines()
+        .find_map(|line| line.strip_prefix("  SCE_NIGHT_MINUTES: "))
+        .unwrap_or_else(|| panic!("⚠ the lane names no `SCE_NIGHT_MINUTES`"))
+        .trim_matches('\'')
+        .to_string();
+    let bound: usize = minutes.parse().expect("⚠ a whole number of minutes");
 
     let cron = workflow
         .lines()
         .find_map(|line| line.trim().strip_prefix("- cron: "))
-        .unwrap_or_else(|| panic!("⚠ the workflow carries no `cron:` entry, so nothing sweeps"))
+        .unwrap_or_else(|| panic!("⚠ the workflow carries no `cron:` entry, so there is no night"))
         .trim_matches('\'');
     let fields: Vec<&str> = cron.split_whitespace().collect();
     assert_eq!(
         fields.get(2..),
         Some(&["*", "*", "*"][..]),
-        "⚠ the cron `{cron}` does not fire every day, so {count} slices are not one pass \
-         over the corpus in {count} days"
+        "⚠ the cron `{cron}` does not fire every day, so a night is not one"
     );
 
-    let mut swept: BTreeMap<String, usize> = BTreeMap::new();
-    let mut corpus_jobs = 0;
-    for slice in 0..count {
-        let slice_text = slice.to_string();
-        let sweep = [
+    let dir = tempdir().expect("tempdir");
+    let page = dir.path().join("page.tsv");
+    let night = |rows: &str| {
+        let header = "casefile\tverdict\tat\trun\tcommit\tminutes\tcases\topened\tshard\n";
+        fs::write(&page, format!("{header}{rows}")).expect("write the page");
+        let page = page.to_str().expect("a path in UTF-8");
+        let asked = [
             ("SCE_ROUND_EVENT", "schedule"),
             ("SCE_MUTATION_ROUNDS", "all"),
-            ("SCE_SWEEP_SLICES", slices.as_str()),
-            ("SCE_SWEEP_SLICE", slice_text.as_str()),
+            ("SCE_NIGHT", "true"),
+            ("SCE_NIGHT_PAGE", page),
+            ("SCE_NIGHT_MINUTES", minutes.as_str()),
         ];
-        let (outputs, log) = lane_selection_with(&script, "", &sweep);
-        let jobs = jobs_of(&outputs, &log);
-        assert!(
-            jobs.len() <= GITHUB_MATRIX_LIMIT,
-            "⚠ slice {slice} is {} job(s), past the {GITHUB_MATRIX_LIMIT} GitHub expands \
-             from one matrix, so its run would start no round:\n{log}",
-            jobs.len()
+        let (outputs, log) = lane_selection_with(&script, "", &asked);
+        assert_eq!(
+            outputs.get("night").map(String::as_str),
+            Some("true"),
+            "⚠ the step does not say that this is a night, so nothing makes its page:\n{log}"
         );
-        corpus_jobs += jobs.len();
-        for casefile in jobs.into_iter().flat_map(|job| job.casefiles) {
-            if let Some(other) = swept.insert(casefile.clone(), slice) {
-                assert_eq!(
-                    other, slice,
-                    "⚠ `{casefile}` is in slice {other} and in slice {slice}"
-                );
-            }
+        (jobs_of(&outputs, &log), log)
+    };
+
+    // Of a page that knows nothing, each casefile is priced by the cost model.
+    let (jobs, log) = night("");
+    let model = minutes_of_the_model();
+    let mut planned = 0;
+    let mut opened: BTreeSet<&str> = BTreeSet::new();
+    for job in &jobs {
+        for (place, casefile) in job.casefiles.iter().enumerate() {
+            let (setup, cases) = model[casefile.as_str()];
+            planned += if place == 0 { setup } else { 0 };
+            // The slices of one casefile hold its cases between them.
+            planned += if opened.insert(casefile) { cases } else { 0 };
         }
     }
-    let everything: BTreeSet<String> = casefiles().into_iter().collect();
-    let missed: Vec<&String> = everything
+    assert!(
+        planned <= bound && planned > bound / 2,
+        "⚠ a night of {bound} minutes plans {planned}:\n{log}"
+    );
+    assert!(
+        jobs.len() <= GITHUB_MATRIX_LIMIT,
+        "⚠ {} jobs:\n{log}",
+        jobs.len()
+    );
+
+    // The last by name, which a night that did not read its page would leave out.
+    let corpus = casefiles();
+    let waited = corpus.last().expect("⚠ the corpus is empty");
+    let rows: String = corpus
         .iter()
-        .filter(|casefile| !swept.contains_key(*casefile))
+        .map(|casefile| {
+            let day = if casefile == waited { "01" } else { "02" };
+            format!("{casefile}\tgreen\t2026-12-{day}T00:00:00Z\t1\tcafe\t0\t0\tno\t-\n")
+        })
         .collect();
+    let (jobs, log) = night(&rows);
     assert!(
-        missed.is_empty(),
-        "⚠ {} casefile(s) are in no slice, so the sweep never runs them: {missed:?}",
-        missed.len()
+        jobs.iter().any(|job| job.casefiles.contains(waited)),
+        "⚠ the night leaves out `{waited}`, which waited longest:\n{log}"
     );
 
-    // The clock's own spelling: the day picks the slice, and the step says which.
-    let (outputs, log) = lane_selection_with(
-        &script,
-        "",
-        &[
-            ("SCE_ROUND_EVENT", "schedule"),
-            ("SCE_MUTATION_ROUNDS", "all"),
-            ("SCE_SWEEP_SLICES", slices.as_str()),
-            ("SCE_SWEEP_SLICE", "today"),
-        ],
-    );
-    assert!(
-        log.contains(&format!("of {count} — ")),
-        "⚠ a sweep for `today` does not say which slice it took:\n{log}"
-    );
-    assert!(jobs_of(&outputs, &log).len() <= GITHUB_MATRIX_LIMIT);
-
-    // A slice that does not exist is refused rather than read as some other one.
-    let (succeeded, _, log) = lane_selection_status(
-        &script,
-        "",
-        &[
-            ("SCE_ROUND_EVENT", "workflow_dispatch"),
-            ("SCE_MUTATION_ROUNDS", "all"),
-            ("SCE_SWEEP_SLICES", slices.as_str()),
-            ("SCE_SWEEP_SLICE", slices.as_str()),
-        ],
-    );
-    assert!(
-        !succeeded && log.contains("is not a slice"),
-        "⚠ slice {slices} of {slices} was accepted:\n{log}"
-    );
-
-    // The whole corpus in one run: refused by name while it is past the limit,
-    // and run as one matrix only once it fits.
+    // Everything by name is a matrix GitHub would not expand, and says so here.
     let (succeeded, outputs, log) = lane_selection_status(
         &script,
         "",
@@ -1208,27 +1178,42 @@ fn the_weekly_sweep_runs_the_corpus_in_slices_the_platform_can_expand() {
             ("SCE_MUTATION_ROUNDS", "all"),
         ],
     );
-    // The slices need no fewer jobs than the corpus in one: casefiles of one
-    // suite share a job only inside a slice.
-    if succeeded {
-        assert!(
-            jobs_of(&outputs, &log).len() <= GITHUB_MATRIX_LIMIT.min(corpus_jobs),
-            "⚠ the whole corpus was handed to the runner as one matrix past the limit:\n{log}"
-        );
-    } else {
-        assert!(
-            corpus_jobs > GITHUB_MATRIX_LIMIT,
-            "⚠ the whole corpus, {corpus_jobs} job(s), fits one matrix and was refused:\n{log}"
-        );
-        assert!(
-            log.contains(&format!("at most {GITHUB_MATRIX_LIMIT}")),
-            "⚠ the whole corpus was refused for another reason than its size:\n{log}"
-        );
-        assert!(
-            !outputs.contains_key("matrix"),
-            "⚠ the refused selection still recorded a matrix for the rounds job:\n{log}"
-        );
-    }
+    assert!(
+        !succeeded && log.contains(&format!("at most {GITHUB_MATRIX_LIMIT}")),
+        "⚠ the whole corpus was handed to the runner as one matrix past the limit:\n{log}"
+    );
+    assert!(
+        !outputs.contains_key("matrix"),
+        "⚠ the refused selection still recorded a matrix for the rounds job:\n{log}"
+    );
+}
+
+/// What the gate says of every casefile, a line's columns each.
+fn columns_of_the_corpus() -> Vec<Vec<String>> {
+    let out = gate_shell()
+        .arg("scripts/gates/mutation-rounds.sh")
+        .current_dir(repo_root())
+        .env("SCE_MUTATION_ROUNDS_DRY_RUN", "1")
+        .env("SCE_MUTATION_ROUNDS", "all")
+        .output()
+        .expect("run the gate");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|line| line.split('\t').map(str::to_string).collect())
+        .collect()
+}
+
+/// The minutes the cost model asks for each casefile: the build before the first
+/// case, and its cases.
+fn minutes_of_the_model() -> BTreeMap<String, (usize, usize)> {
+    let number = |column: &String| -> usize { column.parse().expect("⚠ a number of minutes") };
+    columns_of_the_corpus()
+        .iter()
+        .map(|line| {
+            let cases = number(&line[3]) * number(&line[7]);
+            (line[0].clone(), (number(&line[6]), cases))
+        })
+        .collect()
 }
 
 /// The lane configures a CMake tree exactly when the selection needs one.
@@ -1934,7 +1919,7 @@ fn an_event_that_means_everything_is_handed_the_whole_corpus() {
     let missing: Vec<&String> = corpus.iter().filter(|c| !chosen.contains_key(*c)).collect();
     assert!(
         missing.is_empty(),
-        "⚠ `all` left {} of {} casefile(s) unselected, so the weekly sweep would \
+        "⚠ `all` left {} of {} casefile(s) unselected, so whoever asks for all would \
          not reach them: {missing:?}",
         missing.len(),
         corpus.len()
@@ -2085,30 +2070,19 @@ fn casefiles_of_one_suite_share_a_job_up_to_what_it_finishes() {
     let workflow = fs::read_to_string(repo_root().join(".github/workflows/mutation-rounds.yml"))
         .expect("read the mutation-rounds workflow");
     let script = run_body(&workflow, "select");
-    let env = step_env(&workflow, "Which casefiles does this change reach");
-    let slices = sweep_slices(&env);
-    let sweep = [
-        ("SCE_ROUND_EVENT", "schedule"),
-        ("SCE_MUTATION_ROUNDS", "all"),
-        ("SCE_SWEEP_SLICES", slices.as_str()),
-        ("SCE_SWEEP_SLICE", "0"),
+    let part = a_part_of_the_corpus();
+    let asked = [
+        ("SCE_ROUND_EVENT", "workflow_dispatch"),
+        ("SCE_MUTATION_ROUNDS", part.as_str()),
     ];
-    let (outputs, log) = lane_selection_with(&script, "", &sweep);
+    let (outputs, log) = lane_selection_with(&script, "", &asked);
     let jobs = jobs_of(&outputs, &log);
 
-    let out = gate_shell()
-        .arg("scripts/gates/mutation-rounds.sh")
-        .current_dir(repo_root())
-        .env("SCE_MUTATION_ROUNDS_DRY_RUN", "1")
-        .env("SCE_MUTATION_ROUNDS", "all")
-        .output()
-        .expect("run the gate");
-    let report = String::from_utf8_lossy(&out.stdout).into_owned();
+    let corpus = columns_of_the_corpus();
     let mut most: BTreeMap<&str, usize> = BTreeMap::new();
     let mut bounded = 0;
-    for line in report.lines() {
-        let columns: Vec<&str> = line.split('\t').collect();
-        let (casefile, suite) = (columns[0], columns[5]);
+    for columns in &corpus {
+        let (casefile, suite) = (columns[0].as_str(), columns[5].as_str());
         most.insert(casefile, columns[4].parse().expect("a count of cases"));
         if declaration(casefile).bounded {
             bounded += 1;
@@ -2128,7 +2102,7 @@ fn casefiles_of_one_suite_share_a_job_up_to_what_it_finishes() {
     assert!(
         bounded > 0,
         "⚠ no casefile bounds its own test binaries, so nothing here holds that one has its \
-         job alone:\n{report}"
+         job alone"
     );
 
     let mut shared = 0;
@@ -2169,7 +2143,7 @@ fn casefiles_of_one_suite_share_a_job_up_to_what_it_finishes() {
     }
     assert!(
         shared > 0,
-        "⚠ no job of the slice holds two casefiles:\n{log}"
+        "⚠ no job of the part holds two casefiles:\n{log}"
     );
     for (suite, mut held) in open {
         held.sort_unstable();
@@ -2233,11 +2207,67 @@ fn a_tree_that_was_not_put_back_ends_the_job_and_a_red_casefile_does_not() {
     }
 }
 
-/// What the gate handed `scripts/mutate` for each round it ran, and whether it
-/// finished.
+/// What a round ended with is left for the lane's page, a casefile a file, with the
+/// minutes it took (docs/adr/0251, D3).
+///
+/// Turns red if a round that could not run, or that left its tree, is written down
+/// as a verdict; if a casefile no round was begun for is; or if the build before the
+/// job's first case is counted to a casefile behind it.
+#[test]
+fn a_round_leaves_the_page_what_it_ended_with() {
+    let corpus: Vec<String> = casefiles()
+        .into_iter()
+        .filter(|casefile| is_cargo_casefile(casefile) && declared_needs(casefile).is_empty())
+        .take(2)
+        .collect();
+    let named = [corpus[0].as_str(), corpus[1].as_str()];
+    for (status, verdict, rounds) in [
+        (0, "green", 2),
+        (1, "red", 2),
+        (3, "none", 2),
+        (4, "none", 1),
+        (137, "none", 1),
+    ] {
+        let run = round_argv_ending(&named, Some("1/1"), status);
+        let told: Vec<(&str, &str, &str, &str, &str)> = run
+            .rows
+            .iter()
+            .map(|row| {
+                let columns: Vec<&str> = row.split('\t').collect();
+                (columns[0], columns[1], columns[6], columns[7], columns[8])
+            })
+            .collect();
+        let cases = [&corpus[0], &corpus[1]].map(|casefile| declared_case_count(casefile));
+        let cases = cases.map(|count| count.to_string());
+        let wanted = [
+            (named[0], verdict, cases[0].as_str(), "yes", "1/1"),
+            (named[1], verdict, cases[1].as_str(), "no", "1/1"),
+        ];
+        assert_eq!(told, wanted[..rounds], "status {status}:\n{}", run.log);
+
+        // The job began ten minutes before its first round.
+        let minutes: Vec<u64> = run
+            .rows
+            .iter()
+            .map(|row| row.split('\t').nth(5).expect("the minutes"))
+            .map(|column| column.parse().expect("a number of minutes"))
+            .collect();
+        assert!(minutes[0] >= 10, "{minutes:?}\n{}", run.log);
+        assert!(
+            minutes[1..].iter().all(|took| *took < 10),
+            "{minutes:?}\n{}",
+            run.log
+        );
+    }
+}
+
+/// What the gate handed `scripts/mutate` for each round it ran, what it left for
+/// the page, and whether it finished.
 struct RoundArgv {
     ok: bool,
     argv: Vec<String>,
+    /// The rows of the page, by casefile.
+    rows: Vec<String>,
     log: String,
 }
 
@@ -2273,7 +2303,8 @@ fn round_argv(rounds: &[&str], shard: Option<&str>) -> RoundArgv {
     round_argv_ending(rounds, shard, 0)
 }
 
-/// [`round_argv`] where every round ends with `status`.
+/// [`round_argv`] where every round ends with `status`, in a job that began ten
+/// minutes ago.
 fn round_argv_ending(rounds: &[&str], shard: Option<&str>, status: i32) -> RoundArgv {
     let dir = tempdir().expect("tempdir");
     let root = dir.path();
@@ -2309,17 +2340,32 @@ fn round_argv_ending(rounds: &[&str], shard: Option<&str>, status: i32) -> Round
         assert!(out.status.success(), "git {args:?} failed in the fixture");
     }
 
+    let began = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock past 1970")
+        .as_secs()
+        - 600;
     let mut command = gate_shell();
     where_the_runner_is(&mut command);
     command
         .arg("scripts/gates/mutation-rounds.sh")
         .current_dir(root)
         .env("SCE_MUTATION_ROUNDS", rounds.join(","))
+        .env("SCE_MUTATION_JOB_STARTED", began.to_string())
+        .env("SCE_MUTATION_VERDICTS", "tmp/verdicts")
+        .env("SCE_KEPT_RUNS_AT", "7,0123456789abcdef")
         .env("SCE_ROUND_ARGV", &observed);
     if let Some(shard) = shard {
         command.env("SCE_MUTATION_SHARD", shard);
     }
     let out = command.output().expect("run the gate");
+    let mut rows: Vec<String> = fs::read_dir(root.join("tmp/verdicts"))
+        .into_iter()
+        .flatten()
+        .map(|entry| fs::read_to_string(entry.expect("an entry").path()).expect("a row"))
+        .flat_map(|text| text.lines().skip(1).map(str::to_string).collect::<Vec<_>>())
+        .collect();
+    rows.sort();
 
     RoundArgv {
         ok: out.status.success(),
@@ -2329,6 +2375,7 @@ fn round_argv_ending(rounds: &[&str], shard: Option<&str>, status: i32) -> Round
             .filter(|line| !line.trim().is_empty())
             .map(str::to_string)
             .collect(),
+        rows,
         log: format!(
             "--- stdout ---\n{}\n--- stderr ---\n{}",
             String::from_utf8_lossy(&out.stdout),

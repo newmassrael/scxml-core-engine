@@ -93,6 +93,9 @@
         # own, and what names, reads and keeps the runs of a model checker.
         "scripts/gates/genmc-queue.sh",
         "scripts/lib/kept_runs.py",
+        # What a mutation round judges and the page of when each casefile was,
+        # which `a_night_judges_what_waited_longest` runs over nights it makes up.
+        "scripts/lib/mutation_page.py",
         "docs/SCE_ACCEPTED_SUBSET.md",
         "schemas/**",
         "apis/**",

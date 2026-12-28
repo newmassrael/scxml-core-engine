@@ -1,0 +1,88 @@
+# Mutation cases for "a night of the mutation rounds judges what was asked for longest
+# ago, inside its minutes" (docs/adr/0251, D3).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_night_judges_what_waited_longest.cases`.
+#
+# Every one of these ways to be wrong ends green in the lane: a night that passes its
+# minutes is a night still running when the next is due, and a casefile that is never
+# chosen is one of six hundred that nobody names. What the lane's step does with the
+# answer is `mutation_rounds_selection.cases`'s.
+
+mutation_tests -p sce-repository-tests --test a_night_judges_what_waited_longest
+# Run by the tests, and compiled into none of them.
+mutation_runtime_targets scripts/lib/mutation_page.py
+
+# ── The minutes ────────────────────────────────────────────────────
+
+mutation_case "a night plans past its minutes" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """        if (self.spent() + asks > self.minutes or (is_owed and self.owed + asks > owed)""",
+     """        if ((is_owed and self.owed + asks > owed)""")
+PY
+
+# ── The turn of a casefile ─────────────────────────────────────────
+
+mutation_case "a night takes the casefiles by name" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """key=lambda line: (self.since(line, now), line.casefile))""",
+     """key=lambda line: line.casefile)""")
+PY
+
+mutation_case "the one that waited longest is judged only if its half holds it" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """        for line in fits[:1]:""",
+     """        for line in fits[:0]:""")
+PY
+
+mutation_case "what is red takes the whole night" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """        half = minutes // 2""",
+     """        half = minutes""")
+PY
+
+mutation_case "a green casefile is judged again while others wait" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """self.is_owed(line) == owed and (owed or line.casefile in self.old)""",
+     """self.is_owed(line) == owed""")
+PY
+
+mutation_case "one asked for lately is judged beside one that waited" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """other.suite == line.suite and other.casefile in self.old""",
+     """other.suite == line.suite""")
+PY
+
+mutation_case "a casefile no night holds is passed over in silence" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """    if long:""",
+     """    if False:""")
+PY
+
+# ── The page ───────────────────────────────────────────────────────
+
+mutation_case "a push puts what it voids at the end of the line" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """at=held.at if held else said.at)""",
+     """at=said.at)""")
+PY
+
+mutation_case "the run that ended last has the last word" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """        if held is None or held.run <= run:""",
+     """        if True:""")
+PY
+
+mutation_case "a casefile is green with a slice that never ended" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """GREEN if whole and said == {GREEN} else NONE""",
+     """GREEN if said == {GREEN} else NONE""")
+PY
+
+mutation_case "a run the page has read is laid over it again" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """        if run in read:
+            continue""",
+     """        if run == 0:
+            continue""")
+PY

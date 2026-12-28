@@ -335,35 +335,47 @@ def asked(path: str) -> dict:
     return json.loads(out.stdout)
 
 
+def runs_of_main(workflow: str, events: tuple[str, ...] = OF_MAIN) -> list[int]:
+    """The runs of WORKFLOW on main that ended, the newest first.
+
+    A run is asked for by the platform's own account of it, one of EVENTS on main,
+    and an artifact is taken from it by its number: what a pull request's run leaves
+    under the same name is never listed."""
+    repository = os.environ["GITHUB_REPOSITORY"]
+    runs = asked(f"repos/{repository}/actions/workflows/{workflow}/runs"
+                 "?branch=main&status=completed&per_page=100")["workflow_runs"]
+    return sorted((run["id"] for run in runs
+                   if run["event"] in events and run["head_branch"] == "main"
+                   and run["head_repository"]["full_name"] == repository), reverse=True)
+
+
+def left_by(run: int) -> list[str]:
+    """The names of the artifacts RUN left and the platform still holds."""
+    repository = os.environ["GITHUB_REPOSITORY"]
+    artifacts = asked(f"repos/{repository}/actions/runs/{run}/artifacts?per_page=100")["artifacts"]
+    return sorted(artifact["name"] for artifact in artifacts if not artifact["expired"])
+
+
+def download(run: int, name: str, into: Path) -> None:
+    subprocess.run(["gh", "run", "download", str(run), "--repo", os.environ["GITHUB_REPOSITORY"],
+                    "--name", name, "--dir", str(into)], check=True)
+
+
 def fetch(args: argparse.Namespace) -> int:
     """The store of the lane's last run of main, and beside it what the parts of
-    each later one left, as `<into>/<place>`, the oldest first by name.
-
-    A run is asked for by the platform's own account of it, a push to main or one
-    started on main by hand, and an artifact is taken from it by its number: what
-    a pull request's run leaves under the same name is never listed."""
-    repository = os.environ["GITHUB_REPOSITORY"]
+    each later one left, as `<into>/<place>`, the oldest first by name."""
     into = Path(args.into)
     into.mkdir(parents=True, exist_ok=True)
-    runs = asked(f"repos/{repository}/actions/workflows/{args.workflow}/runs"
-                 "?branch=main&status=completed&per_page=100")["workflow_runs"]
-    runs = sorted((run for run in runs
-                   if run["event"] in OF_MAIN and run["head_branch"] == "main"
-                   and run["head_repository"]["full_name"] == repository),
-                  key=lambda run: run["id"], reverse=True)
     whole, parts = JOINED.format(lane=args.lane), PART.format(lane=args.lane)
     taken: list[tuple[int, str]] = []
-    for run in runs:
-        there = [artifact["name"] for artifact in
-                 asked(f"repos/{repository}/actions/runs/{run['id']}/artifacts?per_page=100")
-                 ["artifacts"] if not artifact["expired"]]
+    for run in runs_of_main(args.workflow):
+        there = left_by(run)
         if whole in there:
-            taken.append((run["id"], whole))
+            taken.append((run, whole))
             break
-        taken += [(run["id"], name) for name in sorted(there) if name.startswith(parts)]
+        taken += [(run, name) for name in there if name.startswith(parts)]
     for place, (run, name) in enumerate(sorted(taken)):
-        subprocess.run(["gh", "run", "download", str(run), "--repo", repository, "--name", name,
-                        "--dir", str(into / f"{place:03}")], check=True)
+        download(run, name, into / f"{place:03}")
         print(f"kept runs: {name} of run {run}")
     if not taken:
         print("kept runs: no run of main left any: every run is made")

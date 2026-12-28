@@ -34,6 +34,8 @@ mutation_runtime_targets scripts/gates/mutation-rounds.sh
 # The cost model the gate sources to size every job and to judge what each job
 # took against what it was promised.
 mutation_runtime_targets scripts/lib/mutation_rounds_cost.sh
+# What packs the selected casefiles into the jobs of a run.
+mutation_runtime_targets scripts/lib/mutation_page.py
 # The lane's selection step is read out of the YAML and executed by
 # `the_lane_configures_a_cmake_tree_when_the_selection_needs_one`, so the
 # workflow is a runtime target too. The gate answering correctly was never the
@@ -173,24 +175,22 @@ PY
 
 mutation_case "the dry run stops saying which runner each round needs" <<'PY'
 edit("scripts/gates/mutation-rounds.sh",
-     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
+     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
             "$(mutation_rounds_shards_for""",
-     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" \\
+     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" \\
             "$(mutation_rounds_shards_for""")
 PY
 
 # ── The dry run stops saying how many jobs a casefile is worth ─────
 #
 # The third column is what stops a round being scheduled into a job it cannot
-# finish. Without it the matrix expands nothing — `for (shard = 1; shard <= "";
-# shard++)` runs zero times in awk — so the casefile is silently never run,
-# which is the absent verdict this lane exists to end wearing a green tick.
+# finish, and without it no job is known to be owed for the casefile.
 
 mutation_case "the dry run stops saying how many jobs a casefile is worth" <<'PY'
 edit("scripts/gates/mutation-rounds.sh",
-     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
+     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
             "$(mutation_rounds_shards_for""",
-     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
+     """        printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$casefile" "${RUNNER_OF[$casefile]}" \\
             "$(: mutation_rounds_shards_for""")
 PY
 
@@ -382,11 +382,9 @@ PY
 # for a ctest casefile, and the round then refuses for the want of one.
 
 mutation_case "the matrix carries casefiles without saying which runner they need" <<'PY'
-edit(".github/workflows/mutation-rounds.yml",
-     """              printf "%s{\\"casefile\\":\\"%s\\",\\"runner\\":\\"%s\\",\\"shard\\":\\"%s\\",\\"title\\":\\"%s\\"}", \\
-                (job > 1 ? "," : ""), casefile[job], runner[job], slice[job], title[job]""",
-     """              printf "%s{\\"casefile\\":\\"%s\\",\\"shard\\":\\"%s\\",\\"title\\":\\"%s\\"}", \\
-                (job > 1 ? "," : ""), casefile[job], slice[job], title[job]""")
+edit("scripts/lib/mutation_page.py",
+     """"casefile": ",".join(job["casefiles"]), "runner": job["runner"],""",
+     """"casefile": ",".join(job["casefiles"]),""")
 PY
 
 # ── The matrix stops saying which slice each job runs ──────────────
@@ -397,11 +395,10 @@ PY
 # expand, and the largest of them is cancelled hours later.
 
 mutation_case "the matrix stops saying which slice each job runs" <<'PY'
-edit(".github/workflows/mutation-rounds.yml",
-     """              printf "%s{\\"casefile\\":\\"%s\\",\\"runner\\":\\"%s\\",\\"shard\\":\\"%s\\",\\"title\\":\\"%s\\"}", \\
-                (job > 1 ? "," : ""), casefile[job], runner[job], slice[job], title[job]""",
-     """              printf "%s{\\"casefile\\":\\"%s\\",\\"runner\\":\\"%s\\",\\"title\\":\\"%s\\"}", \\
-                (job > 1 ? "," : ""), casefile[job], runner[job], title[job]""")
+edit("scripts/lib/mutation_page.py",
+     """                "shard": job["shard"],
+""",
+     "")
 PY
 
 # ── The expansion drops the last slice ─────────────────────────────
@@ -412,18 +409,15 @@ PY
 # again, arrived at from the other side.
 
 mutation_case "the shard expansion drops the last slice" <<'PY'
-edit(".github/workflows/mutation-rounds.yml",
-     """            for (shard = 1; shard <= $3; shard++) {""",
-     """            for (shard = 1; shard < $3; shard++) {""")
+edit("scripts/lib/mutation_page.py",
+     """        for shard in range(1, line.shards + 1):""",
+     """        for shard in range(1, line.shards):""")
 PY
 
 mutation_case "the matrix and the count answer for different sets" <<'PY'
-edit(".github/workflows/mutation-rounds.yml",
-     """          NF >= 6 {
-            if ($3 == 1) {""",
-     """          NR == 1 { next }
-          NF >= 6 {
-            if ($3 == 1) {""")
+edit("scripts/lib/mutation_page.py",
+     """(into / "count").write_text(f"{len(asked)}\\n",""",
+     """(into / "count").write_text(f"{len(lines)}\\n",""")
 PY
 
 # ── A round runs in the image its runner needs ─────────────────────
@@ -461,8 +455,8 @@ PY
 
 mutation_case "the lane derives the runner in its own shell again" <<'PY'
 edit(".github/workflows/mutation-rounds.yml",
-     """              runner[jobs] = $2""",
-     """              runner[jobs] = (system("scripts/mutate --declares " $1 " | grep -qx runner\\tctest") == 0 ? "ctest" : "cargo")""")
+     """        matrix="$(cat "$round/matrix.json")\"""",
+     """        matrix="$(sed 's/"runner":"ctest"/"runner":"cargo"/g' "$round/matrix.json")\"""")
 PY
 
 # ── Casefiles of one suite share a job ─────────────────────────────
@@ -473,21 +467,23 @@ PY
 # again, and by the cases its runner is measured to finish.
 
 mutation_case "a job of several casefiles takes one of another suite" <<'PY'
-edit(".github/workflows/mutation-rounds.yml",
-     """                if (suite[job] == $6 && held[job] + $4 <= $5) {""",
-     """                if (runner[job] == $2 && held[job] + $4 <= $5) {""")
+edit("scripts/lib/mutation_page.py",
+     """if job["suite"] == line.suite and job["cases"] + line.cases <= line.room),""",
+     """if job["runner"] == line.runner and job["cases"] + line.cases <= line.room),""")
 PY
 
 mutation_case "a job of several casefiles takes more cases than it finishes" <<'PY'
-edit(".github/workflows/mutation-rounds.yml",
-     """                if (suite[job] == $6 && held[job] + $4 <= $5) {""",
-     """                if (suite[job] == $6) {""")
+edit("scripts/lib/mutation_page.py",
+     """if job["suite"] == line.suite and job["cases"] + line.cases <= line.room),""",
+     """if job["suite"] == line.suite),""")
 PY
 
 mutation_case "every casefile has a job to itself" <<'PY'
-edit(".github/workflows/mutation-rounds.yml",
-     """            if ($3 == 1) {""",
-     """            if ($3 == 0) {""")
+edit("scripts/lib/mutation_page.py",
+     """        if line.shards != 1:
+            return None""",
+     """        if line.shards:
+            return None""")
 PY
 
 mutation_case "a casefile that bounds its own binaries shares a job" <<'PY'
@@ -644,24 +640,43 @@ edit("scripts/gates/mutation-rounds.sh",
      """    if ! declared="$(for _f in "${CASEFILES[@]}"; do printf 'casefile\\t%s\\n' "$_f"; scripts/mutate --declares "$_f" 2>&1; done)"; then""")
 PY
 
-# ── The sweep stops fitting the platform ───────────────────────────
+# ── A selection stops fitting the platform ─────────────────────────
 #
 # GitHub expands at most 256 jobs from one matrix, and a larger one is not an
 # error anyone sees: the rounds job is never created and the run ends
-# `failure` with every job it has green. That is how the weekly sweep went a
-# month without a verdict. Both cases below put such a matrix back in front of
-# the runner, and only
-# `the_weekly_sweep_runs_the_corpus_in_slices_the_platform_can_expand` reads
-# its size.
+# `failure` with every job it has green. That is how the clock went a month
+# without a verdict. Both cases below put such a matrix back in front of the
+# runner, and only `a_night_is_the_step_with_a_page_and_minutes` reads its size.
+# How a night chooses is `a_night_judges_what_waited_longest.cases`'s.
 
 mutation_case "a matrix past the platform's limit is handed to the runner" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """    if len(plan.held) > MOST_JOBS:""",
+     """    if False:""")
+PY
+
+mutation_case "a night keeps the whole corpus" <<'PY'
 edit(".github/workflows/mutation-rounds.yml",
-     """        if [ "$jobs" -gt "$matrix_limit" ]; then""",
+     """        if [ "${SCE_NIGHT:-}" = "true" ]; then""",
      """        if false; then""")
 PY
 
-mutation_case "a sweep slice keeps the whole corpus" <<'PY'
-edit(".github/workflows/mutation-rounds.yml",
-     """            if [ $(( ${crc%% *} % slices )) -eq "$slice" ]; then""",
-     """            if [ $(( ${crc%% *} % slices )) -ge 0 ]; then""")
+# ── What a round leaves for the page ───────────────────────────────
+#
+# A round that could not run is no red casefile, and one that a night skips for having
+# a verdict it never earned waits a whole cycle. The build before the first case is a
+# third of a job, and counted to every casefile of it a night plans a third less.
+
+mutation_case "a round that could not run leaves a verdict" <<'PY'
+edit("scripts/gates/mutation-rounds.sh",
+     """    elif (( status == 3 || status == 4 || status > 128 )); then
+        verdict=none""",
+     """    elif false; then
+        verdict=none""")
+PY
+
+mutation_case "every casefile of a job is counted the build before the first" <<'PY'
+edit("scripts/gates/mutation-rounds.sh",
+     """    if (( place == 0 )) && [[""",
+     """    if [[""")
 PY

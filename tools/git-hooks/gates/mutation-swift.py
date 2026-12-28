@@ -27,9 +27,11 @@
     "container": "tools/ci-images/swift/Containerfile",
     "needs": ["docker"],
     # What the lane's round job hands the run inside: the casefile and the
-    # slice it runs, and when the job started.
+    # slice it runs, when the job started, and where it leaves its verdicts and
+    # of which run they are.
     "container_env": ["SCE_MUTATION_ROUNDS", "SCE_MUTATION_SHARD",
-                      "SCE_MUTATION_JOB_STARTED"],
+                      "SCE_MUTATION_JOB_STARTED", "SCE_MUTATION_VERDICTS",
+                      "SCE_KEPT_RUNS_AT"],
     "narrows": "the workflow is unfiltered so CI starts it on every push; "
                "what actually decides a round is the casefiles' own "
                "`mutation_targets`, which the gate reads at run time. "
@@ -42,13 +44,14 @@
     "audited_after_landing": "one build and one test run per mutation case "
                              "its change set reaches, so its cost has no "
                              "bound in the tree; mutation-rounds.yml "
-                             "shards it and the weekly sweep runs the "
-                             "corpus whole",
-    # The harness, the cost model that sizes and judges every job, the
-    # lockfile (a change to it moves every tree a `<tree>:<path>` target
+                             "shards it and each night judges what "
+                             "waited longest",
+    # The harness, the cost model that sizes and judges every job, the page
+    # each round leaves its verdict to, the lockfile (a change to it moves every tree a `<tree>:<path>` target
     # names), the script this gate's own sources, the image the rounds run in
     # and the pin the harness finds the toolchain by.
-    "extra": ["scripts/mutate", "scripts/lib/mutation_rounds_cost.sh", "Cargo.lock",
+    "extra": ["scripts/mutate", "scripts/lib/mutation_rounds_cost.sh",
+              "scripts/lib/mutation_page.py", "scripts/lib/kept_runs.py", "Cargo.lock",
               "scripts/gates/mutation-rounds.sh",
               "tools/ci-images/swift/**", "scripts/lib/swift_pin.sh",
               "scripts/lib/swift_package_trees.sh"],

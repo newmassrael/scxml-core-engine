@@ -259,7 +259,8 @@ mutation_rounds_budget_check() {
     for casefile in "$@"; do
         cases=$(( cases + ${CASES_OF[$casefile]:-0} ))
     done
-    shards="${SCE_MUTATION_SHARD#*/}"
+    shards="${SCE_MUTATION_SHARD:-1/1}"
+    shards="${shards#*/}"
     [[ "$shards" =~ ^[0-9]+$ ]] || shards=1
     promised="$(mutation_rounds_promise "$runner" "$cases" "$shards")"
     if took="$(mutation_rounds_overran "$started" "$(date +%s)" "$promised")"; then
@@ -453,13 +454,17 @@ sce_gate_step "${#SELECTED[@]} of ${#CASEFILES[@]} casefile(s) to run — $reaso
 # `mutation_rounds_cases_per_job` above, and the workflow expands one matrix
 # entry per shard from it.
 #
-# The last three columns are what lets the lane give one job several casefiles:
+# The next three columns are what lets the lane give one job several casefiles:
 # how many cases this one holds, how many a job of its runner may, and the suite
 # they are judged by. Casefiles of one suite share the build before their first
 # case, which was 36% of the lane's minutes (docs/adr/0251, D1). A casefile that
 # bounds its test binaries itself has a cost of its own, a bound for the baseline
 # and one a case (`a_declared_bound_fits_the_job_it_is_scheduled_into`), so it
 # is its own suite here and has its job alone.
+#
+# The last two are what the cost model asks for: the minutes before the first case
+# and the minutes of one. A night is planned by minutes, and by these where the
+# page does not say what the casefile took last (scripts/lib/mutation_page.py).
 #
 # The model is held first: a shard count derived from a runner whose single
 # case does not fit would schedule jobs that can only be cancelled.
@@ -468,11 +473,12 @@ if [[ -n "${SCE_MUTATION_ROUNDS_DRY_RUN:-}" ]]; then
     for casefile in ${SELECTED[@]+"${SELECTED[@]}"}; do
         suite="${SUITE_OF[$casefile]}"
         [[ -z "${TIMEOUT_OF[$casefile]:-}" ]] || suite="$casefile"
-        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$casefile" "${RUNNER_OF[$casefile]}" \
+        read -r setup per_case <<<"$(mutation_rounds_cost "${RUNNER_OF[$casefile]}")"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$casefile" "${RUNNER_OF[$casefile]}" \
             "$(mutation_rounds_shards_for "${CASES_OF[$casefile]:-0}" "${RUNNER_OF[$casefile]}")" \
             "${CASES_OF[$casefile]:-0}" \
             "$(mutation_rounds_cases_per_job "${RUNNER_OF[$casefile]}" "$MUTATION_ROUNDS_CEILING")" \
-            "$suite"
+            "$suite" "$setup" "$per_case"
     done
     sce_gate_judged "a dry run: the ${#SELECTED[@]} casefile(s) selected are named on stdout, and none was run"
 fi
@@ -601,6 +607,29 @@ whole. Name the casefile too, with SCE_MUTATION_ROUNDS."
     shard_args=(--shard "$SCE_MUTATION_SHARD")
 fi
 
+# What a lane's page is told of a round (docs/adr/0251, D3): its place in the job,
+# its casefile, the status it ended with and when it began. The first round of a job
+# is counted from the job's start, so the build before its first case is in its
+# minutes and in no other's. A round that could not run, that a signal ended or that
+# left its tree has no verdict: what it said was said of no tree the page names.
+mutation_rounds_tell() {
+    local place="$1" casefile="$2" status="$3" began="$4" verdict=red opened=()
+    [[ -n "${SCE_MUTATION_VERDICTS:-}" ]] || return 0
+    if (( status == 0 )); then
+        verdict=green
+    elif (( status == 3 || status == 4 || status > 128 )); then
+        verdict=none
+    fi
+    if (( place == 0 )) && [[ "${SCE_MUTATION_JOB_STARTED:-}" =~ ^[0-9]+$ ]]; then
+        began="$SCE_MUTATION_JOB_STARTED"
+        opened=(--opened)
+    fi
+    python3 scripts/lib/mutation_page.py verdict --into "$SCE_MUTATION_VERDICTS" \
+        --casefile "$casefile" --verdict "$verdict" --cases "${CASES_OF[$casefile]:-0}" \
+        --shard "${SCE_MUTATION_SHARD:-1/1}" --seconds "$(( $(date +%s) - began ))" \
+        ${opened[@]+"${opened[@]}"}
+}
+
 # A red casefile stops itself and not the next, but for two ends: a round that
 # could not put its tree back (`mutation_stop_round`, status 4), and one a signal
 # ended before it could. Every casefile behind either would be judged on that
@@ -632,7 +661,9 @@ for place in "${!SELECTED[@]}"; do
         round=(sce_gate_with_http_fixture_server "${round[@]}")
     fi
     status=0
+    began="$(date +%s)"
     "${round[@]}" || status=$?
+    mutation_rounds_tell "$place" "$casefile" "$status" "$began"
     if (( status != 0 )); then
         failed+=("$casefile")
     fi

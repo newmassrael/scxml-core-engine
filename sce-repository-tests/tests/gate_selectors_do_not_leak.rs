@@ -66,7 +66,7 @@ const LEAKED: &str = "LEAKED-BY-THE-PROBE";
 // ── 1. The derivation ──────────────────────────────────────────────
 
 #[test]
-fn the_selectors_are_derived_from_the_gate_and_there_are_five() {
+fn the_selectors_are_derived_from_the_gate_and_there_are_six() {
     let selectors = mutation_rounds_selectors();
     // The floor first: a derivation that finds nothing reports no leak for
     // every call site, which reads exactly like a tree with no leak.
@@ -77,13 +77,16 @@ fn the_selectors_are_derived_from_the_gate_and_there_are_five() {
     // `SCE_MUTATION_JOB_STARTED` is the fifth, and a selector in the sense
     // this file means: the round job exports it to every later step, so a
     // suite driving the gate inside that job would have its fixture's duration
-    // judged against the real job's start.
+    // judged against the real job's start. `SCE_MUTATION_VERDICTS` is the sixth
+    // for the same reason: that suite's fixtures would leave the job verdicts of
+    // casefiles it never ran.
     let expected: BTreeSet<String> = [
         "SCE_GATE_CHANGED_FILE",
         "SCE_MUTATION_JOB_STARTED",
         "SCE_MUTATION_ROUNDS",
         "SCE_MUTATION_ROUNDS_DRY_RUN",
         "SCE_MUTATION_SHARD",
+        "SCE_MUTATION_VERDICTS",
     ]
     .into_iter()
     .map(str::to_string)

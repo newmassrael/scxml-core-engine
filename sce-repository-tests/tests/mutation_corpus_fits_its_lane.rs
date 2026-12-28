@@ -372,6 +372,7 @@ fn the_gate_sizes_every_slice_it_hands_the_lane() {
     let model_source = std::fs::read_to_string(root.join(COST_MODEL)).expect("read the cost model");
     let workflow = std::fs::read_to_string(root.join(".github/workflows/mutation-rounds.yml"))
         .expect("read the mutation-rounds workflow");
+    let model = cost_model(&model_source);
     let per_job = cases_per_job(&model_source, lane_timeout_minutes(&workflow));
     let ctest_per_job = per_job["ctest"];
     let default_per_job = per_job["*"];
@@ -403,9 +404,9 @@ fn the_gate_sizes_every_slice_it_hands_the_lane() {
         let columns: Vec<&str> = line.split('\t').collect();
         assert_eq!(
             columns.len(),
-            6,
+            8,
             "every dry-run line is `casefile<TAB>runner<TAB>shards<TAB>cases<TAB>cases a \
-             job<TAB>suite`; got {line:?}"
+             job<TAB>suite<TAB>setup<TAB>minutes a case`; got {line:?}"
         );
         let (casefile, runner) = (columns[0], columns[1]);
         let shards: u32 = columns[2]
@@ -431,6 +432,13 @@ fn the_gate_sizes_every_slice_it_hands_the_lane() {
             (cases.to_string().as_str(), allowed.to_string().as_str()),
             "{casefile}: the gate reports other cases, or another room in a job, than the \
              casefile and the cost model hold"
+        );
+        // What a night is planned by where the page knows no better.
+        let &(setup, per_case) = model.get(runner).unwrap_or(&model["*"]);
+        assert_eq!(
+            (columns[6], columns[7]),
+            (setup.to_string().as_str(), per_case.to_string().as_str()),
+            "{casefile}: the gate prices it by other minutes than the cost model holds"
         );
         assert!(
             shards >= 1,

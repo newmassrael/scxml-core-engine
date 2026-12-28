@@ -1610,8 +1610,8 @@ fn argument<'a>(command: &'a str, option: &str) -> Option<&'a str> {
     words.next()
 }
 
-/// A lane that reads the runs an earlier run of it kept (docs/adr/0250) takes
-/// them from the last run of `main`, so what a pull request or a branch made
+/// A lane that reads the runs an earlier run of it kept (docs/adr/0250), or the page
+/// it left (docs/adr/0251, D3), takes them from the last run of `main`, so what a pull request or a branch made
 /// must never stand under that name. In each such lane one job leaves the
 /// store, and it runs on `main`, for no pull request, and whatever the jobs
 /// before it ended with.
@@ -1622,10 +1622,11 @@ fn argument<'a>(command: &'a str, option: &str) -> Option<&'a str> {
 fn only_a_run_of_main_writes_a_store_of_runs() {
     let mut lanes = 0;
     for (file, text) in workflow_texts() {
-        let Some(fetch) = text
-            .lines()
-            .find(|line| line.contains("scripts/lib/kept_runs.py fetch "))
-        else {
+        let Some(fetch) = text.lines().find(|line| {
+            ["kept_runs.py", "mutation_page.py"]
+                .iter()
+                .any(|tool| line.contains(&format!("scripts/lib/{tool} fetch ")))
+        }) else {
             continue;
         };
         lanes += 1;
@@ -1650,19 +1651,27 @@ fn only_a_run_of_main_writes_a_store_of_runs() {
         let when = writers[0]
             .prelude
             .lines()
-            .find_map(|line| line.trim().strip_prefix("if: "));
-        assert_eq!(
-            when,
-            Some(
-                "${{ always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}"
-            ),
-            "{file}"
-        );
+            .find_map(|line| line.trim().strip_prefix("if: ${{ "))
+            .and_then(|when| when.strip_suffix(" }}"))
+            .unwrap_or_else(|| panic!("the job that writes the store of {file} has no condition"));
+        // A lane may ask for more, and for nothing instead of these.
+        let asks: BTreeSet<&str> = when.split(" && ").collect();
+        for held in [
+            "always()",
+            "github.ref == 'refs/heads/main'",
+            "github.event_name != 'pull_request'",
+        ] {
+            assert!(
+                asks.contains(held) && !when.contains("||"),
+                "the job that writes the store of {file} runs where `{held}` is not held: {when}"
+            );
+        }
     }
     assert!(
-        lanes >= 2,
+        lanes >= 3,
         "only {lanes} workflow(s) read as fetching a store of runs; the checkers of \
-         the queues and of the formal models each keep one, so the reader lost them"
+         the queues and of the formal models each keep one and the mutation rounds a \
+         page, so the reader lost them"
     );
 }
 
