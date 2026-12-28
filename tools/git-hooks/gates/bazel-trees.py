@@ -26,10 +26,10 @@
 # Cargo.lock the generator links, and compiles them and the generator, as a cold
 # cargo build of the generator does, before it runs the generations. Those of the
 # trees whose files are declared are seconds; what the thousands of the trees
-# materialized whole take is not measured either. The hosted jobs of 2026-12-26 took
-# 689 to 932 seconds, for the trees alone; the consumer's build is priced as another
-# such run. Time `scripts/gate bazel-trees` on a build host and date it
-# here.
+# materialized whole take is not measured either. The hosted jobs of 2026-12-27 took
+# 678 and 898 seconds with the 17 trees declared then, before those; the consumer's
+# build is priced as another such run. Time `scripts/gate bazel-trees` on a build host
+# and date it here.
 {
     "workflows": ["bazel-trees.yml"],
     "runner_workflow": True,
@@ -44,7 +44,7 @@
                "of the generator and its crates from a cold output base, "
                "which shares nothing with the cargo builds of the push's "
                "other gates. bazel-trees.yml runs it after landing.",
-    "cost_s": 1900,
+    "cost_s": 2400,
     "summary": "every tree Bazel generates is its committed tree, and a consumer builds with the module",
     # What the run reads, which the workflow's `paths:` lists, as
     # `ci-only-coverage` holds: the module and its settings, every BUILD file

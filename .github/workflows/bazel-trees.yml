@@ -24,9 +24,9 @@ name: Bazel Trees
 # is priced as a cold cargo build of it is, so the row reads a 23.7 min median
 # until the lane has 25 runs of its own. That is above a 17.6 min median gap
 # between pushes to `main`, so `cancel-in-progress: false` keeps the run in
-# flight, as on every lane. The jobs of 2026-12-26 took 11.5 to 15.5 minutes for the
-# trees alone, and the consumer's build is priced as another such run, which stays
-# near the row.
+# flight, as on every lane. The jobs of 2026-12-27 took 11.3 and 15.0 minutes with the
+# 17 trees declared then, and the consumer's build is priced as another such run. What
+# the 16 trees one action writes whole add to them is in no figure yet.
 
 on:
   push:
@@ -153,9 +153,10 @@ jobs:
   bazel-trees:
     name: every Bazel-generated tree is its committed tree
     runs-on: ubuntu-24.04
-    # Twice the longest run above with the consumer's build beside it ("Duration"),
-    # the rule for a job of 20 minutes or more; re-derive it from the lane's own runs.
-    timeout-minutes: 62
+    # Twice the stand-in median for the trees and twice the longest run above for the
+    # consumer's build ("Duration"), the rule for a job of 20 minutes or more; re-derive
+    # it from the lane's own runs.
+    timeout-minutes: 80
     # `packages: read` pulls the gate's image
     # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:
