@@ -8,9 +8,12 @@
     (`view_shape.generics`), and the rule of the site of each chain is handed
     to it (`view_shape.arguments`), and with it, where a view of the shape
     keeps an entry of the chain, the keep the calling view makes over the places
-    of its own (docs/adr/0225, D4, amendment of 2026-12-26). Nothing here names
-    the codec, so every view of the shape renders one text, which names the type
-    by its digest. #}
+    of its own (docs/adr/0225, D4, amendment of 2026-12-26). So is the place of
+    each body the views embed, a field of the calling view's, and each input of
+    it two views of the shape take from other places (amendment of 2026-12-28):
+    `view_shape.fields` are the view's less those bodies, what the read
+    answers. Nothing here names the codec, so every view of the shape renders
+    one text, which names the type by its digest. #}
 {% set view_shape_keeps_handed = view_shape.asked != "" %}
 /// What the one read of the views of a set whose fields, imports and reads are
 /// alike reads (docs/adr/0225, D4 and D6): each field of the frame, and each
@@ -19,10 +22,14 @@
 /// An entry or a body one of those views keeps by a keep it hands the read is
 /// in that view's own place and in no field of this.
 {% endif %}
+{% if view_shape.places %}
+/// So is each body those views embed, which the read reads where the view that
+/// calls it says it stands (docs/adr/0225, D4, amendment of 2026-12-28).
+{% endif %}
 #[doc(hidden)]
 #[allow(dead_code)]
-pub(super) struct {{ view_shape.type }}{{ view_lifetime }} {
-{% for field in fields %}
+pub(super) struct {{ view_shape.type }}{{ view_shape.lifetime }} {
+{% for field in view_shape.fields %}
     pub(super) {{ field.id }}: {{ field.view_maybe_type if field.view_maybe_type is defined else field.view_rs_type }},
 {% endfor %}
 {% for kept in view_shape.kept %}
@@ -31,7 +38,7 @@ pub(super) struct {{ view_shape.type }}{{ view_lifetime }} {
 }
 
 #[allow(dead_code)]
-impl{{ view_lifetime }} {{ view_shape.type }}{{ view_lifetime }} {
+impl{{ view_lifetime }} {{ view_shape.type }}{{ view_shape.lifetime }} {
 {% if view_body_hooked %}
     /// The read of every view of the shape: each chain walked through `_hook`
     /// by the rule of its site the calling view hands it, so the hook is shown
@@ -42,12 +49,16 @@ impl{{ view_lifetime }} {{ view_shape.type }}{{ view_lifetime }} {
     /// of that walk over the places it keeps in, and hands it beside the rule
     /// (docs/adr/0225, D4, amendment of 2026-12-26).
 {% endif %}
+{% if view_shape.places %}
+    /// A body the views embed is read into the place the calling view hands, by
+    /// the inputs it says (docs/adr/0225, D4, amendment of 2026-12-28).
+{% endif %}
     #[inline(never)]
 {% for attr in view_shape.attrs %}
     {{ attr }}
 {% endfor %}
     pub(super) fn read_with{{ view_shape.generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}{% for a in view_shape.arguments %}, {{ a.param }}: {{ a.ty }}{% endfor %}, _hook: &mut H) -> Self{% if view_shape_keeps_handed %} where {{ view_shape.asked }}{% endif %} {
-{% with view_decode = true, shaped_read = true, view_kept = view_shape.kept, site_suffix = "" %}
+{% with fields = view_shape.fields, view_decode = true, shaped_read = true, view_kept = view_shape.kept, site_suffix = "" %}
 {% include '_macros/forge_rust_codec_decode_body.jinja2' %}
 {% endwith %}
     }
@@ -56,10 +67,17 @@ impl{{ view_lifetime }} {{ view_shape.type }}{{ view_lifetime }} {
     /// chain, so no hook is shown anything and no site is handed: each body
     /// the views hold is read with `()` (docs/adr/0195). Out of line, as a
     /// body read from two sites or more is (docs/adr/0137).
+{% if view_shape.places %}
+    /// Each is read into the place the calling view hands, by the inputs it
+    /// says (docs/adr/0225, D4, amendment of 2026-12-28).
+{% endif %}
     #[inline(never)]
-    pub(super) fn read(cursor: &mut SceReader<{{ view_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) -> Self {
+{% for attr in view_shape.attrs %}
+    {{ attr }}
+{% endfor %}
+    pub(super) fn read(cursor: &mut SceReader<{{ view_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}{% for a in view_shape.arguments %}, {{ a.param }}: {{ a.ty }}{% endfor %}) -> Self {
         let _hook = &mut ();
-{% with view_decode = true, shaped_read = true, view_kept = view_shape.kept, site_suffix = "" %}
+{% with fields = view_shape.fields, view_decode = true, shaped_read = true, view_kept = view_shape.kept, site_suffix = "" %}
 {% include '_macros/forge_rust_codec_decode_body.jinja2' %}
 {% endwith %}
     }

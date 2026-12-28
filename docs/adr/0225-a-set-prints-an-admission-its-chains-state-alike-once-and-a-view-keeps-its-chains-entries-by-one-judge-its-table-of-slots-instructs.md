@@ -447,6 +447,15 @@ of one shape are two sites of one read, and the read is out of line for them as 
   answers in them; the read names no type of theirs.
 - **What it costs.** A view that shares its read hands it three bytes for each input that differs and one address for
   each codec it embeds, and the read shifts a field by a number it was handed where it shifted it by one of its text.
+- **What it buys**, on the images of the amendment of 2026-12-27, in bytes of code, which the test holds them at since.
+  An undeclaration embeds no wire expression, so the image that reads one stays:
+
+  | what the image reads | before | after |
+  |---|---:|---:|
+  | the declaration, its build naming a chain | 6,242 | 6,007 |
+  | the declaration, its build naming none | 5,788 | 5,494 |
+  | one declaration alone | 2,736 | 2,668 |
+  | one undeclaration alone | 2,682 | 2,682 |
 
 What a read answers does not move: the values, the first refusal and its place among the others, and the entries a hook
 is shown, in their order.
@@ -1743,6 +1752,24 @@ whichever codec stood at the place. No byte a codec reads or writes moves.
 - **One slice of places for each kept codec, in a struct the set states (D7, tenth amendment).** Rejected: every keep
   of the set, those that keep no body among them, would hold two words for each such codec, where one slice of a sum
   holds two words in all.
+- **A read generic over where an input comes from (D4, amendment of 2026-12-28).** Rejected: each view that takes it
+  from another place would make an instance of its own, which is the copy the one read is there to remove.
+- **Let the view work the input out and hand its value (D4, amendment of 2026-12-28).** Rejected: the field it is read
+  off is read by the read, so the view would read the header apart, each view its own copy of those statements, and
+  hand the read a header it has read.
+- **Read the branch of a chain a flag decides by a function of the runtime, out of line (D7, asked for by a downstream
+  consumer, 2026-12-28).** Rejected: most records of its traffic hold no chain, and the bytes of that branch lie between
+  the ones each record runs, so the function that reads eight kinds of record was to lose them. It was written and
+  measured on the images of D4, beside the amendment of 2026-12-28: the function that reads the declaration fell by 87
+  bytes in a build that names a chain and by 20 in one that names none, and the four images grew by 76, 143, 86 and 78
+  bytes, for each holds the function of a chain a view keeps of, 83 bytes, or that of one it keeps nothing of, 82, or
+  both. No image is to grow for it. A choice of the build that names the chain, whose bytes that build then pays, is left open.
+- **Lay two views of a shape out alike and read one as the other (D4, amendment of 2026-12-28).** Rejected: the claim
+  that two types are laid out alike is one the compiler checks nowhere, and the read needs none: it takes borrows of
+  the fields it fills.
+- **Share only the front of the two reads, up to the body they embed (D4, amendment of 2026-12-28).** Not taken: the
+  views agree in what follows it too, so a front apart would leave a read of the rest in each view and make two calls
+  where one is made.
 
 ## Tests
 
@@ -1764,7 +1791,16 @@ whichever codec stood at the place. No byte a codec reads or writes moves.
   bodies holds two reads, in a build with no hot root, one whose hot root is the declaration and one that keeps its
   cold codecs printed; the count of shared reads is stated for each lane; the set compiles, every warning denied, with
   the feature and without it, and shares no read that names a codec the feature gates; and each arm's frames are
-  judged by its own identities, shown at its own site and kept in its own view.
+  judged by its own identities, shown at its own site and kept in its own view. By the amendment of 2026-12-28 the four
+  declarations are one shape, though the header of a resource's holds no flag for the side of its wire expression:
+  each hands the one read the place its expression stands at and what says its side, and none the input they take
+  alike, and each value of the two bits of a header reads the expression by the side that arm's own document says, into
+  a place that held the other.
+- `sce-build/src/forge/shared_view_reads.rs`, `tests` (D4, amendment of 2026-12-28): codecs that take an embedded
+  codec's tag from one bit of their header, from another and from none are one shape, whatever flags no read reads
+  their headers hold; one that takes it from another field, and two whose gates ask other bits, are of others; and
+  `backends/rust/forge-runtime/src/view.rs`, `tests`: a handed input is the bits its view names, or its constant
+  whatever the field holds.
 
 - `sce-build/tests/a_no_heap_image_reads_its_declarations_in_a_held_size.rs` (D4, amendment of 2026-12-27; D7,
   fifteenth amendment, amended 2026-12-27): an image with no heap that reads a declaration of nine arms, in a build that
@@ -2015,6 +2051,11 @@ whichever codec stood at the place. No byte a codec reads or writes moves.
 
 ## Consequences
 
+- A generated Rust tree whose set holds two printed views or more that are one shape but for where an input of a codec
+  they embed comes from, or but for a flag no read of them reads, moves (D4, amendment of 2026-12-28): the module of
+  shared bodies gains the one body and each such view reads by it. So does one whose set shares a read of a view that
+  embeds a codec: the read takes the place of that codec and answers no field of it, and the view is read into its
+  place through it. No view's type, no function a consumer calls and no answer of one moves.
 - Every generated Rust codec whose document names a set that reads a body by a codec moves (D7, seventeenth amendment):
   the body is `SetBody::of` its chain's bodies.
 - Every generated Rust codec with a chain moves (D7, sixteenth amendment): its site's constant is a number, its rule

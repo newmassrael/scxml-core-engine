@@ -756,6 +756,17 @@ impl BodyReadSites {
         self.view_reads.hands_the_admission_of(codec, chain)
     }
 
+    /// The inputs of the body `codec` embeds as `body` that each view of the
+    /// set read alike with it hands their one read
+    /// ([`SetViewReads::hands_the_inputs_of`]).
+    pub fn hands_the_inputs_of(
+        &self,
+        codec: &str,
+        body: &str,
+    ) -> &[crate::forge::shared_view_reads::GivenInput] {
+        self.view_reads.hands_the_inputs_of(codec, body)
+    }
+
     /// [`Self::count`] of the codecs `documents` hold and every codec they
     /// import, each document read once however many import it, its fragments
     /// expanded from `include_dirs` as its generation expands them. `views` says

@@ -200,7 +200,7 @@ pub mod shared_bodies;
 pub mod shared_chain_bodies;
 pub(crate) mod shared_head_writes;
 pub(crate) mod shared_scans;
-pub(crate) mod shared_view_reads;
+pub mod shared_view_reads;
 pub mod size_model;
 pub mod sourcemap;
 pub mod stack_sum;

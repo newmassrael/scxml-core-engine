@@ -510,10 +510,13 @@ of the arm before them were 154 to 167 bytes of the dispatcher's read.
   answers every field of the view, so no field is left to a default.
 - **One that keeps an entry of a chain is read where its place stands**, as before: the walk keeps the entry in the
   view's own field (amendment of 2026-12-22), and a value read would move it once more.
-- **It is a fact of the build, so the build is asked** (`rust_read_by_value` of `generator.rs`): whether the set prints
-  another view of the shape alike. `CodecModel::view_is_read_by_value` stays the answer of the model alone, and a body
-  the walk of a chain keeps is stored by that answer, as before: no document of the tree keeps a body whose codec is one
-  of a shape.
+- **One that embeds a body is read where its place stands too**, since docs/adr/0225, D4, amendment of 2026-12-28: its
+  view hands the one body the place the embedded one is read into, a field of the view that must stand by then. The
+  arms of a declaration are such, so none of them is made of a value read any more.
+- **The model of the codec answers it alone** (`CodecModel::view_is_read_by_value`), to the place that holds a body and
+  to the walk of a chain that keeps one. This amendment asked the build besides, whether its set prints another view of
+  the shape alike, for the views of a shape that embed a body. Since the bullet above those are read where they stand,
+  and every other view of a shape that keeps no entry is one the model reads by value, so the question is gone.
 - **A codec that is its own view is asked of its model alone** (corrected 2026-12-28). It holds no list, no body and no
   variant, so it prints no read of a view and no one body reads it with the others of its shape (docs/adr/0225, D4); its
   set may count such a shape all the same. The build was first asked whether the shape is counted, and answered for such
@@ -536,13 +539,12 @@ of the arm before them were 154 to 167 bytes of the dispatcher's read.
 
 ### How the result is held
 
-- `sce-build/tests/a_set_reads_the_arms_of_one_shape_by_one_body.rs`: an arm and a gated body of a shape are made of
-  the one read, one of a shape of its own by its read into place, and each of them by its read into place where every
-  document is generated alone, and one that is its own view by its read into place in both
-  (`a_place_that_holds_a_body_of_a_shape_is_made_of_its_one_read`); an arm that keeps an
-  entry is read where it stands in every build (`the_arms_of_one_shape_share_one_body_in_every_build`).
-- `sce-build/tests/arms_that_know_other_identities_are_read_by_one_body.rs`: of four arms of one shape the three that
-  keep a body are read where they stand and the fourth is made of the read; every arm's frames are read as before.
+- `sce-build/tests/a_set_reads_the_arms_of_one_shape_by_one_body.rs`: an arm and a gated body that embed a body, of a
+  shape its set shares and of one of its own, and one that is its own view, are read into their places, generated as a
+  set and alone alike (`a_place_that_holds_a_body_is_read_alike_whatever_its_set_shares`); an arm that keeps an entry is
+  read where it stands in every build (`the_arms_of_one_shape_share_one_body_in_every_build`).
+- `sce-build/tests/arms_that_know_other_identities_are_read_by_one_body.rs`: every arm of the two shapes is read where
+  it stands but the undeclaration that keeps no body, which is made of the read; every arm's frames are read as before.
 
 ## Amendment of 2026-12-26: a view on a build's hot path is read into its place by a form held there
 

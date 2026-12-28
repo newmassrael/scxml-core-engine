@@ -277,7 +277,8 @@ fn one_body_of(set: &GeneratedSet, names: &[&str], build: &str) -> String {
 /// Turns red where `generator.rs` gives a view a shape only where its read
 /// reaches a chain (`view_shape` under `codec_self_view_reaches_chain`), or
 /// where `shared_view.rs.jinja2` or `codec.rs.jinja2` print the read of a
-/// view that reaches no chain otherwise than one body each calls.
+/// view that reaches no chain otherwise than one body each calls, or the body
+/// answers an expression it could read where the view holds it.
 #[test]
 fn the_arms_of_the_declaration_of_one_shape_are_read_by_one_body() {
     let dir = tempfile::tempdir().expect("a scratch folder");
@@ -334,9 +335,28 @@ fn the_arms_of_the_declaration_of_one_shape_are_read_by_one_body() {
         let code = flat(set.code(name));
         assert!(
             code.contains(&format!(
-                "super::shared_bodies::{undeclared}::read(cursor, z)"
+                "super::shared_bodies::{undeclared}::read(cursor, z, &mut _out.ext_keyexpr)"
             )),
             "{name} does not read by the body of its shape:\n{code}"
+        );
+    }
+    // The wire expression a declaration embeds is read where it stands in the
+    // view, whose place the view hands the body (docs/adr/0225, D4, amendment
+    // of 2026-12-28), so the body answers the identifier alone, which borrows
+    // nothing.
+    assert!(
+        module.contains(&format!(
+            "pub(super) struct {declared_by} {{ pub(super) id: u32, }}"
+        )),
+        "the declarations' read answers other than the identifier:\n{module}"
+    );
+    for name in ["codec_zenoh_decl_subscriber", "codec_zenoh_decl_token"] {
+        let code = flat(set.code(name));
+        assert!(
+            code.contains(&format!(
+                "super::shared_bodies::{declared_by}::read(cursor, n, &mut _out.wireexpr)"
+            )),
+            "{name} does not hand the body of its shape the place of its expression:\n{code}"
         );
     }
     for name in [
@@ -439,23 +459,22 @@ fn holder() -> (String, String) {
     )
 }
 
-/// A place that holds a body of a shape its set reads by one body, and that
-/// keeps no entry of a chain, is made of that read once: an arm with no default
-/// of its body made first, whatever arm the place held, and a gated body made
-/// present holding it, since the one body answers every field of the view
-/// (docs/adr/0227, amendment of 2026-12-27). A body of a shape of its own is
-/// read into its place as before, and so is every one of them where each
-/// document is generated alone, whose views their own bodies read into place.
-/// So is, in both, a body of a codec that is its own view, though its set holds
-/// another of its shape: no one body reads the two.
+/// A place that holds a body is read into where it stands by what the body's
+/// codec is, whatever its set shares: each arm of the tree's declaration embeds
+/// a body, so none is made of a value read, in a set that reads the arms of a
+/// shape by one body, which the view hands the place of the embedded one
+/// (docs/adr/0225, D4, amendment of 2026-12-28), as where each document is
+/// generated alone. So are a gated body of such a shape, one of a shape of its
+/// own, and one of a codec that is its own view, though its set holds another
+/// of its shape: no one body reads the two (docs/adr/0227, amendment of
+/// 2026-12-27).
 ///
-/// Turns red where `rust_read_by_value` of `generator.rs` answers by the codec's
-/// model alone (`rust_view::read_by_value`), so an arm of a shape is made
-/// holding a default its read overwrites whole, or where it answers for a codec
-/// no other of the set is read with, one that is its own view among them
-/// (`rust_view_has_mates`).
+/// Turns red where `CodecModel::view_is_read_by_value` answers `true` for a
+/// codec that embeds a body, whose default is then made in a value its place
+/// does not hold, or where the generator asks a codec's set as well whether its
+/// view is read by value.
 #[test]
-fn a_place_that_holds_a_body_of_a_shape_is_made_of_its_one_read() {
+fn a_place_that_holds_a_body_is_read_alike_whatever_its_set_shares() {
     let documents: Vec<(String, String)> = DECLARATION_SET
         .iter()
         .copied()
@@ -463,19 +482,21 @@ fn a_place_that_holds_a_body_of_a_shape_is_made_of_its_one_read() {
         .chain(runs())
         .chain(std::iter::once(holder()))
         .collect();
-    let shaped = [
+    let arms = [
         "DeclSubscriber",
         "DeclToken",
         "UndeclSubscriber",
         "UndeclQueryable",
         "UndeclToken",
+        "DeclKexpr",
+        "UndeclKexpr",
+        "DeclQueryable",
     ];
-    let alone = ["DeclKexpr", "UndeclKexpr", "DeclQueryable"];
     for as_a_set in [true, false] {
         let dir = tempfile::tempdir().expect("a scratch folder");
         let set = generated(dir.path(), &documents, as_a_set);
         let parent = flat(set.code("codec_zenoh_declaration"));
-        for name in shaped.into_iter().chain(alone) {
+        for name in arms {
             let whole = format!(
                 "=> _out.body = CodecZenohDeclarationViewVariant::CodecZenoh{name}(\
                  CodecZenoh{name}View::read_with(cursor,"
@@ -484,12 +505,11 @@ fn a_place_that_holds_a_body_of_a_shape_is_made_of_its_one_read() {
                 "_out.body = CodecZenohDeclarationViewVariant::CodecZenoh{name}(\
                  CodecZenoh{name}View::default());"
             );
-            let by_value = as_a_set && shaped.contains(&name);
             assert_eq!(
                 (parent.contains(&whole), parent.contains(&first)),
-                (by_value, !by_value),
-                "the arm of CodecZenoh{name} is not made as its read answers it \
-                 (as a set: {as_a_set}):\n{parent}"
+                (false, true),
+                "the arm of CodecZenoh{name}, which embeds a body, is not read where it \
+                 stands (as a set: {as_a_set}):\n{parent}"
             );
         }
         let held = flat(set.code(HOLDER));
@@ -498,8 +518,8 @@ fn a_place_that_holds_a_body_of_a_shape_is_made_of_its_one_read() {
                 held.contains("_out.token.set(CodecZenohDeclTokenView::read_with(cursor,"),
                 held.contains("_out.token.get_or_insert_with(CodecZenohDeclTokenView::default)"),
             ),
-            (as_a_set, !as_a_set),
-            "the gated body of a shape is not made present as its read answers it \
+            (false, true),
+            "the gated body of a shape that embeds a body is not read where it stands \
              (as a set: {as_a_set}):\n{held}"
         );
         assert!(

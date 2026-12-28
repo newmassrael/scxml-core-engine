@@ -56,6 +56,14 @@ pub(super) fn view_lifetime(borrowed: bool) -> &'static str {
     }
 }
 
+/// Whether the type `ty`, as a view of a generated unit states it, names the
+/// lifetime of the frame a view borrows from ([`view_lifetime`]).
+pub(super) fn names_the_frame(ty: &str) -> bool {
+    ty.match_indices("'a").any(|(at, name)| {
+        !ty[at + name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
 /// Whether the view of the codec imported as `alias` is read by its value
 /// read, which a read into a place stores there whole
 /// ([`CodecModel::view_is_read_by_value`]). A view read in place holds such a
@@ -1970,6 +1978,37 @@ pub(super) fn chain_site_rule_param(field: &str) -> String {
 /// `_keep_{field}`.
 pub(super) fn chain_keep_param(field: &str) -> String {
     format!("_keep_{}", filters::to_snake_case(field.to_string()))
+}
+
+/// The parameter the one body of the views a set reads alike is handed the
+/// place of the body the views embed as `field` by, a borrow of the field of
+/// the view that calls it (docs/adr/0225, D4, amendment of 2026-12-28):
+/// `_place_{field}`.
+pub(super) fn embed_place_param(field: &str) -> String {
+    format!("_place_{}", filters::to_snake_case(field.to_string()))
+}
+
+/// The parameter the one body of the views a set reads alike is handed the
+/// `at`th input it is handed of the body the views embed as `field` by
+/// (docs/adr/0225, D4, amendment of 2026-12-28): `_input{at}_{field}`.
+pub(super) fn embed_input_param(field: &str, at: usize) -> String {
+    format!("_input{at}_{}", filters::to_snake_case(field.to_string()))
+}
+
+/// The type of a parameter [`embed_input_param`] names.
+pub(super) fn handed_input_type() -> String {
+    format!("{RUNTIME_CODEC}::HandedInput")
+}
+
+/// What a view hands the one body of its shape for an input it takes from
+/// `source`: the runtime's `HandedInput`.
+pub(super) fn handed_input(source: crate::forge::shared_view_reads::InputSource) -> String {
+    use crate::forge::shared_view_reads::InputSource;
+    let made = match source {
+        InputSource::Flag { bit, width } => format!("flag({bit}, {width})"),
+        InputSource::Constant(value) => format!("constant(0x{value:X})"),
+    };
+    format!("{}::{made}", handed_input_type())
 }
 
 /// The parameters the one body of the views a set reads alike is handed for a

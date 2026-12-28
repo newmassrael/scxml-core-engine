@@ -6247,12 +6247,13 @@ impl CodecModel {
     /// The same rule the codec's own generation reads its view by
     /// (`view_read_in_place` of `forge/rust/codec.rs.jinja2`, the decode of a
     /// codec that is its own view), from its model alone. A view that rule
-    /// reads by its value read only for a fact of its set, a table or a body
-    /// shared with views read alike (docs/adr/0180, D4; docs/adr/0225, D4), is
-    /// answered `false` here, since the model says nothing of its set: a build
-    /// that knows the set asks it as well (`rust_read_by_value` of
-    /// `generator.rs`; docs/adr/0227, amendment of 2026-12-27), and a body read
-    /// into its place without that answer is read soundly, as every view is.
+    /// reads by its value read only for a fact of its set, a table
+    /// (docs/adr/0180, D4), is answered `false` here, since the model says
+    /// nothing of its set, and a body read into its place without that answer
+    /// is read soundly, as every view is. That views read alike share a body is
+    /// no such fact: one that holds a body or keeps an entry hands the shared
+    /// read their places, and any other is answered `true` by its model
+    /// (docs/adr/0225, D4, amendment of 2026-12-28).
     pub fn view_is_read_by_value(&self) -> bool {
         if self.has_own_view() {
             self.variant.is_none()

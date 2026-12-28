@@ -36,7 +36,12 @@
     made first (docs/adr/0227, amendment of 2026-12-18). It is the one body of
     a view that holds a body (docs/adr/0227, amendment of 2026-12-13), in its
     entry points and in its forms held in place alike, each reading what the
-    view holds by the form `site_suffix` names. -#}
+    view holds by the form `site_suffix` names.
+
+    `shaped_read` is set by the one body of the views of a set read alike
+    (`forge/rust/shared_view.rs.jinja2`, docs/adr/0225, D4): a chain is read by
+    the rule of the site the calling view hands it, and an embedded body where
+    that view says it stands, so neither statement names the codec. -#}
 {#- One field of the positional prefix, bound to its own local. An
     enum-typed field travels on the wire as the enum's carrier, so
     `decode_expr` reads that carrier and the enum's own conversion
@@ -287,7 +292,9 @@
 {% endif %}
         {{ (field.view_tlv_chain_decode_stmt_shaped if shaped_read else field.view_tlv_chain_decode_stmt) if view_decode else field.tlv_chain_decode_stmt }}
 {% elif field.is_embed %}
-{% if view_decode and view_in_place and field.view_embed_in_place_stmt is defined %}
+{% if shaped_read %}
+        {{ field.view_embed_decode_stmt_shaped }}
+{% elif view_decode and view_in_place and field.view_embed_in_place_stmt is defined %}
         {{ field.view_embed_in_place_stmt }}
 {% else %}
         {{ field.view_embed_decode_stmt if view_decode else field.embed_decode_stmt }}
@@ -622,7 +629,9 @@
 {% endif %}
         {{ (field.view_tlv_chain_decode_stmt_shaped if shaped_read else field.view_tlv_chain_decode_stmt) if view_decode else field.tlv_chain_decode_stmt }}
 {% elif field.is_embed %}
-{% if view_decode and view_in_place and field.view_embed_in_place_stmt is defined %}
+{% if shaped_read %}
+        {{ field.view_embed_decode_stmt_shaped }}
+{% elif view_decode and view_in_place and field.view_embed_in_place_stmt is defined %}
         {{ field.view_embed_in_place_stmt }}
 {% else %}
         {{ field.view_embed_decode_stmt if view_decode else field.embed_decode_stmt }}

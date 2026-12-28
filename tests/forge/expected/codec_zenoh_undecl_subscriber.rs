@@ -586,30 +586,24 @@ impl<'a> CodecZenohUndeclSubscriberView<'a> {
         cursor.read_frame(|cursor| Self::read(cursor, z))
     }
 
-    /// [`Self::decode`] into a destination the caller owns: the view its one
-    /// read builds, stored there ([`Self::read_into`], docs/adr/0227). On
-    /// `Err`, `_out` holds what the reads made of the frame and is not to be
-    /// read.
+    /// [`Self::decode`] into a destination the caller owns, read where it
+    /// stands ([`Self::read_into`]): no view is built elsewhere and copied in
+    /// (docs/adr/0227). On `Err`, `_out` holds what the reads made of the
+    /// frame and is not to be read.
     pub fn decode_into(cursor: &mut SceCursor<'a>, _out: &mut Self, z: u8) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out, z))
     }
 
-    /// Read the frame through `cursor`, the frame's reader, as a view built
-    /// once from what its reads return (docs/adr/0128): a view is a value of a
-    /// few words, so no field of it is written first with a default and then
-    /// with what the frame says, and no arm's body is installed before it is
-    /// read. Every read is total, each refusal is recorded in the reader and the
-    /// first of them is the frame's verdict.
-    ///
-    /// No read of this view reaches a chain, so no hook is shown an entry
-    /// (docs/adr/0195). The read is the one body of the views of its set read
-    /// alike with it, in the set's module of shared bodies (docs/adr/0225, D4
-    /// and D6); it answers the fields it read, which this view holds.
-    #[inline(always)]
+    /// Read the frame through `cursor`, the frame's reader, as a view: the
+    /// view's default read into by [`Self::read_into`], the one body of a view
+    /// that holds a body, an arm of its variant or an embedded body, read where
+    /// it stands (docs/adr/0227, amendment of 2026-12-13). Every read is total,
+    /// each refusal is recorded in the reader and the first of them is the
+    /// frame's verdict.
     pub fn read(cursor: &mut SceReader<'a>, z: u8) -> Self {
-        let super::shared_bodies::ShapedView4CA2D97AAC73E266 { id, ext_keyexpr, } =
-            super::shared_bodies::ShapedView4CA2D97AAC73E266::read(cursor, z);
-        Self { id, ext_keyexpr, }
+        let mut _out = Self::default();
+        Self::read_into(cursor, &mut _out, z);
+        _out
     }
 
     /// [`Self::read`], under the name every view reads with a chain hook
@@ -622,14 +616,21 @@ impl<'a> CodecZenohUndeclSubscriberView<'a> {
     }
 
     /// [`Self::read`] into `_out`, the place the caller names
-    /// (docs/adr/0227): the view is read by the one body of the views of its
-    /// set read alike with it, in the set's module of shared bodies
-    /// (docs/adr/0225, D4 and D6), which builds it as a value, stored whole
-    /// here. On a refusal `_out` holds what the reads made of the frame and is
-    /// not to be read.
-    #[inline(always)]
+    /// (docs/adr/0227): the read is the one body of the views of its set read
+    /// alike with it, in the set's module of shared bodies (docs/adr/0225, D4
+    /// and D6). Each body the view embeds is read where it stands in `_out`, the
+    /// place this view hands the body, and each of its inputs the views of the
+    /// shape take from other places is handed as this one takes it
+    /// (docs/adr/0225, D4, amendment of 2026-12-28); each field the body answers
+    /// is stored there once. On a refusal `_out` holds what the reads made of
+    /// the frame and is not to be read.
+    ///
+    /// No read of this view reaches a chain, so no hook is shown an entry
+    /// (docs/adr/0195).
     pub fn read_into(cursor: &mut SceReader<'a>, _out: &mut Self, z: u8) {
-        *_out = Self::read(cursor, z);
+        let super::shared_bodies::ShapedView573ADDC988249DD8 { id, } =
+            super::shared_bodies::ShapedView573ADDC988249DD8::read(cursor, z, &mut _out.ext_keyexpr);
+        _out.id = id;
     }
 
     /// [`Self::read_into`], under the name every view reads into its place

@@ -14,11 +14,15 @@
 //! gates, states what it admits. Four undeclarations hold an identifier and the
 //! chain: three know the identity whose body names a resource, which must be
 //! understood, and keep that body as its codec's view, and the fourth, of a
-//! resource itself, knows none and imports no codec of a body. Three
-//! declarations hold an identifier, a wire expression and the chain: two know
-//! no identity and one knows one. The declaration of a resource, whose
-//! identifier is narrower, and the final one, which holds the chain alone, are
-//! each of a shape of their own.
+//! resource itself, knows none and imports no codec of a body. Four
+//! declarations hold an identifier, a wire expression and the chain: three know
+//! no identity and one knows one, and three say in their header the side the
+//! expression was declared on, where that of a resource holds no flag for it
+//! and reads each expression as the arm its codec holds by default. The views
+//! of a shape agree in the order, the type and the gate of their fields, and
+//! the place the expression is read into and the side it is read by are handed
+//! to the one read (docs/adr/0225, D4, amendment of 2026-12-28). The final
+//! declaration, which holds the chain alone, is of a shape of its own.
 //!
 //! The declaration is an arm of a message a build may leave out by a feature,
 //! and no other document of the set names the codec of the kept body, so that
@@ -101,24 +105,26 @@ const UNDECLARATIONS: [Arm; 4] = [
     ("codec_arm_undecl_token", 0x07),
 ];
 
-/// The declarations of one shape, of a subscriber, a queryable and a token, the
-/// second of which knows an identity.
-const DECLARATIONS: [Arm; 3] = [
+/// The declarations, all of one shape: of a resource, whose header holds no flag
+/// for the side of its wire expression, and of a subscriber, a queryable and a
+/// token, whose headers hold it in `M`, the queryable's chain knowing an
+/// identity.
+const DECLARATIONS: [Arm; 4] = [
+    ("codec_arm_decl_resource", 0x00),
     ("codec_arm_decl_subscriber", 0x02),
     ("codec_arm_decl_queryable", 0x04),
     ("codec_arm_decl_token", 0x06),
 ];
 
-/// The arms of a shape of their own: the declaration of a resource and the
-/// final one.
-const ALONE: [Arm; 2] = [
-    ("codec_arm_decl_resource", 0x00),
-    ("codec_arm_decl_final", 0x1A),
-];
+/// The final declaration, an arm of a shape of its own.
+const FINAL: Arm = ("codec_arm_decl_final", 0x1A);
 
 /// The nine arms.
 fn arms() -> impl Iterator<Item = Arm> {
-    ALONE.into_iter().chain(UNDECLARATIONS).chain(DECLARATIONS)
+    [FINAL]
+        .into_iter()
+        .chain(UNDECLARATIONS)
+        .chain(DECLARATIONS)
 }
 
 /// The names of the arms `arms`.
@@ -150,12 +156,18 @@ fn import(name: &str, bound: &str) -> String {
     format!(r#"  <sce:import src="{name}.scxml" kind="codec" as="{name}">{bound}</sce:import>"#)
 }
 
-/// The import of the wire expression by a codec whose header holds its tag in
-/// `M` and its input in `N`.
-fn import_of_the_expression() -> String {
+/// The import of the wire expression by a codec whose header holds its input in
+/// `N` and, where `says_the_side`, its tag in `M`; one that does not binds the
+/// tag to nothing, so the expression is read as the arm it holds by default.
+fn import_of_the_expression(says_the_side: bool) -> String {
+    let side = if says_the_side {
+        r#"<sce:variant-dispatch flag="header.M"/>"#
+    } else {
+        ""
+    };
     import(
         EXPRESSION[0],
-        r#"<sce:variant-dispatch flag="header.M"/><sce:flag-bind input="N" source="header.N"/>"#,
+        &format!(r#"{side}<sce:flag-bind input="N" source="header.N"/>"#),
     )
 }
 
@@ -180,14 +192,20 @@ fn header(mid: u8, flags: &str) -> String {
     )
 }
 
-/// The flags of a header beside a wire expression: its input and its tag.
-const EXPRESSION_FLAGS: &str = r#"
-      <sce:flag name="N" bit="5"/>
-      <sce:flag name="M" bit="6"/>"#;
+/// The flags of a header beside a wire expression: its input and, where
+/// `says_the_side`, its tag.
+fn expression_flags(says_the_side: bool) -> String {
+    let side = if says_the_side {
+        "\n      <sce:flag name=\"M\" bit=\"6\"/>"
+    } else {
+        ""
+    };
+    format!("\n      <sce:flag name=\"N\" bit=\"5\"/>{side}")
+}
 
-/// The identifier of an arm, of `bits` bits.
-fn identifier(bits: u32) -> String {
-    format!(r#"    <sce:field id="id" sce:type="uint{bits}" sce:byte="1" sce:bit-size="vle"/>"#)
+/// The identifier of an arm.
+fn identifier() -> String {
+    r#"    <sce:field id="id" sce:type="uint64" sce:byte="1" sce:bit-size="vle"/>"#.to_string()
 }
 
 /// The wire expression at the byte `at`.
@@ -226,23 +244,23 @@ fn undeclaration((name, mid): Arm, keeps: bool) -> (String, String) {
     codec(
         name,
         &before,
-        &[header(mid, ""), identifier(64), chain(2, &known)],
+        &[header(mid, ""), identifier(), chain(2, &known)],
     )
 }
 
-/// The document of a declaration of an identifier of `bits` bits, whose chain
-/// knows `known`.
-fn declaration((name, mid): Arm, bits: u32, known: &str) -> (String, String) {
+/// The document of a declaration whose header holds the side of its wire
+/// expression where `says_the_side`, and whose chain knows `known`.
+fn declaration((name, mid): Arm, says_the_side: bool, known: &str) -> (String, String) {
     codec(
         name,
         &[
-            import_of_the_expression(),
+            import_of_the_expression(says_the_side),
             import(ENTRY, ""),
             admission_sets(),
         ],
         &[
-            header(mid, EXPRESSION_FLAGS),
-            identifier(bits),
+            header(mid, &expression_flags(says_the_side)),
+            identifier(),
             expression(2),
             chain(3, known),
         ],
@@ -251,27 +269,26 @@ fn declaration((name, mid): Arm, bits: u32, known: &str) -> (String, String) {
 
 /// The documents of the nine arms.
 fn arm_documents() -> [(String, String); 9] {
-    let [resource, last] = ALONE;
     let [undecl_resource, undecl_subscriber, undecl_queryable, undecl_token] = UNDECLARATIONS;
-    let [decl_subscriber, decl_queryable, decl_token] = DECLARATIONS;
+    let [decl_resource, decl_subscriber, decl_queryable, decl_token] = DECLARATIONS;
     [
-        declaration(resource, 16, ""),
         codec(
-            last.0,
+            FINAL.0,
             &[import(ENTRY, ""), admission_sets()],
-            &[header(last.1, ""), chain(1, "")],
+            &[header(FINAL.1, ""), chain(1, "")],
         ),
         undeclaration(undecl_resource, false),
         undeclaration(undecl_subscriber, true),
         undeclaration(undecl_queryable, true),
         undeclaration(undecl_token, true),
-        declaration(decl_subscriber, 64, ""),
+        declaration(decl_resource, false, ""),
+        declaration(decl_subscriber, true, ""),
         declaration(
             decl_queryable,
-            64,
+            true,
             r#"<sce:known id="0x21" mandatory="false"/>"#,
         ),
-        declaration(decl_token, 64, ""),
+        declaration(decl_token, true, ""),
     ]
 }
 
@@ -292,7 +309,7 @@ fn variant_on_the_next_byte(arms: &str, default: &str) -> String {
 /// The dispatcher: a header of its own and the arm the next byte's identity
 /// names, the final one where it names none.
 fn declare() -> (String, String) {
-    let last = ALONE[1].0;
+    let last = FINAL.0;
     let imports: Vec<String> = arms().map(|(name, _)| import(name, "")).collect();
     let selected: String = arms()
         .map(|(name, mid)| {
@@ -347,8 +364,12 @@ fn interest(reads_the_expression: bool) -> (String, String) {
     if reads_the_expression {
         codec(
             INTEREST,
-            &[import_of_the_expression(), import(ENTRY, "")],
-            &[header(0x19, EXPRESSION_FLAGS), expression(1), chain(2)],
+            &[import_of_the_expression(true), import(ENTRY, "")],
+            &[
+                header(0x19, &expression_flags(true)),
+                expression(1),
+                chain(2),
+            ],
         )
     } else {
         codec(
@@ -523,12 +544,16 @@ const PRINTED: [Build; 2] = [
 ];
 
 /// In every build that prints the arms, the four undeclarations read by one
-/// body of the module of shared bodies and the three declarations by another,
-/// and the two arms of other shapes by their own. The undeclarations hand
+/// body of the module of shared bodies and the four declarations by another,
+/// and the final one, of another shape, by its own. The undeclarations hand
 /// their body the keep of their chain's walk, made over the place of what each
 /// keeps, since three keep a body the fourth does not know, so the body holds
 /// no field of it and names no codec of it; none of the declarations keeps an
-/// entry, so their body makes the keep itself.
+/// entry, so their body makes the keep itself. The declarations hand theirs the
+/// place their wire expression stands at, so the body holds no field of it
+/// either, and what says its side: the bit of the header three name, and for
+/// the one of a resource, whose header has none, the arm the expression holds by
+/// default. The input they all take from one bit is read by the body's text.
 ///
 /// Turns red where `as_its_read_is_told` of `shared_view_reads.rs` leaves an
 /// admission set, a known identity or the import of a body's codec in the key
@@ -536,9 +561,13 @@ const PRINTED: [Build; 2] = [
 /// identities for an admission another chain states or for no body, where
 /// `SetViewReads::hands_the_keep_of` answers by each arm's own chain and not by
 /// the shape's, where `generator.rs` prints the keep of a chain no arm keeps
-/// an entry of as a parameter, or where `rust_read_by_value` of `generator.rs`
-/// answers alike for an arm that keeps a body and one of its shape that does
-/// not.
+/// an entry of as a parameter, or where `CodecModel::view_is_read_by_value`
+/// answers that an arm that embeds a body is read by value. And where
+/// `as_its_read_is_told` leaves in the key the flag or the dispatch the side of
+/// a wire expression comes from, where
+/// `given_inputs` gives no constant for a tag bound to nothing, where
+/// `SetViewReads::hands_the_inputs_of` hands an input the declarations all take
+/// alike, or where the body answers the expression by value.
 #[test]
 fn arms_that_know_other_identities_are_read_by_one_body() {
     let documents = documents(true);
@@ -573,14 +602,13 @@ fn arms_that_know_other_identities_are_read_by_one_body() {
              ({build}):\n{}",
             set.shared
         );
-        for (name, _) in ALONE {
-            let code = flat(set.code(name));
-            assert!(
-                shaped_views(&code).is_empty(),
-                "{name}, of a shape of its own, reads by a shared body ({build}):\n{code}"
-            );
-        }
-        let undeclared_read = read_of(&set.shared, &undeclared);
+        let code = flat(set.code(FINAL.0));
+        assert!(
+            shaped_views(&code).is_empty(),
+            "{}, of a shape of its own, reads by a shared body ({build}):\n{code}",
+            FINAL.0
+        );
+        let undeclared_read = read_of(set.shared_without_names(), &undeclared);
         for said in [
             "A0: ::sce_forge_runtime::codec::Admits",
             "_rule_extensions: ::sce_forge_runtime::codec::ChainSiteRule<A0>",
@@ -600,12 +628,45 @@ fn arms_that_know_other_identities_are_read_by_one_body() {
                  ({build}):\n{undeclared_read}"
             );
         }
-        let declared_read = read_of(&set.shared, &declared);
+        let declared_read = read_of(set.shared_without_names(), &declared);
         assert!(
             !declared_read.contains("_keep_extensions") && declared_read.contains("Kept::new("),
             "the declarations' read, whose chains keep nothing, is handed a keep \
              ({build}):\n{declared_read}"
         );
+        for said in [
+            "_input0_keyexpr: ::sce_forge_runtime::codec::HandedInput, \
+             _place_keyexpr: &mut CodecArmWireexprView<'a>, _hook: &mut H",
+            "CodecArmWireexprView::read_into_with(cursor, _place_keyexpr, (header >> 5) & 0x1, \
+             _input0_keyexpr.of(u32::from(header)), _hook);",
+        ] {
+            assert!(
+                declared_read.contains(said),
+                "the declarations' read does not say `{said}` ({build}):\n{declared_read}"
+            );
+        }
+        assert!(
+            !declared_read.contains("pub(super) keyexpr:") && !declared_read.contains("_input1_"),
+            "the declarations' read answers the expression it reads in place, or is handed an \
+             input they all take alike ({build}):\n{declared_read}"
+        );
+        for (name, _) in DECLARATIONS {
+            let code = flat(set.code(name));
+            let rule = format!("{}_EXTENSIONS_SITE_RULE", name.to_ascii_uppercase());
+            let side = if name == DECLARATIONS[0].0 {
+                "constant(0x1)"
+            } else {
+                "flag(6, 1)"
+            };
+            assert!(
+                code.contains(&format!(
+                    "super::shared_bodies::{declared}::read_with(cursor, {rule}, \
+                     ::sce_forge_runtime::codec::HandedInput::{side}, &mut _out.keyexpr, _hook)"
+                )),
+                "{name} does not hand the body of its shape its own rule, the side of its \
+                 expression and the place it stands at ({build}):\n{code}"
+            );
+        }
         for (name, _) in UNDECLARATIONS {
             let code = flat(set.code(name));
             let rule = format!("{}_EXTENSIONS_SITE_RULE", name.to_ascii_uppercase());
@@ -625,17 +686,20 @@ fn arms_that_know_other_identities_are_read_by_one_body() {
         }
         // An arm that keeps nothing is made of its shape's read whole; one that
         // keeps a body is read where the declaration's view holds it, for the
-        // walk keeps the body there (docs/adr/0227, amendment of 2026-12-27).
+        // walk keeps the body there (docs/adr/0227, amendment of 2026-12-27),
+        // and so is one that embeds an expression, whose place it hands the
+        // read (docs/adr/0225, D4, amendment of 2026-12-28).
         let parent = flat(set.code(DECLARE));
         for (name, _) in UNDECLARATIONS.into_iter().chain(DECLARATIONS) {
-            let keeps = names(&UNDECLARATIONS[1..]).contains(&name);
+            let stands =
+                names(&UNDECLARATIONS[1..]).contains(&name) || names(&DECLARATIONS).contains(&name);
             let view = format!("{}View", pascal(name));
             assert_eq!(
                 (
                     parent.contains(&format!("({view}::read_with(cursor, _hook)),")),
                     parent.contains(&format!("({view}::default());")),
                 ),
-                (!keeps, keeps),
+                (!stands, stands),
                 "the arm of {name} is not made as its shape's read answers it \
                  ({build}):\n{parent}"
             );
@@ -751,7 +815,7 @@ fn the_set_compiles_with_the_feature_of_its_kept_body_and_without_it() {
 /// A codec every arm of a shape reads by, compiled in some builds alone, keeps
 /// the shape's read out of the module of shared bodies, which every build
 /// compiles: where no arm every build compiles reads the wire expression, the
-/// three declarations read by their own bodies, while the undeclarations, which
+/// four declarations read by their own bodies, while the undeclarations, which
 /// read by the entry alone, share theirs; and the set compiles without the
 /// feature.
 ///
@@ -1001,7 +1065,7 @@ fn main() {
     ];
     let (mut frames, mut differ, mut whole, mut refused) = (0u32, 0u32, 0u32, 0u32);
     let mut every = 0xCBF2_9CE4_8422_2325u64;
-    for mid in [0x01u8, 0x03, 0x05, 0x07, 0x02, 0x04, 0x06] {
+    for mid in [0x01u8, 0x03, 0x05, 0x07, 0x00, 0x02, 0x04, 0x06] {
         for head in 0..=255u8 {
             for tail in after {
                 let mut frame = vec![0x1E, 0x80 | mid, 0x05];
@@ -1063,13 +1127,13 @@ fn every_arm_reads_every_frame_alike_whether_its_build_names_a_chain_or_none() {
             said.push((build.0, named, printed));
         }
     }
-    // Seven arms, each head byte before each of the eight tails, and for the two
+    // Eight arms, each head byte before each of the eight tails, and for the two
     // heads of the kept body's entry each cut of it besides.
     let cut: usize = [0usize, 1, 3, 2, 4, 12, 7, 4]
         .iter()
         .map(|tail| tail + 1)
         .sum();
-    let frames = 7 * (256 * 8 + 2 * cut);
+    let frames = 8 * (256 * 8 + 2 * cut);
     for (build, named, printed) in &said {
         assert_eq!(
             printed[0],
@@ -1122,7 +1186,7 @@ fn read(frame: &[u8]) -> String {
         return format!("{why:?}");
     }
     let (id, kept) = match &view.body {
-        Arm::CodecArmDeclResource(v) => (u64::from(v.id), None),
+        Arm::CodecArmDeclResource(v) => (v.id, None),
         Arm::CodecArmUndeclResource(v) => (v.id, None),
         Arm::CodecArmUndeclSubscriber(v) => (v.id, v.resource.as_option().map(|body| body.sn)),
         Arm::CodecArmUndeclQueryable(v) => (v.id, v.resource.as_option().map(|body| body.sn)),
@@ -1144,7 +1208,7 @@ fn main() {
         &[0x5F, 0x02, 0x07, 0x09],
         &[0xA1, 0x03, 0x5F, 0x02, 0x07, 0x09],
     ];
-    for mid in [0x01u8, 0x03, 0x05, 0x07, 0x02, 0x04, 0x06] {
+    for mid in [0x01u8, 0x03, 0x05, 0x07, 0x00, 0x02, 0x04, 0x06] {
         let mut said = Vec::new();
         for chain in entries {
             let mut frame = vec![0x1E, 0x80 | mid, 0x05];
@@ -1196,7 +1260,7 @@ fn each_arm_is_judged_by_its_own_identities_and_keeps_its_own_body() {
     let refuses =
         |(_, mid): Arm, shown: &str| format!("{mid}: 5 None {shown} | {refused} | {refused}");
     let [undecl_resource, undecl_subscriber, undecl_queryable, undecl_token] = UNDECLARATIONS;
-    let [decl_subscriber, decl_queryable, decl_token] = DECLARATIONS;
+    let [decl_resource, decl_subscriber, decl_queryable, decl_token] = DECLARATIONS;
     assert_eq!(
         printed,
         [
@@ -1204,11 +1268,87 @@ fn each_arm_is_judged_by_its_own_identities_and_keeps_its_own_body() {
             keeps(undecl_subscriber),
             keeps(undecl_queryable),
             keeps(undecl_token),
+            refuses(decl_resource, ""),
             refuses(decl_subscriber, ""),
             refuses(decl_queryable, decl_queryable.0),
             refuses(decl_token, ""),
             "document Ok(Some(9))".to_string(),
             format!("strict Err({refused})"),
+        ]
+    );
+}
+
+/// What reads the wire expression of each declaration: the side it was read by,
+/// its identifier and whether it holds a suffix, for each value of the header's
+/// bits 5 and 6.
+const READS_EACH_SIDE: &str = r#"
+use ::sce_forge_runtime::codec::SceCursor;
+use codec_arm_declare::{CodecArmDeclareView, CodecArmDeclareViewVariant as Arm};
+use codec_arm_wireexpr::{CodecArmWireexprView, CodecArmWireexprViewVariant as Side};
+
+fn side(expression: &CodecArmWireexprView<'_>) -> String {
+    match &expression.body {
+        Side::CodecArmWireexprLocal(v) => format!("local {} {}", v.id, v.suffix.is_some()),
+        Side::CodecArmWireexprNonlocal(v) => format!("other {} {}", v.id, v.suffix.is_some()),
+    }
+}
+
+fn main() {
+    for mid in [0x00u8, 0x02, 0x04, 0x06] {
+        let mut said = Vec::new();
+        for flags in [0x00u8, 0x20, 0x40, 0x60] {
+            // The identifier 5, then the expression: its identifier 11 and,
+            // where N says so, a suffix of one byte.
+            let mut frame = vec![0x1E, flags | mid, 0x05, 0x0B];
+            if flags & 0x20 != 0 {
+                frame.extend_from_slice(&[0x01, b'a']);
+            }
+            // The place holds what a frame of the other side left there.
+            let mut view = CodecArmDeclareView::new();
+            let held = [0x1E, 0x20 | (flags ^ 0x40) | mid, 0x05, 0x0C, 0x01, b'b'];
+            CodecArmDeclareView::decode_into(&mut SceCursor::new(&held), &mut view)
+                .expect("a frame of the other side");
+            let read = CodecArmDeclareView::decode_into(&mut SceCursor::new(&frame), &mut view);
+            said.push(match (read, &view.body) {
+                (Err(why), _) => format!("{why:?}"),
+                (Ok(()), Arm::CodecArmDeclResource(v)) => side(&v.keyexpr),
+                (Ok(()), Arm::CodecArmDeclSubscriber(v)) => side(&v.keyexpr),
+                (Ok(()), Arm::CodecArmDeclQueryable(v)) => side(&v.keyexpr),
+                (Ok(()), Arm::CodecArmDeclToken(v)) => side(&v.keyexpr),
+                (Ok(()), _) => "another arm".to_string(),
+            });
+        }
+        println!("{mid}: {}", said.join(" | "));
+    }
+}
+"#;
+
+/// Each declaration's wire expression is read by the side its own header says:
+/// the bit `M` of the three whose documents name it, and, whatever that bit
+/// holds, the arm the expression holds by default of the one of a resource,
+/// whose document has no such flag; and by the input each names alike, into a
+/// place that held the other side.
+///
+/// Turns red where a view hands the body the input of another, where
+/// `HandedInput::constant` keeps a bit of the field, or where the body reads
+/// the expression into a place of its own.
+#[test]
+fn each_declaration_reads_its_expression_by_the_side_its_own_header_says() {
+    if !rustc_present() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = generated(dir.path(), &documents(true));
+    let printed = run_with(&dir.path().join("build"), &set, READS_EACH_SIDE);
+    let by_the_header = "other 11 false | other 11 true | local 11 false | local 11 true";
+    let by_default = "local 11 false | local 11 true | local 11 false | local 11 true";
+    assert_eq!(
+        printed,
+        [
+            format!("0: {by_default}"),
+            format!("2: {by_the_header}"),
+            format!("4: {by_the_header}"),
+            format!("6: {by_the_header}"),
         ]
     );
 }

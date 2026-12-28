@@ -22,6 +22,13 @@
 //! where the keep it hands says. The sets a reader may judge a frame by are
 //! `static`s of the codec's module, which no read names.
 //!
+//! Nor does where an input of a codec it embeds comes from (docs/adr/0225, D4,
+//! amendment of 2026-12-28): the bits of a field the read has read, or the tag
+//! of the arm the embedded codec's variant holds by default, are one form of
+//! value the view hands the read ([`GivenInput`]), and a flag no read reads
+//! then is no part of the shape. Two views are of one shape where their fields
+//! agree in order, in type and in gate.
+//!
 //! The shape is a fact of the set, counted once beside the bodies it reads
 //! twice (docs/adr/0137): each codec's model and imports, less what no read
 //! reads, is its key, and the codecs of one key are a group. Each codec of a
@@ -37,7 +44,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::forge::body_reads::SetCodec;
 use crate::forge::import_use::codec_names;
-use crate::forge::model::{BitSize, CodecField, CodecModel, ForgeImport, SceType};
+use crate::forge::model::{
+    BitSize, CodecField, CodecModel, CountRef, FlagBindSource, ForgeImport, PresentIfScope, SceType,
+};
 use crate::forge::shared_admissions::SetAdmissions;
 use crate::forge::shared_chain_bodies::{module_gates, BuildGate};
 use crate::forge::shared_scans::SetScans;
@@ -81,18 +90,208 @@ fn keeps_of(field: &CodecField) -> bool {
     )
 }
 
+/// Where the value of an input of an embedded codec comes from, in the view
+/// that embeds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputSource {
+    /// The `width` bits from the bit `bit` of a field of flags of the view.
+    Flag { bit: u32, width: u32 },
+    /// The same value in every frame: the tag of the arm the embedded codec's
+    /// variant holds by default, where the import names no flag for it.
+    Constant(u64),
+}
+
+/// An input of a codec a view embeds, as the view can hand it to the one read
+/// of its shape (docs/adr/0225, D4, amendment of 2026-12-28): the read names
+/// the field `carrier`, which every view of the shape has, and the view says
+/// which bits of it the input is, or that it is a constant and none of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenInput {
+    /// The `<sce:flag-input>` of the embedded codec, or `None` for the tag
+    /// its variant takes from its caller.
+    pub input: Option<String>,
+    /// The field of flags of the view the read applies `source` to.
+    pub carrier: String,
+    /// What the input is.
+    pub source: InputSource,
+}
+
+impl GivenInput {
+    /// What the input is of the shape's read, whatever its view says it comes
+    /// from: its name and the field the read names.
+    fn told(&self) -> (Option<&str>, &str) {
+        (self.input.as_deref(), &self.carrier)
+    }
+}
+
+/// The inputs of the codec `embedded` a view of `codec` can hand the read of
+/// its shape for the body it embeds as `field` by `import`, in the order
+/// `embedded` takes them, its caller's tag last. An input bound to one of
+/// `codec`'s own is none of them: the read is handed that one under its name.
+/// Nor is a tag no flag is named for where the view reads no field of flags
+/// before the body: the read has none to name.
+fn given_inputs(
+    codec: &CodecModel,
+    field: &CodecField,
+    import: &ForgeImport,
+    embedded: &CodecModel,
+) -> Vec<GivenInput> {
+    let given = |input: Option<&str>, carrier: &str, flag: &str| {
+        let named = codec
+            .fields
+            .iter()
+            .find(|declared| declared.id == carrier)?
+            .flags
+            .iter()
+            .find(|declared| declared.name == flag)?;
+        Some(GivenInput {
+            input: input.map(str::to_string),
+            carrier: carrier.to_string(),
+            source: InputSource::Flag {
+                bit: named.bit,
+                width: named.width.max(1),
+            },
+        })
+    };
+    let bound = embedded.flag_inputs.iter().filter_map(|input| {
+        let bind = import
+            .flag_binds
+            .iter()
+            .find(|bind| bind.input == input.name)?;
+        match &bind.source {
+            FlagBindSource::Carrier { carrier, flag } => given(Some(&input.name), carrier, flag),
+            FlagBindSource::Input { name: _ } => None,
+        }
+    });
+    let tag = embedded
+        .variant
+        .as_ref()
+        .filter(|variant| variant.tag_field.is_none())
+        .and_then(|variant| match &import.embed_dispatch {
+            Some(dispatch) => {
+                let (carrier, flag) = dispatch.flag_source.split_once('.')?;
+                given(None, carrier.trim(), flag.trim())
+            }
+            None => {
+                let held = variant.arms.iter().find(|arm| arm.is_default)?;
+                let carrier = codec
+                    .fields
+                    .iter()
+                    .take_while(|before| before.id != field.id)
+                    .find(|before| before.is_flags_carrier() && before.present_if.is_none())?;
+                Some(GivenInput {
+                    input: None,
+                    carrier: carrier.id.clone(),
+                    source: InputSource::Constant(held.value),
+                })
+            }
+        });
+    bound.chain(tag).collect()
+}
+
+/// The inputs a view of `codec` can hand the read of its shape
+/// ([`given_inputs`]), by the field of each body it embeds; `embedded` answers
+/// the codec an import names. The import of a codec a list of the view reads
+/// too gives none: the list a view holds hands its entries what the import
+/// binds whenever it is walked, so that is a part of what the view holds.
+fn inputs_given_by<'a>(
+    codec: &'a CodecModel,
+    decls: &[ForgeImport],
+    embedded: impl Fn(&str) -> Option<&'a CodecModel>,
+) -> BTreeMap<&'a str, Vec<GivenInput>> {
+    let alias_of = crate::forge::codec_totality::child_alias;
+    let read_by_a_list = |alias: &str| {
+        codec
+            .fields
+            .iter()
+            .any(|field| !field.is_embed() && alias_of(field) == Some(alias))
+    };
+    codec
+        .fields
+        .iter()
+        .filter(|field| field.is_embed())
+        .filter_map(|field| {
+            let alias = alias_of(field).filter(|alias| !read_by_a_list(alias))?;
+            let import = decls.iter().find(|import| import.alias == alias)?;
+            let given = given_inputs(codec, field, import, embedded(alias)?);
+            (!given.is_empty()).then_some((field.id.as_str(), given))
+        })
+        .collect()
+}
+
+/// The flags of its own fields the read of the view of `codec`, whose imports
+/// are `decls`, reads by name, each by its field and its name: those a gate
+/// asks, one a length is said by, and those an import hands the codec it names.
+fn flags_read<'a>(codec: &'a CodecModel, decls: &'a [ForgeImport]) -> BTreeSet<(&'a str, &'a str)> {
+    let gates = codec
+        .fields
+        .iter()
+        .filter_map(|field| field.present_if.as_ref())
+        .flat_map(|gate| gate.atoms())
+        .filter_map(|atom| match atom.scope {
+            PresentIfScope::Local => Some((atom.field_id.as_str(), atom.flag_name.as_str())),
+            PresentIfScope::Input | PresentIfScope::Chain => None,
+        });
+    let lengths = codec.fields.iter().flat_map(|field| {
+        let said_by = match &field.bit_size {
+            BitSize::LengthRef { length_field } => Some(length_field.as_str()),
+            BitSize::Repeat {
+                count_ref: CountRef::LengthField(length_field),
+            } => Some(length_field.as_str()),
+            BitSize::Repeat {
+                count_ref: CountRef::UntilEof | CountRef::UntilUnmatched,
+            }
+            | BitSize::Fixed { .. }
+            | BitSize::Tail
+            | BitSize::Vle { .. }
+            | BitSize::QuicVarint { .. }
+            | BitSize::TlvChain { .. }
+            | BitSize::Embed => None,
+        };
+        said_by
+            .into_iter()
+            .chain(field.embed_length_from.as_deref())
+            .filter_map(|named| named.split_once('.'))
+    });
+    let bound = decls.iter().flat_map(|import| {
+        let dispatch = import
+            .embed_dispatch
+            .iter()
+            .filter_map(|dispatch| dispatch.flag_source.split_once('.'))
+            .map(|(carrier, flag)| (carrier.trim(), flag.trim()));
+        let binds = import
+            .flag_binds
+            .iter()
+            .filter_map(|bind| match &bind.source {
+                FlagBindSource::Carrier { carrier, flag } => {
+                    Some((carrier.as_str(), flag.as_str()))
+                }
+                FlagBindSource::Input { name: _ } => None,
+            });
+        dispatch.chain(binds)
+    });
+    gates.chain(lengths).chain(bound).collect()
+}
+
 /// The codec `codec` and its imports `decls` as the read of its view reads
 /// them: less the admission sets its document states, by one of which a reader
-/// judges a frame and which no read names, less the identities each chain of
-/// `handed` knows ([`hands_its_identities`]), and less the imports that name
-/// a codec for the bodies of either alone.
+/// judges a frame and which no read names, and less what it states of its
+/// encode; less the identities each chain of `handed` knows
+/// ([`hands_its_identities`]); less what the imports say of the inputs `given`
+/// ([`inputs_given_by`]); less the imports that name a codec for the bodies of
+/// a known identity alone, or for an admission set's; and less the flags the
+/// read then reads nowhere ([`flags_read`]), but one the document fixes, which
+/// the read holds the frame to.
 fn as_its_read_is_told(
     codec: &CodecModel,
     decls: &[ForgeImport],
     handed: &BTreeSet<&str>,
+    given: &BTreeMap<&str, Vec<GivenInput>>,
 ) -> (CodecModel, Vec<ForgeImport>) {
     let mut told = codec.clone();
     told.admission_sets.clear();
+    // Whether an encode can refuse a value is no fact of a read.
+    told.encode_may_fail = false;
     for field in &mut told.fields {
         if !handed.contains(field.id.as_str()) {
             continue;
@@ -107,11 +306,37 @@ fn as_its_read_is_told(
     }
     let named = codec_names(codec);
     let still = codec_names(&told);
-    let imports = decls
+    let mut imports: Vec<ForgeImport> = decls
         .iter()
         .filter(|import| still.contains(&import.alias) || !named.contains(&import.alias))
         .cloned()
         .collect();
+    for (field, inputs) in given {
+        let import = codec
+            .fields
+            .iter()
+            .find(|declared| declared.id == *field)
+            .and_then(crate::forge::codec_totality::child_alias)
+            .and_then(|alias| imports.iter_mut().find(|import| import.alias == alias));
+        let Some(import) = import else {
+            continue;
+        };
+        let gives = |name: Option<&str>| inputs.iter().any(|given| given.input.as_deref() == name);
+        import.flag_binds.retain(|bind| !gives(Some(&bind.input)));
+        if gives(None) {
+            import.embed_dispatch = None;
+        }
+    }
+    let read: BTreeSet<(String, String)> = flags_read(&told, &imports)
+        .into_iter()
+        .map(|(field, flag)| (field.to_string(), flag.to_string()))
+        .collect();
+    for field in &mut told.fields {
+        let id = field.id.clone();
+        field
+            .flags
+            .retain(|flag| flag.fixed.is_some() || read.contains(&(id.clone(), flag.name.clone())));
+    }
     (told, imports)
 }
 
@@ -202,8 +427,9 @@ pub(crate) fn shape_value(
 }
 
 /// The groups of the codecs of a set that are read alike, by the digest of
-/// their shape's key, each of two codecs or more (docs/adr/0225, D4), and the
-/// chains whose admission each view of a group hands its read.
+/// their shape's key, each of two codecs or more (docs/adr/0225, D4), and what
+/// each view of a group hands its read: the admission of a chain and the inputs
+/// of a body it embeds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SetViewReads {
     groups: BTreeMap<String, BTreeSet<String>>,
@@ -212,6 +438,10 @@ pub(crate) struct SetViewReads {
     /// ([`hands_its_identities`]), and whether some view of the group keeps an
     /// entry or a body of the chain.
     handed: BTreeMap<(String, String), bool>,
+    /// The inputs of the bodies the codecs of a group embed, each body by its
+    /// codec and its field, that two views of the group take from other places
+    /// ([`GivenInput`]), as the codec's own view says them.
+    given: BTreeMap<(String, String), Vec<GivenInput>>,
 }
 
 impl SetViewReads {
@@ -234,6 +464,10 @@ impl SetViewReads {
     /// name of that module
     /// ([`crate::forge::shared_bodies::MODULE`]) has no room for it beside its
     /// codecs, and shares no read.
+    ///
+    /// What a body a view embeds takes from its embedder is a part of the key
+    /// by the field the read names for it alone ([`GivenInput::told`]), so two
+    /// views that take it from other bits of that field are of one group.
     pub(crate) fn count(
         set: &[SetCodec<'_>],
         scans: &SetScans,
@@ -247,6 +481,8 @@ impl SetViewReads {
         // The chains of each codec that hand their read the identities they
         // know, and whether its view keeps an entry or a body of each.
         let mut handed_by: BTreeMap<&str, BTreeMap<&str, bool>> = BTreeMap::new();
+        // The inputs each codec's view can hand its read, by the body.
+        let mut given_by: BTreeMap<&str, BTreeMap<&str, Vec<GivenInput>>> = BTreeMap::new();
         for member in set.iter().filter(|member| member.views && !member.grouped) {
             let mut handed: BTreeMap<&str, bool> = BTreeMap::new();
             let chains_shared = member.codec.fields.iter().all(|field| {
@@ -276,10 +512,16 @@ impl SetViewReads {
             if !chains_shared {
                 continue;
             }
+            let given = inputs_given_by(member.codec, member.import_decls, |alias| {
+                let name = member.imports.get(alias)?;
+                let embedded = set.iter().find(|other| &other.codec.name == name)?;
+                Some(embedded.codec)
+            });
             let (told, decls) = as_its_read_is_told(
                 member.codec,
                 member.import_decls,
                 &handed.keys().copied().collect(),
+                &given,
             );
             let in_every_build = decls
                 .iter()
@@ -289,7 +531,13 @@ impl SetViewReads {
                 continue;
             }
             if let Some(key) = shape_key(&told, &decls, member.imports) {
+                let inputs: Vec<(&str, Vec<_>)> = given
+                    .iter()
+                    .map(|(body, given)| (*body, given.iter().map(GivenInput::told).collect()))
+                    .collect();
+                let key = format!("{key}{}", serde_json::json!(inputs));
                 handed_by.insert(&member.codec.name, handed);
+                given_by.insert(&member.codec.name, given);
                 by_key
                     .entry(crate::forge::shared_bodies::digest(&key))
                     .or_default()
@@ -314,10 +562,52 @@ impl SetViewReads {
                 }
             }
         }
+        // An input is handed where two views of the group take it from other
+        // places; one they all take alike is read as the read's text says.
+        let mut given: BTreeMap<(String, String), Vec<GivenInput>> = BTreeMap::new();
+        for members in by_key.values() {
+            let of_each: Vec<(&String, &BTreeMap<&str, Vec<GivenInput>>)> = members
+                .iter()
+                .filter_map(|name| Some((name, given_by.get(name.as_str())?)))
+                .collect();
+            for (name, bodies) in &of_each {
+                for (body, inputs) in *bodies {
+                    let taken_otherwise = |input: &GivenInput| {
+                        of_each
+                            .iter()
+                            .filter_map(|(_, bodies)| bodies.get(body))
+                            .flatten()
+                            .any(|other| {
+                                other.told() == input.told() && other.source != input.source
+                            })
+                    };
+                    let handed: Vec<GivenInput> = inputs
+                        .iter()
+                        .filter(|input| taken_otherwise(input))
+                        .cloned()
+                        .collect();
+                    if !handed.is_empty() {
+                        given.insert((name.to_string(), body.to_string()), handed);
+                    }
+                }
+            }
+        }
         Self {
             groups: by_key,
             handed,
+            given,
         }
+    }
+
+    /// The inputs of the body `codec` embeds as its field `body` that each
+    /// view read alike with `codec` hands their one read, in the order the
+    /// embedded codec takes them, as the view of `codec` says them
+    /// (docs/adr/0225, D4, amendment of 2026-12-28); none of an input those
+    /// views all take alike.
+    pub(crate) fn hands_the_inputs_of(&self, codec: &str, body: &str) -> &[GivenInput] {
+        self.given
+            .get(&(codec.to_string(), body.to_string()))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Whether each view read alike with `codec` hands their one read the keep
@@ -560,6 +850,161 @@ mod tests {
                 !sites.hands_the_admission_of(alone, "extensions"),
                 "{alone} hands what its chain admits to a read of its own"
             );
+        }
+    }
+
+    /// The sites of a set of the codecs `embedders` and the codec `side` each
+    /// embeds, which takes an input `N` and, from its caller, the tag that
+    /// selects one of its two arms, the one of 1 by default. Each embedder is its
+    /// name, the flags of its header, those of the field after it, what its
+    /// import of `side` states and the gate of the byte after the body.
+    fn embedders_of(
+        embedders: &[(&str, &str, &str, &str, &str)],
+    ) -> crate::forge::body_reads::BodyReadSites {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let document = |name: &str, before: &str, fields: &str| {
+            let text = format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}">
+{before}
+  <datamodel>
+{fields}
+  </datamodel>
+</scxml>"#
+            );
+            let path = dir.path().join(format!("{name}.scxml"));
+            std::fs::write(&path, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
+            path.display().to_string()
+        };
+        const INPUT: &str = r#"  <sce:flag-inputs>
+    <sce:flag-input name="N" width="1"/>
+  </sce:flag-inputs>"#;
+        const LENGTH: &str = r#"    <sce:field id="number" sce:type="uint16" sce:byte="0" sce:bit-size="vle"/>
+    <sce:field id="extra" sce:type="uint8" sce:byte="1" sce:bit-size="8" sce:present-if="N"/>"#;
+        document("codec_side_there", INPUT, LENGTH);
+        document("codec_side_here", INPUT, LENGTH);
+        let bound = r#"<sce:flag-bind input="N" source="N"/>"#;
+        document(
+            "codec_side",
+            &format!(
+                r#"{INPUT}
+  <sce:import src="codec_side_there.scxml" kind="codec" as="there">{bound}</sce:import>
+  <sce:import src="codec_side_here.scxml" kind="codec" as="here">{bound}</sce:import>"#
+            ),
+            r#"    <sce:variant>
+      <sce:arm value="0x00" type="there"/>
+      <sce:arm value="0x01" type="here" default="true"/>
+    </sce:variant>"#,
+        );
+        let paths: Vec<String> = embedders
+            .iter()
+            .map(|(name, header, more, bound, gate)| {
+                document(
+                    name,
+                    &format!(
+                        r#"  <sce:import src="codec_side.scxml" kind="codec" as="side">{bound}</sce:import>"#
+                    ),
+                    &format!(
+                        r#"    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      {header}
+    </sce:flags>
+    <sce:flags id="more" sce:type="uint8" sce:byte="1" sce:bit-size="8">
+      {more}
+    </sce:flags>
+    <sce:embed id="held" type="side" sce:byte="2"/>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="3" sce:bit-size="8" {gate}/>"#
+                    ),
+                )
+            })
+            .collect();
+        crate::forge::body_reads::BodyReadSites::of_codecs_tables_state(&paths, |_| true)
+    }
+
+    /// Where an input of an embedded body comes from is no part of a shape,
+    /// nor is a flag no read reads: a view that names one bit of its header for
+    /// the body's tag, one that names another and one whose header has none, so
+    /// the body is read as its default arm, are one shape, and each hands its
+    /// read what it says. The field the read names for the input is a part of
+    /// it, and so is a flag a gate asks. An input the views of a shape take
+    /// alike is handed by none of them (docs/adr/0225, D4, amendment of
+    /// 2026-12-28).
+    ///
+    /// Turns red where `given_inputs` leaves out the tag a dispatch names, the
+    /// one it names no flag for or an input a flag is bound to; where
+    /// `as_its_read_is_told` keeps what an import says of an input given, or a
+    /// flag `flags_read` does not answer, or drops one it does; where
+    /// `GivenInput::told` leaves out the field; or where
+    /// `SetViewReads::hands_the_inputs_of` answers one no two views differ in.
+    #[test]
+    fn where_an_input_of_an_embedded_body_comes_from_is_no_part_of_a_shape() {
+        const N_AND_M: &str = r#"<sce:flag name="N" bit="5"/><sce:flag name="M" bit="6"/><sce:flag name="Z" bit="7"/>"#;
+        const N_BY_FIVE: &str = r#"<sce:flag-bind input="N" source="header.N"/>"#;
+        const BY_THE_HEADER: &str = r#"<sce:variant-dispatch flag="header.M"/><sce:flag-bind input="N" source="header.N"/>"#;
+        const BY_THE_NEXT: &str =
+            r#"<sce:variant-dispatch flag="more.X"/><sce:flag-bind input="N" source="header.N"/>"#;
+        const X: &str = r#"<sce:flag name="X" bit="0"/>"#;
+        const GATED: &str = r#"sce:present-if="header.Z""#;
+        let sites = embedders_of(&[
+            ("codec_says_the_side", N_AND_M, X, BY_THE_HEADER, ""),
+            (
+                "codec_says_it_elsewhere",
+                r#"<sce:flag name="N" bit="5"/><sce:flag name="M" bit="3"/>"#,
+                X,
+                BY_THE_HEADER,
+                "",
+            ),
+            (
+                "codec_says_none",
+                r#"<sce:flag name="N" bit="5"/>"#,
+                r#"<sce:flag name="Y" bit="1"/>"#,
+                N_BY_FIVE,
+                "",
+            ),
+            ("codec_says_it_next", N_AND_M, X, BY_THE_NEXT, ""),
+            ("codec_gated_high", N_AND_M, X, BY_THE_HEADER, GATED),
+            (
+                "codec_gated_low",
+                r#"<sce:flag name="N" bit="5"/><sce:flag name="M" bit="6"/><sce:flag name="Z" bit="4"/>"#,
+                X,
+                BY_THE_HEADER,
+                GATED,
+            ),
+        ]);
+        let one = [
+            "codec_says_it_elsewhere",
+            "codec_says_none",
+            "codec_says_the_side",
+        ];
+        let group = |name: &str| {
+            sites
+                .view_shape_group(name)
+                .map(|members| members.iter().map(String::as_str).collect::<Vec<_>>())
+        };
+        for (name, source) in [
+            (
+                "codec_says_the_side",
+                InputSource::Flag { bit: 6, width: 1 },
+            ),
+            (
+                "codec_says_it_elsewhere",
+                InputSource::Flag { bit: 3, width: 1 },
+            ),
+            ("codec_says_none", InputSource::Constant(1)),
+        ] {
+            assert_eq!(group(name), Some(one.to_vec()), "{name}");
+            assert_eq!(
+                sites.hands_the_inputs_of(name, "held"),
+                [GivenInput {
+                    input: None,
+                    carrier: "header".to_string(),
+                    source,
+                }],
+                "{name}"
+            );
+        }
+        for alone in ["codec_says_it_next", "codec_gated_high", "codec_gated_low"] {
+            assert_eq!(group(alone), None, "{alone} shares a shape");
+            assert_eq!(sites.hands_the_inputs_of(alone, "held"), [], "{alone}");
         }
     }
 

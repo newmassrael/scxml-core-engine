@@ -360,8 +360,10 @@ where
 // second generated type. Re-exported here so generated codec output spells
 // one module path for the cursor, the sink and the storage policy alike.
 pub use crate::storage::*;
-// The list of a generated view, spelled from the same path as the rest.
-pub use crate::view::{ListIter, ListView, ListWalk, ListWalkWith, NonEmptyListView};
+// The list of a generated view, and an input a view hands the read it shares
+// with others of its set (docs/adr/0225, D4), spelled from the same path as the
+// rest.
+pub use crate::view::{HandedInput, ListIter, ListView, ListWalk, ListWalkWith, NonEmptyListView};
 // The reader a generated decode reads one frame through (docs/adr/0128), spelled
 // from the same path as the cursor it starts from.
 pub use crate::reader::SceReader;

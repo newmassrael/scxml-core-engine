@@ -14826,7 +14826,10 @@ fn rust_shares_with(
 /// it (docs/adr/0180, D1), and the codecs of one shape answer that alike. A
 /// hot body shares the body of its entry points; its forms held in place
 /// stay its own, each held where a hot body reads it (docs/adr/0140;
-/// docs/adr/0225, D4, amendment of 2026-12-20).
+/// docs/adr/0225, D4, amendment of 2026-12-20). A codec that is its own view
+/// ([`CodecModel::has_own_view`]) is of a shape too where its set holds another
+/// like it, and prints no read of a view: its value's read is its view's, so no
+/// body is shared for it.
 fn rust_view_shared(
     m: &CodecModel,
     imports: &[ImportContext],
@@ -14834,21 +14837,7 @@ fn rust_view_shared(
     own: crate::forge::body_reads::BodyReadForms,
 ) -> bool {
     let read_by_table = own.table && rust_table::why_not_a_table(m, imports).is_none();
-    !read_by_table && rust_view_has_mates(m, options, own)
-}
-
-/// Whether the view of `m` is one of a shape's that this build reads by one
-/// body wherever it prints them ([`rust_view_shared`]), `own` saying how the
-/// body reads of `m` are printed. A codec that is its own view
-/// ([`CodecModel::has_own_view`]) is of a shape too where its set holds another
-/// like it, and prints no read of a view: its value's read is its view's, so no
-/// body is shared for it.
-fn rust_view_has_mates(
-    m: &CodecModel,
-    options: &crate::ForgeCompileOptions,
-    own: crate::forge::body_reads::BodyReadForms,
-) -> bool {
-    if !m.has_own_view() || m.group_feature().is_some() || own.every {
+    if read_by_table || !m.has_own_view() || m.group_feature().is_some() || own.every {
         return false;
     }
     let Some(group) = options.body_reads.view_shape_group(&m.name) else {
@@ -14856,33 +14845,6 @@ fn rust_view_has_mates(
     };
     let alike = |name: &str| rust_body_forms(name, options).prints_alike(own);
     rust_shares_with(group, options, alike, &m.name)
-}
-
-/// Whether this build reads the view of the codec imported as `alias` by its
-/// value read, which the place that holds such a body stores whole, with no
-/// default of it made there first (docs/adr/0227, amendments of 2026-12-18 and
-/// 2026-12-27): by what the codec is ([`rust_view::read_by_value`]), or by its
-/// set, where the views of its shape are read by one body and it keeps no
-/// entry of a chain. That body answers each field it read, and so does the
-/// table a build may read the codec by (docs/adr/0180, D4), so the read into
-/// place of such a view stores a value read whole however the build prints it.
-/// One that keeps an entry of a chain is read into its place, where the walk
-/// keeps the entry (docs/adr/0225, D4, amendment of 2026-12-26).
-fn rust_read_by_value(
-    imports: &[ImportContext],
-    alias: &str,
-    options: &crate::ForgeCompileOptions,
-) -> bool {
-    let by_its_set = |held: &CodecModel| {
-        !held.keeps_chain_entries()
-            && rust_view_has_mates(held, options, rust_body_forms(&held.name, options))
-    };
-    rust_view::read_by_value(imports, alias)
-        || imports
-            .iter()
-            .find(|i| i.alias == alias && i.kind == "codec")
-            .and_then(|i| i.codec_model.as_deref())
-            .is_some_and(by_its_set)
 }
 
 /// How this build prints the functions that read the body of the codec `codec`
@@ -14956,6 +14918,36 @@ fn rust_hands_the_admission(
     sites.hands_the_keep_of(&m.name, &f.id)
         || (sites.hands_the_admission_of(&m.name, &f.id)
             && rust_named_mates(m, &f.id, options).next().is_some())
+}
+
+/// The type a Rust view holds the field `field` of its codec's context at: the
+/// runtime's `Maybe` of one that may be absent (docs/adr/0180, D2).
+fn rust_view_field_type(field: &serde_json::Value) -> Option<&str> {
+    field
+        .get("view_maybe_type")
+        .or_else(|| field.get("view_rs_type"))
+        .and_then(serde_json::Value::as_str)
+}
+
+/// The expression by which the one body of the views read alike with the view
+/// of `m` reads `given`, the `at`th input it is handed of the body the views
+/// embed as `body` (docs/adr/0225, D4, amendment of 2026-12-28): what the view
+/// that calls it says of the field of flags the read has read.
+fn rust_handed_input_read(
+    m: &CodecModel,
+    body: &str,
+    at: usize,
+    given: &crate::forge::shared_view_reads::GivenInput,
+) -> Option<String> {
+    let carrier = m.fields.iter().find(|field| field.id == given.carrier)?;
+    let local = codec_field_decode_local(&carrier.id, crate::generator::Language::Rust);
+    let held = rust_type(&carrier.sce_type);
+    let param = rust_view::embed_input_param(body, at);
+    Some(if held == "u64" {
+        format!("{param}.of_wide({local})")
+    } else {
+        format!("{param}.of({})", rust_widened(&local, held, "u32"))
+    })
 }
 
 /// The text of the codec `m` for `lang`, for every build of it.
@@ -16900,7 +16892,7 @@ fn render_codec(
                                     thread_arg: &embed_thread.decode_arg,
                                     fields: &m.fields,
                                     into: EmbedDecodeInto::ViewInPlace {
-                                        by_value: rust_read_by_value(imports, alias, options),
+                                        by_value: rust_view::read_by_value(imports, alias),
                                     },
                                     derived: &c11_derived_numbers,
                                     site,
@@ -16908,6 +16900,44 @@ fn render_codec(
                                 })
                                 .into(),
                             );
+                            // docs/adr/0225, D4, amendment of 2026-12-28: the one
+                            // body of the views of the set read alike with this one
+                            // reads the embedded body where each view that calls it
+                            // says it stands, each input those views take from
+                            // other places as each hands it.
+                            if view_shared {
+                                let handed = options.body_reads.hands_the_inputs_of(&m.name, &f.id);
+                                let shaped_thread = embed_parent_flags_thread_args_supplying(
+                                    alias,
+                                    imports,
+                                    m,
+                                    lang,
+                                    &c11_derived_numbers,
+                                    |input| {
+                                        let at = handed
+                                            .iter()
+                                            .position(|given| given.input.as_deref() == input)?;
+                                        rust_handed_input_read(m, &f.id, at, &handed[at])
+                                    },
+                                );
+                                obj.insert(
+                                    "view_embed_decode_stmt_shaped".into(),
+                                    embed_streaming_decode_stmt(EmbedDecode {
+                                        field: f,
+                                        body_type: &format!("{body_type}View"),
+                                        body_decoder: &body_decoder,
+                                        thread_arg: &shaped_thread.decode_arg,
+                                        fields: &m.fields,
+                                        into: EmbedDecodeInto::HandedPlace {
+                                            by_value: rust_view::read_by_value(imports, alias),
+                                        },
+                                        derived: &c11_derived_numbers,
+                                        site,
+                                        lang,
+                                    })
+                                    .into(),
+                                );
+                            }
                         }
                         if field_encode_blocks {
                             obj.insert(
@@ -18619,7 +18649,7 @@ fn render_codec(
                     // that read, with no default of it made first.
                     obj.insert(
                         "view_body_by_value".into(),
-                        rust_read_by_value(imports, &held, options).into(),
+                        rust_view::read_by_value(imports, &held).into(),
                     );
                     obj.insert("view_hook".into(), rust_view::hook_path(arm_import).into());
                     obj.insert(
@@ -18796,7 +18826,7 @@ fn render_codec(
                     obj.insert("view_body_type".into(), format!("{body_type}View").into());
                     obj.insert(
                         "view_body_by_value".into(),
-                        rust_read_by_value(imports, &d.body_alias, options).into(),
+                        rust_view::read_by_value(imports, &d.body_alias).into(),
                     );
                     obj.insert(
                         "view_body_lifetime".into(),
@@ -20183,6 +20213,46 @@ fn render_codec(
                             .map(|kept| kept.id),
                     );
                 }
+                // Then, for each body the view embeds, each input of it the
+                // views of the shape take from other places, as this one takes
+                // it, and the place it stands at in this view (docs/adr/0225,
+                // D4, amendment of 2026-12-28), whose field the body answers
+                // none of.
+                let mut embedded_here: Vec<String> = Vec::new();
+                for f in m.fields.iter().filter(|f| f.is_embed()) {
+                    let id = l.codec_field_id(&f.id);
+                    let held = declared
+                        .iter()
+                        .find(|field| {
+                            field.get("id").and_then(serde_json::Value::as_str) == Some(id.as_str())
+                        })
+                        .and_then(rust_view_field_type)
+                        .expect("a view with no group declares each body it embeds");
+                    let given = options.body_reads.hands_the_inputs_of(&m.name, &f.id);
+                    arguments.extend(given.iter().enumerate().map(|(at, given)| {
+                        serde_json::json!({
+                            "param": rust_view::embed_input_param(&f.id, at),
+                            "ty": rust_view::handed_input_type(),
+                            "value": rust_view::handed_input(given.source),
+                        })
+                    }));
+                    arguments.push(serde_json::json!({
+                        "param": rust_view::embed_place_param(&f.id),
+                        "ty": format!("&mut {held}"),
+                        "value": format!("&mut {RUST_DECODE_OUT}.{id}"),
+                    }));
+                    embedded_here.push(id);
+                }
+                let fields: Vec<serde_json::Value> = declared
+                    .iter()
+                    .filter(|field| {
+                        !field
+                            .get("id")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(|id| embedded_here.iter().any(|here| here == id))
+                    })
+                    .cloned()
+                    .collect();
                 generics.insert(
                     0,
                     if bounds.is_empty() {
@@ -20207,9 +20277,29 @@ fn render_codec(
                     })
                     .cloned()
                     .collect();
-                // The reader and the hook, what the caller hands the view and
-                // what the view hands the body.
-                let arity = 2 + m.flag_inputs.len() + usize::from(has_caller_tag) + arguments.len();
+                // What the body answers borrows from the frame where a field it
+                // answers does: one it reads into a place of the view's is no
+                // field of it.
+                let borrows = fields
+                    .iter()
+                    .filter_map(rust_view_field_type)
+                    .chain(
+                        answered
+                            .iter()
+                            .filter_map(|kept| kept.get("ty").and_then(serde_json::Value::as_str)),
+                    )
+                    .any(rust_view::names_the_frame);
+                // The reader and the hook of a read that takes one, what the
+                // caller hands the view and what the view hands the body.
+                let hooked = ctx
+                    .get("view_body_hooked")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true);
+                let arity = 1
+                    + usize::from(hooked)
+                    + m.flag_inputs.len()
+                    + usize::from(has_caller_tag)
+                    + arguments.len();
                 ctx.insert(
                     "view_shape".into(),
                     serde_json::json!({
@@ -20217,8 +20307,11 @@ fn render_codec(
                         "generics": format!("<{}>", generics.join(", ")),
                         "asked": asked.join(", "),
                         "arguments": arguments,
+                        "fields": fields,
                         "kept": answered,
-                        "in_place": !kept_here.is_empty(),
+                        "lifetime": rust_view::view_lifetime(borrows),
+                        "places": !embedded_here.is_empty(),
+                        "in_place": !kept_here.is_empty() || !embedded_here.is_empty(),
                     }),
                 );
             }
@@ -23727,6 +23820,11 @@ enum EmbedDecodeInto {
     /// that read, with no default of it made first (docs/adr/0227, amendment
     /// of 2026-12-18). A view stores nothing and cannot run out.
     ViewInPlace { by_value: bool },
+    /// Where the place stands that a view hands the one body of its shape for
+    /// the body it embeds ([`rust_view::embed_place_param`], docs/adr/0225, D4,
+    /// amendment of 2026-12-28): read there as [`Self::ViewInPlace`] reads it
+    /// in the view, `by_value` as it says.
+    HandedPlace { by_value: bool },
 }
 
 /// RFC §synth-5-B embed primitive — pre-rendered streaming decode statement for
@@ -23813,8 +23911,15 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
             // read by its value read, which its read into place stores whole, is
             // made present holding that read, so no default of it is made first
             // (docs/adr/0227, amendment of 2026-12-18).
-            let in_place = matches!(into, EmbedDecodeInto::ViewInPlace { .. });
-            let by_value = matches!(into, EmbedDecodeInto::ViewInPlace { by_value: true });
+            // The place a view hands the one body of its shape is a borrow, which
+            // each statement reads the body through as through the view's field.
+            let (in_place, by_value, handed) = match into {
+                EmbedDecodeInto::Value { c11_over: _ } | EmbedDecodeInto::View => {
+                    (false, false, false)
+                }
+                EmbedDecodeInto::ViewInPlace { by_value } => (true, by_value, false),
+                EmbedDecodeInto::HandedPlace { by_value } => (true, by_value, true),
+            };
             let form = site.suffix();
             // A view hands its chain hook to every body it reads
             // (docs/adr/0130).
@@ -23828,8 +23933,21 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                     read_by_value(from)
                 }
             };
-            let place = format!("{RUST_DECODE_OUT}.{id}");
-            let held = format!("&mut {place}");
+            let place = if handed {
+                rust_view::embed_place_param(&field.id)
+            } else {
+                format!("{RUST_DECODE_OUT}.{id}")
+            };
+            let held = if handed {
+                place.clone()
+            } else {
+                format!("&mut {place}")
+            };
+            let absent = if handed {
+                format!("*{place} = {RUST_ABSENT};")
+            } else {
+                format!("{place} = {RUST_ABSENT};")
+            };
             let inserted = format!("{place}.get_or_insert_with({body_type}::default)");
             // The statement that reads the body from `from` into its field.
             let into_field = |from: &str, gated: bool| {
@@ -23871,7 +23989,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                     "if {test} {{\n            \
                          {}\n        \
                      }} else {{\n            \
-                         {RUST_DECODE_OUT}.{id} = {RUST_ABSENT};\n        \
+                         {absent}\n        \
                      }}",
                     into_field("cursor", true)
                 ),
@@ -23880,7 +23998,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                     "if {test} {{\n            \
                          {}\n        \
                      }} else {{\n            \
-                         {RUST_DECODE_OUT}.{id} = {RUST_ABSENT};\n        \
+                         {absent}\n        \
                      }}",
                     within(&sibling, true)
                 ),
@@ -24323,13 +24441,31 @@ fn embed_parent_flags_thread_args(
     lang: crate::generator::Language,
     derived: &c11_source::Derived,
 ) -> EmbedThreadArgs {
+    embed_parent_flags_thread_args_supplying(embed_alias, imports, parent, lang, derived, |_| None)
+}
+
+/// [`embed_parent_flags_thread_args`] for a caller that supplies some of the
+/// arguments itself: `supplied` answers, for an input of the embedded codec by
+/// its name and for its caller's tag by `None`, the expression to pass in place
+/// of the one the import says, or `None` to pass that one.
+fn embed_parent_flags_thread_args_supplying(
+    embed_alias: &str,
+    imports: &[ImportContext],
+    parent: &CodecModel,
+    lang: crate::generator::Language,
+    derived: &c11_source::Derived,
+    supplied: impl Fn(Option<&str>) -> Option<String>,
+) -> EmbedThreadArgs {
     let imp = imports.iter().find(|i| i.alias == embed_alias);
     // RFC caller-tag variant shape: when the imported codec is
     // caller-tag, the parent MUST supply `tag: u8` to the leaf's
     // decode call (encode unchanged — leaf reads the active arm from
     // its enum discriminant).
     let caller_tag_decode_arg: String = match imp {
-        Some(i) if i.codec_variant_is_caller_tag => caller_tag_arg_decode(i, parent, lang, derived),
+        Some(i) if i.codec_variant_is_caller_tag => supplied(None).map_or_else(
+            || caller_tag_arg_decode(i, parent, lang, derived),
+            |tag| format!(", {tag}"),
+        ),
         _ => String::new(),
     };
 
@@ -24338,7 +24474,10 @@ fn embed_parent_flags_thread_args(
     // `<sce:flag-bind>` directives, extract each bound source's bit
     // value from the parent's carrier (or pass through the parent's
     // own flag-input by name for chain-forwarder shape).
-    let flag_bind_args = embed_flag_bind_thread_args(imp, parent, lang, derived);
+    let flag_bind_args =
+        embed_flag_bind_thread_args_supplying(imp, parent, lang, derived, |input| {
+            supplied(Some(input))
+        });
 
     // Concat order matches the callee signature emitted by the codec
     // template: `decode(cursor{{ params_after_first_arg }}{{ dispatch_tag_param_decl }})`

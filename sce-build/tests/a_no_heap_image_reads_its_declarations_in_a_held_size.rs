@@ -353,14 +353,14 @@ const EVERY_ARM: [Image; 2] = [
         what: "the declaration, its build naming a chain",
         view: "image_declare::ImageDeclareView",
         named: true,
-        bytes: 6242,
+        bytes: 6007,
         before: 6427,
     },
     Image {
         what: "the declaration, its build naming none",
         view: "image_declare::ImageDeclareView",
         named: false,
-        bytes: 5788,
+        bytes: 5494,
         before: 6078,
     },
 ];
@@ -374,7 +374,7 @@ const ONE_ARM: [Image; 2] = [
         what: "one declaration alone",
         view: "image_decl_reader::ImageDeclReaderView",
         named: true,
-        bytes: 2736,
+        bytes: 2668,
         before: 2575,
     },
     Image {
@@ -583,7 +583,7 @@ fn functions(library: &Path) -> Vec<(u64, String)> {
 /// of the entry a named chain reads in place did (`read_entry` of the runtime's
 /// `chain.rs`), where the runtime checks a text by a second routine beside
 /// core's (`table/utf8.rs`), where an arm its shape reads whole is made of a
-/// default first (`rust_read_by_value` of `generator.rs`), and where any of them
+/// default first (`CodecModel::view_is_read_by_value`), and where any of them
 /// is made smaller and its figure not measured again.
 #[test]
 fn the_code_that_reads_a_declaration_is_held_to_its_measure() {

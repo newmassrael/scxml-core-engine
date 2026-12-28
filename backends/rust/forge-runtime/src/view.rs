@@ -472,6 +472,58 @@ impl<'a, W: ListWalk<K>, const K: usize> Iterator for ListIter<'a, W, K> {
     }
 }
 
+/// Where the one read of the views a set reads alike takes an input of a body
+/// it reads (docs/adr/0225, D4, amendment of 2026-12-28), as the view that
+/// calls it says it: some bits of a field of flags the read has read, or the
+/// same value in every frame. The two are one computation over that field, so
+/// the read asks nowhere which of them it was handed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandedInput {
+    /// The lowest bit of the field the input is.
+    shift: u8,
+    /// The input's bits once shifted down; none of a constant.
+    mask: u8,
+    /// The constant; zero of the bits of a field.
+    fixed: u8,
+}
+
+impl HandedInput {
+    /// The `width` bits of the field from its bit `bit`: at most the eight an
+    /// input holds.
+    pub const fn flag(bit: u8, width: u8) -> Self {
+        let mask = if width >= 8 {
+            u8::MAX
+        } else {
+            (1u8 << width) - 1
+        };
+        Self {
+            shift: bit,
+            mask,
+            fixed: 0,
+        }
+    }
+
+    /// `value` in every frame, whatever the field holds.
+    pub const fn constant(value: u8) -> Self {
+        Self {
+            shift: 0,
+            mask: 0,
+            fixed: value,
+        }
+    }
+
+    /// The input, where the field, one of 32 bits or fewer, holds `carrier`.
+    pub fn of(self, carrier: u32) -> u8 {
+        (carrier.wrapping_shr(u32::from(self.shift)) as u8 & self.mask) | self.fixed
+    }
+
+    /// [`Self::of`] of a field of 64 bits, which a 32-bit core shifts by a
+    /// sequence of its own.
+    pub fn of_wide(self, carrier: u64) -> u8 {
+        (carrier.wrapping_shr(u32::from(self.shift)) as u8 & self.mask) | self.fixed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -748,5 +800,30 @@ mod tests {
         assert_eq!(same_lifetime(lend(long), short), 6);
         // The entries it yields borrow from the buffer the list was read from.
         assert_eq!(long.get(1), Some(&LONG[1..2]));
+    }
+
+    /// An input a view hands the one read of its shape is the bits it names of
+    /// the field, whatever the field holds besides them, and a constant is the
+    /// same in every frame (docs/adr/0225, D4, amendment of 2026-12-28).
+    ///
+    /// Turns red where `flag` masks before it shifts or by another width, or
+    /// where a constant keeps a bit of the field.
+    #[test]
+    fn a_handed_input_is_the_bits_its_view_names_or_its_constant() {
+        const M: HandedInput = HandedInput::flag(6, 1);
+        const WHOLE: HandedInput = HandedInput::flag(0, 8);
+        const THREE_HIGH: HandedInput = HandedInput::flag(13, 3);
+        const ONE: HandedInput = HandedInput::constant(1);
+        for header in 0..=u8::MAX {
+            let carrier = u32::from(header);
+            assert_eq!(M.of(carrier), (header >> 6) & 1, "{header:#04x}");
+            assert_eq!(WHOLE.of(carrier), header, "{header:#04x}");
+            assert_eq!(ONE.of(carrier), 1, "{header:#04x}");
+        }
+        assert_eq!(THREE_HIGH.of(0xBFFF), 0b101);
+        assert_eq!(THREE_HIGH.of_wide(0xBFFF), 0b101);
+        assert_eq!(HandedInput::flag(63, 1).of_wide(1 << 63), 1);
+        assert_eq!(HandedInput::flag(60, 2).of_wide(0b1101 << 60), 0b01);
+        assert_eq!(ONE.of_wide(u64::MAX), 1);
     }
 }
