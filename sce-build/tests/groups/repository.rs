@@ -9,8 +9,6 @@ mod common;
 
 #[path = "../a_candidates_stem_is_the_one_every_engine_reads.rs"]
 mod a_candidates_stem_is_the_one_every_engine_reads;
-#[path = "../a_deployments_verdict_is_given_what_its_units_name.rs"]
-mod a_deployments_verdict_is_given_what_its_units_name;
 #[path = "../a_proof_holds_the_specification_it_includes.rs"]
 mod a_proof_holds_the_specification_it_includes;
 #[path = "../a_scenario_is_the_run_of_every_lane.rs"]

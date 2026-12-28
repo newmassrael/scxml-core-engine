@@ -15,6 +15,8 @@ mod a_checkout_without_the_generators_sources_is_served_by_the_linked_generator;
 mod a_configure_asks_each_plan_once_per_input_state;
 #[path = "../a_declared_tree_reproduces_its_committed_tree.rs"]
 mod a_declared_tree_reproduces_its_committed_tree;
+#[path = "../a_deployments_verdict_is_given_what_its_units_name.rs"]
+mod a_deployments_verdict_is_given_what_its_units_name;
 #[path = "../a_document_cannot_make_the_generator_open_a_file_outside_its_folder.rs"]
 mod a_document_cannot_make_the_generator_open_a_file_outside_its_folder;
 #[path = "../a_document_set_is_given_its_go_module_prefix.rs"]
