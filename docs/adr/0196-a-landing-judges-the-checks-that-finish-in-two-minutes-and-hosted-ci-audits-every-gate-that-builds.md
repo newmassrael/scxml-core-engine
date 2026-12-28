@@ -871,3 +871,44 @@ version in the author's checkout. That starts no run, since the runs answer by c
 of one machine and no lock: whoever writes the file by hand has answered to nobody.
 
 **What holds it**: the program's own cases, which `a_line_of_commits_names_the_checks_it_owes` runs.
+
+## Amendment, 2026-12-28: a third cut of the generator does not pay, and a library is a module only where one is built
+
+The generator was cut twice for the sake of `workspace-compiles` (docs/adr/0245). This says what the edges that are left
+would save, so that the question is not computed again until the figures move.
+
+**What a line costs after the second cut**, in processor seconds of the gate's three commands together, one run each, on
+one core: 1,009 after a line of the core, 768 after a line of the emitter, 821 after a line of the Rust runtime, and
+1,897 from empty.
+
+**Which landings would feel a cut.** Read from main for the 16 days before 2026-12-28: 1,757 commits in 121 landings.
+590 commits and 90 landings change something the generator is compiled from. 78 of the 90 change the core. The emitter,
+the judges and every build script stand on it, so there no cut above it spares anything.
+
+| Edge that would go | Spared where it helps | Landings it helps | Spared by a landing on average |
+|---|---|---|---|
+| The formal judges on the emitter | 35 of 768: the judges are not checked again | 10, where the emitter moved and neither the core nor the judges | 3 s |
+| The build scripts on the printers of the languages they do not write | about 370 of 768: the scripts 238, the emitter they link 75, the scenarios' library 52, the commands 9 | 1, where only such a printer or its templates moved (29 commits) | 3 s |
+| The formal judges on the Rust runtime | 37 of 821 | 3, where the runtime moved and nothing of the generator | 1 s |
+
+**None is cut.** The second is the largest by far where it helps, and the largest rework: the entry of the emitter would
+have to be handed its printers by whoever links it. The question is open again when more landings leave the core alone.
+
+**What pays more is no edge.** The library of `sce-rust-scenarios` was checked again after every line of the generator,
+52 of the 768 s and 53 of the 1,009, though its build script had written the same tree. The same library with its unit
+tests came from the compile cache. The manifest stated `crate-type = ["cdylib", "rlib"]`, for the module the wasm32
+lane loads, and a type stated there is a type of every build. sccache keeps no crate that has a type other than `rlib`
+and `staticlib`, since the system linker makes those from inputs it does not know. It looks at the types and not at
+what is asked for, so a check is refused as well (src/compiler/rust.rs of sccache 0.18.0, which the build machines run).
+docs/adr/0237 counted 46 s of this library among those the cache had and did not give in time. The cache never had it.
+
+**So a library states `rlib`, and the build that wants a module asks for it**, by
+`cargo rustc --lib --crate-type cdylib`, as the C++ build has the generator's static library (docs/adr/0242). What
+builds the scenarios' module and the browser node's is scripts/gates/wasm32-scenarios.sh. It spares up to 52 s in a
+landing that changes the generator and leaves that tree as it was, so at most 39 s by a landing on average: where the
+generator writes the tree otherwise, the library is compiled for a reason.
+
+Three members keep a `cdylib` in their manifests. `sce-build-wasm` is built by wasm-pack, which refuses a package that
+states none. `sce-mls-capi` and `sce-rust-peer-capi` are loaded by other languages, whose builds and tests each make the
+library by `cargo build`; neither is among the 25 largest compiles after any of the lines above.
+`a_library_is_linked_as_a_module_only_by_the_build_that_asks_for_one` holds the list.

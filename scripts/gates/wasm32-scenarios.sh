@@ -181,10 +181,15 @@ fi
 # second and gains nothing from optimisation. The dev profile also keeps debug
 # assertions and overflow checks on, as the native test profile does, so an
 # arithmetic overflow the optimiser would have wrapped is a trap here.
+#
+# The module is a cdylib, and this build alone asks for one: the crate's own type
+# is the rlib every other build links, since the compile cache keeps no crate
+# that is a cdylib as well (docs/adr/0196, the amendment of 2026-12-28 on a third
+# cut). The kit's module below is asked for in the same way.
 part_scenarios() {
     sce_gate_step "building $CRATE for $TARGET"
-    sce_gate_tested -- cargo build -p "$CRATE" --target "$TARGET" \
-        || sce_gate_fail "cargo build -p $CRATE --target $TARGET"
+    sce_gate_tested -- cargo rustc -p "$CRATE" --target "$TARGET" --lib --crate-type cdylib \
+        || sce_gate_fail "cargo rustc -p $CRATE --target $TARGET --lib --crate-type cdylib"
 
     module="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/$TARGET/debug/${CRATE//-/_}.wasm"
     node_glue="$(mktemp -d)"
@@ -236,8 +241,8 @@ page_surface() {
 # against, and the page's surface of the machine.
 part_kit() {
     sce_gate_step "building $KIT_CRATE for $TARGET, the binding's echo server and the chain's server"
-    sce_gate_tested -- cargo build -p "$KIT_CRATE" --target "$TARGET" --lib \
-        || sce_gate_fail "cargo build -p $KIT_CRATE --target $TARGET --lib"
+    sce_gate_tested -- cargo rustc -p "$KIT_CRATE" --target "$TARGET" --lib --crate-type cdylib \
+        || sce_gate_fail "cargo rustc -p $KIT_CRATE --target $TARGET --lib --crate-type cdylib"
     sce_gate_tested -- cargo build -p sce-rust-mesh --features https --example https_echo \
         || sce_gate_fail "cargo build -p sce-rust-mesh --features https --example https_echo"
     sce_gate_tested -- cargo build -p "$KIT_CRATE" --bin "$KIT_SERVER" \

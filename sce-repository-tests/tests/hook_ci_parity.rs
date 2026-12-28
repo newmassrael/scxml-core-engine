@@ -865,6 +865,71 @@ fn every_package_of_the_generator_is_built_alike() {
     }
 }
 
+/// The members whose library is a shared one or a module in every build, and
+/// why no build can ask for it instead.
+const LINKED_IN_EVERY_BUILD: &[(&str, &str)] = &[
+    (
+        "sce-build-wasm",
+        "wasm-pack builds it, and refuses a package that states no `cdylib`",
+    ),
+    (
+        "sce-mls-capi",
+        "other languages load it, and each of their builds and tests makes it by `cargo build`",
+    ),
+    (
+        "sce-rust-peer-capi",
+        "other languages load it, and each of their builds and tests makes it by `cargo build`",
+    ),
+];
+
+/// The compile cache keeps no crate one of whose types is linked by the system
+/// linker, whatever is asked of it, a check among that. So a library that states
+/// `cdylib` or `dylib` in its manifest is compiled again whenever its build
+/// script has run, though the script wrote what it had written before.
+/// `sce-rust-scenarios` was, after every change of the generator, and that was 52
+/// of the 768 CPU seconds the workspace's compile then took (`docs/adr/0196`, the
+/// amendment of 2026-12-28 on a third cut). The build that wants the module names
+/// the type, `cargo rustc --lib --crate-type cdylib`.
+///
+/// Turns red when a member states such a type, and when one listed states none.
+#[test]
+fn a_library_is_linked_as_a_module_only_by_the_build_that_asks_for_one() {
+    let metadata = cargo_metadata(&["--no-deps"]);
+    let mut libraries = 0;
+    let mut linked = BTreeSet::new();
+    for package in metadata["packages"].as_array().expect("packages") {
+        for target in package["targets"].as_array().expect("targets") {
+            let types: Vec<&str> = target["crate_types"]
+                .as_array()
+                .expect("the crate types of a target")
+                .iter()
+                .filter_map(|one| one.as_str())
+                .collect();
+            if types.contains(&"rlib") || types.contains(&"lib") {
+                libraries += 1;
+            }
+            if types.contains(&"cdylib") || types.contains(&"dylib") {
+                linked.insert(package["name"].as_str().expect("a package name"));
+            }
+        }
+    }
+    assert!(
+        libraries > 20,
+        "read {libraries} libraries of the workspace — the reading is broken, not the manifests"
+    );
+    let listed: BTreeSet<&str> = LINKED_IN_EVERY_BUILD
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(
+        linked, listed,
+        "the members whose `[lib] crate-type` holds `cdylib` or `dylib` (left) are not those \
+         LINKED_IN_EVERY_BUILD gives a reason for (right). The compile cache keeps no such \
+         library: state `rlib`, and have the build that wants the module ask for it, \
+         `cargo rustc --lib --crate-type cdylib`"
+    );
+}
+
 // ── The audit hook must not change behaviour with the caller's cwd ──
 
 /// Drive `.claude/hooks/commit_audit.sh` with a synthetic payload and
@@ -1798,27 +1863,31 @@ fn units_the_whole_suite_runs(features: &str) -> BTreeSet<String> {
     suite_units(Some(features), None)
 }
 
-/// Every unit a cargo suite runs: of the whole workspace, or of the one member
-/// named `package` (`cargo test -p <package>`), resolved with `features` when
-/// the suite enables any. The reading `units_the_whole_suite_runs` describes.
-fn suite_units(features: Option<&str>, package: Option<&str>) -> BTreeSet<String> {
+/// What `cargo metadata` says of the workspace, asked with `args`.
+fn cargo_metadata(args: &[&str]) -> serde_json::Value {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let mut args = vec!["metadata", "--format-version", "1"];
-    if let Some(features) = features {
-        args.extend(["--features", features]);
-    }
     let out = std::process::Command::new(cargo)
-        .args(&args)
+        .args(["metadata", "--format-version", "1"])
+        .args(args)
         .current_dir(repo_root())
         .output()
         .expect("cargo metadata runs");
     assert!(
         out.status.success(),
-        "cargo {args:?} failed:\n{}",
+        "cargo metadata {args:?} failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let metadata: serde_json::Value =
-        serde_json::from_slice(&out.stdout).expect("cargo metadata prints JSON");
+    serde_json::from_slice(&out.stdout).expect("cargo metadata prints JSON")
+}
+
+/// Every unit a cargo suite runs: of the whole workspace, or of the one member
+/// named `package` (`cargo test -p <package>`), resolved with `features` when
+/// the suite enables any. The reading `units_the_whole_suite_runs` describes.
+fn suite_units(features: Option<&str>, package: Option<&str>) -> BTreeSet<String> {
+    let metadata = match features {
+        Some(features) => cargo_metadata(&["--features", features]),
+        None => cargo_metadata(&[]),
+    };
     let members: BTreeSet<&str> = metadata["workspace_members"]
         .as_array()
         .expect("workspace_members")

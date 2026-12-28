@@ -23,8 +23,11 @@ publish = false
 # the binding's server, which the kit's case of the chain runs against
 # (`kit/chain.mjs`, `scripts/gate wasm32-scenarios`).
 
+# The rlib the server and the tests link. The module a page loads is a cdylib, which the gate
+# asks for (`cargo rustc --lib --crate-type cdylib`, scripts/gates/wasm32-scenarios.sh): the
+# compile cache keeps no crate that has the type, in whichever build.
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [[bin]]
 name = "sce-browser-node-kit-server"

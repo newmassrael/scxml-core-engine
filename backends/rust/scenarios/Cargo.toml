@@ -73,10 +73,15 @@ sce-rust-session-store = { path = "../session-store" }
 # build keep the engine as `[dependencies]` states it.
 sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "test-component", "transition-observer"] }
 
-# The wasm32 build is a cdylib a host script loads (`wasm/run.mjs`); every other
-# target uses the rlib, which is what the native tests link.
+# The rlib the native tests link, and nothing else. The module a host script loads
+# (`wasm/run.mjs`) is a cdylib, which the one build that wants it asks for:
+# `cargo rustc --lib --crate-type cdylib --target wasm32-unknown-unknown`
+# (scripts/gates/wasm32-scenarios.sh). Stated here it would be a type of every
+# build, and the compile cache keeps no crate that has it, so the library was
+# compiled again after every change of the generator, whatever that change wrote
+# (docs/adr/0196, the amendment of 2026-12-28 on a third cut).
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The version `Cargo.lock` holds is the one `wasm-bindgen-cli` must be: the

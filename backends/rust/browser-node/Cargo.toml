@@ -25,10 +25,11 @@ publish = false
 # The kit (`kit/`) holds the shell, in Node and in headless Chrome and Firefox, to the binding's
 # own server; `scripts/gate wasm32-scenarios` builds and runs it.
 
-# The wasm32 build is a cdylib the page loads; every other target builds the rlib, which is empty
-# there (`src/lib.rs`) and depends on nothing.
+# What an application's module links: the module a page loads is that crate's, a cdylib its own
+# build asks for, as the kit's does (`kit/machine`). On every other target than wasm32 this
+# library is empty (`src/lib.rs`) and depends on nothing.
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 sce-rust-mesh = { path = "../mesh", default-features = false, features = ["browser"] }
