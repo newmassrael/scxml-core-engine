@@ -1,6 +1,6 @@
 # ADR 0251 — A mutation round shares its build with the casefiles of the same tests, a night judges what was judged longest ago within a budget, and a red the push should have found is a defect of the selection
 
-- Status: Accepted (2026-12-27), D2 and D3 with the conditions the review set. D1, D3 and D4 are built.
+- Status: Accepted (2026-12-27), D2 and D3 with the conditions the review set. All but D2 is built.
 - Date: 2026-12-27
 - Scope: `.github/workflows/mutation-rounds.yml`, `scripts/gates/mutation-rounds.sh`, `scripts/mutate`,
   `scripts/lib/mutation_rounds_cost.sh`, `scripts/lib/mutation_page.py`.
@@ -115,8 +115,8 @@ As built (2026-12-28, `scripts/lib/mutation_page.py`):
 | every casefile judged once | 7 sweeps, 23 days at 1.9 at once | 30 to 40 nights the first time, 26 to 34 after |
 
 The nights are of four simulations, with a twentieth to a third of the corpus red and pushes that void 3% or 10% of it
-each day, and not of runs. A night does not end inside a day where the lane is given two runners; the next one waits for it and begins from
-its page, so none is lost and the cycle is longer.
+each day, and not of runs. A night does not end inside a day where the lane is given two runners; the next one waits
+for it and begins from its page, so none is lost and the cycle is longer.
 
 ### D4. A push judges what it could have changed, as now
 
@@ -131,6 +131,11 @@ the judged one ends, and a night takes it in its turn among the missing and the 
 For a casefile that was green at commit G and is red at N, the gate's own selection is asked over the paths of G..N. It
 names the casefile: a push deferred it or never ran it, and the night did its work. It does not: the selection missed
 it, and the page says so with the casefile and the range, as a defect of what the casefile declares it reads.
+
+As built: a push that reaches a casefile voids it on the page (D4), so what is asked about is only what was green on the
+page the night began from and is red after it. The selection is asked all the same, for a push's round that was
+replaced while it waited left nothing on the page. Where it does not name the casefile, the last job of the night is
+red.
 
 ## Order
 

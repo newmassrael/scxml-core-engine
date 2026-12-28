@@ -980,6 +980,88 @@ fn a_push_runs_a_bounded_number_of_jobs_and_names_what_it_left_out() {
     }
 }
 
+/// A casefile a night found red is asked about over the paths since it was green, by the gate's
+/// own selection (docs/adr/0251, D5).
+///
+/// Turns red if the step asks over another range, reads the selection of another commit, or ends
+/// green over a casefile that nothing it declares had moved for.
+#[test]
+fn a_night_asks_the_selection_why_no_push_found_a_red() {
+    let workflow = fs::read_to_string(repo_root().join(".github/workflows/mutation-rounds.yml"))
+        .expect("read the mutation-rounds workflow");
+    let script = run_body_named(&workflow, "Ask why no push found what is red");
+    let dir = gate_fixture();
+    let root = dir.path();
+    // The runner reads the entry of every gate, which this tree does not hold; the tests of the
+    // selection's own step run it.
+    write_shim(
+        &root.join("scripts/gate"),
+        "exec bash \"scripts/gates/$1.sh\"\n",
+    );
+    let corpus = casefiles();
+    let (moved, target) = corpus
+        .iter()
+        .find_map(|casefile| {
+            declared_targets(casefile)
+                .into_iter()
+                .find(|target| {
+                    tree_of_target(target).is_none()
+                        && !a_tree_is_made_of(target)
+                        && !root.join(target).exists()
+                })
+                .map(|target| (casefile, target))
+        })
+        .expect("a casefile declares a target the fixture does not hold yet");
+    let still = corpus
+        .iter()
+        .find(|casefile| {
+            !declared_targets(casefile).contains(&target)
+                && !declared_oracles(casefile).contains(&target)
+        })
+        .expect("a casefile of another target");
+
+    fixture_git(root, &["commit", "-q", "-m", "green"]);
+    let first = fixture_git(root, &["rev-parse", "HEAD"]);
+    let held = root.join(&target);
+    fs::create_dir_all(held.parent().expect("a parent")).expect("create the target's directory");
+    fs::write(&held, "what turned it red\n").expect("write the target");
+    fixture_git(root, &["add", "-A"]);
+    fixture_git(root, &["commit", "-q", "-m", "red"]);
+    let second = fixture_git(root, &["rev-parse", "HEAD"]);
+
+    let asked = |unasked: &str| {
+        fs::create_dir_all(root.join("tmp")).expect("create the directory");
+        fs::write(root.join("tmp/unasked"), unasked).expect("write what is asked about");
+        fs::write(root.join("step.sh"), &script).expect("write the step script");
+        let out = gate_shell()
+            .args(["-e", "step.sh"])
+            .current_dir(root)
+            .env("GITHUB_SHA", &second)
+            .env("GITHUB_STEP_SUMMARY", root.join("summary.md"))
+            .env("SCE_KEPT_RUNS_AT", format!("7,{second}"))
+            .env("SCE_GATE_CONTAINER", HOST_IMAGE)
+            .output()
+            .expect("run the step");
+        let said =
+            [&out.stdout, &out.stderr].map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+        (out.status.code(), said.concat())
+    };
+    let (code, said) = asked(&format!("{first}\t{moved}\n"));
+    assert_eq!(code, Some(0), "⚠ a push owed it a round:\n{said}");
+    assert!(said.contains(&format!("- {moved} (")), "{said}");
+    for unasked in [
+        format!("{first}\t{still}\n"),
+        format!("{second}\t{moved}\n"),
+    ] {
+        let (code, said) = asked(&unasked);
+        assert_eq!(code, Some(1), "⚠ nothing it declares moved:\n{said}");
+        assert!(
+            said.contains("what they read is not what they declare"),
+            "{said}"
+        );
+    }
+}
+
 /// Run the workflow's selection step over a change set and return the outputs
 /// it recorded, plus its combined log.
 fn lane_selection(script: &str, changed: &str) -> (BTreeMap<String, String>, String) {

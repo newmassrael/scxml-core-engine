@@ -764,15 +764,21 @@ jobs:
     # Whatever the rounds ended with, on main and nowhere else.
     if: ${{ always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.select.outputs.night == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    # `actions: read` lists this workflow's runs on main and what they left.
+    timeout-minutes: 60
+    # `actions: read` lists this workflow's runs on main and what they left;
+    # `packages: read` pulls the gate's image, for the selection asked again below.
     permissions:
       contents: read
       actions: read
+      packages: read
 
     steps:
+      # The whole history: a red casefile is asked about over the paths since the
+      # commit it was green at.
       - name: Checkout Repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
 
       # Read again, for a push may have ended since the night chose.
       - name: Read the page
@@ -793,12 +799,14 @@ jobs:
           path: tmp/parts
 
       - name: Join them to the page
+        id: join
         run: |
           set -euo pipefail
           shopt -s nullglob
           status=0
           python3 scripts/lib/mutation_page.py join --from tmp/mutation-page --corpus tmp/corpus/selected.txt \
-            --minutes "$SCE_NIGHT_MINUTES" --into tmp/joined tmp/parts/*/ > tmp/night.md || status=$?
+            --minutes "$SCE_NIGHT_MINUTES" --into tmp/joined --unasked tmp/unasked tmp/parts/*/ > tmp/night.md || status=$?
+          echo "unasked=$(grep -c . tmp/unasked || true)" >> "$GITHUB_OUTPUT"
           cat tmp/night.md
           cat tmp/night.md >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
@@ -812,3 +820,28 @@ jobs:
           retention-days: 90
           if-no-files-found: error
           overwrite: true
+
+      # A red found at night is asked why no push found it (docs/adr/0251, D5): the
+      # gate's own selection, over the paths since the casefile was green.
+      - name: Install Rust Toolchain
+        if: always() && steps.join.outputs.unasked > 0
+        uses: ./.github/actions/install-rust
+
+      - name: Sign in to the registry the gate images are pulled from
+        if: always() && steps.join.outputs.unasked > 0
+        uses: ./.github/actions/gate-image
+
+      - name: Ask why no push found what is red
+        if: always() && steps.join.outputs.unasked > 0
+        run: |
+          set -euo pipefail
+          mkdir -p tmp/selected
+          for green in $(cut -f1 tmp/unasked | sort -u); do
+            git diff --name-only --no-renames "$green" "$GITHUB_SHA" > tmp/changed.txt
+            SCE_GATE_CHANGED_FILE=tmp/changed.txt SCE_MUTATION_ROUNDS_DRY_RUN=1 scripts/gate mutation-rounds > "tmp/selected/$green"
+          done
+          status=0
+          python3 scripts/lib/mutation_page.py missed --unasked tmp/unasked --selected tmp/selected > tmp/missed.md || status=$?
+          cat tmp/missed.md
+          cat tmp/missed.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

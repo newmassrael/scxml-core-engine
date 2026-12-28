@@ -10,7 +10,9 @@
 #   mutation_page.py verdict --into DIR --casefile C --verdict V --cases N \
 #                            --shard I/N --seconds S [--opened]
 #   mutation_page.py fetch --workflow FILE --lane LANE --into DIR
-#   mutation_page.py join --from DIR --corpus FILE --minutes N --into DIR SOURCE...
+#   mutation_page.py join --from DIR --corpus FILE --minutes N --into DIR \
+#                         --unasked FILE SOURCE...
+#   mutation_page.py missed --unasked FILE --selected DIR
 #
 # A ROW says one thing of one casefile, and the page is made of rows as every
 # part of a run leaves them: the selection for what it chose, a round for what it
@@ -18,7 +20,9 @@
 # run since laid over it, and nothing of a run is lost by when it ended.
 #
 # A NIGHT is the round the clock starts. It takes from the page what was asked for
-# longest ago, until the minutes it is given are planned.
+# longest ago, until the minutes it is given are planned. What it finds red and no
+# push had reached since it was green, the selection is asked about: a push that the
+# change should have selected it for is a defect of what the casefile declares (D5).
 
 from __future__ import annotations
 
@@ -461,6 +465,11 @@ def join(args: argparse.Namespace) -> int:
                 print(f"- {row.casefile}{green}")
             print()
     asks = prices(list(corpus.values()), page)
+    # A push that reaches a casefile voids it, so this one was green to the last push.
+    unasked = [row for row in held if row.verdict == RED and row.run == run
+               and row.casefile in before and before[row.casefile].verdict == GREEN]
+    Path(args.unasked).write_text("".join(
+        f"{before[row.casefile].commit}\t{row.casefile}\n" for row in unasked), encoding="utf-8")
     long = [name for name in corpus
             if asks[name][0] > args.minutes]
     if long:
@@ -469,6 +478,29 @@ def join(args: argparse.Namespace) -> int:
         print("".join(f"- {name}\n" for name in long))
         return 1
     return 0
+
+
+def missed(args: argparse.Namespace) -> int:
+    """Of the casefiles a night found red and no push had reached since they were
+    green, those the gate's own selection does not name for the paths since: one it
+    names was left out by a push that ran no round of it, and the night did its work."""
+    _, commit, _ = here()
+    of_push, of_selection = [], []
+    for line in Path(args.unasked).read_text(encoding="utf-8").splitlines():
+        green, casefile = line.split("\t")
+        reached = {one.casefile for one in lines_in(Path(args.selected) / green)}
+        (of_push if casefile in reached else of_selection).append(
+            f"- {casefile} ({green[:10]}..{commit[:10]})")
+    if of_push:
+        print("Red, and in the change set since they were green, so a push owed them a "
+              "round and none was made:\n")
+        print("\n".join(of_push) + "\n")
+    if of_selection:
+        print("Red, and no path that changed since they were green selects them: what they "
+              "read is not what they declare they read. Declare the path that turned each "
+              "red (`mutation_oracles`, `mutation_targets`):\n")
+        print("\n".join(of_selection) + "\n")
+    return 1 if of_selection else 0
 
 
 def main() -> int:
@@ -502,12 +534,18 @@ def main() -> int:
     verb.add_argument("--corpus", required=True)
     verb.add_argument("--minutes", type=int, required=True)
     verb.add_argument("--into", required=True)
+    verb.add_argument("--unasked", required=True)
     verb.add_argument("sources", nargs="*")
+
+    verb = verbs.add_parser("missed")
+    verb.add_argument("--unasked", required=True)
+    verb.add_argument("--selected", required=True)
 
     args = parser.parse_args()
     if args.verb == "jobs" and (args.page is None) != (args.minutes is None):
         parser.error("a night is given its page and its minutes")
-    return {"jobs": jobs, "verdict": verdict, "fetch": fetch, "join": join}[args.verb](args)
+    return {"jobs": jobs, "verdict": verdict, "fetch": fetch, "join": join,
+            "missed": missed}[args.verb](args)
 
 
 if __name__ == "__main__":

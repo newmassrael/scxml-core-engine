@@ -8,7 +8,8 @@
 //!     casefile is asked for again within the nights its place in the line allows, whatever is
 //!     red, whatever a push voids each day and whatever is added;
 //!   * what has no green verdict takes half of a night and leaves the rest to what is green;
-//!   * a casefile no night holds is named and makes the page red;
+//!   * a casefile no night holds is named and makes the page red, and so is one that turned red
+//!     where no push could have found it;
 //!   * the page is what each run said, laid over in the order the runs were started, whichever
 //!     ended first, and only runs of main say anything.
 //! What the lane's own step does with a night is `mutation_rounds_selection`'s.
@@ -215,7 +216,8 @@ impl Lane {
         let ended = self.tool(
             run,
             &format!(
-                "join --from page --corpus selected --minutes {minutes} --into joined {sources}"
+                "join --from page --corpus selected --minutes {minutes} --into joined \
+                 --unasked unasked {sources}"
             ),
         );
         for file in ["page.tsv", "read"] {
@@ -597,6 +599,8 @@ fn the_page_is_what_each_run_said_in_the_order_they_were_started() {
     );
     assert!(said.contains("- cut, green at c1"), "{said}");
     assert_eq!(lane.read("page/read"), "1\n5\n");
+    // Green to the last push and red at night. The other red one was voided by a push.
+    assert_eq!(lane.read("unasked"), "c1\tred\n");
 
     // A slice that never ended leaves the casefile no verdict; one that is red makes it red.
     let slices = |verdict: &str, run: u32| row("sliced", verdict, run, 20, "1/2");
@@ -608,6 +612,38 @@ fn the_page_is_what_each_run_said_in_the_order_they_were_started() {
     lane.write("half/0.tsv", &format!("{HEADER}{}", slices("red", 8)));
     lane.join(8, 3000, "half");
     assert_eq!(lane.rows("page/page.tsv")["sliced"].verdict, "red");
+}
+
+/// A casefile the night found red, and no push had reached since it was green, is a defect of what
+/// it declares where the selection does not name it for the paths since, and a round a push owed
+/// where it does.
+#[test]
+fn a_red_no_push_could_have_found_is_a_defect_of_the_selection() {
+    let lane = Lane::new();
+    let selected = |names: &[&str]| -> String {
+        lane.select(&plain(names));
+        lane.read("selected")
+    };
+    let (some, none) = (selected(&["owed", "other"]), selected(&[]));
+    lane.write("asked/c1", &some);
+    lane.write("asked/c2", &none);
+    let missed = "missed --unasked unasked --selected asked";
+    lane.write("unasked", "c1\towed\nc1\tblind\nc2\tother\n");
+    let (code, said) = lane.tool(9, missed);
+    assert_eq!(code, Some(1), "{said}");
+    let (of_push, of_selection) = said
+        .split_once("no path that changed")
+        .expect("a casefile the selection missed");
+    assert!(of_push.contains("- owed (c1..c9)\n"), "{said}");
+    assert!(!of_push.contains("blind"), "{said}");
+    assert!(
+        of_selection.contains("- blind (c1..c9)\n- other (c2..c9)\n"),
+        "{said}"
+    );
+
+    lane.write("unasked", "c1\towed\n");
+    let (code, said) = lane.tool(9, missed);
+    assert_eq!(code, Some(0), "{said}");
 }
 
 /// The page read is the newest one a run of main left, with what every run it had not read said

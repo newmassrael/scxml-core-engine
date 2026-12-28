@@ -61,6 +61,18 @@ PY
 
 # ── The page ───────────────────────────────────────────────────────
 
+mutation_case "a red that no push could have found is not said to be one" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """    return 1 if of_selection else 0""",
+     """    return 0""")
+PY
+
+mutation_case "a red that a push had voided is asked about too" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """               and row.casefile in before and before[row.casefile].verdict == GREEN]""",
+     """               and row.casefile in before]""")
+PY
+
 mutation_case "a push puts what it voids at the end of the line" <<'PY'
 edit("scripts/lib/mutation_page.py",
      """at=held.at if held else said.at)""",
