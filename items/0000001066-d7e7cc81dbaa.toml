@@ -6,3 +6,15 @@ commit = "67f4832781e7b243f9ddf97f1cb2384b7b84e17b"
 base = "3bf7ac3a3cb46f5c9faaafacbcb9f50c4d2f52f7"
 machine = "mf977c53d872e"
 at = 1798415340
+
+[return]
+reason = "violated"
+detail = "item 1066 breaks the checks on top of 3bf7ac3a3cb4: workspace-compiles: bx: job 20261228T002526Z-worktree-6c2841: bx ended and left processes of its group running; each is given a TERM to end its part: the whole gate: scripts/gate workspace..."
+report = "mb2af4e1c456c:0000001066-d7e7cc81dbaa/attempt-1.log"
+at = 1798418458
+
+[[return.actions]]
+name = "workspace-compiles"
+state = "fail"
+exit = 1
+tail = ["==> reproduce gate[workspace-compiles]", "1 command(s), each the smallest that reproduces one failure, from the root of a clean checkout:", "# sce-forge-conformance (manifest) warns", "# builds first: sce-forge-conformance with the gate's flags", "CARGO_BUILD_WARNINGS=deny cargo check --features sce-forge-conformance/alloc,sce-build/remote-cache,sce-build/ffi -p sce-forge-conformance --lib --bins --examples", "the whole gate: scripts/gate workspace-compiles"]
