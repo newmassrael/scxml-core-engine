@@ -28,8 +28,8 @@ use std::path::{Path, PathBuf};
 
 use sce_gen_emit::forge::parser::parse_forge_with_imports;
 use sce_gen_emit::forge::record_view::named_messages;
-use sce_gen_emit::generator::Language;
-use sce_gen_emit::import_closure::{walk, WalkOptions};
+use sce_gen_emit::generator::{GeneratedOutput, Language};
+use sce_gen_emit::import_closure::{walk, UnitKind, WalkOptions};
 use sce_gen_emit::parser::SCXMLParser;
 use sce_gen_emit::{
     analyzer, compile_forge_from_parsed, compile_forge_with_imports, compile_message_units,
@@ -129,12 +129,11 @@ fn script() {
             mount(&mut mounted, &file);
         }
     }
-    let file = out_dir.join(format!("{VIEW_MACHINE}_sm.rs"));
-    write(
-        &file,
-        &machine(&views.join(format!("{VIEW_MACHINE}.scxml"))),
-    );
-    mount(&mut mounted, &file);
+    for (filename, code) in machine(&views.join(format!("{VIEW_MACHINE}.scxml"))).files {
+        let file = out_dir.join(&filename);
+        write(&file, &code);
+        mount(&mut mounted, &file);
+    }
     write(&out_dir.join("views.rs"), &mounted);
 
     // The design-time lints refuse the twin for what makes it one, a transition that can never be
@@ -189,6 +188,14 @@ fn units_reached(root: &Path) -> BTreeMap<String, String> {
     for unit in units {
         let document = &unit.document;
         println!("cargo:rerun-if-changed={document}");
+        match unit.kind {
+            // A test component is a statechart (docs/SCE_TEST_PROFILE.md §11.5).
+            UnitKind::Statechart => {
+                outputs.push(machine(Path::new(document)));
+                continue;
+            }
+            UnitKind::Forge => {}
+        }
         let text =
             std::fs::read_to_string(document).unwrap_or_else(|e| panic!("read {document}: {e}"));
         let label = DocumentLabel::for_input_path(document);
@@ -197,7 +204,7 @@ fn units_reached(root: &Path) -> BTreeMap<String, String> {
             .expect("a document stands in a directory");
         let parsed = parse_forge_with_imports(&text, label)
             .unwrap_or_else(|e| panic!("parse {document}: {e}"))
-            .unwrap_or_else(|| panic!("{document} is a statechart"));
+            .unwrap_or_else(|| panic!("{document} is of no forge kind"));
         views.extend(
             named_messages(&parsed, directory, Language::Rust).unwrap_or_else(|(e, line)| {
                 panic!("read the messages of {document}: {line:?} {e}")
@@ -230,7 +237,7 @@ fn units_reached(root: &Path) -> BTreeMap<String, String> {
 }
 
 /// The machine of the statechart at `document`, of whose imports the units are written apart.
-fn machine(document: &Path) -> String {
+fn machine(document: &Path) -> GeneratedOutput {
     let path = document.to_str().expect("a path of text");
     let name = document
         .file_stem()
@@ -243,7 +250,7 @@ fn machine(document: &Path) -> String {
     // None of the host's own surfaces: what is served is what SCE serves with no declaration.
     host_processor_analyzer::declare_host_surfaces(&mut model, &[], &[])
         .unwrap_or_else(|e| panic!("declare the host surfaces of {path}: {e}"));
-    let output = emit_model_artifacts(
+    emit_model_artifacts(
         &model,
         &find_template_dir_for(Language::Rust),
         name,
@@ -251,11 +258,7 @@ fn machine(document: &Path) -> String {
         Language::Rust,
         &ModelEmitOptions::default(),
     )
-    .unwrap_or_else(|e| panic!("generate {path}: {e:?}"));
-    match output.files.as_slice() {
-        [(_, machine)] => machine.clone(),
-        files => panic!("a statechart writes one file, {name} wrote {}", files.len()),
-    }
+    .unwrap_or_else(|e| panic!("generate {path}: {e:?}"))
 }
 
 /// Declare the generated `file` as a module of its stem in `mounted`. What a generated unit gives
