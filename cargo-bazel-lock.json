@@ -1,5 +1,5 @@
 {
-  "checksum": "fd9e21778e8b0d58e6bfb14d566b6f4cd6e00ce046c890ce6f49b46dafc9e7fa",
+  "checksum": "b0e6087d48ec1817cd08a8274d138ad5684e802fb3c6a6522fb4cba5a8f1fc0b",
   "conditions": {
     "aarch64-linux-android": [],
     "aarch64-pc-windows-gnullvm": [],
@@ -15178,80 +15178,37 @@
       "version": "0.1.0"
     },
     "sce-build 0.1.0": {
-      "build_script_attrs": {
-        "deps": [
-          {
-            "id": "sha2 0.10.9",
-            "target": "sha2"
-          }
-        ]
-      },
+      "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
           "clap",
           "cli",
           "default",
-          "object",
-          "sce-codegen-build",
           "swift-reader",
           "xsd"
         ],
-        "deps": {
-          "common": [
-            {
-              "id": "clap 4.6.0",
-              "target": "clap"
-            },
-            {
-              "id": "dunce 1.0.5",
-              "target": "dunce"
-            },
-            {
-              "id": "object 0.36.7",
-              "target": "object"
-            },
-            {
-              "id": "proc-macro2 1.0.106",
-              "target": "proc_macro2"
-            },
-            {
-              "id": "prost 0.13.5",
-              "target": "prost"
-            },
-            {
-              "id": "serde 1.0.228",
-              "target": "serde"
-            },
-            {
-              "id": "serde_json 1.0.149",
-              "target": "serde_json"
-            },
-            {
-              "id": "sha2 0.10.9",
-              "target": "sha2"
-            },
-            {
-              "id": "syn 2.0.117",
-              "target": "syn"
-            },
-            {
-              "id": "thiserror 2.0.18",
-              "target": "thiserror"
-            },
-            {
-              "id": "toml 0.8.23",
-              "target": "toml"
-            }
-          ],
-          "selects": {
-            "cfg(not(target_arch = \"wasm32\"))": [
-              {
-                "id": "jobserver 0.1.36",
-                "target": "jobserver"
-              }
-            ]
+        "deps": [
+          {
+            "id": "clap 4.6.0",
+            "target": "clap"
+          },
+          {
+            "id": "proc-macro2 1.0.106",
+            "target": "proc_macro2"
+          },
+          {
+            "id": "serde 1.0.228",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.149",
+            "target": "serde_json"
+          },
+          {
+            "id": "syn 2.0.117",
+            "target": "syn"
           }
-        },
+        ],
         "deps_dev": [
           {
             "id": "jsonschema 0.18.3",
@@ -15264,6 +15221,10 @@
           {
             "id": "mlua 0.10.5",
             "target": "mlua"
+          },
+          {
+            "id": "object 0.36.7",
+            "target": "object"
           },
           {
             "id": "quote 1.0.45",
@@ -15282,8 +15243,16 @@
             "target": "serde_yaml_ng"
           },
           {
+            "id": "sha2 0.10.9",
+            "target": "sha2"
+          },
+          {
             "id": "tempfile 3.27.0",
             "target": "tempfile"
+          },
+          {
+            "id": "toml 0.8.23",
+            "target": "toml"
           }
         ],
         "edition": "2021",
@@ -15620,6 +15589,105 @@
           "Library": {
             "crate_name": "sce_forge_runtime",
             "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "sce-gen-commands 0.1.0": {
+      "build_script_attrs": {
+        "deps": [
+          {
+            "id": "sha2 0.10.9",
+            "target": "sha2"
+          }
+        ]
+      },
+      "common_attrs": {
+        "crate_features": [
+          "clap",
+          "cli",
+          "default",
+          "object",
+          "sce-codegen-build",
+          "swift-reader",
+          "xsd"
+        ],
+        "deps": {
+          "common": [
+            {
+              "id": "clap 4.6.0",
+              "target": "clap"
+            },
+            {
+              "id": "dunce 1.0.5",
+              "target": "dunce"
+            },
+            {
+              "id": "object 0.36.7",
+              "target": "object"
+            },
+            {
+              "id": "prost 0.13.5",
+              "target": "prost"
+            },
+            {
+              "id": "serde 1.0.228",
+              "target": "serde"
+            },
+            {
+              "id": "serde_json 1.0.149",
+              "target": "serde_json"
+            },
+            {
+              "id": "sha2 0.10.9",
+              "target": "sha2"
+            },
+            {
+              "id": "thiserror 2.0.18",
+              "target": "thiserror"
+            },
+            {
+              "id": "toml 0.8.23",
+              "target": "toml"
+            }
+          ],
+          "selects": {
+            "cfg(not(target_arch = \"wasm32\"))": [
+              {
+                "id": "jobserver 0.1.36",
+                "target": "jobserver"
+              }
+            ]
+          }
+        },
+        "deps_dev": [
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
+          }
+        ],
+        "edition": "2021",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "sce_gen_commands",
+      "license": "AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial",
+      "name": "sce-gen-commands",
+      "package_url": "https://github.com/newmassrael/scxml-core-engine",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "sce_gen_commands",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
           }
         }
       ],
@@ -16400,6 +16468,34 @@
           "Library": {
             "crate_name": "sce_rust_crypto",
             "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "sce-rust-generator-judged 0.1.0": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "deps_dev": [
+          {
+            "id": "serde_json 1.0.149",
+            "target": "serde_json"
+          }
+        ],
+        "edition": "2021",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "license": "AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial",
+      "name": "sce-rust-generator-judged",
+      "package_url": "https://github.com/newmassrael/scxml-core-engine",
+      "repository": null,
+      "targets": [
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
           }
         }
       ],
@@ -25316,6 +25412,7 @@
     "sce-forge-conformance 0.1.0": "backends/rust/forge-conformance",
     "sce-forge-goldens 0.1.0": "sce-forge-goldens",
     "sce-forge-runtime 0.1.0": "backends/rust/forge-runtime",
+    "sce-gen-commands 0.1.0": "sce-build/crates/commands",
     "sce-gen-core 0.1.0": "sce-build/src",
     "sce-gen-diagram 0.1.0": "sce-build/crates/diagram",
     "sce-gen-emit 0.1.0": "sce-build/crates/emit",
@@ -25331,6 +25428,7 @@
     "sce-rust-assurance 0.1.0": "backends/rust/assurance",
     "sce-rust-browser-node 0.1.0": "backends/rust/browser-node",
     "sce-rust-crypto 0.1.0": "backends/rust/crypto",
+    "sce-rust-generator-judged 0.1.0": "backends/rust/generator-judged",
     "sce-rust-host-features 0.1.0": "backends/rust/host-features",
     "sce-rust-host-http 0.1.0": "backends/rust/host-http",
     "sce-rust-lua 0.1.0": "backends/rust/lua",
