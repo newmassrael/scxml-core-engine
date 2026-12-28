@@ -105,6 +105,9 @@ FEATURES = "scripts/lib/workspace_features.sh"
 # name every lint (scripts/lib/rust_warnings.sh).
 DENY = 'build.warnings="deny"'
 
+# The gate that lints the workspace, and so holds the one command that does.
+LINTS = "scripts/gates/clippy.sh"
+
 # The gate that compiles every target of the workspace for a landing. The lint of
 # the workspace asks for the same targets, and so for what rustc warns of in
 # them. What it cannot say is what cargo itself warns of when fewer targets are
@@ -454,28 +457,32 @@ def together(check):
     return check.kind, check.package, program
 
 
+def gate_commands(tree, gate, kind):
+    """The words after "cargo <kind>" of each such command of the script "gate",
+    with the features of the workspace for the variable that holds them."""
+    import trigger_globs
+    found = [c["args"].replace('"$SCE_WORKSPACE_FEATURES"', ",".join(tree.linted_with)).split()
+             for c in trigger_globs._CARGO_COMMAND.finditer(trigger_globs.shell_code(tree.text(gate)))
+             if c["kind"] == kind]
+    if not found:
+        raise CannotAnswer(f"{gate} holds no cargo {kind} that is read here")
+    return found
+
+
 def workspace_lint(tree):
-    """The one lint of every package, with the features its gate names."""
-    words = ["cargo clippy --config", f"'{DENY}'", "--keep-going --workspace --all-targets"]
-    if tree.linted_with:
-        words += ["--features", ",".join(tree.linted_with)]
-    return " ".join(words + ["-- --cap-lints warn"])
+    """The one lint of every package, as its gate runs it."""
+    words = gate_commands(tree, LINTS, "clippy")[0]
+    return f"cargo clippy --config '{DENY}' {' '.join(words)}"
 
 
 def compiles_beside_the_lint(tree, cause):
     """The commands of the gate COMPILES that the one lint of the workspace does
     not answer: that refuse a warning, and ask for fewer than all targets."""
-    import trigger_globs
-    script = trigger_globs.shell_code(tree.text(COMPILES))
-    found = [c["args"].replace('"$SCE_WORKSPACE_FEATURES"', ",".join(tree.linted_with))
-             for c in trigger_globs._CARGO_COMMAND.finditer(script) if c["kind"] == "check"]
-    if not found:
-        raise CannotAnswer(f"{COMPILES} holds no cargo check that is read here")
     out = []
-    for words in found:
-        if "build.warnings=" in words or "--all-targets" in words.split():
+    for words in gate_commands(tree, COMPILES, "check"):
+        if any("build.warnings=" in word for word in words) or "--all-targets" in words:
             continue
-        line = f"cargo check --config '{DENY}' {' '.join(words.split())}"
+        line = f"cargo check --config '{DENY}' {' '.join(words)}"
         if asked_by(line) is None:
             raise CannotAnswer(f"{COMPILES} holds a command that is not understood: {line}")
         out.append(Check("compile", None, line, (), "", COMPILES, cause))
@@ -618,7 +625,12 @@ class Run:
         self._read = True
         self.programs, self.failed_to_compile, self.warned = [], set(), set()
         program = None
-        for line in Path(self.path).read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            text = Path(self.path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            # Its checkout went while this ran, and what it said with it.
+            text = ""
+        for line in text.splitlines():
             if found := re.match(r"bx: trees agree: HEAD ([0-9a-f]{8,40}), working state identical",
                                  line):
                 self.head = found[1]
@@ -741,8 +753,13 @@ class Records:
         changed = self._changed[commit]
         if not changed:
             return ""
-        if check.kind == "test" and READS_THE_TREE.search(self.tree.text(check.path)):
-            return changed[0]
+        if check.kind == "test":
+            if READS_THE_TREE.search(self.tree.text(check.path)):
+                return changed[0]
+            # What it names it may open, which is why such a change has it owed.
+            named = next((p for p in changed if names(self.tree, check.path, p)), None)
+            if named:
+                return named
         line = command([check]).split(" -- ")[0]
         if line not in self._reads:
             self._reads[line] = self.reads(self.tree.root, line)
@@ -1063,6 +1080,14 @@ def self_test():
         put("tests/pages.rs", 'const READ: [&str; 2] = ["docs/README.md", "rules"];\n'
                               'fn all() { read(READ[1], "README.md"); }\n')
         put(FEATURES, "# Said.\nSCE_WORKSPACE_FEATURES=cli,probe-core/wide\n")
+
+        def gate(path, kind, *asks, tail=""):
+            put(path, "".join(
+                f'sce_gate_tested -- cargo {kind} {ask} --features "$SCE_WORKSPACE_FEATURES"{tail}'
+                ' \\\n    || sce_gate_fail "it"\n' for ask in asks))
+
+        everything, some = "--workspace --all-targets", "--workspace --lib --examples"
+        gate(LINTS, "clippy", f"{everything} --keep-going", tail=" -- --cap-lints warn")
         first = commit("first")
 
         def target(kind, name, path, features=()):
@@ -1140,6 +1165,9 @@ def self_test():
         for one in checks:
             assert asks_for(asked_by(command([one])), one), command([one])
 
+        holds(workspace_lint(tree), f"cargo clippy --config '{DENY}' {everything} --keep-going "
+                                    "--features cli,probe-core/wide -- --cap-lints warn")
+
         # What a command asks for.
         def takes(line, index):
             return asks_for(asked_by(line), checks[index])
@@ -1205,6 +1233,10 @@ def self_test():
         run = ran(2, whole, passed, 101)
         del digests[run.path]
         holds(told([run], 0), None)
+        # A log that is gone when it is read.
+        gone = ran(8, whole, passed, 101)
+        os.remove(gone.path)
+        holds(told([ran(1, whole, passed, 101), gone], 0), "green")
         # The newest run decides.
         run = ran(3, whole, passed.replace("is_full ... ok", "is_full ... FAILED"), 101)
         holds(told([ran(2, whole, passed, 101), run], 0), "red")
@@ -1238,6 +1270,13 @@ def self_test():
         put("tests/common/documents.rs", "")
         commit("third")
         holds(told(runs, 0, of_tests), None)
+        # A file the test names is one it reads, whatever cargo reads for it.
+        put("tests/order.rs", '#[test]\nfn is_kept() { open("data/queue.txt"); }\n')
+        named = commit("the test")
+        runs = [ran(9, whole, passed, 101, head=named)]
+        put("data/queue.txt", "longer")
+        commit("what it names")
+        holds((told(runs, 0), told(runs, 1)), ("green", None))
 
         records = Records(tree, first, [ran(7, whole, passed, 101, head=first)],
                           state=digests.get, reads=lambda *_: lambda path: False)
@@ -1262,12 +1301,9 @@ def self_test():
         # Of the gate's commands a stack owes the one that refuses a warning of
         # fewer targets than the lint asks for, and none where the gate has none.
         def gate_of(*asks):
-            put(COMPILES, "".join(
-                f'sce_gate_tested -- cargo check {ask} --features "$SCE_WORKSPACE_FEATURES" \\\n'
-                '    || sce_gate_fail "it"\n' for ask in asks))
+            gate(COMPILES, "check", *asks)
             return compiles_beside_the_lint(tree, "core/src/plan.rs")
 
-        everything, some = "--workspace --all-targets", "--workspace --lib --examples"
         holds(gate_of(everything), [])
         holds(gate_of(f"--config 'build.warnings=\"warn\"' {some}", f"{everything} --keep-going"),
               [])
@@ -1285,8 +1321,8 @@ def self_test():
             lines, green = report([kept], records, stack=True)
             assert lines[0].startswith(want) and lines[0].endswith(kept.target), lines
             assert green == (want == "green") and "one run answers" not in "".join(lines), lines
-        for gate in ("", "sce_gate_tested -- cargo check --workspace --lib --target x\n"):
-            put(COMPILES, gate)
+        for script in ("", "sce_gate_tested -- cargo check --workspace --lib --target x\n"):
+            put(COMPILES, script)
             try:
                 raise AssertionError(compiles_beside_the_lint(tree, ""))
             except CannotAnswer as why:
@@ -1320,7 +1356,7 @@ def self_test():
         assert end == 1 and lines[1:] == ["  red       2s  cargo test"], lines
         leave(root, first, third, False, [WHOLE_SUITE], True, [])
         lines, end = answered(root, [f"{first}..{third}"])
-        assert end == 0 and len(lines) == 3 and lines[-1] == WHOLE_SUITE, lines
+        assert end == 0 and len(lines) == 5 and lines[-1] == WHOLE_SUITE, lines
         holds([answered(root, [second, third])[1], answered(root, [first, third])[1],
                answered(root, [third], stack=True)[1],
                answered(root, [f"{third}..{third}"])[1]], [0, 1, 1, 1])
