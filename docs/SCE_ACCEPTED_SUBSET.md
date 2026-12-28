@@ -8056,9 +8056,10 @@ The C++ backend reads a composed payload as the Rust and Kotlin backends do
 `SCE::Forge::OwnedList`, `OwnedText`, `OwnedBytes`, `std::optional<T>`
 and the machine's struct, each bound in its type (section 7.4), each record it
 names declared once as plain data a host builds by position in the schema's order;
-the lift reads each field by one lambda per constructor over the runtime's
-`EventPayloadValue` (`readList`, `readListWithin`, `readOptional`, `readRecord`,
-`readText`, ...) and refuses the delivery whole, naming the path, at the first
+the lift reads each field by the reader of its type over the runtime's
+`EventPayloadValue` (`payloadList`, `payloadListWithin`, `payloadOptional`,
+`payloadText`, ..., and the one function the machine declares for each record and
+each union it reads) and refuses the delivery whole, naming the path, at the first
 value outside its type; and `len`, an index, a field of a record element and a
 `<foreach>` over a list the payload or an enclosing loop's item holds lower at any
 depth. A host cannot build a value past a bound, since none is a value of its

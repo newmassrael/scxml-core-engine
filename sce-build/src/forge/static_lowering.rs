@@ -502,6 +502,14 @@ pub struct StaticLowering {
     /// event-schema a `record:<alias>` variable names, declared in the
     /// machine's own file the way its event payload types are.
     pub type_defs: Vec<String>,
+    /// The functions that read and write the records and unions of
+    /// [`Self::type_defs`] a lift, a `<send>` and a value the deployment supplies
+    /// name, each before the one that calls it and once, for a target whose
+    /// reader and writer of one are functions of the machine
+    /// ([`crate::forge::composed_lowering::ComposedSpelling::take_codecs`]):
+    /// declared after the types and before every other declaration, with those
+    /// the machine's payloads name. Empty for every other target.
+    pub codec_defs: Vec<String>,
     /// The functions that write each type of [`Self::type_defs`] to a saved
     /// state and read it back, for a target that emits them apart from the
     /// types, in the machine's saved unit ([`StaticTarget::saves_apart`],
@@ -4050,6 +4058,12 @@ pub trait StaticTarget {
     /// `<invoke>`'s `<param>`, a `<donedata>` and a `<content expr>`.
     fn composed_param_writes(&self) -> bool {
         false
+    }
+    /// The line that brings the runtime's writers of a composed value a `<send>`
+    /// carries into scope in a unit that sends one, for a target whose unit does
+    /// not already hold them. `None` for a target that needs none.
+    fn composed_param_import(&self) -> Option<String> {
+        None
     }
     /// The expression lowerer's target.
     fn expr_target(&self) -> ExprTarget;
@@ -12809,6 +12823,9 @@ struct DeploymentPart {
     /// ([`crate::forge::composed_lowering::ComposedSpelling::take_functions`]),
     /// which the machine declares beside its statements.
     functions: Vec<String>,
+    /// The functions of the machine that read the records and unions it holds
+    /// ([`crate::forge::composed_lowering::ComposedSpelling::take_codecs`]).
+    codecs: Vec<String>,
 }
 
 /// Who gives a value the machine reads and never writes: its deployment
@@ -12913,6 +12930,7 @@ fn supplied_value(
     // reader of its configuration, which calls it; every other target reads
     // each part in place and answers none.
     let functions = spelling.take_functions();
+    let codecs = spelling.take_codecs();
     // The member's own token, `~` and `/` escaped (RFC 6901, section 3).
     let token = var.id.replace('~', "~0").replace('/', "~1");
     Ok(DeploymentPart {
@@ -12925,6 +12943,7 @@ fn supplied_value(
         depth,
         pointer: 1 + token.len() as u64 + pointer,
         functions,
+        codecs,
     })
 }
 
@@ -14353,6 +14372,8 @@ pub fn lower(
         type_scope: crate::forge::value_path::statechart_scope(model),
         lifts: std::cell::Cell::new(false),
         composed_defs: std::cell::RefCell::new(view_crossings.functions.into_values().collect()),
+        codec_defs: Default::default(),
+        sends_composed: std::cell::Cell::new(false),
         printed_defs: Default::default(),
         crossed_imports: std::cell::RefCell::new(view_crossings.imports),
         logs_a_value: std::cell::Cell::new(false),
@@ -14493,10 +14514,10 @@ pub fn lower(
             // document's: the machine is built from it (docs/adr/0109, D12).
             if var.from_deployment {
                 let mut part = supplied_value(var, Supplier::Deployment, model, &mut declarations)?;
-                rewrites
-                    .composed_defs
-                    .borrow_mut()
-                    .extend(std::mem::take(&mut part.functions));
+                rewrites.declare_functions(
+                    std::mem::take(&mut part.functions),
+                    std::mem::take(&mut part.codecs),
+                );
                 deployment_values.push(part);
                 continue;
             }
@@ -14504,10 +14525,10 @@ pub fn lower(
             // either: the machine is opened with it (docs/adr/0206, D1 and D3).
             if var.from_open {
                 let mut part = supplied_value(var, Supplier::Open, model, &mut declarations)?;
-                rewrites
-                    .composed_defs
-                    .borrow_mut()
-                    .extend(std::mem::take(&mut part.functions));
+                rewrites.declare_functions(
+                    std::mem::take(&mut part.functions),
+                    std::mem::take(&mut part.codecs),
+                );
                 open_values.push(open_part(var, part)?);
                 continue;
             }
@@ -16162,6 +16183,11 @@ pub fn lower(
     imports.extend(rewrites.crossed_imports.take());
     // The units the answers to requests for a page name (docs/adr/0194, D7).
     imports.extend(read_imports);
+    // A composed value a `<send>` carries names the runtime's writers of a param,
+    // which no other statement does.
+    if rewrites.sends_composed.get() {
+        imports.extend(target.composed_param_import());
+    }
     for unit in test_template_units(model) {
         let line = target.test_template_import(&unit).ok_or_else(|| {
             GenerateError::unsupported(format!(
@@ -16229,6 +16255,7 @@ pub fn lower(
         open,
         payload_events,
         type_defs,
+        codec_defs: rewrites.codec_defs.take(),
         saved_defs,
         adapter_defs,
         scratch,
@@ -19451,6 +19478,15 @@ struct Rewrites<'m> {
     /// ([`crate::forge::composed_lowering::ComposedSpelling::take_functions`]).
     /// Each is guarded by its name, so one reached twice is declared once.
     composed_defs: std::cell::RefCell<Vec<String>>,
+    /// The functions of the machine that read and write its records and unions a
+    /// statement's walk named, each once and before the one that calls it
+    /// ([`StaticLowering::codec_defs`]).
+    codec_defs: std::cell::RefCell<Vec<String>>,
+    /// Whether the walk has lowered a composed value a `<send>` carries
+    /// ([`composed_wire_value`]), whose unit imports the runtime's writers of
+    /// one ([`StaticTarget::composed_param_import`]). Set by the walk where it
+    /// meets one, read once it is done.
+    sends_composed: std::cell::Cell<bool>,
     /// The names of what the `<sce:print>`es of the machine declared among
     /// [`Self::composed_defs`] (docs/adr/0185, D3): a plan's tables and a
     /// type's presenter are declared once, however many prints name them.
@@ -19542,6 +19578,15 @@ impl Drop for Writing<'_> {
 }
 
 impl<'m> Rewrites<'m> {
+    /// Declare what a walk over a composed value named beside the statement that
+    /// holds it: `functions` with the machine's statements
+    /// ([`Self::composed_defs`]), and `codecs` with its types
+    /// ([`Self::codec_defs`]).
+    fn declare_functions(&self, functions: Vec<String>, codecs: Vec<String>) {
+        self.composed_defs.borrow_mut().extend(functions);
+        crate::forge::composed_lowering::declare_once(&mut self.codec_defs.borrow_mut(), codecs);
+    }
+
     /// The target that spells what the statement being lowered writes: the one of the
     /// places the deployment lets grow where it writes one of them, and of every
     /// other place otherwise.
@@ -20420,11 +20465,7 @@ impl CppTarget<'_> {
         machine: &'m str,
         carrier: crate::forge::composed_lowering::CppCarrier,
     ) -> crate::forge::composed_lowering::CppComposed<'m> {
-        crate::forge::composed_lowering::CppComposed {
-            machine,
-            carrier,
-            held: self.held,
-        }
+        crate::forge::composed_lowering::CppComposed::new(machine, carrier, self.held)
     }
 
     /// `value` held in `ty`, the bounded type of the place it is written to,
@@ -21306,6 +21347,9 @@ impl StaticTarget for CppTarget<'_> {
         use crate::forge::composed_lowering::CppCarrier;
         Some(Box::new(self.composed(machine, CppCarrier::Wire)))
     }
+    fn composed_param_import(&self) -> Option<String> {
+        Some("#include \"common/ParamValue.h\"".to_string())
+    }
     // Plain data by the record rule: a struct of the schema's fields in the
     // schema's order, which a value is built from by position in that order
     // (docs/adr/0059, section 5).
@@ -21776,38 +21820,31 @@ impl StaticTarget for CppTarget<'_> {
     // machine's enum of it at the code's number, which the enum document declares
     // for every code the runtime has.
     fn lift(&self, lift: &LiftStatement<'_>) -> Option<String> {
+        use crate::forge::composed_lowering::{cpp_variant_reader, ComposedSpelling, CppCarrier};
         const COMMON: &str = "::SCE::Common";
-        let enum_reader = |alias: &str, value: &str, into: &str| -> Option<String> {
-            let model = lift.enums.get(alias)?;
-            let ty = self.enum_type(lift.machine, alias)?;
-            let arms: String = model
-                .variants
-                .iter()
-                .map(|v| {
-                    format!(
-                        "if (name == \"{}\") {{ {into} = {ty}::{}; return {{}}; }} ",
-                        literal_escape::escape_cpp(v.name.clone()),
-                        self.enum_variant(&ty, &model.name, &v.name)
-                    )
-                })
-                .collect();
-            Some(format!(
-                "[&]() -> {COMMON}::EventPayloadRefusal {{ std::string name; {COMMON}::EventPayloadRefusal \
-                 named = {value}.readName(name); if (!named.empty()) {{ return named; }} {arms}return \
-                 {value}.unknownVariant(name, \"{}\"); }}()",
-                literal_escape::escape_cpp(alias.to_string())
-            ))
-        };
-        // The reader of a present value of `ty` at the value `value`, into the place `into`.
-        let read = |ty: &SceType, max: Option<u32>, value: &str, into: &str| -> Option<String> {
+        let spelling = self.composed(lift.machine, CppCarrier::Json);
+        let binding = spelling.read_binding();
+        // The reader of a present value of `ty`, as a delivery's of its type is
+        // read by.
+        let reader_of = |ty: &SceType, max: Option<u32>| -> Option<String> {
             Some(match ty {
-                SceType::Uint64 | SceType::Int64 => format!("{value}.readWide({into})"),
-                SceType::Float32 | SceType::Float64 => format!("{value}.readFloating({into})"),
-                SceType::Bool => format!("{value}.readBool({into})"),
-                SceType::String => format!("{value}.readText({}u, {into})", max?),
-                SceType::Bytes => format!("{value}.readBytes({}u, {into})", max?),
-                SceType::Enum(reference) => enum_reader(&reference.alias, value, into)?,
-                _ => format!("{value}.readInteger({into})"),
+                SceType::String => spelling.read_text(max?, binding),
+                SceType::Bytes => spelling.read_bytes(max?, binding),
+                SceType::Enum(reference) => {
+                    let alias = lift.enums.get_key_value(&reference.alias)?.0;
+                    cpp_variant_reader(&self.enum_type(lift.machine, alias)?, alias)
+                }
+                SceType::Uint8
+                | SceType::Uint16
+                | SceType::Uint32
+                | SceType::Uint64
+                | SceType::Int8
+                | SceType::Int16
+                | SceType::Int32
+                | SceType::Int64
+                | SceType::Float32
+                | SceType::Float64
+                | SceType::Bool => spelling.read_scalar(ty, binding),
             })
         };
         let path_bound = lift.path_bound()?;
@@ -21824,20 +21861,16 @@ impl StaticTarget for CppTarget<'_> {
                 let mut reads = String::new();
                 for field in &schema.fields {
                     let into = format!("out.{}", self.record_field(&field.id));
+                    let present = reader_of(field.sce_type.present_type(), field.max_size)?;
                     let reader = match &field.sce_type {
-                        EntryType::Scalar(ty) => read(ty, field.max_size, "v", &into)?,
-                        // The present value is read into the place the runtime hands
-                        // the lambda, by the reader of its type.
-                        EntryType::Optional { elem } => format!(
-                            "v.readOptional({into}, [&](const {COMMON}::EventPayloadValue \
-                             &present, auto &held) -> {COMMON}::EventPayloadRefusal {{ return \
-                             {}; }})",
-                            read(elem, field.max_size, "present", "held")?
-                        ),
+                        EntryType::Scalar(_) => present,
+                        // The present value is read into the place the runtime makes
+                        // for it, by the reader of its type.
+                        EntryType::Optional { .. } => spelling.read_optional(binding, &present, ""),
                     };
                     reads.push_str(&format!(
                         "refused = r.value(\"{}\", v); if (!refused.empty()) {{ return refused; }} \
-                         refused = {reader}; if (!refused.empty()) {{ return refused; }} ",
+                         refused = {reader}(v, {into}); if (!refused.empty()) {{ return refused; }} ",
                         field.id
                     ));
                 }
@@ -21854,8 +21887,8 @@ impl StaticTarget for CppTarget<'_> {
                 );
                 (call, record_ty)
             }
-            // The composed walk's reader is a lambda of the value and the place
-            // it fills, which `liftValue` hands the whole object and `sceLifted`.
+            // The composed walk's reader is a function value of the value and the
+            // place it fills, which `liftValue` hands the whole object and `sceLifted`.
             Lifted::Whole { reader, ty } => (
                 format!(
                     "{COMMON}::EventPayloadFields::liftValue({text}, \"{schema_name}\", {depth}u, \
@@ -35530,10 +35563,7 @@ fn crossed_from_unit(
 ) -> Result<(), String> {
     use crate::forge::composed_lowering::{self as composed, RecordEnv};
     let target = rewrites.target();
-    rewrites
-        .composed_defs
-        .borrow_mut()
-        .extend(spelling.take_functions());
+    rewrites.declare_functions(spelling.take_functions(), spelling.take_codecs());
     if !spelling.unit_values_name_their_units() {
         return Ok(());
     }
@@ -37569,10 +37599,7 @@ fn lower_action(
                     // A target whose reader of a part is a function of the
                     // machine declares the functions the reader names beside
                     // the machine's statements.
-                    rewrites
-                        .composed_defs
-                        .borrow_mut()
-                        .extend(spelling.take_functions());
+                    rewrites.declare_functions(spelling.take_functions(), spelling.take_codecs());
                     (
                         Lifted::Whole { reader, ty },
                         matches!(to.ty, ValueType::Optional { .. }),
@@ -40894,6 +40921,10 @@ fn composed_wire_value(
         )
         .map_err(refused)?,
     );
+    // The functions that write the records and unions it holds, on a target
+    // whose writer of one is a function of the machine.
+    rewrites.declare_functions(Vec::new(), spelling.take_codecs());
+    rewrites.sends_composed.set(true);
     // The lower count of the field the value is sent as that the place's type
     // does not prove, held where the value is written.
     let least = unproven_count(&place.ty, param.name, sent_as, rewrites);

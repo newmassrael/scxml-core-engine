@@ -28,3 +28,5 @@ mod a_cpp_machine_reads_a_union_payload_by_its_tag;
 mod a_cpp_read_judges_each_chain_by_the_set_its_reader_names;
 #[path = "../a_printed_cpp_codec_is_read_and_made_again_through_its_interface.rs"]
 mod a_printed_cpp_codec_is_read_and_made_again_through_its_interface;
+#[path = "../no_statement_of_a_cpp_machine_nests_a_lambda.rs"]
+mod no_statement_of_a_cpp_machine_nests_a_lambda;

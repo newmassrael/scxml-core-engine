@@ -77,9 +77,9 @@ pub use cpp::{
     cpp_algorithm_bytes, cpp_algorithm_list, cpp_algorithm_list_mapped, cpp_algorithm_text,
     cpp_case_ident, cpp_case_read, cpp_held_bytes_view, cpp_held_list_view, cpp_owned_bytes,
     cpp_owned_list, cpp_owned_text, cpp_raise_checks, cpp_record_store, cpp_saved_field_read,
-    cpp_union_member, cpp_unit_union_read, CPP_ALGORITHM_STORAGE, CPP_CASE_VALUE, CPP_FORGE,
-    CPP_GROWN_STORAGE, CPP_HELD_TEXT_VIEW, CPP_MACHINE_STORAGE, CPP_UNION_CASES, CPP_UNION_KIND,
-    CPP_UNIT_STORAGE, CPP_UNREACHED,
+    cpp_union_member, cpp_unit_union_read, cpp_variant_reader, CPP_ALGORITHM_STORAGE,
+    CPP_CASE_VALUE, CPP_FORGE, CPP_GROWN_STORAGE, CPP_HELD_TEXT_VIEW, CPP_MACHINE_STORAGE,
+    CPP_UNION_CASES, CPP_UNION_KIND, CPP_UNIT_STORAGE, CPP_UNREACHED,
 };
 pub use go::{
     go_case_ident, go_case_member, go_case_read, go_raise_checks, go_union_member,
@@ -1228,6 +1228,40 @@ pub trait ComposedSpelling {
     /// ([`fields_from_unit`]); every other backend spells its readers where
     /// they are read, and answers none.
     fn take_functions(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// The function value that writes a value of `ty`, written in the scope
+    /// `within` names, for a backend whose writer of a record and of a union is
+    /// a function of the machine, declared once ([`Self::take_codecs`]) and
+    /// named wherever a value of the type is written, and whose writer of a
+    /// list and of a value that may be absent is handed the one of its part
+    /// (C++). `None` for a backend that writes each part where it is read.
+    fn writer_function(
+        &self,
+        _ty: &ValueType,
+        _within: Option<&str>,
+        _records: &dyn RecordEnv,
+    ) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// The writing of `held`, a value of `record`, by the function of the
+    /// machine that writes one ([`Self::writer_function`]). `None` for a backend
+    /// that writes a record field by field where it stands
+    /// ([`Self::write_record`]).
+    fn write_record_of(
+        &self,
+        _record: HeldRecord<'_>,
+        _records: &dyn RecordEnv,
+        _held: &Held,
+    ) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// The functions that read and write the machine's records and unions the
+    /// walks named since the last call, each before the one that calls it: what
+    /// a backend that names them ([`Self::writer_function`]) declares once
+    /// ([`declare_once`]) after the machine's types and before anything that
+    /// reads or writes a value; none for every other backend.
+    fn take_codecs(&self) -> Vec<String> {
         Vec::new()
     }
     /// The type a value of the union whose document is named `name` is held
@@ -2436,12 +2470,12 @@ pub fn writer(
             .ok_or_else(|| json_object_unspelled(ty))?,
         ValueType::Optional { elem } => spelling.write_optional(
             held,
-            &writer(elem, within, records, spelling, &bound)?,
+            &part_writer(elem, within, records, spelling, &bound)?,
             spelling.written_type(elem, within, records)?.as_deref(),
         ),
         ValueType::List { elem, .. } => spelling.write_list(
             held,
-            &writer(elem, within, records, spelling, &bound)?,
+            &part_writer(elem, within, records, spelling, &bound)?,
             spelling.written_type(elem, within, records)?.as_deref(),
         ),
         ValueType::Decimal(_) => {
@@ -2460,7 +2494,10 @@ pub fn writer(
         }
         ValueType::Record { alias } => {
             let record = records.record(within, alias)?;
-            spelling.write_record(&field_writers(record, records, spelling, held)?)
+            match spelling.write_record_of(record, records, held)? {
+                Some(written) => written,
+                None => spelling.write_record(&field_writers(record, records, spelling, held)?),
+            }
         }
         // docs/adr/0092, section 2.1: the tag beside the fields of the case
         // the value is in, each field of the case's record read through the
@@ -2493,6 +2530,34 @@ pub fn writer(
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     })
+}
+
+/// The writer of `elem`, an element or a present value bound to `bound`, as the
+/// writer of the value that holds it is handed it: the function value of a
+/// backend that has one ([`ComposedSpelling::writer_function`]), and otherwise
+/// what the part bound there is spelled as ([`writer`]).
+fn part_writer(
+    elem: &ValueType,
+    within: Option<&str>,
+    records: &dyn RecordEnv,
+    spelling: &dyn ComposedSpelling,
+    bound: &Held,
+) -> Result<String, String> {
+    match spelling.writer_function(elem, within, records)? {
+        Some(write) => Ok(write),
+        None => writer(elem, within, records, spelling, bound),
+    }
+}
+
+/// Add to `defs` each declaration of `more` it does not hold yet: the functions
+/// a statement's walk named and the ones another named are declared once
+/// ([`ComposedSpelling::take_codecs`]).
+pub fn declare_once(defs: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
+    for def in more {
+        if !defs.contains(&def) {
+            defs.push(def);
+        }
+    }
 }
 
 /// Each field of the record `record`, held at `held`, with the JSON of its
@@ -3345,11 +3410,7 @@ mod tests {
             ),
             (
                 "C++",
-                &CppComposed {
-                    machine: "M",
-                    carrier: CppCarrier::Json,
-                    held: CppPlace::IN_PLACE,
-                },
+                &CppComposed::new("M", CppCarrier::Json, CppPlace::IN_PLACE),
             ),
             (
                 "Go",

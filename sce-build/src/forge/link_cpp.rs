@@ -291,11 +291,11 @@ pub fn machine_links(
                 ))
             })?;
             // The record is made in the types the event's payload is held in.
-            let spelling = CppComposed {
+            let spelling = CppComposed::new(
                 machine,
-                carrier: CppCarrier::Json,
-                held: twins.place(model.grown.events.contains(event)),
-            };
+                CppCarrier::Json,
+                twins.place(model.grown.events.contains(event)),
+            );
             rows.push(
                 row(
                     model,

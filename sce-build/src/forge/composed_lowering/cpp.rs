@@ -276,19 +276,36 @@ pub fn cpp_held_list_view(elem: &str, max: u32) -> String {
 /// reads each constructor, and its writers write them into `carrier`.
 ///
 /// A C++ reader fills a place and answers its refusal, so a reader here is a
-/// lambda of the value and the place (`CPP_READER`), which the reader of
-/// the part that holds it hands to the runtime's combinator (`readList`,
-/// `readOptional`, `readRecord`); the place's type is deduced, so no reader
-/// names one. A writer and a copy walk a list by a range `for` and a value
-/// that may be absent by its `has_value`, each in a lambda the value is handed
-/// to as its argument. A binding of a nested lambda is its own parameter or
-/// local, which hides its holder's of the same name: the holder's value was
-/// handed in before the inner one is bound, and each part reads its own.
+/// function value of the value and the place: the runtime's of a number, a
+/// text, a list, and one the machine declares for each record and each union it
+/// reads (`<Type>FromPayload`). A writer of a part is a function value as well
+/// ([`ComposedSpelling::writer_function`]), the machine's of a record or a
+/// union named `<Type>ToPayload` or `<Type>ToParam` by its carrier. A reader of
+/// a list of a list is one value made of another, so no lambda is written
+/// inside another's however deep the type, and what reads or writes a record
+/// is printed once however many places hold one
+/// ([`ComposedSpelling::take_codecs`]).
 pub struct CppComposed<'a> {
     pub machine: &'a str,
     pub carrier: CppCarrier,
     /// How the place the walked value is written to, or read into, holds it.
     pub held: CppPlace<'a>,
+    /// The functions the walks named since they were last taken, each before
+    /// the one that calls it.
+    codecs: std::cell::RefCell<Vec<String>>,
+}
+
+impl<'a> CppComposed<'a> {
+    /// The walks of the machine `machine` over values held as `held` says,
+    /// written into `carrier`.
+    pub fn new(machine: &'a str, carrier: CppCarrier, held: CppPlace<'a>) -> Self {
+        Self {
+            machine,
+            carrier,
+            held,
+            codecs: std::cell::RefCell::default(),
+        }
+    }
 }
 
 /// What a C++ writer spells a composed value into: one walk of the value's
@@ -313,18 +330,13 @@ pub enum CppCarrier {
 /// (`sce/include/common/EventPayloadLift.h`).
 const CPP_COMMON: &str = "::SCE::Common";
 
-/// The name a C++ reader binds the value it reads to: the first parameter of
-/// [`CPP_READER`].
+/// The name a C++ reader binds the value it reads to: the first parameter of a
+/// record's and a union's, and what the statement that calls one holds the
+/// value of a field in.
 const CPP_READ_BINDING: &str = "sceValue";
 
-/// The head of every C++ reader: a lambda of the value it reads and the place
-/// it fills, whose type is deduced where the runtime's combinator hands it
-/// one, answering the refusal of a value outside its type, empty where it
-/// filled the place.
-const CPP_READER: &str = "[&](const ::SCE::Common::EventPayloadValue &sceValue, auto &sceInto) \
-                          -> ::SCE::Common::EventPayloadRefusal";
-
-/// The name a C++ writer binds an element or a present value to.
+/// The name a C++ writer binds the value it writes to: the parameter of a
+/// record's, and the record of a case in a union's.
 const CPP_ELEMENT_BINDING: &str = "sceElement";
 
 /// The name a C++ copy binds an element or a present value to.
@@ -675,11 +687,208 @@ pub fn cpp_raise_checks(
     Ok(checks)
 }
 
+/// The C++ reader of a value of the enum the document names `alias`, which the
+/// machine holds in `ty`: by the function its declaration answers a variant by
+/// for the name the wire carries, a name the enum does not declare refused with
+/// the code and the pointer of the refusal.
+pub fn cpp_variant_reader(ty: &str, alias: &str) -> String {
+    format!(
+        "{CPP_COMMON}::payloadVariant({ty}FromSceName, {})",
+        cpp_literal(alias)
+    )
+}
+
 impl CppComposed<'_> {
     /// The runtime's JSON of the scalar `value`, at the spelling its type
     /// deserves (`EventPayloadFields::json`).
     fn json(value: &str) -> String {
         format!("{CPP_COMMON}::EventPayloadFields::json({value})")
+    }
+
+    /// Declare the function `def` once.
+    fn declare(&self, def: String) {
+        declare_once(&mut self.codecs.borrow_mut(), [def]);
+    }
+
+    /// Declare the function that reads a value of `ty`, a record or a union of
+    /// the machine, into the place it is handed, named `into` where `body`
+    /// writes any of it, and answer its name.
+    fn declare_reader(&self, ty: &str, into: &str, body: &str) -> String {
+        let name = format!("{ty}FromPayload");
+        self.declare(format!(
+            "/// Read a `{ty}` of an event's data where it stands, or answer why the value is \
+             none\n/// (docs/adr/0086, section 4).\ninline {CPP_COMMON}::EventPayloadRefusal \
+             {name}(const {CPP_COMMON}::EventPayloadValue &{CPP_READ_BINDING}, {ty} &{into}) \
+             {{\n{body}}}"
+        ));
+        name
+    }
+
+    /// The name of the record or the union `ty` wherever it is held: `ty` where
+    /// the machine holds it in one type, and for one of two ([`CppPlace::is_twin`])
+    /// the one held in the machine itself.
+    fn written_type_name<'t>(&self, ty: &'t str) -> &'t str {
+        ty.strip_suffix(CPP_GROWN_SUFFIX)
+            .filter(|_| self.held.is_twin(ty))
+            .unwrap_or(ty)
+    }
+
+    /// The name of the function that writes a value of `ty` into the carrier: one
+    /// for the two types of a record or a union the machine holds in both
+    /// storages, since a value is written wherever it is held.
+    fn writer_name(&self, ty: &str) -> String {
+        let ty = self.written_type_name(ty);
+        match self.carrier {
+            CppCarrier::Json => format!("{ty}ToPayload"),
+            CppCarrier::Wire => format!("{ty}ToParam"),
+        }
+    }
+
+    /// What a writer answers.
+    fn written(&self) -> &'static str {
+        match self.carrier {
+            CppCarrier::Json => "::std::string",
+            CppCarrier::Wire => "ScriptValue",
+        }
+    }
+
+    /// The function value of the writer of `ty`, a record or a union
+    /// ([`Self::declare_writer`]): the function itself, and for a type of two
+    /// storages, whose function is a template, one that picks it by the value.
+    fn handed_writer(&self, ty: &str) -> String {
+        let name = self.writer_name(ty);
+        if self.held.is_twin(ty) {
+            format!(
+                "[](const auto &{CPP_ELEMENT_BINDING}) -> {} {{ return \
+                 {name}({CPP_ELEMENT_BINDING}); }}",
+                self.written()
+            )
+        } else {
+            name
+        }
+    }
+
+    /// Declare the function that writes a value of `ty`, a record or a union of
+    /// the machine, into the carrier, the value named `value` where the body
+    /// reads any of it: `body` answers the body, handed what it names a type
+    /// nested in the value's by. One of two types ([`CppPlace::is_twin`]) is
+    /// written by a template of either, as a value is written where it is held,
+    /// and the machine declares each of the two only where it holds one.
+    fn declare_writer(&self, ty: &str, value: &str, body: impl FnOnce(&str) -> String) {
+        let name = self.writer_name(ty);
+        let result = self.written();
+        let what = match self.carrier {
+            CppCarrier::Json => "JSON",
+            CppCarrier::Wire => "value a `<send>` holds",
+        };
+        let (head, taken, nested) = if self.held.is_twin(ty) {
+            ("template <typename SceHeld>", "SceHeld", "typename SceHeld")
+        } else {
+            ("inline", ty, ty)
+        };
+        self.declare(format!(
+            "/// The {what} of a `{}` (docs/adr/0086, section 3.1).\n{head} {result} \
+             {name}(const {taken} &{value}) {{\n{}}}",
+            self.written_type_name(ty),
+            body(nested)
+        ));
+    }
+
+    /// The statement of the writer of the union `ty` that writes a value in the
+    /// case of `arm`: one object, the tag under the key `tag` among the fields of
+    /// the case's record.
+    fn written_case(&self, ty: &str, tag: &str, arm: &UnionWriteArm) -> String {
+        let fields = arm.fields.clone().unwrap_or_default();
+        // A case whose record holds no fields reads nothing of it.
+        let reads = !fields.is_empty();
+        let written = match self.carrier {
+            CppCarrier::Json => {
+                let pairs: Vec<String> = fields
+                    .iter()
+                    .map(|(id, json)| format!("{{{}, {json}}}", cpp_literal(id)))
+                    .collect();
+                format!(
+                    "{CPP_COMMON}::EventPayloadFields::unionCase({}, {}, {{{}}})",
+                    cpp_literal(tag),
+                    cpp_literal(&arm.variant),
+                    pairs.join(", ")
+                )
+            }
+            CppCarrier::Wire => {
+                let mut members = vec![(
+                    tag.to_string(),
+                    format!(
+                        "ScriptValue(std::in_place_type<std::string>, ::std::string({}))",
+                        cpp_literal(&arm.variant)
+                    ),
+                )];
+                members.extend(fields);
+                self.write_record(&members)
+            }
+        };
+        let alternative = format!("{ty}::{}", arm.case_ident);
+        if reads {
+            format!(
+                "    if (const auto *sceCase = ::std::get_if<{alternative}>(&sceUnion.\
+                 {CPP_UNION_CASES})) {{\n        const auto &{CPP_ELEMENT_BINDING} = \
+                 sceCase->{CPP_CASE_VALUE};\n        return {written};\n    }}\n"
+            )
+        } else {
+            format!(
+                "    if (::std::holds_alternative<{alternative}>(sceUnion.{CPP_UNION_CASES})) \
+                 {{\n        return {written};\n    }}\n"
+            )
+        }
+    }
+
+    /// The function value that writes a value of `ty`, written in the scope
+    /// `within` names, into the carrier ([`ComposedSpelling::writer_function`]):
+    /// the runtime's of a scalar, a text, a byte string and an enum, told apart
+    /// by the type it is handed; the runtime's of a list and of a value that may
+    /// be absent, made of the one of its part; and the machine's of a record and
+    /// a union.
+    fn writer_value(
+        &self,
+        ty: &ValueType,
+        within: Option<&str>,
+        records: &dyn RecordEnv,
+    ) -> Result<String, String> {
+        let (value, optional, list) = match self.carrier {
+            CppCarrier::Json => ("payloadJson", "payloadOptionalJson", "payloadListJson"),
+            CppCarrier::Wire => ("paramValue", "paramOptional", "paramList"),
+        };
+        let bound = Held::reference(CPP_ELEMENT_BINDING);
+        Ok(match ty {
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
+            | ValueType::Bytes { .. } => format!("{CPP_COMMON}::{value}()"),
+            ValueType::Optional { elem } => format!(
+                "{CPP_COMMON}::{optional}({})",
+                self.writer_value(elem, within, records)?
+            ),
+            ValueType::List { elem, .. } => format!(
+                "{CPP_COMMON}::{list}({})",
+                self.writer_value(elem, within, records)?
+            ),
+            // The walk declares the function ([`ComposedSpelling::write_record_of`],
+            // [`ComposedSpelling::write_union`]).
+            ValueType::Record { alias } => {
+                writer(ty, within, records, self, &bound)?;
+                self.handed_writer(&self.record_type(records.record(within, alias)?.alias))
+            }
+            ValueType::Union { alias } => {
+                writer(ty, within, records, self, &bound)?;
+                self.handed_writer(&self.union_type(&records.union(within, alias)?.union.name))
+            }
+            // No payload holds one: the walk refuses each by its own sentence.
+            ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)
+            | ValueType::JsonObject(_)
+            | ValueType::Inductive { .. }
+            | ValueType::Param { .. } => writer(ty, within, records, self, &bound)?,
+        })
     }
 }
 
@@ -750,65 +959,44 @@ impl ComposedSpelling for CppComposed<'_> {
     // at the old width.
     fn read_scalar(&self, ty: &SceType, _value: &str) -> String {
         let read = match ty {
-            SceType::Uint64 | SceType::Int64 => "readWide",
-            SceType::Float32 | SceType::Float64 => "readFloating",
-            SceType::Bool => "readBool",
+            SceType::Uint64 | SceType::Int64 => "payloadWide",
+            SceType::Float32 | SceType::Float64 => "payloadFloating",
+            SceType::Bool => "payloadBool",
             SceType::Uint8
             | SceType::Uint16
             | SceType::Uint32
             | SceType::Int8
             | SceType::Int16
-            | SceType::Int32 => "readInteger",
+            | SceType::Int32 => "payloadInteger",
             SceType::String | SceType::Bytes | SceType::Enum(_) => unreachable!(
                 "a text, a byte string and an enum are cases of their own in the walk, never \
                  a scalar of a value type"
             ),
         };
-        format!("{CPP_READER} {{ return sceValue.{read}(sceInto); }}")
+        format!("{CPP_COMMON}::{read}()")
     }
-    // The variant whose declared name the wire carries; a name the enum does
-    // not declare is refused with the code and pointer of the refusal.
     fn read_enum(&self, held: &MachineEnum, _value: &str) -> String {
-        let arms: String = held
-            .variants
-            .iter()
-            .map(|(declared, ident)| {
-                format!(
-                    "if (sceName == \"{}\") {{ sceInto = {}::{ident}; return {{}}; }} ",
-                    crate::literal_escape::escape_cpp(declared.clone()),
-                    held.ty
-                )
-            })
-            .collect();
-        format!(
-            "{CPP_READER} {{ ::std::string sceName; {CPP_COMMON}::EventPayloadRefusal sceNamed = \
-             sceValue.readName(sceName); if (!sceNamed.empty()) {{ return sceNamed; }} {arms}return \
-             sceValue.unknownVariant(sceName, \"{}\"); }}",
-            crate::literal_escape::escape_cpp(held.alias.clone())
-        )
+        cpp_variant_reader(&held.ty, &held.alias)
     }
     fn read_text(&self, max: u32, _value: &str) -> String {
-        format!("{CPP_READER} {{ return sceValue.readText({max}u, sceInto); }}")
+        format!("{CPP_COMMON}::payloadText({max}u)")
     }
     fn read_regexp(&self, max: u32, states: u32, _value: &str) -> String {
-        format!("{CPP_READER} {{ return sceValue.readRegexp({max}u, {states}u, sceInto); }}")
+        format!("{CPP_COMMON}::payloadRegexp({max}u, {states}u)")
     }
     fn read_bytes(&self, max: u32, _value: &str) -> String {
-        format!("{CPP_READER} {{ return sceValue.readBytes({max}u, sceInto); }}")
+        format!("{CPP_COMMON}::payloadBytes({max}u)")
     }
     fn read_optional(&self, _value: &str, elem: &str, _elem_ty: &str) -> String {
-        format!("{CPP_READER} {{ return sceValue.readOptional(sceInto, {elem}); }}")
+        format!("{CPP_COMMON}::payloadOptional({elem})")
     }
     // The bound, and a lower count where the type states one, are held before
     // any element is read (docs/adr/0086, section 15.5).
     fn read_list(&self, _value: &str, least: u32, max: u32, elem: &str, _elem_ty: &str) -> String {
         if least == 0 {
-            format!("{CPP_READER} {{ return sceValue.readList({max}u, sceInto, {elem}); }}")
+            format!("{CPP_COMMON}::payloadList({max}u, {elem})")
         } else {
-            format!(
-                "{CPP_READER} {{ return sceValue.readListWithin({least}u, {max}u, sceInto, {elem}); \
-                 }}"
-            )
+            format!("{CPP_COMMON}::payloadListWithin({least}u, {max}u, {elem})")
         }
     }
     // Each field read into the struct in the schema's order by its own reader,
@@ -818,42 +1006,43 @@ impl ComposedSpelling for CppComposed<'_> {
         &self,
         _value: &str,
         defaults: Option<&str>,
-        _ty: &str,
+        ty: &str,
         fields: &[(String, String)],
     ) -> String {
-        let defaults = defaults.map_or_else(
-            || "nullptr".to_string(),
-            |json| {
-                format!(
-                    "\"{}\"",
-                    crate::literal_escape::escape_cpp(json.to_string())
-                )
-            },
-        );
+        let defaults = defaults.map_or_else(|| "nullptr".to_string(), cpp_literal);
+        let refusal = format!("{CPP_COMMON}::EventPayloadRefusal");
         // A record of no fields fills nothing of its place.
         if fields.is_empty() {
-            return format!(
-                "{CPP_READER} {{ (void)sceInto; return sceValue.readRecord({defaults}, [](const \
-                 {CPP_COMMON}::EventPayloadFields &) -> {CPP_COMMON}::EventPayloadRefusal {{ \
-                 return {{}}; }}); }}"
+            return self.declare_reader(
+                ty,
+                "",
+                &format!(
+                    "    return {CPP_READ_BINDING}.readRecord({defaults}, [](const \
+                     {CPP_COMMON}::EventPayloadFields &) -> {refusal} {{ return {{}}; }});\n"
+                ),
             );
         }
+        let returned =
+            "        if (!sceRefused.empty()) {\n            return sceRefused;\n        }\n";
         let members: String = fields
             .iter()
             .map(|(id, read)| {
                 format!(
-                    "sceRefused = sceFields.value(\"{}\", sceField); if (!sceRefused.empty()) {{ \
-                     return sceRefused; }} sceRefused = ({read})(sceField, sceInto.{id}); if \
-                     (!sceRefused.empty()) {{ return sceRefused; }} ",
-                    crate::literal_escape::escape_cpp(id.clone())
+                    "        sceRefused = sceFields.value({}, sceField);\n{returned}        \
+                     sceRefused = {read}(sceField, sceInto.{id});\n{returned}",
+                    cpp_literal(id)
                 )
             })
             .collect();
-        format!(
-            "{CPP_READER} {{ return sceValue.readRecord({defaults}, [&](const \
-             {CPP_COMMON}::EventPayloadFields &sceFields) -> {CPP_COMMON}::EventPayloadRefusal {{ \
-             {CPP_COMMON}::EventPayloadValue sceField; {CPP_COMMON}::EventPayloadRefusal \
-             sceRefused; {members}return {{}}; }}); }}"
+        self.declare_reader(
+            ty,
+            "sceInto",
+            &format!(
+                "    return {CPP_READ_BINDING}.readRecord({defaults}, [&sceInto](const \
+                 {CPP_COMMON}::EventPayloadFields &sceFields) -> {refusal} {{\n        \
+                 {CPP_COMMON}::EventPayloadValue sceField;\n        {refusal} \
+                 sceRefused;\n{members}        return {{}};\n    }});\n"
+            ),
         )
     }
 
@@ -924,37 +1113,55 @@ impl ComposedSpelling for CppComposed<'_> {
             ),
         }
     }
-    // The present value where there is one, and `null` where there is none,
-    // as an absent scalar param is. The value is the argument of the lambda
-    // that writes it, read once, so no binding inside it names a place
-    // outside.
-    fn write_optional(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
-        let (result, absent) = match self.carrier {
-            CppCarrier::Json => ("::std::string", "\"null\""),
-            CppCarrier::Wire => ("ScriptValue", "ScriptValue(ScriptNull{})"),
+    fn writer_function(
+        &self,
+        ty: &ValueType,
+        within: Option<&str>,
+        records: &dyn RecordEnv,
+    ) -> Result<Option<String>, String> {
+        self.writer_value(ty, within, records).map(Some)
+    }
+    fn write_record_of(
+        &self,
+        record: HeldRecord<'_>,
+        records: &dyn RecordEnv,
+        held: &Held,
+    ) -> Result<Option<String>, String> {
+        let bound = Held::reference(CPP_ELEMENT_BINDING);
+        let fields = field_writers(record, records, self, &bound)?;
+        let ty = self.record_type(record.alias);
+        // A record of no fields reads nothing of its value.
+        let value = if fields.is_empty() {
+            ""
+        } else {
+            CPP_ELEMENT_BINDING
         };
-        format!(
-            "[&](const auto &sceOptional) -> {result} {{ if (!sceOptional.has_value()) {{ return \
-             {absent}; }} const auto &{CPP_ELEMENT_BINDING} = *sceOptional; return {elem}; }}({})",
-            held.text
-        )
+        let written = format!("    return {};\n", self.write_record(&fields));
+        self.declare_writer(&ty, value, |_| written.clone());
+        Ok(Some(format!("{}({})", self.writer_name(&ty), held.text)))
+    }
+    fn take_codecs(&self) -> Vec<String> {
+        self.codecs.take()
+    }
+    // The present value where there is one, and `null` where there is none,
+    // as an absent scalar param is.
+    fn write_optional(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
+        match self.carrier {
+            CppCarrier::Json => format!(
+                "{CPP_COMMON}::EventPayloadFields::optional({}, {elem})",
+                held.text
+            ),
+            CppCarrier::Wire => format!("{CPP_COMMON}::paramOptional({elem})({})", held.text),
+        }
     }
     // Each element written in the list's order.
     fn write_list(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         match self.carrier {
             CppCarrier::Json => format!(
-                "{CPP_COMMON}::EventPayloadFields::list({}, [&](const auto &{CPP_ELEMENT_BINDING}) \
-                 -> ::std::string {{ return {elem}; }})",
+                "{CPP_COMMON}::EventPayloadFields::list({}, {elem})",
                 held.text
             ),
-            CppCarrier::Wire => format!(
-                "[&](const auto &sceList) -> ScriptValue {{ auto sceItems = \
-                 ::std::make_shared<ScriptArray>(); for (const auto &{CPP_ELEMENT_BINDING} : \
-                 sceList) {{ sceItems->elements.push_back({elem}); }} return \
-                 ScriptValue(std::in_place_type<std::shared_ptr<ScriptArray>>, \
-                 ::std::move(sceItems)); }}({})",
-                held.text
-            ),
+            CppCarrier::Wire => format!("{CPP_COMMON}::paramList({elem})({})", held.text),
         }
     }
     fn write_field(&self, held: &Held, field: &str) -> String {
@@ -1218,12 +1425,12 @@ impl ComposedSpelling for CppComposed<'_> {
                 |why: String| format!("the field `{}` of `{}`: {why}", field.id, held.schema.name);
             // The fields of the record name their types in its own document's scope.
             let within = Some(held.alias);
-            let write = cpp_saved_writer(&field.sce_type, within, (records, enums), self, 0)
+            let write = cpp_saved_writer(&field.sce_type, within, (records, enums), self)
                 .map_err(refused)?;
             let read = cpp_saved_reader(&field.sce_type, within, (records, enums), self)
                 .map_err(refused)?;
             writes.push_str(&format!(
-                "    members.set({key}, ({write})(value.{}));\n",
+                "    members.set({key}, {write}(value.{}));\n",
                 field.id
             ));
             reads.push_str(&cpp_saved_field_read(&key, &field.id, &read));
@@ -1434,35 +1641,38 @@ impl ComposedSpelling for CppComposed<'_> {
     // tag's reader answers only a variant the enum declares, so the `switch`
     // ends in no case left.
     fn read_union(&self, _value: &str, read: &UnionRead<'_>) -> String {
-        let ty = &read.ty;
+        let (ty, tag_ty) = (&read.ty, read.tag_ty);
+        let refusal = format!("{CPP_COMMON}::EventPayloadRefusal");
         let arms: String = read
             .arms
             .iter()
             .map(|arm| {
-                let alternative = format!("{ty}::{}", arm.case_ident);
-                match &arm.record {
-                    Some(record) => format!(
-                        "case {}::{}: return ({record})(sceValue, \
-                         sceInto.{CPP_UNION_CASES}.template emplace<{alternative}>().\
-                         {CPP_CASE_VALUE}); ",
-                        read.tag_ty, arm.tag_ident
-                    ),
-                    None => format!(
-                        "case {}::{}: sceInto.{CPP_UNION_CASES}.template emplace<{alternative}>(); \
-                         return {{}}; ",
-                        read.tag_ty, arm.tag_ident
-                    ),
-                }
+                let place = format!(
+                    "sceInto.{CPP_UNION_CASES}.emplace<{ty}::{}>()",
+                    arm.case_ident
+                );
+                let read = match &arm.record {
+                    Some(record) => {
+                        format!(
+                            "            return {record}(sceObject, {place}.{CPP_CASE_VALUE});\n"
+                        )
+                    }
+                    None => format!("            {place};\n            return {{}};\n"),
+                };
+                format!("        case {tag_ty}::{}:\n{read}", arm.tag_ident)
             })
             .collect();
-        format!(
-            "{CPP_READER} {{ return sceValue.readUnion<{tag_ty}>({}, {}, [&](const {tag_ty} \
-             &sceTag, const {CPP_COMMON}::EventPayloadValue &sceValue) -> \
-             {CPP_COMMON}::EventPayloadRefusal {{ switch (sceTag) {{ {arms}}} {CPP_UNREACHED} \
-             }}); }}",
-            cpp_literal(read.tag),
-            read.tag_reader,
-            tag_ty = read.tag_ty,
+        self.declare_reader(
+            ty,
+            "sceInto",
+            &format!(
+                "    return {CPP_READ_BINDING}.readUnion<{tag_ty}>({}, {}, [&sceInto](const \
+                 {tag_ty} &sceTag, const {CPP_COMMON}::EventPayloadValue &sceObject) -> \
+                 {refusal} {{\n        switch (sceTag) {{\n{arms}        }}\n        \
+                 {CPP_UNREACHED}\n    }});\n",
+                cpp_literal(read.tag),
+                read.tag_reader,
+            ),
         )
     }
     // One object, the tag among the fields of the case (docs/adr/0092, section
@@ -1472,58 +1682,14 @@ impl ComposedSpelling for CppComposed<'_> {
     // by its alternative, its record bound in its arm as a record's writer
     // reads it.
     fn write_union(&self, held: &Held, ty: &str, tag: &str, arms: &[UnionWriteArm]) -> String {
-        let result = match self.carrier {
-            CppCarrier::Json => "::std::string",
-            CppCarrier::Wire => "ScriptValue",
-        };
-        let arms: String = arms
-            .iter()
-            .map(|arm| {
-                let fields = arm.fields.clone().unwrap_or_default();
-                let written = match self.carrier {
-                    CppCarrier::Json => {
-                        let pairs: Vec<String> = fields
-                            .iter()
-                            .map(|(id, json)| format!("{{{}, {json}}}", cpp_literal(id)))
-                            .collect();
-                        format!(
-                            "{CPP_COMMON}::EventPayloadFields::unionCase({}, {}, {{{}}})",
-                            cpp_literal(tag),
-                            cpp_literal(&arm.variant),
-                            pairs.join(", ")
-                        )
-                    }
-                    CppCarrier::Wire => {
-                        let mut members = vec![(
-                            tag.to_string(),
-                            format!(
-                                "ScriptValue(std::in_place_type<std::string>, \
-                                 ::std::string({}))",
-                                cpp_literal(&arm.variant)
-                            ),
-                        )];
-                        members.extend(fields);
-                        self.write_record(&members)
-                    }
-                };
-                let alternative = format!("{ty}::{}", arm.case_ident);
-                match &arm.fields {
-                    Some(_) => format!(
-                        "if (const auto *sceCase = ::std::get_if<{alternative}>(&sceUnion.\
-                         {CPP_UNION_CASES})) {{ const auto &{CPP_ELEMENT_BINDING} = \
-                         sceCase->{CPP_CASE_VALUE}; return {written}; }} "
-                    ),
-                    None => format!(
-                        "if (::std::holds_alternative<{alternative}>(sceUnion.{CPP_UNION_CASES})) \
-                         {{ return {written}; }} "
-                    ),
-                }
-            })
-            .collect();
-        format!(
-            "[&](const auto &sceUnion) -> {result} {{ {arms}{CPP_UNREACHED} }}({})",
-            held.text
-        )
+        self.declare_writer(ty, "sceUnion", |ty| {
+            let arms: String = arms
+                .iter()
+                .map(|arm| self.written_case(ty, tag, arm))
+                .collect();
+            format!("{arms}    {CPP_UNREACHED}\n")
+        });
+        format!("{}({})", self.writer_name(ty), held.text)
     }
     fn union_member(
         &self,
@@ -1600,8 +1766,7 @@ fn cpp_union_store(def: &UnionDef) -> String {
 /// truth value, a text and a byte string by the runtime's writer of its type,
 /// an enum, a record and a union by their own `<Type>ToSaved`, a value that may
 /// be absent as null or as its present value, and a list element by element.
-/// `within` is the scope the type is written in, `depth` names the parameter of
-/// each nested lambda, so none hides its holder's. `Err` for a byte string
+/// `within` is the scope the type is written in. `Err` for a byte string
 /// inside a list, which a saved state would write as an array where it writes a
 /// byte string as its text.
 fn cpp_saved_writer(
@@ -1609,10 +1774,8 @@ fn cpp_saved_writer(
     within: Option<&str>,
     names: (&dyn RecordEnv, &BTreeMap<String, MachineEnum>),
     spelling: &CppComposed<'_>,
-    depth: usize,
 ) -> Result<String, String> {
     let (records, enums) = names;
-    let element = format!("sceSaved{depth}");
     Ok(match ty {
         ValueType::Scalar(SceType::Enum(_))
         | ValueType::Record { .. }
@@ -1631,9 +1794,8 @@ fn cpp_saved_writer(
         }
         ValueType::Bytes { .. } => "::SCE::Saved::savedWriteBytes".to_string(),
         ValueType::Optional { elem } => format!(
-            "[](const auto &{element}) {{ return ::SCE::Saved::savedWriteOptional({element}, {}); \
-             }}",
-            cpp_saved_writer(elem, within, names, spelling, depth + 1)?
+            "::SCE::Saved::savedOptionalWriter({})",
+            cpp_saved_writer(elem, within, names, spelling)?
         ),
         ValueType::List { elem, .. } => {
             if matches!(**elem, ValueType::Bytes { .. }) {
@@ -1642,9 +1804,8 @@ fn cpp_saved_writer(
                 );
             }
             format!(
-                "[](const auto &{element}) {{ return ::SCE::Saved::savedWriteList({element}, {}); \
-                 }}",
-                cpp_saved_writer(elem, within, names, spelling, depth + 1)?
+                "::SCE::Saved::savedListWriter({})",
+                cpp_saved_writer(elem, within, names, spelling)?
             )
         }
         ValueType::Decimal(_) => {
@@ -1769,11 +1930,16 @@ mod tests {
     use super::super::test_support::*;
     use super::*;
 
-    const CPP: CppComposed<'static> = CppComposed {
-        machine: "M",
-        carrier: CppCarrier::Json,
-        held: CppPlace::IN_PLACE,
-    };
+    /// The walks of a machine named `M` that holds every value in place, over an
+    /// event's JSON.
+    fn cpp() -> CppComposed<'static> {
+        CppComposed::new("M", CppCarrier::Json, CppPlace::IN_PLACE)
+    }
+
+    /// The same walks over the value a `<send>` holds a param in.
+    fn cpp_param() -> CppComposed<'static> {
+        CppComposed::new("M", CppCarrier::Wire, CppPlace::IN_PLACE)
+    }
 
     /// A `record:R` variable of a record that holds a composition starts at the
     /// aggregate built by position, a list of no lower count at its type
@@ -1782,18 +1948,21 @@ mod tests {
     #[test]
     fn a_record_is_built_from_its_fields_and_a_list_starts_empty() {
         assert_eq!(
-            CPP.record_of(
-                "MBoardRecord",
-                &[
-                    ("title".to_string(), "t".to_string()),
-                    ("rects".to_string(), "l".to_string()),
-                ],
-            )
-            .as_deref(),
+            cpp()
+                .record_of(
+                    "MBoardRecord",
+                    &[
+                        ("title".to_string(), "t".to_string()),
+                        ("rects".to_string(), "l".to_string()),
+                    ],
+                )
+                .as_deref(),
             Some("MBoardRecord{/*title=*/t, /*rects=*/l}")
         );
         assert_eq!(
-            CPP.empty_list(&CPP.list_type("MRectRecord", 3)).as_deref(),
+            cpp()
+                .empty_list(&cpp().list_type("MRectRecord", 3))
+                .as_deref(),
             Some("::SCE::Forge::OwnedList<MRectRecord, 3, ::SCE::Forge::Inline>{}")
         );
     }
@@ -1827,11 +1996,6 @@ mod tests {
         );
     }
 
-    /// The head of every C++ reader, as the tests below spell what they
-    /// expect of one.
-    const R: &str = "[&](const ::SCE::Common::EventPayloadValue &sceValue, auto &sceInto) -> \
-                     ::SCE::Common::EventPayloadRefusal";
-
     /// The C++ row of section 7.1: a text, a byte string and a list are held
     /// in the runtime's type of each, its bound in the type (section 7.4), a
     /// value that may be absent is `std::optional` over its type, a record is
@@ -1842,7 +2006,7 @@ mod tests {
         let held = held();
         let enums = enums();
         let spelled =
-            |text: &str| machine_type(&ty(text), None, &held, &enums, &CPP).expect("a type");
+            |text: &str| machine_type(&ty(text), None, &held, &enums, &cpp()).expect("a type");
         assert_eq!(spelled("uint16"), "uint16_t");
         assert_eq!(
             spelled("string[8]"),
@@ -1874,10 +2038,10 @@ mod tests {
             spelled("list<optional<uint16>>[2]"),
             "::SCE::Forge::OwnedList<std::optional<uint16_t>, 2, ::SCE::Forge::Inline>"
         );
-        let members = record_members("Item", &held, &enums, &CPP).expect("members");
-        let checks = record_checks("Item", &held, &CPP).expect("checks");
+        let members = record_members("Item", &held, &enums, &cpp()).expect("members");
+        let checks = record_checks("Item", &held, &cpp()).expect("checks");
         assert!(checks.is_empty(), "{checks:?}");
-        let def = CPP.record_def("MItemRecord", "Item", &members, &checks);
+        let def = cpp().record_def("MItemRecord", "Item", &members, &checks);
         assert!(
             def.ends_with(
                 "struct MItemRecord {\n    uint32_t id;\n    MLevelEnum level;\n    \
@@ -1890,110 +2054,103 @@ mod tests {
         );
     }
 
-    /// One lambda of the value and the place per constructor, each calling
-    /// the runtime's reader of its constructor, the reader of a part handed to
-    /// the combinator of its holder; a bound and a lower count handed to the
-    /// list that holds them, a record read field by field into its struct with
-    /// its defaults.
+    /// One function value per constructor, each the runtime's of its
+    /// constructor made of the reader of its part, with the bound and the lower
+    /// count of the list that holds them; an enum by the function its
+    /// declaration answers a variant by; and a record by the machine's own
+    /// function of it, declared once however often it is read, which reads each
+    /// field into its struct with the defaults of a later revision.
     #[test]
-    fn a_cpp_reader_is_one_lambda_per_constructor() {
+    fn a_cpp_reader_is_one_function_value_per_constructor() {
         let held = held();
         let enums = enums();
-        let read = |text: &str| reader(&ty(text), None, &held, &enums, &CPP, "v").expect("read");
-        let whole = format!("{R} {{ return sceValue.readInteger(sceInto); }}");
-        assert_eq!(read("uint8"), whole);
-        assert_eq!(read("int16"), whole);
-        let wide = format!("{R} {{ return sceValue.readWide(sceInto); }}");
-        assert_eq!(read("uint64"), wide);
-        assert_eq!(read("int64"), wide);
+        let spelling = cpp();
+        let read =
+            |text: &str| reader(&ty(text), None, &held, &enums, &spelling, "v").expect("read");
+        for (text, spelled) in [
+            ("uint8", "payloadInteger()"),
+            ("int16", "payloadInteger()"),
+            ("uint64", "payloadWide()"),
+            ("int64", "payloadWide()"),
+            ("bool", "payloadBool()"),
+            ("float32", "payloadFloating()"),
+            ("string[8]", "payloadText(8u)"),
+            ("bytes[4]", "payloadBytes(4u)"),
+            ("regexp[8]", "payloadRegexp(8u, 1024u)"),
+            (
+                "optional<int64>",
+                "payloadOptional(::SCE::Common::payloadWide())",
+            ),
+            (
+                "list<list<uint8>[2]>[3]",
+                "payloadList(3u, ::SCE::Common::payloadList(2u, ::SCE::Common::payloadInteger()))",
+            ),
+            (
+                "list<list<uint8>[1..2]>[2..3]",
+                "payloadListWithin(2u, 3u, ::SCE::Common::payloadListWithin(1u, 2u, \
+                 ::SCE::Common::payloadInteger()))",
+            ),
+            (
+                "enum:Level",
+                "payloadVariant(MLevelEnumFromSceName, \"Level\")",
+            ),
+        ] {
+            assert_eq!(read(text), format!("::SCE::Common::{spelled}"), "{text}");
+        }
         assert_eq!(
-            read("bool"),
-            format!("{R} {{ return sceValue.readBool(sceInto); }}")
+            spelling.take_codecs(),
+            Vec::<String>::new(),
+            "no function is declared for a value of no record"
         );
+        assert_eq!(read("record:Item"), "MItemRecordFromPayload");
         assert_eq!(
-            read("float32"),
-            format!("{R} {{ return sceValue.readFloating(sceInto); }}")
+            read("list<record:Item>[3]"),
+            "::SCE::Common::payloadList(3u, MItemRecordFromPayload)"
         );
-        assert_eq!(
-            read("string[8]"),
-            format!("{R} {{ return sceValue.readText(8u, sceInto); }}")
-        );
-        assert_eq!(
-            read("bytes[4]"),
-            format!("{R} {{ return sceValue.readBytes(4u, sceInto); }}")
-        );
-        assert_eq!(
-            read("regexp[8]"),
-            format!("{R} {{ return sceValue.readRegexp(8u, 1024u, sceInto); }}")
-        );
-        assert_eq!(
-            read("optional<int64>"),
-            format!("{R} {{ return sceValue.readOptional(sceInto, {wide}); }}")
-        );
-        assert_eq!(
-            read("list<list<uint8>[2]>[3]"),
-            format!(
-                "{R} {{ return sceValue.readList(3u, sceInto, {R} {{ return \
-                 sceValue.readList(2u, sceInto, {whole}); }}); }}"
-            )
-        );
-        assert_eq!(
-            read("list<list<uint8>[1..2]>[2..3]"),
-            format!(
-                "{R} {{ return sceValue.readListWithin(2u, 3u, sceInto, {R} {{ return \
-                 sceValue.readListWithin(1u, 2u, sceInto, {whole}); }}); }}"
-            )
-        );
-        assert_eq!(
-            read("enum:Level"),
-            format!(
-                "{R} {{ ::std::string sceName; ::SCE::Common::EventPayloadRefusal sceNamed = \
-                 sceValue.readName(sceName); if (!sceNamed.empty()) {{ return sceNamed; }} if \
-                 (sceName == \"low\") {{ sceInto = MLevelEnum::Low; return {{}}; }} if (sceName \
-                 == \"high\") {{ sceInto = MLevelEnum::High; return {{}}; }} return \
-                 sceValue.unknownVariant(sceName, \"Level\"); }}"
-            )
-        );
-        let item = read("record:Item");
+        let defs = spelling.take_codecs();
+        assert_eq!(defs.len(), 1, "a record is declared once: {defs:?}");
+        for part in [
+            "inline ::SCE::Common::EventPayloadRefusal MItemRecordFromPayload(const \
+             ::SCE::Common::EventPayloadValue &sceValue, MItemRecord &sceInto) {\n    return \
+             sceValue.readRecord(nullptr, [&sceInto](const ::SCE::Common::EventPayloadFields \
+             &sceFields) -> ::SCE::Common::EventPayloadRefusal {\n        \
+             ::SCE::Common::EventPayloadValue sceField;\n        \
+             ::SCE::Common::EventPayloadRefusal sceRefused;\n        sceRefused = \
+             sceFields.value(\"id\", sceField);\n        if (!sceRefused.empty()) {\n            \
+             return sceRefused;\n        }\n        sceRefused = \
+             ::SCE::Common::payloadInteger()(sceField, sceInto.id);\n        if \
+             (!sceRefused.empty()) {\n            return sceRefused;\n        }\n",
+            "        sceRefused = ::SCE::Common::payloadList(4u, \
+             ::SCE::Common::payloadText(8u))(sceField, sceInto.tags);\n        if \
+             (!sceRefused.empty()) {\n            return sceRefused;\n        }\n        return \
+             {};\n    });\n}",
+        ] {
+            assert!(defs[0].contains(part), "expected `{part}` in:\n{}", defs[0]);
+        }
+        // A list the second revision added reads empty where a delivery lacks
+        // it, and the record a record holds is declared before it.
+        assert_eq!(read("record:Batch"), "MBatchRecordFromPayload");
+        let defs = spelling.take_codecs();
+        assert_eq!(defs.len(), 2, "{defs:?}");
+        assert!(defs[0].contains(" MItemRecordFromPayload("), "{}", defs[0]);
         assert!(
-            item.starts_with(&format!(
-                "{R} {{ return sceValue.readRecord(nullptr, [&](const \
-                 ::SCE::Common::EventPayloadFields &sceFields) -> \
-                 ::SCE::Common::EventPayloadRefusal {{ ::SCE::Common::EventPayloadValue \
-                 sceField; ::SCE::Common::EventPayloadRefusal sceRefused; sceRefused = \
-                 sceFields.value(\"id\", sceField); if (!sceRefused.empty()) {{ return \
-                 sceRefused; }} sceRefused = ({whole})(sceField, sceInto.id); if \
-                 (!sceRefused.empty()) {{ return sceRefused; }} "
-            )),
-            "{item}"
-        );
-        assert!(
-            item.ends_with(&format!(
-                "sceRefused = ({R} {{ return sceValue.readList(4u, sceInto, {R} {{ return \
-                 sceValue.readText(8u, sceInto); }}); }})(sceField, sceInto.tags); if \
-                 (!sceRefused.empty()) {{ return sceRefused; }} return {{}}; }}); }}"
-            )),
-            "{item}"
-        );
-        // A list the second revision added reads empty where a delivery lacks it.
-        let batch = read("record:Batch");
-        assert!(
-            batch.starts_with(&format!(
-                "{R} {{ return sceValue.readRecord(\"{{\\\"late\\\":[]}}\", "
-            )),
-            "{batch}"
+            defs[1].contains("return sceValue.readRecord(\"{\\\"late\\\":[]}\", [&sceInto]("),
+            "{}",
+            defs[1]
         );
     }
 
-    /// The JSON a value is spelled as, one call of the runtime's writers per
-    /// constructor: a list by `EventPayloadFields::list`, a value that may be
-    /// absent handed to a lambda that writes `null` where it is absent, a
-    /// record by its field ids, which the runtime orders.
+    /// The JSON a value is spelled as: a scalar by one call of the runtime's
+    /// writer, a list and a value that may be absent by the runtime's of each,
+    /// handed the function value that writes its part, and a record by the
+    /// machine's own function of it, declared once, which writes its fields by
+    /// their ids, which the runtime orders.
     #[test]
     fn a_cpp_writer_is_one_runtime_call_per_constructor() {
         let held = held();
+        let spelling = cpp();
         let write =
-            |text: &str, at: Held| writer(&ty(text), None, &held, &CPP, &at).expect("write");
+            |text: &str, at: Held| writer(&ty(text), None, &held, &spelling, &at).expect("write");
         let j = "::SCE::Common::EventPayloadFields::json";
         assert_eq!(write("uint8", Held::place("x.n")), format!("{j}(x.n)"));
         assert_eq!(
@@ -2007,33 +2164,114 @@ mod tests {
         );
         assert_eq!(
             write("list<optional<uint16>>[2]", Held::place("x.maybe")),
-            format!(
-                "::SCE::Common::EventPayloadFields::list(x.maybe, [&](const auto &sceElement) -> \
-                 ::std::string {{ return [&](const auto &sceOptional) -> ::std::string {{ if \
-                 (!sceOptional.has_value()) {{ return \"null\"; }} const auto &sceElement = \
-                 *sceOptional; return {j}(sceElement); }}(sceElement); }})"
-            )
+            "::SCE::Common::EventPayloadFields::list(x.maybe, \
+             ::SCE::Common::payloadOptionalJson(::SCE::Common::payloadJson()))"
         );
-        let items = write("list<record:Item>[3]", Held::place("x.items"));
+        assert_eq!(
+            write("optional<list<uint8>[2]>", Held::place("x.spare")),
+            "::SCE::Common::EventPayloadFields::optional(x.spare, \
+             ::SCE::Common::payloadListJson(::SCE::Common::payloadJson()))"
+        );
+        assert_eq!(spelling.take_codecs(), Vec::<String>::new());
+        assert_eq!(
+            write("list<record:Item>[3]", Held::place("x.items")),
+            "::SCE::Common::EventPayloadFields::list(x.items, MItemRecordToPayload)"
+        );
+        assert_eq!(
+            write("record:Item", Held::place("x.first")),
+            "MItemRecordToPayload(x.first)"
+        );
+        let defs = spelling.take_codecs();
+        assert_eq!(defs.len(), 1, "a record is declared once: {defs:?}");
         for part in [
-            "::SCE::Common::EventPayloadFields::list(x.items, [&](const auto &sceElement) -> \
-             ::std::string { return ::SCE::Common::EventPayloadFields::record({{\"id\", "
+            "inline ::std::string MItemRecordToPayload(const MItemRecord &sceElement) {\n    \
+             return ::SCE::Common::EventPayloadFields::record({"
                 .to_string(),
             format!("{{\"id\", {j}(sceElement.id)}}, "),
             format!("{{\"level\", {j}(::std::string(sceLogName(sceElement.level)))}}, "),
-            format!(
-                "{{\"due\", [&](const auto &sceOptional) -> ::std::string {{ if \
-                 (!sceOptional.has_value()) {{ return \"null\"; }} const auto &sceElement = \
-                 *sceOptional; return {j}(::std::to_string(sceElement)); }}(sceElement.due)}}, "
-            ),
+            "{\"due\", ::SCE::Common::EventPayloadFields::optional(sceElement.due, \
+             ::SCE::Common::payloadJson())}, "
+                .to_string(),
             format!("{{\"blob\", {j}(sceElement.blob)}}, "),
-            format!(
-                "{{\"tags\", ::SCE::Common::EventPayloadFields::list(sceElement.tags, [&](const \
-                 auto &sceElement) -> ::std::string {{ return {j}(sceElement); }})}}}}); }})"
-            ),
+            "{\"tags\", ::SCE::Common::EventPayloadFields::list(sceElement.tags, \
+             ::SCE::Common::payloadJson())}});\n}"
+                .to_string(),
         ] {
-            assert!(items.contains(&part), "expected `{part}` in:\n{items}");
+            assert!(
+                defs[0].contains(&part),
+                "expected `{part}` in:\n{}",
+                defs[0]
+            );
         }
+    }
+
+    /// A record the machine holds in both storages is written by one template of
+    /// the two, whichever of them the walked place holds, since the machine
+    /// declares each only where it holds one; a list hands its element on to the
+    /// one its type picks. A union's cases are named in the type it is handed.
+    #[test]
+    fn a_cpp_writer_of_a_record_in_two_storages_is_one_template_of_both() {
+        let held = held();
+        let twice: BTreeSet<String> = ["MItemRecord".to_string()].into();
+        let place = CppPlace {
+            grown: false,
+            twice: Some(&twice),
+        };
+        let grown = CppPlace {
+            grown: true,
+            ..place
+        };
+        let mut defs = Vec::new();
+        for held_in in [place, grown] {
+            let spelling = CppComposed::new("M", CppCarrier::Json, held_in);
+            assert_eq!(
+                writer(
+                    &ty("list<record:Item>[3]"),
+                    None,
+                    &held,
+                    &spelling,
+                    &Held::place("x.items")
+                )
+                .expect("write"),
+                "::SCE::Common::EventPayloadFields::list(x.items, [](const auto &sceElement) -> \
+                 ::std::string { return MItemRecordToPayload(sceElement); })"
+            );
+            declare_once(&mut defs, spelling.take_codecs());
+        }
+        assert_eq!(defs.len(), 1, "{defs:?}");
+        assert!(
+            defs[0].contains(
+                "`MItemRecord` (docs/adr/0086, section 3.1).\ntemplate <typename SceHeld> \
+                 ::std::string MItemRecordToPayload(const SceHeld &sceElement) {"
+            ),
+            "{}",
+            defs[0]
+        );
+        let twice: BTreeSet<String> = ["MShapeUnion".to_string()].into();
+        let spelling = CppComposed::new(
+            "M",
+            CppCarrier::Json,
+            CppPlace {
+                grown: true,
+                twice: Some(&twice),
+            },
+        );
+        assert_eq!(
+            writer(
+                &ty("union:Shape"),
+                None,
+                &shapes(),
+                &spelling,
+                &Held::place("x.s")
+            ),
+            Ok("MShapeUnionToPayload(x.s)".to_string())
+        );
+        let written = spelling.take_codecs().join("\n");
+        assert!(
+            written.contains("::std::holds_alternative<typename SceHeld::Dot>(sceUnion.cases)")
+                && written.contains("::std::get_if<typename SceHeld::Circle>(&sceUnion.cases)"),
+            "{written}"
+        );
     }
 
     /// The value a C++ `<send>` holds a composed param in: a `ScriptValue`
@@ -2045,11 +2283,7 @@ mod tests {
     #[test]
     fn a_cpp_send_writes_each_constructor_into_the_value_it_holds_params_in() {
         let held = held();
-        let wire = CppComposed {
-            machine: "M",
-            carrier: CppCarrier::Wire,
-            held: CppPlace::IN_PLACE,
-        };
+        let wire = cpp_param();
         let write =
             |text: &str, at: Held| writer(&ty(text), None, &held, &wire, &at).expect("write");
         assert_eq!(
@@ -2068,41 +2302,37 @@ mod tests {
             write("bool", Held::place("x.b")),
             "ScriptValue(std::in_place_type<bool>, x.b)"
         );
-        let inner = "[&](const auto &sceList) -> ScriptValue { auto sceItems = \
-                     ::std::make_shared<ScriptArray>(); for (const auto &sceElement : sceList) { \
-                     sceItems->elements.push_back(ScriptValue(std::in_place_type<int64_t>, \
-                     static_cast<int64_t>(sceElement))); } return \
-                     ScriptValue(std::in_place_type<std::shared_ptr<ScriptArray>>, \
-                     ::std::move(sceItems)); }(sceElement)";
+        // A list and a value that may be absent by the runtime's writer of each,
+        // handed the function value that writes its part, and a record by the
+        // machine's own function of it.
         assert_eq!(
             write("list<list<uint8>[2]>[2]", Held::place("x.grid")),
-            format!(
-                "[&](const auto &sceList) -> ScriptValue {{ auto sceItems = \
-                 ::std::make_shared<ScriptArray>(); for (const auto &sceElement : sceList) {{ \
-                 sceItems->elements.push_back({inner}); }} return \
-                 ScriptValue(std::in_place_type<std::shared_ptr<ScriptArray>>, \
-                 ::std::move(sceItems)); }}(x.grid)"
-            )
+            "::SCE::Common::paramList(::SCE::Common::paramList(::SCE::Common::paramValue()))\
+             (x.grid)"
         );
         assert_eq!(
             write("optional<list<uint8>[2]>", Held::place("x.spare")),
-            format!(
-                "[&](const auto &sceOptional) -> ScriptValue {{ if (!sceOptional.has_value()) {{ \
-                 return ScriptValue(ScriptNull{{}}); }} const auto &sceElement = *sceOptional; \
-                 return {inner}; }}(x.spare)"
-            )
+            "::SCE::Common::paramOptional(::SCE::Common::paramList(::SCE::Common::paramValue()))\
+             (x.spare)"
         );
-        let items = write("list<record:Item>[3]", Held::place("x.items"));
+        assert_eq!(wire.take_codecs(), Vec::<String>::new());
+        assert_eq!(
+            write("list<record:Item>[3]", Held::place("x.items")),
+            "::SCE::Common::paramList(MItemRecordToParam)(x.items)"
+        );
+        let defs = wire.take_codecs();
+        assert_eq!(defs.len(), 1, "a record is declared once: {defs:?}");
         for part in [
-            "sceItems->elements.push_back(ScriptValue(std::in_place_type<std::shared_ptr<\
-             ScriptObject>>, ::std::make_shared<ScriptObject>(ScriptObject{{\"id\", \
+            "inline ScriptValue MItemRecordToParam(const MItemRecord &sceElement) {\n    return \
+             ScriptValue(std::in_place_type<std::shared_ptr<ScriptObject>>, \
+             ::std::make_shared<ScriptObject>(ScriptObject{{\"id\", \
              ScriptValue(std::in_place_type<int64_t>, static_cast<int64_t>(sceElement.id))}, ",
             "{\"level\", ScriptValue(std::in_place_type<std::string>, \
              ::std::string(sceLogName(sceElement.level)))}, ",
             "{\"blob\", ScriptValue(std::in_place_type<std::string>, \
              ::SCE::Latin1Bytes::textOf(sceElement.blob))}, ",
         ] {
-            assert!(items.contains(part), "expected `{part}` in:\n{items}");
+            assert!(defs[0].contains(part), "expected `{part}` in:\n{}", defs[0]);
         }
         // The writers write the `ScriptValue` a send holds its params in.
         assert_eq!(wire.send_param("x".to_string()), "x");
@@ -2135,7 +2365,7 @@ mod tests {
                 None,
                 &held,
                 &enums,
-                &CPP,
+                &cpp(),
                 &Held::place("x"),
             )
         };
@@ -2269,7 +2499,7 @@ mod tests {
         let shapes = shapes();
         let kinds = kinds();
         assert_eq!(
-            machine_type(&ty("union:Shape"), None, &shapes, &kinds, &CPP),
+            machine_type(&ty("union:Shape"), None, &shapes, &kinds, &cpp()),
             Ok("MShapeUnion".to_string())
         );
         assert_eq!(
@@ -2278,19 +2508,19 @@ mod tests {
                 None,
                 &shapes,
                 &kinds,
-                &CPP
+                &cpp()
             ),
             Ok("::SCE::Forge::OwnedList<std::optional<MShapeUnion>, 3, \
                 ::SCE::Forge::Inline>"
                 .to_string())
         );
-        assert_eq!(CPP.union_tag_read("type"), Some("kind".to_string()));
+        assert_eq!(cpp().union_tag_read("type"), Some("kind".to_string()));
         assert_eq!(
-            CPP.union_value("MShapeUnion", "kind", "Dot", None),
+            cpp().union_value("MShapeUnion", "kind", "Dot", None),
             "MShapeUnion{MShapeUnion::Dot{}}"
         );
         assert_eq!(
-            CPP.union_value("MShapeUnion", "kind", "Circle", Some("r")),
+            cpp().union_value("MShapeUnion", "kind", "Circle", Some("r")),
             "MShapeUnion{MShapeUnion::Circle{r}}"
         );
     }
@@ -2303,7 +2533,7 @@ mod tests {
     /// `radius`, which `circle` and `disc` share.
     #[test]
     fn a_cpp_union_is_declared_with_its_alternatives_and_its_proven_reads() {
-        let def = union_definition(SHAPE_KEY, &shapes(), &kinds(), &CPP).expect("declared");
+        let def = union_definition(SHAPE_KEY, &shapes(), &kinds(), &cpp()).expect("declared");
         assert_eq!(def.ty, "MShapeUnion");
         assert_eq!(def.tag_method, "kind");
         assert_eq!(
@@ -2315,7 +2545,7 @@ mod tests {
                 cases: vec!["Circle".to_string(), "Disc".to_string()],
             }]
         );
-        let text = CPP.union_def(&def);
+        let text = cpp().union_def(&def);
         for fragment in [
             "struct MShapeUnion {\n    /// The case `dot`, its tag alone.\n    struct Dot {};\n",
             "    struct Circle {\n        MRadiusRecord value;\n    };\n",
@@ -2355,19 +2585,19 @@ mod tests {
             Ok("provenDisc().radius".into())
         );
         assert_eq!(
-            CPP.union_member(union, &both, "radius"),
+            cpp().union_member(union, &both, "radius"),
             Ok("provenFieldRadius()".into())
         );
         assert!(cpp_union_member(union, &[case(&shapes, "dot")], "radius").is_err());
         assert_eq!(
-            CPP.union_member_place("v_s", union, &[case(&shapes, "disc")], "radius"),
+            cpp().union_member_place("v_s", union, &[case(&shapes, "disc")], "radius"),
             Ok("v_s.provenDiscPlace().radius".into())
         );
         assert_eq!(
-            CPP.union_member_place("v_s", union, &both, "radius"),
+            cpp().union_member_place("v_s", union, &both, "radius"),
             Ok("v_s.provenFieldRadiusPlace()".into())
         );
-        let tag = CPP
+        let tag = cpp()
             .union_member_place("v_s", union, &all, "kind")
             .expect_err("the tag is never written alone");
         assert!(tag.contains("never written alone"), "{tag}");
@@ -2405,9 +2635,10 @@ mod tests {
         assert!(read(&[case(&shapes, "dot"), case(&shapes, "circle")], "radius").is_err());
     }
 
-    /// The reader reads the tag by the enum's reader inside the runtime's
-    /// `readUnion`, and then the record of the case it names from the same
-    /// value into the case's alternative where it stands, each case an arm of a
+    /// The machine's function of the union reads the tag by the enum's reader
+    /// inside the runtime's `readUnion`, and then the record of the case it names
+    /// from the same value into the case's alternative where it stands, by the
+    /// record's own function, each case an arm of a
     /// `switch` over the tag's enum; the writer tells the case by its alternative and writes
     /// the tag among the case's fields, as the JSON text and as the value a
     /// `<send>` holds; a union is copied by the assignment.
@@ -2415,52 +2646,81 @@ mod tests {
     fn a_cpp_union_is_read_tag_first_written_by_its_case_and_copied_by_value() {
         let shapes = shapes();
         let kinds = kinds();
-        let read = reader(&ty("union:Shape"), None, &shapes, &kinds, &CPP, "v").expect("read");
-        for fragment in [
-            format!("{R} {{ return sceValue.readUnion<MKindEnum>(\"kind\", {R} {{ "),
-            "[&](const MKindEnum &sceTag, const ::SCE::Common::EventPayloadValue &sceValue) -> \
-             ::SCE::Common::EventPayloadRefusal { switch (sceTag) { case MKindEnum::Dot: \
-             sceInto.cases.template emplace<MShapeUnion::Dot>(); return {}; case MKindEnum::Circle: \
-             return ("
-                .to_string(),
-            "(sceValue, sceInto.cases.template emplace<MShapeUnion::Circle>().value); ".to_string(),
-            "} ::std::abort(); }); }".to_string(),
-        ] {
-            assert!(
-                read.contains(&fragment),
-                "expected `{fragment}` in:\n{read}"
-            );
-        }
-        let json =
-            writer(&ty("union:Shape"), None, &shapes, &CPP, &Held::place("x.s")).expect("write");
+        let spelling = cpp();
         assert_eq!(
-            json,
-            "[&](const auto &sceUnion) -> ::std::string { if \
-             (::std::holds_alternative<MShapeUnion::Dot>(sceUnion.cases)) { return \
-             ::SCE::Common::EventPayloadFields::unionCase(\"kind\", \"dot\", {}); } if (const auto \
-             *sceCase = ::std::get_if<MShapeUnion::Circle>(&sceUnion.cases)) { const auto \
-             &sceElement = sceCase->value; return \
-             ::SCE::Common::EventPayloadFields::unionCase(\"kind\", \"circle\", {{\"radius\", \
-             ::SCE::Common::EventPayloadFields::json(sceElement.radius)}}); } if (const auto \
-             *sceCase = ::std::get_if<MShapeUnion::Disc>(&sceUnion.cases)) { const auto \
-             &sceElement = sceCase->value; return \
-             ::SCE::Common::EventPayloadFields::unionCase(\"kind\", \"disc\", {{\"radius\", \
-             ::SCE::Common::EventPayloadFields::json(sceElement.radius)}}); } ::std::abort(); \
-             }(x.s)"
+            reader(&ty("union:Shape"), None, &shapes, &kinds, &spelling, "v"),
+            Ok("MShapeUnionFromPayload".to_string())
         );
-        let wire = CppComposed {
-            machine: "M",
-            carrier: CppCarrier::Wire,
-            held: CppPlace::IN_PLACE,
-        };
-        let sent = writer(
-            &ty("union:Shape"),
-            None,
-            &shapes,
-            &wire,
-            &Held::place("x.s"),
-        )
-        .expect("write");
+        let defs = spelling.take_codecs();
+        let read = defs.last().expect("the union's reader");
+        for fragment in [
+            "inline ::SCE::Common::EventPayloadRefusal MShapeUnionFromPayload(const \
+             ::SCE::Common::EventPayloadValue &sceValue, MShapeUnion &sceInto) {\n    return \
+             sceValue.readUnion<MKindEnum>(\"kind\", \
+             ::SCE::Common::payloadVariant(MKindEnumFromSceName, \"Kind\"), [&sceInto](const \
+             MKindEnum &sceTag, const ::SCE::Common::EventPayloadValue &sceObject) -> \
+             ::SCE::Common::EventPayloadRefusal {\n        switch (sceTag) {\n",
+            "        case MKindEnum::Dot:\n            \
+             sceInto.cases.emplace<MShapeUnion::Dot>();\n            return {};\n",
+            "        case MKindEnum::Circle:\n            return \
+             MRadiusRecordFromPayload(sceObject, \
+             sceInto.cases.emplace<MShapeUnion::Circle>().value);\n",
+            "        }\n        ::std::abort();\n    });\n}",
+        ] {
+            assert!(read.contains(fragment), "expected `{fragment}` in:\n{read}");
+        }
+        // The record two cases hold is read by one function, before the union's.
+        assert_eq!(
+            defs.iter()
+                .filter(|def| def.contains("Refusal MRadiusRecordFromPayload("))
+                .count(),
+            1,
+            "{defs:?}"
+        );
+        assert_eq!(
+            writer(
+                &ty("union:Shape"),
+                None,
+                &shapes,
+                &spelling,
+                &Held::place("x.s")
+            ),
+            Ok("MShapeUnionToPayload(x.s)".to_string())
+        );
+        let written = spelling.take_codecs();
+        assert_eq!(
+            written.last().map(String::as_str),
+            Some(
+                "/// The JSON of a `MShapeUnion` (docs/adr/0086, section 3.1).\ninline \
+                 ::std::string MShapeUnionToPayload(const MShapeUnion &sceUnion) {\n    if \
+                 (::std::holds_alternative<MShapeUnion::Dot>(sceUnion.cases)) {\n        return \
+                 ::SCE::Common::EventPayloadFields::unionCase(\"kind\", \"dot\", {});\n    }\n    \
+                 if (const auto *sceCase = \
+                 ::std::get_if<MShapeUnion::Circle>(&sceUnion.cases)) {\n        const auto \
+                 &sceElement = sceCase->value;\n        return \
+                 ::SCE::Common::EventPayloadFields::unionCase(\"kind\", \"circle\", \
+                 {{\"radius\", \
+                 ::SCE::Common::EventPayloadFields::json(sceElement.radius)}});\n    }\n    if \
+                 (const auto *sceCase = \
+                 ::std::get_if<MShapeUnion::Disc>(&sceUnion.cases)) {\n        const auto \
+                 &sceElement = sceCase->value;\n        return \
+                 ::SCE::Common::EventPayloadFields::unionCase(\"kind\", \"disc\", {{\"radius\", \
+                 ::SCE::Common::EventPayloadFields::json(sceElement.radius)}});\n    }\n    \
+                 ::std::abort();\n}"
+            )
+        );
+        let wire = cpp_param();
+        assert_eq!(
+            writer(
+                &ty("list<union:Shape>[2]"),
+                None,
+                &shapes,
+                &wire,
+                &Held::place("x.s"),
+            ),
+            Ok("::SCE::Common::paramList(MShapeUnionToParam)(x.s)".to_string())
+        );
+        let sent = wire.take_codecs().join("\n");
         assert!(
             sent.contains(
                 "ScriptObject{{\"kind\", ScriptValue(std::in_place_type<std::string>, \
@@ -2478,7 +2738,7 @@ mod tests {
                 None,
                 &shapes,
                 &kinds,
-                &CPP,
+                &cpp(),
                 &Held::place("x"),
             )
         };
@@ -2500,8 +2760,8 @@ mod tests {
     #[test]
     fn a_cpp_union_is_saved_by_its_tag_beside_its_case() {
         let shapes = shapes();
-        let def = union_definition(SHAPE_KEY, &shapes, &kinds(), &CPP).expect("declared");
-        let text = CPP
+        let def = union_definition(SHAPE_KEY, &shapes, &kinds(), &cpp()).expect("declared");
+        let text = cpp()
             .saved_union_ext(&def, SHAPE_KEY, &shapes)
             .expect("spelled")
             .expect("a C++ union carries its saved form");
@@ -2535,7 +2795,7 @@ mod tests {
     fn a_cpp_composed_record_is_saved_field_by_field_by_its_types() {
         let held = held();
         let enums = enums();
-        let text = CPP
+        let text = cpp()
             .saved_record_ext("Item", &held, &enums)
             .expect("spelled")
             .expect("a C++ composed record carries its saved form");
@@ -2546,11 +2806,10 @@ mod tests {
              ::SCE::Saved::JsonValue saved{::SCE::Saved::JsonObject{}};\n    \
              ::SCE::Saved::JsonObject &members = saved.asObject();\n",
             "    return saved;\n}",
-            "    members.set(\"id\", (::SCE::Saved::savedWriteUint32)(value.id));\n",
-            "    members.set(\"level\", (MLevelEnumToSaved)(value.level));\n",
-            "    members.set(\"due\", ([](const auto &sceSaved0) { return \
-             ::SCE::Saved::savedWriteOptional(sceSaved0, ::SCE::Saved::savedWriteInt64); \
-             })(value.due));\n",
+            "    members.set(\"id\", ::SCE::Saved::savedWriteUint32(value.id));\n",
+            "    members.set(\"level\", MLevelEnumToSaved(value.level));\n",
+            "    members.set(\"due\", \
+             ::SCE::Saved::savedOptionalWriter(::SCE::Saved::savedWriteInt64)(value.due));\n",
             "inline void MItemRecordFromSaved(const ::SCE::Saved::JsonValue &value, const \
              std::string &what, MItemRecord &out) {\n    \
              ::SCE::Saved::savedReadField(value, what, \"id\", out.id, \
@@ -2576,8 +2835,9 @@ mod tests {
     fn a_cpp_saved_regexp_is_read_back_checked() {
         let held = held();
         let enums = enums();
-        let read =
-            |text: &str| cpp_saved_reader(&ty(text), None, (&held, &enums), &CPP).expect("a read");
+        let read = |text: &str| {
+            cpp_saved_reader(&ty(text), None, (&held, &enums), &cpp()).expect("a read")
+        };
         assert_eq!(read("regexp[8]"), "::SCE::Saved::savedOwnedRegexp(1024u)");
         assert_eq!(read("string[8]"), "::SCE::Saved::savedOwnedText()");
         assert_eq!(
@@ -2619,7 +2879,7 @@ mod tests {
             &held,
             &enums(),
             &documents,
-            &CPP,
+            &cpp(),
             &Held::reference("sceValue"),
         )
         .expect("every field is made");
@@ -2667,7 +2927,7 @@ mod tests {
                 &held(),
                 &enums(),
                 &BTreeMap::new(),
-                &CPP,
+                &cpp(),
                 &Held::reference("x"),
             )
             .expect("a value is made")
@@ -2702,7 +2962,7 @@ mod tests {
             &shapes,
             &kinds(),
             &BTreeMap::new(),
-            &CPP,
+            &cpp(),
             &Held::place("sceValue.shape"),
         )
         .expect("the union is made");

@@ -1834,6 +1834,8 @@ add_executable(event_payload_bytes_test
     # A value of any bounded type at its path (docs/adr/0086): the same header, so
     # the same link rule.
     common/EventPayloadComposedTest.cpp
+    # The value a `<send>` holds a composed param in, written by the types alike.
+    common/ParamValueTest.cpp
 )
 
 target_include_directories(event_payload_bytes_test

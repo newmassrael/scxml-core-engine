@@ -1821,6 +1821,11 @@ public:
         return out;
     }
 
+    /** @brief A value that may be absent as JSON: `null`, or what `write` spells the present one as */
+    template <typename T, typename Write> static std::string optional(const std::optional<T> &value, Write write) {
+        return value.has_value() ? write(*value) : std::string("null");
+    }
+
     /**
      * @brief One record as JSON: each member a field's id and the JSON of its value,
      * written ascending by the id's bytes whatever order they are given in
@@ -1940,6 +1945,127 @@ EventPayloadRefusal EventPayloadValue::readUnion(const char *tag, ReadTag readTa
         return refusal;
     }
     return readCase(static_cast<const Tag &>(chosen), *this);
+}
+
+/*
+ * The readers of a value by its type, each a function object of the value and the place it
+ * fills that answers the refusal of a value outside the type (docs/adr/0086, section 4): what
+ * a generated machine hands the reader of the value that holds a part, so a list of a list is
+ * read by one object made of another and no reader is written inside another's. A record and a
+ * union are read by a function the machine declares beside its types.
+ */
+
+/** The reader of a whole number of at most 32 bits (`readInteger`). */
+inline auto payloadInteger() {
+    return [](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal { return value.readInteger(into); };
+}
+
+/** The reader of a 64-bit whole number (`readWide`). */
+inline auto payloadWide() {
+    return [](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal { return value.readWide(into); };
+}
+
+/** The reader of a fractional value (`readFloating`). */
+inline auto payloadFloating() {
+    return [](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal { return value.readFloating(into); };
+}
+
+/** The reader of a truth value (`readBool`). */
+inline auto payloadBool() {
+    return [](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal { return value.readBool(into); };
+}
+
+/** The reader of a text of at most `bound` bytes (`readText`). */
+inline auto payloadText(size_t bound) {
+    return [bound](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
+        return value.readText(bound, into);
+    };
+}
+
+/** The reader of a regular expression of at most `bound` bytes and `states` states (`readRegexp`). */
+inline auto payloadRegexp(size_t bound, uint32_t states) {
+    return [bound, states](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
+        return value.readRegexp(bound, states, into);
+    };
+}
+
+/** The reader of a byte string of at most `bound` bytes (`readBytes`). */
+inline auto payloadBytes(size_t bound) {
+    return [bound](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
+        return value.readBytes(bound, into);
+    };
+}
+
+/**
+ * The reader of a value of the enum the document names `alias`: the variant `named` answers for
+ * the name the wire carries, which is none for a name the enum does not declare
+ */
+template <typename Named> auto payloadVariant(Named named, const char *alias) {
+    return [named, alias](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
+        std::string name;
+        EventPayloadRefusal refusal = value.readName(name);
+        if (!refusal.empty()) {
+            return refusal;
+        }
+        const auto variant = named(name);
+        if (!variant.has_value()) {
+            return value.unknownVariant(name, alias);
+        }
+        into = *variant;
+        return refusal;
+    };
+}
+
+/** The reader of a value that may be absent, a present one read by `read` (`readOptional`). */
+template <typename Read> auto payloadOptional(Read read) {
+    return [read](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
+        return value.readOptional(into, read);
+    };
+}
+
+/** The reader of a list of `least` to `bound` elements, each read by `read` (`readListWithin`). */
+template <typename Read> auto payloadListWithin(size_t least, size_t bound, Read read) {
+    return [least, bound, read](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
+        return value.readListWithin(least, bound, into, read);
+    };
+}
+
+/** The reader of a list of at most `bound` elements, each read by `read` (`readList`). */
+template <typename Read> auto payloadList(size_t bound, Read read) {
+    return payloadListWithin(0, bound, read);
+}
+
+/*
+ * The writers of a value as JSON by its type, each a function object of the value that answers
+ * its text (docs/adr/0086, section 3.1), handed on as the readers above are.
+ */
+
+/**
+ * The writer of a number, a truth value, a text, a byte string or an enum at the spelling its
+ * type deserves on the wire: a 64-bit integer is the text of its digits, and an enum the name
+ * its document declares, which the `sceLogName` declared beside its type answers
+ */
+inline auto payloadJson() {
+    return [](const auto &value) -> std::string {
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_enum_v<T>) {
+            return EventPayloadFields::json(std::string(sceLogName(value)));
+        } else if constexpr (std::is_integral_v<T> && sizeof(T) == sizeof(uint64_t)) {
+            return EventPayloadFields::json(std::to_string(value));
+        } else {
+            return EventPayloadFields::json(value);
+        }
+    };
+}
+
+/** The writer of a value that may be absent, a present one written by `write`. */
+template <typename Write> auto payloadOptionalJson(Write write) {
+    return [write](const auto &value) -> std::string { return EventPayloadFields::optional(value, write); };
+}
+
+/** The writer of a list, each element written by `write`. */
+template <typename Write> auto payloadListJson(Write write) {
+    return [write](const auto &value) -> std::string { return EventPayloadFields::list(value, write); };
 }
 
 /**

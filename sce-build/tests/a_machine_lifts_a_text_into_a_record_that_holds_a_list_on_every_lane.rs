@@ -141,7 +141,7 @@ fn a_cpp_machine_holds_the_record_lifts_it_whole_and_saves_it_by_its_type() {
             "struct StaticLiftListPlanRecord {\n",
             "std::optional<StaticLiftListPlanRecord>",
             "::SCE::Common::EventPayloadFields::liftValue(",
-            "sceValue.readListWithin(1u, 3u, sceInto, ",
+            "::SCE::Common::payloadListWithin(1u, 3u, StaticLiftListItemRecordFromPayload)",
             "inline ::SCE::Saved::JsonValue StaticLiftListPlanRecordToSaved(const \
              StaticLiftListPlanRecord &value) {",
             "inline void StaticLiftListPlanRecordFromSaved(const ::SCE::Saved::JsonValue &value, \

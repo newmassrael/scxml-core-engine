@@ -1003,3 +1003,109 @@ TEST(EventPayloadComposed, AListIsReadWhereItsElementsStand) {
         aListIsReadWhereItsElementsStand<SCE::Forge::Heap>();
     }
 }
+
+namespace {
+
+/** An enum as a machine declares one, with the two functions its declaration answers a name by. */
+enum class Level { Low, High };
+
+const char *sceLogName(Level level) {
+    return level == Level::Low ? "low" : "high";
+}
+
+std::optional<Level> levelFromName(const std::string &name) {
+    if (name == "low") {
+        return Level::Low;
+    }
+    if (name == "high") {
+        return Level::High;
+    }
+    return std::nullopt;
+}
+
+/** The value `v` of the JSON object `wire`, read into `into` by `read`. */
+template <typename T, typename Read> Refusal readBy(const std::string &wire, T &into, Read read) {
+    EventPayloadFields fields;
+    Refusal refusal = EventPayloadFields::decode(wire, fields);
+    EventPayloadValue value;
+    if (refusal.empty()) {
+        refusal = fields.value("v", value);
+    }
+    return refusal.empty() ? read(value, into) : refusal;
+}
+
+}  // namespace
+
+// A generated machine hands the reader of a part to the reader of what holds it (docs/adr/0086,
+// section 4): a reader made of others reads what they read, and its refusal keeps the code and
+// the path of the part refused.
+TEST(EventPayloadComposed, AReaderMadeOfAnotherReadsAndRefusesAsItsPartsDo) {
+    using namespace SCE::Common;
+
+    std::vector<std::vector<uint8_t>> grid;
+    const auto rows = payloadListWithin(1, 2, payloadList(2, payloadInteger()));
+    EXPECT_EQ(readBy(R"({"v":[[1,2],[]]})", grid, rows), "");
+    EXPECT_EQ(grid, (std::vector<std::vector<uint8_t>>{{1, 2}, {}}));
+
+    const struct {
+        const char *wire;
+        RefusalCode code;
+        const char *pointer;
+    } refused[] = {
+        {R"({"v":[]})", RefusalCode::TooFew, "/v"},
+        {R"({"v":[[],[],[]]})", RefusalCode::TooMany, "/v"},
+        {R"({"v":[[1],[1,2,3]]})", RefusalCode::TooMany, "/v/1"},
+        {R"({"v":[[1,256]]})", RefusalCode::OutOfRange, "/v/0/1"},
+    };
+
+    for (const auto &c : refused) {
+        const Refusal refusal = readBy(c.wire, grid, rows);
+        EXPECT_EQ(refusal.code(), c.code) << c.wire << ": " << refusal.reason();
+        EXPECT_EQ(refusal.pointer(), c.pointer) << c.wire << ": " << refusal.reason();
+    }
+
+    std::optional<int64_t> wide;
+    EXPECT_EQ(readBy(R"({"v":"-9007199254740993"})", wide, payloadOptional(payloadWide())), "");
+    EXPECT_EQ(wide, std::optional<int64_t>{-9007199254740993});
+    EXPECT_EQ(readBy(R"({"v":null})", wide, payloadOptional(payloadWide())), "");
+    EXPECT_FALSE(wide.has_value());
+
+    double real = 0.0;
+    EXPECT_EQ(readBy(R"({"v":1.5})", real, payloadFloating()), "");
+    EXPECT_EQ(real, 1.5);
+    bool truth = false;
+    EXPECT_EQ(readBy(R"({"v":true})", truth, payloadBool()), "");
+    EXPECT_TRUE(truth);
+    std::string text;
+    EXPECT_EQ(readBy(R"({"v":"abc"})", text, payloadText(3)), "");
+    EXPECT_EQ(text, "abc");
+    EXPECT_EQ(readBy(R"({"v":"abcd"})", text, payloadText(3)).code(), RefusalCode::TooLong);
+    std::vector<uint8_t> bytes;
+    EXPECT_EQ(readBy(R"({"v":"xy"})", bytes, payloadBytes(2)), "");
+    EXPECT_EQ(bytes, (std::vector<uint8_t>{'x', 'y'}));
+    EXPECT_EQ(readBy(R"({"v":"xyz"})", bytes, payloadBytes(2)).code(), RefusalCode::TooLong);
+
+    Level level = Level::Low;
+    const auto named = payloadVariant(levelFromName, "Level");
+    EXPECT_EQ(readBy(R"({"v":"high"})", level, named), "");
+    EXPECT_EQ(level, Level::High);
+    const Refusal unknown = readBy(R"({"v":"top"})", level, named);
+    EXPECT_EQ(unknown.code(), RefusalCode::UnknownVariant);
+    EXPECT_EQ(unknown.pointer(), "/v");
+    EXPECT_EQ(readBy(R"({"v":3})", level, named).code(), RefusalCode::WrongKind);
+}
+
+// A writer made of others writes what they write (docs/adr/0086, section 3.1): a 64-bit integer
+// as the text of its digits, an enum as its declared name and an absent value as `null`, at any
+// depth.
+TEST(EventPayloadComposed, AWriterMadeOfAnotherWritesAsItsPartsDo) {
+    using namespace SCE::Common;
+
+    const std::vector<std::optional<std::vector<int64_t>>> held{std::vector<int64_t>{-1, 2}, std::nullopt};
+    EXPECT_EQ(payloadListJson(payloadOptionalJson(payloadListJson(payloadJson())))(held), R"([["-1","2"],null])");
+    EXPECT_EQ(payloadJson()(uint8_t{7}), "7");
+    EXPECT_EQ(payloadJson()(true), "true");
+    EXPECT_EQ(payloadJson()(Level::High), "\"high\"");
+    EXPECT_EQ(payloadJson()(std::string("a\"b")), R"("a\"b")");
+    EXPECT_EQ(payloadJson()(std::vector<uint8_t>{0x41, 0xFF}), "\"A\xC3\xBF\"");
+}

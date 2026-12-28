@@ -556,6 +556,13 @@ template <typename C> C sceCopy(const C &list) {
 #endif
 
 {% endif %}
+{% if static_codec_defs %}
+{# docs/adr/0086, section 4: what reads and writes each record and union of the
+   machine, declared once after the types and before the deployment's values, the
+   payloads and the statements that name it. #}
+{{ static_codec_defs }}
+
+{% endif %}
 {% if deployment %}
 /// docs/adr/0109, D12: the values the deployment supplies
 /// (`<data sce:from="deployment">`): the configuration the deployment wrote
@@ -593,7 +600,7 @@ struct {{ model.name }}Deployment {
                 if (!sceRefused.empty()) {
                     return sceRefused;
                 }
-                sceRefused = ({{ value.reader }})(sceField, sceInto.{{ value.name }});
+                sceRefused = {{ value.reader }}(sceField, sceInto.{{ value.name }});
                 if (!sceRefused.empty()) {
                     return sceRefused;
                 }

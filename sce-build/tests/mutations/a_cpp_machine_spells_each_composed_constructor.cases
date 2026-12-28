@@ -5,7 +5,7 @@
 #   scripts/mutate sce-build/tests/mutations/a_cpp_machine_spells_each_composed_constructor.cases
 #
 # The C++ spelling of the walks (`CppComposed`) holds a list in the bounded type
-# of its own bound, reads each list and text of a payload by a lambda under its
+# of its own bound, reads each list and text of a payload by a reader under its
 # own bound at every depth, a record with the defaults of the fields a later
 # revision added, and holds the lower count of a list a host hands a raise seam,
 # the one bound no C++ type holds, before it is encoded. Each case takes one of
@@ -33,15 +33,15 @@ PY
 # A list is read past its bound (section 4.1).
 mutation_case "a C++ list is read past its bound" <<'PY'
 edit("sce-build/src/forge/composed_lowering/cpp.rs",
-     r'''            format!("{CPP_READER} {{ return sceValue.readList({max}u, sceInto, {elem}); }}")''',
-     r'''            format!("{CPP_READER} {{ return sceValue.readList({}u, sceInto, {elem}); }}", max + 1)''')
+     r'''            format!("{CPP_COMMON}::payloadList({max}u, {elem})")''',
+     r'''            format!("{CPP_COMMON}::payloadList({}u, {elem})", max + 1)''')
 PY
 
 # A text is read with no bound (section 4.4).
 mutation_case "a C++ text is read with no bound" <<'PY'
 edit("sce-build/src/forge/composed_lowering/cpp.rs",
-     r'''        format!("{CPP_READER} {{ return sceValue.readText({max}u, sceInto); }}")''',
-     r'''        format!("{CPP_READER} {{ return sceValue.readText({}u, sceInto); }}", max.saturating_add(u32::MAX))''')
+     r'''        format!("{CPP_COMMON}::payloadText({max}u)")''',
+     r'''        format!("{CPP_COMMON}::payloadText({}u)", max.saturating_add(u32::MAX))''')
 PY
 
 # A record whose schema grew reads a delivery of its first revision as refused:

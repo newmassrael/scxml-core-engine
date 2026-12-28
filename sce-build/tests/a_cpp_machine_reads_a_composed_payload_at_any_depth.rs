@@ -6,8 +6,8 @@
 //! composed value by its name (section 5.2), as the Rust, Kotlin, Go and
 //! Python machines do: its payload struct holds each field in the C++ row of
 //! section 7.1, each record it names is declared once as plain data a host
-//! builds by position, the lift reads each field by one lambda per
-//! constructor over the runtime's `EventPayloadValue` (section 4), the inject
+//! builds by position, the lift reads each field by the reader of its type
+//! over the runtime's `EventPayloadValue` (section 4), the inject
 //! seam holds what a host hands it to every bound its type declares before it
 //! writes it as its JSON (sections 3.1 and 5.4), and the statechart's reads,
 //! copies and sends lower to the machine's own types.
@@ -93,12 +93,6 @@ const READER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   </state>
 </scxml>
 "#;
-
-/// The head of every reader the C++ machine writes: a lambda of the value it
-/// reads and the place it fills (`CppComposed`,
-/// `sce-build/src/forge/composed_lowering/cpp.rs`).
-const R: &str = "[&](const ::SCE::Common::EventPayloadValue &sceValue, auto &sceInto) -> \
-                 ::SCE::Common::EventPayloadRefusal";
 
 /// The C++ machine of `document`, written as `name` beside the batch schemas:
 /// every file it is generated as, the header and the inline part, one after
@@ -193,16 +187,15 @@ fn the_payload_is_held_in_the_machine_types_each_record_declared_once() {
 /// (`sce-build/src/forge/composed_lowering/cpp.rs`), the lift's statements
 /// `cpp_composed_payload` writes (`sce-build/crates/emit/src/forge/generator.rs`), and
 /// `composed_defaults_wire` (`sce-build/src/forge/schema_revision.rs`): each
-/// field read by one lambda per constructor into the policy's place of the
-/// payload, a text held to
-/// its bound at the top level too, a list the second revision added read as
-/// empty.
+/// field read by the reader of its type into the policy's place of the payload,
+/// a record by the one function the machine declares of it, a text held to its
+/// bound at the top level too, a list the second revision added read as empty.
 #[test]
 fn the_lift_reads_each_field_by_its_type_at_every_depth() {
     let code = reader_machine();
-    let whole = format!("{R} {{ return sceValue.readInteger(sceInto); }}");
     // The policy's place of the event's data, which each reader fills.
     let held = "pendingBatchSentPayload_";
+    let read = "::SCE::Common::payload";
     holds(
         &code,
         &[
@@ -211,44 +204,36 @@ fn the_lift_reads_each_field_by_its_type_at_every_depth() {
                 "            {{\n                ::SCE::Common::EventPayloadValue sceValue;\n                \
                  refusal = fields.value(\"items\", sceValue);\n                if \
                  (!refusal.empty()) {{\n                    return refusal;\n                }}\n                \
-                 refusal = ({R} {{ return sceValue.readList(3u, sceInto, {R} {{ return \
-                 sceValue.readRecord(nullptr, "
+                 refusal = {read}List(3u, BatchReaderItemRecordFromPayload)(sceValue, {held}.items);"
+            ),
+            "inline ::SCE::Common::EventPayloadRefusal BatchReaderItemRecordFromPayload(const \
+             ::SCE::Common::EventPayloadValue &sceValue, BatchReaderItemRecord &sceInto) {\n    \
+             return sceValue.readRecord(nullptr, ",
+            &format!("sceRefused = {read}Wide()(sceField, sceInto.amount);"),
+            &format!("sceRefused = {read}Text(8u)(sceField, sceInto.label);"),
+            &format!(
+                "sceRefused = {read}Variant(BatchReaderSignalLevelEnumFromSceName, \
+                 \"SignalLevel\")(sceField, sceInto.level);"
+            ),
+            &format!("sceRefused = {read}Optional({read}Wide())(sceField, sceInto.due);"),
+            &format!("sceRefused = {read}List(4u, {read}Text(8u))(sceField, sceInto.tags);"),
+            &format!(
+                "refusal = {read}List(2u, {read}List(2u, {read}Integer()))(sceValue, {held}.grid);"
             ),
             &format!(
-                "sceRefused = ({R} {{ return sceValue.readWide(sceInto); }})(sceField, \
-                 sceInto.amount);"
+                "refusal = {read}List(2u, {read}Optional({read}Integer()))(sceValue, {held}.maybe);"
             ),
             &format!(
-                "sceRefused = ({R} {{ return sceValue.readText(8u, sceInto); }})(sceField, \
-                 sceInto.label);"
+                "refusal = {read}Optional({read}List(2u, {read}Integer()))(sceValue, {held}.spare);"
             ),
-            &format!(
-                "sceRefused = ({R} {{ return sceValue.readOptional(sceInto, {R} {{ return \
-                 sceValue.readWide(sceInto); }}); }})(sceField, sceInto.due);"
-            ),
-            &format!(
-                "sceRefused = ({R} {{ return sceValue.readList(4u, sceInto, {R} {{ return \
-                 sceValue.readText(8u, sceInto); }}); }})(sceField, sceInto.tags);"
-            ),
-            "if (sceName == \"low\") { sceInto = BatchReaderSignalLevelEnum::Low; return {}; } ",
-            "return sceValue.unknownVariant(sceName, \"SignalLevel\"); }",
-            &format!(
-                "refusal = ({R} {{ return sceValue.readList(2u, sceInto, {R} {{ return \
-                 sceValue.readList(2u, sceInto, {whole}); }}); }})(sceValue, {held}.grid);"
-            ),
-            &format!(
-                "refusal = ({R} {{ return sceValue.readList(2u, sceInto, {R} {{ return \
-                 sceValue.readOptional(sceInto, {whole}); }}); }})(sceValue, {held}.maybe);"
-            ),
-            &format!(
-                "refusal = ({R} {{ return sceValue.readOptional(sceInto, {R} {{ return \
-                 sceValue.readList(2u, sceInto, {whole}); }}); }})(sceValue, {held}.spare);"
-            ),
-            &format!(
-                "refusal = ({R} {{ return sceValue.readText(4u, sceInto); }})(sceValue, \
-                 {held}.note);"
-            ),
+            &format!("refusal = {read}Text(4u)(sceValue, {held}.note);"),
         ],
+    );
+    assert_eq!(
+        code.matches(" BatchReaderItemRecordFromPayload(const ")
+            .count(),
+        1,
+        "a record's reader is declared once:\n{code}"
     );
     // The policy's own place is what the lift fills, so no payload is read
     // beside it (docs/adr/0086, section 16.12, item 4).
@@ -295,12 +280,13 @@ fn the_inject_seam_takes_each_field_in_its_type_and_writes_it_as_its_json() {
              scePayload.levels = levels;\n        scePayload.maybe = maybe;\n        \
              scePayload.spare = spare;\n        scePayload.note = note;\n        \
              scePayload.late = late;\n",
+            "        sceRaised.data = ::SCE::Common::EventPayloadFields::record({{\"items\", \
+             ::SCE::Common::EventPayloadFields::list(scePayload.items, \
+             BatchReaderItemRecordToPayload)}, ",
             &format!(
-                "        sceRaised.data = ::SCE::Common::EventPayloadFields::record({{{{\"items\", \
-                 ::SCE::Common::EventPayloadFields::list(scePayload.items, [&](const auto \
-                 &sceElement) -> ::std::string {{ return \
-                 ::SCE::Common::EventPayloadFields::record({{{{\"id\", {j}(sceElement.id)}}, \
-                 {{\"amount\", {j}(::std::to_string(sceElement.amount))}}, "
+                "inline ::std::string BatchReaderItemRecordToPayload(const BatchReaderItemRecord \
+                 &sceElement) {{\n    return ::SCE::Common::EventPayloadFields::record({{{{\"id\", \
+                 {j}(sceElement.id)}}, {{\"amount\", {j}(::std::to_string(sceElement.amount))}}, "
             ),
             &format!("{{\"note\", {j}(scePayload.note)}}"),
             "        this->raiseExternal(sceRaised);\n    }\n",
@@ -358,33 +344,31 @@ fn a_list_is_taken_whole_into_a_variable_as_a_copy_by_value() {
 #[test]
 fn a_send_writes_each_composed_field_by_its_name() {
     let code = fixture_machine("static_composed_send.scxml");
-    let list = "[&](const auto &sceList) -> ScriptValue { auto sceItems = \
-                ::std::make_shared<ScriptArray>(); for (const auto &sceElement : sceList) { \
-                sceItems->elements.push_back(";
-    let listed = "); } return ScriptValue(std::in_place_type<std::shared_ptr<ScriptArray>>, \
-                  ::std::move(sceItems)); }";
+    let write = "::SCE::Common::param";
     holds(
         &code,
         &[
+            "#include \"common/ParamValue.h\"\n",
+            "inline ScriptValue StaticComposedSendItemRecordToParam(const \
+             StaticComposedSendItemRecord &sceElement) {\n    return \
+             ScriptValue(std::in_place_type<std::shared_ptr<ScriptObject>>, \
+             ::std::make_shared<ScriptObject>(ScriptObject{{\"id\", \
+             ScriptValue(std::in_place_type<int64_t>, static_cast<int64_t>(sceElement.id))}, \
+             {\"amount\", ScriptValue(std::in_place_type<std::string>, \
+             std::to_string(sceElement.amount))}, ",
             &format!(
-                "ScriptValue paramValue = {list}ScriptValue(std::in_place_type<std::shared_ptr<\
-                 ScriptObject>>, ::std::make_shared<ScriptObject>(ScriptObject{{{{\"id\", \
-                 ScriptValue(std::in_place_type<int64_t>, static_cast<int64_t>(sceElement.id))}}, \
-                 {{\"amount\", ScriptValue(std::in_place_type<std::string>, \
-                 std::to_string(sceElement.amount))}}, "
+                "ScriptValue paramValue = \
+                 {write}List(StaticComposedSendItemRecordToParam)(pendingBatchSentPayload_.items);"
             ),
             &format!(
-                "ScriptValue paramValue = {list}ScriptValue(std::in_place_type<std::string>, \
-                 ::std::string(sceLogName(sceElement))){listed}(pendingBatchSentPayload_.levels);"
+                "ScriptValue paramValue = \
+                 {write}List({write}Value())(pendingBatchSentPayload_.levels);"
             ),
-            "ScriptValue paramValue = [&](const auto &sceOptional) -> ScriptValue { if \
-             (!sceOptional.has_value()) { return ScriptValue(ScriptNull{}); } const auto \
-             &sceElement = *sceOptional; return [&](const auto &sceList) -> ScriptValue { ",
-            "}(pendingBatchSentPayload_.spare);",
             &format!(
-                "ScriptValue paramValue = {list}ScriptValue(std::in_place_type<int64_t>, \
-                 static_cast<int64_t>(sceElement)){listed}(v_late);"
+                "ScriptValue paramValue = \
+                 {write}Optional({write}List({write}Value()))(pendingBatchSentPayload_.spare);"
             ),
+            &format!("ScriptValue paramValue = {write}List({write}Value())(v_late);"),
         ],
     );
 }

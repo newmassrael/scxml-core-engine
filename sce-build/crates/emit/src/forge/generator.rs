@@ -9143,6 +9143,11 @@ pub fn build_swift_event_payload(
 /// [`NativeGuardWrite`]) in place of the `safeEvaluateGuard(...)` script
 /// call.
 pub struct CppEventPayload {
+    /// The functions that read and write the records and unions the payloads
+    /// hold ([`crate::forge::composed_lowering::ComposedSpelling::take_codecs`]),
+    /// each before the one that calls it, which the machine declares once with
+    /// those its statements name.
+    pub codecs: Vec<String>,
     pub defs: String,
     pub active: bool,
     pub policy_members: String,
@@ -9417,6 +9422,9 @@ if (!refusal.empty()) {{\n                    return refusal;\n                }
 /// What the C++ typed channel holds and reads of one event's payload
 /// ([`build_cpp_event_payload`]).
 struct CppPayloadParts {
+    /// The functions that read and write the records and unions it holds
+    /// ([`CppEventPayload::codecs`]); none for a schema of entries.
+    codecs: Vec<String>,
     /// The payload struct's members, one line each, in the schema's order.
     field_lines: String,
     /// The inject seam's parameters, joined by `, `.
@@ -9530,6 +9538,7 @@ return \"'{name}': {}\";\n        }}\n",
         ));
     }
     CppPayloadParts {
+        codecs: Vec::new(),
         field_lines,
         params: params.join(", "),
         field_reads,
@@ -9559,16 +9568,15 @@ fn cpp_held_lent(id: &str) -> String {
 /// [`CppPayloadParts`] of the payload of `event`, lifted into `payload`, whose
 /// schema holds a composition (docs/adr/0086), by the walks over its type
 /// ([`crate::forge::composed_lowering`]): each member in the type the machine
-/// holds it in (section 7.1, the C++ row), each read by one lambda per
-/// constructor over the runtime's `EventPayloadValue`, which refuses the
-/// delivery whole, naming the path, at the first value outside its type
-/// (section 4), and written as its JSON (section 3.1) from the payload the
-/// inject seam fills. A host's value holds every upper bound in its type, so the
-/// inject seam holds it to what no type holds, a list's lower count at any
-/// depth, before it builds anything, and answers the refusal (section 5.4). It
-/// takes each value that owns what it holds by reference, and copies it once,
-/// into the place the event carries it in, which holds it as `place` says
-/// (section 16.12).
+/// holds it in (section 7.1, the C++ row), each read by the reader of its type
+/// over the runtime's `EventPayloadValue`, which refuses the delivery whole,
+/// naming the path, at the first value outside its type (section 4), and
+/// written as its JSON (section 3.1) from the payload the inject seam fills. A
+/// host's value holds every upper bound in its type, so the inject seam holds it
+/// to what no type holds, a list's lower count at any depth, before it builds
+/// anything, and answers the refusal (section 5.4). It takes each value that owns
+/// what it holds by reference, and copies it once, into the place the event
+/// carries it in, which holds it as `place` says (section 16.12).
 ///
 /// The static lowering declared every record and enum the payload names before
 /// the channel is built ([`crate::forge::static_lowering::lower_cpp`]), so a
@@ -9603,11 +9611,7 @@ fn cpp_composed_payload(
         .iter()
         .map(|e| (e.alias.clone(), e.machine_enum()))
         .collect();
-    let spelling = composed::CppComposed {
-        machine: machine_name,
-        carrier: composed::CppCarrier::Json,
-        held: place,
-    };
+    let spelling = composed::CppComposed::new(machine_name, composed::CppCarrier::Json, place);
     let walked = |result: Result<Vec<(String, String)>, String>| {
         result.unwrap_or_else(|why| panic!("{}", unlowered(&why)))
     };
@@ -9639,8 +9643,8 @@ fn cpp_composed_payload(
     writers.retain(|(id, _)| !lent_on.contains(id));
     let checks = composed::cpp_raise_checks(held, &records, &lent_on)
         .unwrap_or_else(|why| panic!("{}", unlowered(&why)));
-    // Each member read into the payload by its own reader, a lambda of the
-    // value the field's name holds and the member it fills.
+    // Each member read into the payload by its own reader, a function value of
+    // the value the field's name holds and the member it fills.
     let binding = spelling.read_binding();
     let field_reads: String = readers
         .iter()
@@ -9648,7 +9652,7 @@ fn cpp_composed_payload(
             format!(
                 "            {{\n                ::SCE::Common::EventPayloadValue {binding};\n                \
 refusal = fields.value(\"{}\", {binding});\n                if (!refusal.empty()) {{\n                    \
-return refusal;\n                }}\n                refusal = ({read})({binding}, {payload}.{id});\n                \
+return refusal;\n                }}\n                refusal = {read}({binding}, {payload}.{id});\n                \
 if (!refusal.empty()) {{\n                    return refusal;\n                }}\n            }}\n",
                 filters::escape_cpp(id.clone())
             )
@@ -9670,6 +9674,7 @@ if (!refusal.empty()) {{\n                    return refusal;\n                }
         })
         .collect();
     CppPayloadParts {
+        codecs: spelling.take_codecs(),
         field_lines: members
             .iter()
             .map(|(id, ty)| format!("    {ty} {id};\n"))
@@ -9695,6 +9700,7 @@ pub fn build_cpp_event_payload(
     static_enums: &[crate::forge::static_lowering::StaticEnumType],
 ) -> CppEventPayload {
     let inactive = || CppEventPayload {
+        codecs: Vec::new(),
         defs: String::new(),
         active: false,
         policy_members: String::new(),
@@ -9778,6 +9784,7 @@ pendingPayloadTag_ = {TAG}::None;\n",
     .replace("{TAG}", &tag_type);
     let mut lift_cases = String::new();
     let mut inject = String::new();
+    let mut codecs = Vec::new();
     let mut record_data = std::collections::BTreeMap::new();
     // docs/adr/0233, D9 step 2: the statements that let go of each byte string
     // lent on the bound data holds, the hold of its slot released.
@@ -9816,6 +9823,7 @@ pendingPayloadTag_ = {TAG}::None;\n",
         // its type (docs/adr/0086), which the static lowering reads a payload
         // of only on a target that spells them.
         let CppPayloadParts {
+            codecs: named,
             field_lines,
             params,
             field_reads,
@@ -9831,6 +9839,7 @@ pendingPayloadTag_ = {TAG}::None;\n",
                 None => cpp_composed_payload(model, &machine, event, static_enums, &field, place),
             }
         };
+        crate::forge::composed_lowering::declare_once(&mut codecs, named);
         // A field a later revision of the schema added is read out of the
         // schema's defaults where the delivery lacks it
         // (`crate::forge::schema_revision`); a schema with none reads the
@@ -9990,6 +9999,7 @@ enum class {tag_type} : ::std::uint8_t {{\n{tag_values}}};\n\n{structs}"
     );
 
     CppEventPayload {
+        codecs,
         defs,
         active: true,
         policy_members: format!("{fields}{populate}"),

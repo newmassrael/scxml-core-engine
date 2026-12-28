@@ -9,8 +9,9 @@
 //!   alternative struct per case holding the case's record, built whole from
 //!   the alternative of its case, its tag read by `kind()`.
 //! * The lift reads each union's tag first (`readUnion`), then the record of
-//!   the case the tag names; a `<sce:lift>` reads a text into a union the same
-//!   way (`EventPayloadFields::liftValue`).
+//!   the case the tag names, in one function of the machine; a `<sce:lift>`
+//!   reads a text into a union by the same function
+//!   (`EventPayloadFields::liftValue`).
 //! * Each read is spelled by the cases the tests leave: the tag by `kind()`, a
 //!   field of the one case left through that case's proven read, and a field
 //!   two cases share through its accessor.
@@ -90,8 +91,13 @@ fn the_payload_holds_the_union_in_the_machines_own_struct() {
             "    const StaticUnionRectRecord &provenRect() const {\n",
             "    StaticUnionRectRecord &provenRectPlace() {\n",
             "    uint16_t provenFieldRadius() const {\n",
-            // The lift reads the tag first, then the case it names.
-            "sceValue.readUnion<StaticUnionKindEnum>(\"kind\", ",
+            // The lift reads the tag first, then the case it names, by the one
+            // function the machine declares of the union.
+            &format!(
+                "inline ::SCE::Common::EventPayloadRefusal {UNION}FromPayload(const \
+                 ::SCE::Common::EventPayloadValue &sceValue, {UNION} &sceInto) {{\n    return \
+                 sceValue.readUnion<StaticUnionKindEnum>(\"kind\", "
+            ),
         ],
     );
 }
@@ -157,9 +163,8 @@ fn a_saved_union_is_its_tag_beside_its_case_and_is_read_back_by_its_tag() {
             // held to its bound.
             "inline ::SCE::Saved::JsonValue StaticUnionPathRecordToSaved(const \
              StaticUnionPathRecord &value) {\n",
-            "    members.set(\"points\", ([](const auto &sceSaved0) { return \
-             ::SCE::Saved::savedWriteList(sceSaved0, ::SCE::Saved::savedWriteUint8); \
-             })(value.points));\n",
+            "    members.set(\"points\", \
+             ::SCE::Saved::savedListWriter(::SCE::Saved::savedWriteUint8)(value.points));\n",
             "    ::SCE::Saved::savedReadField(value, what, \"points\", out.points, \
              ::SCE::Saved::savedOwnedList(::SCE::Saved::savedReadUint8));\n",
             // Each variable writes and reads its union by the union's own form.
@@ -183,9 +188,7 @@ fn a_text_is_lifted_into_the_union_by_its_reader() {
                 "{{ {UNION} sceLifted{{}}; const ::SCE::Common::EventPayloadRefusal sceRefusal = "
             ),
             "::SCE::Common::EventPayloadFields::liftValue(",
-            "\"Shape\", 2u, 256u, sceLifted, [&](const ::SCE::Common::EventPayloadValue \
-             &sceValue, auto &sceInto) -> ::SCE::Common::EventPayloadRefusal { return \
-             sceValue.readUnion<StaticUnionKindEnum>(\"kind\", ",
+            &format!("\"Shape\", 2u, 256u, sceLifted, {UNION}FromPayload); "),
             &format!("v_lifted = std::optional<{UNION}>(sceLifted);"),
         ],
     );

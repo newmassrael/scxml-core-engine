@@ -4473,7 +4473,11 @@ pub fn emitted_beside_templates(model: &SCXMLModel, language: Language) -> Strin
                 &native.payload_events,
                 &[],
             );
-            for part in [payload.defs, payload.policy_members, payload.inject_methods] {
+            for part in payload.codecs.into_iter().chain([
+                payload.defs,
+                payload.policy_members,
+                payload.inject_methods,
+            ]) {
                 out.push_str(&part);
             }
             if let Some(static_enums) = request_field_enums(&model, &machine_name, language) {
@@ -5431,6 +5435,13 @@ fn render_cpp(
         &payload_events,
         &static_lowering.enums,
     );
+    // What reads and writes each record and union, declared once for the
+    // payloads and the statements that name it.
+    let mut codec_defs = payload.codecs.clone();
+    crate::forge::composed_lowering::declare_once(
+        &mut codec_defs,
+        static_lowering.codec_defs.iter().cloned(),
+    );
     reject_storage_of_an_unheld_payload(model, &payload.held)?;
     // docs/adr/0086, section 16.12, item 4: each value the machine holds is in place, so
     // what stands on one stack at once, the payload its host hands it among it, is held
@@ -5596,6 +5607,7 @@ fn render_cpp(
         static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
         static_published => minijinja::Value::from_serialize(&static_published),
         static_type_defs => static_lowering.type_defs.join("\n\n"),
+        static_codec_defs => codec_defs.join("\n\n"),
         // docs/adr/0236, D3: the saved form of each type the machine declares,
         // written in the saved unit, or in the machine's header for a test
         // component that reads its module parameters by them

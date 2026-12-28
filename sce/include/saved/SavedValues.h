@@ -240,6 +240,17 @@ template <typename T, typename Write> JsonValue savedWriteOptional(const std::op
     return write(*value);
 }
 
+/// The writer of a value that may be absent, a present one written by `write`
+/// (`savedWriteOptional`): what the writer of the value that holds one is handed.
+template <typename Write> auto savedOptionalWriter(Write write) {
+    return [write](const auto &value) -> JsonValue { return savedWriteOptional(value, write); };
+}
+
+/// The writer of a list, each element written by `write` (`savedWriteList`).
+template <typename Write> auto savedListWriter(Write write) {
+    return [write](const auto &value) -> JsonValue { return savedWriteList(value, write); };
+}
+
 // ── Read: a value back from its saved form ───────────────────────────────────
 
 inline std::uint8_t savedReadUint8(const JsonValue &value, const std::string &what) {
