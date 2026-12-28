@@ -10,8 +10,11 @@
 
 `read` reads the headers the generator wrote for the scenario suite of the build
 tree DIR. The build graph names them (`--outputs`), since a tree that is kept
-also holds those of a document that is gone. It writes what it found and what it
-could not read to the file `--out` names:
+also holds those of a document that is gone. A line directive in one of them says
+which line of its document an action is, and every program below would tell what it
+finds there by the document: each reads a copy with those lines empty, so a finding
+stands at its line of the generated file. It writes what it found and what it could
+not read to the file `--out` names:
 
 * the headers of SCE each generated file includes, as the compiler says them
   (`-M`), which are the headers the rule set holds (D2);
@@ -41,6 +44,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -67,12 +71,15 @@ GENERATED = "generated/"
 # Where the machines the C++ lane replays are generated, below its build tree
 # (`sce_add_state_machine`, cmake/SCECodegen.cmake).
 CORPUS = "tests/generated"
+# Where the copy of them every program reads stands, below `--work`.
+COPY = "generated"
 # A file is compiled or read in seconds. One still at it after this is hung.
 SUBJECT_TIMEOUT_S = 900
 # The step a scenario's machine starts in, before its first event.
 START = "start"
 
 _PREREQUISITE = re.compile(r"(?:\\ |[^\s\\])+")
+_LINE_DIRECTIVE = re.compile(r"^[ \t]*#[ \t]*(?:line\b|\d).*$", re.MULTILINE)
 _REDEFINED = re.compile(r"\bredefinition\b")
 _NOT_A_WORD = re.compile(r"[^\w/]")
 
@@ -128,6 +135,24 @@ def lines_of_file(path: str) -> Tuple[str, ...]:
     return tuple(Path(path).read_text(encoding="utf-8", errors="replace").splitlines())
 
 
+def copy_without_directives(written: Path, copy: Path) -> None:
+    """Copy the headers below `written` to `copy`, each line directive an empty
+    line, so that every line of the copy is told by its own file and number."""
+    shutil.rmtree(copy, ignore_errors=True)
+    for header in sorted(written.rglob("*.h")):
+        text = header.read_text(encoding="utf-8", errors="replace")
+        there = copy / header.relative_to(written)
+        there.parent.mkdir(parents=True, exist_ok=True)
+        there.write_text(_LINE_DIRECTIVE.sub("", text), encoding="utf-8")
+
+
+def nowhere(one: readers.Diagnostic, reader: str) -> str:
+    """What is wrong with a finding told at a file that is not there, which no
+    line of the baseline could hold."""
+    return (f"{one.place.path}:{one.place.line}: {reader}: {one.text} [{one.name}], told at a "
+            f"file that is not there")
+
+
 def prerequisites_in(rule: str) -> List[str]:
     """The files a compiler's `-M` rule names after its target."""
     _, _, named = rule.replace("\\\n", " ").partition(": ")
@@ -156,6 +181,9 @@ def warnings_in(output: str, compiler: str, tree: Tree, reading: Reading) -> boo
         path = tree.told(one.place.path)
         name = classes.class_of_warning(one.name[2:]) if one.name.startswith("-W") else None
         if one.kind == "warning" and path is None:
+            # A header the rule set does not hold is a file all the same.
+            if not os.path.isfile(one.place.path):
+                reading.problems.append(nowhere(one, compiler))
             continue
         if one.kind == "warning" and name is not None:
             reading.add(path, name, str(one.place.line), f"{one.text} [{one.name}] ({compiler})")
@@ -211,6 +239,8 @@ def checked(program: str, unit: Path, flags: Sequence[str], tree: Tree, run: rea
         name = classes.class_of_check(one.name, one.text)
         if path is not None and name is not None:
             reading.add(path, name, str(one.place.line), f"{one.text} [{one.name}]")
+        elif path is None and not os.path.isfile(one.place.path):
+            reading.problems.append(nowhere(one, program))
     return reading
 
 
@@ -264,14 +294,20 @@ def merged(readings: Iterable[Reading]) -> Reading:
 def read_corpus(args: argparse.Namespace, run: readers.Runner = readers.run_command
                 ) -> Tuple[Reading, List[str], List[str]]:
     """What the corpus holds, the generated files and SCE's headers it includes."""
-    tree = Tree(args.root.resolve(), args.build_dir.resolve() / CORPUS)
+    written = args.build_dir.resolve() / CORPUS
     units = args.work.resolve()
     units.mkdir(parents=True, exist_ok=True)
+    tree = Tree(args.root.resolve(), units / COPY)
+    copy_without_directives(written, tree.generated)
     clang = shlex.split(args.clang)
     outputs = args.outputs.read_text(encoding="utf-8").splitlines()
-    generated = {tree.told(str(path)): str(path)
-                 for path in sorted(args.build_dir.resolve() / output for output in outputs)
-                 if path.suffix == ".h" and tree.generated in path.parents}
+    # Each file the generator wrote, by how it is told: the path below `generated/`
+    # that its copy has too.
+    source = {GENERATED + str(path.relative_to(written)): path
+              for path in sorted(args.build_dir.resolve() / output for output in outputs)
+              if path.suffix == ".h" and written in path.parents}
+    generated = {told: str(tree.generated / path.relative_to(written))
+                 for told, path in source.items()}
     unit_of = {told: write_unit(units, unit_name(told), [path])
                for told, path in generated.items()}
 
@@ -309,8 +345,8 @@ def read_corpus(args: argparse.Namespace, run: readers.Runner = readers.run_comm
         readings = [one.result() for one in waiting]
 
     whole = merged([whole, *readings])
-    for told, path in generated.items():
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    for told, path in source.items():
+        text = path.read_text(encoding="utf-8", errors="replace")
         whole.problems += [f"{told}:{one.line}: {one.name}: {one.text}"
                            for one in text_classes.findings_in(text)]
     return whole, sorted(generated), headers

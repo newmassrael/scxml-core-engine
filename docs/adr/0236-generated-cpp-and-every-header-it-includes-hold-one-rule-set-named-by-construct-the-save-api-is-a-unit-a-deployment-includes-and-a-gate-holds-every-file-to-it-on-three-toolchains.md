@@ -275,6 +275,10 @@ baseline it made beside what it found. That file is committed as it is, and the 
 - **What the first run holds all the same** is all that no baseline takes away: that the corpus is generated and read,
   that each scenario replays and is counted, that the readers' own cases pass, and that no warning outside the table
   and no text class stands in a generated file. Each fails by its own line, before and after the baseline.
+- **A finding is told at its line of the generated file.** An action of a generated file stands under a line directive
+  that names its document, so every compiler and both of clang's readers tell what they find there by the document. The
+  first run ended on such a place, and a warning at one was left out without a word. The gate reads a copy of the
+  generated headers whose line directives are empty lines, and a finding at a file that is not there fails.
 - **Considered.** *A run that reports and does not judge until the baseline is there.* It would be green over findings
   nobody has read, nothing would end that state, and a corpus that is not read at all would look the same. *A baseline
   that says nothing is owed*, as the file does today, is the red run without the sentence.

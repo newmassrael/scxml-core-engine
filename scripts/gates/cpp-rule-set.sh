@@ -16,7 +16,9 @@
 #      them: the build graph names what they write, and that is the corpus.
 #   2. tools/cpp-rule-set/corpus.py `read` compiles each generated file, and each
 #      header of SCE one of them includes, alone, on GCC 8.3, GCC 9 and clang 19
-#      with libc++, and reads them with clang-tidy and clang-query. The class table
+#      with libc++, and reads them with clang-tidy and clang-query, each from a copy
+#      whose line directives are empty lines, so that what an action holds is told by
+#      the generated file and not by its document. The class table
 #      (tools/cpp-rule-set/rule_set_classes.py) says which warning, check or query
 #      finds which class.
 #   3. The scenario suite is built with a global `operator new` that counts

@@ -14,6 +14,7 @@ import argparse
 import contextlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,27 @@ import rule_set_classes as classes  # noqa: E402
 
 GUARDED = "#ifndef {0}\n#define {0}\nint {1};\n#endif  // {0}\n"
 ENGINE = "sce/include/core/Engine.h"
+# A machine with an action of its document, whose statement is line 5.
+ACTION = """#ifndef SCE_ONE_H
+#define SCE_ONE_H
+inline unsigned one(int given) {
+#line 12 "one.scxml"
+    return given;
+}
+#endif  // SCE_ONE_H
+"""
+ACTION_LINE = 5
+
+
+def told_by_a_compiler(path, line):
+    """Where every C and C++ program says that `line` of `path` is: at the place
+    the last line directive above it names, if there is one."""
+    name, number = str(path), 0
+    for text in Path(path).read_text(encoding="utf-8").splitlines()[:line]:
+        directive = re.match(r'#line (\d+) "(.*)"', text)
+        name, number = ((directive[2], int(directive[1]) - 1) if directive
+                        else (name, number + 1))
+    return f"{name}:{number}"
 
 
 class OverATree(unittest.TestCase):
@@ -92,6 +114,19 @@ class Compiled(OverATree):
             f"{ENGINE}:3: g++-9: warning: \"X\" is not defined [-Wundef], which no class holds",
             f"{ENGINE}:4: g++-9: error: expected ';'"])
 
+    def test_a_warning_of_a_header_the_rule_set_does_not_hold_is_none_of_its(self):
+        elsewhere = self.write(self.root / "backends/c/runtime/include/sce_link.h", "SCE_LINK_H",
+                               "link")
+        reading = self.compiled(f"{elsewhere}:3:5: warning: may change the sign "
+                                "[-Wsign-conversion]\n")
+        self.assertEqual((reading.found, reading.problems), ({}, []))
+
+    def test_a_warning_at_a_file_that_is_not_there_is_not_dropped(self):
+        said = "one.scxml:12:5: warning: may change the sign [-Wsign-conversion]\n"
+        self.assertEqual(self.compiled(said).problems, [
+            "one.scxml:12: g++-9: may change the sign [-Wsign-conversion], told at a file that is "
+            "not there"])
+
     def test_a_compiler_that_ends_without_saying_why_is_told(self):
         self.assertIn("g++-9 ended 4: killed", self.compiled("killed\n", code=4).problems[0])
 
@@ -117,13 +152,30 @@ class DefinedOnce(OverATree):
 class ReadCorpus(OverATree):
     """The whole reading, each program answered by its name."""
 
+    def setUp(self):
+        super().setUp()
+        # The files a program is handed stand for those the generator wrote.
+        self.copied = self.build / "units" / tool.COPY
+        # The line of the machine each program finds something on, in turn.
+        self.action_line = None
+
+    def in_the_action(self, argv):
+        """What the program `argv` says of the action of the machine."""
+        at = told_by_a_compiler(self.copied / "one_sm.h", self.action_line)
+        if argv[0] == "clang-tidy-19":
+            return f"{at}:5: warning: narrowing [cppcoreguidelines-narrowing-conversions]\n"
+        return f"{at}:12: warning: may change the sign [-Wsign-conversion]\n"
+
     def run_program(self, argv, seconds):
         self.asked.append(argv)
         source = Path(next(part for part in argv if part.endswith(".cpp")))
         included = source.read_text(encoding="utf-8")
         if "-M" in argv:
-            reached = [self.machine, self.engine] + ([self.saved] if "saved" in included else [])
+            reached = ([self.copied / self.machine.name, self.engine]
+                       + ([self.copied / self.saved.name] if "saved" in included else []))
             return 0, f"unit.o: {source} " + " ".join(map(str, reached)) + " /usr/include/a.h\n"
+        if self.action_line is not None and argv[0] != "clang-query-19":
+            return 0, self.in_the_action(argv) if "-w" not in argv else ""
         if argv[0] == "clang-tidy-19":
             return 0, (f"{self.engine}:3:1: warning: do not declare C-style arrays "
                        "[cppcoreguidelines-avoid-c-arrays]\n"
@@ -133,8 +185,9 @@ class ReadCorpus(OverATree):
             asked = [part for part in argv if part.startswith("match ")]
             self.assertTrue(all("isExpansionInMainFile" not in part for part in asked))
             at = next(number for number, part in enumerate(asked) if "isStaticLocal" in part)
+            place = told_by_a_compiler(self.copied / "one_sm.h", self.action_line or 3)
             return 0, "".join(
-                f'Match #1:\n\n{self.machine}:3:1: note: "finding" binds here\n\n1 match.\n'
+                f'Match #1:\n\n{place}:1: note: "finding" binds here\n\n1 match.\n'
                 if number == at else "0 matches.\n" for number in range(len(asked)))
         return 0, ""
 
@@ -169,6 +222,22 @@ class ReadCorpus(OverATree):
         whole, _, _ = self.read()
         self.assertEqual(sorted(whole.found),
                          [("generated/one_sm.h", "static-local"), (ENGINE, "c-array")])
+
+    def test_what_an_action_holds_is_found_at_its_line_of_the_generated_file(self):
+        # A line directive names the document above an action, and each program
+        # tells what it finds there by the document, which no baseline holds.
+        self.machine.write_text(ACTION, encoding="utf-8")
+        self.assertEqual(told_by_a_compiler(self.machine, ACTION_LINE), "one.scxml:12")
+        self.action_line = ACTION_LINE
+        whole, _, _ = self.read()
+        self.assertEqual(whole.problems, [])
+        self.assertEqual(
+            {key: list(places) for key, places in whole.found.items()},
+            {("generated/one_sm.h", name): [str(ACTION_LINE)]
+             for name in ("implicit-conversion", "static-local")})
+        self.assertEqual(whole.found["generated/one_sm.h", "static-local"][str(ACTION_LINE)],
+                         "return given;")
+        self.assertEqual(self.machine.read_text(encoding="utf-8"), ACTION)
 
     def test_the_text_of_a_generated_file_is_read_and_no_baseline_holds_it(self):
         self.machine.write_text("#pragma once\n\nint one;\n", encoding="utf-8")
