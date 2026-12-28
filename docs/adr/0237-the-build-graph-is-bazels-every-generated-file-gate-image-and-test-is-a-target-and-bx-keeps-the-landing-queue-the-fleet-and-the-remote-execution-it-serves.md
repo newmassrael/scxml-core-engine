@@ -622,9 +622,11 @@ Python, Rust and Swift, the W3C suites of Rust and Kotlin, `rust-server-suite`, 
    the identity.
 5. **An input left out can be silent.** A manifest that lists a directory the action was not given lists it empty, and
    the tree lacks files with no run refused. The parity test therefore expands each manifest over the files given alone
-   and holds it to the checkout's expansion, follows what each document names, and, for the four small trees, holds
-   the tree `materialize` writes from those files to the one it writes from the checkout. It does not see a file that a
-   run looks for, does not find and passes over in the large trees; giving whole directories is what keeps that rare.
+   and holds it to the checkout's expansion, follows each document to what the generator reads for it, and, for the
+   four small trees, holds the tree `materialize` writes from those files to the one it writes from the checkout. A
+   command that finds files no argument and no document names (`generate-conformance`, `generate-w3c`) is run from
+   those files in every tree. What the test does not see is a file that a run of `generate` or `orchestrate` looks
+   for by neither, does not find and passes over in the large trees; giving whole directories is what keeps that rare.
 6. **A document of another package is given by that package.** `//sce-build` gives each directory of its tests'
    documents as a target of its own, so an edit of one moves only the trees that are given its directory. This lifts
    item 4 of the amendment above.

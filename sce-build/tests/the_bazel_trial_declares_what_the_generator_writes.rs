@@ -24,6 +24,7 @@
 //   given and are the checkout's, as a harness of the conformance catalog is written
 //   (`a_materialized_tree_is_given_what_its_manifest_lists`,
 //   `a_materialized_tree_is_the_checkouts_from_what_it_is_given`,
+//   `a_document_leads_to_what_the_generator_reads_by_a_rule`,
 //   `a_harness_is_written_from_what_its_tree_is_given`);
 // - the root package declares every tree, and the lane of the gate runs where a
 //   file of one moves (`every_declared_tree_is_built_and_judged`);
@@ -53,6 +54,7 @@ use sce_build::formatter::{CLANG_FORMAT, CLANG_FORMAT_MAJOR};
 use sce_build::generator_witness::{
     witness_paths, Library, Scope, RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
 };
+use sce_build::import_closure::{self, WalkOptions};
 use sce_build::run_time_files::{COMPILED_IN, VARIABLE};
 use sce_build::toolchain::{override_var_for, require_or_skip};
 use serde::Deserialize;
@@ -625,38 +627,60 @@ fn each_committed_tree_names_the_packages_that_export_it() {
     assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
-/// The files of the checkout the text of `file` names from the directory it is in: the
-/// values of a document's attributes, or the words of a deployment.
+/// The files of the checkout `file` leads to: what its text names from the directory it is
+/// in, the values of a document's attributes or the words of a deployment, and of a
+/// document each file the generator reads for it, some by a rule and not by their paths
+/// (the element type `T` of a collection is of `T.scxml`, each entry of
+/// `sce:candidates` is a document).
 fn named_files(root: &Path, file: &str) -> Vec<String> {
+    let mut found = Vec::new();
     let words = if file.ends_with(".scxml") {
+        found.extend(
+            import_closure::reads(&[root.join(file)], WalkOptions::default())
+                .iter()
+                .filter_map(|read| read.strip_prefix(root).ok()?.to_str())
+                .map(str::to_string),
+        );
         r#"="([^"{}<>]+)""#
     } else if file.ends_with(".yaml") {
         r"([\w./-]+)"
     } else {
-        return Vec::new();
+        return found;
     };
     let directory = file.rsplit_once('/').map_or("", |(directory, _)| directory);
-    regex::Regex::new(words)
-        .expect("a pattern")
-        .captures_iter(&read(file))
-        .filter_map(|found| {
-            let mut parts: Vec<&str> = directory
-                .split('/')
-                .filter(|part| !part.is_empty())
-                .collect();
-            for part in found[1].split('/') {
-                match part {
-                    "" | "." => {}
-                    ".." => {
-                        parts.pop()?;
-                    }
-                    name => parts.push(name),
+    let text = read(file);
+    let pattern = regex::Regex::new(words).expect("a pattern");
+    let named = pattern.captures_iter(&text).filter_map(|word| {
+        let mut parts: Vec<&str> = directory
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect();
+        for part in word[1].split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
                 }
+                name => parts.push(name),
             }
-            Some(parts.join("/"))
-        })
-        .filter(|named| root.join(named).is_file())
-        .collect()
+        }
+        Some(parts.join("/"))
+    });
+    found.extend(named.filter(|named| root.join(named).is_file()));
+    found
+}
+
+/// The candidates of a dynamic invoke stand in one attribute, so no value of the document
+/// is the path of one: they are followed because the generator reads them. Turns red if
+/// `named_files` answers from a document's text alone.
+#[test]
+fn a_document_leads_to_what_the_generator_reads_by_a_rule() {
+    let of = "sce-build/tests/fixtures/static_datamodel";
+    let led = named_files(&repo_root(), &format!("{of}/static_invoke_hybrid.scxml"));
+    for candidate in ["static_hybrid_first", "static_hybrid_second"] {
+        let file = format!("{of}/{candidate}.scxml");
+        assert!(led.contains(&file), "it does not lead to {file}: {led:?}");
+    }
 }
 
 /// A tree materialized whole is given a root that holds nothing else. A directory the
