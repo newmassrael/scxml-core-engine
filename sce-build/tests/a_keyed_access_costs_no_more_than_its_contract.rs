@@ -197,6 +197,18 @@ fn main() {
 }
 "#;
 
+/// Each storage of a map, by the name its line prints, and whether it keeps an
+/// index: the most an absent key's lookup reads is every entry and the empty
+/// cell after them in an index, and every entry where there is none.
+const STORAGES: [(&str, bool); 6] = [
+    ("inline", true),
+    ("lent-indexed", true),
+    ("heap", true),
+    ("rows", true),
+    ("linear", false),
+    ("lent", false),
+];
+
 /// The most `operation` may cost over `BOUND` entries.
 fn at_bound(operation: Operation) -> u64 {
     let contract = operation_cost(operation);
@@ -286,13 +298,12 @@ fn a_keyed_access_costs_no_more_than_its_contract() {
         .iter()
         .map(|run| format!("{}:{}", run.order, run.storage))
         .collect();
-    let storages = ["inline", "lent-indexed", "heap", "rows", "linear", "lent"];
     let expected: Vec<String> = ["put", "named"]
         .iter()
         .flat_map(|order| {
-            storages
+            STORAGES
                 .iter()
-                .map(move |storage| format!("{order}:{storage}"))
+                .map(move |(storage, _)| format!("{order}:{storage}"))
         })
         .collect();
     assert_eq!(
@@ -325,13 +336,10 @@ fn a_keyed_access_costs_no_more_than_its_contract() {
                 ));
             }
         }
-        // An index reads every entry and the empty cell after them; a map
-        // with no index compares every entry.
-        let worst = if ["inline", "lent-indexed", "heap"].contains(&run.storage.as_str()) {
-            BOUND + 1
-        } else {
-            BOUND
-        };
+        let indexed = STORAGES
+            .iter()
+            .any(|(storage, indexed)| *indexed && *storage == run.storage);
+        let worst = if indexed { BOUND + 1 } else { BOUND };
         if run.absent_in_full != worst {
             wrong.push(format!(
                 "{at}: an absent key's lookup in the full map took {} steps, not {worst}",

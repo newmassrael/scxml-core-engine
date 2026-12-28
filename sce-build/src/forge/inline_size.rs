@@ -372,9 +372,10 @@ mod tests {
     }
 
     /// docs/adr/0249, D2: a table a deployment keeps by its rows is held on the heap, and every
-    /// other variable where the machine keeps its collections, a map its deployment supplies among
-    /// them. Turns red if the machine's size counts such a table's bound, which would refuse a
-    /// machine for a stack it does not take, or leaves out a bound that stands in the machine.
+    /// other variable where the machine keeps its collections, a value its deployment supplies
+    /// among them, which is no map and no set, since those have no wire form. Turns red if the
+    /// machine's size counts such a table's bound, which would refuse a machine for a stack it does
+    /// not take, or leaves out a bound that stands in the machine.
     #[test]
     fn a_table_kept_by_its_rows_reserves_nothing_in_the_machine() {
         let mut model = crate::parser::SCXMLParser::new()
@@ -385,14 +386,14 @@ mod tests {
     <data id="seats" sce:type="map&lt;uint32, uint32&gt;[8]"/>
     <data id="names" sce:type="set&lt;uint64&gt;[4]"/>
     <data id="log" sce:type="list&lt;uint16&gt;[3]"/>
-    <data id="prices" sce:type="map&lt;uint32, uint32&gt;[2]" sce:from="deployment"/>
+    <data id="prices" sce:type="list&lt;uint32&gt;[2]" sce:from="deployment"/>
   </datamodel>
   <state id="open"/>
 </scxml>"#,
                 "rooms",
             )
             .expect("a document");
-        let (seats, names, log, prices) = (8 * 8, 4 * 8, 3 * 2, 2 * 8);
+        let (seats, names, log, prices) = (8 * 8, 4 * 8, 3 * 2, 2 * 4);
         assert_eq!(
             machine_held_whole(&model, true).bytes,
             seats + names + log + prices
