@@ -649,6 +649,9 @@ label_set! {
         MaxLive => "max_live",
         /// Its session's inbox holds `sessions.max_inbox` envelopes.
         MaxInbox => "max_inbox",
+        /// It asks for a page of a view, and as many of its sender's wait there as may
+        /// (`readable:`'s `waiting_reads`).
+        WaitingReads => "waiting_reads",
         /// The pool is stopping.
         Stopping => "stopping",
     }

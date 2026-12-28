@@ -35,6 +35,6 @@ PY
 
 mutation_case "one that cannot be built is tried at every look" <<'PY'
 edit("backends/rust/mesh/src/pool.rs",
-     r'''        if !built.as_ref().is_err_and(Refusal::passes) {''',
-     r'''        if built.is_ok() {''')
+     r'''            Err(NotLoaded::Refused(refusal)) => refusal.passes(),''',
+     r'''            Err(NotLoaded::Refused(_)) => true,''')
 PY

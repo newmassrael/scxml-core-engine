@@ -1714,7 +1714,7 @@ value.
 | `sce_pool_loads_total` | counter | none | each session brought into memory, started or restored |
 | `sce_pool_restores_total` | counter | `checkpoint`: `clean`, `not_clean` | each session restored from its last durable checkpoint; a `not_clean` one is told what SCE_MESH.md section 16.7 row 17 says of its peers (`restored`) |
 | `sce_pool_evictions_total` | counter | `reason`: `idle`, `max_live` | each session saved clean and dropped: idle past `idle_ms`, or to make room at `sessions.max_live` |
-| `sce_pool_sheds_total` | counter | `reason`: `max_live`, `max_inbox`, `stopping` | each envelope shed before a session took it in (`PoolError::Shed`, or `Unavailable`, or a lost receipt) |
+| `sce_pool_sheds_total` | counter | `reason`: `max_live`, `max_inbox`, `waiting_reads`, `stopping` | each envelope shed before a session took it in (`PoolError::Shed`, or `Unavailable`, or a lost receipt) |
 | `sce_pool_lease_renewals_refused_total` | counter | none | each lease renewal the store refused: a key this process lost (`PoolError::LeaseLost` from `Pool::renew_leases`) |
 | `sce_pool_outbox_depth` | gauge | none | the envelopes the process holds of its durable clients' outboxes: read from the store at first use, appended, acknowledged, expired |
 | `sce_pool_outbox_expiries_total` | counter | none | each outbox entry let go of unacknowledged: past `retain_ms` (`Pool::expire`), or with the incarnation of the instance it was for (`Pool::end_members`, and the exchange that confirms the next one) |

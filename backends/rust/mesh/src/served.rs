@@ -369,4 +369,14 @@ where
     fn restore_position(&mut self, position: u64) {
         self.engine.restore_position(position);
     }
+
+    /// The page the generated `answer_read` reads out of the engine as it stands (docs/adr/0194,
+    /// D7).
+    fn answer_read(
+        &self,
+        event: &str,
+        data: &str,
+    ) -> Option<Result<String, sce_rust_runtime::event_payload::PayloadRefusal>> {
+        P::answer_read(&self.engine, event, data)
+    }
 }

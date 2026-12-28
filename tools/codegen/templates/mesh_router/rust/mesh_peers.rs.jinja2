@@ -296,6 +296,21 @@ pub const MACHINE: Machine = Machine {
             },
 {%- endfor %}
         ],
+{#- deploy.yaml `readable:` (docs/adr/0194, D7): the requests the pool answers with a page of a
+    view, as `readable::reads` lists them. -#}
+{%- if reads %}
+        readable: &[
+{%- for read in reads %}
+            sce_rust_mesh::peers::Readable {
+                event: "{{ read.event | escape_rust }}",
+                audience: &[{% for machine in read.audience %}"{{ machine | escape_rust }}"{% if not loop.last %}, {% endif %}{% endfor %}],
+                waiting_reads: {% if read.waiting_reads is not none %}Some({{ read.waiting_reads }}){% else %}None{% endif %},
+            },
+{%- endfor %}
+        ],
+{%- else %}
+        readable: &[],
+{%- endif %}
     }),
 {%- else %}
     sessions: None,

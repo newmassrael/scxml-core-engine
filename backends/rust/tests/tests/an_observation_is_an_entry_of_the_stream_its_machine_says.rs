@@ -317,6 +317,7 @@ fn deployed(observes: Option<&'static str>) -> Machine {
             position_from: None,
             observes,
             subscribable: &[],
+            readable: &[],
         }),
     }
 }

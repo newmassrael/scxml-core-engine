@@ -2476,6 +2476,35 @@ impl Router {
         self.behind(Some(peer))
     }
 
+    /// Whether what `peer` sent, `judged` as its edge judged it, is of an incarnation that still
+    /// stands, which is asked before anything kept of the instance is changed, and changes nothing
+    /// itself (docs/adr/0113, D4): what was made under an incarnation that ended is taken in by
+    /// nothing, and answered nothing, whatever its binding's receipt.
+    pub fn judge(&self, peer: &str, judged: Option<(u64, Standing)>) -> Result<(), RouterError> {
+        match judged {
+            Some((made_under, standing)) => {
+                if self.open_of(peer).is_none() {
+                    return Err(RouterError::NoInstance(peer.to_string()));
+                }
+                let current = self
+                    .stands_under(peer)
+                    .map_or(standing.incarnation, |known| {
+                        known.max(standing.incarnation)
+                    });
+                if made_under != current {
+                    return Err(RouterError::Fenced {
+                        peer: peer.to_string(),
+                        incarnation: made_under,
+                        current,
+                    });
+                }
+                Ok(())
+            }
+            None if self.judges_by_records(peer) => Err(RouterError::Unjudged(peer.to_string())),
+            None => Ok(()),
+        }
+    }
+
     /// Envelope `bytes` from `peer`, with the incarnation it was taken in
     /// under and the standing of its member when it is an instance whose
     /// edge judged it.
@@ -2518,30 +2547,9 @@ impl Router {
             });
         }
         let head = decoded.map(|envelope| (envelope.pattern, envelope.sequence_no));
-        // docs/adr/0113, D4: what was made under an incarnation that ended is taken in by nothing,
-        // whatever its binding's receipt, and before anything kept of the instance is changed.
+        self.judge(peer, judged)?;
         let mut effects = match judged {
-            Some((made_under, standing)) => {
-                if self.open_of(peer).is_none() {
-                    return Err(RouterError::NoInstance(peer.to_string()));
-                }
-                let current = self
-                    .stands_under(peer)
-                    .map_or(standing.incarnation, |known| {
-                        known.max(standing.incarnation)
-                    });
-                if made_under != current {
-                    return Err(RouterError::Fenced {
-                        peer: peer.to_string(),
-                        incarnation: made_under,
-                        current,
-                    });
-                }
-                self.stand(peer, standing)
-            }
-            None if self.judges_by_records(peer) => {
-                return Err(RouterError::Unjudged(peer.to_string()))
-            }
+            Some((_, standing)) => self.stand(peer, standing),
             None => Vec::new(),
         };
         effects.extend(self.admit_from(peer, judged, config.delivery, head, bytes, now_ms)?);

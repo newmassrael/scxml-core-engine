@@ -117,6 +117,11 @@
 //! queue of a store binding waits so too, and is refused by the session it was
 //! sent to, which tells the session that sent it (module `queue`).
 //!
+//! A request deploy.yaml's `readable:` lists is answered by the pool with a page
+//! of a view its session's machine holds, and nothing of it is taken in: it
+//! runs no macrostep and is no reason for a checkpoint (docs/adr/0194, D7;
+//! module `pages`).
+//!
 //! A machine bound to an open machine (docs/adr/0113), whose instances no
 //! deployment lists, is pooled with the members its store keeps
 //! ([`KeptIn::members`]). Its edge judges each exchange of an instance by
@@ -241,6 +246,7 @@ use std::time::{Duration, Instant};
 
 use sce_forge_runtime::codec::SceCursor;
 use sce_rust_metrics::{Counter, Eviction, Gauge, Metrics, PoolShed, RestoredFrom};
+use sce_rust_runtime::event_payload::PayloadRefusal;
 use sce_rust_runtime::journal::JournalEntry;
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{MovedRoom, SavedInvokes, SavedState, SavedTable, TablePlaces};
@@ -270,9 +276,11 @@ use crate::outbox::Outboxes;
 use crate::peers::{instance_of, KeyFrom, Machine, PeerLink, Sessions};
 use crate::router::{payload_text, within, RouterError, Standing};
 use crate::values::{self, Planned, PublishedValues, Writing};
+use pages::{Asked, Asking, NotAsked, Passing, Unposted};
 use slot::{Door, Full, KeyLease};
 
 mod follow;
+mod pages;
 mod queue;
 mod reader;
 mod staging;
@@ -423,6 +431,16 @@ pub trait SessionMachine: Send {
     /// run, of a session that took in any.
     fn restore_position(&mut self, position: u64) {
         let _ = position;
+    }
+
+    /// The page of a view the machine holds that the request `event` with `data` asks for, as the
+    /// JSON of the reply (docs/adr/0194, D7): the generated policy's `answer_read`. Asked between
+    /// two runs, of a request deploy.yaml's `readable:` lists ([`Sessions::readable`]), and changes
+    /// nothing. `Some(Err(_))` where `data` is no value of the request's schema; `None` for a
+    /// machine that answers no such request.
+    fn answer_read(&self, event: &str, data: &str) -> Option<Result<String, PayloadRefusal>> {
+        let _ = (event, data);
+        None
     }
 }
 
@@ -699,12 +717,13 @@ pub enum Fate {
     /// that are not an envelope, a reply to no request, an envelope no key can
     /// be read from), which receiving it again would not change.
     Settled,
-    /// Refused by the pool for good, a request whose answer waits here until
-    /// what carried it is acknowledged ([`Pool::acknowledge`]): its key cannot
-    /// be read, it carries a position no answer told, or its session cannot be
-    /// built. Acknowledged, it is [`Fate::Settled`]; not, it is
+    /// Answered by the pool itself, a request whose answer waits here until
+    /// what carried it is acknowledged ([`Pool::acknowledge`]): refused for
+    /// good (its key cannot be read, it carries a position no answer told, or
+    /// its session cannot be built), or answered with a page of a view
+    /// (docs/adr/0194, D7). Acknowledged, it is [`Fate::Settled`]; not, it is
     /// [`Fate::Lost`], and the answer is not sent.
-    Refused,
+    Answered,
     /// Lost: the session that took it in was dropped before a checkpoint
     /// holding it was durable (its lease was lost, or its end was not
     /// written), or it was dropped unanswered for what passes by itself: this
@@ -724,11 +743,11 @@ pub enum Fate {
 /// ([`Pool::acknowledge`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acknowledgement {
-    /// Each is settled, and those the pool refused for good are answered: it is
+    /// Each is settled, and those the pool answers itself are answered: it is
     /// acknowledged, and its sender carries none of them again.
     Given,
     /// One is not: it is not acknowledged, its sender carries all of them again,
-    /// and the pool told of none that it was refused.
+    /// and the pool sent none of its own answers.
     Withheld,
     /// One was made under an incarnation of its instance's membership that ended, the member
     /// standing under `current` ([`Fate::Fenced`]): what carried it is answered `412`.
@@ -756,7 +775,7 @@ struct Settling {
     /// Whether the host reads the receipt, by which what the pool does not take in is carried again
     /// or answered with its exchange, where it is answered at once otherwise.
     acknowledged: bool,
-    /// The pool's answer to a request that is [`Fate::Refused`].
+    /// The pool's answer to a request that is [`Fate::Answered`].
     answer: Option<Answer>,
 }
 
@@ -855,26 +874,26 @@ impl Receipt {
         lock(&self.held).turned_away
     }
 
-    /// Refuse a pending request for good, `answer` kept for what carried it to
-    /// be acknowledged.
-    fn refuse(&self, answer: Answer) {
+    /// End a pending request with `answer`, kept for what carried it to be
+    /// acknowledged.
+    fn answer_with(&self, answer: Answer) {
         let mut held = lock(&self.held);
         if held.fate == Fate::Pending {
-            held.fate = Fate::Refused;
+            held.fate = Fate::Answered;
             held.answer = Some(answer);
         }
     }
 
-    /// The answer the pool owes a refused request, for the caller to send or to
-    /// drop, and to [`Self::conclude`] it.
+    /// The answer the pool owes a request it answered, for the caller to send or
+    /// to drop, and to [`Self::conclude`] it.
     fn take_answer(&self) -> Option<Answer> {
         lock(&self.held).answer.take()
     }
 
-    /// End a refused request as `fate`, its answer sent or dropped.
+    /// End a request the pool answered as `fate`, its answer sent or dropped.
     fn conclude(&self, fate: Fate) {
         let mut held = lock(&self.held);
-        if held.fate == Fate::Refused {
+        if held.fate == Fate::Answered {
             held.fate = fate;
         }
     }
@@ -960,6 +979,9 @@ enum Input {
     /// An envelope a session of a peer bound over the store sent this session, read from the
     /// queue of the two (docs/adr/0182, D3; module `queue`); boxed as an entry is.
     Queued(Box<queue::Queued>),
+    /// A request the pool answers with a page of a view (docs/adr/0194, D7; module `pages`); boxed
+    /// as an entry is.
+    Page(Box<Asked>),
 }
 
 impl Input {
@@ -967,11 +989,12 @@ impl Input {
     /// entry of a followed journal, which waits as an envelope does so that a follower that cannot
     /// keep up stops the reader at the bound (docs/adr/0114, D4), unless it was told past the
     /// bound to a session whose envelopes wait for the reader (docs/adr/0116, D5;
-    /// `Followed::counted`). An envelope of a queue waits as an entry does (docs/adr/0182, D3).
+    /// `Followed::counted`). An envelope of a queue waits as an entry does (docs/adr/0182, D3), and
+    /// a request for a page of a view as the envelope it is (docs/adr/0194, A7).
     /// What the inbox's [`Door`] counts as `bounded` is decided here.
     fn waits_as_an_envelope(&self) -> bool {
         match self {
-            Input::Envelope { .. } => true,
+            Input::Envelope { .. } | Input::Page(_) => true,
             Input::Followed(entry) => entry.counted,
             Input::Queued(queued) => queued.counted,
             _ => false,
@@ -996,6 +1019,7 @@ impl Input {
             Input::Followed(entry) => Some(&entry.receipt),
             Input::Queued(queued) => Some(&queued.receipt),
             Input::Envelope { .. }
+            | Input::Page(_)
             | Input::Stand(..)
             | Input::EndMember(..)
             | Input::Ready(_)
@@ -1013,7 +1037,26 @@ impl Input {
         match self {
             Input::Envelope { after, .. } => *after,
             Input::Queued(queued) => queued.judged.after,
+            Input::Page(asked) => asked.after,
             _ => None,
+        }
+    }
+
+    /// Whether a session is begun for the input where the store holds none of its key: an envelope,
+    /// a row of a stream a reader reads, and the wake, which the pool puts in an inbox it made for a
+    /// session that is due. A request for a page begins none, since a page of a state nobody made
+    /// says no more than that there is none (docs/adr/0194, "Decided while building", item 46); and
+    /// what the pool tells a session is of one that is.
+    fn begins_a_session(&self) -> bool {
+        match self {
+            Input::Envelope { .. } | Input::Followed(_) | Input::Queued(_) | Input::Wake => true,
+            Input::Page(_)
+            | Input::Stand(..)
+            | Input::EndMember(..)
+            | Input::Ready(_)
+            | Input::NotReady(_)
+            | Input::Tick
+            | Input::Notes => false,
         }
     }
 
@@ -1114,16 +1157,16 @@ impl Inbox {
 
     /// Take the oldest input the session's owner may apply while the pool's reader has passed
     /// `mark` (docs/adr/0116, D5) and the session's configuration takes the journals `takes`
-    /// says it takes (docs/adr/0243, D5): an envelope waits while it, or an envelope before it,
-    /// carries a position above `mark`, so that a client's envelopes keep their order; an envelope
-    /// of a queue waits while it, or one of the same queue before it, does, since the session keeps
-    /// one position of the queue, at or below which an envelope is a repeat; an entry of
-    /// a followed journal waits while the configuration does not take its journal, and each later
-    /// entry of that journal behind it, so that its entries keep theirs; every other input, an
-    /// entry of a journal taken among them, is taken past what waits, so that the session takes in
-    /// what the reader must hand it for the mark to rise.
+    /// says it takes (docs/adr/0243, D5). What waits and what is taken past it is [`Passing`]'s: an
+    /// entry of a journal taken is taken past every envelope that waits, so that the session takes
+    /// in what the reader must hand it for the mark to rise.
     fn take(&mut self, mark: u64, takes: impl Fn(&str) -> bool) -> Option<Input> {
         let index = self.takeable(mark, takes)?;
+        self.take_at(index)
+    }
+
+    /// Take the input at `index` of the queue.
+    fn take_at(&mut self, index: usize) -> Option<Input> {
         let input = self.queue.remove(index)?;
         self.door.took(input.waits_as_an_envelope());
         if matches!(input, Input::Tick) {
@@ -1132,31 +1175,32 @@ impl Inbox {
         Some(input)
     }
 
+    /// Whether it holds an input a session is begun for ([`Input::begins_a_session`]).
+    fn begins_a_session(&self) -> bool {
+        self.queue.iter().any(Input::begins_a_session)
+    }
+
+    /// Take every input before the first a session is begun for, in their order, whether it waits
+    /// or not: what it holds for a session that is not.
+    fn take_unbegun(&mut self) -> Vec<Input> {
+        let mut taken = Vec::new();
+        while self
+            .queue
+            .front()
+            .is_some_and(|input| !input.begins_a_session())
+        {
+            taken.extend(self.take_at(0));
+        }
+        taken
+    }
+
     /// Where the oldest input [`Self::take`] takes at `mark`, of a session whose configuration
     /// takes the journals `takes` says, is in the queue.
     fn takeable(&self, mark: u64, takes: impl Fn(&str) -> bool) -> Option<usize> {
-        let mut waiting = false;
-        // The sending machines of the queues an envelope of which waits.
-        let mut queues: Vec<&str> = Vec::new();
-        self.queue.iter().position(|input| match input {
-            Input::Envelope { .. } => {
-                waiting |= input.waits_on_reader(mark);
-                !waiting
-            }
-            Input::Queued(queued) => {
-                let from = queued.from.as_str();
-                if queues.contains(&from) {
-                    return false;
-                }
-                let waits = input.waits_on_reader(mark);
-                if waits {
-                    queues.push(from);
-                }
-                !waits
-            }
-            Input::Followed(entry) => takes(&entry.journal),
-            _ => true,
-        })
+        let mut passing = Passing::at(mark);
+        self.queue
+            .iter()
+            .position(|input| passing.takes(input, &takes))
     }
 
     /// Whether the oldest input [`Self::take`] takes at `mark`, of a session whose configuration
@@ -1347,6 +1391,21 @@ impl Refusal {
     }
 }
 
+/// Why the session of a key is not in memory after a load ([`Pool::load`]).
+enum NotLoaded {
+    /// The store holds none, and nothing its inbox holds begins one
+    /// ([`Input::begins_a_session`]).
+    Unbegun,
+    /// It could not be, and what its inbox holds is refused so.
+    Refused(Refusal),
+}
+
+impl From<Refusal> for NotLoaded {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
 /// How a run of a session ended.
 enum Served {
     /// Its inbox is empty and its machine waits.
@@ -1497,13 +1556,72 @@ enum Posted {
     TurnedAway(Input, Unposted),
 }
 
-/// Why no session took an envelope in.
-enum Unposted {
-    /// A bound of what the pool holds in memory.
-    Full(Full),
-    /// The pool holds its most sessions, and the store was away, for this reason, when one was to be
-    /// saved to make room (docs/adr/0248, D4).
-    StoreAway(String),
+/// An input no session took in that somebody is owed an answer to, as much of it as answers it.
+struct Untaken {
+    peer: String,
+    under: Option<u64>,
+    receipt: Receipt,
+    event: String,
+    /// The request it is, when it is one.
+    request: Option<Request>,
+}
+
+impl Untaken {
+    /// What answers `input`; `None` for one nobody waits for, and for bytes that are no
+    /// envelope, which are lost.
+    fn of(input: Input) -> Option<Self> {
+        match input {
+            Input::Envelope {
+                peer,
+                bytes,
+                receipt,
+                judged,
+                ..
+            } => {
+                let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&bytes)) else {
+                    receipt.turn_away();
+                    return None;
+                };
+                Some(Self {
+                    peer,
+                    under: made_under(judged.map(|judged| *judged)),
+                    receipt,
+                    event: envelope.event_type.to_string(),
+                    request: request_of(&envelope),
+                })
+            }
+            Input::Page(asked) => Some(Self::from(*asked)),
+            // docs/adr/0114, D4: an entry no session took in is handed again by the reader;
+            // docs/adr/0182, D3: so is an envelope of a queue.
+            Input::Followed(entry) => {
+                entry.receipt.settle(Fate::Lost);
+                None
+            }
+            Input::Queued(queued) => {
+                queued.receipt.settle(Fate::Lost);
+                None
+            }
+            Input::Stand(..)
+            | Input::EndMember(..)
+            | Input::Ready(_)
+            | Input::NotReady(_)
+            | Input::Tick
+            | Input::Wake
+            | Input::Notes => None,
+        }
+    }
+}
+
+impl From<Asked> for Untaken {
+    fn from(asked: Asked) -> Self {
+        Self {
+            peer: asked.peer,
+            under: made_under(asked.judged),
+            receipt: asked.receipt,
+            event: asked.request.event.clone(),
+            request: Some(asked.request),
+        }
+    }
 }
 
 /// What became of the room a pool was asked to make for one more session ([`Pool::make_room`]).
@@ -1861,7 +1979,7 @@ where
     /// holds, one whose key another process holds, one the store was away for)
     /// is answered by nothing and is [`Fate::Lost`]: the binding refuses it to
     /// its sender, who carries it again (the `https` binding's `503`). One
-    /// refused for good is [`Fate::Refused`], and is answered as its exchange
+    /// refused for good is [`Fate::Answered`], and is answered as its exchange
     /// is acknowledged. An envelope that is no request and names no session is
     /// settled at once.
     pub fn receive_with_receipt(&self, peer: &str, bytes: Vec<u8>) -> (Option<String>, Receipt) {
@@ -1911,7 +2029,7 @@ where
     /// receipts of all it carried are given together, [`Receipt::untaken`] for
     /// one the host did not hand the pool.
     ///
-    /// The requests among them the pool refused for good ([`Fate::Refused`])
+    /// The requests among them the pool answers itself ([`Fate::Answered`])
     /// are answered here, and only as the acknowledgement is given. One answered
     /// as it was refused would be told that it failed and, were its exchange not
     /// acknowledged for another envelope, be made again by its client's binding,
@@ -1954,7 +2072,7 @@ where
                 continue;
             }
             match receipt.fate() {
-                Fate::Settled | Fate::Refused => {}
+                Fate::Settled | Fate::Answered => {}
                 Fate::Pending | Fate::Lost => given = Acknowledgement::Withheld,
                 Fate::Fenced { current } => {
                     given = Acknowledgement::Fenced { current };
@@ -2010,11 +2128,24 @@ where
                             refusal,
                         )
                     });
-                (key, after)
+                (key, after, Asking::read(&self.sessions, peer, &envelope))
             })
         };
         match placed {
-            Ok((key, Err((request, event, refusal)))) => {
+            Ok((key, _, Err(refused))) => {
+                let receipt = Receipt::pending(acknowledged);
+                match refused {
+                    NotAsked::NotItsLink(error) => {
+                        receipt.settle(Fate::Settled);
+                        self.error(PoolError::Endpoint { key, error });
+                    }
+                    NotAsked::Refused(request, refusal) => {
+                        self.refuse(peer, under, &request, &refusal, &receipt);
+                    }
+                }
+                (None, receipt)
+            }
+            Ok((key, Err((request, event, refusal)), Ok(_))) => {
                 let receipt = Receipt::pending(acknowledged);
                 if refusal.store_away {
                     receipt.found_store_away();
@@ -2037,17 +2168,26 @@ where
                 }
                 (None, receipt)
             }
-            Ok((key, Ok(after))) => {
+            Ok((key, Ok(after), Ok(asking))) => {
                 let receipt = Receipt::pending(acknowledged);
-                let input = Input::Envelope {
-                    peer: peer.to_string(),
-                    bytes,
-                    receipt: receipt.clone(),
-                    judged: judged.map(Box::new),
-                    acting: acting.map(Box::new),
-                    after,
+                let input = match asking {
+                    Some(asking) => {
+                        Input::Page(Box::new(asking.of(peer, receipt.clone(), judged, after)))
+                    }
+                    None => Input::Envelope {
+                        peer: peer.to_string(),
+                        bytes,
+                        receipt: receipt.clone(),
+                        judged: judged.map(Box::new),
+                        acting: acting.map(Box::new),
+                        after,
+                    },
                 };
-                match self.post_bounded(&key, input) {
+                let posted = match input {
+                    Input::Page(_) => self.post_page(&key, input),
+                    input => self.post_bounded(&key, input),
+                };
+                match posted {
                     Posted::Waits => {
                         // Noted once it waits in its inbox, before the host runs its session: a
                         // mark that rose since it was read is read again by the run, and one that
@@ -2428,12 +2568,19 @@ where
                 if self.retire_if_idle(slot) {
                     return Ran::Done;
                 }
+                // Read before the store is: a session an entry at or below it began is one the
+                // store then holds.
+                let mark = self.read_mark();
                 match self.load(slot) {
                     Ok(loaded) => {
                         *live = Some(loaded);
                         self.metrics().adjust(Gauge::LiveSessions, 1);
                     }
-                    Err(refusal) => {
+                    Err(NotLoaded::Unbegun) => {
+                        self.answer_unbegun(slot, mark);
+                        continue;
+                    }
+                    Err(NotLoaded::Refused(refusal)) => {
                         self.abandon(slot, &refusal);
                         return if refusal.store_away {
                             Ran::StoreAway
@@ -3059,31 +3206,61 @@ where
     /// waited one of the store's bounds, and a run of its own session would
     /// wait another (docs/adr/0248, D4).
     fn post_bounded(&self, key: &str, input: Input) -> Posted {
-        let (input, full) = match self.try_post(key, input) {
+        let input = match self.try_post(key, input) {
             Ok(()) => return Posted::Waits,
-            Err(refused) => refused,
-        };
-        let input = match full {
-            Full::Live => match self.make_room() {
+            Err((input, full @ Unposted::Full(Full::Live))) => match self.make_room() {
                 Room::Made => input,
-                Room::Full => return Posted::TurnedAway(input, Unposted::Full(full)),
+                Room::Full => return Posted::TurnedAway(input, full),
                 Room::StoreAway(reason) => {
                     return Posted::TurnedAway(input, Unposted::StoreAway(reason));
                 }
             },
-            Full::Inbox | Full::Stopping => {
-                return Posted::TurnedAway(input, Unposted::Full(full));
-            }
+            Err((input, why)) => return Posted::TurnedAway(input, why),
         };
         match self.try_post(key, input) {
             Ok(()) => Posted::Waits,
-            Err((input, full)) => Posted::TurnedAway(input, Unposted::Full(full)),
+            Err((input, why)) => Posted::TurnedAway(input, why),
         }
     }
 
     /// [`Self::post_bounded`] without making room.
-    fn try_post(&self, key: &str, input: Input) -> Result<(), (Input, Full)> {
-        self.post_in(&mut hold(&self.table), key, input).map(|_| ())
+    fn try_post(&self, key: &str, input: Input) -> Result<(), (Input, Unposted)> {
+        self.try_post_in(&mut hold(&self.table), key, input)
+    }
+
+    /// [`Self::try_post`] in `table`, the pool's table locked.
+    fn try_post_in(
+        &self,
+        table: &mut Table<F::Machine, T, E>,
+        key: &str,
+        input: Input,
+    ) -> Result<(), (Input, Unposted)> {
+        if !self.lets_wait(table, key, &input) {
+            return Err((input, Unposted::ReadsWaiting));
+        }
+        self.post_in(table, key, input)
+            .map(|_| ())
+            .map_err(|(input, full)| (input, Unposted::Full(full)))
+    }
+
+    /// Whether `input` may wait in the inbox of the session `key` in `table`, the pool's table
+    /// locked, beside what waits there: a request for a page does while fewer of its sender's wait
+    /// than the deployment lets wait (docs/adr/0194, A7), and what its inbox would not hold back,
+    /// or any other input, always.
+    fn lets_wait(&self, table: &Table<F::Machine, T, E>, key: &str, input: &Input) -> bool {
+        let Input::Page(asked) = input else {
+            return true;
+        };
+        let most = self
+            .sessions
+            .readable(&asked.request.event)
+            .and_then(|readable| readable.waiting_reads);
+        let (Some(most), Some(slot)) = (most, table.get(key)) else {
+            return true;
+        };
+        let inbox = hold(&slot.inbox);
+        pages::waiting_like(inbox.queue.iter(), input, self.read_mark())
+            .is_none_or(|waiting| waiting < most)
     }
 
     /// Put `input`, an envelope or an entry of a followed journal, in the inbox of the session
@@ -3209,48 +3386,59 @@ where
     /// took in, for `why`. For a host that reads the receipt it is lost, and
     /// its binding refuses it to its sender, who carries it again; otherwise a
     /// request is answered `Unavailable`, and anything else is dropped and
-    /// told to the host. One shed at a bound of the pool
+    /// told to the host. A request for a page of a session nobody began is
+    /// refused for good, and answered so in both cases. One shed at a bound of the pool
     /// (docs/adr/0109, D1) is counted as shed there (D16) either way. One the
     /// store was away for is answered with the store's reason, as a load the
     /// store failed is, and counts as no shed: the pool may have had room
     /// (docs/adr/0248, D4).
     fn turn_away(&self, key: &str, input: Input, why: Unposted) {
-        let Input::Envelope {
-            peer,
-            bytes,
-            receipt,
-            judged,
-            ..
-        } = input
-        else {
+        let Some(untaken) = Untaken::of(input) else {
             return;
         };
-        let under = made_under(judged.map(|judged| *judged));
-        let refusal = Refusal::unavailable(match &why {
-            Unposted::Full(full) => {
-                self.metrics().count(
-                    Counter::PoolSheds {
-                        reason: full.shed(),
-                    },
-                    1,
-                );
-                full.reason(&self.sessions)
-            }
-            Unposted::StoreAway(reason) => reason.clone(),
-        });
-        let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&bytes)) else {
-            receipt.turn_away();
-            return;
-        };
-        match request_of(&envelope).filter(|_| !refusal.comes_again(&receipt)) {
-            Some(request) => self.refuse(&peer, under, &request, &refusal, &receipt),
-            None => {
-                let (key, event) = (key.to_string(), envelope.event_type.to_string());
-                let reason = refusal.reason;
-                self.error(match why {
-                    Unposted::Full(_) => PoolError::Shed { key, event, reason },
-                    Unposted::StoreAway(_) => PoolError::Dropped { key, event, reason },
+        let refusal = why.refusal(&self.sessions);
+        match why.shed() {
+            Some(reason) => {
+                self.metrics().count(Counter::PoolSheds { reason }, 1);
+                self.answer_untaken(untaken, &refusal, |event, reason| PoolError::Shed {
+                    key: key.to_string(),
+                    event,
+                    reason,
                 });
+            }
+            None => self.drop_untaken(key, untaken, &refusal),
+        }
+    }
+
+    /// Answer `untaken`, an input for `key` no session took in, with `refusal` when it is a
+    /// request that does not come again by itself ([`Refusal::comes_again`]); anything else is
+    /// dropped, told to the host and lost.
+    fn drop_untaken(&self, key: &str, untaken: Untaken, refusal: &Refusal) {
+        self.answer_untaken(untaken, refusal, |event, reason| PoolError::Dropped {
+            key: key.to_string(),
+            event,
+            reason,
+        });
+    }
+
+    /// [`Self::drop_untaken`], telling the host what `told` makes of the event and the reason.
+    fn answer_untaken(
+        &self,
+        untaken: Untaken,
+        refusal: &Refusal,
+        told: impl FnOnce(String, String) -> PoolError,
+    ) {
+        let Untaken {
+            peer,
+            under,
+            receipt,
+            event,
+            request,
+        } = untaken;
+        match request.filter(|_| !refusal.comes_again(&receipt)) {
+            Some(request) => self.refuse(&peer, under, &request, refusal, &receipt),
+            None => {
+                self.error(told(event, refusal.reason.clone()));
                 receipt.turn_away();
             }
         }
@@ -3641,8 +3829,9 @@ where
     }
 
     /// Take `slot`'s key's lease and build its session: restored from the
-    /// store when it holds one, started otherwise.
-    fn load(&self, slot: &Slot<F::Machine, T, E>) -> Result<Live<F::Machine, T, E>, Refusal> {
+    /// store when it holds one, and otherwise started, where its inbox holds
+    /// what begins one.
+    fn load(&self, slot: &Slot<F::Machine, T, E>) -> Result<Live<F::Machine, T, E>, NotLoaded> {
         let key = slot.key.as_str();
         // Read before the store is asked: the term is counted from no later than its answer
         // counts it.
@@ -3659,9 +3848,11 @@ where
                     key: key.to_string(),
                     held,
                 });
-                return Err(Refusal::unavailable(reason));
+                return Err(Refusal::unavailable(reason).into());
             }
-            Err(AcquireError::Failed(failure)) => return Err(self.store_failed(key, failure)),
+            Err(AcquireError::Failed(failure)) => {
+                return Err(self.store_failed(key, failure).into());
+            }
         };
         lock(&self.deferred).remove(&slot.indexed);
         {
@@ -3669,17 +3860,24 @@ where
             held.granted(lease.fence, now);
             held.asked_at(lease.fence, monotonic);
         }
-        let built = self.build(&Arc::new(Tenure::new(key, lease.fence)), now);
+        let built = self.build(slot, &Arc::new(Tenure::new(key, lease.fence)), now);
         // Started, restored, or refused for good: the one session is not to be started again by
-        // itself. One refused for what passes is.
-        if !built.as_ref().is_err_and(Refusal::passes) {
+        // itself. One refused for what passes is, and so is one nothing began.
+        let to_start = match &built {
+            Ok(_) => false,
+            Err(NotLoaded::Refused(refusal)) => refusal.passes(),
+            Err(NotLoaded::Unbegun) => true,
+        };
+        if !to_start {
             self.to_start.store(false, Ordering::SeqCst);
         }
         match &built {
             Ok(_) => self.metrics().count(Counter::Loads, 1),
             // Giving the lease up would wait for the store as long again: it is left to run out,
             // which keeps the key from no run of this process (docs/adr/0248, D2).
-            Err(refusal) if refusal.store_away => hold(&slot.lease).forget(),
+            Err(NotLoaded::Refused(refusal)) if refusal.store_away => {
+                hold(&slot.lease).forget();
+            }
             Err(_) => {
                 self.release(slot);
             }
@@ -3687,9 +3885,14 @@ where
         built
     }
 
-    /// The session held in `tenure` as its last durable checkpoint holds it, or a new
-    /// one, at `now`.
-    fn build(&self, tenure: &Arc<Tenure>, now: u64) -> Result<Live<F::Machine, T, E>, Refusal> {
+    /// The session of `slot` held in `tenure` as its last durable checkpoint holds it, or a new
+    /// one where the slot's inbox holds what begins one, at `now`.
+    fn build(
+        &self,
+        slot: &Slot<F::Machine, T, E>,
+        tenure: &Arc<Tenure>,
+        now: u64,
+    ) -> Result<Live<F::Machine, T, E>, NotLoaded> {
         let key = tenure.key();
         let not_built = |reason: String| {
             self.error(PoolError::NotBuilt {
@@ -3702,6 +3905,9 @@ where
             LoadError::Store(failure) => self.store_failed(key, failure),
             unreadable @ LoadError::Unreadable { .. } => not_built(unreadable.to_string()),
         })?;
+        if loaded.is_none() && !hold(&slot.inbox).begins_a_session() {
+            return Err(NotLoaded::Unbegun);
+        }
         let endpoint = self.endpoint_for(key)?;
         if let Some(loaded) = &loaded {
             self.append_held(key, &loaded.checkpoint, now)?;
@@ -4188,7 +4394,9 @@ where
 
     /// Apply what `slot`'s inbox holds to `session`, then what is due and
     /// what was posted to its machine, taking a checkpoint after each input
-    /// that took an envelope in or ran a macrostep.
+    /// that took an envelope in or ran a macrostep. A request for a page it
+    /// took and could not answer, its session standing in no state the store
+    /// holds, is refused as anything that passes is.
     fn serve(
         &self,
         slot: &Slot<F::Machine, T, E>,
@@ -4196,7 +4404,14 @@ where
         in_time: &dyn Fn() -> bool,
     ) -> Served {
         loop {
-            let served = self.serve_turn(slot, session, in_time);
+            let mut asked = Vec::new();
+            let served = self.serve_turn(slot, session, &mut asked, in_time);
+            for asked in asked {
+                let refusal = Refusal::unavailable(
+                    "the state its page would show is not kept by the store".to_string(),
+                );
+                self.drop_untaken(&slot.key, Untaken::from(asked), &refusal);
+            }
             // docs/adr/0243, D5: a delayed send that came due, or the answer of a call, which no
             // input of the inbox is, can bring the configuration to a state that takes a journal
             // whose entry waits there. The entry is handed at that macrostep's end, in this run:
@@ -4213,10 +4428,12 @@ where
 
     /// One turn of [`Self::serve`]: what the inbox holds that the session
     /// takes, and then one drive of its machine with nothing from the inbox.
+    /// The requests for pages it took and did not answer are left in `asked`.
     fn serve_turn(
         &self,
         slot: &Slot<F::Machine, T, E>,
         session: &mut Live<F::Machine, T, E>,
+        asked: &mut Vec<Asked>,
         in_time: &dyn Fn() -> bool,
     ) -> Served {
         let key = slot.key.as_str();
@@ -4270,6 +4487,9 @@ where
             // checkpoint holds.
             // Whatever the binding's receipt, the checkpoint holds the incarnation it stands under.
             let member = matches!(input, Input::Stand(..) | Input::EndMember(..));
+            // docs/adr/0194, D7: a request for a page changes nothing the checkpoint holds, and
+            // keeps the session it is asked of in memory as any request does.
+            let page = matches!(input, Input::Page(_));
             let told = session.notes_through;
             let calls = {
                 let mut endpoint = lock(&session.endpoint);
@@ -4334,6 +4554,7 @@ where
                             });
                         }
                     },
+                    Input::Page(page) => asked.push(*page),
                     Input::Stand(peer, standing) => endpoint.stand(&peer, standing),
                     Input::EndMember(peer, incarnation) => {
                         endpoint.end_member(&peer, incarnation);
@@ -4417,7 +4638,7 @@ where
                 calls.extend(followed);
                 calls
             };
-            if self.drive(key, session, calls, now) || event {
+            if self.drive(key, session, calls, now) || event || page {
                 session.last_active_ms = now;
             }
             // An envelope taken in changed what the endpoint holds (its
@@ -4439,6 +4660,7 @@ where
             if session.machine.finished() {
                 return Served::Finished;
             }
+            self.answer_pages(slot, session, asked);
         }
         // The first run of a provisional session ends here with its machine
         // running: the document keeps the key, and its checkpoint is taken.
@@ -4476,6 +4698,7 @@ where
         if session.machine.finished() {
             Served::Finished
         } else {
+            self.answer_pages(slot, session, asked);
             Served::Waiting
         }
     }
@@ -5201,48 +5424,15 @@ where
             );
         }
         for input in held {
-            let (peer, under, bytes, receipt) = match input {
-                Input::Envelope {
-                    peer,
-                    bytes,
-                    receipt,
-                    judged,
-                    ..
-                } => (
-                    peer,
-                    made_under(judged.map(|judged| *judged)),
-                    bytes,
-                    receipt,
-                ),
-                // docs/adr/0114, D4: an entry no session took in is handed again by the reader;
-                // docs/adr/0182, D3: so is an envelope of a queue.
-                Input::Followed(entry) => {
-                    entry.receipt.settle(Fate::Lost);
-                    continue;
-                }
-                Input::Queued(queued) => {
-                    queued.receipt.settle(Fate::Lost);
-                    continue;
-                }
-                _ => continue,
-            };
             if refusal.store_away {
-                receipt.found_store_away();
-            }
-            let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&bytes)) else {
-                receipt.turn_away();
-                continue;
-            };
-            match request_of(&envelope).filter(|_| !refusal.comes_again(&receipt)) {
-                Some(request) => self.refuse(&peer, under, &request, refusal, &receipt),
-                None => {
-                    self.error(PoolError::Dropped {
-                        key: slot.key.clone(),
-                        event: envelope.event_type.to_string(),
-                        reason: refusal.reason.clone(),
-                    });
-                    receipt.turn_away();
+                match &input {
+                    Input::Envelope { receipt, .. } => receipt.found_store_away(),
+                    Input::Page(asked) => asked.receipt.found_store_away(),
+                    _ => {}
                 }
+            }
+            if let Some(untaken) = Untaken::of(input) {
+                self.drop_untaken(&slot.key, untaken, refusal);
             }
         }
     }
@@ -5265,19 +5455,7 @@ where
         let id = lock(&self.environment).envelope_id();
         let (status, reason) = (refusal.status, refusal.reason.as_str());
         match refusal_envelope(self.machine.name, request, status, reason, id) {
-            Ok(bytes) => {
-                let answer = Answer {
-                    peer: peer.to_string(),
-                    under,
-                    bytes,
-                };
-                if receipt.acknowledged() {
-                    receipt.refuse(answer);
-                } else {
-                    let left = self.answer(alloc::vec![answer]);
-                    receipt.settle(if left { Fate::Settled } else { Fate::Lost });
-                }
-            }
+            Ok(bytes) => self.reply(peer, under, bytes, receipt),
             Err(error) => {
                 self.error(PoolError::NotAnswered {
                     peer: peer.to_string(),
@@ -5285,6 +5463,22 @@ where
                 });
                 receipt.settle(Fate::Lost);
             }
+        }
+    }
+
+    /// Answer the request `receipt` is of with `bytes`, a reply the pool makes itself, as
+    /// [`Self::refuse`] answers one.
+    fn reply(&self, peer: &str, under: Option<u64>, bytes: Vec<u8>, receipt: &Receipt) {
+        let answer = Answer {
+            peer: peer.to_string(),
+            under,
+            bytes,
+        };
+        if receipt.acknowledged() {
+            receipt.answer_with(answer);
+        } else {
+            let left = self.answer(alloc::vec![answer]);
+            receipt.settle(if left { Fate::Settled } else { Fate::Lost });
         }
     }
 
@@ -5728,22 +5922,40 @@ fn refusal_envelope(
     reason: &str,
     id: [u8; 16],
 ) -> Result<Vec<u8>, RouterError> {
-    let event = match request.event.strip_prefix("service.request.") {
-        Some(suffix) => alloc::format!("service.response.{suffix}"),
-        None => request.event.clone(),
-    };
+    let event = response_to(&request.event);
     Ok(Envelope {
-        id: (&id).into(),
-        source: within(machine)?,
-        event_type: within(event.as_str())?,
-        pattern: PatternKind::RpcReply,
         datacontenttype: PayloadCodec::None,
-        invoke_id: Some((&request.invoke_id).into()),
         rpc_status: Some(status),
         rpc_error_message: Some(within(reason)?),
-        ..Envelope::new()
+        ..reply_envelope(machine, &event, request, &id)?
     }
     .encode_to_vec())
+}
+
+/// The name of the reply to the request `event`, by the event-name convention.
+fn response_to(event: &str) -> String {
+    match event.strip_prefix("service.request.") {
+        Some(suffix) => alloc::format!("service.response.{suffix}"),
+        None => event.to_string(),
+    }
+}
+
+/// What every reply to `request` the pool makes itself says, as `event` from `machine`: the id of
+/// the envelope and whose request it answers.
+fn reply_envelope<'a>(
+    machine: &'a str,
+    event: &'a str,
+    request: &'a Request,
+    id: &'a [u8; 16],
+) -> Result<Envelope<'a>, RouterError> {
+    Ok(Envelope {
+        id: id.into(),
+        source: within(machine)?,
+        event_type: within(event)?,
+        pattern: PatternKind::RpcReply,
+        invoke_id: Some((&request.invoke_id).into()),
+        ..Envelope::new()
+    })
 }
 
 /// `mutex`'s value, whatever a thread that panicked while it held it left:
@@ -5802,6 +6014,7 @@ mod tests {
     mod pulling;
     mod queuing;
     mod reading;
+    mod reading_pages;
     mod renewing;
     mod revoking;
     mod stopping;
@@ -6428,6 +6641,7 @@ mod tests {
         position_from: None,
         observes: None,
         subscribable: &[],
+        readable: &[],
     };
 
     /// [`ROOMS`] holding at most `max_live` sessions in memory and
@@ -7679,6 +7893,42 @@ mod tests {
         assert_eq!(probe.started.load(Ordering::SeqCst), 2);
     }
 
+    /// What the pool tells a session is of the one there is, and begins no other: with everything it
+    /// tells left in the inbox behind the event that ended the session, the key leaves the table,
+    /// nothing is started and the store holds nothing of it; the next request starts a new one. Red
+    /// if any of them begins a session, which is then saved and sends what its first step does.
+    #[test]
+    fn what_a_session_is_told_begins_no_other_once_it_ended() {
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        let (pool, _) = pool("p1", &store, &clock, &probe);
+        deliver(&pool, join("r1", 1));
+        let close = from_client("close", r#"{"room":"r1"}"#, 2, false);
+        assert_eq!(pool.receive("client", close).as_deref(), Some("r1"));
+        assert_eq!(pool.tick(), ["r1"]);
+        assert_eq!(pool.peer_not_ready("other"), ["r1"]);
+        assert_eq!(pool.peer_ready("other"), ["r1"]);
+        let instance = || "phone/a1".to_string();
+        let standing = Standing {
+            incarnation: 1,
+            mark: 1,
+            behind: None,
+        };
+        let told: [&dyn Fn() -> Input; 3] = [
+            &|| Input::Notes,
+            &|| Input::Stand(instance(), standing),
+            &|| Input::EndMember(instance(), 1),
+        ];
+        for tell in told {
+            assert_eq!(pool.tell_sessions(["r1".to_string()], tell), ["r1"]);
+        }
+        pool.run("r1");
+        assert!(hold(&pool.table).is_empty());
+        assert_eq!(store.get("r1").expect("read"), None);
+        assert_eq!(probe.started.load(Ordering::SeqCst), 1);
+        deliver(&pool, join("r1", 3));
+        assert_eq!(probe.started.load(Ordering::SeqCst), 2);
+    }
+
     /// A store that counts the checkpoints `inner` kept. A checkpoint's version
     /// counts none: a store takes it from the one counter that numbers a
     /// lease's fence and a member's incarnation too.
@@ -8137,7 +8387,7 @@ mod tests {
         assert_eq!(key, None);
         assert_eq!(
             unkeyed.fate(),
-            Fate::Refused,
+            Fate::Answered,
             "refused for good, which receiving it again would not change"
         );
         assert!(
@@ -9557,7 +9807,7 @@ mod tests {
         );
         assert_eq!(
             (key, refused.fate()),
-            (None, Fate::Refused),
+            (None, Fate::Answered),
             "no room named"
         );
         joined(&store, "phone/a1", "n2", &clock);

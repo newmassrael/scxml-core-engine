@@ -9,10 +9,14 @@
 use super::journal::{tellers, told, SAID};
 use super::*;
 use crate::peers::{FollowedEntry, Follows};
+use sce_rust_runtime::event_payload::RefusalCode;
 use sce_rust_session_store::{JournalStore, Read, Stream};
 
 /// The schema of what a decider says.
 const DECIDED: &str = "decider.decided";
+
+/// The request a decider answers with a page (module `reading_pages`).
+pub(super) const COUNT: &str = "service.request.count";
 
 /// A decider of a room: it takes in the tellers' facts of its room, and to each `ask` it is told
 /// it says a fact, of how many it had taken in, and keeps that count. Written by hand in the shape
@@ -88,6 +92,23 @@ impl SessionMachine for Decider {
 
     fn take_journal(&mut self) -> Vec<JournalEntry> {
         core::mem::take(&mut self.fresh)
+    }
+
+    /// The page of [`COUNT`]: how many facts it took in. Its request holds the `limit` a page's
+    /// does, as a number.
+    fn answer_read(&self, event: &str, data: &str) -> Option<Result<String, PayloadRefusal>> {
+        if event != COUNT {
+            return None;
+        }
+        let asked = json::parse(data).expect("the pool read the key in it");
+        Some(match asked.member("limit") {
+            None | Some(Value::Number(_)) => Ok(alloc::format!(r#"{{"taken":{}}}"#, self.taken)),
+            Some(_) => Err(PayloadRefusal::new(
+                RefusalCode::WrongKind,
+                "/limit",
+                "/limit is no number",
+            )),
+        })
     }
 }
 

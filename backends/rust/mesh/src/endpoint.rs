@@ -780,6 +780,13 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         self.router.judges_by_records(peer)
     }
 
+    /// Whether what `peer` sent, `judged` as its edge judged it, is of an incarnation that still
+    /// stands (see [`Router::judge`]): what a host asks of a request it answers itself, of which
+    /// the endpoint takes in nothing.
+    pub fn judge(&self, peer: &str, judged: Option<(u64, Standing)>) -> Result<(), RouterError> {
+        self.router.judge(peer, judged)
+    }
+
     /// The instances of open machines the endpoint's router bound since the host last asked (see
     /// [`Router::take_bound`]).
     pub fn take_bound(&mut self) -> Vec<String> {

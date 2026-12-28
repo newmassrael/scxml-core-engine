@@ -266,7 +266,7 @@ fn a_fenced_exchange_tells_of_no_request_it_carried() {
         .collect();
     assert_eq!(
         [receipts[0].fate(), receipts[1].fate()],
-        [Fate::Refused, Fate::Fenced { current: second }]
+        [Fate::Answered, Fate::Fenced { current: second }]
     );
     assert_eq!(
         pool.acknowledge(&receipts),

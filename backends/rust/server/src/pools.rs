@@ -663,6 +663,7 @@ mod tests {
             position_from: None,
             observes: None,
             subscribable: &[],
+            readable: &[],
         }),
     };
 

@@ -140,5 +140,6 @@ pub static KIT: Machine = Machine {
             tombstone_retention_ms: 60_000,
             record: BOARD_RECORD,
         }],
+        readable: &[],
     }),
 };

@@ -193,6 +193,7 @@ const DEPLOYED: Machine = Machine {
         position_from: None,
         observes: None,
         subscribable: &[],
+        readable: &[],
     }),
 };
 

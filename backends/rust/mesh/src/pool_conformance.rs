@@ -213,6 +213,7 @@ fn machine(needs: &[StorePart]) -> Machine {
             } else {
                 &[]
             },
+            readable: &[],
         }),
     }
 }

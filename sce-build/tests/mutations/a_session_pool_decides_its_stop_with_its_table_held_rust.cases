@@ -45,11 +45,11 @@ mutation_oracles backends/rust/mesh/src/pool.rs
 
 mutation_case "a post reads the stop before it holds the table" <<'PY'
 edit("backends/rust/mesh/src/pool.rs",
-     r'''        self.post_in(&mut hold(&self.table), key, input).map(|_| ())''',
+     r'''        self.try_post_in(&mut hold(&self.table), key, input)''',
      r'''        if self.stopping.load(Ordering::SeqCst) {
-            return Err((input, Full::Stopping));
+            return Err((input, Unposted::Full(Full::Stopping)));
         }
-        self.post_in(&mut hold(&self.table), key, input).map(|_| ())''')
+        self.try_post_in(&mut hold(&self.table), key, input)''')
 edit("backends/rust/mesh/src/pool.rs",
      r'''        // Read with the table held, as `Self::stop` sets it.
         let stopping = self.stopping.load(Ordering::SeqCst);''',

@@ -228,6 +228,7 @@ mod tests {
                 journal: false,
                 no_std,
                 values: &self.values,
+                reads: &[],
             }
         }
     }

@@ -395,12 +395,42 @@ pub struct Sessions {
     /// the instances of the open machines an audience admits, each with the changelog's bounds
     /// (D8). Empty for a pool that publishes none.
     pub subscribable: &'static [Subscribable],
+    /// deploy.yaml's `readable:` (docs/adr/0194, D7): the requests the pool answers with a page of
+    /// a view its machine holds, taking nothing of them in. Empty for a pool that answers none.
+    pub readable: &'static [Readable],
 }
 
 impl Sessions {
     /// The value `value` the sessions publish to subscribers, when the deployment lists it.
     pub fn subscribable(&self, value: &str) -> Option<&'static Subscribable> {
         self.subscribable.iter().find(|entry| entry.value == value)
+    }
+
+    /// What the deployment says of the request `event`, when it is one the pool answers with a
+    /// page of a view.
+    pub fn readable(&self, event: &str) -> Option<&'static Readable> {
+        self.readable.iter().find(|entry| entry.event == event)
+    }
+}
+
+/// A request a keyed pool answers with a page of a view its machine holds (deploy.yaml's
+/// `readable:` entry, docs/adr/0194, D7), as the build read it against the document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Readable {
+    /// The request, by its whole name.
+    pub event: &'static str,
+    /// The open machines whose instances may ask, by name.
+    pub audience: &'static [&'static str],
+    /// `waiting_reads`: how many reads of one instance wait at once for the pool's reader to pass
+    /// the position they carry ([`Sessions::position_from`]). `None` for a pool that is asked at no
+    /// position, where none waits.
+    pub waiting_reads: Option<u32>,
+}
+
+impl Readable {
+    /// Whether an instance of the open machine `machine` may ask.
+    pub fn admits(&self, machine: &str) -> bool {
+        self.audience.contains(&machine)
     }
 }
 

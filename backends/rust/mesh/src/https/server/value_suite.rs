@@ -159,6 +159,7 @@ const CLOUD: Machine = Machine {
             published(VALUES[3]),
             published(VALUES[4]),
         ],
+        readable: &[],
     }),
 };
 

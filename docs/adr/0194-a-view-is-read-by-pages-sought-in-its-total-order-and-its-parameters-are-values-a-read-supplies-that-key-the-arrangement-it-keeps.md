@@ -693,6 +693,20 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     are then `waiting_reads` times the `max_instances` of each machine the audience lists, and their sum over the entries
     is what `sessions.max_inbox` must be above. The bound is written exactly where the pool names a `position_from:`,
     since no read waits without one.
+46. **A read of a key nobody began a session of begins none**, and is answered `NotFound` with the reason `no-session`,
+    which a client reads as "nothing yet". A read is safe, as HTTP uses the word: whoever may ask may ask of any key, and
+    a session begun by one would be a row of the store that neither `max_live` nor `idle_ms` bounds, so that asking would
+    fill it. The store is asked whether it holds one under no lease; nothing is put in memory, nobody is put out of it to
+    make room, and nothing is written. A session begins with what changes it: an envelope, an entry of what the machine
+    follows, a row of a queue, or its start with the server.
+    - **While another request begins the session** the read waits behind it, as behind any envelope of that key, and is
+      answered from the state then kept (item 41).
+    - **At a position not yet followed** (`position_from:`) that there is no session is not known yet, since an entry
+      through that position may begin it. The read is then not told so, and does not wait either: its place in the table
+      could be the one that entry needs. It is `Unavailable` and its client carries it again, until the reader has passed
+      the position. A read of a session that is held or kept waits as A7 says.
+    - **Where the session ended** after the read was placed and before a run took it, the run begins none for it, and
+      answers it so.
 
 ## Measured
 

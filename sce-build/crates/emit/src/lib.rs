@@ -13622,6 +13622,7 @@ pub fn compile_mesh_transport(
             journal: machine_entry.is_some_and(|m| m.journal),
             no_std,
             values: &subscription_values,
+            reads: &mesh::readable::reads(&deploy_cfg, &effective_machine_name),
         },
         language,
     )?;

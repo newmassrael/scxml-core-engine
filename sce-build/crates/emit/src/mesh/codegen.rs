@@ -1290,6 +1290,12 @@ pub struct MeshCodegenInputs<'a> {
     /// instances may subscribe to. Only the Rust host core's peer table carries
     /// them; [`refuse_subscriptions`] refused them for every other backend.
     pub values: &'a super::subscribable::Values,
+    /// The requests the machine's host answers with a page of a view
+    /// (deploy.yaml `readable:`, docs/adr/0194, D7), as
+    /// [`super::readable::reads`] lists them. Only the Rust host core's peer
+    /// table carries them: a machine that lists one is refused by every backend
+    /// whose document writes no page.
+    pub reads: &'a [super::readable::AnsweredRead],
 }
 
 /// The backends whose router runs as an instance of an open machine
@@ -1825,6 +1831,9 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
         // subscription for this backend (docs/adr/0152, D9): only the Rust
         // host core's peer table carries the values.
         values: _,
+        // The document that answers a request with a page has no C++ lowering
+        // (docs/adr/0194, D7).
+        reads: _,
     } = inputs;
     // Validate: every target's transport must be in the registry AND
     // carried by the C++ template. Three failure modes, one refusal:
@@ -2850,6 +2859,7 @@ fn generate_host_mesh(
         store_pools,
         http_request,
         values,
+        reads,
         ..
     } = inputs;
     use super::error::HostCoreGap;
@@ -3112,6 +3122,9 @@ fn generate_host_mesh(
             // The values the pool's sessions publish (docs/adr/0152, D1); the
             // values a binding carries a subscription to stand on its link.
             published => values.published,
+            // The requests the pool answers with a page of a view
+            // (docs/adr/0194, D7).
+            reads => reads,
         })
         .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;
     Ok(GeneratedOutput {

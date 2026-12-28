@@ -251,7 +251,7 @@ where
                 // Fenced and refused, like lost, took nothing of the row in; a row a reader reads is
                 // never an instance's nor a client's request, so neither reaches it, and it is
                 // handed again either way.
-                Some(Fate::Lost | Fate::Refused | Fate::Fenced { .. }) => open.handed = None,
+                Some(Fate::Lost | Fate::Answered | Fate::Fenced { .. }) => open.handed = None,
                 Some(Fate::Pending) | None => {}
             }
             true

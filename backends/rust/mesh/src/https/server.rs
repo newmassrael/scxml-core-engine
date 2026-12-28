@@ -6906,6 +6906,7 @@ mod tests {
                 tombstone_retention_ms: 60_000,
                 record: "",
             }],
+            readable: &[],
         }),
         ..OPEN
     };

@@ -268,6 +268,7 @@ pub fn keyed(
             position_from: None,
             observes: None,
             subscribable: &[],
+            readable: &[],
         }),
     }
 }
