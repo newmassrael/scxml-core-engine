@@ -338,6 +338,14 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         Why::Host,
         &[("high_water_kb", 1)],
     ),
+    // The runs of TLC and Apalache a lane keeps (docs/adr/0250), in the directory the operator
+    // names: the lists a judgement leaves of what it asked, and the records of runs, each written
+    // by a judgement before it under the key it is looked for by.
+    (
+        "crates/formal/src/formal/kept_runs.rs",
+        Why::Output,
+        &[("list", 1), ("held", 1), ("read", 1)],
+    ),
     // The memory the judge may give TLC: `/proc/self/cgroup`, each `memory.max` up to
     // `/sys/fs/cgroup`, and `/proc/meminfo`.
     (
@@ -460,17 +468,13 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // headers are searched in. Each of those is then read through `confine`, as every document
     // of the manifest is, so the trace of a judgement holds it.
     (
-        "crates/formal/src/formal/seams.rs",
-        Why::Repository,
-        // Whether a directory a C11 implementation declares is there.
-        &[("c11", 1)],
-    ),
-    (
         "crates/formal/src/formal/seams/inputs.rs",
         Why::Repository,
         &[
             ("is_no_source", 4),
             ("files_under", 3),
+            // Whether a directory a C11 implementation declares is there.
+            ("searched", 1),
             ("recorded", 1),
             ("of", 1),
         ],
