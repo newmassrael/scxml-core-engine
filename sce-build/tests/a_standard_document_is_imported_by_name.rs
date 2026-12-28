@@ -632,6 +632,36 @@ fn every_standard_statechart_generates_by_its_name_on_every_backend() {
     }
 }
 
+/// No standard document waives its cost (docs/adr/0169, D4): an exemption is
+/// judged at the limits of one build, so one of a cost that reads a limit is
+/// needed by a deployment and refused as stale by another, and neither can edit
+/// the document. It declares a budget instead, a term of its limits. Red if a
+/// standard document exempts its cost, in a signature or at its root.
+#[test]
+fn no_standard_document_exempts_its_cost() {
+    const SCE: &str = "http://sce.dev/ext";
+    let (mut exempting, mut budgeted) = (Vec::new(), 0);
+    for (path, content) in sce_build::forge::stdlib::documents() {
+        let document = roxmltree::Document::parse(content).expect("a standard document parses");
+        for node in document.descendants() {
+            if node.has_tag_name((SCE, "budget")) {
+                budgeted += 1;
+            }
+            if node.has_tag_name((SCE, "exempt")) && node.attribute("obligation") == Some("cost") {
+                exempting.push(path.clone());
+            }
+        }
+    }
+    // Both stand beside each other and are read alike, so a walk that finds the
+    // budgets of the library would find an exemption.
+    assert!(budgeted > 0, "the walk reads the budgets of the library");
+    assert!(
+        exempting.is_empty(),
+        "a standard document declares <sce:budget ticks> as a term of its limits, and these \
+         exempt their cost instead: {exempting:?}"
+    );
+}
+
 /// The endpoint for provisioning and each algorithm of it whose work grows with
 /// what one resource holds generate at bounds a deployment moves, below the ones
 /// the documents state and past them: nobody but the library can declare the
