@@ -26,6 +26,7 @@ SWIFT_STATIC_DATAMODEL = json.decode(r"""
         "tests/forge/conformance/broadcast_log_context/**",
         "tests/forge/conformance/codec_cbor_open_enum/**",
         "tests/forge/conformance/fixtures.json",
+        "tests/forge/conformance/numerical_reference.json",
         "tests/forge/resources/**",
         "tests/integration/*.scxml"
     ]

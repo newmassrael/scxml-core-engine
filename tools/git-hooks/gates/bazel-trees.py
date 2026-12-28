@@ -87,6 +87,7 @@
               "examples/ai_loop/**", "integration_resources/**",
               "resources/**", "sce-specs/machines/**",
               "tests/forge/conformance/fixtures.json",
+              "tests/forge/conformance/numerical_reference.json",
               "tests/forge/conformance/bounded_collection/**",
               "tests/forge/conformance/broadcast_log_context/**",
               "tests/forge/conformance/codec_cbor_open_enum/**",

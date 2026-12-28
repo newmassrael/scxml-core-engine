@@ -20,6 +20,10 @@
 # (`[platform.linux.tools.bazel]` of bx.toml). A machine with no Bazel judged
 # nothing, which is "could not run" (exit 3), never a pass.
 #
+# It goes on past a target that does not build (`--keep_going`), so one run names
+# every tree that is not given what it reads: on 2026-12-28 the first of them ended
+# the run before most of the others had started.
+#
 # The run leaves nothing in the checkout: no `bazel-*` links at its root
 # (`--symlink_prefix=/`), and no MODULE.bazel.lock, which the repository does
 # not commit (docs/adr/0237, the amendment of 2026-12-17, item 7), so the run
@@ -45,7 +49,7 @@ sce_gate_on_exit "bazel shutdown >/dev/null 2>&1 || true"
 
 sce_gate_step "Bazel $SCE_BAZEL_VERSION: bazel test $BAZEL_TREES $BAZEL_TREE_TESTS"
 status=0
-bazel test --symlink_prefix=/ --lockfile_mode=off --test_output=errors \
+bazel test --symlink_prefix=/ --lockfile_mode=off --keep_going --test_output=errors \
     "$BAZEL_TREES" "$BAZEL_TREE_TESTS" || status=$?
 
 # Bazel's exit codes: 1 a target did not build, 3 a test failed, 4 the

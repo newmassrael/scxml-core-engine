@@ -21,9 +21,10 @@
 //   (`each_row_of_the_imports_is_of_a_document_a_tree_is_generated_from`);
 // - a tree declared as one directory, since its documents decide its files, is given
 //   every file its manifest lists, and the small ones are run from what they are
-//   given and are the checkout's
+//   given and are the checkout's, as a harness of the conformance catalog is written
 //   (`a_materialized_tree_is_given_what_its_manifest_lists`,
-//   `a_materialized_tree_is_the_checkouts_from_what_it_is_given`);
+//   `a_materialized_tree_is_the_checkouts_from_what_it_is_given`,
+//   `a_harness_is_written_from_what_its_tree_is_given`);
 // - the root package declares every tree, and the lane of the gate runs where a
 //   file of one moves (`every_declared_tree_is_built_and_judged`);
 // - the module pins what the repository pins
@@ -662,7 +663,8 @@ fn named_files(root: &Path, file: &str) -> Vec<String> {
 /// declaration leaves out is one the manifest then lists empty, so the tree would lack
 /// files and no run would be refused: the manifest expands there to what it expands to
 /// in the checkout. A document or an import left out is refused by the run, and is
-/// found here without one.
+/// found here without one. A file no argument and no document names is not found here:
+/// `a_harness_is_written_from_what_its_tree_is_given` runs what reads one.
 #[test]
 fn a_materialized_tree_is_given_what_its_manifest_lists() {
     let root = repo_root();
@@ -793,6 +795,111 @@ fn a_materialized_tree_is_the_checkouts_from_what_it_is_given() {
             declared.path
         );
     }
+}
+
+/// The commands that read the documents they are given and what those import, each named
+/// in an argument or in a document's text. Any other reads files of its own choosing.
+const READ_THEIR_DOCUMENTS: [&str; 2] = ["generate", "orchestrate"];
+
+/// The files `placed` keeps of what the generator writes, run from `root` as the Bazel
+/// action runs it: given the generation's environment and nothing of this process's, so
+/// no variable of its caller answers for a file that is not there. What the generation
+/// writes and does not keep is no file of the tree: a suite written into a directory of
+/// its own names the checkout it was written from in the build file it brings.
+fn kept_of_a_run(
+    root: &Path,
+    placed: &PlacedGeneration,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let out = tempfile::tempdir().expect("a directory for what it writes");
+    let out_text = out.path().display().to_string();
+    let run = Command::new(sce_codegen_bin())
+        .args(
+            placed
+                .generation
+                .arguments
+                .iter()
+                .map(|argument| argument.replace(OUTPUT_PLACEHOLDER, &out_text)),
+        )
+        .current_dir(root)
+        .env_clear()
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+        .env(VARIABLE, COMPILED_IN)
+        .env("SCE_WORKSPACE_ROOT", root)
+        .envs(&placed.generation.environment)
+        .output()
+        .expect("sce-codegen runs");
+    if !run.status.success() {
+        return Err(String::from_utf8_lossy(&run.stderr).into_owned());
+    }
+    Ok(files_under(out.path())
+        .into_iter()
+        .filter(|file| kept(&placed.keep, file))
+        .map(|file| {
+            let bytes = fs::read(out.path().join(&file)).expect("read what it wrote");
+            (file, bytes)
+        })
+        .collect())
+}
+
+/// The harness of the conformance catalog is held to an oracle that stands beside the
+/// catalog, and no argument and no document names it. So a generation of a command that
+/// is not of `READ_THEIR_DOCUMENTS` is run, from what its tree is given and nothing else,
+/// and writes the files of the tree it writes in the checkout.
+#[test]
+fn a_harness_is_written_from_what_its_tree_is_given() {
+    let root = repo_root();
+    let mut commands = BTreeSet::new();
+    let mut report = Vec::new();
+    for declared in &declarations() {
+        let given = given_files(&root, declared);
+        if given.is_empty() {
+            continue;
+        }
+        let path = &declared.path;
+        let expanded = tree(&root, &declared.declaration.tree)
+            .and_then(|manifest| manifest.expand(&root))
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
+        let laid = laid_out(&root, &given);
+        for placed in &expanded.generations {
+            let arguments = &placed.generation.arguments;
+            if READ_THEIR_DOCUMENTS.contains(&arguments[0].as_str()) {
+                continue;
+            }
+            commands.insert(arguments[0].clone());
+            let shown = arguments.join(" ");
+            let of_the_checkout = kept_of_a_run(&root, placed)
+                .unwrap_or_else(|e| panic!("{path}: {shown}, in the checkout: {e}"));
+            assert!(
+                !of_the_checkout.is_empty(),
+                "{path}: {shown} writes no file of the tree"
+            );
+            let of_the_given = match kept_of_a_run(laid.path(), placed) {
+                Ok(files) => files,
+                Err(e) => {
+                    report.push(format!("{path}: {shown}, from what the tree is given: {e}"));
+                    continue;
+                }
+            };
+            let differing: BTreeSet<&String> = of_the_given
+                .keys()
+                .chain(of_the_checkout.keys())
+                .filter(|file| of_the_given.get(*file) != of_the_checkout.get(*file))
+                .collect();
+            if !differing.is_empty() {
+                report.push(format!(
+                    "{path}: {shown}, from what the tree is given, writes {} file(s) other than \
+                     in the checkout: {:?}",
+                    differing.len(),
+                    differing.iter().take(10).collect::<Vec<_>>()
+                ));
+            }
+        }
+    }
+    assert!(
+        !commands.is_empty(),
+        "no tree writes a harness, so this test holds nothing"
+    );
+    assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
 /// The formatter the file at `path` is kept in, by its name in the declaration.
