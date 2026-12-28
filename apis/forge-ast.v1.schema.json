@@ -13242,7 +13242,7 @@
               "type": "null"
             }
           ],
-          "description": "SCE Protocol-Synthesis RFC §synth-5-O source traceability: post-preprocessor source position of the `<transition>` element, populated by [`crate::parser::SCXMLParser::parse_transition`] from `roxmltree::Document::text_pos_at`. Templates emit per-backend SCE-MAP markers above the transition's emitted handler function (Rust `// SCE-MAP:` + `#[doc]`, C/C++ `#line`, Go `//line`, Kotlin `// SCE-MAP:`)."
+          "description": "SCE Protocol-Synthesis RFC §synth-5-O source traceability: post-preprocessor source position of the `<transition>` element, populated by [`crate::parser::SCXMLParser::parse_transition`] from [`crate::rows::Placed::place_at`]. Templates emit per-backend SCE-MAP markers above the transition's emitted handler function (Rust `// SCE-MAP:` + `#[doc]`, C/C++ `#line`, Go `//line`, Kotlin `// SCE-MAP:`)."
         },
         "target": {
           "description": "The `target` attribute as the analyzer leaves it: as written, except that a value naming exactly one `<history>` is rewritten by `parser::resolve_history_targets` to that history's default target (the id moving to [`history_target`](Self::history_target)).\n\n⚠ A value naming several states is not one state. Read [`targets`](Self::targets) for the target SET.",
