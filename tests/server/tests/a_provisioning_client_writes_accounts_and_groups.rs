@@ -900,6 +900,14 @@ fn a_patch_does_what_its_operations_say() {
     let started = endpoint.ask("PUT", &path, &base);
     assert_eq!(started.status, 200);
     let version = started.header("etag").map(str::to_string);
+    // An element given twice is held once, and the one after it is numbered as if it had been
+    // given once: the replace is no change. Red if the repeat is held or takes a number.
+    let mut twice = base.clone();
+    twice["emails"] = json!([work, work, home]);
+    let held = endpoint.ask("PUT", &path, &twice);
+    assert_eq!(held.status, 200, "{held:?}");
+    assert_eq!(held.header("etag").map(str::to_string), version);
+    assert_eq!(shown(&held), base);
     let no_target =
         json!({"op": "replace", "path": "emails[type eq \"other\"].value", "value": "o"});
     let wrong: [(Value, &str); 23] = [

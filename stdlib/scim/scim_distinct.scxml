@@ -2,8 +2,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
 <!--
-  sce:std/scim/scim_distinct.scxml: which values of a resource stay with each
-  element of an attribute once, and the elements that stay numbered from 0.
+  sce:std/scim/scim_distinct.scxml: whether the element of an attribute that
+  begins at `at` in `values` equals none before it, so that it stays when each
+  element of an attribute is held once.
 
   `values` are in the order of their attribute, their element and their place, as
   a map keyed by the three is walked, so an element is a run of them, and two
@@ -11,70 +12,50 @@
   the first stays: an attribute holds no value twice (RFC 7643 section 2.4), and
   adding what is there already changes nothing (RFC 7644 section 3.5.2.1).
 
-  It answers where the values that stay are in `values` (scim_kept.scxml) and not
-  the values: their texts are the bulk of a resource, and the caller holds them.
+  It answers one element at a time and gives nothing to keep: the caller holds the
+  values and walks them. It fails where `at` is no place of the list.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="scim_distinct" version="1.0">
-  <sce:import kind="event-schema" src="scim_kept.scxml" as="ScimKept"/>
   <sce:import kind="event-schema" src="scim_placed.scxml" as="ScimPlaced"/>
   <sce:signature>
     <sce:param name="values" type="list&lt;record:ScimPlaced&gt;[scim_values=256]"/>
-    <sce:return type="list&lt;record:ScimKept&gt;[scim_values=256]" may-fail="true"/>
-    <!-- Each run is compared with those before it: about the square of the
-         values, times a comparison of two texts. The sizes are a resource's
-         own, and what they come to is the deployment's to judge. -->
-    <sce:exempt obligation="cost" reason="each element of one resource is compared with those before it, and a text is compared by its bytes: the work is the resource's own size squared, which scim_values states"/>
+    <sce:param name="at" type="uint32"/>
+    <sce:return type="bool" may-fail="true"/>
+    <!-- One walk of the values before `at`, each compared with one of the
+         element, a text by its bytes: at most about `scim_values` times
+         `json_text` ticks (docs/adr/0169, D2 item 5). The budget is a term of
+         the two, so it holds at every number a build gives them. -->
+    <sce:budget ticks="2 * scim_values=256 * json_text=4096 + 256 * scim_values=256 + 256"/>
   </sce:signature>
   <sce:body>
-    <sce:var name="out" type="list&lt;record:ScimKept&gt;[scim_values=256]"/>
     <sce:var name="n" type="uint32" init="len(values)"/>
-    <sce:var name="i" type="uint32" init="0"/>
-    <!-- The number the next element that stays is given. -->
-    <sce:var name="number" type="uint32" init="0"/>
-    <sce:while cond="i &lt; n" max-iter="scim_values=256">
-      <sce:if cond="i &gt; 0 &amp;&amp; values[i].top !== values[i - 1].top">
-        <sce:assign target="number" expr="0"/>
-      </sce:if>
-      <!-- The run from `i` to `j` is one element. -->
-      <sce:var name="j" type="uint32" init="i + 1"/>
-      <sce:while cond="j &lt; n &amp;&amp; values[j].top === values[i].top &amp;&amp; values[j].element === values[i].element" max-iter="scim_values=256">
-        <sce:assign target="j" expr="j + 1"/>
-      </sce:while>
-      <!-- Whether a run before it that is of the same attribute is equal. -->
-      <sce:var name="again" type="bool" init="false"/>
-      <sce:var name="k" type="uint32" init="0"/>
-      <sce:while cond="k &lt; i &amp;&amp; !again" max-iter="scim_values=256">
-        <sce:var name="stop" type="uint32" init="k + 1"/>
-        <sce:while cond="stop &lt; i &amp;&amp; values[stop].top === values[k].top &amp;&amp; values[stop].element === values[k].element" max-iter="scim_values=256">
-          <sce:assign target="stop" expr="stop + 1"/>
-        </sce:while>
-        <sce:if cond="values[k].top === values[i].top &amp;&amp; stop - k === j - i">
-          <sce:var name="same" type="bool" init="true"/>
-          <sce:var name="m" type="uint32" init="0"/>
-          <sce:while cond="same &amp;&amp; m &lt; j - i" max-iter="scim_values=256">
-            <sce:assign target="same" expr="values[k + m].place === values[i + m].place &amp;&amp; values[k + m].kind === values[i + m].kind &amp;&amp; values[k + m].text === values[i + m].text"/>
-            <sce:assign target="m" expr="m + 1"/>
-          </sce:while>
-          <sce:assign target="again" expr="same"/>
-        </sce:if>
-        <sce:assign target="k" expr="stop"/>
-      </sce:while>
-      <sce:if cond="!again">
-        <sce:var name="at" type="uint32" init="i"/>
-        <sce:while cond="at &lt; j" max-iter="scim_values=256">
-          <sce:var name="kept" type="record:ScimKept">
-            <sce:set name="at" expr="at"/>
-            <sce:set name="element" expr="number"/>
-          </sce:var>
-          <sce:append target="out" expr="kept"/>
-          <sce:assign target="at" expr="at + 1"/>
-        </sce:while>
-        <sce:assign target="number" expr="number + 1"/>
-      </sce:if>
-      <sce:assign target="i" expr="j"/>
+    <sce:var name="top" type="uint32" init="values[at].top"/>
+    <!-- The run from `at` to `j` is the element. -->
+    <sce:var name="j" type="uint32" init="at + 1"/>
+    <sce:while cond="j &lt; n &amp;&amp; values[j].top === top &amp;&amp; values[j].element === values[at].element" max-iter="scim_values=256">
+      <sce:assign target="j" expr="j + 1"/>
     </sce:while>
-    <sce:return expr="out"/>
+    <sce:var name="size" type="uint32" init="j - at"/>
+    <!-- The run `i` is in begins at `begins`, and `same` is whether what was
+         read of it is what the element begins with. -->
+    <sce:var name="begins" type="uint32" init="0"/>
+    <sce:var name="same" type="bool" init="false"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; at" max-iter="scim_values=256">
+      <sce:if cond="i === 0 || values[i].top !== values[i - 1].top || values[i].element !== values[i - 1].element">
+        <sce:if cond="same &amp;&amp; i - begins === size">
+          <sce:return expr="false"/>
+        </sce:if>
+        <sce:assign target="begins" expr="i"/>
+        <sce:assign target="same" expr="values[i].top === top"/>
+      </sce:if>
+      <sce:if cond="same">
+        <sce:assign target="same" expr="i - begins &lt; size &amp;&amp; values[i].place === values[at + (i - begins)].place &amp;&amp; values[i].kind === values[at + (i - begins)].kind &amp;&amp; values[i].text === values[at + (i - begins)].text"/>
+      </sce:if>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="!(same &amp;&amp; at - begins === size)"/>
   </sce:body>
 </scxml>

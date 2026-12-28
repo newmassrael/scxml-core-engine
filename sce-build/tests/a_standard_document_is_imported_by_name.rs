@@ -632,6 +632,52 @@ fn every_standard_statechart_generates_by_its_name_on_every_backend() {
     }
 }
 
+/// The endpoint for provisioning and each algorithm of it whose work grows with
+/// what one resource holds generate at bounds a deployment moves, below the ones
+/// the documents state and past them: nobody but the library can declare the
+/// budget of a standard document, so what it declares holds at every number a
+/// build gives its limits. Red if an algorithm waives its cost, which is refused
+/// where the bounds are small enough to be within the default budget, or if it
+/// declares none and the bounds take it past the default.
+#[test]
+fn the_scim_endpoint_generates_at_the_bounds_a_deployment_moves() {
+    const ALGORITHMS: [&str; 2] = [
+        "sce:std/scim/scim_distinct.scxml",
+        "sce:std/scim/scim_same_rows.scxml",
+    ];
+    // 4096 values of 4096 bytes are 2^24 bytes to compare, past the default
+    // budget of a call with anything beside them.
+    let mut asked: Vec<(&str, &str, &[&str])> = Vec::new();
+    for algorithm in ALGORITHMS {
+        for moved in ["scim_values=4", "scim_values=32", "scim_values=4096"] {
+            asked.push((algorithm, moved, &[]));
+        }
+    }
+    asked.push((
+        "sce:std/scim/provider.scxml",
+        "scim_values=32",
+        &["--with-imports", "--platform-class", "ap"],
+    ));
+    for (document, moved, with) in asked {
+        let out = tempfile::tempdir().expect("tempdir");
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+            .args(["generate", document, "-l", "rust", "--no-format"])
+            .args(["--limit", moved])
+            .args(with)
+            .arg("-o")
+            .arg(out.path())
+            .current_dir(repo_root())
+            .output()
+            .expect("sce-codegen runs");
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "{document} at {moved}:\n{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}
+
 /// `sce-codegen generate` takes a standard document by the name a consumer
 /// imports it by, and writes a depfile a build system can keep fresh: the
 /// standard name is in the generator, so it is not listed as a file — a

@@ -6,8 +6,9 @@ value. The copies came to 2.1 MB on one stack at the bounds the document declare
 
 ## Who it concerns
 
-A document of your own that imports `sce:std/scim/scim_distinct.scxml`. A deployment that serves
-`sce:std/scim/provider.scxml` has nothing to do: what the endpoint answers and stores is what it was.
+A document of your own that imports `sce:std/scim/scim_distinct.scxml`; and a deployment that serves
+`sce:std/scim/provider.scxml`, since the shape of what the endpoint saves moved with it. Both are undone by the entry
+"The SCIM endpoint keeps the saved shape it had": move a pin past the two at once.
 
 ## What to do
 
