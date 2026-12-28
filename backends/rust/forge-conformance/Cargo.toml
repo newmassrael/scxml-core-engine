@@ -65,12 +65,6 @@ cbor-pin = ["alloc"]
 # only for a record, since it reads the runs' output from the environment.
 record-stack-bounds = []
 
-[dependencies]
-# The bounded types the hand-written tests build values with (`forge_view`).
-# Generated code names them through the runtime's `portable` re-export
-# (docs/adr/0053, amendment of 2026-12-07); the tests name the crate.
-sce-portable-bytes = { path = "../portable-bytes", default-features = false }
-
 # The generator runs here at build time, in-process, to write the fixtures and
 # the harness into OUT_DIR. See build.rs.
 [build-dependencies]
@@ -81,6 +75,10 @@ sce-build = { path = "../../../sce-build" }
 # against; the library holds nothing that names it. `std` gives the locked ring
 # its lock (docs/adr/0157, D3), which a generated queue that evicts names.
 sce-forge-runtime = { path = "../forge-runtime", default-features = false, features = ["std"] }
+# The bounded types the hand-written tests build values with (`forge_view`).
+# Generated code names them through the runtime's `portable` re-export
+# (docs/adr/0053, amendment of 2026-12-07); the tests name the crate.
+sce-portable-bytes = { path = "../portable-bytes", default-features = false }
 # The queue history checker (`sce_build::queue_history`), which the queue arm's
 # tests judge their recorded runs with.
 sce-build = { path = "../../../sce-build" }
