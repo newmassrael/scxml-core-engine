@@ -540,6 +540,10 @@ if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
         "member(_event.data.extra, 'due') is judged of no object where the member is null, or an object or an array: the exploration names none" \
         "member(last, 'due') is judged of no object where the member is null, or an object or an array: the exploration names none" \
         "every property holds as judged"
+    # docs/adr/0194, D9: every page a person reads of a view read by pages, of
+    # any project it names, is the same whatever it may not read.
+    judge_properties view_pages_properties.scxml view_pages_exploration.scxml 0 \
+        "every property holds as judged"
     # docs/adr/0115, D16: invariants of the locker's own state, read of a
     # <data> it publishes to no one, judged apart from its guarantee.
     judge_properties published_values_invariant_properties.scxml published_values_exploration.scxml 0 \
