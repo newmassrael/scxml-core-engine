@@ -39,6 +39,13 @@ Read `docs/SCE_W3C_TEST_REGISTRATION.md` before adding or registering a fixture.
 `tests/w3c/conformance/fixtures.json` plus `tests/w3c/aot_tests/TestXXX.h`; CMake derives the rest. If
 `sce-codegen generate` refuses a document, fix or record the refusal: there is no interpreter-only list to add to.
 
+## Running one test file
+
+Most test files of `sce-build` are modules of a few programs (`sce-build/tests/groups/`), so `--test <file>` names no
+program for them. `python3 scripts/lib/test_groups.py command <file> [<filter>...]` prints the `cargo test` command
+that runs one test file of any package, with the features it needs. A new test file of `sce-build` is a module of a
+group, not a program of its own.
+
 ## Code Review Checklist
 
 - [ ] Zero Duplication: shared Helper functions, not duplicate implementations?
