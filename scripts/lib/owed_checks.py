@@ -110,8 +110,8 @@ LINTS = "scripts/gates/clippy.sh"
 
 # The gate that compiles every target of the workspace for a landing. The lint of
 # the workspace asks for the same targets, and so for what rustc warns of in
-# them. What it cannot say is what cargo itself warns of when fewer targets are
-# asked for: a crate only the tests of another use, among its [dependencies].
+# them. What it cannot say is some of what cargo itself warns of only where fewer
+# targets are asked for (docs/adr/0196, "What the one lint cannot say").
 COMPILES = "scripts/gates/workspace-compiles.sh"
 
 # What compiles the generator, and so names the files it is made of.
@@ -283,9 +283,11 @@ class Tree:
                             self.relative(path))
                            for package, target, features, name, path in
                            test_groups.every_file(known)]
-        # Beside each test file, whether its target compiles others too.
-        self.grouped = {(package, target) for package, (targets, _) in known.items()
-                        for target, (root, _) in targets.items() if test_groups.members(root)}
+        # The targets that compile several test files, by the root that names them.
+        self.groups = {self.relative(root): (package, target)
+                       for package, (targets, _) in known.items()
+                       for target, (root, _) in targets.items() if test_groups.members(root)}
+        self.grouped = set(self.groups.values())
         self.bases = collections.Counter(os.path.basename(p) for p in tracked)
         self.stems = collections.Counter(os.path.basename(p).split(".", 1)[0] for p in tracked)
         self._modules = {}
@@ -358,8 +360,10 @@ def names(tree, reader, path, start=0):
     """Whether the literals of "reader" from "start" on name the file "path": by
     its base name, or a fixture by its stem alone, where no other file has that. A
     base name that several files have counts where its directory stands before it,
-    or where nothing does and another literal holds the directory."""
+    or where nothing does and another literal holds the directory, with the one
+    above it where there is one: "tests" alone is the directory of many."""
     base, home = os.path.basename(path), os.path.basename(os.path.dirname(path))
+    above = os.path.basename(os.path.dirname(os.path.dirname(path)))
     literals = tree.literals(reader)
 
     def before(word):
@@ -367,15 +371,16 @@ def names(tree, reader, path, start=0):
 
     if found := before(base):
         return (tree.bases[base] < 2 or home in found
-                or bool(found & {"", ".", ".."}) and bool(before(home)))
+                or bool(found & {"", ".", ".."})
+                and (above in before(home) if above else bool(before(home))))
     stem = base.split(".", 1)[0]
     return (tree.stems[stem] < 2 and "/tests/" in f"/{path}" and "_" in stem
             and bool(before(stem)))
 
 
-def owed(tree, changed):
+def owed(tree, changed, before=lambda path: ""):
     """([Check], [(path, how many test files name it)]) of the commits that
-    change the files "changed"."""
+    change the files "changed", "before" being the text one had."""
     checks, common = [], []
     for path in changed:
         if not (path.endswith(".rs") or os.path.basename(path) == "Cargo.toml"):
@@ -389,6 +394,13 @@ def owed(tree, changed):
     for path in here:
         if path in by_path:
             checks.append(test_file_check(tree, by_path[path], path))
+            continue
+        if path in tree.groups:
+            # A test file it takes in is one of another program than before, with
+            # the features and the neighbours of that one.
+            had = {name for _, name in test_groups.MEMBER.findall(before(path))}
+            checks += [test_file_check(tree, row, row[4]) for row in tree.test_files
+                       if row[:2] == tree.groups[path] and row[3] not in had]
             continue
         readers = []
         if path.endswith(".rs"):
@@ -1015,7 +1027,14 @@ def main(argv):
     changed = names_of(git(root, "diff", "--name-only", "--no-renames", "-z", base, head))
     os.chdir(root)
     tree = Tree(root, test_groups.metadata(), names_of(git(root, "ls-files", "-z")))
-    checks, common = owed(tree, changed)
+
+    def before(path):
+        try:
+            return git(root, "show", f"{base}:{path}").decode(errors="replace")
+        except CannotAnswer:
+            return ""
+
+    checks, common = owed(tree, changed, before)
     if asked.stack and (linted := [c for c in checks if c.kind == "lint"]):
         checks += compiles_beside_the_lint(tree, linted[0].cause)
     records = Records(tree, head, [Run(p) for p in logs_of(root)])
@@ -1075,7 +1094,7 @@ def self_test():
         put("data/queue.txt", "")
         put("data/plain.txt", "")
         put("Cargo.toml", "")
-        for home_of_it in ("docs", "notes", "rules"):
+        for home_of_it in ("docs", "notes", "rules", "core/rules"):
             put(f"{home_of_it}/README.md", "")
         put("tests/pages.rs", 'const READ: [&str; 2] = ["docs/README.md", "rules"];\n'
                               'fn all() { read(READ[1], "README.md"); }\n')
@@ -1136,10 +1155,19 @@ def self_test():
         holds(owes("data/queue.txt"), [order])
         holds(owes("core/tests/fixtures/limits_table.json"), plan)
         holds(owes("data/plain.txt"), [])
+        # The root of a group owes the test files it did not name before.
+        group = "tests/groups/queues.rs"
+        without = tree.text(group).replace('#[path = "../order.rs"]\nmod order;\n', "")
+        assert without != tree.text(group)
+        for had, want in ((tree.text(group), [others]), (without, [others, order]),
+                          ("", [others, depth, order])):
+            checks, common = owed(tree, [group], {group: had}.get)
+            holds(([tuple(c[:5]) for c in checks], common), (want, []))
+            assert all(reason(c) == REASONS[2] for c in checks[1:])
         # A name that several files have, by its directory before it or beside it.
         pages = ("test", "probe", "test pages", (), "")
-        holds([owes(f"{of_it}/README.md") for of_it in ("docs", "rules", "notes")],
-              [[pages], [pages], []])
+        holds([owes(f"{of_it}/README.md") for of_it in ("docs", "rules", "notes", "core/rules")],
+              [[pages], [pages], [], []])
         # A source that is gone has no test left, and its package a lint.
         holds(owes("core/src/gone.rs"), [lint])
         many = [f"tests/many_{i}.rs" for i in range(MANY + 1)]
