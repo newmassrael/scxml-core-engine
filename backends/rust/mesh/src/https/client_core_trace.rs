@@ -43,9 +43,9 @@ const ABOUT: [&str; 10] = [
     "under UPDATE_GOLDEN, which otherwise fails when this file differs from what",
     "the tests drive the core through; replayed by the C++ core's test",
     "(tests/mesh/HttpsClientCoreCorpusTest.cpp). Bytes are lowercase hexadecimal,",
-    "a body the list of the envelopes it carries, a duration in milliseconds and",
-    "a moment drawn in seconds since the Unix epoch, and the attempts carried with",
-    "an envelope as the sends made and the wait last chosen, in milliseconds.",
+    "a body the list of the envelopes it carries, a duration in milliseconds, a",
+    "moment drawn in milliseconds since the Unix epoch, and the attempts carried",
+    "with an envelope as the sends made and the wait last chosen, in milliseconds.",
 ];
 
 thread_local! {
@@ -229,7 +229,7 @@ fn attempts_of(attempts: &Attempts) -> Value {
 }
 
 fn drawn_of(drawn: &Drawn) -> Value {
-    json!({ "nonce": drawn.nonce, "moment_s": drawn.moment.as_secs() })
+    json!({ "nonce": drawn.nonce, "moment_ms": ms(drawn.moment) })
 }
 
 fn response_of(response: &HttpsResponse) -> Value {
@@ -452,6 +452,9 @@ fn event_of(event: &LinkEvent) -> Value {
             "attempts": attempts_of(attempts),
             "status": status,
         }),
+        LinkEvent::Expired(_, message) => {
+            json!({ "kind": "expired", "message": hex(&envelope_of(message)) })
+        }
         LinkEvent::Lost(_, words) => json!({ "kind": "lost", "words": words }),
         LinkEvent::Interrupted(_, words) => json!({ "kind": "interrupted", "words": words }),
         LinkEvent::Restarted(_) => json!({ "kind": "restarted" }),

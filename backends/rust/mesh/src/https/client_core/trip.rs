@@ -744,7 +744,8 @@ impl ClientCore {
         let goes = match state.phase {
             Phase::Idle => true,
             Phase::Waiting => !state.asked_to_wait,
-            Phase::Drawing(..)
+            Phase::Reading
+            | Phase::Drawing(..)
             | Phase::Signing(..)
             | Phase::InFlight(_)
             | Phase::Keeping(_)

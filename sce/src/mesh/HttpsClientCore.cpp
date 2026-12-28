@@ -70,6 +70,13 @@ std::optional<std::uint64_t> numberOf(const Message &message) {
     return env ? env->sequence_no : std::nullopt;
 }
 
+/// The deadline of the envelope `message` is (`deadline_unix_ms`), when it is
+/// one that has one.
+std::optional<std::uint64_t> deadlineOf(const Message &message) {
+    const auto env = envelopeOf(message);
+    return env ? env->deadline_unix_ms : std::nullopt;
+}
+
 bool holds(const std::vector<Message> &messages, const Message &message) {
     return std::find(messages.begin(), messages.end(), message) != messages.end();
 }
@@ -256,7 +263,8 @@ void ClientCore::transmit(Message message, RetryAttempts attempts, std::vector<E
         handBack(std::move(refused), kStoppedWords, effects);
         return;
     }
-    outbox_.push_back(Pending{std::move(message), attempts});
+    const auto deadline = deadlineOf(message);
+    outbox_.push_back(Pending{std::move(message), attempts, false, false, deadline});
     if (send_.phase == Phase::Idle) {
         waitFor(Lane::Send, Https::Wait{Https::Wait::Kind::For, std::chrono::milliseconds(0)}, effects);
     }
@@ -294,6 +302,45 @@ void ClientCore::stop(std::vector<Effect> &effects) {
 }
 
 void ClientCore::begin(Lane lane, std::vector<Effect> &effects) {
+    if (lane == Lane::Send && readsTheMoment()) {
+        state(lane).phase = Phase::Reading;
+        Task task;
+        task.kind = Task::Kind::Draw;
+        // The nonce the request may need is drawn with the moment; the
+        // C++ client's own `bearer` request needs none of its own.
+        task.nonce = !settings_.bearer || settings_.verify.has_value() || settings_.signs;
+        ask(lane, std::move(task), effects);
+        return;
+    }
+    make(lane, nullptr, effects);
+}
+
+bool ClientCore::readsTheMoment() const {
+    return std::any_of(outbox_.begin(), outbox_.end(),
+                       [](const Pending &pending) { return pending.deadline.has_value(); });
+}
+
+void ClientCore::withdrawExpired(std::chrono::milliseconds moment, std::vector<Effect> &effects) {
+    const auto now = moment.count() < 0 ? std::uint64_t{0} : static_cast<std::uint64_t>(moment.count());
+    std::deque<Pending> waiting;
+    for (Pending &pending : outbox_) {
+        if (!pending.deadline || *pending.deadline > now) {
+            waiting.push_back(std::move(pending));
+            continue;
+        }
+        if (membership_) {
+            auto &uncovered = membership_->uncovered;
+            uncovered.erase(std::remove(uncovered.begin(), uncovered.end(), pending.message), uncovered.end());
+        }
+        LinkEvent expired;
+        expired.kind = LinkEvent::Kind::Expired;
+        expired.message = std::move(pending.message);
+        tell(std::move(expired), effects);
+    }
+    outbox_ = std::move(waiting);
+}
+
+void ClientCore::make(Lane lane, const std::optional<Drawn> *read, std::vector<Effect> &effects) {
     // A poll carries nothing and is held; a send carries what the outbox
     // holds, up to the bound of one exchange, asks for no hold, and is not
     // made while the outbox holds nothing. An instance joins first
@@ -372,6 +419,10 @@ void ClientCore::begin(Lane lane, std::vector<Effect> &effects) {
     const bool nonce = settings_.verify.has_value() || settings_.signs || asked == Asked::Join;
     if (nonce || settings_.bearer) {
         line.phase = Phase::Drawing;
+        if (read != nullptr) {
+            draw(lane, *read, effects);
+            return;
+        }
         Task task;
         task.kind = Task::Kind::Draw;
         task.nonce = nonce;
@@ -418,10 +469,24 @@ ClientCore::Exchange ClientCore::leave(Lane lane) {
 }
 
 void ClientCore::takeDrawn(Lane lane, std::optional<Drawn> drawn, std::vector<Effect> &effects) {
-    LaneState &line = state(lane);
-    if (line.phase != Phase::Drawing) {
-        return;
+    const Phase phase = state(lane).phase;
+    if (phase == Phase::Drawing) {
+        draw(lane, drawn, effects);
+    } else if (phase == Phase::Reading) {
+        if (drawn) {
+            withdrawExpired(drawn->moment, effects);
+        }
+        if (stopped_) {
+            // What waited was handed back at the stop, and none is begun.
+            end(lane, effects);
+            return;
+        }
+        make(lane, &drawn, effects);
     }
+}
+
+void ClientCore::draw(Lane lane, const std::optional<Drawn> &drawn, std::vector<Effect> &effects) {
+    LaneState &line = state(lane);
     // A request no nonce could be drawn for ends as a failure at the
     // transport.
     if (!drawn) {
@@ -475,7 +540,7 @@ void ClientCore::takeDrawn(Lane lane, std::optional<Drawn> drawn, std::vector<Ef
     task.kind = Task::Kind::Sign;
     task.targetUri = settings_.targetUri;
     task.headers = line.request.headers;
-    task.created = drawn->moment;
+    task.created = std::chrono::duration_cast<std::chrono::seconds>(drawn->moment).count();
     ask(lane, std::move(task), effects);
     line.phase = Phase::Signing;
 }

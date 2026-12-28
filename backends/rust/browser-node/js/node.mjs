@@ -50,6 +50,9 @@
 //                                             the server refused an accepted envelope for good, by
 //                                             a status asking again does not change; the store
 //                                             let it go, and no page carries it again
+//   { tell: "expired", peer, envelope }       the deadline of an accepted request passed before the
+//                                             server took it in; the store let it go, and no page
+//                                             carries it again
 //   { tell: "joined", incarnation }           an instance: the store took this incarnation, under
 //                                             which what the node keeps is kept from now on
 //   { tell: "fenced", peer, envelopes, values }
@@ -1742,7 +1745,18 @@ class BrowserNode {
       case "held":
         return this.#keepHeld(effect.held);
       case "refused":
-        return this.#refused(effect);
+        return this.#carriedNoMore(effect.envelope, (envelope) => ({
+          tell: "refused",
+          peer: effect.peer,
+          envelope,
+          status: effect.status,
+        }));
+      case "expired":
+        return this.#carriedNoMore(effect.envelope, (envelope) => ({
+          tell: "expired",
+          peer: effect.peer,
+          envelope,
+        }));
       case "unsent": {
         // What the page accepted stays the node's to carry until its server holds it (D6): it
         // goes to the core again, which carries it after the lane's wait. A node that stops
@@ -1792,11 +1806,12 @@ class BrowserNode {
   }
 
   /**
-   * The server refused `envelope` for good (ADR 0181, D13): it is a dead letter. The store lets
-   * the oldest accepted one it is go, so no page carries it again, and once that is written the
-   * node publishes the refusal, once.
+   * The core carries `envelope` no more: the server refused it for good (ADR 0181, D13), or it is
+   * a request whose deadline passed (SCE_MESH.md section 22.4). The store lets the oldest accepted
+   * one it is go, so no page carries it again, and once that is written the node publishes what
+   * `event` makes of its bytes, once.
    */
-  #refused({ peer, envelope, status }) {
+  #carriedNoMore(envelope, event) {
     const bytes = fromBase64(envelope);
     const released = [];
     for (const [number, given] of this.#given) {
@@ -1807,7 +1822,7 @@ class BrowserNode {
     }
     for (const number of released) this.#given.delete(number);
     this.#storeTask(() => this.#store.release(released)).then((done) => {
-      if (done) this.#publish({ tell: "refused", peer, envelope: bytes, status });
+      if (done) this.#publish(event(bytes));
     });
   }
 
@@ -1960,6 +1975,9 @@ class BrowserNode {
           envelope: toBase64(event.envelope),
           status: event.status,
         };
+        break;
+      case "expired":
+        tell = { tell: "expired", peer: event.peer, envelope: toBase64(event.envelope) };
         break;
       case "notified":
         tell = { tell: "notified", peer: event.peer, value: event.value, data: JSON.stringify(event.data) };

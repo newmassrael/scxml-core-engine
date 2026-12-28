@@ -136,7 +136,7 @@ std::vector<std::string> names(const Effect &effect) {
 Https::Drawn drawnWith(const std::string &nonce) {
     Https::Drawn drawn;
     drawn.nonce = nonce;
-    drawn.moment = 1800000000;
+    drawn.moment = 1800000000s;
     return drawn;
 }
 
@@ -221,7 +221,7 @@ TEST(HttpsClientCore, BearerDrawsItsTokenBeforeEachExchange) {
     EXPECT_FALSE(effects[0].task.nonce);
 
     Https::Drawn drawn;
-    drawn.moment = 1800000000;
+    drawn.moment = 1800000000s;
     drawn.authorization = "Bearer first";
     effects = core.step(Input::drew(Lane::Poll, drawn));
     ASSERT_EQ(effects.size(), 1u);
@@ -637,6 +637,34 @@ TEST(HttpsClientCore, AShedSendWaitsAsLongAsItWasAsked) {
     }
 }
 
+// The C++ client's own of a request's deadline (SCE_MESH.md section 22.4): a
+// `bearer` client draws its token with the moment, and once. Red if the core
+// carries a request past its deadline, or asks for a second draw.
+TEST(HttpsClientCore, ABearerClientWithdrawsARequestPastItsDeadlineAndDrawsOnce) {
+    CoreSettings settings = plain();
+    settings.bearer = true;
+    ClientCore core(std::move(settings));
+    MeshEnvelope late = envelope("late", 1);
+    late.deadline_unix_ms = 1800000000000;
+    MeshEnvelope due = envelope("due", 2);
+    due.deadline_unix_ms = 1800000000001;
+    auto effects = sending(core, {late, due});
+    ASSERT_EQ(effects.size(), 1u);
+    ASSERT_TRUE(asks(effects[0], Lane::Send, Task::Kind::Draw));
+    EXPECT_FALSE(effects[0].task.nonce);
+
+    Https::Drawn drawn;
+    drawn.moment = 1800000000s;
+    drawn.authorization = "Bearer first";
+    effects = core.step(Input::drew(Lane::Send, drawn));
+    ASSERT_EQ(effects.size(), 2u);
+    ASSERT_TRUE(tells(effects[0], LinkEvent::Kind::Expired));
+    EXPECT_EQ(effects[0].event.message, bytes(late));
+    ASSERT_TRUE(asks(effects[1], Lane::Send, Task::Kind::Carry));
+    EXPECT_EQ(effects[1].task.request.body, bytes(due));
+    EXPECT_EQ(field(effects[1], "Authorization"), "Bearer first");
+}
+
 // A stop hands back what waits, tells the server lost, ends each lane with no
 // exchange begun at once and the others once their exchange ended, and hands
 // back what is sent after it. Red if stop lets the outbox go untold, or ends
@@ -873,7 +901,7 @@ HttpsExchange refusalGiving(const std::string &value) {
 Effect drawnAndSigned(ClientCore &core, Lane lane) {
     Https::Drawn drawn;
     drawn.nonce = "bm9uY2U";
-    drawn.moment = 1800000000;
+    drawn.moment = 1800000000s;
     const auto sign = core.step(Input::drew(lane, drawn));
     EXPECT_EQ(sign.size(), 1u);
     EXPECT_TRUE(!sign.empty() && asks(sign[0], lane, Task::Kind::Sign));

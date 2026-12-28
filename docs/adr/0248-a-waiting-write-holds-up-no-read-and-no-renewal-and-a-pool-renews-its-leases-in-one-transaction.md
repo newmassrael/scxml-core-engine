@@ -297,7 +297,12 @@ free, as an event for one did already.
 
 - That is `lease_ttl_ms` at most after its holder died, and no time after one that stopped in order. The client is not
   told at once and asks nothing itself: its binding makes the request again after each `Retry-After`, and it is served
-  once the key is free, or ended at the client by its own deadline.
+  once the key is free, or ended at the client by its own deadline. (Amended 2026-12-28.) The deadline ended the request
+  at the client's machine alone: its link went on carrying it with every exchange until the key was free, for an answer
+  nobody waited for. The link withdraws it now (`SCE_MESH.md` section 22.4). It reads its clock before an exchange that
+  would carry a request with a deadline, carries what is past it no more, and says so (`LinkEvent::Expired`), and the
+  request is ended with the deadline's error once, by the link or by the endpoint's clock, whichever comes first. The
+  store of a page lets the request go as it does what its server refused for good.
 - What the client carries beside it is served by its first copy, and the replies leave by the client's other exchange.
   Each copy is carried until the exchange is acknowledged, and what the client sends since is carried with it as far as
   `max_body_bytes` has room.
@@ -551,6 +556,13 @@ Beside the two, in the crates themselves:
   sealed, refused alone (`a_write_the_sealing_store_refuses_leaves_the_others_of_its_batch`, `sce-rust-crypto`); and the
   kind of a batch that failed, told to each of its writes (`a_batch_that_failed_tells_each_write_of_which_kind`,
   `commit.rs`).
+- D5, a deadline that passed, `backends/rust/mesh/src/https/client_core.rs`: a request its server keeps shedding is
+  carried until its deadline and by no exchange after
+  (`a_request_past_its_deadline_is_withdrawn_and_carried_no_more`), and an instance's mark passes it
+  (`an_instances_mark_passes_a_request_withdrawn_past_its_deadline`); `endpoint.rs`: it is answered once, whether the
+  link or the endpoint's clock comes first (`a_request_withdrawn_past_its_deadline_is_answered_once`); `router.rs`:
+  durable receipt holds it no more (`a_request_withdrawn_past_its_deadline_ends_once_and_is_held_no_more`). The C++ core
+  replays the first two from the trace corpus.
 - D5, `backends/rust/mesh/src/pool/tests/exchanges.rs`: a request for a key another process holds is answered by nothing
   while its exchange comes again and once when the key is free, and the request beside it is taken in once
   (`a_request_for_a_key_another_process_holds_is_answered_once_it_is_served`); one refused for good, by the pool or by

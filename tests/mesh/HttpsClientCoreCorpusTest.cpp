@@ -266,7 +266,7 @@ std::optional<Input> inputOf(const Json &written) {
         }
         Https::Drawn what;
         what.nonce = drawn.at("nonce").get<std::string>();
-        what.moment = drawn.at("moment_s").get<std::int64_t>();
+        what.moment = std::chrono::milliseconds(drawn.at("moment_ms").get<std::int64_t>());
         return Input::drew(laneOf(written.at("lane")), what);
     }
     if (kind == "signed") {
@@ -318,6 +318,8 @@ Json eventOf(const LinkEvent &event) {
                     {"message", hexOf(event.message)},
                     {"attempts", attemptsJson(event.attempts)},
                     {"status", event.status}};
+    case LinkEvent::Kind::Expired:
+        return Json{{"kind", "expired"}, {"message", hexOf(event.message)}};
     case LinkEvent::Kind::Lost:
         return Json{{"kind", "lost"}, {"words", event.words}};
     case LinkEvent::Kind::Interrupted:

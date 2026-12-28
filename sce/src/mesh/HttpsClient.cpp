@@ -572,8 +572,8 @@ std::optional<Drawn> drawFor(const ClientHost &host, const ClientConfig &config,
         }
         drawn.nonce = std::move(*text);
     }
-    drawn.moment = static_cast<std::int64_t>(
-        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    drawn.moment =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch());
     // SCE_MESH.md §mesh-22.5: a `bearer` client's Authorization, read before
     // each exchange so a token the host renews is used at once; `install`'s
     // is the core's, and `mtls` and `key` send none.
@@ -870,6 +870,11 @@ void Client::tell(LinkEvent event) {
         raise(std::move(err));
         break;
     }
+    case LinkEvent::Kind::Expired:
+        // The router armed the request's deadline as it sent it, and answers
+        // it at that moment, whether or not the link still held it: a second
+        // word of it would be one too many.
+        break;
     case LinkEvent::Kind::Lost:
     case LinkEvent::Kind::Interrupted:
         if (events_.notReady) {

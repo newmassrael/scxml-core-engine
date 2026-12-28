@@ -236,6 +236,7 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
                 LinkEvent::Addressed(..)
                 | LinkEvent::Unsent(..)
                 | LinkEvent::Refused(..)
+                | LinkEvent::Expired(..)
                 | LinkEvent::Interrupted(..)
                 | LinkEvent::Restarted(_)
                 | LinkEvent::Unauthenticated(..)

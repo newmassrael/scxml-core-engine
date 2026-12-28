@@ -838,6 +838,31 @@ impl Router {
         Ok(())
     }
 
+    /// The link to `peer` withdrew `bytes`, a request past its deadline
+    /// (SCE_MESH.md section 22.4): held until acknowledged under durable
+    /// receipt, it is held no more, so it is not sent again; and where it still
+    /// waits for its answer it ends as [`Self::tick`] ends one at its deadline.
+    /// One that ended before is passed over, as is what is no request.
+    pub fn expired(&mut self, peer: &str, bytes: &[u8]) -> Vec<Effect> {
+        if let Some(out) = self
+            .peers
+            .get_mut(peer)
+            .and_then(|bound| bound.durable_out.as_mut())
+        {
+            out.let_go(bytes);
+        }
+        let wire_id: Option<[u8; 16]> = Envelope::decode(&mut SceCursor::new(bytes))
+            .ok()
+            .and_then(|envelope| envelope.invoke_id.map(Into::into));
+        wire_id
+            .and_then(|wire_id| {
+                let pending = self.requests.retire(&wire_id)?;
+                Some(deadline_exceeded(&wire_id, pending))
+            })
+            .into_iter()
+            .collect()
+    }
+
     /// The binding to `peer` acknowledges by the exchange that carried an envelope, and one
     /// carried `envelopes`: the `https` binding's `200`, which its server answers only once a
     /// durable checkpoint holds what the exchange carried (docs/adr/0109, D10; SCE_MESH.md
@@ -2670,12 +2695,7 @@ impl Router {
             self.requests
                 .expire(now_ms)
                 .into_iter()
-                .map(|(wire_id, pending)| Effect::Fail {
-                    invoke_id: pending.invoke_id,
-                    token: pending.token,
-                    data: rpc::invoke_error_data(RpcStatus::DeadlineExceeded, None, None, &wire_id),
-                    source: None,
-                }),
+                .map(|(wire_id, pending)| deadline_exceeded(&wire_id, pending)),
         );
         // SCE_MESH.md section 10.11: an envelope held for an acknowledgement
         // that has not come within `retry_ms` is sent again, with its id,
@@ -3404,6 +3424,18 @@ impl Ended {
         if !self.unknown.contains(&envelope) {
             self.unknown.push(envelope);
         }
+    }
+}
+
+/// How the request `pending`, sent under the wire id `wire_id`, ends at its
+/// deadline: in `error.invoke` with `deadlineExceeded` and no source, since no
+/// peer answered it (§mesh-10.7.1).
+fn deadline_exceeded(wire_id: &[u8; 16], pending: Pending) -> Effect {
+    Effect::Fail {
+        invoke_id: pending.invoke_id,
+        token: pending.token,
+        data: rpc::invoke_error_data(RpcStatus::DeadlineExceeded, None, None, wire_id),
+        source: None,
     }
 }
 
@@ -6361,6 +6393,39 @@ mod tests {
             to_cloud(closed.peer_ready("cloud", 60)).len(),
             2,
             "a router that is no instance sends what it holds again, its receiver keeping its marks"
+        );
+    }
+
+    /// A request its link withdrew past its deadline ends as its deadline ends one, once, and
+    /// durable receipt holds it no more. Red if `expired` ends it again when it was ended, or
+    /// leaves it held, so that it is sent again.
+    #[test]
+    fn a_request_withdrawn_past_its_deadline_ends_once_and_is_held_no_more() {
+        let mut phone = checkpointed_phone(false);
+        phone.send_durably("cloud", DurableSend::default()).unwrap();
+        assert!(phone.peer_ready("cloud", 0).unwrap().is_empty());
+        asked_of_cloud(&mut phone, WIRE, [1; 16], 10);
+        phone.seal(1, CLOCKS).unwrap();
+        let left = to_cloud(phone.durable(1, 20));
+        let [asked] = left.as_slice() else {
+            panic!("one request leaves, not {left:?}");
+        };
+        assert!(phone.holds_for_durability(), "held until acknowledged");
+
+        let ended = phone.expired("cloud", asked);
+        assert!(
+            matches!(
+                ended.as_slice(),
+                [Effect::Fail { invoke_id, data, source: None, .. }]
+                    if invoke_id == "ask" && data.contains("deadlineExceeded")
+            ),
+            "{ended:?}"
+        );
+        assert!(!phone.awaits_reply(&WIRE));
+        assert!(!phone.holds_for_durability(), "held no more");
+        assert!(
+            phone.expired("cloud", asked).is_empty(),
+            "a request that ended ends no second time"
         );
     }
 

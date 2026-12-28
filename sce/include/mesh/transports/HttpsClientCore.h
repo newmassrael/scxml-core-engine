@@ -181,8 +181,8 @@ struct Drawn {
     /// A fresh nonce, the base64url of Signatures::kNonceBytes random bytes,
     /// when the task asked for one.
     std::string nonce;
-    /// The moment, in seconds since the Unix epoch.
-    std::int64_t moment = 0;
+    /// The moment, since the Unix epoch.
+    std::chrono::milliseconds moment{0};
     /// The Authorization value of a `bearer` client, made of the token its
     /// host gives now; none when the host gives none.
     std::optional<std::string> authorization;
@@ -250,6 +250,10 @@ struct LinkEvent {
         /// with, from which the router counts the refusal and gives it up.
         /// `words` say why.
         Refused,
+        /// `message`, a request whose deadline passed before an exchange the
+        /// server answered took it in: no exchange carries it any more
+        /// (SCE_MESH.md section 22.4). The deadline's own error answers it.
+        Expired,
         /// The client stopped, and what the server holds for it cannot reach
         /// it any more; `words` say so.
         Lost,
@@ -285,7 +289,9 @@ struct LinkEvent {
 struct Task {
     enum class Kind {
         /// Read the moment and, under `bearer`, the token, and draw a nonce
-        /// when `nonce` says so: Input::Kind::Drawn.
+        /// when `nonce` says so, for a request that needs one of them or
+        /// before one is made of what waits, where a request with a deadline
+        /// does: Input::Kind::Drawn.
         Draw,
         /// Make the fields that sign the request of `headers` to
         /// `targetUri`, as made at `created` (seconds since the Unix epoch),
@@ -429,6 +435,10 @@ private:
         /// found too large: it goes again in an exchange of its own, where a
         /// `413` is final.
         bool alone = false;
+        /// The deadline of the request it is, in milliseconds since the Unix
+        /// epoch, past which no exchange carries it
+        /// (LinkEvent::Kind::Expired); none for an envelope that has none.
+        std::optional<std::uint64_t> deadline;
     };
 
     /// Where a request's acknowledgement stood: the highest number handed on
@@ -494,6 +504,9 @@ private:
         Idle,
         /// It waits for Input::Kind::Woken.
         Waiting,
+        /// It waits for Input::Kind::Drawn, by whose moment what is past its
+        /// deadline is withdrawn before an exchange is made of what waits.
+        Reading,
         /// It waits for Input::Kind::Drawn, which its request needs.
         Drawing,
         /// It waits for Input::Kind::Signed, which its request needs.
@@ -537,9 +550,24 @@ private:
     void transmit(Message message, RetryAttempts attempts, std::vector<Effect> &effects);
     void wake(Lane lane, std::vector<Effect> &effects);
     void stop(std::vector<Effect> &effects);
+    /// Begin the lane's next exchange: at once, or once the moment is read
+    /// where a request with a deadline waits, so that what is past its
+    /// deadline is carried by none.
     void begin(Lane lane, std::vector<Effect> &effects);
+    /// Whether what waits to be carried has to be judged by the moment first.
+    bool readsTheMoment() const;
+    /// Withdraw what waits and whose deadline is at or before `moment`: a
+    /// request nobody waits for any more, which each exchange until its server
+    /// took it in would carry again. The router is told each, and the
+    /// low-water mark may pass it.
+    void withdrawExpired(std::chrono::milliseconds moment, std::vector<Effect> &effects);
+    /// Make the lane's next exchange, if it has one to make, with `read`, what
+    /// was drawn as the moment was read; none when it was not read.
+    void make(Lane lane, const std::optional<Drawn> *read, std::vector<Effect> &effects);
     std::vector<Pending> takeOutbox();
     void takeDrawn(Lane lane, std::optional<Drawn> drawn, std::vector<Effect> &effects);
+    /// Go on with the request the lane made and what was drawn for it.
+    void draw(Lane lane, const std::optional<Drawn> &drawn, std::vector<Effect> &effects);
     void takeSigned(Lane lane, std::optional<std::vector<HttpsHeader>> fields, std::vector<Effect> &effects);
     void takeAnswer(Lane lane, const HttpsExchange &answer, std::vector<Effect> &effects);
     /// Take the lane out of its phase, and the exchange it began out of it.

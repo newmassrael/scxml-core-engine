@@ -15,8 +15,8 @@
 //! * `{"count": "<label>"}`: an exchange, by the status its server answered (docs/adr/0109,
 //!   D16), as the label of `ExchangeOutcome`.
 //! * `{"tell": "ready" | "restarted", "peer"}`, `{"tell": "lost" | "interrupted" |
-//!   "unauthenticated", "peer", "words"}`, `{"tell": "arrived" | "unsent", "peer", "envelope"}`,
-//!   `{"tell": "refused", "peer", "envelope", "status"}`, `{"tell": "carried" | "fenced",
+//!   "unauthenticated", "peer", "words"}`, `{"tell": "arrived" | "unsent" | "expired", "peer",
+//!   "envelope"}`, `{"tell": "refused", "peer", "envelope", "status"}`, `{"tell": "carried" | "fenced",
 //!   "peer", "envelopes"}`, `{"tell": "notified", "peer", "value", "data"}` (the value as JSON
 //!   text, read under the record its settings give it) and `{"tell": "unsubscribed", "peer",
 //!   "value", "words"}`: a [`LinkEvent`], each envelope in standard base64.
@@ -950,6 +950,9 @@ fn told(event: LinkEvent) -> Value {
             "envelope": STANDARD.encode(envelope),
             "status": status,
         }),
+        LinkEvent::Expired(peer, envelope) => {
+            json!({ "tell": "expired", "peer": peer, "envelope": STANDARD.encode(envelope) })
+        }
         LinkEvent::Lost(peer, words) => json!({ "tell": "lost", "peer": peer, "words": words }),
         LinkEvent::Interrupted(peer, words) => {
             json!({ "tell": "interrupted", "peer": peer, "words": words })

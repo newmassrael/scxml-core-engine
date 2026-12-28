@@ -1095,6 +1095,14 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         self.router.carried(peer, envelopes);
     }
 
+    /// The link to `peer` withdrew the request `bytes` past its deadline, which no
+    /// exchange carries again: it ends as its deadline ends it ([`Self::tick`]),
+    /// once, whichever of the two comes first ([`Router::expired`]).
+    pub fn peer_expired(&mut self, peer: &str, bytes: &[u8]) {
+        let effects = self.router.expired(peer, bytes);
+        self.apply(Ok(effects));
+    }
+
     /// Every envelope to `peer` takes a place in `window` first (see
     /// [`Router::bound_window`]): an `https` server's outbox (docs/adr/0109,
     /// D10).
@@ -2298,6 +2306,59 @@ mod tests {
             "{ended:?}"
         );
         assert!(!ecu.awaits_reply(&wire));
+    }
+
+    /// SCE_MESH.md section 22.4: a request its link withdrew past its deadline ends with the
+    /// deadline's own error, once, whether the link or the endpoint's clock comes first. Red if
+    /// `deliver` passes the withdrawal over, or either of the two ends a request the other ended.
+    #[test]
+    fn a_request_withdrawn_past_its_deadline_is_answered_once() {
+        use crate::link::{deliver, LinkEvent};
+
+        for link_first in [true, false] {
+            let mut ecu = endpoint("ecu", "hmi", None);
+            let mut params = std::collections::HashMap::new();
+            params.insert(
+                crate::rpc::MESH_EVENT_PARAM.to_string(),
+                vec!["service.request.force".to_string()],
+            );
+            params.insert(
+                crate::rpc::MESH_DEADLINE_PARAM.to_string(),
+                vec!["50".to_string()],
+            );
+            let started = ecu.invoke(&HostInvokeRequest {
+                processor_type: MESH_RPC_INVOKE_TYPE.to_string(),
+                invoke_id: "ask".to_string(),
+                src: "#hmi".to_string(),
+                params,
+                token: 1,
+                ..HostInvokeRequest::default()
+            });
+            assert!(started.refusal.is_none(), "{started:?}");
+            let (_, request) = ecu.transport.sent.pop().unwrap();
+            let withdrawn = LinkEvent::Expired("hmi".to_string(), request);
+
+            if link_first {
+                deliver(&mut ecu, withdrawn);
+                ecu.environment.now = 50;
+                ecu.tick();
+            } else {
+                ecu.environment.now = 50;
+                ecu.tick();
+                deliver(&mut ecu, withdrawn);
+            }
+            let ended: Vec<EngineCall> = ecu.take_calls();
+            assert!(
+                matches!(
+                    ended.as_slice(),
+                    [EngineCall::EndInvoke { invoke_id, failed: true, data, source: None, .. }]
+                        if invoke_id == "ask" && data.contains("deadlineExceeded")
+                ),
+                "{ended:?}"
+            );
+            assert!(ecu.is_quiet());
+            assert!(ecu.take_host_errors().is_empty());
+        }
     }
 
     #[test]

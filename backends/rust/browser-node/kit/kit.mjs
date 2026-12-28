@@ -91,6 +91,15 @@ function noteOf(tag) {
   return Uint8Array.from([0xa6, 0x00, 0x50, ...id, 0x01, ...text("phone"), 0x02, ...text("note"), ...tail]);
 }
 
+/**
+ * `noteOf(tag)` with a deadline a millisecond after the Unix epoch, which has passed: its
+ * `deadline_unix_ms`, key 12, the last entry of its map of seven.
+ */
+function overdue(tag) {
+  const note = noteOf(tag);
+  return Uint8Array.from([0xa7, ...note.subarray(1), 0x0c, 0x01]);
+}
+
 /** The id of an envelope of `noteOf`: the first entry of its map, numbered or not. */
 function idOf(bytes) {
   return bytes.subarray(3, 19);
@@ -467,6 +476,32 @@ const CASES = [
       } finally {
         await next.node.close();
       }
+    },
+  },
+  {
+    // SCE_MESH.md section 22.4: a request whose deadline passed before its server took it in is
+    // withdrawn: the store lets it go, the node publishes it once, and no page carries it.
+    name: "a request past its deadline leaves the store",
+    async run(env) {
+      const own = unique(env);
+      const first = await speaking(env, own);
+      const late = overdue(8);
+      try {
+        await first.node.accept(late);
+        const expired = await first.seen.until(is("expired"), "withdrawal");
+        check(
+          expired.envelope !== undefined && same(expired.envelope, late),
+          `the withdrawal published is ${JSON.stringify(expired)}`,
+        );
+        check((await outboxOf(env, own)).length === 0, "the store still holds a request past its deadline");
+        const after = envelopeOf(9);
+        await first.node.accept(after);
+        await first.seen.until(arrivedAs(after), "echo of what was accepted after the withdrawal");
+      } finally {
+        await first.node.close();
+      }
+      check(first.seen.events.filter(is("expired")).length === 1, "the withdrawal was published twice");
+      check(!first.seen.events.some(arrivedAs(late)), "a request past its deadline was carried");
     },
   },
   {

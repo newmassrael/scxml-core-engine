@@ -716,6 +716,7 @@ pub fn link_event(tell: &str) -> Result<Option<LinkEvent>, PageError> {
                 status,
             )
         }
+        "expired" => LinkEvent::Expired(text("peer")?, bytes(&text("envelope")?)?),
         "carried" => LinkEvent::Carried(text("peer")?, envelopes()?),
         "fenced" => LinkEvent::Fenced(text("peer")?, envelopes()?),
         "notified" => LinkEvent::Notified(text("peer")?, text("value")?, text("data")?),
@@ -899,6 +900,10 @@ mod tests {
                 Attempts::default(),
                 404
             ))
+        );
+        assert_eq!(
+            told(json!({ "tell": "expired", "peer": "kit", "envelope": "AQ==" })),
+            Some(LinkEvent::Expired("kit".to_string(), alloc::vec![1]))
         );
         assert_eq!(
             told(json!({ "tell": "lost", "peer": "kit", "words": "gone" })),

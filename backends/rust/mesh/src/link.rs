@@ -47,6 +47,12 @@ pub enum LinkEvent {
     /// Under durable receipt the envelope is a dead letter besides, held no more
     /// ([`Endpoint::peer_refused`]).
     Refused(String, Vec<u8>, Attempts, u16),
+    /// A request queued for `peer` whose deadline passed before an exchange that `peer` answered
+    /// took it in: the HTTPS client carries it no more (SCE_MESH.md section 22.4). Whether an
+    /// exchange before took effect is not known, as of any request its deadline ended. The endpoint
+    /// ends the request with the deadline's error, unless it did already
+    /// ([`Endpoint::peer_expired`]).
+    Expired(String, Vec<u8>),
     /// The link to `peer` closed, failed, or stopped answering; the words say which. What `peer`
     /// held for this machine cannot reach it any more, so a request waiting on `peer` is lost.
     Lost(String, String),
@@ -181,6 +187,7 @@ pub fn deliver<T: Transport, E: Environment>(endpoint: &mut Endpoint<T, E>, even
         LinkEvent::Refused(peer, bytes, attempts, status) => {
             endpoint.peer_refused(&peer, bytes, attempts, alloc::format!("HTTP {status}"));
         }
+        LinkEvent::Expired(peer, bytes) => endpoint.peer_expired(&peer, &bytes),
         LinkEvent::Lost(peer, _) => endpoint.peer_not_ready(&peer),
         LinkEvent::Interrupted(peer, _) => endpoint.peer_interrupted(&peer),
         LinkEvent::Restarted(peer) => endpoint.peer_restarted(&peer),

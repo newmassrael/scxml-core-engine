@@ -33,6 +33,11 @@
 //! credential, sent again one envelope to an exchange after a body too large, or refused for good
 //! ([`LinkEvent::Refused`]), each envelope with the attempts it was transmitted with.
 //!
+//! **A request's deadline** (docs/adr/0248, D5, the amendment of 2026-12-28). Before the send lane
+//! makes an exchange while a request with a deadline waits, it asks for the moment
+//! ([`Task::Draw`]), and what is at or past its deadline is told ([`LinkEvent::Expired`]) and
+//! carried by no exchange. The moment is in the trace, in the [`Drawn`] that says it.
+//!
 //! **An instance of an open machine** (docs/adr/0113, D4 and D5; docs/formal/OpenInstances.tla).
 //! A client whose URL names the pair `<machine>/<instance>` joins before it carries anything: the
 //! poll lane's exchange is a join, which names no incarnation and carries a nonce, the same one
@@ -301,16 +306,22 @@ pub(super) struct Transmission {
     /// An exchange of several envelopes carried it in a body its server found too large: it goes
     /// again in an exchange of its own, where a `413` is final.
     pub(super) alone: bool,
+    /// The deadline of the request it is (`deadline_unix_ms`), in milliseconds since the Unix
+    /// epoch, past which no exchange carries it ([`LinkEvent::Expired`]); none for an envelope
+    /// that has none.
+    pub(super) deadline: Option<u64>,
 }
 
 impl Transmission {
     /// `message`, transmitted with the attempts made to send it before.
     pub(super) fn new(message: Vec<u8>, attempts: Attempts) -> Self {
+        let deadline = deadline_of(&message);
         Transmission {
             message,
             attempts,
             credential_refused: false,
             alone: false,
+            deadline,
         }
     }
 }
@@ -381,8 +392,8 @@ pub(super) enum Effect {
 /// What a lane needs done, and the [`Input`] that says it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Task {
-    /// Draw a nonce and read the moment, for a request that is verified against or signed:
-    /// [`Input::Drawn`].
+    /// Draw a nonce and read the moment, for a request that is verified against or signed, or before
+    /// one is made of what waits, where a request with a deadline does: [`Input::Drawn`].
     Draw,
     /// Make the fields that sign the request of `method` and of these `headers` to `target_uri`, as
     /// made at `created` (seconds since the Unix epoch): [`Input::Signed`].
@@ -520,10 +531,21 @@ struct Membership {
 /// it is an envelope that carries one. A message is a link frame (SCE_MESH.md section 22.2), and
 /// bytes that are no frame are read as they are.
 fn number_of(message: &[u8]) -> Option<u64> {
+    field_of(message, |envelope| envelope.sequence_no)
+}
+
+/// The deadline of the envelope `message` carries (`deadline_unix_ms`), when it is an envelope that
+/// has one, read as [`number_of`] reads its number.
+fn deadline_of(message: &[u8]) -> Option<u64> {
+    field_of(message, |envelope| envelope.deadline_unix_ms)
+}
+
+/// What `field` reads of the envelope `message` carries.
+fn field_of(message: &[u8], field: impl Fn(&Envelope<'_>) -> Option<u64>) -> Option<u64> {
     let envelope = frame::unframe(message).map_or(message, |unframed| unframed.envelope);
     Envelope::decode(&mut SceCursor::new(envelope))
         .ok()
-        .and_then(|envelope| envelope.sequence_no)
+        .and_then(|envelope| field(&envelope))
 }
 
 /// The value a message of a response carries (docs/adr/0152, D4), read as its frame's envelope:
@@ -595,6 +617,9 @@ enum Phase {
     Idle,
     /// It waits for [`Input::Woken`].
     Waiting,
+    /// It waits for [`Input::Drawn`], by whose moment what is past its deadline is withdrawn
+    /// before an exchange is made of what waits ([`ClientCore::reads_the_moment`]).
+    Reading,
     /// It waits for [`Input::Drawn`], which this request needs.
     Drawing(Exchange, HttpsRequest),
     /// It waits for [`Input::Signed`], which this request needs.
@@ -644,6 +669,13 @@ impl LaneState {
             asked_to_wait: false,
         }
     }
+}
+
+/// Whether the moment was read before an exchange was made, and with what was drawn beside it,
+/// which the exchange uses where it needs it.
+enum Moment {
+    Unread,
+    Read(Option<Drawn>),
 }
 
 /// What an exchange's outcome asks of the lane that made it.
@@ -914,7 +946,8 @@ impl ClientCore {
             let over = match self.lane(lane).phase {
                 Phase::Idle => true,
                 Phase::Waiting => !leaves,
-                Phase::Drawing(..)
+                Phase::Reading
+                | Phase::Drawing(..)
                 | Phase::Signing(..)
                 | Phase::InFlight(_)
                 | Phase::Keeping(_)
@@ -938,8 +971,57 @@ impl ClientCore {
     /// One that has a person, or is to have one, does on the send lane what is about them first
     /// ([`Self::next_of_person`]), and joins for nobody only where it may
     /// ([`Self::joins_for_nobody`]).
+    ///
+    /// Where a request with a deadline waits, the lane reads the moment first, and what is past its
+    /// deadline is carried by no exchange ([`Self::withdraw_expired`]).
     fn begin(&mut self, lane: Lane, effects: &mut Vec<Effect>) {
         self.lane(lane).asked_to_wait = false;
+        if lane == Lane::Send && self.reads_the_moment() {
+            self.lane(lane).phase = Phase::Reading;
+            effects.push(Effect::Ask(lane, Task::Draw));
+            return;
+        }
+        self.make(lane, Moment::Unread, effects);
+    }
+
+    /// Whether what waits to be carried has to be judged by the moment first.
+    fn reads_the_moment(&self) -> bool {
+        self.outbox
+            .iter()
+            .any(|transmission| transmission.deadline.is_some())
+    }
+
+    /// Withdraw what waits and whose deadline is at or before `moment`: a request that nobody waits
+    /// for any more, which each exchange until its server took it in would carry again. Its host is
+    /// told each, and answers it with the deadline's error unless it did ([`LinkEvent::Expired`]).
+    /// Its answer is no more an answer the instance has not, so the low-water mark may pass it.
+    fn withdraw_expired(&mut self, moment: Duration, effects: &mut Vec<Effect>) {
+        let now = u64::try_from(moment.as_millis()).unwrap_or(u64::MAX);
+        let (expired, waiting): (VecDeque<Transmission>, VecDeque<Transmission>) =
+            mem::take(&mut self.outbox)
+                .into_iter()
+                .partition(|transmission| {
+                    transmission
+                        .deadline
+                        .is_some_and(|deadline| deadline <= now)
+                });
+        self.outbox = waiting;
+        for Transmission { message, .. } in expired {
+            if let Some(membership) = self.membership.as_mut() {
+                membership.uncovered.retain(|envelope| *envelope != message);
+            }
+            if let Some(envelope) = told_of(message) {
+                effects.push(Effect::Tell(LinkEvent::Expired(
+                    self.settings.server.clone(),
+                    envelope,
+                )));
+            }
+        }
+    }
+
+    /// Make the lane's next exchange, if it has one to make, with what was drawn as the `moment`
+    /// was read.
+    fn make(&mut self, lane: Lane, moment: Moment, effects: &mut Vec<Effect>) {
         let Some(asked) = self.next_asked(lane) else {
             if self.stopped {
                 self.end(lane, effects);
@@ -1066,11 +1148,16 @@ impl ClientCore {
         // other; a client of the `key` authenticator signs the request over its body's digest.
         // A join carries a nonce whatever the binding, which its offer is kept for (docs/adr/0113,
         // D4).
-        if self.settings.verify.is_some() || self.settings.signs || asked.joins() {
-            self.lane(lane).phase = Phase::Drawing(exchange, request);
-            effects.push(Effect::Ask(lane, Task::Draw));
-        } else {
+        if !(self.settings.verify.is_some() || self.settings.signs || asked.joins()) {
             self.carry(lane, exchange, request, effects);
+            return;
+        }
+        match moment {
+            Moment::Read(drawn) => self.draw(lane, exchange, request, drawn, effects),
+            Moment::Unread => {
+                self.lane(lane).phase = Phase::Drawing(exchange, request);
+                effects.push(Effect::Ask(lane, Task::Draw));
+            }
         }
     }
 
@@ -1143,16 +1230,33 @@ impl ClientCore {
         carried
     }
 
-    /// The nonce and the moment the lane's request needs. A request they could not be drawn for
-    /// ends as a failure at the transport.
+    /// The nonce and the moment: for the request the lane made, or for the one it makes now that
+    /// what is past its deadline is withdrawn.
     fn take_drawn(&mut self, lane: Lane, drawn: Option<Drawn>, effects: &mut Vec<Effect>) {
-        let (exchange, mut request) = match self.leave(lane) {
-            Phase::Drawing(exchange, request) => (exchange, request),
-            other => {
-                self.lane(lane).phase = other;
-                return;
+        match self.leave(lane) {
+            Phase::Drawing(exchange, request) => {
+                self.draw(lane, exchange, request, drawn, effects);
             }
-        };
+            Phase::Reading => {
+                if let Some(drawn) = &drawn {
+                    self.withdraw_expired(drawn.moment, effects);
+                }
+                self.make(lane, Moment::Read(drawn), effects);
+            }
+            other => self.lane(lane).phase = other,
+        }
+    }
+
+    /// Go on with `request` and what was `drawn` for it. A request it could not be drawn for ends
+    /// as a failure at the transport.
+    fn draw(
+        &mut self,
+        lane: Lane,
+        exchange: Exchange,
+        mut request: HttpsRequest,
+        drawn: Option<Drawn>,
+        effects: &mut Vec<Effect>,
+    ) {
         let Some(Drawn { nonce, moment }) = drawn else {
             let failure = HttpsFailure::Other("the random source could not be read".to_string());
             self.settle(lane, exchange, Err(failure), effects);
@@ -2167,15 +2271,27 @@ mod tests {
         Input::Transmitted(Transmission::new(message, Attempts::default()))
     }
 
+    /// The moment [`drawn`] reads, in milliseconds since the Unix epoch.
+    const MOMENT_MS: u64 = 1_700_000_000_900;
+
     /// A nonce and a moment drawn for a request of `lane`.
     fn drawn(lane: Lane, nonce: &str) -> Input {
+        drawn_at(lane, nonce, MOMENT_MS)
+    }
+
+    /// [`drawn`], at `moment_ms`.
+    fn drawn_at(lane: Lane, nonce: &str, moment_ms: u64) -> Input {
         Input::Drawn(
             lane,
             Some(Drawn {
                 nonce: nonce.to_string(),
-                moment: Duration::from_millis(1_700_000_000_900),
+                moment: Duration::from_millis(moment_ms),
             }),
         )
+    }
+
+    fn expired(envelope: &[u8]) -> Effect {
+        told(LinkEvent::Expired("cloud".to_string(), envelope.to_vec()))
     }
 
     fn told(event: LinkEvent) -> Effect {
@@ -2359,6 +2475,128 @@ mod tests {
             ],
             "the third in a row, on the backoff"
         );
+    }
+
+    /// A request of `phone` numbered `number` that waits for its answer until `deadline`, in
+    /// milliseconds since the Unix epoch.
+    fn asking_until(number: u8, deadline: u64) -> Vec<u8> {
+        use crate::generated::pattern_kind::PatternKind;
+        use crate::generated::payload_codec::PayloadCodec;
+        use crate::router::within;
+        Envelope {
+            id: (&[number; 16]).into(),
+            source: within("phone").unwrap(),
+            event_type: within("ask").unwrap(),
+            pattern: PatternKind::RpcRequest,
+            datacontenttype: PayloadCodec::None,
+            invoke_id: Some((&[number; 16]).into()),
+            deadline_unix_ms: Some(deadline),
+            sequence_no: Some(u64::from(number)),
+            ..Envelope::new()
+        }
+        .encode_to_vec()
+    }
+
+    /// SCE_MESH.md section 22.4: a request its server keeps shedding is carried until its deadline
+    /// and by no exchange after, and its host is told of it once. The moment is read again before
+    /// each exchange while a request with a deadline waits, and not read where none does. Red if
+    /// `begin` carries a request past its deadline, or withdraws one before it.
+    #[test]
+    fn a_request_past_its_deadline_is_withdrawn_and_carried_no_more() {
+        let mut core = ready(settings());
+        let asked = asking_until(1, MOMENT_MS + 1);
+        let sent = |body: &[u8]| carry(Lane::Send, request(0, Some(EPOCH), 0, body));
+        let reads = || Effect::Ask(Lane::Send, Task::Draw);
+        core.step(transmitted(asked.clone()));
+        core.step(transmitted(alloc::vec![2]));
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [reads()]);
+        assert_eq!(
+            core.step(drawn(Lane::Send, "n1")),
+            [sent(&[asked.as_slice(), &[2]].concat())],
+            "a millisecond is left"
+        );
+        assert_eq!(
+            core.step(answered(Lane::Send, status(503, &[("Retry-After", "2")]))),
+            [
+                counted(ExchangeOutcome::ServiceUnavailable),
+                wait_ms(Lane::Send, 2000),
+            ]
+        );
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [reads()]);
+        assert_eq!(
+            core.step(drawn_at(Lane::Send, "n2", MOMENT_MS + 1)),
+            [expired(&asked), sent(&[2])],
+            "what waited beside it goes on"
+        );
+        assert_eq!(
+            core.step(answered(Lane::Send, status(503, &[("Retry-After", "2")]))),
+            [
+                counted(ExchangeOutcome::ServiceUnavailable),
+                wait_ms(Lane::Send, 2000),
+            ]
+        );
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [sent(&[2])]);
+    }
+
+    /// A lane whose every request is past its deadline makes no exchange and waits for the next
+    /// that is transmitted; one stopped as it read the moment ends once it is read, with what
+    /// waited handed back at the stop; and a moment that could not be read withdraws nothing. Red
+    /// if `take_drawn` carries an empty exchange, or leaves the lane where it was.
+    #[test]
+    fn a_lane_that_read_the_moment_rests_ends_or_goes_on() {
+        let late = asking_until(1, MOMENT_MS);
+        let reads = || Effect::Ask(Lane::Send, Task::Draw);
+        let mut core = ready(settings());
+        core.step(transmitted(late.clone()));
+        assert_eq!(core.step(Input::Woken(Lane::Send)), [reads()]);
+        assert_eq!(core.step(drawn(Lane::Send, "n1")), [expired(&late)]);
+        assert_eq!(
+            core.step(transmitted(alloc::vec![2])),
+            [wait_ms(Lane::Send, 0)],
+            "the lane rests"
+        );
+
+        let mut core = ready(settings());
+        core.step(transmitted(late.clone()));
+        core.step(Input::Woken(Lane::Send));
+        assert_eq!(core.step(Input::Stop), [unsent(&late), lost()]);
+        assert_eq!(
+            core.step(drawn(Lane::Send, "n1")),
+            [Effect::Ask(Lane::Send, Task::Stop)]
+        );
+
+        let mut core = ready(settings());
+        core.step(transmitted(late.clone()));
+        core.step(Input::Woken(Lane::Send));
+        assert_eq!(
+            core.step(Input::Drawn(Lane::Send, None)),
+            [carry(Lane::Send, request(0, Some(EPOCH), 0, &late))]
+        );
+    }
+
+    /// A client that signs draws once for an exchange before which it read the moment: the nonce
+    /// drawn with it is the request's. Red if `make` asks for a second.
+    #[test]
+    fn a_client_that_signs_draws_once_for_an_exchange_it_read_the_moment_for() {
+        let mut core = ClientCore::new(signing());
+        core.step(Input::Started);
+        core.step(transmitted(asking_until(1, MOMENT_MS + 1)));
+        assert_eq!(
+            core.step(Input::Woken(Lane::Send)),
+            [Effect::Ask(Lane::Send, Task::Draw)]
+        );
+        let effects = core.step(drawn(Lane::Send, "n1"));
+        let [Effect::Ask(
+            Lane::Send,
+            Task::Sign {
+                headers, created, ..
+            },
+        )] = effects.as_slice()
+        else {
+            panic!("the request is signed next, not {effects:?}");
+        };
+        assert_eq!(field_value(headers, NONCE_HEADER), Some("n1".to_string()));
+        assert_eq!(*created, 1_700_000_000);
     }
 
     /// RFC 9110 section 15.5.14: a `413` says the body was larger than the server takes, not that
@@ -3552,6 +3790,26 @@ mod tests {
         core
     }
 
+    /// The low-water mark of an instance passes a request that was withdrawn past its deadline,
+    /// whose answer it no longer waits for. Red if `withdraw_expired` leaves it among what no
+    /// `200` covered: the mark would stand below it as long as the incarnation does.
+    #[test]
+    fn an_instances_mark_passes_a_request_withdrawn_past_its_deadline() {
+        let mut core = joined();
+        let late = asking_until(1, MOMENT_MS);
+        let two = numbered(2);
+        core.step(transmitted(late.clone()));
+        core.step(transmitted(two.clone()));
+        core.step(Input::Woken(Lane::Send));
+        assert_eq!(
+            core.step(drawn(Lane::Send, "n2")),
+            [
+                expired(&late),
+                carry(Lane::Send, under(7, 2, None, 0, &two)),
+            ]
+        );
+    }
+
     /// docs/adr/0113, D4 and D5, and docs/formal/OpenInstances.tla, `CJoin`, `COffer` and
     /// `CSend`: an instance joins first, with a nonce whatever the binding, carrying nothing and
     /// asking for no hold, while what it transmits waits; it takes the incarnation the join is
@@ -3928,7 +4186,7 @@ mod tests {
     /// The tests above that drive the core by its steps alone, each a scenario of the trace corpus
     /// (docs/adr/0181, D7). One that reads what the core holds between steps
     /// (`take`, `at`) drives no step and is none of them.
-    const SCENARIOS: [(&str, fn()); 32] = [
+    const SCENARIOS: [(&str, fn()); 36] = [
         (
             "a_poll_is_held_and_the_next_acknowledges_what_it_brought",
             a_poll_is_held_and_the_next_acknowledges_what_it_brought,
@@ -3940,6 +4198,22 @@ mod tests {
         (
             "a_shed_exchange_goes_again_in_order_after_the_wait_it_is_asked",
             a_shed_exchange_goes_again_in_order_after_the_wait_it_is_asked,
+        ),
+        (
+            "a_request_past_its_deadline_is_withdrawn_and_carried_no_more",
+            a_request_past_its_deadline_is_withdrawn_and_carried_no_more,
+        ),
+        (
+            "a_lane_that_read_the_moment_rests_ends_or_goes_on",
+            a_lane_that_read_the_moment_rests_ends_or_goes_on,
+        ),
+        (
+            "a_client_that_signs_draws_once_for_an_exchange_it_read_the_moment_for",
+            a_client_that_signs_draws_once_for_an_exchange_it_read_the_moment_for,
+        ),
+        (
+            "an_instances_mark_passes_a_request_withdrawn_past_its_deadline",
+            an_instances_mark_passes_a_request_withdrawn_past_its_deadline,
         ),
         (
             "an_envelope_is_handed_back_with_the_attempts_it_was_transmitted_with",

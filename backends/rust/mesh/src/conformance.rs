@@ -648,6 +648,7 @@ impl Watched {
             | LinkEvent::Addressed(named, _, _)
             | LinkEvent::Unsent(named, _, _)
             | LinkEvent::Refused(named, _, _, _)
+            | LinkEvent::Expired(named, _)
             | LinkEvent::Carried(named, _)
             | LinkEvent::Fenced(named, _)
             | LinkEvent::Notified(named, _, _)
