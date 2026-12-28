@@ -41,12 +41,13 @@ crate-type = ["staticlib"]
 
 [dependencies]
 sce-rust-runtime = { path = "../../runtime", default-features = false }
-sce-nostd-build-probe = { path = "../nostd-build" }
+# The first machine of the image with `history-and-parallel`, which is the
+# default.
+sce-nostd-build-probe = { path = "../nostd-build", optional = true }
 # The second machine of the image, linked only with `second-machine`. A
 # different document from the first, so nothing of one can stand for the other.
 sce-nostd-queue-size-machine = { path = "../nostd-queue-size/machine", optional = true }
-# The first machine of the image with `plain-documents`, in place of the
-# `<parallel>` and `<history>` one.
+# The first machine of the image with `plain-documents`, in place of that one.
 sce-nostd-plain-machine = { path = "plain-machine", optional = true }
 # The two machines of the image with `compiled-documents`, documents of the
 # compiled class (docs/adr/0159), in place of the first and second above.
@@ -54,6 +55,13 @@ sce-nostd-compiled-machine = { path = "compiled-machine", optional = true }
 sce-nostd-compiled-second = { path = "compiled-second", optional = true }
 
 [features]
+# The first machine of an image, which is one of three documents: the
+# `<parallel>` with two `<history>` here, or that of `plain-documents` or
+# `compiled-documents` below. A build that asks for one of those two says
+# `--no-default-features`, so it compiles the machines its image links and no
+# other.
+default = ["history-and-parallel"]
+history-and-parallel = ["dep:sce-nostd-build-probe"]
 # A pass-through so the gate can weigh the same engine twice — once reporting
 # its refusals, once not — and state what the report costs instead of guessing.
 # Feature unification makes enabling it here enough for the whole graph. Off by

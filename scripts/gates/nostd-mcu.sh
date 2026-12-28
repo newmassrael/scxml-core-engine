@@ -568,7 +568,7 @@ part_diagnostics_off() {
 # its documents fix their microsteps' sets, for no general walk (docs/adr/0125).
 part_plain_documents() {
     sce_footprint_weigh "plain documents" "$MACHINE_BYTES_PLAIN" "$CORE_BYTES_PLAIN" absent absent \
-        "$STACK_ROOTS_PLAIN" "$STACK_BYTES_PLAIN" --features plain-documents
+        "$STACK_ROOTS_PLAIN" "$STACK_BYTES_PLAIN" --no-default-features --features plain-documents
 }
 
 # A program whose documents are of the compiled class (docs/adr/0159), weighed in its two forms on the
@@ -637,12 +637,12 @@ part_compiled_documents() {
     read -r tables_one tables_machine < <(
         sce_footprint_form "compiled documents, tables" "$IMAGE_BYTES_COMPILED_TABLES" \
             "$MACHINE_BYTES_COMPILED_TABLES" linked "$STACK_ROOTS_COMPILED_TABLES" \
-            "$STACK_BYTES_COMPILED_TABLES" compiled-second-machine --features compiled-documents
+            "$STACK_BYTES_COMPILED_TABLES" compiled-second-machine --no-default-features --features compiled-documents
     ) || sce_gate_fail "MCU compiled documents, tables form"
     read -r compiled_one compiled_machine < <(
         sce_footprint_form "compiled documents, bodies" "$IMAGE_BYTES_COMPILED_FORM" \
             "$MACHINE_BYTES_COMPILED_FORM" absent "$STACK_ROOTS_COMPILED_FORM" \
-            "$STACK_BYTES_COMPILED_FORM" compiled-second-machine --features compiled-form
+            "$STACK_BYTES_COMPILED_FORM" compiled-second-machine --no-default-features --features compiled-form
     ) || sce_gate_fail "MCU compiled documents, compiled form"
     [[ "$tables_one$compiled_one" =~ ^[0-9]+$ ]] || sce_gate_fail "MCU compiled documents gave no figure"
     (( STACK_BYTES_COMPILED_FORM <= STACK_BYTES_COMPILED_TABLES )) \

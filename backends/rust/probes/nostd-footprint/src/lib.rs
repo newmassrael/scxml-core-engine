@@ -30,16 +30,26 @@
 #[cfg(not(feature = "compiled-documents"))]
 use sce_rust_runtime::Engine;
 
-#[cfg(all(feature = "plain-documents", feature = "compiled-documents"))]
+#[cfg(any(
+    all(feature = "history-and-parallel", feature = "plain-documents"),
+    all(feature = "history-and-parallel", feature = "compiled-documents"),
+    all(feature = "plain-documents", feature = "compiled-documents"),
+    not(any(
+        feature = "history-and-parallel",
+        feature = "plain-documents",
+        feature = "compiled-documents"
+    ))
+))]
 compile_error!(
-    "`plain-documents` and `compiled-documents` each name the image's machines; ask for one"
+    "`history-and-parallel`, the default, `plain-documents` and `compiled-documents` each name \
+     the image's first machine; ask for one, the last two with `--no-default-features`"
 );
 
 // The first machine: a `<parallel>` with two `<history>`, or with
 // `plain-documents` one with neither (docs/adr/0066, decision 4). The image
 // links only the one named here. With `compiled-documents` the image's
 // machines are the ones `compiled_documents` below names instead.
-#[cfg(not(any(feature = "plain-documents", feature = "compiled-documents")))]
+#[cfg(feature = "history-and-parallel")]
 use sce_nostd_build_probe::{
     ParallelHistoryProbeEvent as FirstEvent, ParallelHistoryProbePolicy as FirstPolicy,
 };
