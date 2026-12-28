@@ -10,15 +10,15 @@
 //!
 //! The configuration is
 //! `sce-build/tests/fixtures/test_profile/codec_reference/codec_reference_configuration.scxml`,
-//! generated into `src/integration/static_datamodel/` (the crate's build script,
-//! tree `rust-static-datamodel`). The reference is read as
+//! generated into the module `static_datamodel` (the build script of
+//! `sce-rust-scenarios`, tree `rust-static-datamodel`). The reference is read as
 //! `sce-build/tests/a_codec_is_a_message_type.rs` reads it, which holds each
 //! value to the record view.
 
 use std::path::Path;
 
 use sce_rust_runtime::json::write_canonical;
-use sce_rust_tests::integration::static_datamodel::codec_reference_configuration;
+use sce_rust_scenarios::integration::static_datamodel::codec_reference_configuration;
 use serde_json::Value;
 
 #[path = "../../../../sce-build/tests/common/message_codec.rs"]

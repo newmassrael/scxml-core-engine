@@ -10,9 +10,9 @@
 // parameters a record that holds its value under the property's id, and writes
 // a value of the view back with the codec's own encode. The suite, its
 // configuration, the codec and the units of its view are what sce-codegen
-// writes into `src/integration/static_datamodel/` (the crate's build script,
-// tree `rust-static-datamodel`); only the system adapter, which plays the system
-// under test, is written here.
+// writes into the module `static_datamodel` (the build script of
+// `sce-rust-scenarios`, tree `rust-static-datamodel`); only the system adapter,
+// which plays the system under test, is written here.
 
 use std::sync::PoisonError;
 
@@ -21,7 +21,7 @@ use sce_rust_runtime::test::{
     run_suite, CaseResult, Crossing, Features, GivenValues, Instant, Message, RecordingAdapter,
     SystemAdapter, TraceMessage, TracePayload, Verdict,
 };
-use sce_rust_tests::integration::static_datamodel::{
+use sce_rust_scenarios::integration::static_datamodel::{
     line_message_configuration, line_message_state, line_message_suite, line_message_task_message,
 };
 
