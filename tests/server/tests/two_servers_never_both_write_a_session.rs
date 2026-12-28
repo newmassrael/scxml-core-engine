@@ -24,6 +24,7 @@
 //! reply said it stands, and every copy of a reply is the first one.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use sce_rust_runtime::json::{self, Value};
@@ -82,6 +83,8 @@ struct Write {
 /// Both servers and the client that asks them.
 struct Pair {
     servers: [Option<ServerProcess>; 2],
+    /// The store both keep.
+    store: PathBuf,
     asked: Vec<Asked>,
     by_wire: BTreeMap<[u8; 16], usize>,
     writes: Vec<Write>,
@@ -118,6 +121,7 @@ impl Pair {
         let second = start(OWNERS[1]);
         Pair {
             servers: [Some(first), Some(second)],
+            store: scratch.store(),
             asked: Vec::new(),
             by_wire: BTreeMap::new(),
             writes: Vec::new(),
@@ -134,15 +138,39 @@ impl Pair {
     }
 
     fn summary(&self) -> String {
+        let mut asked_of: BTreeMap<&str, usize> = BTreeMap::new();
+        for asked in &self.asked {
+            *asked_of.entry(asked.key.as_str()).or_default() += 1;
+        }
         format!(
-            "seed {} (SCE_SERVER_SUITE_SEED={} draws it again), {} writes, {} refused, \
-             the first errors {:?}",
+            "seed {} (SCE_SERVER_SUITE_SEED={} draws it again), asked of each session \
+             {asked_of:?}, {} writes, {} refused, the first errors {:?}",
             self.seed,
             self.seed,
             self.writes.len(),
             self.refused.len(),
             self.errors.iter().take(10).collect::<Vec<_>>()
         )
+    }
+
+    /// What the store holds of the session a request that went unanswered was for, which tells one
+    /// no server took in from one whose session took it in, or could not, and said nothing.
+    fn held_of(&self, asked: &Asked) -> String {
+        let kept = SqliteStore::open(&self.store)
+            .map_err(|failure| failure.to_string())
+            .and_then(|store| kept_by_key(&store, [asked.key.clone()]));
+        match kept {
+            Ok(kept) => {
+                let tags = &kept[&asked.key];
+                let times = tags.iter().filter(|tag| **tag == asked.tag).count();
+                format!(
+                    "the store holds {} tags of {}, this one {times} times",
+                    tags.len(),
+                    asked.key
+                )
+            }
+            Err(why) => format!("what the store holds of {} is not known: {why}", asked.key),
+        }
     }
 
     /// A server that is not stalled: `preferred` unless it is, the other otherwise.
@@ -332,8 +360,9 @@ impl Pair {
             }
             assert!(
                 Instant::now() < deadline,
-                "{} was never answered; {}",
+                "{} was never answered: {}; {}",
                 self.asked[index].tag,
+                self.held_of(&self.asked[index]),
                 self.summary()
             );
             self.step(background, &mut next_background);
