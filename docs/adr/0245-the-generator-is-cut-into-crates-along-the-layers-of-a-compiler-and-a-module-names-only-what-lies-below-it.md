@@ -1103,9 +1103,22 @@ and the cache answers where the script wrote the same bytes:
 The last row is the runtime's own users, whom nothing here could spare. What a line of it no longer does is run the ten
 build scripts.
 
-**Not measured yet.** The seconds of the three lines after this. The sums of the parts taken out come to some 520 to 550
-of the runtime's 1,572, and for a line of the core to the 170 and more the three packages' tests cost beside what
-their own scripts do; both are sums and no measurement.
+**Measured after it** (2026-12-28, one run, one core given, processor seconds). Both columns are of the workspace
+checked; the later one has the level of the next amendment in it and what main brought in between, so the difference is
+that of the three together:
+
+| The workspace checked | After the first cut | After this one |
+|---|---|---|
+| from nothing | 1,909 | 1,897 |
+| after a line of the core (`parser.rs`) | 1,679 | 1,009 |
+| after a line of the Rust runtime (`lib.rs`) | 1,572 | 821 |
+| after a line of the emitter (`emit/forge/generator.rs`) | 1,406 | 768 |
+
+For the emitter's line the level alone was measured, at 1,275, so some 507 of the 638 s are of the rest. For the
+other two lines no reading tells the parts. The sums of the parts taken out had come to 520 to 550 for the runtime's
+line; it saved 751. Of the 768 s of the emitter's line 238 are the build scripts': `sce-rust-scenarios` 101,
+`sce-rust-tests` 62, `sce-forge-conformance` 46, `sce-server-suite` 22, `sce-rust-world` 7. The formal judges are
+still compiled for it, 35 s, since they stand on the emitter.
 
 **What holds it.** `a_package_that_links_the_generator_has_a_reason`: which packages outside `sce-build/` may link the
 generator into their library or tests, each with its reason, and that no build script links the program.
