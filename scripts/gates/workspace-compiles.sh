@@ -14,8 +14,8 @@
 # warning fails it as it fails every build of a gate
 # (scripts/lib/rust_warnings.sh, which lib.sh sources).
 #
-# ONE COMMAND, SO THAT NOTHING WAITS FOR WHAT IT DOES NOT NEED. Cargo runs the
-# compiles of a command beside each other wherever none needs the other's result.
+# ONE COMMAND COMPILES, SO THAT NOTHING WAITS FOR WHAT IT DOES NOT NEED. Cargo
+# runs the compiles of a command beside each other wherever none needs the other's result.
 # From 2026-12-26 to 2026-12-28 there were two commands and then three, which kept
 # the generator's library, built for the build scripts that link it, from standing
 # beside its own check: 9,867 and 4,775 MB while it was one crate. It is a crate
@@ -32,11 +32,25 @@
 # go on past a crate that warned or does not compile, to what does not stand on
 # that one, so one run names them all.
 #
+# WHAT THE SECOND COMMAND IS FOR. Cargo warns of a crate among a package's
+# `[dependencies]` that only its tests use, but a check of every target passes
+# two of them: one that only the unit tests use, and one that a crate among the
+# `[dev-dependencies]` takes too. Asked for no test it names both. It compiles
+# nothing: what it asks for was made by the first, with the same features, since
+# `--examples` has cargo count the `[dev-dependencies]` in as `--all-targets`
+# does. It runs past a red first command, so one run says both.
+#
 # `not_the_compile_of_every_target` in tools/git-hooks/gate_registry.py holds the
-# script to the command, and its self-test runs at the commit.
+# script to the two commands, and its self-test runs at the commit.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$SCE_REPO_ROOT/scripts/lib/workspace_features.sh"
 
+status=0
 sce_gate_tested -- cargo check --workspace --all-targets --keep-going --features "$SCE_WORKSPACE_FEATURES" \
-    || sce_gate_fail "cargo check --workspace --all-targets --features $SCE_WORKSPACE_FEATURES"
+    || status=$?
+sce_gate_tested -- cargo check --workspace --lib --bins --examples --keep-going --features "$SCE_WORKSPACE_FEATURES" \
+    || status=$?
+if (( status != 0 )); then
+    sce_gate_fail "a target of the workspace does not compile, or cargo or rustc warned"
+fi

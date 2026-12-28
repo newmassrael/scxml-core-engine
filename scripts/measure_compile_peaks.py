@@ -307,7 +307,8 @@ def report(label: str, command: list[str], sampler: Sampler, status: int, wall: 
     pole = long_pole(units_of(page))
     long = [unit for unit in pole if unit["duration"] >= 1]
     lines += [f"  the longest chain, each waiting for the one before it ({len(pole) - len(long)} "
-              f"under a second left out):" if pole else "  cargo left no page of its timings"]
+              f"under a second left out):" if pole else
+              "  it compiled nothing" if page else "  cargo left no page of its timings"]
     lines += [f"    from {unit['start']:5.0f} to {unit['start'] + unit['duration']:5.0f} s  "
               f"{unit['name']}{unit['target']}" for unit in long]
     lines += ["  the longest build scripts:"]
@@ -531,17 +532,15 @@ def self_test(root: Path) -> int:
     check([mean_of(steps_of(page), what, 5.0, 45.0) for what in ("active", "waiting")]
           == [(5 + 80 + 30) / 40, 120 / 40], "a mean is over the time each step held")
 
-    # The commands are the gate's own: its last asks for every target, and the
-    # features stand in each as the library of the gate's features gives them.
+    # The commands are the gate's own: its first asks for every target and no other
+    # does, and the features stand in each as the library of the gate's features
+    # gives them.
     commands = commands_of(root)
     features = re.search(
         r"^SCE_WORKSPACE_FEATURES=(\S+)$", text_of(root / FEATURES), re.M).group(1)
-    check("--all-targets" in commands[-1], commands)
+    check(["--all-targets" in c for c in commands] == [True] + [False] * (len(commands) - 1), commands)
     check(all(c[:2] == ["cargo", "check"] and "--workspace" in c
               and c[c.index("--features") + 1] == features for c in commands), commands)
-    # What the shell quotes reaches cargo without its quotes.
-    check([c[c.index("--config") + 1] for c in commands[:-1]]
-          == ['build.warnings="warn"'] * (len(commands) - 1), commands)
 
     with tempfile.TemporaryDirectory() as scratch:
         empty = Path(scratch, "empty")
@@ -552,6 +551,14 @@ def self_test(root: Path) -> int:
             check(True, "")
         else:
             check(False, "a script with no cargo command gave some")
+
+        # What the shell quotes reaches cargo without its quotes.
+        for file, text in ((GATE, "sce_gate_tested -- cargo check --config 'build.warnings=\"warn\"' || true\n"),
+                           (FEATURES, "SCE_WORKSPACE_FEATURES=cli\n")):
+            Path(empty, file).parent.mkdir(parents=True, exist_ok=True)
+            Path(empty, file).write_text(text)
+        check(commands_of(empty) == [["cargo", "check", "--config", 'build.warnings="warn"']],
+              commands_of(empty))
 
         # A line before the first of a file, twice of one file, and each file back.
         for name in ("a.rs", "b.rs"):
@@ -670,6 +677,9 @@ def self_test(root: Path) -> int:
               == {'feature="std"'}, "a cfg that is no feature")
         check("cargo left no page of its timings" in report("c", ["cargo"], sampler, 0, 1.0, 1.0,
                                                             False, ""), "no page was read")
+        idle = 'const UNIT_DATA = [];\nconst CONCURRENCY_DATA = [{"t": 0.0, "active": 0, "waiting": 0}];\n'
+        check("it compiled nothing" in report("d", ["cargo"], sampler, 0, 1.0, 1.0, False, idle),
+              "a command whose compiles were all kept")
     print(f"measure_compile_peaks self-test: {checks} checks passed")
     return 0
 

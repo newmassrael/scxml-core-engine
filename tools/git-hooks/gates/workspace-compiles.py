@@ -45,9 +45,10 @@
     # command's start to its end. It held eight cores and used 4.7 of them on
     # average, in a target directory of its own, with every file it opened
     # followed (`bx --checks prepush --learn`), which costs something. It does
-    # not hold the run's wait for a place on a machine, 1064s that day. Its
-    # script ran one command then, as it does now, and two and then three from
-    # 2026-12-26 to 2026-12-28. The generator was one crate that day.
+    # not hold the run's wait for a place on a machine, 1064s that day. One
+    # command of its script compiled then, as it does now, and two and then three
+    # from 2026-12-26 to 2026-12-28. The generator was one crate that day. The
+    # second command compiles nothing and is not in the figure.
     "cost_s": 641,
     "judged_over_ceiling": "a main that does not compile stops every branch "
                            "and every lane built on it, and no follow-up "

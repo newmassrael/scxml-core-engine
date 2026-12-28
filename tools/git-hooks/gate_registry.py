@@ -1104,8 +1104,14 @@ PEAK_MEASURED: dict[str, str] = {
 #
 # It refuses a warning (scripts/lib/rust_warnings.sh), and `--keep-going` has it
 # name every crate that has one.
+#
+# The second command comes after it and compiles nothing. Cargo passes two
+# dependencies only tests use where every target is asked for, and names them where
+# no test is (the script says which; the test
+# `a_dependency_only_tests_use_is_named_where_no_test_is_asked_for` holds it).
 COMPILES_ASKED = (
     'check --workspace --all-targets --keep-going --features "$SCE_WORKSPACE_FEATURES"',
+    'check --workspace --lib --bins --examples --keep-going --features "$SCE_WORKSPACE_FEATURES"',
 )
 
 
@@ -4761,6 +4767,8 @@ SUITES_IN_ORDER: dict[str, str] = {
     "w3c-rust": "the doc tests are run past a red suite, whose status is kept",
     "workspace-tests": "outside its parts it builds the generator and the Kotlin "
                        "programs that each of its suites runs with",
+    "workspace-compiles": "the second asks for what the first compiled, and is run "
+                          "past a red first one, whose status is kept",
 }
 # The array a gate whose jobs run one part each names its parts in.
 _PARTS_ARRAY = re.compile(r"^\w*PARTS=\(([^()$]*)\)", re.M)
@@ -17319,20 +17327,25 @@ def self_test(repo_root: Path) -> int:
 
     # every-target-is-checked-by-one-command. The script of `workspace-compiles`
     # is held to `COMPILES_ASKED` as it stands, and each way it could stop being
-    # so is told: no command, one twice, one that asks for less than every target
-    # or every member, one that stops at the first crate it refuses or refuses no
-    # warning, features of its own, and a build in place of a check.
+    # so is told: no command, one twice, one of the two missing, the second before
+    # the first, one that asks for less than every target or every member, one that
+    # stops at the first crate it refuses or refuses no warning, features of its
+    # own, and a build in place of a check.
     cases += 1
     compile_script = (repo_root / "scripts/gates/workspace-compiles.sh").read_text(
         encoding="utf-8")
     for why in not_the_compile_of_every_target(compile_script):
         failures.append(f"one-compile: workspace-compiles: {why}")
-    whole = "".join(f"cargo {command}\n" for command in COMPILES_ASKED)
+    each = [f"cargo {command}\n" for command in COMPILES_ASKED]
+    whole = "".join(each)
     for script, want in (
             (whole, None),
             (whole.replace("cargo", "sce_gate_tested -- cargo"), None),
             (whole.replace("cargo", "# cargo"), "is not asked"),
             (whole + whole, "once, in their order"),
+            ("".join(reversed(each)), "once, in their order"),
+            (each[0], "--examples --keep-going"),
+            (each[1], "--all-targets --keep-going"),
             (whole.replace(" --all-targets", ""), "check --workspace --keep-going"),
             (whole.replace("--workspace", "-p sce-build"), "check -p sce-build"),
             (whole.replace(" --keep-going", ""), "--all-targets --features"),

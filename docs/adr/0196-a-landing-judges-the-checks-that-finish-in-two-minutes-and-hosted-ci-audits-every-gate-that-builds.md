@@ -840,12 +840,11 @@ reasons ask for stands in the seconds of both.
   branch in it. A branch is told which packages it will read. That lint has to name the features of its gate: without
   them it reads no code behind `ffi`, `remote-cache`, `wss` and `alloc`.
 - *What the one lint cannot say.* Cargo warns of a crate among `[dependencies]` that only the tests of a package use,
-  and only where the tests are not asked for: a run of all targets sees it used. A landing of 2026-12-28 was sent back
-  for one, 47 minutes in, that the lint of the workspace had passed. So `--stack` reads the commands of
-  `workspace-compiles` and has each one owed that refuses a warning and asks for fewer than all targets. Where that gate
-  refuses with a command of all targets alone, it has none owed, and nobody asks for this class: only a gate that builds
-  such a crate without its tests still meets it. That is accepted. Such a line is wrong in the manifest of its own
-  crate, and costs a compile and no behaviour.
+  but a run of all targets passes two of them: one that only the unit tests use, and one that a crate among the
+  `[dev-dependencies]` takes too. A landing of 2026-12-28 was sent back for one of the second kind, 47 minutes in, that
+  the lint of the workspace had passed. So `--stack` reads the commands of `workspace-compiles` and has each one owed
+  that refuses a warning and asks for fewer than all targets. The gate has one such command, its second, which compiles
+  nothing after its first (the amendment of 2026-12-28 on the compile of the workspace).
 - *What no reason finds.* Of the 27, 21 are tests of what the generator writes, red by a change of the generator that
   they name nowhere; five judge every file of the repository and one every document. No text joins such a test to such a
   change. The run of the whole suite in hosted CI is what finds them, and this program does not replace it.
@@ -954,6 +953,22 @@ compiled beside them stood in the commands after it.
 - **The generations of the declared trees came from their store.** A landing that changes the generator runs them.
   After one line of the emitter the one command took 364 s and 1,273 s of processor time, and needed 9,287 MB.
 
+**A second command compiles nothing and asks what the first cannot answer.** Cargo's `unused_dependencies` names a crate
+among a package's `[dependencies]` that its library and programs do not use. It says so in a check of every target too,
+but for two kinds:
+
+- **One that only the unit tests use.** A check of every target checks the library again with its unit tests, and cargo
+  counts that check as one of the library.
+- **One that a crate among the `[dev-dependencies]` takes too.** That second check stands on those crates, and cargo says
+  nothing of a crate that another one brings in as well, since it may be named to turn a feature on. The dependency the
+  landing of 2026-12-28 was sent back for was of this kind.
+
+The second of the three commands asked for no test, and that is what the landing was told by. The script now asks
+`cargo check --workspace --lib --bins --examples --keep-going` after its one command, and past a red one. All it asks for
+was made by then, with the same features: `--examples` has cargo count the `[dev-dependencies]` in. On crates of the
+test's own it names both kinds, twice in a row, and compiles nothing; the second kind through sccache as well
+(`a_dependency_only_tests_use_is_named_where_no_test_is_asked_for`). How long it takes in this workspace was not read.
+
 **What one command gives up is a bound.** It has the check of a library beside the check of it with its unit tests. Of
 all compiles that wait for none of the others the largest are, with each at its peak, those of 1,000 MB and more:
 
@@ -981,15 +996,15 @@ by one in twenty:
 The one command's need was read between its two figures, and that of the three at the second. The times were read at
 twice what was computed: neither run had the eight cores to itself. The one command is the shorter by both.
 
-**What holds it.** The self-test's `every-target-is-checked-by-one-command` holds the script to that command, with the
-features of the lint and `--keep-going`. It takes the place of `the-generator-is-built-before-it-is-checked` and of the
-rule that a command before the last refuses no warning (ADR 0053, the amendment of 2026-12-28): there is none before
-it. The statement of `debug` for what a build script links stays in the root manifest, and
+**What holds it.** The self-test's `every-target-is-checked-by-one-command` holds the script to that command and the one
+after it, with the features of the lint and `--keep-going`. It takes the place of
+`the-generator-is-built-before-it-is-checked` and of the rule that a command before the last refuses no warning (ADR
+0053, the amendment of 2026-12-28): there is none before it. The statement of `debug` for what a build script links stays in the root manifest, and
 `every_package_of_the_generator_is_built_alike` holds it as before: it gives every command one generator, those a person
 runs among them.
 
 **What was not taken.**
 
-- **Two commands.** By the figures computed they need no less than one and take longer.
+- **Two commands that compile.** By the figures computed they need no less than one and take longer.
 - **Four compiles at once.** It is the one thing here that lowers the need, by some 3 GB, and it takes 240 s more. The
   need decides how long a landing waits for a place, so this is the choice to come back to if it grows.
