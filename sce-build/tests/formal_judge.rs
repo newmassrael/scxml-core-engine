@@ -4501,6 +4501,29 @@ fn the_command_installs_a_tool_by_what_it_carries_and_only_the_one_pinned() {
     assert_eq!(fetches().len(), 2, "a tool that is there is not fetched");
 }
 
+/// The end of each output the judge kept under `dir` of a tool it ran: a refusal names
+/// the file, which goes with the directory of the test.
+#[cfg(target_os = "linux")]
+fn said_by_the_tools(dir: &Path) -> String {
+    let mut said = String::new();
+    let mut within = vec![dir.join("target/formal")];
+    while let Some(directory) = within.pop() {
+        for entry in std::fs::read_dir(&directory).into_iter().flatten() {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                within.push(path);
+            } else {
+                let output = std::fs::read(&path).expect("read");
+                let output = String::from_utf8_lossy(&output);
+                let lines: Vec<&str> = output.lines().collect();
+                let end = &lines[lines.len().saturating_sub(60)..];
+                said.push_str(&format!("\n== {}\n{}\n", path.display(), end.join("\n")));
+            }
+        }
+    }
+    said
+}
+
 /// docs/adr/0238, order step 3, by the tools themselves: Kani, Verus and CBMC,
 /// declared by the directory they are in, the one `SCE_SEAM_TOOLS` names (the gate
 /// gives the one Bazel's repository rule makes) or the account's, and found nowhere
@@ -4560,7 +4583,12 @@ fn the_pinned_tools_reach_a_verdict_with_nothing_the_run_does_not_declare() {
     let (status, stdout, stderr, reached) =
         judged_with_declared_inputs(dir, &tools, &["--crates", "crates"]);
     assert_eq!(reached, "", "no tool of the caller's is run: {stderr}");
-    assert_eq!(status, Some(0), "{stdout}{stderr}");
+    assert_eq!(
+        status,
+        Some(0),
+        "{stdout}{stderr}{}",
+        said_by_the_tools(dir)
+    );
     assert!(
         stdout.contains("ok   Ruler of documents/measure.scxml: specified")
             && stdout.contains(&format!("ok   {badge} of "))

@@ -44,6 +44,7 @@ use super::seam_world::{
 use super::*;
 use crate::forge::contract::{path_named, OLD, RESULT};
 use crate::forge::seam::{successes, Below, Enumeration, ResultRecord, CALL_HANDLE, WORLD};
+use crate::forge::seam_names::ByteBound;
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
@@ -576,6 +577,19 @@ fn below_stub(
     Ok(())
 }
 
+/// Whether the seam `m`, or a seam of `below` or below one of them, writes a type
+/// `bounds` reads a bound of: a byte string (`byte_bounds`) or a text
+/// (`text_bounds`). Only then does the harness choose one, and name the forge
+/// runtime's type of it: a body holds none the seam does not write (clause 1 of the
+/// rule). The unit of a seam of no bounded type names that runtime nowhere, so the
+/// crate of its body need not depend on it, and the harness is a part of that crate.
+fn writes_any(m: &SeamModel, below: &[Below], bounds: fn(&SeamModel) -> Vec<ByteBound>) -> bool {
+    !bounds(m).is_empty()
+        || below
+            .iter()
+            .any(|one| writes_any(one.model(), one.below(), bounds))
+}
+
 /// The bounds of the byte strings and the lengths of the fixed arrays the
 /// seams of `below`, and the seams below them, hold.
 fn below_lengths(below: &[Below]) -> Vec<u32> {
@@ -1027,6 +1041,8 @@ pub(super) fn render_seam_harness_rust(
         "list_any".into(),
         serde_json::json!(units.list_elements("::sce_forge_runtime::portable")),
     );
+    ctx.insert("any_bytes".into(), writes_any(m, below, byte_bounds).into());
+    ctx.insert("any_text".into(), writes_any(m, below, text_bounds).into());
     ctx.insert("stubs".into(), serde_json::json!(parts.stubs));
     ctx.insert("callers".into(), serde_json::json!(parts.callers));
     ctx.insert("handles".into(), serde_json::json!(handles));

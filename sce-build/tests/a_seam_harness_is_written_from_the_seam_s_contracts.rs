@@ -781,6 +781,54 @@ fn a_seam_of_no_list_of_a_count_chooses_none() {
     assert!(!written.contains("BoundedList<"), "{written}");
 }
 
+/// A harness names the forge runtime for the bounded types its seam, or a seam below,
+/// writes and for no other, since it is compiled in the body's crate: one whose seam
+/// writes none, as the pure seam `measure`, need not depend on that runtime. Turns red
+/// if the template writes the `Any` of a byte string or of a text whatever the seam
+/// writes, or if `writes_any` in `seam_harness` does not read the seams below.
+#[test]
+fn a_harness_names_the_forge_runtime_for_the_bounded_types_of_its_seams_alone() {
+    const BYTES: &str = "impl<const N: usize> Any for ::sce_forge_runtime::portable::SceBytes<N, ";
+    const TEXT: &str = "impl<const N: usize> Any for ::sce_forge_runtime::portable::SceString<N, ";
+    let of = |path: &Path, seam: &str| {
+        harness(path, &target(seam, "Body0", BodyFields::Unit, 0))
+            .unwrap_or_else(|why| panic!("{seam}: {why}"))
+    };
+
+    let measure = repo_root().join("backends/rust/seam-conformance/documents/measure.scxml");
+    let written = of(&measure, "measure");
+    assert!(!written.contains("sce_forge_runtime"), "{written}");
+
+    let written = of(&link_tx(), "link_tx");
+    assert!(
+        written.contains(BYTES) && !written.contains(TEXT),
+        "{written}"
+    );
+
+    let (_dir, path) = probe(
+        "named",
+        r#"  <sce:operation name="call">
+    <sce:param name="name" type="optional&lt;string[8]&gt;"/>
+  </sce:operation>"#,
+    );
+    let written = of(&path, "named");
+    assert!(
+        written.contains(TEXT) && !written.contains(BYTES),
+        "{written}"
+    );
+
+    let (_dir, path) = probe(
+        "above",
+        r#"  <sce:import kind="seam" src="sce:std/link/link_tx.scxml" as="link"/>
+  <sce:operation name="ping"/>"#,
+    );
+    let written = of(&path, "above");
+    assert!(
+        written.contains(BYTES) && !written.contains(TEXT),
+        "{written}"
+    );
+}
+
 /// The two branches of a conditional are one type in Rust: a conditional one
 /// of whose branches alone may be absent is refused by name, never written as
 /// an `if` of an `Option` and a number, which does not compile. Turns red if
