@@ -340,9 +340,9 @@ template <typename Storage> void a_held_place_is_written_only_within_its_bound()
     // Judged for a place that may hold it otherwise, it stays in the answer.
     using Judged = ::SCE::Forge::OwnedList<std::uint16_t, 2, Inline>;
     ::SCE::Forge::AlgorithmFailure judged;
-    const auto within = ::SCE::Forge::Checked::listWithin<2>(judged, Answered::literal({1, 2}));
-    static_assert(std::is_same<decltype(within), const Judged>::value, "held to the place's bound, in place");
-    CHECK(!judged.failed() && within.size() == 2, "a list within the place's bound is answered");
+    const auto kept = ::SCE::Forge::Checked::listWithin<2>(judged, Answered::literal({1, 2}));
+    static_assert(std::is_same<decltype(kept), const Judged>::value, "held to the place's bound, in place");
+    CHECK(!judged.failed() && kept.size() == 2, "a list within the place's bound is answered");
     static_assert(std::is_same<decltype(::SCE::Forge::Checked::listWithin<9000>(judged, Answered::literal({1}))),
                                Answered>::value,
                   "and takes no more room than its own bound for a place of a larger one");
