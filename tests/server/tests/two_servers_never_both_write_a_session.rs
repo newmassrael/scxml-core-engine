@@ -18,6 +18,9 @@
 //! to be handed. What the client asks of it before the stall is therefore the last of all it asked,
 //! once the rest was answered: its answer ends every exchange before it.
 //!
+//! The client asks for as long as the run takes, and a session holds the tags of so many requests
+//! and answers no more ([`REQUESTS_OF_ONE`]). So it goes on with a new session before one is full.
+//!
 //! What the servers report of every write the store took is then held to the fencing rule: for
 //! each session, in the order the store took them, the fences never go back, and each fence is
 //! one server's. The store, read when both stopped, holds every answered request once, where its
@@ -30,7 +33,7 @@ use std::time::{Duration, Instant};
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_session_store::SqliteStore;
 use sce_server_suite::draw::{seed_for, Draw};
-use sce_server_suite::ledger::{kept_by_key, take_data, TAKE};
+use sce_server_suite::ledger::{kept_by_key, take_data, DEDUP_WINDOW, TAKE};
 use sce_server_suite::process::{Program, Reported, ServerOptions, ServerProcess};
 use sce_server_suite::protocol::{Refused, Report};
 use sce_server_suite::scratch::Scratch;
@@ -52,8 +55,15 @@ const REFUSED_MS: u64 = 200;
 /// How long the client waits for any one thing it expects.
 const PATIENCE: Duration = Duration::from_secs(30);
 
-/// The sessions the background traffic asks of.
+/// The sessions the background traffic asks of, and what the sessions that follow each of them are
+/// named after ([`Pair::background_key`]).
 const KEYS: [&str; 6] = ["k0", "k1", "k2", "k3", "k4", "k5"];
+
+/// The most requests this scenario sends one session: fewer than it remembers the envelopes of, as
+/// [`DEDUP_WINDOW`] asks of every scenario, and so fewer than the tags it holds
+/// (tests/server/documents/ledger.scxml). One more than those is an error of the machine, which
+/// answers nothing.
+const REQUESTS_OF_ONE: usize = DEDUP_WINDOW as usize - 1;
 
 /// The two servers' lease owners.
 const OWNERS: [&str; 2] = ["a", "b"];
@@ -86,6 +96,8 @@ struct Pair {
     /// The store both keep.
     store: PathBuf,
     asked: Vec<Asked>,
+    /// How many requests each session was sent.
+    asked_of: BTreeMap<String, usize>,
     by_wire: BTreeMap<[u8; 16], usize>,
     writes: Vec<Write>,
     refused: Vec<(usize, String, Refused)>,
@@ -123,6 +135,7 @@ impl Pair {
             servers: [Some(first), Some(second)],
             store: scratch.store(),
             asked: Vec::new(),
+            asked_of: BTreeMap::new(),
             by_wire: BTreeMap::new(),
             writes: Vec::new(),
             refused: Vec::new(),
@@ -138,15 +151,12 @@ impl Pair {
     }
 
     fn summary(&self) -> String {
-        let mut asked_of: BTreeMap<&str, usize> = BTreeMap::new();
-        for asked in &self.asked {
-            *asked_of.entry(asked.key.as_str()).or_default() += 1;
-        }
         format!(
             "seed {} (SCE_SERVER_SUITE_SEED={} draws it again), asked of each session \
-             {asked_of:?}, {} writes, {} refused, the first errors {:?}",
+             {:?}, {} writes, {} refused, the first errors {:?}",
             self.seed,
             self.seed,
+            self.asked_of,
             self.writes.len(),
             self.refused.len(),
             self.errors.iter().take(10).collect::<Vec<_>>()
@@ -185,6 +195,12 @@ impl Pair {
     /// Ask the session `key` to take `tag`: of `to` if given (and every time after, if `pinned`),
     /// of a server drawn at random otherwise.
     fn ask(&mut self, key: &str, tag: &str, to: Option<usize>, pinned: bool) -> usize {
+        let of_key = self.asked_of.entry(key.to_string()).or_default();
+        *of_key += 1;
+        assert!(
+            *of_key <= REQUESTS_OF_ONE,
+            "the scenario sends {key} more requests than a session answers"
+        );
         let request = wire::request(&mut self.ids, TAKE, &take_data(key, tag, &[]));
         let index = self.asked.len();
         self.by_wire.insert(request.wire_id, index);
@@ -205,6 +221,15 @@ impl Pair {
         };
         self.send(first, index);
         index
+    }
+
+    /// The session a request of the background is for: the last of those named after `slot`, or
+    /// the one after it when that was sent all it is to be.
+    fn background_key(&self, slot: &str) -> String {
+        core::iter::once(slot.to_string())
+            .chain((1..).map(|next| format!("{slot}-{next}")))
+            .find(|key| self.asked_of.get(key).copied().unwrap_or_default() < REQUESTS_OF_ONE)
+            .expect("the names do not end")
     }
 
     fn send(&mut self, to: usize, index: usize) {
@@ -235,7 +260,7 @@ impl Pair {
     }
 
     /// Read what both servers report, ask again what went unanswered, and, with `background`,
-    /// ask a session of [`KEYS`] something every 25 milliseconds, for `period`.
+    /// ask a session named after one of [`KEYS`] something every 25 milliseconds, for `period`.
     fn pump(&mut self, period: Duration, background: bool) {
         let until = Instant::now() + period;
         let mut next_background = Instant::now();
@@ -274,9 +299,10 @@ impl Pair {
         if background && now >= *next_background {
             *next_background = now + Duration::from_millis(25);
             self.background += 1;
-            let key = *self.draw.pick(&KEYS);
+            let slot = *self.draw.pick(&KEYS);
+            let key = self.background_key(slot);
             let tag = format!("{key}.b{}", self.background);
-            self.ask(key, &tag, None, false);
+            self.ask(&key, &tag, None, false);
         }
     }
 
@@ -511,9 +537,7 @@ fn two_servers_on_one_store_never_both_write_a_session() {
     let store = SqliteStore::open(scratch.store()).expect("the store both servers kept");
     let keys: BTreeSet<String> = pair.asked.iter().map(|asked| asked.key.clone()).collect();
     let taken = kept_by_key(&store, keys).unwrap_or_else(|error| panic!("{error}; {summary}"));
-    let mut asked_of: BTreeMap<&str, usize> = BTreeMap::new();
     for asked in &pair.asked {
-        *asked_of.entry(asked.key.as_str()).or_default() += 1;
         let Some((_, answer)) = &asked.answer else {
             panic!("{} was never answered; {summary}", asked.tag);
         };
@@ -537,10 +561,10 @@ fn two_servers_on_one_store_never_both_write_a_session() {
             asked.tag
         );
     }
-    for (key, count) in asked_of {
+    for (key, count) in &pair.asked_of {
         assert_eq!(
             taken[key].len(),
-            count,
+            *count,
             "the store holds {:?} for {key}, not the {count} requests answered; {summary}",
             taken[key]
         );
