@@ -709,7 +709,7 @@ pub trait MembershipStore: SessionStore {
     ///   acts for a person ends in the same write, as [`Self::end_revoked`] ends one;
     /// * one that changes upwards ([`Changes::Upwards`](crate::Changes::Upwards)) relies on the
     ///   sessions of its machines alone, and is kept past that when it is the greater number;
-    /// * or else [`Settlement::Refused`](crate::Settlement::Refused), nothing written.
+    /// * or else [`Settlement::Refused`], nothing written.
     fn settle(&self, settling: &[Settling<'_>]) -> Result<Settlement, Failure>;
 
     /// Keep `drawn` as the secret the tags of addresses are made under ([`PersonTag`]) unless the

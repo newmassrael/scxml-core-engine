@@ -109,7 +109,7 @@ pub enum PersonEvent {
     /// its server takes none that acts for nobody.
     Needed,
     /// The server offered the incarnation to the join of `nonce` that said a proof follows. The proof
-    /// is to be made for `challenge`, the text of [`crate::https::principal::Challenge`].
+    /// is to be made for `challenge`, the text of `https::principal::Challenge`.
     Offered {
         nonce: String,
         incarnation: u64,
