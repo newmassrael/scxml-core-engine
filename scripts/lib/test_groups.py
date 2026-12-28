@@ -46,16 +46,22 @@ def members(root):
     """The test files a target's root compiles as modules, as {name: path}.
 
     A module of a directory `common`, the file that names the directory's modules
-    or one of them, is what tests share and is no test file."""
+    or one of them, is what tests share and is no test file. Neither is a file
+    outside the `tests` directory the root stands in: such a target compiles the
+    package's own source, whose tests are its own under its own name
+    (backends/rust/runtime/tests/loom_inbox_ring.rs)."""
     try:
         text = Path(root).read_text(encoding="utf-8")
     except OSError:
         return {}
+    home = next((str(d) for d in Path(root).parents if d.name == "tests"), None)
     found = {}
     for relative, name in MEMBER.findall(text):
+        path = os.path.normpath(os.path.join(os.path.dirname(root), relative))
         if (os.path.basename(relative) == f"{name}.rs"
-                and os.path.basename(os.path.dirname(relative)) != "common"):
-            found[name] = os.path.normpath(os.path.join(os.path.dirname(root), relative))
+                and os.path.basename(os.path.dirname(relative)) != "common"
+                and (home is None or path.startswith(home + os.sep))):
+            found[name] = path
     return found
 
 
@@ -165,6 +171,11 @@ def self_test():
         alone.write_text('#[path = "common/documents.rs"]\nmod documents;\n\n'
                          "#[test]\nfn holds() {}\n", encoding="utf-8")
 
+        # And a target that compiles the package's own source under a cfg of its own.
+        models = tests / "models.rs"
+        models.write_text('#[cfg(loom)]\n#[path = "../src/ring.rs"]\nmod ring;\n',
+                          encoding="utf-8")
+
         def test(name, path, features=()):
             return {"name": name, "kind": ["test"], "src_path": str(path),
                     "required-features": list(features)}
@@ -172,6 +183,7 @@ def self_test():
         known = packages({"packages": [
             {"name": "other", "targets": [test("order", Path(home, "other.rs"))]},
             {"name": "probe", "targets": [test("queues", root, ["cli"]), test("alone", alone),
+                                          test("models", models),
                                           {"name": "probe", "kind": ["lib"], "src_path": "x"}]}]})
 
         def refused(call, *words):
@@ -185,6 +197,9 @@ def self_test():
         assert sorted(members(root)) == ["depth", "order"], members(root)
         assert members(root)["depth"] == str(tests / "depth.rs")
         assert members(alone) == {}
+        assert members(models) == {}
+        assert select(known, ["-p", "probe", "--test", "models"]) == (
+            ["-p", "probe", "--test", "models"], [])
         # Files of one group ask for it once, and what is not a file stays as it is written.
         got = select(known, ["-p", "probe", "--features", "cli", "--test", "depth",
                              "--test", "alone", "--test", "order", "full", "--", "--test", "x"])
@@ -207,6 +222,7 @@ def self_test():
         assert every_file(known) == [
             ("other", "order", "", "order", str(Path(home, "other.rs"))),
             ("probe", "alone", "", "alone", str(alone)),
+            ("probe", "models", "", "models", str(models)),
             ("probe", "queues", "cli", "depth", str(tests / "depth.rs")),
             ("probe", "queues", "cli", "order", str(tests / "order.rs"))], every_file(known)
     print("test_groups: self-test passed")
