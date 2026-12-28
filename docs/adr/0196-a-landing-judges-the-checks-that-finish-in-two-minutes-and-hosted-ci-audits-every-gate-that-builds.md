@@ -838,6 +838,13 @@ reasons ask for stands in the seconds of both.
 - *The lints are owed once*, by the line that is submitted (`--stack`), because one lint of the workspace covers every
   branch in it. A branch is told which packages it will read. That lint has to name the features of its gate: without
   them it reads no code behind `ffi`, `remote-cache`, `wss` and `alloc`.
+- *What the one lint cannot say.* Cargo warns of a crate among `[dependencies]` that only the tests of a package use,
+  and only where the tests are not asked for: a run of all targets sees it used. A landing of 2026-12-28 was sent back
+  for one, 47 minutes in, that the lint of the workspace had passed. So `--stack` reads the commands of
+  `workspace-compiles` and has each one owed that refuses a warning and asks for fewer than all targets. Where that gate
+  refuses with a command of all targets alone, it has none owed, and nobody asks for this class: only a gate that builds
+  such a crate without its tests still meets it. That is accepted. Such a line is wrong in the manifest of its own
+  crate, and costs a compile and no behaviour.
 - *What no reason finds.* Of the 27, 21 are tests of what the generator writes, red by a change of the generator that
   they name nowhere; five judge every file of the repository and one every document. No text joins such a test to such a
   change. The run of the whole suite in hosted CI is what finds them, and this program does not replace it.

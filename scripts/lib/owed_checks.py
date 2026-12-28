@@ -105,6 +105,12 @@ FEATURES = "scripts/lib/workspace_features.sh"
 # name every lint (scripts/lib/rust_warnings.sh).
 DENY = 'build.warnings="deny"'
 
+# The gate that compiles every target of the workspace for a landing. The lint of
+# the workspace asks for the same targets, and so for what rustc warns of in
+# them. What it cannot say is what cargo itself warns of when fewer targets are
+# asked for: a crate only the tests of another use, among its [dependencies].
+COMPILES = "scripts/gates/workspace-compiles.sh"
+
 # What compiles the generator, and so names the files it is made of.
 GENERATOR = "cargo build -p sce-build --features cli --bin sce-codegen"
 WHOLE_SUITE = "the whole suite judges generated text; hosted CI runs it after the landing"
@@ -123,7 +129,8 @@ DECIDES = ("scripts/lib/owed_checks.py", "scripts/lib/test_groups.py",
 READS_THE_TREE = re.compile(
     r"\b(?:paths_git_tracks|paths_git_holds|files_git_tracks|files_with_extension|ls-files)\b")
 
-# One check: "lint" or "test", its package, the target ("lib", "bin x",
+# One check: "lint", "test" or "compile" (a command of the gate COMPILES, which is
+# its target, and no package), its package, the target ("lib", "bin x",
 # "test x"; none for a lint), the features it needs (of a lint, those a run of the
 # workspace turns on for the package beside its defaults), the filter that takes its
 # tests ("" for all of the target), the file that holds the tests, and the changed
@@ -431,7 +438,7 @@ def owed(tree, changed):
 
 def reason(check):
     """Which of REASONS has "check" owed."""
-    if check.kind == "lint":
+    if check.kind != "test":
         return REASONS[0]
     if check.cause == check.path:
         return REASONS[2 if check.target.startswith("test ") else 1]
@@ -455,9 +462,31 @@ def workspace_lint(tree):
     return " ".join(words + ["-- --cap-lints warn"])
 
 
+def compiles_beside_the_lint(tree, cause):
+    """The commands of the gate COMPILES that the one lint of the workspace does
+    not answer: that refuse a warning, and ask for fewer than all targets."""
+    import trigger_globs
+    script = trigger_globs.shell_code(tree.text(COMPILES))
+    found = [c["args"].replace('"$SCE_WORKSPACE_FEATURES"', ",".join(tree.linted_with))
+             for c in trigger_globs._CARGO_COMMAND.finditer(script) if c["kind"] == "check"]
+    if not found:
+        raise CannotAnswer(f"{COMPILES} holds no cargo check that is read here")
+    out = []
+    for words in found:
+        if "build.warnings=" in words or "--all-targets" in words.split():
+            continue
+        line = f"cargo check --config '{DENY}' {' '.join(words.split())}"
+        if asked_by(line) is None:
+            raise CannotAnswer(f"{COMPILES} holds a command that is not understood: {line}")
+        out.append(Check("compile", None, line, (), "", COMPILES, cause))
+    return out
+
+
 def command(checks):
     """The one command that runs "checks", which go together."""
     kind, package = checks[0][:2]
+    if kind == "compile":
+        return checks[0].target
     if kind == "lint":
         return (f"cargo clippy --config '{DENY}' --keep-going -p {package} --all-targets "
                 "--all-features -- --cap-lints warn")
@@ -478,8 +507,8 @@ def command(checks):
 # whether a value follows; one that is in neither is not understood, and a run
 # whose command is not understood answers nothing.
 PLAIN = {"--no-fail-fast", "--keep-going", "--locked", "--offline", "--frozen", "-v", "-q",
-         "--verbose", "--quiet", "--lib", "--bins", "--tests", "--all-targets", "--all-features",
-         "--workspace", "--all"}
+         "--verbose", "--quiet", "--lib", "--bins", "--tests", "--examples", "--all-targets",
+         "--all-features", "--workspace", "--all"}
 VALUED = {"-p", "--package", "--features", "-F", "--test", "--bin", "-j", "--jobs", "--config",
           "--color"}
 
@@ -487,15 +516,15 @@ Asked = collections.namedtuple("Asked", "kind packages features flags targets fi
 
 
 def asked_by(line):
-    """What the command "line" asks, or none where it is no cargo test or clippy
-    this file understands."""
+    """What the command "line" asks, or none where it is no cargo test, clippy
+    or check this file understands."""
     try:
         words = shlex.split(line)
     except ValueError:
         return None
-    if words[:1] != ["cargo"] or words[1:2] not in (["test"], ["clippy"]):
+    kind = {"test": "test", "clippy": "lint", "check": "compile"}.get("".join(words[1:2]))
+    if words[:1] != ["cargo"] or kind is None:
         return None
-    kind = "lint" if words[1] == "clippy" else "test"
     cut = words.index("--") if "--" in words else len(words)
     options, tail = words[2:cut], words[cut + 1:]
     values, flags, filters = collections.defaultdict(list), set(), []
@@ -509,12 +538,12 @@ def asked_by(line):
             values[options[i - 1]].append(options[i])
         elif options[i] in PLAIN:
             flags.add(options[i])
-        elif options[i].startswith("-") or kind == "lint":
+        elif options[i].startswith("-") or kind != "test":
             return None
         else:
             filters.append(options[i])
         i += 1
-    if kind == "lint":
+    if kind != "test":
         denied = DENY in values["--config"] or "-D warnings" in " ".join(tail)
     else:
         denied = False
@@ -537,6 +566,11 @@ def asks_for(asked, check):
     """Whether a run of "asked" runs all of "check"."""
     if asked is None or asked.kind != check.kind:
         return False
+    if check.kind == "compile":
+        # Which targets are asked for is the question, so more of them is another.
+        wanted = asked_by(check.target)
+        return (asked.denied and asked[1:3] == wanted[1:3] and asked.targets == wanted.targets
+                and not (asked.flags ^ wanted.flags) - {"--keep-going"})
     if asked.packages is not None and check.package not in asked.packages:
         return False
     if check.kind == "lint":
@@ -611,6 +645,9 @@ class Run:
         self.finish()
         if self.exit is None:
             return None
+        if check.kind == "compile":
+            # 101 is cargo's own end; a run that was stopped has another.
+            return {0: "green", 101: "red"}.get(self.exit)
         if check.kind == "lint":
             if check.package in self.failed_to_compile | self.warned and self.exit != 0:
                 return "red"
@@ -762,12 +799,12 @@ def seconds(cpu):
 
 def report(checks, records, stack=False):
     """(the lines that say what is owed, whether every check that is owed here is
-    green): of a branch the tests, of a stack the lints."""
+    green): of a branch the tests, of a stack the lints and what they leave out."""
     rows = collections.OrderedDict()
     elsewhere, unasked = collections.defaultdict(list), []
     for check in checks:
         said, run, commit = records.answer(check)
-        if said != "red" and (check.kind == "lint") != stack:
+        if said != "red" and (check.kind == "test") == stack:
             elsewhere[said or "none"].append(check)
             continue
         if said is None and reason(check) in UNPAID:
@@ -783,7 +820,8 @@ def report(checks, records, stack=False):
         cpu = run.cpu if run else None if None in shares else sum(shares)
         if said != "green":
             total += cpu or 0
-        asks = f"the lint of {group[0].package}" if stack and said == "none" else command(group)
+        asks = (f"the lint of {group[0].package}" if group[0].kind == "lint" and said == "none"
+                else command(group))
         out.append(f"{said:5} {seconds(cpu)}  {asks}")
         causes = sorted({c.cause for c in group})
         more = f" and {len(causes) - 3} more" if len(causes) > 3 else ""
@@ -794,7 +832,7 @@ def report(checks, records, stack=False):
             out.append(f"{'':15}{run.job or os.path.basename(path)} on {same}: {path}")
     if not green:
         out.append(f"owed: {total:.0f} processor seconds, by the runs of the programs they ask")
-    if stack and any(key[1] != "green" for key in rows):
+    if any(key[0][0] == "lint" and key[1] != "green" for key in rows):
         out.append(f"one run answers every lint: {workspace_lint(records.tree)}")
     if unasked:
         users = sorted({os.path.basename(c.path)[:-len(".rs")] for c in unasked})
@@ -961,6 +999,8 @@ def main(argv):
     os.chdir(root)
     tree = Tree(root, test_groups.metadata(), names_of(git(root, "ls-files", "-z")))
     checks, common = owed(tree, changed)
+    if asked.stack and (linted := [c for c in checks if c.kind == "lint"]):
+        checks += compiles_beside_the_lint(tree, linted[0].cause)
     records = Records(tree, head, [Run(p) for p in logs_of(root)])
     lines, green = report(checks, records, asked.stack)
     if makes_the_generator(root, changed):
@@ -1219,6 +1259,39 @@ def self_test():
         records.runs.append(ran(8, workspace_lint(tree), "", 0, head=first))
         lines, green = report([checks[2], checks[3]], records, stack=True)
         assert green and lines[0].startswith("green      2s  cargo clippy"), lines
+        # Of the gate's commands a stack owes the one that refuses a warning of
+        # fewer targets than the lint asks for, and none where the gate has none.
+        def gate_of(*asks):
+            put(COMPILES, "".join(
+                f'sce_gate_tested -- cargo check {ask} --features "$SCE_WORKSPACE_FEATURES" \\\n'
+                '    || sce_gate_fail "it"\n' for ask in asks))
+            return compiles_beside_the_lint(tree, "core/src/plan.rs")
+
+        everything, some = "--workspace --all-targets", "--workspace --lib --examples"
+        holds(gate_of(everything), [])
+        holds(gate_of(f"--config 'build.warnings=\"warn\"' {some}", f"{everything} --keep-going"),
+              [])
+        (kept,) = gate_of(some, everything)
+        holds(kept.target, f"cargo check --config '{DENY}' {some} --features cli,probe-core/wide")
+        for line, want in ((kept.target, True), (f"{kept.target} --keep-going", True),
+                           (kept.target.replace("--examples", "--bins"), False),
+                           (kept.target.replace("--examples", "--all-targets"), False),
+                           (kept.target.replace(",probe-core/wide", ""), False),
+                           (kept.target.replace("deny", "warn"), False),
+                           (workspace_lint(tree), False)):
+            holds((line, asks_for(asked_by(line), kept)), (line, want))
+        for at, end, want in ((7, 130, "none"), (8, 101, "red"), (9, 0, "green")):
+            records.runs.insert(0, ran(at, kept.target, "", end, head=first))
+            lines, green = report([kept], records, stack=True)
+            assert lines[0].startswith(want) and lines[0].endswith(kept.target), lines
+            assert green == (want == "green") and "one run answers" not in "".join(lines), lines
+        for gate in ("", "sce_gate_tested -- cargo check --workspace --lib --target x\n"):
+            put(COMPILES, gate)
+            try:
+                raise AssertionError(compiles_beside_the_lint(tree, ""))
+            except CannotAnswer as why:
+                assert COMPILES in str(why), why
+        os.remove(os.path.join(root, COMPILES))
         # What is owed for a shared module alone is named, and refuses nothing.
         shared = Check(*depth, "tests/depth.rs", "tests/common/documents.rs")
         assert reason(shared) in UNPAID
