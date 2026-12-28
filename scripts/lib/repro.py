@@ -463,15 +463,22 @@ def parse_libtest(text: str) -> dict:
 
 class Metadata:
     """What "cargo metadata --no-deps" says of the workspace's packages: the
-    features each declares, the dependencies it names, its library's crate
-    name and its targets."""
+    features each declares and what each turns on, the dependencies it names,
+    its library's crate name and its targets."""
 
     def __init__(self, data: dict | None):
         self.packages: dict = {}
         for package in (data or {}).get("packages", []):
-            deps = set()
+            # By the name a feature writes, the package, of what every build of
+            # it compiles; and what its own tests are compiled with beside that.
+            # A dependency a feature turns on is in neither: to name a feature of
+            # it would turn it on.
+            deps, linked, tested = set(), {}, {}
             for dep in package.get("dependencies", []):
-                deps.add(dep.get("rename") or dep.get("name"))
+                name = dep.get("rename") or dep.get("name")
+                deps.add(name)
+                if not dep.get("optional"):
+                    (tested if dep.get("kind") == "dev" else linked)[name] = dep.get("name")
             lib = None
             targets = []
             for target in package.get("targets", []):
@@ -481,8 +488,10 @@ class Metadata:
                                              "proc-macro") for k in kinds):
                     lib = target.get("name", "").replace("-", "_")
             self.packages[package.get("name")] = {
-                "features": set(package.get("features", {}).keys()),
+                "features": dict(package.get("features", {})),
                 "deps": deps,
+                "linked": linked,
+                "tested": {**tested, **linked},
                 "lib": lib,
                 "targets": targets,
             }
@@ -495,22 +504,77 @@ class Metadata:
             return self.packages[package]["lib"]
         return package.replace("-", "_") if package else None
 
-    def features_for(self, package: str | None, features: list) -> list:
-        """The features of the run that mean something to the one package: a
-        feature it declares, or one of a dependency it names. Asked for with
-        -p, cargo refuses a feature the package does not have."""
+    def turned_on(self, pairs) -> set:
+        """`pairs`, each a package of the workspace and a feature of it, and
+        those they turn on in turn."""
+        found, pending = set(), list(pairs)
+        while pending:
+            owner, feature = pending.pop()
+            info = self.packages.get(owner, {"features": {}})
+            if (owner, feature) in found or feature not in info["features"]:
+                continue
+            found.add((owner, feature))
+            for value in info["features"][feature]:
+                name, slash, below = value.partition("/")
+                if slash:
+                    name = name.rstrip("?")
+                    pending.append((info["tested"].get(name, name), below))
+                elif not value.startswith("dep:"):
+                    pending.append((owner, value))
+        return found
+
+    def flags_for(self, package: str | None, parts: dict) -> tuple:
+        """(the features, the packages beside it) with which a command for the
+        one package gives it, and each package of the workspace below it, the
+        features the run `parts` named for them; and it alone also those that
+        what the run named turns on in it. What the packages of a run ask of one
+        another's dependencies is not in it: a command with fewer packages asks
+        for less there, and only the run itself asks for all of it.
+
+        A run gives a plain feature to each package it selects that declares it.
+        With -p, cargo takes a plain one for that package alone and refuses one it
+        does not declare, so one of a dependency is written with its name. That is
+        read only of a dependency the package itself names: a package further down
+        is selected beside it, which is the one way to give it a feature that
+        nothing between them turns on."""
+        given = parts["features"]
         if not package or package not in self.packages:
-            return list(features)
+            return list(given), []
+        selected = parts["packages"]
+        if not selected or any(p not in self.packages for p in selected):
+            left_out = {value for flag, value in parts["select"] if flag == "--exclude"}
+            selected = [p for p in self.packages if p not in left_out]
         info = self.packages[package]
-        kept = []
-        for feature in features:
-            if "/" in feature:
-                owner = feature.split("/", 1)[0].rstrip("?")
-                if owner in info["deps"] or owner == package:
-                    kept.append(feature)
-            elif feature in info["features"]:
-                kept.append(feature)
-        return kept
+        pairs, spelled, outside = [], {}, []
+        for feature in given:
+            owner, slash, name = feature.partition("/")
+            owner = owner.rstrip("?")
+            if not slash:
+                pairs += [(p, feature) for p in selected if feature in self.packages[p]["features"]]
+            elif owner in self.packages:
+                pairs.append((owner, name))
+                spelled[owner, name] = feature
+            elif owner in info["deps"]:
+                outside.append(feature)
+        below, pending = {package}, list(info["tested"].values())
+        while pending:
+            other = pending.pop()
+            if other in self.packages and other not in below:
+                below.add(other)
+                pending += self.packages[other]["linked"].values()
+        its_own = sorted(pair for pair in self.turned_on(pairs) if pair[0] == package)
+        kept = [pair for pair in dict.fromkeys([*pairs, *its_own]) if pair[0] in below]
+        for pair in list(kept):
+            if pair in self.turned_on(other for other in kept if other != pair):
+                kept.remove(pair)
+        named = {real: name for name, real in info["tested"].items()}
+        beside = sorted({owner for owner, _ in kept if owner != package and owner not in named})
+        features = []
+        for owner, feature in kept:
+            if (owner, feature) in spelled or owner != package or beside:
+                feature = f"{named.get(owner, owner)}/{feature}"
+            features.append(feature)
+        return features + outside, beside
 
     def package_of(self, kind: str, stem: str, src: str) -> str | None:
         """The package one test binary belongs to, when cargo's selector did
@@ -703,8 +767,9 @@ def cargo_test_entries(inv: Invocation, text: str, meta: Metadata | None) -> lis
     entries = []
     base = parts["head"] + parts["sub"]
     for package, kind, name, failures in plan:
-        features = meta.features_for(package, parts["features"])
-        select = _selector_args(package, kind, name)
+        features, beside = meta.flags_for(package, parts)
+        select = [word for other in beside for word in ("-p", other)]
+        select += _selector_args(package, kind, name)
         prefix = base + parts["kept"] + _feature_args(features) + select
         target = _describe(package, kind, name)
         builds = f"{target}{' (release)' if release else ''} and what it depends on"
@@ -749,9 +814,10 @@ def cargo_broken_entries(inv: Invocation, parts: dict, broken: list, meta: Metad
     for crate, detail in broken:
         if meta.known() and crate not in meta.packages:
             continue
-        features = meta.features_for(crate, parts["features"])
+        features, beside = meta.flags_for(crate, parts)
+        select = [word for name in (*beside, crate) for word in ("-p", name)]
         if test:
-            argv = base + ["--no-run"] + parts["kept"] + _feature_args(features) + ["-p", crate]
+            argv = base + ["--no-run"] + parts["kept"] + _feature_args(features) + select
             argv += _broken_selector(detail)
         else:
             targets = []
@@ -759,7 +825,7 @@ def cargo_broken_entries(inv: Invocation, parts: dict, broken: list, meta: Metad
                 if flag in _CARGO_PACKAGE_SELECT or flag in _CARGO_PACKAGE_SELECT_VALUE:
                     continue
                 targets += [flag] if value is None else [flag, value]
-            argv = base + parts["kept"] + _feature_args(features) + ["-p", crate] + targets
+            argv = base + parts["kept"] + _feature_args(features) + select + targets
             if parts["libtest"] or "--" in inv.argv:
                 argv += ["--"] + inv.argv[inv.argv.index("--") + 1:]
         what = f"{crate} ({detail})" if detail else crate
@@ -1628,6 +1694,56 @@ def self_test(fixtures: Path) -> int:
     check(got == ["cargo clippy --features sce-forge-conformance/alloc -p sce-forge-conformance "
                   "--all-targets -- --cap-lints warn"],
           f"clippy narrowed to the crate it refused, once for its two targets: {got}")
+
+    # A feature the run gave a crate below the one that failed is given it again,
+    # or that crate is compiled as the gate never did: one the crate names, by its
+    # name; one further down, by selecting it too; and none that another turns on,
+    # that the run did not give, or that would bring in an optional dependency.
+    def member(name, features=(), **depends):
+        return {"name": name, "features": dict(features), "dependencies": [
+            {"name": n.replace("_", "-"), "kind": None if how == "optional" else how,
+             "optional": how == "optional"} for n, how in depends.items()]}
+
+    layered = Metadata({"packages": [
+        member("facade", {"cli": ["clap", "engine/cli"], "clap": ["dep:clap"], "ffi": []}, engine=None),
+        member("engine", {"cli": []}),
+        member("mesh", {"wss": []}, facade="build"),
+        member("corpus", {"alloc": []}, facade="dev", spare="optional"),
+        member("server", {"cli": []}, mesh=None),
+        member("spare", {"cli": []}),
+        member("alone"), member("beneath", engine=None)]})
+    everything = ["--workspace", "--features", "cli,facade/ffi,mesh/wss,corpus/alloc"]
+    for run, crate, want in (
+            (everything, "corpus", (["facade/cli", "facade/ffi", "corpus/alloc"], [])),
+            (everything, "facade", (["cli", "facade/ffi"], [])),
+            (everything, "engine", (["cli"], [])),
+            (everything, "alone", ([], [])),
+            (everything, "server",
+             (["facade/cli", "server/cli", "facade/ffi", "mesh/wss"], ["facade"])),
+            (["--workspace", "--exclude", "facade", "--features", "cli"], "corpus",
+             (["engine/cli"], ["engine"])),
+            (["-p", "facade", "--features", "cli"], "beneath", ([], [])),
+            (["-p", "server", "--features", "cli"], "server", (["cli"], [])),
+            (["-p", "facade", "--features", "cli"], "engine", (["cli"], [])),
+            (["-p", "facade", "--features", "cli"], "server", (["facade/cli"], ["facade"]))):
+        got = layered.flags_for(crate, split_cargo(["cargo", "check", *run]))
+        check(got == want, f"what {' '.join(run)} gave {crate} and what it compiles: {got}")
+    unused = ("warning: `{}` (lib) generated 1 warning\n"
+              "error: warnings are denied by `build.warnings` configuration\n")
+    inv = Invocation(["cargo", "check", *everything, "--lib", "--bins"])
+    got = [commands(cargo_build_entries(inv, unused.format(crate), layered))
+           for crate in ("corpus", "server")]
+    check(got == [["CARGO_BUILD_WARNINGS=deny cargo check --features "
+                   "facade/cli,facade/ffi,corpus/alloc -p corpus --lib --bins"],
+                  ["CARGO_BUILD_WARNINGS=deny cargo check --features "
+                   "facade/cli,server/cli,facade/ffi,mesh/wss -p facade -p server --lib --bins"]],
+          f"a crate that warned, with the features of what it compiles: {got}")
+    died = "error: test failed, to rerun pass `-p server --test x`\n"
+    got = commands(cargo_test_entries(Invocation(["cargo", "test", *everything]),
+                                      "     Running tests/x.rs (target/debug/deps/x-0123456789abcdef)\n" + died,
+                                      layered))
+    check(got == ["cargo test --features facade/cli,server/cli,facade/ffi,mesh/wss "
+                  "-p facade -p server --test x"], f"a test of it is run with them too: {got}")
 
     # A build cargo refuses because crates of it warned: each of them, with the
     # variable that has cargo refuse it. Cargo says `error` of the crate where it
