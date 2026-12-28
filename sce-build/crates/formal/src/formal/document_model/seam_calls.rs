@@ -1138,23 +1138,31 @@ impl<'m> Writer<'m> {
         carries.sort_unstable();
         let mut reading = None;
         let done = if model.events.contains(&done_event) {
-            let carried = self
+            // Why the completion carries no such record, where a field of its
+            // schema has no form.
+            let payload = self
                 .statics
                 .as_ref()
-                .and_then(|statics| statics.payloads.get(&done_event))
-                .and_then(|payload| payload.as_ref().ok())
-                .is_some_and(|fields| {
+                .and_then(|statics| statics.payloads.get(&done_event));
+            let uncarried = match payload {
+                Some(Ok(fields)) => {
                     let mut named: Vec<&str> =
                         fields.iter().map(|(field, _)| field.as_str()).collect();
                     named.sort_unstable();
-                    named == carries
-                });
-            if !carried {
+                    (named != carries).then(String::new)
+                }
+                Some(Err(left_out)) => Some(format!(
+                    ", whose field {}",
+                    static_terms::left_out_field(left_out)
+                )),
+                None => Some(String::new()),
+            };
+            if let Some(field) = uncarried {
                 self.refuse(
                     place.as_str(),
                     Construct::SeamCall(format!(
                         "its completion `{done_event}` carries no record of its result the \
-                         model holds"
+                         model holds{field}"
                     )),
                 );
                 return None;

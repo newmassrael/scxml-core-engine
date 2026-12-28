@@ -1264,12 +1264,17 @@ pub fn unheld_words(unheld: Unheld) -> String {
     }
 }
 
+/// The field that leaves an event's data out of the model, and its kind.
+pub fn left_out_field(left_out: &LeftOut) -> String {
+    let (field, unheld) = left_out.cause();
+    format!("`{field}` holds {}", unheld_words(unheld))
+}
+
 /// Why the data of an event is left out of the model: the field of no form.
 fn left_out_words(left_out: &LeftOut) -> String {
-    let (field, unheld) = left_out.cause();
     format!(
-        "the model holds none of the event's data, whose field `{field}` holds {}",
-        unheld_words(unheld)
+        "the model holds none of the event's data, whose field {}",
+        left_out_field(left_out)
     )
 }
 

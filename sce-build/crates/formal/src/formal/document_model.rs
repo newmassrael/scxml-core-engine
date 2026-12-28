@@ -456,9 +456,10 @@ pub enum Construct {
     /// declares, by its name, whose values the exploration does not name
     /// (docs/adr/0115, D15): no run could give it.
     OutsideData(String),
-    /// An event the environment gives whose schema declares a field of a
-    /// kind the model holds no value of, by its name.
-    OutsideUnheld(String),
+    /// An event the environment gives whose data the model holds none of: its
+    /// name, and the field of its schema that has no form
+    /// ([`static_terms::left_out_field`]).
+    OutsideUnheld { event: String, field: String },
     /// An event the environment gives to a document that reads
     /// `_event.origin`, by its name, whose origins the exploration does not
     /// name (docs/adr/0214, the amendment of 2026-12-09, S14).
@@ -500,6 +501,10 @@ pub enum Construct {
     Action(String),
     /// A `<send>` with a part the model has no translation for.
     Send(&'static str),
+    /// A `<send>` of an event whose data the model holds none of: the event's
+    /// name, and the field of its schema that has no form
+    /// ([`static_terms::left_out_field`]).
+    SendUnheld { event: String, field: String },
     /// A `<send>` of a type no processor of the build serves, by the type
     /// (docs/adr/0214, D2): the site the generator reports as a `send-type`
     /// cause and the C lane refuses.
@@ -641,10 +646,10 @@ impl fmt::Display for Construct {
                  and the exploration names no value of it (<sce:value> under its <sce:event>, \
                  docs/adr/0115, D15)"
             ),
-            Construct::OutsideUnheld(event) => write!(
+            Construct::OutsideUnheld { event, field } => write!(
                 f,
-                "the event `{event}` comes from outside carrying a field of a kind the model \
-                 holds no value of (docs/adr/0156, D17)"
+                "the event `{event}` comes from outside carrying data the model holds none of: \
+                 its field {field}"
             ),
             Construct::OutsideOrigin(event) => write!(
                 f,
@@ -690,6 +695,11 @@ impl fmt::Display for Construct {
             Construct::Data(why) => write!(f, "a <data> with {why}"),
             Construct::Action(element) => write!(f, "<{element}>, which has no translation"),
             Construct::Send(part) => write!(f, "a <send> with {part}"),
+            Construct::SendUnheld { event, field } => write!(
+                f,
+                "a <send> of the event `{event}`, whose data the model holds none of: its field \
+                 {field}"
+            ),
             Construct::UnservedSend(send_type) => write!(
                 f,
                 "{}, a processor no host of the build is declared to serve: declare it as \
@@ -2027,11 +2037,6 @@ impl AddressForm {
 /// declares no field of its name, or the event has no schema of fields.
 const NO_SCHEMA_FIELD: &str =
     "a <param> or a name of its namelist its event's schema declares no field for";
-
-/// Why a `<send>` is refused whose event's schema declares a field of a
-/// kind no translation writes.
-const UNHELD_DATA: &str =
-    "data of a kind whose form (docs/adr/0156, D17) no translation writes yet";
 
 /// Why a `sce-static` document's `<send>` of one value (docs/adr/0214, D2)
 /// is refused where the event is also given in another form: its schema
@@ -7318,8 +7323,10 @@ impl<'m> Writer<'m> {
                 }
                 vec!["UNIT".to_string()]
             }
-            Some(Err(_)) => {
-                self.refuse(PLACE, Construct::OutsideUnheld(name.to_string()));
+            Some(Err(left_out)) => {
+                let event = name.to_string();
+                let field = static_terms::left_out_field(&left_out);
+                self.refuse(PLACE, Construct::OutsideUnheld { event, field });
                 return;
             }
             Some(Ok(fields)) => {
@@ -9724,8 +9731,10 @@ impl<'m> Writer<'m> {
                 self.refuse(place, Construct::Send(NO_SCHEMA_FIELD));
                 return None;
             }
-            Some(Err(_)) => {
-                self.refuse(place, Construct::Send(UNHELD_DATA));
+            Some(Err(left_out)) => {
+                let event = name.to_string();
+                let field = static_terms::left_out_field(&left_out);
+                self.refuse(place, Construct::SendUnheld { event, field });
                 return None;
             }
             Some(Ok(fields)) => {
@@ -12133,9 +12142,20 @@ mod tests {
                  docs/adr/0115, D15)",
             ),
             (
-                Construct::OutsideUnheld("e".to_string()),
-                "the event `e` comes from outside carrying a field of a kind the model holds no \
-                 value of (docs/adr/0156, D17)",
+                Construct::OutsideUnheld {
+                    event: "e".to_string(),
+                    field: "`f` holds a decimal".to_string(),
+                },
+                "the event `e` comes from outside carrying data the model holds none of: its \
+                 field `f` holds a decimal",
+            ),
+            (
+                Construct::SendUnheld {
+                    event: "e".to_string(),
+                    field: "`f` holds a decimal".to_string(),
+                },
+                "a <send> of the event `e`, whose data the model holds none of: its field `f` \
+                 holds a decimal",
             ),
             (
                 Construct::TakenUnplaced {
@@ -20045,6 +20065,101 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
                 "missing {expected:?} in {found:#?}"
             );
         }
+    }
+
+    /// docs/adr/0156, D17: whoever makes an event whose data the model holds
+    /// none of is refused by the field that leaves the data out and its kind:
+    /// a `<send>`, the environment, and a call of a seam that completes with a
+    /// record its payload reads as. Turns red if one of the three refuses the
+    /// event with no field named.
+    #[test]
+    fn an_event_whose_data_is_left_out_is_refused_by_the_field_where_it_is_made() {
+        let kept = "`kept` holds a list of a lower count, whose form (docs/adr/0156, D17) no \
+                    translation writes yet";
+        let sent = refused(
+            &static_fixture(
+                r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    <sce:import kind="event-schema" src="event_counted.scxml" as="Counted"/>
+                    <datamodel><data id="held" sce:type="list&lt;uint8&gt;[2]"/></datamodel>
+                    <state id="a">
+                        <transition event="go" type="internal">
+                            <send event="counted.sent" target="#_internal">
+                                <param name="kept" expr="held"/>
+                                <param name="hops" expr="3"/>
+                            </send>
+                        </transition>
+                    </state>
+                </scxml>"##,
+            ),
+            Options::default(),
+        );
+        let construct = Construct::SendUnheld {
+            event: "counted.sent".to_string(),
+            field: kept.to_string(),
+        };
+        assert_eq!(sent, [format!("transition 0 of state `a`: {construct}")]);
+
+        let outside = ["counted.sent".to_string()];
+        let given = refused(
+            &static_fixture(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    <sce:import kind="event-schema" src="event_counted.scxml" as="Counted"/>
+                    <state id="a"><transition event="counted.sent" target="b"/></state>
+                    <final id="b"/>
+                </scxml>"#,
+            ),
+            Options {
+                events: &outside,
+                ..Options::default()
+            },
+        );
+        let construct = Construct::OutsideUnheld {
+            event: "counted.sent".to_string(),
+            field: kept.to_string(),
+        };
+        assert_eq!(
+            given,
+            [format!("the events the environment gives: {construct}")]
+        );
+
+        let completed = refused(
+            &static_fixture(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="verifying">
+                    <sce:import kind="event-schema" src="sce:std/host/cose_verify1_request.scxml"
+                                as="Verify1Request"/>
+                    <sce:import kind="event-schema" src="sce:std/host/cose_verify1_result.scxml"
+                                as="Verify1Result"/>
+                    <sce:import kind="event-schema" src="event_counted.scxml" as="Counted"/>
+                    <datamodel>
+                        <data id="cose" sce:type="bytes[cose_signed=4352]" expr="''"/>
+                    </datamodel>
+                    <state id="verifying">
+                        <invoke type="sce-host-cose-verify1" id="verify"
+                                sce:request="Verify1Request" sce:result="Verify1Result"
+                                sce:payload="Counted">
+                            <param name="trust_set" expr="'device'"/>
+                            <param name="cose" expr="cose"/>
+                            <param name="external_aad" expr="''"/>
+                        </invoke>
+                        <transition event="done.invoke.verify" target="done"/>
+                    </state>
+                    <final id="done"/>
+                </scxml>"#,
+            ),
+            Options::default(),
+        );
+        assert!(
+            completed.iter().any(|said| {
+                said.contains(
+                    "its completion `done.invoke.verify` carries no record of its result the \
+                     model holds, whose field `",
+                ) && said.contains("holds a list of a lower count, whose form")
+            }),
+            "{completed:#?}"
+        );
     }
 
     /// docs/adr/0115, D15 and docs/adr/0108, D5: an event from outside whose
