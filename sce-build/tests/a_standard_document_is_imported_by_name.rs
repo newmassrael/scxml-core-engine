@@ -692,7 +692,7 @@ fn cost_under(path: &Path, limits: &Limits) -> (AlgorithmCost, Vec<String>) {
 /// A call of a standard algorithm is within its budget at every number a build
 /// gives the limits it reads (docs/adr/0169, D4): each limit alone at 2^20, so a
 /// budget that leaves one of them out is found, all of them at 2^16, and all at
-/// 1. A deployment that moves a limit cannot declare the budget of a document it
+/// one. A deployment that moves a limit cannot declare the budget of a document it
 /// does not write. Red if a standard algorithm whose cost reads a limit declares
 /// no budget, a number, or a term that leaves a limit out.
 #[test]
