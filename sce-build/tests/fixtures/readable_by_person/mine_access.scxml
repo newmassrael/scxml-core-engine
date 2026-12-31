@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D5: who may read the tasks of a project. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="mine_access">
+  <sce:import kind="event-schema" src="mine_tuple.scxml" as="Tuple"/>
+  <sce:table name="tuples" type="set&lt;record:Tuple&gt;[mine_tuples=8]"/>
+  <sce:relation name="reader" object="project">
+    <sce:direct/>
+  </sce:relation>
+</scxml>

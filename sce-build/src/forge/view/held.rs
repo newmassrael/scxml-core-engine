@@ -33,7 +33,7 @@ use crate::forge::error::{
     ForgeError, GenerateError, ImportError, Located, SourceLocation, ValidationError,
 };
 use crate::forge::import_source;
-use crate::forge::model::{EventSchemaModel, ForgeDocument, ForgeKind, SceType};
+use crate::forge::model::{EventSchemaModel, ForgeDocument, ForgeKind, SceType, ViewerOf};
 use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::{fits, Bound, ScopedRecord, TypeIdentity, TypeScope, ValueType};
 use crate::language::Language;
@@ -68,8 +68,8 @@ pub struct ResolvedView {
     pub value: String,
     /// The alias the statechart imports the record a row of its result under.
     pub row: String,
-    /// Whether its value is one per viewer (D6).
-    pub viewer: bool,
+    /// Who a viewer of it is, where its value is one per viewer (D6).
+    pub viewer: Option<ViewerOf>,
     /// The columns of a row that key the view's rows, in the order the result
     /// names them: what the cursor of a subscription to the value names a row
     /// by (docs/adr/0152, D3).
@@ -100,7 +100,7 @@ impl ResolvedView {
     /// no viewer, whose value is one per viewer kept (docs/adr/0151, D9), and
     /// no parameter, whose value is one per binding (docs/adr/0194, D1).
     pub fn has_one_value(&self) -> bool {
-        !self.viewer && !self.parameters
+        self.viewer.is_none() && !self.parameters
     }
 }
 
@@ -388,7 +388,7 @@ fn resolve_one(
             document: view.name.clone(),
             value,
             row: row.0,
-            viewer: typed.plan.viewer.is_some(),
+            viewer: typed.plan.viewer,
             key: query.result.key.clone(),
             parameters: !query.parameters.is_empty(),
             page,
@@ -415,6 +415,39 @@ pub fn max_viewers() -> Option<u32> {
         0 => None,
         given => Some(given),
     }
+}
+
+/// The viewers a machine keeps of one view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptViewers {
+    /// The most kept at once (D8).
+    pub max: u32,
+    /// How long one that reads the view's pages is kept past its last read, in
+    /// milliseconds (docs/adr/0194, D7); `None` where the machine's host answers
+    /// no request for one.
+    pub read_hold_ms: Option<u64>,
+}
+
+/// The viewers `model`'s machine keeps of the view its variable `id` holds: as the
+/// deployment writes them where it lets clients read the view by pages
+/// (docs/adr/0194, D7), and otherwise as the build gives them ([`max_viewers`]).
+/// `None` where neither says how many.
+pub fn kept_viewers(model: &SCXMLModel, id: &str) -> Option<KeptViewers> {
+    model
+        .readable
+        .iter()
+        .filter(|readable| readable.value == id)
+        .find_map(|readable| readable.viewer.as_ref())
+        .map(|viewer| KeptViewers {
+            max: viewer.max_viewers,
+            read_hold_ms: Some(viewer.read_hold_ms),
+        })
+        .or_else(|| {
+            max_viewers().map(|max| KeptViewers {
+                max,
+                read_hold_ms: None,
+            })
+        })
 }
 
 /// The type of a viewer's identity of the view `plan`: a tuple's `subject_id`
@@ -747,11 +780,14 @@ pub(crate) fn site_named(block: &ContentBlock<'_>) -> String {
 /// but Rust's, the one that prints a view's circuit (D11); and a view the build
 /// did not resolve, read without its imports.
 pub fn refuse_unkept(model: &SCXMLModel, lane: HostLane) -> Result<(), GenerateError> {
-    model.views.iter().try_for_each(|held| unkept(held, lane))
+    model
+        .views
+        .iter()
+        .try_for_each(|held| unkept(model, held, lane))
 }
 
 /// Why `lane` does not keep the view `held` holds, if it does not.
-fn unkept(held: &HeldView, lane: HostLane) -> Result<(), GenerateError> {
+fn unkept(model: &SCXMLModel, held: &HeldView, lane: HostLane) -> Result<(), GenerateError> {
     let construct = format!("<data id=\"{}\" sce:view=\"{}\">", held.id, held.view);
     let Some(view) = &held.resolved else {
         return Err(GenerateError::unsupported_at(
@@ -768,7 +804,7 @@ fn unkept(held: &HeldView, lane: HostLane) -> Result<(), GenerateError> {
             language: lane.wire_name().to_string(),
         });
     }
-    if !view.viewer {
+    if view.viewer.is_none() {
         return Ok(());
     }
     // D8 and D9: the value is one per viewer a host holds, named by its
@@ -779,11 +815,12 @@ fn unkept(held: &HeldView, lane: HostLane) -> Result<(), GenerateError> {
              subject is of the type a viewer's identity is (docs/adr/0151, D5 and D9)",
             view.document
         )
-    } else if max_viewers().is_none() {
+    } else if kept_viewers(model, &held.id).is_none() {
         format!(
             "the view '{}' has a viewer, and a machine keeps at most `{MAX_VIEWERS}` of them, \
              a bound with no default that the build gives (`--limit {MAX_VIEWERS}=N`; \
-             docs/adr/0151, D8)",
+             docs/adr/0151, D8) or the deployment writes where it lists the view `readable:` \
+             (docs/adr/0194, D7)",
             view.document
         )
     } else {

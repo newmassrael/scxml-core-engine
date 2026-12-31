@@ -10,9 +10,12 @@
 //! Rust tests' package.
 
 use super::failing::HalfDown;
-use super::reading::{ask, decided, deciders, deciders_machine, follow_all, say, Deciders, COUNT};
+use super::reading::{
+    ask, decided, deciders, deciders_machine, follow_all, say, Deciders, COUNT, MINE, MINE_HOLD_MS,
+    MINE_VIEWERS,
+};
 use super::*;
-use crate::peers::Readable;
+use crate::peers::{ReadAs, ReadViewers, Readable};
 
 /// The deciders, bound to the instances of `phone`, two reads of one of which may wait at once.
 /// One instance of it is all a session binds, and one session is all the pool holds in memory.
@@ -21,11 +24,23 @@ fn read_deciders() -> Machine {
     Machine {
         open_peers: TRANSPORT_ROOMS.open_peers,
         sessions: deciders.sessions.map(|sessions| Sessions {
-            readable: &[Readable {
-                event: COUNT,
-                audience: &["phone"],
-                waiting_reads: Some(2),
-            }],
+            readable: &[
+                Readable {
+                    event: COUNT,
+                    audience: &["phone"],
+                    waiting_reads: Some(2),
+                    viewers: None,
+                },
+                Readable {
+                    event: MINE,
+                    audience: &["phone"],
+                    waiting_reads: Some(2),
+                    viewers: Some(ReadViewers {
+                        of: ReadAs::Person,
+                        max_viewers: MINE_VIEWERS as u32,
+                    }),
+                },
+            ],
             max_live: 1,
             ..sessions
         }),
@@ -105,6 +120,34 @@ impl Reads {
         self.pool.receive_member(&peer, made_under, standing, bytes)
     }
 
+    /// The `n`th envelope of the instance `instance`, whose incarnation acts for `person`: a
+    /// request for the person's own page with `data`.
+    fn read_mine(&self, instance: &str, person: Option<&str>, data: &str, n: u32) -> Receipt {
+        let standing = Standing {
+            incarnation: 1,
+            mark: 1,
+            behind: None,
+        };
+        let acting = person.map(|person| Principal {
+            issuer: "https://id.example".to_string(),
+            subject: person.to_string(),
+            proved_ms: T0,
+            method: "pwd".to_string(),
+            instance: instance.to_string(),
+        });
+        let (key, receipt) = self.pool.receive_member_for(
+            &alloc::format!("phone/{instance}"),
+            1,
+            standing,
+            acting,
+            sent_by(instance, MINE, data, n, true),
+        );
+        if let Some(key) = key {
+            self.pool.run(&key);
+        }
+        receipt
+    }
+
     /// [`Self::post`], and run the session named.
     fn hand(&self, instance: &str, made_under: u64, current: u64, bytes: Vec<u8>) -> Receipt {
         let (key, receipt) = self.post(instance, made_under, current, bytes);
@@ -132,7 +175,8 @@ impl Reads {
             .into_iter()
             .map(|sent| {
                 assert_eq!(sent.pattern, PatternKind::RpcReply);
-                assert_eq!(sent.event, "service.response.count");
+                assert!(["service.response.count", "service.response.mine"]
+                    .contains(&sent.event.as_str()));
                 let number = sent.wire_id.and_then(|id| id.last_chunk::<4>().copied());
                 (
                     sent.peer,
@@ -181,6 +225,24 @@ fn page(instance: &str, n: u32, taken: u32) -> (String, u32, RpcStatus, String) 
     let peer = alloc::format!("phone/{instance}");
     let page = alloc::format!(r#"{{"taken":{taken}}}"#);
     (peer, n, RpcStatus::Ok, page)
+}
+
+/// The page of `person` that `taken` facts make, told the instance `instance` for its request `n`.
+fn mine(instance: &str, person: &str, n: u32, taken: u32) -> (String, u32, RpcStatus, String) {
+    let peer = alloc::format!("phone/{instance}");
+    let page = alloc::format!(r#"{{"taken":{taken},"of":"{person}"}}"#);
+    (peer, n, RpcStatus::Ok, page)
+}
+
+/// What the instance `instance` is told for its request `n`, refused with `status` for `reason`.
+fn refused(
+    instance: &str,
+    n: u32,
+    status: RpcStatus,
+    reason: &str,
+) -> (String, u32, RpcStatus, String) {
+    let peer = alloc::format!("phone/{instance}");
+    (peer, n, status, reason.to_string())
 }
 
 /// D7 and item 40: each request is answered with the page of the state it finds, and leaves nothing
@@ -484,4 +546,107 @@ fn a_read_that_is_not_to_be_answered_is_refused() {
     let late = reads.hand("a1", 1, 2, late);
     assert_eq!(late.fate(), Fate::Fenced { current: 2 });
     assert!(reads.sent().is_empty(), "neither is told anything");
+}
+
+/// D7: a page of a view with a viewer is that of the person the asking instance's incarnation acts
+/// for, whichever of the person's instances asks and whatever the request says of one, and an
+/// instance that acts for nobody is told that it is no viewer. Red if the pool hands the machine a
+/// person the request names, or takes the instance for one.
+#[test]
+fn a_page_is_that_of_the_person_the_instance_acts_for() {
+    let reads = Reads::new();
+    follow_all(&reads.pool);
+    let version = reads.version();
+    let data = r#"{"room":"r1","of":"bob","person":"bob"}"#;
+    let asked = [
+        reads.read_mine("a1", Some("alice"), data, 1),
+        reads.read_mine("a2", Some("alice"), data, 2),
+        reads.read_mine("a3", Some("bob"), data, 3),
+        reads.read_mine("a4", None, data, 4),
+    ];
+    assert_eq!(asked.each_ref().map(Receipt::fate), [Fate::Answered; 4]);
+    assert_eq!(
+        reads.told(&asked),
+        [
+            mine("a1", "alice", 1, 2),
+            mine("a2", "alice", 2, 2),
+            mine("a3", "bob", 3, 2),
+            refused("a4", 4, RpcStatus::NotFound, "no-viewer"),
+        ]
+    );
+    assert_eq!(reads.version(), version, "a viewer held is no write");
+    assert!(reads.pool.take_errors().is_empty());
+}
+
+/// D7: a session holds `max_viewers` viewers for those who read, and one past them is told so at
+/// once, none of the others let go of to make room; once a viewer has not read for `read_hold_ms`
+/// the pool lets go of it, at a moment its host is told of, and the next has its place. Red if a
+/// viewer is put out by another, if it is held for ever, or if the host is never woken to let go.
+#[test]
+fn a_viewer_past_the_most_is_refused_until_one_has_not_read_for_its_hold() {
+    let reads = Reads::new();
+    follow_all(&reads.pool);
+    let data = r#"{"room":"r1"}"#;
+    let read = |person: &str, n| {
+        let receipt = reads.read_mine("a1", Some(person), data, n);
+        assert_eq!(receipt.fate(), Fate::Answered, "told at once");
+        reads.told(&[receipt])
+    };
+    assert_eq!(read("alice", 1), [mine("a1", "alice", 1, 2)]);
+    reads.clock.advance(MINE_HOLD_MS / 2);
+    assert_eq!(read("bob", 2), [mine("a1", "bob", 2, 2)]);
+    let full = |n| [refused("a1", n, RpcStatus::Unavailable, "viewers-full")];
+    assert_eq!(read("carol", 3), full(3));
+    assert_eq!(read("bob", 4), [mine("a1", "bob", 4, 2)], "held still");
+
+    let lapse = reads.clock.at() + MINE_HOLD_MS - MINE_HOLD_MS / 2;
+    assert_eq!(reads.pool.next_wake_ms(), Some(lapse), "alice's");
+    reads.clock.set_wall(lapse - 1);
+    assert!(reads.pool.evict_idle().is_empty());
+    assert_eq!(read("carol", 5), full(5));
+    reads.clock.set_wall(lapse);
+    assert!(reads.pool.evict_idle().is_empty(), "the session stays");
+    assert_ne!(reads.pool.next_wake_ms(), Some(lapse), "let go of");
+    assert_eq!(read("carol", 6), [mine("a1", "carol", 6, 2)]);
+    assert_eq!(read("alice", 7), full(7));
+    assert!(reads.pool.take_errors().is_empty());
+}
+
+/// A7: `waiting_reads` reads of one viewer wait at once, whichever of its instances ask, and those
+/// of `max_viewers` viewers, since no more could be held once they are answered. Red if the bound
+/// counts by the instance, or lets every person who asks wait.
+#[test]
+fn the_reads_that_wait_are_counted_by_the_viewer() {
+    let reads = Reads::new();
+    reads.begin();
+    let data = r#"{"room":"r1","after":2}"#;
+    let asked = |instance, person, n| reads.read_mine(instance, Some(person), data, n);
+    let waiting = [
+        asked("a1", "alice", 1),
+        asked("a2", "alice", 2),
+        asked("b1", "bob", 3),
+    ];
+    assert_eq!(asked("a3", "alice", 4).fate(), Fate::Lost, "her third");
+    assert_eq!(asked("c1", "carol", 5).fate(), Fate::Lost, "a third viewer");
+    let more = asked("b2", "bob", 6);
+    assert!(waiting
+        .iter()
+        .chain([&more])
+        .all(|read| read.fate() == Fate::Pending));
+    let shed = Counter::PoolSheds {
+        reason: PoolShed::WaitingReads,
+    };
+    assert_eq!(reads.recording.counted(shed), 2);
+    reads.pool.take_errors();
+
+    follow_all(&reads.pool);
+    assert_eq!(
+        reads.told(&waiting),
+        [
+            mine("a1", "alice", 1, 2),
+            mine("a2", "alice", 2, 2),
+            mine("b1", "bob", 3, 2),
+        ]
+    );
+    assert_eq!(reads.told(&[more]), [mine("b2", "bob", 6, 2)]);
 }

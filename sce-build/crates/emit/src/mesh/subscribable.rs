@@ -166,17 +166,24 @@ fn audience_of<'a>(
             let named: BTreeSet<&str> = listed.iter().map(String::as_str).collect();
             named.into_iter().collect()
         }
-        Audience::Viewer => {
-            let Some(&own) = machines.get(publisher) else {
-                return Vec::new();
-            };
-            machines
-                .iter()
-                .filter(|&(&name, &other)| other.is_open() && joined(publisher, own, name, other))
-                .map(|(&name, _)| name)
-                .collect()
-        }
+        Audience::Viewer => viewing(machines, publisher),
     }
+}
+
+/// The machines whose instances are viewers of what the machine `own` holds, in
+/// name order: every open machine joined to it ([`joined`]).
+pub(super) fn viewing<'a>(
+    machines: &BTreeMap<&'a str, &'a MachineConfig>,
+    own: &str,
+) -> Vec<&'a str> {
+    let Some(&machine) = machines.get(own) else {
+        return Vec::new();
+    };
+    machines
+        .iter()
+        .filter(|&(&name, &other)| other.is_open() && joined(own, machine, name, other))
+        .map(|(&name, _)| name)
+        .collect()
 }
 
 /// What `machine` is to the subscriptions of `cfg` (docs/adr/0152, D1): it
@@ -566,7 +573,7 @@ fn subscribed_key(
             ));
         };
         match (&entry.audience, view.viewer) {
-            (Audience::Machines(_), true) => {
+            (Audience::Machines(_), Some(_)) => {
                 return Err(format!(
                     "names a variable that holds the view '{}', whose value is one per viewer, \
                      and lists the machines whose instances are each given the same value: write \
@@ -574,7 +581,7 @@ fn subscribed_key(
                     held.view
                 ))
             }
-            (Audience::Viewer, false) => {
+            (Audience::Viewer, None) => {
                 return Err(format!(
                     "names a variable that holds the view '{}', which has no viewer, and its \
                      audience is `viewer`, each member given its own value: list the open \
@@ -582,7 +589,7 @@ fn subscribed_key(
                     held.view
                 ))
             }
-            (Audience::Machines(_), false) | (Audience::Viewer, true) => {}
+            (Audience::Machines(_), None) | (Audience::Viewer, Some(_)) => {}
         }
         let Some(row) = scope.records.get(&view.row) else {
             return Ok(Err(format!(
@@ -1559,7 +1566,7 @@ topology:
                     document: "tasks".to_string(),
                     value: "TasksValue".to_string(),
                     row: "Task".to_string(),
-                    viewer,
+                    viewer: viewer.then_some(crate::forge::model::ViewerOf::Person),
                     key: vec!["id".to_string()],
                     parameters: false,
                     page: None,

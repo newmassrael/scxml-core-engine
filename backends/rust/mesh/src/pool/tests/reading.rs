@@ -9,7 +9,7 @@
 use super::journal::{tellers, told, SAID};
 use super::*;
 use crate::peers::{FollowedEntry, Follows};
-use sce_rust_runtime::event_payload::RefusalCode;
+use sce_rust_runtime::event_payload::{PayloadRefusal, RefusalCode};
 use sce_rust_session_store::{JournalStore, Read, Stream};
 
 /// The schema of what a decider says.
@@ -18,6 +18,13 @@ const DECIDED: &str = "decider.decided";
 /// The request a decider answers with a page (module `reading_pages`).
 pub(super) const COUNT: &str = "service.request.count";
 
+/// The request a decider answers with a page of the person who asks (module `reading_pages`).
+pub(super) const MINE: &str = "service.request.mine";
+
+/// How many persons a decider holds for [`MINE`], and for how long past the last read of one.
+pub(super) const MINE_VIEWERS: usize = 2;
+pub(super) const MINE_HOLD_MS: u64 = 700;
+
 /// A decider of a room: it takes in the tellers' facts of its room, and to each `ask` it is told
 /// it says a fact, of how many it had taken in, and keeps that count. Written by hand in the shape
 /// a generated machine has to the pool, as the rooms are.
@@ -25,6 +32,8 @@ pub(super) struct Decider {
     taken: u32,
     decided: Vec<u32>,
     fresh: Vec<JournalEntry>,
+    /// The persons held for [`MINE`], each with the moment it is let go of.
+    held: BTreeMap<String, u64>,
 }
 
 impl SessionMachine for Decider {
@@ -94,20 +103,62 @@ impl SessionMachine for Decider {
         core::mem::take(&mut self.fresh)
     }
 
+    /// Hold the person who asks by [`MINE`], as the generated machines hold a viewer.
+    fn hold_reader(
+        &mut self,
+        event: &str,
+        reader: &Reader<'_>,
+        wall_now_ms: u64,
+    ) -> Result<(), ReadRefused> {
+        if event != MINE {
+            return Ok(());
+        }
+        let person = reader.person.ok_or(ReadRefused::NoViewer)?;
+        self.let_readers_go(wall_now_ms);
+        if !self.held.contains_key(person) && self.held.len() == MINE_VIEWERS {
+            return Err(ReadRefused::ViewersFull {
+                max_viewers: MINE_VIEWERS,
+            });
+        }
+        let until = wall_now_ms + MINE_HOLD_MS;
+        self.held.insert(person.to_string(), until);
+        Ok(())
+    }
+
+    fn let_readers_go(&mut self, wall_now_ms: u64) -> Option<u64> {
+        self.held.retain(|_, until| *until > wall_now_ms);
+        self.held.values().min().copied()
+    }
+
     /// The page of [`COUNT`]: how many facts it took in. Its request holds the `limit` a page's
-    /// does, as a number.
-    fn answer_read(&self, event: &str, data: &str) -> Option<Result<String, PayloadRefusal>> {
+    /// does, as a number. That of [`MINE`] says beside it whose it is.
+    fn answer_read(
+        &self,
+        event: &str,
+        reader: &Reader<'_>,
+        data: &str,
+    ) -> Option<Result<String, ReadRefused>> {
+        if event == MINE {
+            let held = reader
+                .person
+                .filter(|person| self.held.contains_key(*person));
+            return Some(
+                held.map(|person| alloc::format!(r#"{{"taken":{},"of":"{person}"}}"#, self.taken))
+                    .ok_or(ReadRefused::NoViewer),
+            );
+        }
         if event != COUNT {
             return None;
         }
         let asked = json::parse(data).expect("the pool read the key in it");
         Some(match asked.member("limit") {
             None | Some(Value::Number(_)) => Ok(alloc::format!(r#"{{"taken":{}}}"#, self.taken)),
-            Some(_) => Err(PayloadRefusal::new(
-                RefusalCode::WrongKind,
-                "/limit",
-                "/limit is no number",
-            )),
+            Some(_) => {
+                Err(
+                    PayloadRefusal::new(RefusalCode::WrongKind, "/limit", "/limit is no number")
+                        .into(),
+                )
+            }
         })
     }
 }
@@ -150,6 +201,7 @@ impl SessionFactory<Wire, Clock> for Deciders {
             taken: 0,
             decided: Vec::new(),
             fresh: Vec::new(),
+            held: BTreeMap::new(),
         })
     }
 
@@ -165,6 +217,7 @@ impl SessionFactory<Wire, Clock> for Deciders {
             taken,
             decided,
             fresh: Vec::new(),
+            held: BTreeMap::new(),
         })
     }
 }

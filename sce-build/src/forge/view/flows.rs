@@ -106,7 +106,11 @@ pub fn certify(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<Forge
         let point = flows.var(&held.id);
         if let Some(edge) = flows.out[point].first() {
             let at = held.source_location.as_ref();
-            let why = if held.resolved.as_ref().is_some_and(|view| view.viewer) {
+            let why = if held
+                .resolved
+                .as_ref()
+                .is_some_and(|view| view.viewer.is_some())
+            {
                 "the view has a viewer, whose value is one per viewer kept and read through a \
                  hold, so no expression of the machine reads it (docs/adr/0151, D9)"
             } else {

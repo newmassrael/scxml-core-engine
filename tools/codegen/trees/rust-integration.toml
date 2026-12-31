@@ -503,6 +503,17 @@ arguments = [
 place = "backends/rust/tests/src/integration/readable_view"
 keep = ["readable_tasks_sm.rs", "list_tasks.rs", "task*.rs"]
 
+# The machine whose host answers each person the page of a view with a viewer (docs/adr/0194, D7), as
+# its deployment lists the view: tests/a_page_is_answered_for_the_person_who_asks.rs asks it, with no
+# host between. Its peer table is left out, as above.
+[[generation]]
+arguments = [
+    "orchestrate", "--scxml", "sce-build/tests/fixtures/readable_by_person/seen_tasks.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/readable_by_person/deploy.yaml", "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/readable_by_person"
+keep = ["seen_tasks_sm.rs", "mine_*.rs"]
+
 # Each directory's module index: a machine is a private module re-exported
 # whole, a transition function a public module of its own.
 [[index]]
@@ -516,6 +527,7 @@ except = [
     "backends/rust/tests/src/integration/directory_by_rows",
     "backends/rust/tests/src/integration/reader_by_rows",
     "backends/rust/tests/src/integration/readable_view",
+    "backends/rust/tests/src/integration/readable_by_person",
 ]
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
@@ -532,10 +544,10 @@ file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
 
-# The index of the machine a client reads by pages: a public module each, since the machine and the
+# The index of the machines a client reads by pages: a public module each, since a machine and its
 # view share the records beside them.
 [[index]]
-directories = "backends/rust/tests/src/integration/readable_view"
+directories = "backends/rust/tests/src/integration/readable_*"
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]

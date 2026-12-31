@@ -1091,7 +1091,7 @@ fn statements_declared(
             .as_ref()
             .expect("a statechart read from its file resolves every view it holds")
             .viewer;
-        if !viewer
+        if viewer.is_none()
             || declared
                 .iter()
                 .any(|statement| statement.view.as_deref() == Some(held.view.as_str()))
@@ -1161,7 +1161,11 @@ fn statement_obligations(of: &StatementsOf<'_>) -> Result<Vec<Obligation>, Unrea
         .model
         .views
         .iter()
-        .filter(|held| held.resolved.as_ref().is_some_and(|view| view.viewer))
+        .filter(|held| {
+            held.resolved
+                .as_ref()
+                .is_some_and(|view| view.viewer.is_some())
+        })
         .collect();
     if viewed.is_empty() {
         return Ok(Vec::new());

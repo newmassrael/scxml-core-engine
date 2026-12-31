@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The task seen_tasks puts at a key. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="mine_task_put"
+       sce:event-name="mine.task_put">
+  <datamodel>
+    <data id="key" sce:type="uint64" sce:direction="in"/>
+    <data id="project" sce:type="string[8]" sce:direction="in"/>
+    <data id="due" sce:type="uint32" sce:direction="in"/>
+    <data id="title" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -2437,30 +2437,116 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
     }
 {% if page_reads %}
 
-{# docs/adr/0194, D7: the requests the deployment lets clients ask pages by. #}
+{# docs/adr/0194, D7: the requests the deployment lets clients ask pages by. A
+   read borrows the machine shared, so it writes nothing of it; whose page a view
+   with a viewer shows is held by a function of its own before it. #}
+{% set viewer_reads = page_reads | selectattr("viewer") | list %}
+{% if viewer_reads %}
+    fn hold_reader(
+        engine: &mut Engine<Self>,
+        event: &str,
+        reader: &::sce_rust_runtime::saved_state::Reader<'_>,
+        now_ms: u64,
+    ) -> Result<(), ::sce_rust_runtime::saved_state::ReadRefused> {
+        match event {
+{% for read in viewer_reads %}
+            "{{ read.event | escape_rust }}" => {
+                let sce_viewer = reader
+                    .{{ read.viewer.of }}
+                    .and_then({{ read.viewer.circuit_type }}::viewer_of_subject)
+                    .ok_or(::sce_rust_runtime::saved_state::ReadRefused::NoViewer)?;
+                if engine
+                    .policy_mut()
+                    .{{ read.viewer.readers }}
+                    .read(&sce_viewer, now_ms)
+                {
+                    return Ok(());
+                }
+                // One whose time has passed leaves its place to this one.
+                Self::let_readers_go(engine, now_ms);
+                let policy = engine.policy_mut();
+                let (hold, first) = policy
+                    .{{ read.viewer.viewers }}
+                    .hold(sce_viewer)
+                    .map_err(|full| ::sce_rust_runtime::saved_state::ReadRefused::ViewersFull {
+                        max_viewers: full.max_viewers,
+                    })?;
+                if first {
+                    // The first hold of the viewer costs one evaluation of what it
+                    // may read (docs/adr/0151, D8).
+                    let _ = policy.{{ read.viewer.circuit_field }}.keep(hold.viewer().clone());
+                }
+                // No hold of the viewer stands, or it had been read for above.
+                let _ = policy.{{ read.viewer.readers }}.keep(hold, now_ms);
+                Ok(())
+            }
+{% endfor %}
+            _ => Ok(()),
+        }
+    }
+
+    fn let_readers_go(engine: &mut Engine<Self>, now_ms: u64) -> Option<u64> {
+        let policy = engine.policy_mut();
+{% for read in viewer_reads %}
+        for hold in policy.{{ read.viewer.readers }}.lapsed(now_ms) {
+            // The hold is of this machine's own table, which refuses none it gave.
+            if let Ok(Some(viewer)) = policy.{{ read.viewer.viewers }}.release(hold) {
+                let _ = policy.{{ read.viewer.circuit_field }}.release(&viewer);
+            }
+        }
+{% endfor %}
+        [
+{% for read in viewer_reads %}
+            policy.{{ read.viewer.readers }}.next_lapse_ms(),
+{% endfor %}
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+{% endif %}
     fn answer_read(
         engine: &Engine<Self>,
         event: &str,
+        {% if viewer_reads %}reader{% else %}_reader{% endif %}: &::sce_rust_runtime::saved_state::Reader<'_>,
         data: &str,
-    ) -> Option<Result<String, ::sce_rust_runtime::event_payload::PayloadRefusal>> {
+    ) -> Option<Result<String, ::sce_rust_runtime::saved_state::ReadRefused>> {
         match event {
 {% for read in page_reads %}
             "{{ read.event | escape_rust }}" => Some(
-                {{ read.request }}.map(|sce_request| {
+                {{ read.request }}
+                .map_err(::sce_rust_runtime::saved_state::ReadRefused::from)
+                .and_then(|sce_request| {
+{% if read.viewer %}
+                    let sce_viewer = reader
+                        .{{ read.viewer.of }}
+                        .and_then({{ read.viewer.circuit_type }}::viewer_of_subject);
+                    let sce_hold = sce_viewer
+                        .as_ref()
+                        .and_then(|viewer| engine.policy().{{ read.viewer.readers }}.hold_of(viewer))
+                        .ok_or(::sce_rust_runtime::saved_state::ReadRefused::NoViewer)?;
+{% endif %}
 {% if read.params %}
                     let sce_params = {{ read.params }};
 {% endif %}
                     let sce_after = {{ read.after }};
                     let sce_page = <Engine<Self> as {{ machine_name }}Observe>::{{ read.view }}(
                         engine,
+{% if read.viewer %}
+                        sce_hold,
+{% endif %}
 {% if read.params %}
                         &sce_params,
 {% endif %}
                         sce_after.as_ref(),
                         {{ read.limit }},
-                    );
+                    ){% if read.viewer %}
+                    // The hold is of this machine's own table, which refuses none it
+                    // gave.
+                    .map_err(|_| ::sce_rust_runtime::saved_state::ReadRefused::NoViewer)?{% endif %};
                     let sce_page = {{ read.page }};
-                    {{ read.json }}
+                    Ok({{ read.json }})
                 }),
             ),
 {% endfor %}
@@ -2922,6 +3008,12 @@ pub struct {{ machine_name }}Policy{{ policy_slot_decl }} {
     /// with the count of its holds, at most {{ view.viewer.max_viewers }} (`max_viewers`).
     /// Never saved: a hold is the host's, and outlives no run.
     {{ view.viewer.field }}: ::sce_forge_runtime::view_maintenance::Viewers,
+{% if view.viewer.readers %}
+    /// docs/adr/0194, D7: the holds of the viewers of `{{ view.id }}` that read its
+    /// pages, each for {{ view.viewer.readers.hold_ms }} ms (`read_hold_ms`) past its last read. Never
+    /// saved, as the viewers they hold are not.
+    {{ view.viewer.readers.field }}: ::sce_forge_runtime::view_maintenance::ReadHolds<{{ view.circuit_type }}>,
+{% endif %}
 {% endif %}
 {% endfor %}
 {% if static_graph_store %}
@@ -3365,6 +3457,9 @@ Default::default()
 {{ policy_field(form, view.circuit_field, view.circuit_type ~ "::new()") }}
 {% if view.viewer %}
 {{ policy_field(form, view.viewer.field, "::sce_forge_runtime::view_maintenance::Viewers::new(" ~ view.viewer.max_viewers ~ ")") }}
+{% if view.viewer.readers %}
+{{ policy_field(form, view.viewer.readers.field, "::sce_forge_runtime::view_maintenance::ReadHolds::new(" ~ view.viewer.readers.hold_ms ~ ")") }}
+{% endif %}
 {% endif %}
 {% endfor %}
 {# docs/adr/0165, D6: the working storage of the machine's graphs starts empty,

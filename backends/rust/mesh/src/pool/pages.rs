@@ -18,15 +18,25 @@
 //!   which the table then holds, it waits behind that one.
 //! * **It may wait** for the pool's reader to pass the position it carries, and only what its own
 //!   sender sent after it waits behind it ([`Passing`]): it changes nothing any other input reads.
-//!   How many of one sender wait at once is `waiting_reads`, and the next is shed.
+//!   How many of one sender, or of one viewer where the view has them, wait at once is
+//!   `waiting_reads`, and the next is shed.
+//! * **It is the page of who asks**, where the view has a viewer: the person the asking instance's
+//!   incarnation acts for, or the instance, as the pool was told of it and never as the request
+//!   says ([`Asked::reader`]). The machine holds the viewer from its first read until its
+//!   `read_hold_ms` is past ([`SessionMachine::hold_reader`]). One nobody was told of is answered
+//!   `NotFound`, "no-viewer", and one past `max_viewers` `Unavailable`, "viewers-full", for whom no
+//!   viewer held is let go of.
 //!
 //! The machine reads the request and writes the page ([`SessionMachine::answer_read`]), so the pool
 //! names no type of the document's.
 
+use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use sce_rust_metrics::PoolShed;
+use sce_rust_runtime::saved_state::{ReadRefused, Reader};
+use sce_rust_runtime::Principal;
 
 use super::slot::Full;
 use super::{
@@ -37,7 +47,7 @@ use crate::endpoint::{Environment, Transport};
 use crate::generated::envelope::Envelope;
 use crate::generated::payload_codec::PayloadCodec;
 use crate::generated::rpc_status::RpcStatus;
-use crate::peers::{instance_of, Sessions};
+use crate::peers::{instance_of, ReadAs, Sessions};
 use crate::router::{names_link, payload_text, within, RouterError, Standing};
 
 /// The reason a request past `waiting_reads` is answered with.
@@ -45,6 +55,12 @@ const READS_WAITING: &str = "reads-waiting";
 
 /// The reason a request of a key no session was begun of is answered with.
 const NO_SESSION: &str = "no-session";
+
+/// The reason a request of nobody the view has a viewer for is answered with.
+const NO_VIEWER: &str = "no-viewer";
+
+/// The reason a request of one more viewer than the view keeps is answered with.
+const VIEWERS_FULL: &str = "viewers-full";
 
 /// The reason a request of a key no session was begun of is given while the entry that begins one
 /// may be among those the pool's reader is still to read.
@@ -57,6 +73,11 @@ pub(super) struct Asked {
     pub(super) request: Request,
     /// The request's data, which the machine reads.
     data: String,
+    /// Who its reads that wait are counted as: the viewer it asks for, or the instance that asks
+    /// where the view's page is the same for everyone.
+    asker: String,
+    /// The subject of the person its incarnation acts for, where a viewer of the view is one.
+    person: Option<String>,
     pub(super) receipt: Receipt,
     /// For an instance whose edge judged it, as an envelope's is
     /// ([`Input::Envelope`]).
@@ -66,10 +87,22 @@ pub(super) struct Asked {
     pub(super) after: Option<u64>,
 }
 
+impl Asked {
+    /// Who asks, as the pool was told of it (docs/adr/0194, D7).
+    fn reader(&self) -> Reader<'_> {
+        Reader {
+            person: self.person.as_deref(),
+            instance: instance_of(&self.peer).map(|(_, instance)| instance),
+        }
+    }
+}
+
 /// What an envelope says that asks for a page of a view.
 pub(super) struct Asking {
     request: Request,
     data: String,
+    asker: String,
+    person: Option<String>,
 }
 
 /// Why an envelope that asks for a page is not put in an inbox.
@@ -94,18 +127,21 @@ impl Asking {
             peer: peer.to_string(),
             request: self.request,
             data: self.data,
+            asker: self.asker,
+            person: self.person,
             receipt,
             judged,
             after,
         }
     }
 
-    /// What `envelope`, which arrived on `peer`'s link, asks a page by, when `sessions` says its
-    /// request is answered with one, or why it is not to be answered with it; `None` for every
-    /// other envelope.
+    /// What `envelope`, which arrived on `peer`'s link from an instance whose incarnation acts for
+    /// `acting`, asks a page by, when `sessions` says its request is answered with one, or why it is
+    /// not to be answered with it; `None` for every other envelope.
     pub(super) fn read(
         sessions: &Sessions,
         peer: &str,
+        acting: Option<&Principal>,
         envelope: &Envelope<'_>,
     ) -> Result<Option<Asking>, NotAsked> {
         let Some(request) = request_of(envelope) else {
@@ -120,24 +156,39 @@ impl Asking {
                 source: envelope.source.to_string(),
             }));
         }
-        let asker = instance_of(peer).map(|(machine, _)| machine);
-        let refusal = if asker.is_some_and(|machine| readable.admits(machine)) {
-            match payload_text(envelope) {
-                Ok(data) => return Ok(Some(Asking { request, data })),
-                Err(codec) => Refusal::new(
+        let machine = instance_of(peer).map(|(machine, _)| machine);
+        if !machine.is_some_and(|machine| readable.admits(machine)) {
+            let refusal = Refusal::new(
+                RpcStatus::Unimplemented,
+                alloc::format!("'{}' is answered no request of {peer}", request.event),
+            );
+            return Err(NotAsked::Refused(request, refusal));
+        }
+        // An instance that acts for nobody is no viewer in any session, so none is asked.
+        let person = match readable.viewers.map(|viewers| viewers.of) {
+            None | Some(ReadAs::Instance) => None,
+            Some(ReadAs::Person) => match acting {
+                Some(person) => Some(person.subject.clone()),
+                None => return Err(NotAsked::Refused(request, no_viewer())),
+            },
+        };
+        match payload_text(envelope) {
+            Ok(data) => Ok(Some(Asking {
+                request,
+                data,
+                asker: person.clone().unwrap_or_else(|| peer.to_string()),
+                person,
+            })),
+            Err(codec) => {
+                let refusal = Refusal::new(
                     RpcStatus::InvalidArgument,
                     alloc::format!(
                         "its data is in the {codec} codec, which the pool does not read"
                     ),
-                ),
+                );
+                Err(NotAsked::Refused(request, refusal))
             }
-        } else {
-            Refusal::new(
-                RpcStatus::Unimplemented,
-                alloc::format!("'{}' is answered no request of {peer}", request.event),
-            )
-        };
-        Err(NotAsked::Refused(request, refusal))
+        }
     }
 }
 
@@ -216,36 +267,64 @@ impl<'q> Passing<'q> {
     }
 }
 
-/// How many requests for a page like `next`, of its sender and by its name, wait among `held`, the
-/// inputs of an inbox in their order, when `next` would wait behind them too; `None` when it would
-/// be taken.
+/// The answer to a request of nobody the view has a viewer for.
+fn no_viewer() -> Refusal {
+    Refusal::new(RpcStatus::NotFound, NO_VIEWER.to_string())
+}
+
+/// What waits in an inbox of the requests for a page by one name.
+pub(super) struct WaitingReads {
+    /// Those of the one that asks again ([`Asked::asker`]).
+    of_asker: u32,
+    /// How many ask, each counted once.
+    askers: usize,
+}
+
+impl WaitingReads {
+    /// Whether another of the same asker may wait, `most` of each being let wait, of `viewers` at
+    /// most where the view has them: more could not be kept once they are answered.
+    pub(super) fn admits_another(&self, most: u32, viewers: Option<u32>) -> bool {
+        let known = self.of_asker > 0;
+        self.of_asker < most
+            && (known || viewers.is_none_or(|viewers| self.askers < viewers as usize))
+    }
+}
+
+/// How many requests for a page by the name of `next` wait among `held`, the inputs of an inbox in
+/// their order, and how many of them are its asker's, when `next` would wait behind them too;
+/// `None` when it would be taken.
 pub(super) fn waiting_like<'q>(
     held: impl Iterator<Item = &'q Input>,
     next: &'q Input,
     mark: u64,
-) -> Option<u32> {
+) -> Option<WaitingReads> {
     let Input::Page(next_asked) = next else {
         return None;
     };
     let mut passing = Passing::at(mark);
-    let mut waiting = 0_u32;
+    let mut of_asker = 0_u32;
+    let mut askers = BTreeSet::new();
     for input in held {
         let taken = passing.takes(input, |_| true);
         if let Input::Page(asked) = input {
-            let like =
-                asked.peer == next_asked.peer && asked.request.event == next_asked.request.event;
-            waiting += u32::from(!taken && like);
+            if !taken && asked.request.event == next_asked.request.event {
+                of_asker += u32::from(asked.asker == next_asked.asker);
+                askers.insert(asked.asker.as_str());
+            }
         }
     }
-    (!passing.takes(next, |_| true)).then_some(waiting)
+    (!passing.takes(next, |_| true)).then_some(WaitingReads {
+        of_asker,
+        askers: askers.len(),
+    })
 }
 
 /// Why no session took an envelope in.
 pub(super) enum Unposted {
     /// A bound of what the pool holds in memory.
     Full(Full),
-    /// It asks for a page, and as many of its sender's wait in the inbox as the deployment lets
-    /// wait (docs/adr/0194, A7).
+    /// It asks for a page, and as many of its sender's or its viewer's wait in the inbox as the
+    /// deployment lets wait, or those of as many viewers as a session keeps (docs/adr/0194, A7).
     ReadsWaiting,
     /// It asks for a page of a session nobody began (docs/adr/0194, item 46).
     NoSession,
@@ -362,30 +441,28 @@ where
     pub(super) fn answer_pages(
         &self,
         slot: &Slot<F::Machine, T, E>,
-        session: &Live<F::Machine, T, E>,
+        session: &mut Live<F::Machine, T, E>,
         asked: &mut Vec<Asked>,
     ) {
         if asked.is_empty() || session.dirty || session.provisional || !self.answers_for(slot) {
             return;
         }
+        let now = self.wall_now();
         for asked in asked.drain(..) {
-            self.answer_page(&slot.key, session, asked);
+            self.answer_page(&slot.key, session, asked, now);
         }
+        // What the reads hold from now on, for the pass that lets go of it.
+        session.let_readers_go(now);
     }
 
-    /// Answer `asked` with the page the machine of `session` reads for it.
-    fn answer_page(&self, key: &str, session: &Live<F::Machine, T, E>, asked: Asked) {
-        let Asked {
-            peer,
-            request,
-            data,
-            receipt,
-            judged,
-            ..
-        } = asked;
+    /// Answer `asked` at `now` with the page the machine of `session` reads for it, the viewer it
+    /// asks as held first where the view has one.
+    fn answer_page(&self, key: &str, session: &mut Live<F::Machine, T, E>, asked: Asked, now: u64) {
+        let (peer, request, judged) = (&asked.peer, &asked.request, asked.judged);
+        let receipt = &asked.receipt;
         // Asked again as it is answered, as an envelope is as its session takes it in
         // (docs/adr/0113, D5).
-        let stands = lock(&session.endpoint).judge(&peer, judged);
+        let stands = lock(&session.endpoint).judge(peer, judged);
         match stands {
             Ok(()) => {}
             Err(RouterError::Fenced { current, .. }) => {
@@ -402,11 +479,17 @@ where
             }
         }
         let under = made_under(judged);
-        let refusal = match session.machine.answer_read(&request.event, &data) {
+        let reader = asked.reader();
+        let machine = &mut session.machine;
+        let read = match machine.hold_reader(&request.event, &reader, now) {
+            Ok(()) => machine.answer_read(&request.event, &reader, &asked.data),
+            Err(refused) => Some(Err(refused)),
+        };
+        let refusal = match read {
             Some(Ok(page)) => {
                 let id = lock(&self.environment).envelope_id();
-                match page_envelope(self.machine.name, &request, &page, id) {
-                    Ok(bytes) => return self.reply(&peer, under, bytes, &receipt),
+                match page_envelope(self.machine.name, request, &page, id) {
+                    Ok(bytes) => return self.reply(peer, under, bytes, receipt),
                     Err(error) => {
                         let reason = alloc::format!("its page has no envelope: {error:?}");
                         self.error(PoolError::NotAnswered {
@@ -417,7 +500,13 @@ where
                     }
                 }
             }
-            Some(Err(refused)) => Refusal::new(RpcStatus::InvalidArgument, refused.to_string()),
+            Some(Err(ReadRefused::Payload(refused))) => {
+                Refusal::new(RpcStatus::InvalidArgument, refused.to_string())
+            }
+            Some(Err(ReadRefused::NoViewer)) => no_viewer(),
+            Some(Err(ReadRefused::ViewersFull { .. })) => {
+                Refusal::unavailable(VIEWERS_FULL.to_string())
+            }
             // The deployment the machine was generated for lists the request nowhere, and the peer
             // table of the pool does: the two are of two builds.
             None => {
@@ -429,6 +518,6 @@ where
                 Refusal::new(RpcStatus::InternalError, reason)
             }
         };
-        self.refuse(&peer, under, &request, &refusal, &receipt);
+        self.refuse(peer, under, request, &refusal, receipt);
     }
 }

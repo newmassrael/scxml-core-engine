@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The seek key of a row of a page of tasks: when it is due, then its key (docs/adr/0194, D4). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="mine_after"
+       sce:event-name="mine.after">
+  <datamodel>
+    <data id="due" sce:type="uint32" sce:direction="in"/>
+    <data id="task" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+</scxml>

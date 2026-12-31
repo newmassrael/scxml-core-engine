@@ -4,15 +4,17 @@
 // A deployment that lists a view of a machine `readable:` (docs/adr/0194, D7): the
 // machine is generated to answer the request the entry names with a page, where its
 // document fits it, and is refused as `view/readable-mismatch` where it does not:
-// the variable holds a view with a page and no viewer, the request's schema declares
-// the view's parameters, `after` and `limit`, the answer's is the page, and no
-// transition of the document takes the request.
+// the variable holds a view with a page, whose viewer the entry says who it is of if
+// it has one, the request's schema declares the view's parameters, `after` and
+// `limit`, the answer's is the page, and no transition of the document takes the
+// request.
 //
-// The documents are those of `sce-build/tests/fixtures/readable_view`; each case that
-// is refused is those with one thing changed. What the deployment alone decides is
-// tested where it is read (crate `sce-gen-emit`, `mesh::readable`), and
-// backends/rust/tests/tests/a_request_is_answered_with_a_page_of_a_view.rs asks the
-// generated machine.
+// The documents are those of `sce-build/tests/fixtures/readable_view`, and of
+// `readable_by_person` beside it for a view with a viewer; each case that is refused is
+// those with one thing changed. What the deployment alone decides is tested where it is
+// read (crate `sce-gen-emit`, `mesh::readable`), and
+// backends/rust/tests/tests/a_request_is_answered_with_a_page_of_a_view.rs and
+// a_page_is_answered_for_the_person_who_asks.rs beside it ask the generated machines.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,12 +28,30 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Generate the fixture's machine for `language` with its deployment, each of `changes`
-/// a document, a text it holds once, and what is written in its place: whether the run
-/// succeeded, what it said, and the machine it wrote.
+/// A fixture: the directory of its documents, and its machine.
+type Fixture = (&'static str, &'static str);
+
+/// The machine whose view shows everyone the same page.
+const EVERYONE: Fixture = ("readable_view", "readable_tasks");
+
+/// The machine whose view shows each person the rows that person may read.
+const BY_PERSON: Fixture = ("readable_by_person", "seen_tasks");
+
+/// [`generate_from`] the machine whose view has no viewer.
 fn generate(language: &str, changes: &[(&str, &str, &str)]) -> (bool, String, String) {
+    generate_from(EVERYONE, language, changes)
+}
+
+/// Generate the machine of the fixture for `language` with its deployment, each of
+/// `changes` a document, a text it holds once, and what is written in its place: whether
+/// the run succeeded, what it said, and the machine it wrote.
+fn generate_from(
+    (documents, source): Fixture,
+    language: &str,
+    changes: &[(&str, &str, &str)],
+) -> (bool, String, String) {
     let dir = tempdir().expect("tempdir");
-    let fixture = repo_root().join("sce-build/tests/fixtures/readable_view");
+    let fixture = repo_root().join("sce-build/tests/fixtures").join(documents);
     for entry in std::fs::read_dir(&fixture).expect("the fixture").flatten() {
         std::fs::copy(entry.path(), dir.path().join(entry.file_name())).expect("copy");
     }
@@ -51,7 +71,7 @@ fn generate(language: &str, changes: &[(&str, &str, &str)]) -> (bool, String, St
         .arg("--workspace-root")
         .arg(repo_root())
         .args(["--error-format=json", "orchestrate", "--scxml"])
-        .arg(dir.path().join("readable_tasks.scxml"))
+        .arg(dir.path().join(format!("{source}.scxml")))
         .args(["--with-imports", "-l", language, "--deploy"])
         .arg(dir.path().join("deploy.yaml"))
         .arg("-o")
@@ -62,7 +82,7 @@ fn generate(language: &str, changes: &[(&str, &str, &str)]) -> (bool, String, St
         output.status.success(),
         String::from_utf8_lossy(&output.stderr).into_owned()
             + &String::from_utf8_lossy(&output.stdout),
-        std::fs::read_to_string(out.join("readable_tasks_sm.rs")).unwrap_or_default(),
+        std::fs::read_to_string(out.join(format!("{source}_sm.rs"))).unwrap_or_default(),
     )
 }
 
@@ -198,6 +218,121 @@ fn a_view_its_document_does_not_fit_is_not_readable() {
         let (ok, said, _) = generate("rust", &[change]);
         assert!(!ok, "{told}: it is taken");
         assert!(said.contains("\"code\":\"view/readable-mismatch\""), "{told}: {said}");
+        assert!(said.contains(told), "{told}: {said}");
+    }
+}
+
+/// The machine whose deployment lets persons read a view is generated to hold them, as many
+/// and as long as the entry says, with no limit given to the build, and its peer table says
+/// who a viewer is. Red if the deployment's number is not the one the machine keeps.
+#[test]
+fn a_machine_holds_the_viewers_its_deployment_lets_read() {
+    let (ok, said, machine) = generate_from(BY_PERSON, "rust", &[]);
+    assert!(ok, "{said}");
+    for written in [
+        "fn hold_reader(",
+        "fn let_readers_go(",
+        "view_maintenance::Viewers::new(2)",
+        "view_maintenance::ReadHolds::new(1000)",
+    ] {
+        assert!(machine.contains(written), "{written}: {machine}");
+    }
+    let more = [("deploy.yaml", "max_viewers: 2", "max_viewers: 7")];
+    let (ok, said, machine) = generate_from(BY_PERSON, "rust", &more);
+    assert!(ok, "{said}");
+    assert!(machine.contains("view_maintenance::Viewers::new(7)"));
+}
+
+/// Whose page an entry says a read is fits the view: one with a viewer is listed for each
+/// viewer, one without for the machines whose instances may ask, and a viewer is one the
+/// deployment proves to the machine. Red if any is taken, or told as another.
+#[test]
+fn whose_page_is_read_is_what_the_view_says() {
+    let people = "audience: viewer
+            viewer: principal
+            max_viewers: 2
+            read_hold_ms: 1000";
+    for (fixture, changes, told) in [
+        (
+            BY_PERSON,
+            vec![("deploy.yaml", people, "audience: [seen_console]")],
+            "which shows each viewer the rows it may see, and the entry says of none who that is",
+        ),
+        (
+            EVERYONE,
+            vec![("deploy.yaml", "audience: [task_console]", people)],
+            "which has no viewer, and the entry says whose word a viewer is taken from",
+        ),
+        (
+            BY_PERSON,
+            vec![(
+                "deploy.yaml",
+                ", receipt: durable }
+  desk:",
+                " }
+  desk:",
+            )],
+            "no person an instance acts for is proved to the machine",
+        ),
+        (
+            BY_PERSON,
+            vec![
+                // The ids a tuple relates are of one type, so the projects are numbered as well.
+                (
+                    "mine_tuple.scxml",
+                    "id=\"subject_id\" sce:type=\"string[8]\"",
+                    "id=\"subject_id\" sce:type=\"int32\"",
+                ),
+                (
+                    "mine_tuple.scxml",
+                    "id=\"object_id\" sce:type=\"string[8]\"",
+                    "id=\"object_id\" sce:type=\"int32\"",
+                ),
+                (
+                    "mine_task.scxml",
+                    "id=\"project\" sce:type=\"string[8]\"",
+                    "id=\"project\" sce:type=\"int32\"",
+                ),
+                (
+                    "mine_task_put.scxml",
+                    "id=\"project\" sce:type=\"string[8]\"",
+                    "id=\"project\" sce:type=\"int32\"",
+                ),
+                (
+                    "mine_granted.scxml",
+                    "id=\"project\" sce:type=\"string[8]\"",
+                    "id=\"project\" sce:type=\"int32\"",
+                ),
+                (
+                    "mine_granted.scxml",
+                    "id=\"person\" sce:type=\"string[8]\"",
+                    "id=\"person\" sce:type=\"int32\"",
+                ),
+                (
+                    "seen_tasks.scxml",
+                    "name=\"subject_id\" expr=\"''\"",
+                    "name=\"subject_id\" expr=\"0\"",
+                ),
+                (
+                    "seen_tasks.scxml",
+                    "name=\"object_id\" expr=\"''\"",
+                    "name=\"object_id\" expr=\"0\"",
+                ),
+                (
+                    "seen_tasks.scxml",
+                    "name=\"project\" expr=\"''\"",
+                    "name=\"project\" expr=\"0\"",
+                ),
+            ],
+            "whose viewers are named by `int32`, and who asks is told the host as a text",
+        ),
+    ] {
+        let (ok, said, _) = generate_from(fixture, "rust", &changes);
+        assert!(!ok, "{told}: it is taken");
+        assert!(
+            said.contains("\"code\":\"view/readable-mismatch\""),
+            "{told}: {said}"
+        );
         assert!(said.contains(told), "{told}: {said}");
     }
 }

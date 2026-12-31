@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A relation tuple whose object is a project and whose subject is a person (docs/adr/0151, D5),
+     each named by a text, as the server is told a person. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="mine_tuple"
+       sce:event-name="mine.tuple">
+  <datamodel>
+    <data id="object_type" sce:type="string[16]" sce:direction="in"/>
+    <data id="object_id" sce:type="string[8]" sce:direction="in"/>
+    <data id="relation" sce:type="string[16]" sce:direction="in"/>
+    <data id="subject_type" sce:type="string[16]" sce:direction="in"/>
+    <data id="subject_id" sce:type="string[8]" sce:direction="in"/>
+    <data id="subject_relation" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

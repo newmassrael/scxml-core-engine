@@ -53,6 +53,23 @@ pub struct StaticPageRead {
     pub page: String,
     /// The JSON text of that record, held as [`PAGE`].
     pub json: String,
+    /// Whose page it is, for a view with a viewer.
+    pub viewer: Option<StaticPageViewer>,
+}
+
+/// The viewer a request for a page is read as (docs/adr/0194, D7).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StaticPageViewer {
+    /// What of the one that asks is the viewer's identity, as `<sce:viewer of>`
+    /// names it.
+    pub of: &'static str,
+    /// The view's circuit: its type and its field.
+    pub circuit_type: String,
+    pub circuit_field: String,
+    /// The field that holds the viewers kept.
+    pub viewers: String,
+    /// The field that holds the holds of those that read.
+    pub readers: String,
 }
 
 /// What a request for a page is answered by, as the walks over its types give it
@@ -168,12 +185,30 @@ fn read(
         .page
         .as_ref()
         .ok_or_else(|| "the view declares no page".to_string())?;
-    let method = views
+    let view = views
         .iter()
         .find(|view| view.id == readable.value)
-        .and_then(|view| view.page.as_ref())
+        .ok_or_else(unlowered)?;
+    let method = view
+        .page
+        .as_ref()
         .map(|page| page.view.clone())
         .ok_or_else(unlowered)?;
+    let viewer = readable
+        .viewer
+        .as_ref()
+        .map(|read| {
+            let kept = view.viewer.as_ref()?;
+            Some(StaticPageViewer {
+                of: read.of.as_attr(),
+                circuit_type: view.circuit_type.clone(),
+                circuit_field: view.circuit_field.clone(),
+                viewers: kept.field.clone(),
+                readers: kept.readers.as_ref()?.field.clone(),
+            })
+        })
+        .map(|viewer| viewer.ok_or_else(unlowered))
+        .transpose()?;
 
     // The request, read as a payload is.
     let asked = record(&readable.request);
@@ -292,5 +327,6 @@ fn read(
         limit: spelled.limit,
         page: made,
         json,
+        viewer,
     })
 }

@@ -14,14 +14,18 @@
 //!   `<sce:page>` names.
 //! - **The document takes no transition on the request**: the host answers it
 //!   from the view, and no event of its name reaches the machine.
+//! - **Whose page it is.** A view with a viewer is read as the person or the
+//!   instance that asks, whose subject is an identity of the view's viewers
+//!   ([`SubjectIdentity`]); a view without one is the same for everyone.
 //!
 //! What does not fit is told in a sentence, which the deployment that lists the
 //! view is refused with (`view/readable-mismatch`).
 
 use std::collections::BTreeSet;
 
-use super::held::{ResolvedPage, ViewIdentity};
-use crate::forge::model::SceType;
+use super::held::{ResolvedPage, ResolvedView, ViewIdentity};
+use super::identity::SubjectIdentity;
+use crate::forge::model::{SceType, ViewerOf};
 use crate::forge::value_type::{fits, ScopedRecord, TypeScope, ValueType};
 use crate::model::SCXMLModel;
 
@@ -44,6 +48,19 @@ pub struct Listed<'a> {
     /// The fields the deployment reads out of every request of the machine: the
     /// key of its session and the position it waits for.
     pub read_by_the_host: &'a [String],
+    /// The viewers it keeps for those who read, where it lists a view with a
+    /// viewer.
+    pub viewers: Option<ListedViewers>,
+}
+
+/// The viewers a deployment lets a machine keep for those who read a view with a
+/// viewer (docs/adr/0194, D7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListedViewers {
+    /// The most kept at once.
+    pub max_viewers: u32,
+    /// How long one is kept past its last read, in milliseconds.
+    pub read_hold_ms: u64,
 }
 
 /// A view whose pages the machine's host answers requests for, resolved against
@@ -58,6 +75,19 @@ pub struct ReadableView {
     pub request: String,
     /// The alias the document imports the page's record under.
     pub page: String,
+    /// Whose page it is, for a view with a viewer.
+    pub viewer: Option<ReadViewer>,
+}
+
+/// The viewers of a view that read its pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadViewer {
+    /// Who a viewer is: what of the one that asks is its identity.
+    pub of: ViewerOf,
+    /// The most kept at once.
+    pub max_viewers: u32,
+    /// How long one is kept past its last read, in milliseconds.
+    pub read_hold_ms: u64,
 }
 
 /// The view `listed` names, read by pages at a request, or why the document
@@ -68,6 +98,7 @@ pub fn resolve(model: &SCXMLModel, listed: &Listed<'_>) -> Result<ReadableView, 
         event,
         reply,
         read_by_the_host,
+        viewers,
     } = *listed;
     let held = model
         .views
@@ -90,6 +121,8 @@ pub fn resolve(model: &SCXMLModel, listed: &Listed<'_>) -> Result<ReadableView, 
             held.view
         )
     })?;
+    let viewer = whose(view, viewers)
+        .map_err(|why| format!("'{value}' holds the view '{}', {why}", held.view))?;
     if let Some(state) = model.states.values().find(|state| {
         state.transitions.iter().any(|transition| {
             transition
@@ -122,7 +155,47 @@ pub fn resolve(model: &SCXMLModel, listed: &Listed<'_>) -> Result<ReadableView, 
         event: event.to_string(),
         request: request.to_string(),
         page: answer.to_string(),
+        viewer,
     })
+}
+
+/// Whose page a read of `view` is, where the deployment keeps `viewers` for those
+/// who read it, or why the two do not fit.
+fn whose(
+    view: &ResolvedView,
+    viewers: Option<ListedViewers>,
+) -> Result<Option<ReadViewer>, String> {
+    match (view.viewer, viewers) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(
+            "which has no viewer, and the entry says whose word a viewer is taken from \
+             (`viewer:`): its page is the same for everyone, so list the open machines whose \
+             instances may ask"
+                .to_string(),
+        ),
+        (Some(_), None) => Err(
+            "which shows each viewer the rows it may see, and the entry says of none who that is: \
+             write `audience: viewer` and `viewer: principal`"
+                .to_string(),
+        ),
+        (Some(of), Some(kept)) => {
+            let identity = view.viewer_identity.as_ref().ok_or_else(|| {
+                "whose viewers are named by no document of relations (docs/adr/0151, D5)"
+                    .to_string()
+            })?;
+            if SubjectIdentity::of(identity).is_none() {
+                return Err(format!(
+                    "whose viewers are named by `{identity}`, and who asks is told the host as a \
+                     text: name them by a `string[B]` or by an unsigned integer"
+                ));
+            }
+            Ok(Some(ReadViewer {
+                of,
+                max_viewers: kept.max_viewers,
+                read_hold_ms: kept.read_hold_ms,
+            }))
+        }
+    }
 }
 
 /// The alias the document imports the record of the event `event` under, and the

@@ -421,10 +421,34 @@ pub struct Readable {
     pub event: &'static str,
     /// The open machines whose instances may ask, by name.
     pub audience: &'static [&'static str],
-    /// `waiting_reads`: how many reads of one instance wait at once for the pool's reader to pass
-    /// the position they carry ([`Sessions::position_from`]). `None` for a pool that is asked at no
-    /// position, where none waits.
+    /// `waiting_reads`: how many reads of one viewer, or of one instance where the view has none,
+    /// wait at once for the pool's reader to pass the position they carry
+    /// ([`Sessions::position_from`]). `None` for a pool that is asked at no position, where none
+    /// waits.
     pub waiting_reads: Option<u32>,
+    /// The viewers a session keeps for those who read, each shown the rows it may see; `None` for
+    /// a view whose page is the same for everyone.
+    pub viewers: Option<ReadViewers>,
+}
+
+/// The viewers a session keeps for those who read a view with a viewer (deploy.yaml's
+/// `audience: viewer` of a `readable:` entry, docs/adr/0194, D7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadViewers {
+    /// Who a viewer is.
+    pub of: ReadAs,
+    /// `max_viewers`: how many are kept at once.
+    pub max_viewers: u32,
+}
+
+/// What of the instance that asks a viewer is, as `<sce:viewer of>` of the view names it
+/// (docs/adr/0151, D6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadAs {
+    /// The person its incarnation acts for (docs/adr/0116, D1).
+    Person,
+    /// The instance itself (docs/adr/0113, D1).
+    Instance,
 }
 
 impl Readable {

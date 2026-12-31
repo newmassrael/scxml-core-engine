@@ -707,6 +707,28 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
       the position. A read of a session that is held or kept waits as A7 says.
     - **Where the session ended** after the read was placed and before a run took it, the run begins none for it, and
       answers it so.
+47. **`viewer: principal` is written for a view of persons and for one of instances alike**: it is the server's own word of
+    who asks, and the view's `<sce:viewer of>` says which of the two things it knows is the viewer. A view of persons is
+    let read only where a person is proved to the machine (ADR 0116, D10), whose one issuer makes the subject alone the
+    person; and one of instances only where one open machine is joined to it, since an id is told apart among the
+    instances of one machine (ADR 0113, D1). Either is `view/readable-mismatch` otherwise.
+48. **The deployment's `max_viewers` is the machine's.** An entry's number bounds the generation of its view in place of
+    `--limit max_viewers`, which is asked of a machine no deployment lists a view of. A value that is `subscribable:` as
+    well has one set of viewers, so the two entries write one number, and two are refused.
+49. **A read is two steps, and only the first writes.** The machine holds the viewer (`hold_reader`), which borrows it to
+    write, and then reads the page (`answer_read`), which borrows it shared: A7's argument that what waits may be passed
+    stays the compiler's to judge. A viewer the first step did not hold is answered `no-viewer` by the second.
+50. **A hold keeps a viewer and not its session.** A session nobody else needs leaves memory after `sessions.idle_ms`
+    though viewers are held in it, or a reader could keep every session of `max_live` in memory by reading each once. What
+    a hold keeps is derived, and the next read derives it again. The pool lets go of the holds that lapsed in the pass
+    that lets idle sessions go, and wakes its host for the next.
+51. **A read that waits holds no viewer yet**, where A7 says it does: only a run of the session can hold one, and the read
+    waits for its run. The bound A7 counts by is kept all the same: of one entry the reads of at most `max_viewers`
+    viewers wait, `waiting_reads` of each, whichever of a person's instances ask; the next is shed as `reads-waiting`.
+52. **`no-viewer` is `NotFound`, and `viewers-full` is `Unavailable` told at once.** An instance that acts for nobody is
+    told so as its request is received, since no session could answer it otherwise. A full set of viewers is told from the
+    run that read it, and not lost to be carried again as what is shed is: a place is free when a hold lapses, which is
+    `read_hold_ms` away and not the time of one exchange.
 
 ## Measured
 

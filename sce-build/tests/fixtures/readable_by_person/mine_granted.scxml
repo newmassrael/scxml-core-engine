@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Makes the person named by the subject their issuer names them by a reader of a project of
+     seen_tasks. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="mine_granted"
+       sce:event-name="mine.granted">
+  <datamodel>
+    <data id="project" sce:type="string[8]" sce:direction="in"/>
+    <data id="person" sce:type="string[8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -76,6 +76,54 @@ use crate::{
     StatePolicy,
 };
 
+/// Who asks a machine for a page of a view (docs/adr/0194, D7), as the host that
+/// took the request in was told: what a view with a viewer reads whose page it is
+/// from, and never from what the request says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reader<'a> {
+    /// The subject of the person the asking instance acts for (docs/adr/0116,
+    /// D2), its issuer's name for it; `None` for one that acts for nobody.
+    pub person: Option<&'a str>,
+    /// The id of the asking instance (docs/adr/0113, D1); `None` for one that is
+    /// none.
+    pub instance: Option<&'a str>,
+}
+
+/// Why a machine answers a request for a page with none (docs/adr/0194, D7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadRefused {
+    /// The request's data is no value of its schema.
+    Payload(crate::event_payload::PayloadRefusal),
+    /// Who asks is no viewer of the view: nobody the host was told of, one whose
+    /// subject is no identity of a viewer, or one that is not held.
+    NoViewer,
+    /// The view keeps `max_viewers` viewers, and who asks is none of them.
+    ViewersFull {
+        /// How many it keeps.
+        max_viewers: usize,
+    },
+}
+
+impl From<crate::event_payload::PayloadRefusal> for ReadRefused {
+    fn from(refusal: crate::event_payload::PayloadRefusal) -> Self {
+        Self::Payload(refusal)
+    }
+}
+
+impl fmt::Display for ReadRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Payload(refusal) => refusal.fmt(f),
+            Self::NoViewer => f.write_str("who asks is no viewer of the view"),
+            Self::ViewersFull { max_viewers } => write!(
+                f,
+                "the view keeps max_viewers = {max_viewers} viewers, and none is let go of to \
+                 make room"
+            ),
+        }
+    }
+}
+
 /// A generated machine's save and restore, reached by a host that is generic
 /// over the document (docs/adr/0112): the generator implements it for each
 /// policy whose machine can be saved, by the same functions as the machine's
@@ -116,19 +164,48 @@ pub trait PersistentPolicy: StatePolicy {
         let _ = engine;
     }
 
-    /// The page of a view `engine` holds that a client asks for by the request
+    /// Hold for `reader`, which asks by the request `event` at `now_ms`, the
+    /// viewer it is of the view the deployment lists under it (docs/adr/0194,
+    /// D7): before [`answer_read`](Self::answer_read), which reads the page of a
+    /// viewer held and of no other. It is kept for the `read_hold_ms` the
+    /// deployment writes past this read; a viewer past `max_viewers` is refused,
+    /// and none is let go of to make room. The viewers held are derived and never
+    /// saved, and no input of the machine reads them. Nothing is held for a view
+    /// without a viewer, nor for an `event` that asks for no page.
+    fn hold_reader(
+        engine: &mut Engine<Self>,
+        event: &str,
+        reader: &Reader<'_>,
+        now_ms: u64,
+    ) -> Result<(), ReadRefused> {
+        let _ = (engine, event, reader, now_ms);
+        Ok(())
+    }
+
+    /// Let go of each viewer held for reads that has not read for the
+    /// `read_hold_ms` of its view at `now_ms`
+    /// ([`hold_reader`](Self::hold_reader)), and the moment the next one is let
+    /// go of; `None` where none is held.
+    fn let_readers_go(engine: &mut Engine<Self>, now_ms: u64) -> Option<u64> {
+        let _ = (engine, now_ms);
+        None
+    }
+
+    /// The page of a view `engine` holds that `reader` asks for by the request
     /// `event` with `data` (docs/adr/0194, D7), as the JSON of its record: what a
     /// host answers the request with, whose deployment lists the view
     /// `readable:`. It reads the machine as it stands between two macrosteps and
-    /// changes nothing in it. `Some(Err(_))` where `data` is no value of the
-    /// request's schema, and `None` where the deployment the machine was built for
+    /// changes nothing in it, which the borrow it is given says. `Some(Err(_))`
+    /// where `data` is no value of the request's schema, or `reader` is a viewer
+    /// that is not held; and `None` where the deployment the machine was built for
     /// lists no view under `event`.
     fn answer_read(
         engine: &Engine<Self>,
         event: &str,
+        reader: &Reader<'_>,
         data: &str,
-    ) -> Option<Result<String, crate::event_payload::PayloadRefusal>> {
-        let _ = (engine, event, data);
+    ) -> Option<Result<String, ReadRefused>> {
+        let _ = (engine, event, reader, data);
         None
     }
 

@@ -246,10 +246,11 @@ use std::time::{Duration, Instant};
 
 use sce_forge_runtime::codec::SceCursor;
 use sce_rust_metrics::{Counter, Eviction, Gauge, Metrics, PoolShed, RestoredFrom};
-use sce_rust_runtime::event_payload::PayloadRefusal;
 use sce_rust_runtime::journal::JournalEntry;
 use sce_rust_runtime::json::{self, Value};
-use sce_rust_runtime::saved_state::{MovedRoom, SavedInvokes, SavedState, SavedTable, TablePlaces};
+use sce_rust_runtime::saved_state::{
+    MovedRoom, ReadRefused, Reader, SavedInvokes, SavedState, SavedTable, TablePlaces,
+};
 use sce_rust_runtime::{Follower, ObservedChange, Principal, RevokedPerson};
 use sce_rust_session_store::{
     AcquireError, Actor, Append, Appended, Change, Conflict, Due, Ended, Enqueue, Expired, Fact,
@@ -433,13 +434,42 @@ pub trait SessionMachine: Send {
         let _ = position;
     }
 
-    /// The page of a view the machine holds that the request `event` with `data` asks for, as the
-    /// JSON of the reply (docs/adr/0194, D7): the generated policy's `answer_read`. Asked between
-    /// two runs, of a request deploy.yaml's `readable:` lists ([`Sessions::readable`]), and changes
-    /// nothing. `Some(Err(_))` where `data` is no value of the request's schema; `None` for a
-    /// machine that answers no such request.
-    fn answer_read(&self, event: &str, data: &str) -> Option<Result<String, PayloadRefusal>> {
-        let _ = (event, data);
+    /// Hold for `reader`, which asks by the request `event` at `wall_now_ms`, the viewer it is of a
+    /// view with one (docs/adr/0194, D7): the generated policy's `hold_reader`, called before
+    /// [`Self::answer_read`] of the same request. Refused where nobody the pool was told of asks, and
+    /// where the view keeps its most viewers and this is none of them. No input of the machine reads
+    /// what is held, and no checkpoint holds it. A machine whose views have no viewer holds none.
+    fn hold_reader(
+        &mut self,
+        event: &str,
+        reader: &Reader<'_>,
+        wall_now_ms: u64,
+    ) -> Result<(), ReadRefused> {
+        let _ = (event, reader, wall_now_ms);
+        Ok(())
+    }
+
+    /// Let go of each viewer held for reads that has not read for the `read_hold_ms` the deployment
+    /// writes, at `wall_now_ms`, and answer the moment the next one is let go of
+    /// ([`Self::hold_reader`]): the generated policy's `let_readers_go`. `None` where none is held.
+    fn let_readers_go(&mut self, wall_now_ms: u64) -> Option<u64> {
+        let _ = wall_now_ms;
+        None
+    }
+
+    /// The page of a view the machine holds that `reader` asks for by the request `event` with
+    /// `data`, as the JSON of the reply (docs/adr/0194, D7): the generated policy's `answer_read`.
+    /// Asked between two runs, of a request deploy.yaml's `readable:` lists
+    /// ([`Sessions::readable`]), and changes nothing. `Some(Err(_))` where `data` is no value of the
+    /// request's schema, or `reader` is a viewer not held; `None` for a machine that answers no such
+    /// request.
+    fn answer_read(
+        &self,
+        event: &str,
+        reader: &Reader<'_>,
+        data: &str,
+    ) -> Option<Result<String, ReadRefused>> {
+        let _ = (event, reader, data);
         None
     }
 }
@@ -1282,6 +1312,10 @@ struct Live<M, T, E> {
     earliest_due: Option<u64>,
     /// When it last had an event: an envelope, or a macrostep a wait ran.
     last_active_ms: u64,
+    /// The moment the next viewer its machine holds for reads is let go of
+    /// ([`SessionMachine::let_readers_go`]); `None` while it holds none. It keeps the session in
+    /// memory for nothing: what it holds is derived, and is built again by the next read.
+    readers_until: Option<u64>,
     /// Whether a macrostep ran since the state was last saved.
     dirty: bool,
     /// What the store is known to keep of the session: what the last write of it kept, and nothing
@@ -1342,6 +1376,14 @@ struct Live<M, T, E> {
     /// process made kept: absent before its first, when only the store knows what the changelog
     /// holds ([`values::writing`]).
     published: BTreeMap<&'static str, Option<Vec<u8>>>,
+}
+
+impl<M: SessionMachine, T, E> Live<M, T, E> {
+    /// Have the machine let go of each viewer it holds for reads whose last one is past at `now`,
+    /// and note when the next is (docs/adr/0194, D7).
+    fn let_readers_go(&mut self, now: u64) {
+        self.readers_until = self.machine.let_readers_go(now);
+    }
 }
 
 /// What a write of a session kept, as much of it as tells whether another would keep anything else
@@ -2128,7 +2170,8 @@ where
                             refusal,
                         )
                     });
-                (key, after, Asking::read(&self.sessions, peer, &envelope))
+                let asking = Asking::read(&self.sessions, peer, acting.as_ref(), &envelope);
+                (key, after, asking)
             })
         };
         match placed {
@@ -2898,7 +2941,8 @@ where
 
     /// Save and drop every session that has had no event for `idle_ms`, holds
     /// nothing in its inbox and whose endpoint is quiet
-    /// ([`Endpoint::is_quiet`]), and release its lease. Its last checkpoint is
+    /// ([`Endpoint::is_quiet`]), and release its lease; and of each session let
+    /// go of the viewers whose last read is past (docs/adr/0194, D7). Its last checkpoint is
     /// clean, since its endpoint takes nothing in after it, so its restore
     /// raises no `restored` row (SCE_MESH.md section 16.7, row 17). A session
     /// being run is not idle. The keys answered are those dropped.
@@ -2919,6 +2963,9 @@ where
             let Some(mut live) = try_hold(&slot.live) else {
                 continue;
             };
+            if let Some(session) = live.as_mut() {
+                session.let_readers_go(now);
+            }
             let idle = live.as_ref().is_some_and(|session| {
                 now >= session.last_active_ms.saturating_add(self.sessions.idle_ms)
                     && self.is_quiet(&slot, session)
@@ -3034,6 +3081,9 @@ where
             // runs, D1) would wake the host again and again once it passed.
             if self.is_quiet(&slot, session) {
                 at(session.last_active_ms.saturating_add(self.sessions.idle_ms));
+            }
+            if let Some(lapse) = session.readers_until {
+                at(lapse);
             }
         }
         next
@@ -3245,22 +3295,22 @@ where
 
     /// Whether `input` may wait in the inbox of the session `key` in `table`, the pool's table
     /// locked, beside what waits there: a request for a page does while fewer of its sender's wait
-    /// than the deployment lets wait (docs/adr/0194, A7), and what its inbox would not hold back,
-    /// or any other input, always.
+    /// than the deployment lets wait (docs/adr/0194, A7), of no more viewers than a session keeps,
+    /// and what its inbox would not hold back, or any other input, always.
     fn lets_wait(&self, table: &Table<F::Machine, T, E>, key: &str, input: &Input) -> bool {
         let Input::Page(asked) = input else {
             return true;
         };
-        let most = self
-            .sessions
-            .readable(&asked.request.event)
-            .and_then(|readable| readable.waiting_reads);
-        let (Some(most), Some(slot)) = (most, table.get(key)) else {
+        let Some(readable) = self.sessions.readable(&asked.request.event) else {
+            return true;
+        };
+        let (Some(most), Some(slot)) = (readable.waiting_reads, table.get(key)) else {
             return true;
         };
         let inbox = hold(&slot.inbox);
+        let viewers = readable.viewers.map(|viewers| viewers.max_viewers);
         pages::waiting_like(inbox.queue.iter(), input, self.read_mark())
-            .is_none_or(|waiting| waiting < most)
+            .is_none_or(|waiting| waiting.admits_another(most, viewers))
     }
 
     /// Put `input`, an envelope or an entry of a followed journal, in the inbox of the session
@@ -3975,6 +4025,7 @@ where
             sequence,
             earliest_due,
             last_active_ms: now,
+            readers_until: None,
             // A machine just started ran its initial macrostep, which no
             // checkpoint holds yet; one told of notes is to be saved with them
             // taken; one that unbound an ended instance, without it.

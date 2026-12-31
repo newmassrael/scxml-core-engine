@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A task of the machine seen_tasks, of a project. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="mine_task"
+       sce:event-name="mine.task">
+  <datamodel>
+    <data id="project" sce:type="string[8]" sce:direction="in"/>
+    <data id="due" sce:type="uint32" sce:direction="in"/>
+    <data id="title" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

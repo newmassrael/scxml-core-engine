@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A machine whose host answers each person the page of a view that person may read (docs/adr/0194,
+# D7), and the open machine whose instances ask, each proved to act for a person (docs/adr/0116,
+# D10). The tree `rust-integration` generates the first from here, and
+# backends/rust/tests/tests/a_page_is_answered_for_the_person_who_asks.rs asks it.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      seen_tasks:
+        source: seen_tasks.scxml
+        platform: { class: ap, os: linux }
+        sessions: { key_from: none, idle_ms: 60000 }
+        readable:
+          - value: mine
+            event: service.request.list.mine
+            audience: viewer
+            viewer: principal
+            max_viewers: 2
+            read_hold_ms: 1000
+        bindings:
+          "#seen_console": { transport: https, listen: "127.0.0.1:9452", authenticator: key, fresh_ms: 60000, sign: seen-key, receipt: durable }
+  desk:
+    machines:
+      seen_console:
+        source: seen_console.scxml
+        instances: open
+        members: { lease_ms: 60000, provisional_ms: 60000, max_instances: 4 }
+        persistence: checkpoint
+        bindings:
+          "#seen_tasks": { transport: https, url: "http://localhost:9452", authenticator: key, verify: seen-trust, receipt: durable }

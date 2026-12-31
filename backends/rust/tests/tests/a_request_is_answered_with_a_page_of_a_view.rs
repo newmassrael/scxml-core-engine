@@ -12,7 +12,7 @@
 
 use std::mem::MaybeUninit;
 
-use sce_rust_runtime::saved_state::{PersistentPolicy, StateRefusal};
+use sce_rust_runtime::saved_state::{PersistentPolicy, ReadRefused, Reader, StateRefusal};
 use sce_rust_runtime::Engine;
 use sce_rust_tests::integration::readable_view::readable_tasks_sm::ReadableTasksPolicy as Policy;
 use serde_json::{json, Value};
@@ -47,10 +47,15 @@ fn started() -> Box<Engine<Policy>> {
 
 /// The page `engine` answers the request `data` with, or the place and the reason it refuses it for.
 fn ask(engine: &Engine<Policy>, data: &Value) -> Result<Value, (String, String)> {
-    Policy::answer_read(engine, LIST, &data.to_string())
+    Policy::answer_read(engine, LIST, &Reader::default(), &data.to_string())
         .expect("the deployment lists the view under the request")
         .map(|page| serde_json::from_str(&page).expect("a page is JSON"))
-        .map_err(|refusal| (refusal.pointer().to_string(), refusal.reason().to_string()))
+        .map_err(|refused| match refused {
+            ReadRefused::Payload(refusal) => {
+                (refusal.pointer().to_string(), refusal.reason().to_string())
+            }
+            other => panic!("a view everyone reads alike: {other}"),
+        })
 }
 
 /// Each parameter selects, the enumeration by its name; a page holds the rows the view declares and
@@ -142,8 +147,9 @@ fn a_request_that_is_no_value_of_its_schema_is_refused_with_the_place() {
         assert_eq!(pointer, place, "{data}: {reason}");
         assert!(!reason.is_empty(), "{data}");
     }
-    assert!(Policy::answer_read(&engine, "task.put", "{}").is_none());
-    assert!(Policy::answer_read(&engine, "service.request.list", "{}").is_none());
+    for event in ["task.put", "service.request.list"] {
+        assert!(Policy::answer_read(&engine, event, &Reader::default(), "{}").is_none());
+    }
 }
 
 /// A read changes nothing of the machine: what it saves is the same before and after one. Red if the

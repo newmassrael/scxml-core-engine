@@ -2509,6 +2509,9 @@ pub struct StaticViewer {
     pub field: String,
     /// The most viewers kept at once, `max_viewers` (D8).
     pub max_viewers: u32,
+    /// The holds of the viewers that read the view's pages, where the machine's
+    /// host answers requests for them (docs/adr/0194, D7).
+    pub readers: Option<StaticReaders>,
     /// The type of a viewer's identity, as the circuit's `viewer_atom` takes
     /// it: the alias the unit of the view declares.
     pub identity: String,
@@ -2522,6 +2525,16 @@ pub struct StaticViewer {
     pub view: String,
     /// The observer's method that lets a hold go.
     pub release: String,
+}
+
+/// The holds a machine keeps of the viewers that read a view's pages
+/// (docs/adr/0194, D7).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StaticReaders {
+    /// The field that holds them.
+    pub field: String,
+    /// How long one is kept past its viewer's last read, in milliseconds.
+    pub hold_ms: u64,
 }
 
 /// A table of a [`StaticView`] and the map or the set variable bound to it.
@@ -4947,7 +4960,8 @@ pub trait StaticTarget {
     /// How the machine of `crossing` holds the view `view` in its variable
     /// `id` (docs/adr/0151, D9, [`StaticView`]): each row of the circuit's
     /// value crosses into the machine's record of the result as `row` says, an
-    /// entry as one a map holds in its unit's type does. `None` for a target that prints no
+    /// entry as one a map holds in its unit's type does, and of a view with a viewer
+    /// it keeps `viewers`. `None` for a target that prints no
     /// view's circuit, which refuses the variable before it lowers anything
     /// (`crate::forge::view::held::refuse_unkept`), and for a row whose
     /// fields do not cross.
@@ -4956,6 +4970,7 @@ pub trait StaticTarget {
         _crossing: &UnitCrossing<'_>,
         _id: &str,
         _view: &crate::forge::view::held::ResolvedView,
+        _viewers: Option<crate::forge::view::held::KeptViewers>,
         _row: ViewRow<'_>,
     ) -> Option<StaticView> {
         None
@@ -10090,6 +10105,7 @@ impl StaticTarget for RustTarget<'_> {
         crossing: &UnitCrossing<'_>,
         id: &str,
         view: &crate::forge::view::held::ResolvedView,
+        viewers: Option<crate::forge::view::held::KeptViewers>,
         row: ViewRow<'_>,
     ) -> Option<StaticView> {
         let identity = self.unit_identity(&view.document, true);
@@ -10123,16 +10139,21 @@ impl StaticTarget for RustTarget<'_> {
             })
             .collect();
         // docs/adr/0151, D8 and D9: a view with a viewer keeps the viewers its
-        // holds keep, at most `max_viewers`, which the build gives; a viewer
-        // is named by its identity, of the type a tuple's subject is.
+        // holds keep, at most `max_viewers`, which the build or the deployment
+        // gives; a viewer is named by its identity, of the type a tuple's
+        // subject is.
         // The unit of the view names the type of the identity
         // (`<circuit>Viewer`) and of the value for one viewer.
-        let viewer = match &view.viewer_identity {
-            _ if !view.viewer => None,
-            None => return None,
-            Some(_) => Some(StaticViewer {
+        let viewer = match (view.viewer, &view.viewer_identity, viewers) {
+            (None, _, _) => None,
+            (Some(_), None, _) | (Some(_), _, None) => return None,
+            (Some(_), Some(_), Some(kept)) => Some(StaticViewer {
                 field: format!("sce_viewers_{stem}"),
-                max_viewers: crate::forge::view::held::max_viewers()?,
+                max_viewers: kept.max,
+                readers: kept.read_hold_ms.map(|hold_ms| StaticReaders {
+                    field: format!("sce_readers_{stem}"),
+                    hold_ms,
+                }),
                 identity: format!("{}::{}Viewer", identity.module, identity.type_name),
                 value_type: format!("{}::{}Value", identity.module, identity.type_name),
                 hold: format!("hold_{stem}"),
@@ -14271,7 +14292,13 @@ pub fn lower(
             Some(made) => ViewRow::Composed(made),
         };
         let mut view = target
-            .held_view(&crossing, &held.id, resolved, row)
+            .held_view(
+                &crossing,
+                &held.id,
+                resolved,
+                crate::forge::view::held::kept_viewers(model, &held.id),
+                row,
+            )
             .ok_or_else(|| {
                 unkept(format!(
                     "the value of a view has no {lang} lowering, or a row of it has a field \

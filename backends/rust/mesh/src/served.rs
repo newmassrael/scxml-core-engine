@@ -58,7 +58,8 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use sce_rust_runtime::saved_state::{
-    MovedRoom, PersistentPolicy, SavedState, SavedTable, StateRefusal, TablePlaces,
+    MovedRoom, PersistentPolicy, ReadRefused, Reader, SavedState, SavedTable, StateRefusal,
+    TablePlaces,
 };
 use sce_rust_runtime::{Engine, SceClock};
 use sce_rust_session_store::Tenure;
@@ -370,13 +371,29 @@ where
         self.engine.restore_position(position);
     }
 
+    /// The generated `hold_reader` of the viewer who asks (docs/adr/0194, D7).
+    fn hold_reader(
+        &mut self,
+        event: &str,
+        reader: &Reader<'_>,
+        wall_now_ms: u64,
+    ) -> Result<(), ReadRefused> {
+        P::hold_reader(&mut self.engine, event, reader, wall_now_ms)
+    }
+
+    /// The generated `let_readers_go` (docs/adr/0194, D7).
+    fn let_readers_go(&mut self, wall_now_ms: u64) -> Option<u64> {
+        P::let_readers_go(&mut self.engine, wall_now_ms)
+    }
+
     /// The page the generated `answer_read` reads out of the engine as it stands (docs/adr/0194,
     /// D7).
     fn answer_read(
         &self,
         event: &str,
+        reader: &Reader<'_>,
         data: &str,
-    ) -> Option<Result<String, sce_rust_runtime::event_payload::PayloadRefusal>> {
-        P::answer_read(&self.engine, event, data)
+    ) -> Option<Result<String, ReadRefused>> {
+        P::answer_read(&self.engine, event, reader, data)
     }
 }

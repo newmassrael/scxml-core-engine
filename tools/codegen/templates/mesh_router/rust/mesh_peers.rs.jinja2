@@ -305,6 +305,14 @@ pub const MACHINE: Machine = Machine {
                 event: "{{ read.event | escape_rust }}",
                 audience: &[{% for machine in read.audience %}"{{ machine | escape_rust }}"{% if not loop.last %}, {% endif %}{% endfor %}],
                 waiting_reads: {% if read.waiting_reads is not none %}Some({{ read.waiting_reads }}){% else %}None{% endif %},
+{%- if read.viewers %}
+                viewers: Some(sce_rust_mesh::peers::ReadViewers {
+                    of: sce_rust_mesh::peers::ReadAs::{% if read.viewers.of == "person" %}Person{% else %}Instance{% endif %},
+                    max_viewers: {{ read.viewers.max_viewers }},
+                }),
+{%- else %}
+                viewers: None,
+{%- endif %}
             },
 {%- endfor %}
         ],
