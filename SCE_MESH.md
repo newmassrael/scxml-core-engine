@@ -3327,6 +3327,24 @@ topology:
         subscribable:
           - { value: <variable>, audience: viewer | [<open machine>, ...], tombstones: <integer>, tombstone_retention_ms: <integer>, max_viewers: <integer> }
 
+        # The views clients may read by pages (docs/adr/0194, D7 and its
+        # amendment of 2026-12-27). Optional, on a keyed pool alone. `value`: the
+        # variable of the document that holds a view with a page. `event`: the
+        # request a page is asked for by, answered by the host as
+        # `service.response.<name>`, on which the document takes no transition.
+        # `audience`: the open machines whose instances may ask, or `viewer` for
+        # a view with a viewer, who is then taken from what the server itself
+        # knows of the asking instance (`viewer: principal`): the instance, or
+        # the person it acts for, of the kind `kinds` says the person's issuer
+        # vouches for. Beside `viewer` alone: how many viewers are kept at once
+        # and how long past the last read. `waiting_reads`, exactly where
+        # `sessions:` names a `position_from`: how many reads of one viewer wait
+        # at once. No bound has a default, and what does not fit is
+        # `view/readable-mismatch`.
+        readable:
+          - { value: <variable>, event: service.request.<name>, audience: [<open machine>, ...], waiting_reads: <integer> }
+          - { value: <variable>, event: service.request.<name>, audience: viewer, viewer: principal, kinds: { <kind>: <issuer> }, max_viewers: <integer>, read_hold_ms: <integer>, waiting_reads: <integer> }
+
         bindings:
           "<target_id>":
             transport: someip | can | zenoh_keyexpr | shm | dds | dbus | grpc | ...

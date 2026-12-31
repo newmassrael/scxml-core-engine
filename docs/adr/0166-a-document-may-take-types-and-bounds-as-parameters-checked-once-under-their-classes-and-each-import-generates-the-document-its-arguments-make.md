@@ -21,7 +21,7 @@
   walks and builds; D4's check once of a generic that holds a static statement is the check of its forms; D5's
   instance writes each static statement as the statements its record makes, and the making ends by ADR 0209 D8; a
   parameter whose fields are walked or built meets neither condition of D7.
-- Amended by: ADR 0194 (2026-12-05, accepted, not yet built): open question 9 and "Not in scope" are answered: a view's
+- Amended by: ADR 0194 (2026-12-05; built as its status says): open question 9 and "Not in scope" are answered: a view's
   parameters are values a read supplies (`<sce:param>`, used as `$name`), not types or bounds, so a view stays
   outside D1's four parametric kinds and `type-param/kind-not-parametric` still refuses it.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost

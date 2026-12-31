@@ -19,7 +19,7 @@
   step 7 of this record's order of work. D7's and D11's strata stated in TLA+ over ADR 0165's one specification of a
   least fixed point wait for step 7 of that record's; in Verus the specification is
   `backends/rust/formal-spec/fixpoint.rs`.
-- Amended by: ADR 0194 (2026-12-05, accepted, not yet built): a view may declare value parameters, each a lookup of a
+- Amended by: ADR 0194 (2026-12-05; built as its status says): a view may declare value parameters, each a lookup of a
   column or a seek bound of the first order column no lookup fixes (D1), and a page (`<sce:page>`): a read is a seek
   after a key of the result's total order, at most the result's bound, and the view's value is its first page (D2); a
   view does not read one with parameters (D3); the state of a view with a page is an arrangement keyed by the viewer,

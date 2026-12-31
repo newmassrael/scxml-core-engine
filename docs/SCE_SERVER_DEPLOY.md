@@ -139,6 +139,9 @@ left holding what the other one holds. It is a test suite, not a guarantee of a 
 Not built, and a server must not count on them:
 
 - The journal's retention (ADR 0114, D8): a journal keeps every entry, and a reader's mark every position.
+- A read asked for another by a machine that judged them, a gate that states whose page it asks for (ADR 0194, A1:
+  `viewer: quoted` with `by:`), and with it the kind of one principal (`anonymous: single`): `readable:` takes
+  `viewer: principal` alone (section 2.9).
 - An adapter for an observed stream that is pushed (ADR 0114, D6). A stream declared `pull:` is written by the writer
   the build generates, from the pages a session's call answers (ADR 0243, D2), and one declared `inbound:` by the
   machine another system's calls reach over a binding (ADR 0238, order step 8). What another system sends in a form no
@@ -859,6 +862,83 @@ endpoint holds is in memory either way. A request that changes nothing writes no
 **What it does not serve** it says it does not: `/Bulk`, `/Me`, `/.search` and a method a resource does not take are
 `501`, a filter of more than comparisons by `eq` joined by `and` is `400` `invalidFilter`, and `/ServiceProviderConfig`,
 `/ResourceTypes` and `/Schemas` describe what there is.
+
+### 2.9 The pages a client asks for: `readable:`
+
+A keyed pool whose document holds a view with a page (`<sce:page>`) may let the instances of open machines read it a page
+at a time (ADR 0194, D7 and its amendment of 2026-12-27). The machine entry lists each view with the request it is asked
+for by:
+
+```yaml
+readable:
+  - value: <variable>                  # the variable of the document that holds the view
+    event: service.request.<name>      # the request; its answer is service.response.<name>
+    audience: [<open machine>, ...]    # or viewer; see below
+    waiting_reads: <integer>           # exactly where sessions: names a position_from
+  - value: <variable>
+    event: service.request.<name>
+    audience: viewer                   # a view with a viewer: each shown the rows it may see
+    viewer: principal                  # who asks is who the server itself knows them as
+    kinds: { <kind>: <issuer>, ... }   # exactly for a view of="principal", each kind it names
+    max_viewers: <integer>             # how many viewers are kept at once
+    read_hold_ms: <integer>            # how long one is kept past its last read
+    waiting_reads: <integer>
+```
+
+No bound has a default, and what does not fit is refused as `view/readable-mismatch`, where the deployment is read or
+where the machine is generated with it (`docs/SCE_ACCEPTED_SUBSET.md` section 2.8).
+
+**The request.** Its schema, which the document imports, declares the view's parameters, `after` (an optional value of
+the page's seek key) and `limit` (an unsigned integer), and nothing else but the fields `sessions:` reads its key and
+its position from. The document takes no transition on it: the host answers it between two macrosteps, and it is in no
+journal, no checkpoint and no trace of the machine. A client writes `after` as `null` for the first page and as the
+`next` of the page before for each that follows.
+
+**Who is shown what.** A view with no viewer shows every instance of its audience one page. For a view with a viewer the
+request never says who asks: a field that did would be a claim of the client's. The server takes the viewer from what it
+already knows of the instance, by the view's own declaration:
+
+| `<sce:viewer>` | The viewer is | The deployment gives |
+|---|---|---|
+| `of="instance"` | the asking instance | an open machine joined to this one |
+| `of="person"` | the subject of the person the instance acts for | the person proved on the binding: `authenticator: key`, `sign:`, `verify:`, `receipt: durable` (section 2.5) |
+| `of="principal" kinds` | that subject, of the kind its issuer vouches for | the same, and `kinds:`, one issuer for each kind |
+
+The relation tuples name a viewer by a `string[B]` or an unsigned integer, which that identity is read as.
+
+**What a client is told** in place of a page:
+
+| Answer | Reason | What it means |
+|---|---|---|
+| `NotFound` | `no-session` | nothing yet: no request has begun a session of the key, and a read begins none |
+| `NotFound` | `no-viewer` | the instance acts for nobody, or for one no kind of `kinds:` is of |
+| `Unavailable` | `viewers-full` | `max_viewers` others are kept; ask again after `read_hold_ms` |
+| `Unavailable` | `reads-waiting` | `waiting_reads` of this viewer wait already; the client carries it again |
+
+A read of a value the viewer may not name (a parameter with `<sce:visible>`) is answered as of a value nothing is of: no
+row, a `total` of 0 and no `next`, so nothing tells the two apart.
+
+**A read that waits.** Under `position_from` (section 2.2) a read whose session has not followed to the position it names
+waits for it, and holds back only what the same viewer sends after it. The waiting reads of every entry together, by
+`max_viewers` (or the instances an audience admits) times `waiting_reads`, stay below `sessions.max_inbox`, or the
+deployment is refused: reads alone never fill an inbox.
+
+**What a viewer costs.** The session keeps an index of the rows of each viewer it keeps, so memory grows with the sum of
+the rows its viewers may see. Two choices of the document decide that sum:
+
+- **Say once what everyone may see.** The rows of a table declared `public`, and those a tuple whose `subject_type` is
+  `everyone` shows on a relation with `everyone="true"`, are kept once however many viewers read them, where each
+  operator of the view reads one row at a time (no group, left join or cut).
+- **Watch a view keyed by a person that lets a person see every row.** An administrator whose own tuples reach every row
+  costs, while kept, a copy of the whole index, and ten of them ten copies. The remedy is one viewer for the role they
+  read as, which a machine that judged the person quotes (ADR 0194, A6), and no server takes a quote yet (section 0).
+  Until one does, size `max_viewers` for the copies and keep `read_hold_ms` short: a viewer costs from its first read
+  to that long past its last.
+
+ADR 0194, "Measured", gives the bytes a row takes and the time a coming viewer takes; a viewer that comes back within
+`read_hold_ms` finds its index kept. The pool lets go of the viewers whose time is over where it lets go of idle sessions
+(`Pool::evict_idle`, which a generated server's clock calls); a session nobody else needs leaves memory after `idle_ms`
+though viewers are kept in it, and the next read builds theirs again.
 
 ## 3. The session store
 

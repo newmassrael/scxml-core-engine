@@ -2170,6 +2170,9 @@ in full (`mesh/external-unresolved-names`).
   `mesh/codegen-subscribable-mismatch`,
   `mesh/codegen-subscribable-cursors-exceed-body`,
   `mesh/codegen-subscriptions-unsupported`) are in the appendix.
+- Amended by: ADR 0194 (D7, and A1, A2 and A7 of its amendment of 2026-12-27):
+  `readable:` on a machine entry, the views clients may read by pages, below;
+  its code (`view/readable-mismatch`) is in the appendix.
 - Amended by: ADR 0181 (D2, D8 and D10): an open machine itself is generated
   for C++ as well, an instance under `receipt: transport`; every other machine
   of a deployment that declares one stays Rust's, below. No code is added.
@@ -2533,6 +2536,39 @@ the Rust host core serves a subscription: a machine that publishes values, and
 one an audience admits, are refused by name when they are generated for any
 other backend, after every check of the deployment and of the document
 (`mesh/codegen-subscriptions-unsupported`).
+
+What a client may read by pages is declared on the machine that holds the view
+(docs/adr/0194, D7): `readable:`, a list of entries, each `value:`, the id of the
+variable that holds a view with a page; `event:`, the whole name of a request,
+`service.request.<name>`; and `audience:`, a list of open machines whose
+instances may ask, for a view with no viewer, or `viewer`, for a view with one.
+Every refusal is `view/readable-mismatch`. Where the deployment is read: a list
+that names no view, or on a machine that is no keyed pool (`sessions:`); an entry
+with no value, a value or a request listed twice, and an `event` that is no
+request; an audience that names no machine, one twice, one the deployment does
+not declare, one that is not open, or one no binding of each side joins, and
+`audience: viewer` on a machine bound to no open machine; beside a list of
+machines, any of `viewer`, `kinds`, `max_viewers` and `read_hold_ms`, and beside
+`viewer`, none of `viewer: principal`, `max_viewers` and `read_hold_ms` or a
+bound of 0 or past what a Mesh core counts to, and a `max_viewers` other than the
+one `subscribable:` says of the same value; `kinds:` that names no kind, one
+twice, an empty issuer, `single`, or one issuer for two kinds; and
+`waiting_reads` left out or 0 where `sessions:` names a `position_from`, written
+where it names none, or, over the entries and all who may ask, not below
+`sessions.max_inbox`.
+
+Where the machine is generated with its deployment, the document is read: the
+value names a variable that holds a view with a page; the document names the
+request in no transition, and one a wider descriptor would match (`*`) never sees
+it, as it never reaches the machine; it imports the request's schema, which
+declares each parameter of the view at its type, `after`, an optional value
+of the page's seek key, `limit`, an unsigned integer, and no other field but
+those `sessions:` reads, and the schema of the answer, `service.response.<name>`,
+which is the page's record. A view with a viewer names it in its relations by a
+`string[B]` or an unsigned integer; one of `person` or of `principal` is listed
+where the server is proved the person (docs/adr/0116, D8), and `kinds:` is
+written for the latter alone, with each kind the view names and no other. The
+entry's `max_viewers` bounds the machine, in place of `--limit max_viewers`.
 
 A device takes `servers:` (docs/adr/0238, D1), a map from a server's name (a
 lower-case letter, then lower-case letters, digits and underscores, one in the

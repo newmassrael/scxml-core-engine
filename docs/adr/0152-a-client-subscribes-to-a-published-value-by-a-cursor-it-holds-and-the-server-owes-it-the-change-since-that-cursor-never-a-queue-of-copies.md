@@ -9,7 +9,7 @@
 - Built: its model (D10, `docs/formal/Subscriptions.tla`, step 2), the store (step 3) and the build (step 4; "Decided
   while building").
 - Date: 2026-11-27
-- Amended by: ADR 0194 (2026-12-05, accepted, not yet built): D1, a view with parameters is not `subscribable:`
+- Amended by: ADR 0194 (2026-12-05; built as its status says): D1, a view with parameters is not `subscribable:`
   (`view/parameterized-view-subscribed`), and a machine entry may list a view with a page `readable:`, with an audience
   as here, whose requests the host answers with a page; D8, `max_viewers` counts the viewers a read holds, each for
   `read_hold_ms` after its last read.

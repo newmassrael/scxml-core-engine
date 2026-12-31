@@ -1,8 +1,9 @@
 # ADR 0194 — A view is read by pages sought in its total order, and its parameters are values a read supplies that key the arrangement it keeps
 
 - Status: Accepted (2026-12-05), under the owner's standing order to decide: the most long-term correct, textbook
-  structure, cost ignored, decided rather than asked. Steps 2, 3 and 5 of "Order of work" are built;
-  "Decided while building" records what they decided.
+  structure, cost ignored, decided rather than asked. Steps 2 to 5 of "Order of work" are built, and of step 6
+  `view_<name>` and `readable:` with `viewer: principal`; a page read by an expression (`.page`) and `viewer: quoted`
+  are not. "Decided while building" records what they decided.
 - Date: 2026-12-05
 - Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust; the contract is
   general; what is special to one application stays in the application. The request came from a downstream consumer
