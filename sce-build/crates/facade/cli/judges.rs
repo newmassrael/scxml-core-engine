@@ -374,6 +374,17 @@ pub(super) enum FormalCommand {
         /// workspace's `Cargo.lock` holds of it. `--list-units` names each unit's.
         #[arg(long, value_name = "DIR", requires = "tools")]
         crates: Option<PathBuf>,
+        /// `k/N`: judge the k-th of N parts of the implementations, spread by
+        /// the `weight` the manifest gives each (ADR 0120, D3), a body and its
+        /// mutants in one part; the declaration of the whole manifest and its
+        /// premises are judged in every part, and a tool is asked for only
+        /// where a body of the part needs it.
+        #[arg(
+            long,
+            value_parser = crate::formal::shards::spec,
+            conflicts_with_all = ["list", "list_units", "alone", "apart"]
+        )]
+        shard: Option<(usize, usize)>,
     },
     /// Judge every recorded run of the code a traces manifest declares a
     /// behaviour of the model it names, with the pinned TLC (docs/adr/0115, D4
@@ -1280,6 +1291,7 @@ pub(super) fn cmd_formal(judge: FormalCommand) {
             apart,
             tools,
             crates,
+            shard,
         } => {
             use crate::formal::{seams, tlaps};
             if let Some(unit) = alone {
@@ -1316,6 +1328,7 @@ pub(super) fn cmd_formal(judge: FormalCommand) {
                     apart: &apart,
                     tools: tools.as_deref(),
                     crates: crates.as_deref(),
+                    shard,
                 };
                 if let Err(err) = judged(|report| seams::check(&manifest, &options, report)) {
                     leave(err);

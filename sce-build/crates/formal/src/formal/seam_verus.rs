@@ -408,6 +408,7 @@ mod tests {
             interface: "crate::generated::measure".to_string(),
             mutants: Vec::new(),
             limits: crate::limits::Limits::none(),
+            weight: 1,
         };
         let reading = crate::SeamReading {
             names: names(),

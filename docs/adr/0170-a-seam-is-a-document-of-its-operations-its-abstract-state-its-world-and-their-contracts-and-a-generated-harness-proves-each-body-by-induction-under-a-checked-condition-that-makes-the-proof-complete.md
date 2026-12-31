@@ -70,6 +70,8 @@
 - Amended by: ADR 0163 ("Amendment (2026-12-25)", A1): the record of a change of the page of an operation that pulls may
   hold a JSON object of no schema, or one that may be absent, on Rust alone, and the seam's Rust unit names such a
   record's payload in heap storage where it names every other in place. No other type of a seam holds one.
+- Amended 2026-12-31: a judgement is split in parts by what each body weighs, `formal seams --shard k/N` (section
+  "Amended 2026-12-31: a judgement of seams is split in parts").
 - Guide: docs/SCE_SEAMS.md, how a repository writes a seam's document, calls the seam from a statechart, writes and
   proves its body, models a machine that calls it and tests it under the simulation host.
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
@@ -2204,3 +2206,34 @@ and `<sce:decoded>` in the parser of an exploration (`ExplorationModel::decoded`
 `records_named_for_a_schema_no_payload_reads_as_are_a_problem`, in `sce-build/src/formal/document_model.rs`,
 `an_exploration_names_the_values_the_environment_gives` in `sce-build/src/formal/properties.rs`, and
 `the_password_seam_hashes_a_password_and_checks_it` in `sce-build/tests/a_host_feature_is_a_standard_seam.rs`.
+
+## Amended 2026-12-31: a judgement of seams is split in parts
+
+**Context.** The judge proves the bodies of a manifest one after another. This repository's fourteen took 9942 s
+and 12741 s in two runs of their lane (hosted, 2026-12-28), and with the builds and the two parts of the gate after them
+the job took 179 and 236 minutes of the 240 it is given. A longer limit
+is no answer: a red is read hours late, and the next body meets the limit again. ADR 0120, D3 has the structure, a gate
+split in parts that are disjoint and together the whole, and the judges of models and of traces have it already
+(`super::shards`).
+
+1. **`formal seams --shard k/N` judges the k-th of N parts of the implementations.** The parts are planned by the rule
+   the other judges use, Graham's: the units largest first, each to the part of the least load. The declaration of the
+   whole manifest and its premises are judged in every part, since they take seconds and a part that skipped them could
+   pass over a manifest that does not hold; a tool is asked for only where a body of the part needs it. A run of a part
+   ends by naming the part, so no line of it reads as a verdict of the whole.
+2. **The unit is one implementation, its proof and its mutants together.** A mutant shows that the proof beside it can
+   fail, and its harness is built over the same copy of the tree. Splitting the two would shorten the longest part of
+   this repository's lane by the mutants of one body, 574 s of 3273, and leave its proof, 2697 s, as the floor.
+3. **What a unit weighs is written in the manifest, `weight` of its entry.** No count of the manifest foretells a
+   proof's time: one mutant accompanies a proof of 4 s and another of 2495. So the weight is a figure measured, as a run
+   of a model weighs the states its configuration records. Absent, a unit weighs one and one for each mutant, as its
+   line of `--list-units` said before. The list says the weight the plan reads.
+4. **A weight is no input of a verdict.** The key of a body's unit and the manifest `--alone` writes leave it out, and
+   the key of a kept proof never held an entry. So a figure measured anew proves nothing again; it moves the key of the
+   declaration's unit, whose judgement reads the whole manifest and takes seconds. A manifest that weighs some bodies
+   and not others is judged, since a plan that is not even is slow and never wrong.
+
+**Rejected.** A limit raised, as the context says. A part for each body: fourteen jobs, eight of which build the
+generator to prove for a minute or less. Times read from a run's report: a plan must be the same on every machine of one
+run, so it is of the commit. A second job for the two parts of the gate that judge no body of the manifest: they fit
+beside the lighter bodies, under the longest part.

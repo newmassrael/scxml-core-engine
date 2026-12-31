@@ -1331,6 +1331,7 @@ step 3", item 2; "Amended in order step 4", item 9; "Amended in order step 6", i
 | `sources` | `c11`, optional | the other C files compiled with the body, whose functions the rule reads as the body's |
 | `include` | `c11`, optional | the directories its headers are searched in beside its own (`link_tx`'s C11 body names two) |
 | `limits` | both, optional | the numbers its deployment gives each named bound; absent, those of the run (`--limits`) |
+| `weight` | both, optional | what its judgement weighs in a plan of parts (section 6.3); absent, one more than its mutants |
 | `mutants` | both | the changes the judge must refuse, each `breaks`, `from`, `to`, and `in` where it is made in the seam |
 
 A key the judge does not know, or a key of the other lane, is refused. The interface must be the seam generated at the
@@ -1454,6 +1455,21 @@ declared inputs: `sce_seam_body` proves one body over the files it names, `sce_s
 and the run of the declaration, and `sce_deployment` is the program whose build runs the verdict and fails with it.
 `tests/seam_deployment` is a deployment written with them, a Bazel module as a consumer's is. A body that takes a
 package of a registry is refused there by the package's name, since no attribute gives an action its archives yet.
+
+**In parts.** A judgement longer than one job of a lane is split (docs/adr/0120, D3; docs/adr/0170, "Amended
+2026-12-31"):
+
+```sh
+sce-codegen formal seams --manifest seams.json --shard 2/4
+```
+
+judges the second of four parts of the implementations. Each part judges the whole declaration and its premises, and
+then its own bodies alone, asking only for the tools those need. A body and its mutants are one unit, and the units are
+spread largest first, each to the part that has least so far, so every body is in one part and in no other, whichever
+machine plans. What a body weighs is its `weight`: write the seconds its judgement took, as the lines `--` of a run say
+them, for every body or for none, since the plan compares them. The heaviest body is the least the longest part can be,
+so more parts than bring it there gain nothing. No verdict is kept under a weight: a figure measured anew proves no body
+again. `--shard` stands beside neither `--alone` nor `--apart`, which split a judgement for a build.
 
 For each implementation the judge reaches these verdicts, printing each as it is reached ("Amended in order step 3",
 item 9; "Amended in order step 4", item 7; "Amended in order step 7", item 6):

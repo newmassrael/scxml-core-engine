@@ -603,6 +603,7 @@ mod tests {
             interface: String::new(),
             mutants: Vec::new(),
             limits: crate::limits::Limits::none(),
+            weight: 1,
         };
         let premises = of_bodies(&[
             body(

@@ -118,6 +118,7 @@ use super::models::Report;
 use super::seam_rule;
 use super::seam_rule_c11;
 use super::seam_verus::{self, Verus};
+use super::shards;
 use super::toolchain::{self, CbmcPin, KaniPin};
 use super::tools::{Surroundings, Tools};
 use super::units::{self, Held, Kind, Listed};
@@ -155,8 +156,11 @@ const IMPLEMENTATION_KEYS: &[&str] = &[
 const C11_IMPLEMENTATION_KEYS: &[&str] =
     &["seam", "lane", "prefix", "file", "interface", "mutants"];
 /// The keys an implementation may leave out: `limits`, whose absence is the
-/// seam at the limits of the run (`limits_of`).
-const OPTIONAL_KEYS: &[&str] = &["limits"];
+/// seam at the limits of the run (`limits_of`), and `weight` (`weight_of`).
+const OPTIONAL_KEYS: &[&str] = &["limits", WEIGHT];
+/// The key that says what the judgement of an implementation weighs in a plan
+/// of parts ([`shard_units`]).
+const WEIGHT: &str = "weight";
 /// The keys an implementation of the lane `c11` may leave out beside them:
 /// `sources` and `include`, whose absence is no other file and no directory.
 const C11_OPTIONAL_KEYS: &[&str] = &["sources", "include"];
@@ -182,7 +186,7 @@ pub const RUST: &str = "rust";
 /// The lane of C11 bodies, proved by CBMC (the amendment of order step 4).
 pub const C11: &str = "c11";
 
-/// What a judgement that holds ends by saying.
+/// What a judgement of every implementation that holds ends by saying.
 const AS_DECLARED: &str = "every implementation is as declared";
 
 /// What a verdict names Kani by.
@@ -238,6 +242,9 @@ pub struct Implementation {
     /// another, item 4): its entry's, or the run's where the entry names
     /// none (`limits_of`); none for the seam as written.
     pub limits: Limits,
+    /// What its judgement weighs in a plan of parts ([`shard_units`]): its
+    /// entry's `weight` (`weight_of`). No verdict and no key of one is of it.
+    pub weight: u64,
 }
 
 /// The lane of an implementation, and what it names of the body there.
@@ -355,6 +362,11 @@ pub struct Options<'a> {
     /// The directory of the archives of the packages of a registry the run
     /// declares beside its tools ([`Archives`]).
     pub crates: Option<&'a Path>,
+    /// The part `(k, N)` of the implementations the run judges
+    /// ([`shard_units`]); None for every one. The declaration and the premises
+    /// are judged whole in every part, and a run whose bodies are judged
+    /// `apart` has no part to take.
+    pub shard: Option<(usize, usize)>,
 }
 
 /// Read a manifest's text.
@@ -385,6 +397,38 @@ fn limits_of(entry: &BTreeMap<String, Value>) -> Result<Limits, Vec<String>> {
     };
     Limits::from_object(given)
         .map_err(|refused| refused.iter().map(LimitError::to_string).collect())
+}
+
+/// What the judgement of an implementation weighs in a plan of parts, by its
+/// entry: its `weight`, a positive whole number that fits 32 bits, in the
+/// unit its manifest weighs every body in (the seconds a judgement took, say);
+/// one for its proof and one for each mutant where the entry names none; or why
+/// what it names is no such number.
+fn weight_of(entry: &BTreeMap<String, Value>) -> Result<u64, String> {
+    let Some(given) = entry.get(WEIGHT) else {
+        let mutants = entry.get("mutants").and_then(Value::as_array);
+        return Ok(1 + mutants.map_or(0, Vec::len) as u64);
+    };
+    given
+        .as_u64()
+        .filter(|weight| (1..=u64::from(u32::MAX)).contains(weight))
+        .ok_or_else(|| {
+            format!(
+                "weight is {given}, and what it holds is a positive whole number that fits 32 bits"
+            )
+        })
+}
+
+/// `entry`, an implementation's in a manifest, as a key holds it and as
+/// [`alone`] writes it: whole, but for its weight, which says how long the
+/// judgement takes and nothing of what is judged. So a weight measured anew
+/// proves no body again.
+fn without_its_weight(entry: &Value) -> Value {
+    let mut entry = entry.clone();
+    if let Some(keys) = entry.as_object_mut() {
+        keys.remove(WEIGHT);
+    }
+    entry
 }
 
 /// The file of the module `module` of the library of the crate at `krate`, a
@@ -586,6 +630,9 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
                 None
             }
         };
+        if let Err(problem) = weight_of(entry) {
+            problems.push(format!("{name}: {problem}"));
+        }
         for key in NAMING_KEYS {
             if entry
                 .get(*key)
@@ -885,6 +932,7 @@ pub fn implementations_of(manifest: &Manifest) -> Vec<Implementation> {
             file: text_of(entry, "file").unwrap_or_default(),
             interface: text_of(entry, "interface").unwrap_or_default(),
             limits: limits_of(entry).unwrap_or_default(),
+            weight: weight_of(entry).unwrap_or(1),
             mutants: entry
                 .get("mutants")
                 .and_then(Value::as_array)
@@ -899,6 +947,22 @@ pub fn implementations_of(manifest: &Manifest) -> Vec<Implementation> {
                 .collect(),
         })
         .collect()
+}
+
+/// The implementations each of `count` parts of a judgement of `manifest`
+/// takes (ADR 0120, D3; docs/adr/0170, "Amended 2026-12-31"), each by the name
+/// of its unit ([`Implementation::unit`]), spread by [`shards::plan`] as the
+/// parts of a models manifest are. A body and its mutants are one unit, weighed
+/// by its `weight`, so the heaviest body is the least the longest part can be.
+pub fn shard_units(manifest: &Manifest, count: usize) -> Result<Vec<Vec<String>>, String> {
+    let weighed = implementations_of(manifest)
+        .iter()
+        .map(|implementation| {
+            let unit = implementation.unit();
+            (implementation.weight, unit.clone(), unit)
+        })
+        .collect();
+    shards::plan(weighed, count)
 }
 
 /// The statecharts `manifest` names, once its declaration holds.
@@ -1241,11 +1305,11 @@ impl Opened {
         )];
         for (at, judged) in judged.iter().enumerate() {
             let implementation = &judged.implementation;
-            let entry = &self.value["implementations"][at];
+            let entry = without_its_weight(&self.value["implementations"][at]);
             let entry = if judged.of_the_run {
-                at_the_limits(entry, &implementation.limits)
+                at_the_limits(&entry, &implementation.limits)
             } else {
-                entry.clone()
+                entry
             };
             let held: Vec<Held<'_>> = judged
                 .account
@@ -1261,7 +1325,7 @@ impl Opened {
                 ..units::line(
                     Kind::Implementation,
                     implementation.unit(),
-                    1 + implementation.mutants.len() as u64,
+                    implementation.weight,
                     &entry,
                     &held,
                     &judge_of(generator, checkers(&implementation.lane, judged.pure)),
@@ -1344,8 +1408,8 @@ pub fn list_units(
 }
 
 /// The manifest of the implementation `unit` names, as `--list-units` names it,
-/// alone: the version of the manifest at `manifest_path` and that one entry
-/// (`--alone`; docs/adr/0238, order step 4). A run over it judges that body and no
+/// alone: the version of the manifest at `manifest_path` and that one entry, but for
+/// its weight (`--alone`; docs/adr/0238, order step 4). A run over it judges that body and no
 /// other, so a build that judges each apart gives each run what moves with its own
 /// entry alone. The text is of the entry and not of how the manifest spells it, and
 /// the tree is not read: the run that is given it holds the entry to its
@@ -1363,7 +1427,7 @@ pub fn alone(manifest_path: &Path, unit: &str) -> Result<String, FormalError> {
     match named.as_slice() {
         [at] => Ok(serde_json::json!({
             "v": value["v"],
-            "implementations": [value["implementations"][at]],
+            "implementations": [without_its_weight(&value["implementations"][*at])],
         })
         .to_string()),
         [] => Err(undeclarable(
@@ -2960,7 +3024,9 @@ fn undeclared(report: &mut Report<'_>, err: FormalError) -> FormalError {
 /// bodies alone no Kani, and Verus is admitted only where a Rust body is of a
 /// pure seam. A run whose bodies are judged apart (`Options::apart`) judges the
 /// declaration and the premises, admits no tool, and reads the files of the
-/// declaration's unit and no other.
+/// declaration's unit and no other. A run of one part (`Options::shard`) judges
+/// the declaration and the premises whole and the bodies of that part alone, and
+/// asks for the checkers of those.
 pub fn check(
     manifest_path: &Path,
     options: &Options<'_>,
@@ -2970,7 +3036,7 @@ pub fn check(
     let root = rooted(manifest_path, options.root)?;
     let opened = Opened::read(manifest_path, &root, options.include_dirs)
         .map_err(|err| undeclared(report, err))?;
-    let implementations = if options.apart.is_empty() {
+    let mut implementations = if options.apart.is_empty() {
         opened
             .judged(manifest_path, &root)
             .map_err(|err| undeclared(report, err))?
@@ -3026,8 +3092,23 @@ pub fn check(
         ));
         return Ok(());
     }
+    let as_declared = match options.shard {
+        None => AS_DECLARED.to_string(),
+        Some((index, count)) => {
+            let part = shard_units(&opened.manifest, count)
+                .and_then(|plan| shards::part(plan, (index, count)))
+                .map_err(|problem| undeclarable(manifest_path, vec![problem]))?;
+            let declared = implementations.len();
+            implementations.retain(|judged| part.contains(&judged.implementation.unit()));
+            (report.out)(&format!(
+                "shard {index} of {count}, {} of {declared} implementation(s)",
+                implementations.len()
+            ));
+            format!("every implementation of shard {index} of {count} is as declared")
+        }
+    };
     if implementations.is_empty() {
-        (report.out)(AS_DECLARED);
+        (report.out)(&as_declared);
         return Ok(());
     }
     let tools = match options.tools {
@@ -3147,7 +3228,7 @@ pub fn check(
             failures: outcome.failures,
         });
     }
-    (report.out)(AS_DECLARED);
+    (report.out)(&as_declared);
     Ok(())
 }
 
@@ -3447,7 +3528,7 @@ mod tests {
             validator.validate(&whole).is_ok(),
             "the control manifest must be valid, or a refusal below shows nothing"
         );
-        let cases: [Mutation; 28] = [
+        let cases: [Mutation; 31] = [
             ("assumed that is no list", |v| {
                 v["assumed"] = json!({"act": "notify"})
             }),
@@ -3547,6 +3628,15 @@ mod tests {
             }),
             ("a limit of a name no bound is written with", |v| {
                 v["implementations"][0]["limits"] = json!({"Frame": 64})
+            }),
+            ("a weight of nothing", |v| {
+                v["implementations"][0]["weight"] = json!(0)
+            }),
+            ("a weight that is a text", |v| {
+                v["implementations"][0]["weight"] = json!("90")
+            }),
+            ("a weight past 32 bits", |v| {
+                v["implementations"][0]["weight"] = json!(4_294_967_296_u64)
             }),
         ];
         for (case, change) in cases {
@@ -3649,6 +3739,28 @@ mod tests {
                  bound it moves, by its name"
             )]
         );
+        for (change, given) in [
+            (
+                (|v| v["implementations"][0]["weight"] = json!(0)) as fn(&mut Value),
+                "0",
+            ),
+            (
+                |v| v["implementations"][0]["weight"] = json!("90"),
+                "\"90\"",
+            ),
+            (
+                |v| v["implementations"][0]["weight"] = json!(4_294_967_296_u64),
+                "4294967296",
+            ),
+        ] {
+            assert_eq!(
+                refused(change),
+                [format!(
+                    "{NAME}: weight is {given}, and what it holds is a positive whole number that \
+                     fits 32 bits"
+                )]
+            );
+        }
         assert_eq!(
             refused(|v| v["kani"] = json!("0.68.0")),
             [
@@ -3806,6 +3918,7 @@ mod tests {
             interface: "crate::generated::stock".to_string(),
             mutants: Vec::new(),
             limits: Limits::none(),
+            weight: 1,
         };
         assert_eq!(
             unjudged_premises(
@@ -4610,6 +4723,115 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000004"
         assert!(refused(RUST_UNIT).contains("2 implementations of the manifest are named so"));
     }
 
+    /// [`deployed`]'s manifest at `manifest`, written with each implementation
+    /// weighed as `weights` says, in their order.
+    fn weighed(fixture: &Fixture, manifest: &Path, weights: [u64; 2]) {
+        let mut value: Value =
+            serde_json::from_str(&std::fs::read_to_string(manifest).expect("read")).expect("JSON");
+        for (at, weight) in weights.into_iter().enumerate() {
+            value["implementations"][at]["weight"] = json!(weight);
+        }
+        assert!(validator(&schema()).is_valid(&value), "{value}");
+        fixture.put("seams.json", &value.to_string());
+    }
+
+    /// docs/adr/0170, "Amended 2026-12-31": a weight is what a plan of parts reads
+    /// and nothing a verdict is kept under. Turns red if a list weighs a body
+    /// otherwise than its entry, or a weight moves the key of a body's unit or the
+    /// text a run of the body alone is given, so that a figure measured anew would
+    /// prove every body again.
+    #[test]
+    fn a_weight_moves_the_plan_and_no_key() {
+        let (fixture, manifest) = deployed();
+        let root = fixture.root();
+        let bodies = || -> Vec<(u64, String)> {
+            listed(&manifest, root)
+                .into_iter()
+                .skip(1)
+                .map(|unit| (unit.weight, unit.key))
+                .collect()
+        };
+        let texts =
+            || [RUST_UNIT, C11_UNIT].map(|unit| alone(&manifest, unit).expect("a manifest"));
+        let (before, alone_before) = (bodies(), texts());
+        assert_eq!(
+            [before[0].0, before[1].0],
+            [2, 3],
+            "a proof and its mutants"
+        );
+        weighed(&fixture, &manifest, [90, 5]);
+        let after = bodies();
+        assert_eq!([after[0].0, after[1].0], [90, 5]);
+        assert_eq!([&after[0].1, &after[1].1], [&before[0].1, &before[1].1]);
+        assert_eq!(texts(), alone_before);
+    }
+
+    /// ADR 0120, D3; docs/adr/0170, "Amended 2026-12-31": a run of one part judges
+    /// the bodies of that part and no other. No tool is there, so each run ends at
+    /// the first checker its part needs, which says whose body it holds, and a part
+    /// of no body holds. Turns red if a part judges a body of another, if the
+    /// heaviest is not the first part's, if a part asks for a checker none of its
+    /// bodies needs, or if a declaration that does not hold passes a part that holds
+    /// no body of it.
+    #[test]
+    fn a_part_judges_its_bodies_and_the_whole_declaration() {
+        let (fixture, manifest) = deployed();
+        let no_tools = WorkDir::new("test-seams-no-tools").expect("a working directory");
+        let judged = |shard: (usize, usize)| {
+            let mut said = Vec::new();
+            let mut out = |line: &str| said.push(line.to_string());
+            let mut detail = |_: &str| {};
+            let ended = check(
+                &manifest,
+                &Options {
+                    generator: WRITER,
+                    root: fixture.root(),
+                    megabytes: 1,
+                    include_dirs: &[],
+                    refuse_premises: false,
+                    apart: &[],
+                    tools: Some(no_tools.path()),
+                    crates: None,
+                    shard: Some(shard),
+                },
+                &mut Report {
+                    out: &mut out,
+                    detail: &mut detail,
+                },
+            );
+            (ended, said)
+        };
+        let needs = |shard: (usize, usize)| match judged(shard) {
+            (Err(FormalError::ToolUnavailable { tool, .. }), said) => {
+                let held = format!("shard {} of {}, 1 of 2 implementation(s)", shard.0, shard.1);
+                assert_eq!(said.last(), Some(&held));
+                tool
+            }
+            (other, said) => panic!("no tool is there, not {other:?}: {said:?}"),
+        };
+        assert_eq!([needs((1, 2)), needs((2, 2))], ["CBMC", "Kani"]);
+        weighed(&fixture, &manifest, [90, 5]);
+        assert_eq!([needs((1, 2)), needs((2, 2))], ["Kani", "CBMC"]);
+
+        let (ended, said) = judged((3, 3));
+        ended.expect("a part of no body holds");
+        assert_eq!(
+            said[said.len() - 2..],
+            [
+                "shard 3 of 3, 0 of 2 implementation(s)",
+                "every implementation of shard 3 of 3 is as declared"
+            ]
+        );
+        fixture.put("bodies/src/stock_bodies.rs", "pub struct Renamed;\n");
+        match judged((3, 3)).0 {
+            Err(FormalError::Declaration { problems, .. }) => {
+                assert_eq!(problems.len(), 1, "{problems:?}");
+                assert!(problems[0].contains("its text is there 0 times"));
+            }
+            other => panic!("the declaration does not hold, not {other:?}"),
+        }
+    }
+
     /// docs/adr/0238, order step 4: a run whose bodies are judged apart judges the
     /// declaration and its premises, over a tree that holds the files the
     /// declaration's unit names and no other, and with no tool where it looks for
@@ -4643,6 +4865,7 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000004"
                     apart: &apart,
                     tools: Some(&no_tools),
                     crates: None,
+                    shard: None,
                 },
                 &mut Report {
                     out: &mut out,
@@ -4717,6 +4940,7 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000004"
                     apart: &apart,
                     tools: None,
                     crates: None,
+                    shard: None,
                 },
                 &mut Report {
                     out: &mut |_: &str| {},

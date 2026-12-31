@@ -178,6 +178,9 @@
         "limits": {
           "$ref": "#/definitions/limits"
         },
+        "weight": {
+          "$ref": "#/definitions/weight"
+        },
         "mutants": {
           "$ref": "#/definitions/mutants"
         }
@@ -240,6 +243,9 @@
         "limits": {
           "$ref": "#/definitions/limits"
         },
+        "weight": {
+          "$ref": "#/definitions/weight"
+        },
         "mutants": {
           "$ref": "#/definitions/mutants"
         }
@@ -261,6 +267,12 @@
         "maximum": 4294967295
       },
       "description": "The numbers the deployment builds the seam's units with, by the name of each bound they move, as sce-codegen --limit name=N gives them (docs/adr/0170, the amendment for the first seam written above another, item 4). The judge reads the seam under them, keeps a verdict under them, so a verdict reached at one number is never read for another, and holds the interface to the seam generated under them. An implementation that names them names them whole. Absent, the seam is read at the limits of the run that reads the manifest (sce-codegen --limits FILE, the file a build writes its limits in once: docs/adr/0050, the amendment of 2026-12-08, item 6), which are the seam as written where the run is given none."
+    },
+    "weight": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295,
+      "description": "What the judgement of the body and its mutants weighs in a plan of parts (sce-codegen formal seams --shard k/N; docs/adr/0120, D3): a whole number in a unit the manifest weighs every body in, such as the seconds the judgement took. Absent, one for the proof and one for each mutant. It moves the plan alone: no verdict is kept under it, and neither the key of the body's unit nor what --alone writes of it holds it."
     },
     "mutants": {
       "type": "array",

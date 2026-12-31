@@ -1163,6 +1163,7 @@ mod tests {
             interface: "crate::generated::seam".to_string(),
             mutants: Vec::new(),
             limits: Limits::none(),
+            weight: 1,
         };
         Tree::new(dir.path())
             .account(&implementation, Vec::new())
