@@ -17,6 +17,9 @@
 //!   in the order: the first row whose seek key is after the key read, never a
 //!   count of rows to skip. T4 is proved of the page it begins: a walk reads each
 //!   row it does not move once.
+//! - [`looked_at`] counts the rows a read of members looks at (the amendment of
+//!   2026-12-31, B2). Its loop is a step proved, and is run with its invariant by the
+//!   checked caller at the end of this file. T4 is proved of a walk of such reads.
 //!
 //! Each function's contract is the specification of
 //! `backends/rust/formal-spec/view.rs`, which this file includes by path under
@@ -136,6 +139,18 @@ pub fn looked_at(shows: &[bool], limit: usize, examines: usize) -> usize {
 /// Look at the next row of the list of [`looked_at`], where the read goes on, and
 /// say whether it did: `looked` rows were looked at before, and `shown` of them
 /// shown.
+#[cfg_attr(verus_only, verus_verify)]
+#[cfg_attr(verus_only, verus_spec(goes =>
+    requires
+        *old(looked) <= shows@.len(),
+    ensures
+        goes == (*old(looked) < shows@.len() && *old(looked) < examines && *old(shown) < limit),
+        goes ==> *final(looked) == *old(looked) + 1,
+        !goes ==> *final(looked) == *old(looked) && *final(shown) == *old(shown),
+        *final(looked) <= shows@.len(),
+        spec::looked(shows@, limit as int, examines as int, *final(looked) as int, *final(shown) as int)
+            == spec::looked(shows@, limit as int, examines as int, *old(looked) as int, *old(shown) as int),
+))]
 fn look(
     shows: &[bool],
     limit: usize,
@@ -152,3 +167,40 @@ fn look(
     *looked += 1;
     true
 }
+
+#[cfg(verus_only)]
+verus! {
+
+/// The loop of [`looked_at`] run with its invariant, which is an attribute on an
+/// expression that stable Rust does not take: it looks at as many rows as the
+/// specification says, no more than the list has and than the read may, and one at
+/// least where there is one to look at.
+fn checked_looked_at(shows: &[bool], limit: usize, examines: usize) -> (rows: usize)
+    ensures
+        rows as int == spec::looked(shows@, limit as int, examines as int, 0, 0),
+        rows <= shows@.len(),
+        rows <= examines,
+        shows@.len() > 0 && limit > 0 && examines > 0 ==> rows > 0,
+{
+    let mut looked: usize = 0;
+    let mut shown: usize = 0;
+    loop
+        invariant
+            looked <= shows@.len(),
+            spec::looked(shows@, limit as int, examines as int, looked as int, shown as int)
+                == spec::looked(shows@, limit as int, examines as int, 0, 0),
+        ensures
+            looked as int == spec::looked(shows@, limit as int, examines as int, looked as int, shown as int),
+        decreases shows@.len() - looked,
+    {
+        if !look(shows, limit, examines, &mut looked, &mut shown) {
+            break;
+        }
+    }
+    proof {
+        spec::lemma_looked(shows@, limit as int, examines as int, 0, 0);
+    }
+    looked
+}
+
+} // verus!

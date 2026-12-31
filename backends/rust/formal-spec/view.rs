@@ -54,6 +54,11 @@
 //!   holding the result's key makes so ([`lemma_seek_key_tells_rows_apart`]),
 //!   and on each read's limit being 1 at least. [`lemma_seek_begins_the_page`]
 //!   says the descent `first_after` begins the page this specification reads.
+//! - T4 of a walk of members ([`lemma_t4_of_members`], docs/adr/0194, the
+//!   amendment of 2026-12-31, B5): each read looks at rows of a list of its own,
+//!   as many as [`looked`] says, which is 1 at least of a list with a row
+//!   ([`lemma_looked`]), and shows some of them; a row every list has is shown by
+//!   one read and by no other. The reference evaluator's `looked_at` counts them.
 
 use vstd::prelude::*;
 
@@ -1474,6 +1479,119 @@ pub proof fn lemma_t4(contents: spec_fn(int) -> Seq<int>, limits: spec_fn(int) -
             assert(r1[a] <= walk_after(contents, limits, j2).1);
             assert(r2[b] > walk_after(contents, limits, j2).1);
         }
+    }
+}
+
+/// How many rows of a list a read of members looks at in the end (docs/adr/0194, the
+/// amendment of 2026-12-31, B2), where it looked at `at` of them so far and showed
+/// `shown`, `shows` saying of each row whether the read shows it: it goes on until
+/// `limit` are shown, `examines` are looked at, or the list ends.
+pub open spec fn looked(shows: Seq<bool>, limit: int, examines: int, at: int, shown: int) -> int
+    decreases shows.len() - at,
+{
+    if at < shows.len() && at < examines && shown < limit {
+        looked(
+            shows,
+            limit,
+            examines,
+            at + 1,
+            if shows[at] {
+                shown + 1
+            } else {
+                shown
+            },
+        )
+    } else {
+        at
+    }
+}
+
+/// A read looks at no more rows than the list has and than it may, and, where the
+/// list has a row and a read may look at one and show one, at one at least: so each
+/// read but one of an empty list decides a row, and a walk over rows that do not
+/// change ends.
+pub proof fn lemma_looked(shows: Seq<bool>, limit: int, examines: int, at: int, shown: int)
+    requires
+        0 <= at <= shows.len(),
+        at <= examines,
+    ensures
+        at <= looked(shows, limit, examines, at, shown) <= shows.len(),
+        looked(shows, limit, examines, at, shown) <= examines,
+        at < shows.len() && at < examines && shown < limit ==> at < looked(
+            shows,
+            limit,
+            examines,
+            at,
+            shown,
+        ),
+    decreases shows.len() - at,
+{
+    if at < shows.len() && at < examines && shown < limit {
+        lemma_looked(
+            shows,
+            limit,
+            examines,
+            at + 1,
+            if shows[at] {
+                shown + 1
+            } else {
+                shown
+            },
+        );
+    }
+}
+
+/// Whether the read at `j` of a walk of members shows the row whose seek key is
+/// `key`: it looks at the row, and the row has every member it asks for.
+pub open spec fn shown_at(
+    lists: spec_fn(int) -> Seq<int>,
+    looks: spec_fn(int) -> int,
+    shows: spec_fn(int, int) -> bool,
+    j: int,
+    key: int,
+) -> bool {
+    walk_read(lists, looks, j).contains(key) && shows(j, key)
+}
+
+/// T4 of a walk of members (docs/adr/0194, the amendment of 2026-12-31, B2 and B5): a
+/// row that has every member asked for, in every content of the walk, is shown by one
+/// read and by no other, though each read looks at a list of its own. The read at `j`
+/// looks at the list `lists(j)`, the rows of its content that have one of the members,
+/// after the last row the read before looked at, up to `looks(j)` of them
+/// ([`looked`], and 1 of an empty list), and shows those that have them all. A row
+/// that has every member is in the list of each, so which list a read takes does not
+/// matter to it. It is [`lemma_t4`] of the rows looked at.
+pub proof fn lemma_t4_of_members(
+    lists: spec_fn(int) -> Seq<int>,
+    looks: spec_fn(int) -> int,
+    shows: spec_fn(int, int) -> bool,
+    last: int,
+    key: int,
+)
+    requires
+        walk(lists, looks, last),
+        forall|j: int| 0 <= j <= last ==> (#[trigger] lists(j)).contains(key) && shows(j, key),
+    ensures
+        exists|j: int| 0 <= j <= last && (#[trigger] shown_at(lists, looks, shows, j, key)),
+        forall|j1: int, j2: int|
+            0 <= j1 < j2 <= last && (#[trigger] shown_at(lists, looks, shows, j1, key))
+                ==> !(#[trigger] shown_at(lists, looks, shows, j2, key)),
+{
+    lemma_t4(lists, looks, last, key);
+    let j = choose|j: int|
+        0 <= j <= last && (#[trigger] walk_read(lists, looks, j)).contains(key);
+    assert(lists(j).contains(key));
+    assert(shown_at(lists, looks, shows, j, key));
+    assert forall|j1: int, j2: int|
+        0 <= j1 < j2 <= last && (#[trigger] shown_at(lists, looks, shows, j1, key)) implies !(#[trigger] shown_at(
+        lists,
+        looks,
+        shows,
+        j2,
+        key,
+    )) by {
+        assert(walk_read(lists, looks, j1).contains(key));
+        assert(!walk_read(lists, looks, j2).contains(key));
     }
 }
 

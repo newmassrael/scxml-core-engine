@@ -1109,8 +1109,8 @@ change of part; and the count of rows held, which a new anonymous viewer does no
   before this text: the first level alone, at most 8 members a read, `{}` for every row, no `total`, and a bound on the
   work of a read that may leave a page short of rows. What the text decides beside that is which list a read takes
   (B2), that the author states the bound (`examines`), and what is kept (B3). Steps 1 to 3 of B7 are
-  built but for T4's proof: the document is read and planned, and the reference evaluator, the generated cases and the
-  Rust circuit answer its pages. The model refuses such a view by name until its step.
+  built: the document is read and planned, T4 is proved of its walks, and the reference evaluator, the generated cases
+  and the Rust circuit answer its pages. The model refuses such a view by name until its step.
 - Amends: D2 (a third form of conjunct), D4 (what the page record declares, and what `next` says), D5 (what is kept,
   what a change costs and what a read promises), D9 (the reference, T4 and the model) and D11 (what the codes name
   beside). ADR 0163's amendment of 2026-12-25 made the value (`json_object[B, depth D, members K]`) and

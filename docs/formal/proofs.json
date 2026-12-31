@@ -595,7 +595,7 @@
       "file": "backends/rust/view-reference/src/lifted.rs",
       "compiled_by": "backends/rust/view-reference/src/lib.rs",
       "decision": "docs/adr/0151",
-      "verified": 50,
+      "verified": 53,
       "includes": [
         "backends/rust/formal-spec/view.rs"
       ],
@@ -631,7 +631,7 @@
       "file": "backends/rust/view-reference/src/page.rs",
       "compiled_by": "backends/rust/view-reference/src/lib.rs",
       "decision": "docs/adr/0194",
-      "verified": 45,
+      "verified": 50,
       "includes": [
         "backends/rust/formal-spec/view.rs"
       ],
@@ -650,6 +650,16 @@
           "breaks": "a group that gives a lookup's column without holding it in its by is admitted, so one group meets the rows of every value of the column",
           "from": "        Carry::Group { holds, gives } => holds && gives,",
           "to": "        Carry::Group { holds: _, gives } => gives,"
+        },
+        {
+          "breaks": "a read of members looks at rows past the most its view states, as many as the shortest list has",
+          "from": "    if *looked >= shows.len() || *looked >= examines || *shown >= limit {",
+          "to": "    if *looked >= shows.len() || *shown >= limit {"
+        },
+        {
+          "breaks": "a row without a member asked for is counted as one shown, so a page ends short of rows before the read has looked at as many as it may",
+          "from": "    if shows[*looked] {\n        *shown += 1;\n    }\n",
+          "to": "    *shown += 1;\n"
         }
       ]
     },

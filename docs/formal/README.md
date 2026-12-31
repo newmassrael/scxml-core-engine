@@ -1679,7 +1679,11 @@ operator to (`backends/rust/view-reference/src/page.rs`, `passes`) is proved to 
 the first row whose seek key is after the key read, and a walk, each read after the `next` of the one before, reads
 every row the walk's changes do not move exactly once, in the order. It is `lemma_t4`, and the seek key
 (`seek_terms`, every key of the order after those a binding fixes) and the descent that finds where a page begins
-(`first_after`) are proved to be the specification's. Taken as given, and held by
+(`first_after`) are proved to be the specification's. It holds as well of a walk of a view searched by the members of a
+JSON value (the amendment of 2026-12-31, B2), whose reads look each at the rows of a list of their own and show some of
+them: a row that has every member asked for is in each list, and is shown by one read and no other
+(`lemma_t4_of_members`), since each read of a list with a row looks at one at least (`lemma_looked`); the step of
+`looked_at` that counts them is proved to be the specification's. Taken as given, and held by
 `sce-build/tests/a_page_is_a_seek_in_the_total_order.rs`: that the evaluator compares a row's seek key with the key
 read by the one comparison of ADR 0151 D2, and that it reads the rows of a binding from the plan with no selection as
 from the query with the values in place, which the test holds over generated changes.
