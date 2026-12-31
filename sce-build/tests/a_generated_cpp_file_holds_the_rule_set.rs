@@ -425,6 +425,58 @@ fn a_machines_own_files_hold_the_rule_set() {
     );
 }
 
+/// docs/adr/0236, D1, on GCC 8.3 and GCC 9, which ignore `[[maybe_unused]]` with a
+/// warning on the first parameter of a function defined out of its class template
+/// with its return type behind it: a hook of a machine's saved unit names a
+/// parameter where the document gives it something to read it by, and leaves it
+/// unnamed where it does not. A machine with histories and no child and one with
+/// a child and no history hold both forms of each hook between them.
+///
+/// Turns red where `saved_policy.jinja2` marks such a parameter again, or names
+/// one its function does not read.
+#[test]
+fn a_saved_units_hook_names_a_parameter_only_where_it_reads_it() {
+    let dir = scratch("saved_hooks");
+    for (stem, hooks) in [
+        (
+            "static_history",
+            [
+                "invokeOwner(conststd::string&/*invokeId*/)->",
+                "hostInvokeOwner(conststd::string&/*processorType*/,conststd::string&/*invokeId*/)->",
+                "historyFromId(conststd::string&id)->",
+                "historyIsDeep(Historyhistory)->",
+                "savedChildren(std::int64_t/*wallNowMs*/)const->",
+            ],
+        ),
+        (
+            "static_invoke",
+            [
+                "invokeOwner(conststd::string&invokeId)->",
+                "hostInvokeOwner(conststd::string&/*processorType*/,conststd::string&/*invokeId*/)->",
+                "historyFromId(conststd::string&/*id*/)->",
+                "historyIsDeep(History/*history*/)->",
+                "savedChildren(std::int64_twallNowMs)const->",
+            ],
+        ),
+    ] {
+        let files = generated_files(&dir, stem);
+        let saved = packed(named(&files, &format!("{stem}_sm_saved.h")));
+        for hook in hooks {
+            assert!(
+                saved.contains(&format!("::{hook}")),
+                "{stem}: the saved unit lacks `{hook}`"
+            );
+        }
+        for signature in saved.split("inlineauto").skip(1) {
+            let signature = signature.split_once('{').map_or(signature, |(head, _)| head);
+            assert!(
+                !signature.contains("[[maybe_unused]]"),
+                "{stem}: `{signature}`"
+            );
+        }
+    }
+}
+
 /// docs/adr/0236, D1, "name-hiding" and "base-not-initialized": the slots a parent
 /// hands a child's variables are a struct of the namespace, so a slot named as the
 /// variable it seeds hides no member of the policy, and every constructor of a

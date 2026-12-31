@@ -16,6 +16,11 @@
     `policy_head` is the template head the policy's own parameters make, empty for a policy
     that has none, and `policy` the policy as its members are named from outside it.
 
+    A parameter the document gives a hook nothing to read by is written with no name and
+    not marked `[[maybe_unused]]`: GCC 8.3 and GCC 9 ignore that attribute, with a warning,
+    on the first parameter of a function defined out of its class template with its return
+    type behind it, which most of these are.
+
     Port-of-Go template: `SavedPolicy` of tools/codegen/templates/go/state_machine.go.jinja2,
     and its Python twin `python/saved_policy.py.jinja2`.
 #}
@@ -90,7 +95,7 @@ inline void {{ policy }}::resumeChild_{{ slot_suffix }}(Engine& engine, const ::
 
 // The state that holds the `<invoke>` `invokeId`, and none for an id the document does not
 // invoke.
-{{ policy_head }}inline auto {{ policy }}::invokeOwner([[maybe_unused]] const std::string& invokeId) -> std::optional<State> {
+{{ policy_head }}inline auto {{ policy }}::invokeOwner(const std::string& {{ 'invokeId' if model.invokes | scxml_family else '/*invokeId*/' }}) -> std::optional<State> {
 {% for invoke_info in model.invokes | scxml_family %}
     if (invokeId == "{{ invoke_info.invoke_id }}") {
         return State::{{ invoke_info.state_name | capitalize }};
@@ -101,8 +106,8 @@ inline void {{ policy }}::resumeChild_{{ slot_suffix }}(Engine& engine, const ::
 
 // The state that holds the host-run `<invoke>` of this type and id, and none for one the
 // document does not have a host invoker run (§scxml-6.4.1).
-{{ policy_head }}inline auto {{ policy }}::hostInvokeOwner([[maybe_unused]] const std::string& processorType,
-                                                [[maybe_unused]] const std::string& invokeId) -> std::optional<State> {
+{{ policy_head }}inline auto {{ policy }}::hostInvokeOwner(const std::string& {{ 'processorType' if model.invokes | host_invoker else '/*processorType*/' }},
+                                                const std::string& {{ 'invokeId' if model.invokes | host_invoker else '/*invokeId*/' }}) -> std::optional<State> {
 {% for invoke_info in model.invokes | host_invoker %}
     if (processorType == "{{ invoke_info.invoke_type | escape_cpp }}" && invokeId == "{{ invoke_info.invoke_id }}") {
         return State::{{ invoke_info.state_name | capitalize }};
@@ -119,7 +124,7 @@ inline void {{ policy }}::resumeChild_{{ slot_suffix }}(Engine& engine, const ::
 }
 
 // The history of the id `id`, and none for an id the document does not declare.
-{{ policy_head }}inline auto {{ policy }}::historyFromId([[maybe_unused]] const std::string& id) -> std::optional<History> {
+{{ policy_head }}inline auto {{ policy }}::historyFromId(const std::string& {{ 'id' if model.history_states else '/*id*/' }}) -> std::optional<History> {
 {% for history_id in model.history_states | list | sort %}
     if (id == "{{ history_id | escape_cpp }}") {
         return History::{{ history_id | capitalize }};
@@ -130,7 +135,13 @@ inline void {{ policy }}::resumeChild_{{ slot_suffix }}(Engine& engine, const ::
 
 // Whether `history` is a deep history (§scxml-3.10), which records the atomic states below
 // its parent, and not a shallow one, which records its children.
-{{ policy_head }}inline auto {{ policy }}::historyIsDeep([[maybe_unused]] History history) -> bool {
+{% set _deep = namespace(any=false) %}
+{% for history_id, history_info in model.history_states | dictsort %}
+{% if history_info.type == 'deep' %}
+{% set _deep.any = true %}
+{% endif %}
+{% endfor %}
+{{ policy_head }}inline auto {{ policy }}::historyIsDeep(History {{ 'history' if _deep.any else '/*history*/' }}) -> bool {
 {% for history_id, history_info in model.history_states | dictsort %}
 {% if history_info.type == 'deep' %}
     if (history == History::{{ history_id | capitalize }}) {
@@ -224,7 +235,7 @@ inline void {{ policy }}::resumeChildren(Engine& engine, const std::vector<::SCE
 {% else %}
 
 // The document starts no child session, so none is saved.
-{{ policy_head }}inline auto {{ policy }}::savedChildren([[maybe_unused]] std::int64_t wallNowMs) const -> std::vector<::SCE::Saved::SavedChild> {
+{{ policy_head }}inline auto {{ policy }}::savedChildren(std::int64_t /*wallNowMs*/) const -> std::vector<::SCE::Saved::SavedChild> {
     return {};
 }
 
@@ -235,8 +246,8 @@ inline void {{ policy }}::resumeChildren(Engine& engine, const std::vector<::SCE
 
 // Resume no child, which this document does not start.
 {{ policy_head }}template <typename Engine>
-inline void {{ policy }}::resumeChildren([[maybe_unused]] Engine& engine, const std::vector<::SCE::Saved::SavedChild>& children,
-                                         [[maybe_unused]] std::int64_t wallNowMs) {
+inline void {{ policy }}::resumeChildren(Engine& /*engine*/, const std::vector<::SCE::Saved::SavedChild>& children,
+                                         std::int64_t /*wallNowMs*/) {
     if (!children.empty()) {
         judgeChild(children.front());
     }
