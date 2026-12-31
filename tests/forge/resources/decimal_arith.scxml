@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  docs/adr/0162, D3 to D6: every operation of a decimal, one for each `op`, over
+  `x`, `a` hundredths, and `y`, `b` ten-thousandths. An answer is the canonical
+  text of the result, so its scale is part of it:
+
+    0, 1, 2      x + y, x - y and x * y, exact, at the scale of the exact result
+    3, 4, 5      x rounded to one fraction digit, y to two, x written with four
+    6            x * y rounded once to three fraction digits
+    7            x / y rounded once to four; zero divides nothing
+    8            a / b, two integers, rounded once to six
+    9            x + y stored where eighteen digits are held
+    10           -x
+    11           x where it is above y, and y otherwise, at the least type of both
+    12           -1, 0 or 1 as x is less than, equal to or greater than y
+
+  The body declares may-fail: `x` holds eighteen digits and `y` nine, so an `a`
+  or a `b` past them fails overflow before any operation, as the sum of 9 does
+  past its own.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:import kind="enum" src="sce:std/decimal/rounding.scxml" as="Rounding"/>
+  <sce:signature>
+    <sce:param name="a" type="int64"/>
+    <sce:param name="b" type="int64"/>
+    <sce:param name="mode" type="enum:Rounding"/>
+    <sce:param name="op" type="uint8"/>
+    <sce:return type="string[48]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="hundredths" type="decimal(19, 0)" init="a"/>
+    <sce:var name="ten_thousandths" type="decimal(19, 0)" init="b"/>
+    <sce:var name="x" type="decimal(18, 2)" init="hundredths * 0.01"/>
+    <sce:var name="y" type="decimal(9, 4)" init="ten_thousandths * 0.0001"/>
+    <sce:if cond="op === 0">
+      <sce:return expr="'' + (x + y)"/>
+    </sce:if>
+    <sce:if cond="op === 1">
+      <sce:return expr="'' + (x - y)"/>
+    </sce:if>
+    <sce:if cond="op === 2">
+      <sce:return expr="'' + x * y"/>
+    </sce:if>
+    <sce:if cond="op === 3">
+      <sce:return expr="'' + quantize(x, 1, mode)"/>
+    </sce:if>
+    <sce:if cond="op === 4">
+      <sce:return expr="'' + quantize(y, 2, mode)"/>
+    </sce:if>
+    <sce:if cond="op === 5">
+      <sce:return expr="'' + quantize(x, 4, mode)"/>
+    </sce:if>
+    <sce:if cond="op === 6">
+      <sce:return expr="'' + roundingMul(x, y, 3, mode)"/>
+    </sce:if>
+    <sce:if cond="op === 7">
+      <sce:return expr="'' + roundingDiv(x, y, 4, mode)"/>
+    </sce:if>
+    <sce:if cond="op === 8">
+      <sce:return expr="'' + roundingDiv(a, b, 6, mode)"/>
+    </sce:if>
+    <sce:if cond="op === 9">
+      <sce:var name="held" type="decimal(18, 4)" init="x + y"/>
+      <sce:return expr="'' + held"/>
+    </sce:if>
+    <sce:if cond="op === 10">
+      <sce:return expr="'' + (-x)"/>
+    </sce:if>
+    <sce:if cond="op === 11">
+      <sce:return expr="'' + (x &gt; y ? x : y)"/>
+    </sce:if>
+    <sce:if cond="op === 12">
+      <sce:return expr="x &lt; y ? '-1' : (x === y ? '0' : '1')"/>
+    </sce:if>
+    <sce:return expr="''"/>
+  </sce:body>
+</scxml>

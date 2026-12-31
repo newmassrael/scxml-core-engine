@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  docs/adr/0162, D7: the binary real nearest a decimal, a tie to the even one:
+
+    0    `a` hundredths as a binary64
+    1    the same as a binary32, read back as a binary64
+    2    `a` at the twentieth fraction digit as a binary64
+    3    `a` times 10^19, up to thirty-eight digits, as a binary64
+    4    the same as a binary32
+
+  Every value of a decimal has a nearest real, and each decimal here holds what an
+  int64 makes of it, so nothing fails.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="a" type="int64"/>
+    <sce:param name="op" type="uint8"/>
+    <sce:return type="float64"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="whole" type="decimal(19, 0)" init="a"/>
+    <sce:var name="hundredths" type="decimal(21, 2)" init="whole * 0.01"/>
+    <sce:var name="small" type="decimal(38, 20)" init="whole * 0.00000000000000000001"/>
+    <sce:var name="wide" type="decimal(38, 0)" init="whole * 10000000000000000000"/>
+    <sce:if cond="op === 0">
+      <sce:return expr="toFloat64(hundredths)"/>
+    </sce:if>
+    <sce:if cond="op === 1">
+      <sce:return expr="toFloat32(hundredths)"/>
+    </sce:if>
+    <sce:if cond="op === 2">
+      <sce:return expr="toFloat64(small)"/>
+    </sce:if>
+    <sce:if cond="op === 3">
+      <sce:return expr="toFloat64(wide)"/>
+    </sce:if>
+    <sce:return expr="toFloat32(wide)"/>
+  </sce:body>
+</scxml>

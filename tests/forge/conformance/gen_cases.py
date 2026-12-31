@@ -205,12 +205,23 @@ arithmetic of its own. The draws stand at each edge of a day, a leap day and a
 century, anywhere in the ten thousand years, before 1970 too, where the remainder
 of a division is below zero, and at the first and past the last instant those years
 hold, where the document fails.
+
+The decimals (tests/forge/resources, docs/adr/0162): `decimal_arith`, an operation
+for each `op` over two decimals, `decimal_from_real`, the decimal nearest a
+binary64, and `decimal_to_real`, the binary real nearest a decimal. The model holds
+each value as an exact fraction and rounds it in one place, so it states what an
+answer is and nothing of how a backend finds it: no carrier, no common scale and no
+width of an intermediate. The draws stand on the ties of each scale in every rounding
+mode, at the most digits a type holds, and, for the reals, half way between two reals
+of the width. Only the backends that serve a decimal
+(`codegen_matrix::DECIMAL_BACKENDS`) run these cases.
 """
 
 from __future__ import annotations
 
 import calendar
 import datetime
+import fractions
 import hashlib
 import itertools
 import json
@@ -1714,6 +1725,217 @@ def algorithm_text_buffer(cp: int):
     if len(text.encode("utf-8")) < 5:
         text += "."
     return ("ok", text)
+
+
+# ── Decimals (docs/adr/0162) ──
+#
+# A decimal is held as a number, `fractions.Fraction`, and written at a scale: the
+# model rounds an exact value in one place, `rounded`, and knows no coefficient of
+# an operand, no carrier and no order of the operations.
+
+ROUNDINGS = ["ties_to_even", "ties_to_away", "toward_positive", "toward_negative", "toward_zero"]
+
+
+def rounded(value: fractions.Fraction, scale: int, mode: str) -> int:
+    """The coefficient at `scale` of `value` rounded once by `mode` (IEEE 754-2019,
+    section 4.3)."""
+    scaled = value * 10**scale
+    floor = math.floor(scaled)
+    rest = scaled - floor
+    if rest == 0 or mode == "toward_negative":
+        return floor
+    if mode == "toward_positive":
+        return floor + 1
+    if mode == "toward_zero":
+        return floor if scaled > 0 else floor + 1
+    half = fractions.Fraction(1, 2)
+    if rest != half:
+        return floor + (rest > half)
+    if mode == "ties_to_even":
+        return floor + floor % 2
+    return floor + 1 if scaled > 0 else floor
+
+
+def decimal_text(value: fractions.Fraction, scale: int, mode: str = "ties_to_even") -> str:
+    """The canonical text at `scale` of `value`, rounded by `mode` where the scale
+    does not hold it (docs/adr/0162, D9)."""
+    coefficient = rounded(value, scale, mode)
+    digits = str(abs(coefficient)).rjust(scale + 1, "0")
+    sign = "-" if coefficient < 0 else ""
+    if scale == 0:
+        return sign + digits
+    return f"{sign}{digits[:-scale]}.{digits[-scale:]}"
+
+
+def decimal_arith(a: int, b: int, mode: str, op: int):
+    """tests/forge/resources/decimal_arith.scxml — one operation per `op`, over
+    `a` hundredths of eighteen digits and `b` ten-thousandths of nine."""
+    if abs(a) >= 10**18 or abs(b) >= 10**9:
+        return ("fails", "overflow")
+    x, y = fractions.Fraction(a, 100), fractions.Fraction(b, 10_000)
+    if op in (7, 8) and b == 0:
+        return ("fails", "divide-by-zero")
+    if op == 9 and abs(x + y) >= 10**14:
+        return ("fails", "overflow")
+    if op == 12:
+        return ("ok", "-1" if x < y else "0" if x == y else "1")
+    exact = {
+        0: lambda: (x + y, 4),
+        1: lambda: (x - y, 4),
+        2: lambda: (x * y, 6),
+        3: lambda: (x, 1),
+        4: lambda: (y, 2),
+        5: lambda: (x, 4),
+        6: lambda: (x * y, 3),
+        7: lambda: (x / y, 4),
+        8: lambda: (fractions.Fraction(a, b), 6),
+        9: lambda: (x + y, 4),
+        10: lambda: (-x, 2),
+        11: lambda: (max(x, y), 4),
+    }
+    if op not in exact:
+        return ("ok", "")
+    value, scale = exact[op]()
+    return ("ok", decimal_text(value, scale, mode))
+
+
+def decimal_from_real(real: float, mode: str, op: int):
+    """tests/forge/resources/decimal_from_real.scxml — the exact value of the
+    binary64, rounded once to a decimal of thirty-eight digits."""
+    scale = {0: 2, 1: 20}.get(op, 38)
+    value = fractions.Fraction(real)
+    if abs(rounded(value, scale, mode)) >= 10**38:
+        return ("fails", "overflow")
+    return ("ok", decimal_text(value, scale, mode))
+
+
+def nearest_real(value: fractions.Fraction, digits: int) -> float:
+    """The binary real of `digits` significant binary digits nearest `value`, a tie
+    to the even one. Every value a decimal holds is within the normal range of a
+    binary32, so no exponent is bounded here."""
+    if value == 0:
+        return 0.0
+    size = abs(value)
+    exponent = size.numerator.bit_length() - size.denominator.bit_length()
+    if size < fractions.Fraction(2) ** exponent:
+        exponent -= 1
+    unit = exponent - digits + 1
+    kept = rounded(size / fractions.Fraction(2) ** unit, 0, "ties_to_even")
+    return math.copysign(math.ldexp(kept, unit), value)
+
+
+def decimal_to_real(a: int, op: int):
+    """tests/forge/resources/decimal_to_real.scxml — the binary real nearest a
+    decimal. A binary64 is found by `float` of the exact fraction, which Python
+    rounds to the nearest, a tie to even; a binary32 by `nearest_real`, since
+    rounding the binary64 again would round twice."""
+    hundredths = fractions.Fraction(a, 100)
+    wide = fractions.Fraction(a) * 10**19
+    if op == 0:
+        return ("ok", float(hundredths))
+    if op == 1:
+        return ("ok", nearest_real(hundredths, 24))
+    if op == 2:
+        return ("ok", float(fractions.Fraction(a, 10**20)))
+    if op == 3:
+        return ("ok", float(wide))
+    return ("ok", nearest_real(wide, 24))
+
+
+def signed(rng: SplitMix64, value: int) -> int:
+    return -value if rng.below(2) else value
+
+
+def decimal_hundredths(rng: SplitMix64) -> int:
+    """A coefficient of `x`: small, a tie of one digit, or at the edges of
+    eighteen digits and of the sum's fourteen integer digits."""
+    kind = rng.below(10)
+    if kind < 4:
+        return signed(rng, rng.between(0, 2_000))
+    if kind < 6:
+        return signed(rng, 10 * rng.between(0, 10_000) + 5)
+    if kind < 7:
+        return signed(rng, 10**16 + rng.between(-3, 3))
+    if kind < 9:
+        return signed(rng, rng.between(0, 10**18 - 1))
+    return signed(rng, 10**18 + rng.between(-3, 1))
+
+
+def decimal_arith_args(rng: SplitMix64):
+    """An operation drawn as often as any other, at a tie of its own scale as
+    often as not: a last digit of 5, or a divisor of a power of two."""
+    op = rng.below(13)
+    mode = rng.pick(ROUNDINGS)
+    a = decimal_hundredths(rng)
+    kind = rng.below(10)
+    if kind < 4:
+        b = signed(rng, rng.between(0, 200_000))
+    elif kind < 6:
+        b = signed(rng, 100 * rng.between(0, 10_000) + 50)
+    elif kind < 8:
+        b = signed(rng, rng.between(0, 10**9 - 1))
+    elif kind < 9:
+        b = signed(rng, 10**9 + rng.between(-3, 1))
+    else:
+        b = 0
+    tie = rng.below(2) == 0
+    if tie and op == 6:
+        # The product's coefficient ends in 500: an odd multiple of 5^3 by 2^2.
+        a = signed(rng, 25 * (2 * rng.between(0, 400) + 1))
+        b = signed(rng, 20 * (2 * rng.between(0, 400) + 1))
+    if tie and op in (7, 8):
+        # 10^6 over 2^7 ends in a half.
+        a = signed(rng, 2 * rng.between(0, 10_000) + 1)
+        b = signed(rng, 128)
+    if op in (11, 12) and rng.below(3) == 0:
+        a = signed(rng, rng.between(0, 9_999_999))
+        b = 100 * a + rng.between(-1, 1)
+    return [a, b, mode, op]
+
+
+def decimal_from_real_args(rng: SplitMix64):
+    """A real on a tie of the scale, one whose shortest text is and whose value is
+    not, one of any size, and one at the last a scale holds."""
+    op = rng.below(3)
+    mode = rng.pick(ROUNDINGS)
+    scale = {0: 2, 1: 20, 2: 38}[op]
+    kind = rng.below(10)
+    if kind < 3:
+        # An odd multiple of 2^-(scale + 1) has one digit past the scale, a 5.
+        most = 2**20 if op == 0 else 2**scale if op == 2 else 2**50
+        real = math.ldexp(2 * rng.between(0, most // 2 - 1) + 1, -(scale + 1))
+    elif kind < 6:
+        real = (2 * rng.between(0, 5_000) + 1) * 5 / 10**rng.between(3, 6)
+    elif kind < 8:
+        real = math.ldexp(rng.between(2**52, 2**53 - 1), rng.between(-180, 60) - 52)
+    elif kind < 9:
+        real = 10.0 ** (38 - scale)
+        for _ in range(rng.below(3)):
+            real = math.nextafter(real, 0.0)
+    else:
+        real = rng.pick([5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 1e23, 0.1, 0.3])
+    return [-real if rng.below(2) else real, mode, op]
+
+
+def decimal_to_real_args(rng: SplitMix64):
+    """An integer whose decimal is half way between two reals of the operation's
+    width, or one unit to either side of such a one, or any."""
+    op = rng.below(5)
+    kind = rng.below(4)
+    if kind == 0:
+        return [signed(rng, rng.between(0, 100_000)), op]
+    if kind == 1:
+        return [signed(rng, rng.between(0, I64_MAX)), op]
+    if op == 0:
+        a = 100 * (2**53 + 2 * rng.between(0, 2**40) + 1)
+    elif op == 1:
+        a = 100 * (2**24 + 2 * rng.between(0, 2**22) + 1)
+    elif op == 3:
+        # 5^19 has 45 binary digits, so an odd factor from 473 to 943 makes 54.
+        a = 2 * rng.between(236, 471) + 1
+    else:
+        a = rng.between(2**53, I64_MAX - 1)
+    return [signed(rng, a + (rng.between(-1, 1) if kind == 3 else 0)), op]
 
 
 #: The code points `algorithm_text_buffer` draws, by kind: those of one, two,
@@ -5524,6 +5746,14 @@ FIXTURES = {
         300,
         0xE110_0165,
     ),
+    "decimal_arith": (lambda args: decimal_arith(*args), decimal_arith_args, 1300, 0xE110_0098),
+    "decimal_from_real": (
+        lambda args: decimal_from_real(*args),
+        decimal_from_real_args,
+        400,
+        0xE110_0099,
+    ),
+    "decimal_to_real": (lambda args: decimal_to_real(*args), decimal_to_real_args, 400, 0xE110_009A),
     "algorithm_text_buffer": (
         lambda args: algorithm_text_buffer(*args),
         text_buffer_args,

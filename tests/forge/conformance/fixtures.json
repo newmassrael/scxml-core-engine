@@ -3052,6 +3052,51 @@
       }
     },
     {
+      "name": "decimal_arith",
+      "kind": "algorithm",
+      "ref_section": "pure_functions",
+      "function": "decimal_arith",
+      "args": [
+        "i64",
+        "i64",
+        { "enum": "rounding" },
+        "u8"
+      ],
+      "output": {
+        "type": "string",
+        "compare": "equality"
+      }
+    },
+    {
+      "name": "decimal_from_real",
+      "kind": "algorithm",
+      "ref_section": "pure_functions",
+      "function": "decimal_from_real",
+      "args": [
+        "f64",
+        { "enum": "rounding" },
+        "u8"
+      ],
+      "output": {
+        "type": "string",
+        "compare": "equality"
+      }
+    },
+    {
+      "name": "decimal_to_real",
+      "kind": "algorithm",
+      "ref_section": "pure_functions",
+      "function": "decimal_to_real",
+      "args": [
+        "i64",
+        "u8"
+      ],
+      "output": {
+        "type": "f64",
+        "compare": "equality"
+      }
+    },
+    {
       "name": "algorithm_text_whole",
       "kind": "algorithm",
       "ref_section": "pure_functions",
@@ -4776,6 +4821,19 @@
         { "name": "taken", "value": 0 },
         { "name": "duplicate", "value": 1 },
         { "name": "no_room", "value": 2 }
+      ]
+    },
+    {
+      "name": "rounding",
+      "document": "sce:std/decimal/rounding.scxml",
+      "kind": "enum",
+      "ref_section": "enums",
+      "variants": [
+        { "name": "ties_to_even", "value": 0 },
+        { "name": "ties_to_away", "value": 1 },
+        { "name": "toward_positive", "value": 2 },
+        { "name": "toward_negative", "value": 3 },
+        { "name": "toward_zero", "value": 4 }
       ]
     },
     {

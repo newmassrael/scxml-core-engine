@@ -2966,6 +2966,20 @@ pub fn lang_supports_fixture(
             return Ok(false);
         }
     }
+    // Per-fixture decimal gate (docs/adr/0162, D12): a backend lowers an
+    // algorithm that declares a decimal where `DECIMAL_BACKENDS` lists it, and
+    // refuses it by name everywhere else, so the harness schedules the fixture
+    // exactly where the generator's own refusal admits it.
+    if matches!(fixture.spec, FixtureSpec::Algorithm { .. })
+        && !crate::forge::codegen_matrix::DECIMAL_BACKENDS.contains(&language)
+    {
+        let document = fixture.document(resource_dir);
+        if document_exists(&document.path)
+            && read_algorithm_declares_decimal(&document, &fixture.name, language)?
+        {
+            return Ok(false);
+        }
+    }
     Ok(true)
 }
 
@@ -3434,6 +3448,24 @@ fn read_algorithm_holds_graph(
         language.canonical_name(),
     )
     .is_err())
+}
+
+/// Whether an algorithm fixture declares a decimal (docs/adr/0162, D12) — a
+/// parameter, a local or its return — which the lane of `language` refuses by
+/// name where [`crate::forge::codegen_matrix::DECIMAL_BACKENDS`] does not list
+/// it: the refusal the generator gives (`forge::decimal_lanes::refusal`), of the
+/// parse it reads.
+fn read_algorithm_declares_decimal(
+    document: &FixtureDocument,
+    fixture_name: &str,
+    language: crate::generator::Language,
+) -> Result<bool, String> {
+    let model = read_algorithm_model(document, fixture_name)?;
+    Ok(crate::forge::decimal_lanes::refusal(
+        &crate::forge::model::ForgeDocument::Algorithm(model),
+        language,
+    )
+    .is_some())
 }
 
 /// Whether an algorithm fixture builds working lists (SCE_FORGE.md §4.12, v2),
@@ -9919,6 +9951,30 @@ mod tests {
                 lowers,
                 "{lang:?}: the harness calls `{symbol}` exactly where it is scheduled"
             );
+        }
+    }
+
+    /// The three fixtures of a decimal (docs/adr/0162, D12) reach the harness of
+    /// the backends that serve one and of no other. Turns red if the decimal gate of `lang_supports_fixture` is dropped (every
+    /// other lane schedules them and its build fails on the refusal).
+    #[test]
+    fn an_algorithm_of_a_decimal_reaches_only_the_harnesses_that_serve_one() {
+        let manifest = catalog_of(&["decimal_arith", "decimal_from_real", "decimal_to_real"]);
+        let resource_dir = Path::new(crate::PACKAGE_DIR).join("../tests/forge/resources");
+        for &lang in Language::ALL
+            .iter()
+            .filter(|lang| crate::forge::codegen_matrix::emits_anything(**lang))
+        {
+            let serves = crate::forge::codegen_matrix::DECIMAL_BACKENDS.contains(&lang);
+            for fixture in &manifest.fixtures {
+                let scheduled = lang_supports_fixture(fixture, lang, &resource_dir)
+                    .unwrap_or_else(|e| panic!("{lang:?}: schedule {}: {e}", fixture.name));
+                assert_eq!(
+                    scheduled, serves,
+                    "{lang:?}: {} is scheduled where the backend serves a decimal",
+                    fixture.name
+                );
+            }
         }
     }
 

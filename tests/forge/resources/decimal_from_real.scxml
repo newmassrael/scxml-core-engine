@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  docs/adr/0162, D7: the decimal nearest a binary real, rounded once from the
+  exact value of the real, whose digits past the scale decide what its shortest
+  text would call a tie: the binary64 nearest 1.005 is below it, and is 1.00 of
+  two fraction digits by every mode but toward_positive. `op` 0 keeps two fraction
+  digits, 1 twenty and any other all thirty-eight.
+
+  A real past the thirty-eight digits fails overflow. One that is not finite
+  fails precondition, which no case here writes, since JSON has no such number:
+  sce-build/tests/a_decimal_operation_is_exact_or_names_its_rounding.rs holds it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:import kind="enum" src="sce:std/decimal/rounding.scxml" as="Rounding"/>
+  <sce:signature>
+    <sce:param name="real" type="float64"/>
+    <sce:param name="mode" type="enum:Rounding"/>
+    <sce:param name="op" type="uint8"/>
+    <sce:return type="string[48]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="op === 0">
+      <sce:var name="at_2" type="decimal(38, 2)" init="toDecimal(real, 2, mode)"/>
+      <sce:return expr="'' + at_2"/>
+    </sce:if>
+    <sce:if cond="op === 1">
+      <sce:var name="at_20" type="decimal(38, 20)" init="toDecimal(real, 20, mode)"/>
+      <sce:return expr="'' + at_20"/>
+    </sce:if>
+    <sce:var name="at_38" type="decimal(38, 38)" init="toDecimal(real, 38, mode)"/>
+    <sce:return expr="'' + at_38"/>
+  </sce:body>
+</scxml>
