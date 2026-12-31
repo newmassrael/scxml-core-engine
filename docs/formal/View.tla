@@ -31,7 +31,7 @@
 (* View_<id>_Who a model writes beside a view's plan gives the principal   *)
 (* of (docs/adr/0194, the amendment of 2026-12-27, A2).                    *)
 (***************************************************************************)
-EXTENDS Integers, Sequences, FiniteSets
+EXTENDS Integers, Sequences, FiniteSets, Values
 
 CONSTANTS
     FilterFirst,
@@ -302,20 +302,73 @@ VwAsked(values, least) ==
 VwBounds(values, least) ==
     UNION {{VwBefore(x), x, VwPast(x)} : x \in values \cup {least}}
 
+\* How many of rows, in their order, stand at or before the key after, which is
+\* <<>> where a read names none.
+VwPassed(rows, Keys(_), flags, after) ==
+    IF after = <<>> THEN 0
+    ELSE Cardinality({i \in DOMAIN rows : VwKeysCmp(Keys(rows[i]), after, flags) < 1})
+
 \* The page (D4) of rows, a binding's rows in their order: of those whose seek
 \* key Keys gives is after the key after, the first of at most limit and bound,
 \* each the record Result makes of it; the count of rows; and, where a row
 \* follows the last one shown, what After makes of that one. after is <<>>
 \* where the read names no key.
 VwPage(rows, Keys(_), flags, after, limit, bound, Result(_), After(_)) ==
-    LET passed == IF after = <<>> THEN 0
-                  ELSE Cardinality({i \in DOMAIN rows : VwKeysCmp(Keys(rows[i]), after, flags) < 1})
+    LET passed == VwPassed(rows, Keys, flags, after)
         asked == IF limit < bound THEN limit ELSE bound
         last == IF passed + asked < Len(rows) THEN passed + asked ELSE Len(rows)
         shown == SubSeq(rows, passed + 1, last)
     IN [rows |-> VwList([i \in DOMAIN shown |-> Result(shown[i])]),
         total |-> VwInt(Len(rows)),
         next |-> IF shown # <<>> /\ last < Len(rows) THEN After(shown[Len(shown)]) ELSE VwAbsent]
+
+(***************************************************************************)
+(* A view searched by the members of a JSON object, contains(col, $p)      *)
+(* (docs/adr/0194, the amendment of 2026-12-31, B2). The rows of a binding *)
+(* are those of its other parameters, and the object asked for says which  *)
+(* of their lists a read looks at and which of the rows it shows.          *)
+(***************************************************************************)
+
+\* The objects a column that holds the objects values is searched by: each of at
+\* most members members the values have, and one of a member no value has, whose
+\* text is empty and so is no JSON text. None is lost: a row has every member
+\* asked for only where each is one the values have, and of a member no row has
+\* the list is empty, and the shortest.
+VwSearched(values, members) ==
+    LET pairs == UNION {{<<name, x[2][name]>> : name \in DOMAIN x[2]} : x \in values}
+        names == {pair[1] : pair \in pairs}
+        texts == {pair[2] : pair \in pairs}
+        parts == UNION {{part \in [some -> texts] : \A name \in some : <<name, part[name]>> \in pairs}
+                        : some \in {some \in SUBSET names : Cardinality(some) <= members}}
+    IN {VwObject(part) : part \in parts \cup {[name \in {<<>>} |-> <<>>]}}
+
+\* The page (B2) of rows, a binding's rows in their order, that a read of the
+\* object asked gives, Object giving the object of a row. For each member asked
+\* for there is the list of the rows after the key after that have it, and for
+\* none the list of all of them; the read looks at the rows of the shortest, of
+\* two as short the one whose member's name is first, until it has shown as many
+\* as limit and bound let it, has looked at examines of them, or the list ends. It
+\* shows those that have every member, and next is what After makes of the last
+\* one it looked at, where the list has a row after it.
+VwSearchPage(rows, Keys(_), flags, Object(_), asked, after, limit, bound, examines, Result(_), After(_)) ==
+    LET part == asked[2]
+        rest == SubSeq(rows, VwPassed(rows, Keys, flags, after) + 1, Len(rows))
+        list == [name \in DOMAIN part |->
+                    VwWhere(rest, LAMBDA row : JsonContains(Object(row)[2], [n \in {name} |-> part[n]]))]
+        First(name, other) ==
+            \/ Len(list[name]) < Len(list[other])
+            \/ Len(list[name]) = Len(list[other]) /\ VwNumbersCmp(name, other) < 1
+        read == IF DOMAIN part = {} THEN rest
+                ELSE list[CHOOSE name \in DOMAIN part : \A other \in DOMAIN part : First(name, other)]
+        Shows(row) == JsonContains(Object(row)[2], part)
+        most == IF limit < bound THEN limit ELSE bound
+        shown == [k \in 0..Len(read) |-> Cardinality({i \in 1..k : Shows(read[i])})]
+        looked == CHOOSE k \in 0..Len(read) :
+                      /\ k = Len(read) \/ k = examines \/ shown[k] = most
+                      /\ \A j \in 0..(k - 1) : j # examines /\ shown[j] # most
+        page == VwWhere(SubSeq(read, 1, looked), Shows)
+    IN [rows |-> VwList([i \in DOMAIN page |-> Result(page[i])]),
+        next |-> IF looked # 0 /\ looked < Len(read) THEN After(read[looked]) ELSE VwAbsent]
 
 (***************************************************************************)
 (* A document of relations (D5). A tuple is a record of the six fields of  *)
