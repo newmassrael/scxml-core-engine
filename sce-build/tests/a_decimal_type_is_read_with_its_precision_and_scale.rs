@@ -21,6 +21,9 @@
 //!   serves it place by place, a place not lowered yet is refused by name
 //!   naming the order of work. The Interpreter and the TTCN-3 export refuse it
 //!   by name.
+//! * A variable of a statechart is one of the places Rust serves: it is held
+//!   in the type its parameters name, and an absent one beside it. What the
+//!   machine sends of one is not served yet.
 //! * `sce:scale` and `sce:offset` on a decimal are refused, and
 //!   `sce:quantity` is read.
 
@@ -228,7 +231,7 @@ fn run(args: &[&str], documents: &[(&str, &str)], file: &str) -> (bool, String) 
         .arg("--error-format=json")
         .args(args)
         .arg(dir.path().join(file));
-    if args.first() == Some(&"generate") {
+    if matches!(args.first(), Some(&"generate" | &"lower")) {
         command.arg("-o").arg(out_dir.path());
     }
     let out = command.output().expect("invoke sce-codegen");
@@ -275,18 +278,109 @@ fn every_lane_but_rust_refuses_a_decimal_by_name() {
     }
 }
 
-#[test]
-fn the_interpreter_refuses_a_decimal_by_name() {
-    let statechart = r#"<?xml version="1.0" encoding="UTF-8"?>
+/// A `datamodel="sce-static"` machine `ledger` that declares `variables` and
+/// runs `block` where the event `counted` is taken.
+fn ledger(variables: &str, block: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="idle" datamodel="sce-static" name="ledger">
   <datamodel>
-    <data id="amount" sce:type="decimal(9, 2)" expr="0"/>
+    {variables}
   </datamodel>
-  <state id="idle"/>
+  <state id="idle">
+    <transition event="counted" type="internal">
+      {block}
+    </transition>
+  </state>
 </scxml>
-"#;
-    let (ok, out) = run(&["check"], &[("ledger.scxml", statechart)], "ledger.scxml");
+"#
+    )
+}
+
+#[test]
+fn a_statechart_holds_a_decimal_on_rust_alone() {
+    let variables = r#"<data id="amount" sce:type="decimal(9, 2)" expr="0"/>
+    <data id="wide" sce:type="decimal(38, 4)" expr="0"/>
+    <data id="share" sce:type="optional&lt;decimal(12, 0)&gt;" expr="null"/>"#;
+    let document = ledger(
+        variables,
+        r#"<assign location="amount" expr="amount + 0.25"/>
+      <assign location="share" expr="7"/>"#,
+    );
+    for lang in Language::ALL {
+        let name = lang.canonical_name();
+        let dir = tempdir().expect("tempdir");
+        let file = dir.path().join("ledger.scxml");
+        std::fs::write(&file, &document).expect("write the document");
+        let out_dir = tempdir().expect("tempdir");
+        let out = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+            .arg("--workspace-root")
+            .arg(repo_root())
+            .args(["--error-format=json", "generate", "-l", name])
+            .arg(&file)
+            .arg("-o")
+            .arg(out_dir.path())
+            .output()
+            .expect("invoke sce-codegen");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        if !DECIMAL_BACKENDS.contains(lang) {
+            assert!(!out.status.success(), "{name} generated a decimal");
+            assert!(
+                said.contains("generate/unsupported-feature")
+                    && said.contains("amount")
+                    && said.contains("decimal(9, 2)")
+                    && said.contains("the lanes that serve one are rust"),
+                "{name}: {said}"
+            );
+            continue;
+        }
+        assert!(out.status.success(), "{name}: {said}");
+        let machine: String = std::fs::read_to_string(out_dir.path().join("ledger_sm.rs"))
+            .expect("the machine's unit")
+            .split_whitespace()
+            .collect();
+        for held in [
+            "Decimal32<9,2>",
+            "Decimal128<38,4>",
+            "Option<",
+            "Decimal64<12,0>",
+        ] {
+            assert!(machine.contains(held), "{held}: {machine}");
+        }
+    }
+}
+
+/// A decimal in a `<param>` crosses as its canonical text, whose writer lands
+/// with the payload's (docs/adr/0162, "Order of work", step 5): until then it
+/// is refused by name, present or optional.
+#[test]
+fn a_decimal_a_machine_sends_is_refused_by_name() {
+    for ty in ["decimal(9, 2)", "optional&lt;decimal(9, 2)&gt;"] {
+        let document = ledger(
+            &format!(r#"<data id="amount" sce:type="{ty}" expr="0"/>"#),
+            r##"<send event="told" target="#_internal"><param name="amount" expr="amount"/></send>"##,
+        );
+        let (ok, out) = run(
+            &["generate", "-l", "rust"],
+            &[("ledger.scxml", &document)],
+            "ledger.scxml",
+        );
+        assert!(!ok, "a decimal is sent:\n{out}");
+        assert!(
+            out.contains("decimal(9, 2)") && out.contains("docs/adr/0162, Order of work"),
+            "{ty}: {out}"
+        );
+    }
+}
+
+#[test]
+fn the_interpreter_refuses_a_decimal_by_name() {
+    let statechart = ledger(
+        r#"<data id="amount" sce:type="decimal(9, 2)" expr="0"/>"#,
+        r#"<log expr="'counted'"/>"#,
+    );
+    let (ok, out) = run(&["lower"], &[("ledger.scxml", &statechart)], "ledger.scxml");
     assert!(!ok, "the Interpreter took a decimal:\n{out}");
     assert!(
         out.contains("decimal(9, 2)") && out.contains("docs/adr/0162"),

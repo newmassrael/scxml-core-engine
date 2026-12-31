@@ -3024,9 +3024,7 @@ fn static_statechart<'a>(
         // An optional variable is the optional value it holds (docs/adr/0055).
         let ty = match value_type.optional_elem() {
             Some(elem) => InferredType::Optional(crate::forge::types::OptionalElem::of_value(elem)),
-            None => value_type
-                .scalar()
-                .map_or(InferredType::Unknown, InferredType::from_sce_type),
+            None => InferredType::of_place(value_type).unwrap_or(InferredType::Unknown),
         };
         ctx.insert_var(var.id.as_str(), ty);
         // docs/adr/0172, D1a: an input that declares its range holds a value of

@@ -2691,6 +2691,32 @@ macro_rules! saved_real {
 }
 saved_real!(f32 => f64, f64 => f64);
 
+// A decimal is written as its canonical text (docs/adr/0162, D9), which is the
+// one text its value has: a reader that holds JSON numbers as doubles would read
+// a tenth as another number. Any other text is refused, a value of another scale
+// among them, and so is a JSON number.
+macro_rules! saved_decimal {
+    ($($name:ident),*) => {$(
+        impl<const P: u8, const S: u8> SavedValue for sce_portable_bytes::decimal::$name<P, S> {
+            fn to_saved(&self) -> Value {
+                Value::Text(self.to_string())
+            }
+            fn from_saved(value: &Value, what: &str) -> Result<Self, StateRefusal> {
+                match value {
+                    Value::Text(text) => text.parse().map_err(|_| {
+                        StateRefusal::new(format!(
+                            "'{what}' ({text}) is not the canonical text of a decimal of \
+                             {P} digits, {S} of them after the point"
+                        ))
+                    }),
+                    _ => Err(not_a(value, what, "a decimal written as its canonical text")),
+                }
+            }
+        }
+    )*};
+}
+saved_decimal!(Decimal32, Decimal64, Decimal128);
+
 impl SavedValue for bool {
     fn to_saved(&self) -> Value {
         Value::Bool(*self)
@@ -7976,6 +8002,38 @@ mod tests {
             assert!(back == x || (back.is_nan() && x.is_nan()), "{back}");
         }
         assert_eq!(1.5f32.to_saved(), Value::Number("1.5".to_string()));
+    }
+
+    #[test]
+    fn a_decimal_is_saved_as_its_canonical_text_and_read_back_from_no_other() {
+        use sce_portable_bytes::decimal::{Decimal, Decimal128, Decimal32, Decimal64};
+        type Amount = Decimal32<9, 2>;
+        let amount = Amount::from_coefficient(-250).expect("a value of nine digits");
+        let saved = amount.to_saved();
+        assert_eq!(saved, Value::Text("-2.50".to_string()));
+        assert_eq!(Amount::from_saved(&saved, "x").expect("reads back"), amount);
+        // Another scale, a sign zero has not, a number and an absent value are
+        // each refused, naming the variable.
+        for refused in [
+            Value::Text("-2.5".to_string()),
+            Value::Text("-0.00".to_string()),
+            Value::Text("12345678.00".to_string()),
+            Value::Number("2.50".to_string()),
+            Value::Null,
+        ] {
+            let why = Amount::from_saved(&refused, "x").expect_err("no canonical text");
+            assert!(why.to_string().contains("'x'"), "{why}");
+        }
+        // The other two carriers write theirs so too, to the last digit.
+        let whole = Decimal64::<18, 0>::from_coefficient(10i128.pow(18) - 1).expect("18 digits");
+        assert_eq!(whole.to_saved(), Value::Text("9".repeat(18)));
+        let most = Decimal128::<38, 38>::from_coefficient(1).expect("38 digits");
+        let saved = most.to_saved();
+        assert_eq!(saved, Value::Text(format!("0.{}1", "0".repeat(37))));
+        assert_eq!(
+            Decimal128::from_saved(&saved, "x").expect("reads back"),
+            most
+        );
     }
 
     #[test]

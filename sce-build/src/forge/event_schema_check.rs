@@ -762,11 +762,17 @@ fn first_unlowered_composed_use(
         // So is a JSON object of no schema, which every lane that serves none
         // refuses by name before it is asked this
         // ([`crate::forge::json_object_lanes`]).
-        let view = if (lowers_maps && ty.map_key().is_some()) || ty.json_object().is_some() {
-            Ok(ty)
-        } else {
-            ty.variable_view(lowers_unions, lowers_text_lists)
-        };
+        // So is a decimal and one that may be absent (docs/adr/0162, D12), which
+        // every lane that serves none refuses by name too
+        // ([`crate::forge::decimal_lanes`]); one inside another type is a
+        // composition no slot holds yet, refused below.
+        let decimal = ty.optional_elem().unwrap_or(ty).decimal().is_some();
+        let view =
+            if (lowers_maps && ty.map_key().is_some()) || ty.json_object().is_some() || decimal {
+                Ok(ty)
+            } else {
+                ty.variable_view(lowers_unions, lowers_text_lists)
+            };
         if let Err(composition) = view {
             // A map's or a set's lowering lands lane by lane (docs/adr/0108,
             // D10), and its refusal names that record.

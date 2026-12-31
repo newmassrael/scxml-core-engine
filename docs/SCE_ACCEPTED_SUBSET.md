@@ -3254,8 +3254,9 @@ decimal beside a real, and one where a real is declared, are
 `expression/type-mismatch`. A literal that meets a decimal is read from its text
 and held to its place by its value: `2.505` where `decimal(9, 2)` is declared is
 `expression/literal-out-of-range`, and one with an exponent is a real. Rust
-lowers these in the body of an algorithm that is not evaluated at build; every
-other place, and every other lane, refuses a decimal by name.
+lowers these in the body of an algorithm that is not evaluated at build and in
+the expressions of a `sce-static` statechart that holds one (§2.15, "A decimal
+variable"); every other place, and every other lane, refuses a decimal by name.
 
 `matches` and `search` take a regular expression written as a string literal,
 an I-Regexp (RFC 9485), which the build compiles (docs/adr/0149, D2), or a
@@ -6896,6 +6897,23 @@ identifier` (docs/adr/0213). Two variables of one machine are held to
 the rule of §2.14.2: `countMax` beside `count_max` is
 `validation/folded-code-identifier`. A `<data sce:kind>` declares
 a kind, not a variable, and keeps its own rules.
+
+**A decimal variable** (docs/adr/0162, D12). `sce:type="decimal(P, S)"` holds a
+decimal of `P` digits, `S` of them after the point, and
+`optional<decimal(P, S)>` one that may be absent: on Rust alone, in the type of
+`sce_forge_runtime::portable::decimal` its digits need (4, 8 or 16 bytes). It
+declares its initial value as an `expr` no operation of which can fail. An
+operation whose result its place may not hold, and a division whose divisor may
+be zero, is checked where it runs and raises `error.execution`, and the variable
+keeps what it held (§3.4.1). A log, and a text it is joined to, write the
+canonical text, every digit the scale names (`2.50`), and so does the saved
+state, whose reader takes no other spelling and no JSON number. A list, a map or
+a record that holds a decimal, a payload's field, a `<param>` or a `<donedata>`
+of one, and a call of an algorithm that takes or returns one are refused by
+name until their steps of that record land.
+`a_statechart_holds_a_decimal_on_rust_alone` holds every lane to it, and
+`backends/rust/scenarios/tests/decimal.rs` runs a machine that computes with
+them.
 
 **Optional variables** (docs/adr/0055). `sce:type="optional<T>"` (in XML
 `optional&lt;T&gt;`) declares a variable that is either absent or a value of `T`:

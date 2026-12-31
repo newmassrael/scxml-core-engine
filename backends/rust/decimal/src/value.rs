@@ -92,7 +92,7 @@ pub trait Decimal:
 macro_rules! decimal_carrier {
     ($name:ident, $carrier:ty, $least:literal, $most:literal, $doc:literal) => {
         #[doc = $doc]
-        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name<const P: u8, const S: u8>($carrier);
 
         impl<const P: u8, const S: u8> $name<P, S> {
@@ -139,6 +139,15 @@ macro_rules! decimal_carrier {
             /// The canonical text (docs/adr/0162, D9).
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 text::write(f, self.coefficient(), S)
+            }
+        }
+
+        impl<const P: u8, const S: u8> fmt::Debug for $name<P, S> {
+            /// The canonical text, as a `Display` writes it: a coefficient
+            /// alone would read as another number, and a `<log>` of a machine
+            /// writes a value by its `Debug`.
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt::Display::fmt(self, f)
             }
         }
 

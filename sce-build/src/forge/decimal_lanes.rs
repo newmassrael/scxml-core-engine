@@ -109,10 +109,16 @@ pub fn first_in_statechart(model: &crate::model::SCXMLModel) -> Option<DecimalSi
 }
 
 /// Whether a lane that serves a decimal lowers one in the places of `doc`: a
-/// parameter, a local and the return of an algorithm. A document of another kind
+/// parameter, a local and the return of an algorithm, and a variable of a
+/// statechart, each a decimal or an optional one. A place of either that holds a
+/// decimal inside another type is refused by name where its type is read as a
+/// slot's ([`crate::forge::value_type::Composition`]). A document of another kind
 /// waits for its step of the order of work.
 fn is_lowered(doc: &ForgeDocument) -> bool {
-    matches!(doc, ForgeDocument::Algorithm(_))
+    matches!(
+        doc,
+        ForgeDocument::Algorithm(_) | ForgeDocument::Statechart(_)
+    )
 }
 
 /// The refusal of `doc` by `lang`, naming the first decimal the document

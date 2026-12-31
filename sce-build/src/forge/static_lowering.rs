@@ -3929,6 +3929,14 @@ pub trait StaticTarget {
     fn holds_json_objects(&self) -> bool {
         false
     }
+    /// The type a decimal of `decimal`'s precision and scale is held in
+    /// (docs/adr/0162, D12); `None` for a target that holds none. A target
+    /// listed in [`crate::forge::codegen_matrix::DECIMAL_BACKENDS`] holds one;
+    /// every other, the Interpreter's among them, refuses a statechart that
+    /// declares one by name before it reads a variable.
+    fn decimal_type(&self, _decimal: crate::forge::value_type::DecimalType) -> Option<String> {
+        None
+    }
     /// The type a map whose values lie in stripes is held in ([`StripedField`],
     /// docs/adr/0206, D4), its keys of `key`, its count bounded by `bound` and
     /// walked in `order` where its type names one; `None` for a target that
@@ -8917,6 +8925,11 @@ impl StaticTarget for RustTarget<'_> {
     fn holds_json_objects(&self) -> bool {
         true
     }
+    // The value of the decimal crate the forge runtime re-exports, its
+    // precision and scale in its type, as an algorithm holds one.
+    fn decimal_type(&self, decimal: crate::forge::value_type::DecimalType) -> Option<String> {
+        Some(crate::forge::composed_lowering::rust_decimal_type(decimal))
+    }
     // The runtime's map whose values lie in stripes, over the runs its opener
     // lends for the policy's life `'sce_open`, its slots and its index cells in
     // `LentIndexed` storage, the lent twin of the `Inline` a map variable is
@@ -12249,12 +12262,66 @@ pub fn optional_present(
     }
 }
 
+/// What a present value of an optional place is ([`OptionalPlace`]): a scalar,
+/// or a decimal of its precision and scale (docs/adr/0162, D1), which is no
+/// scalar of one fixed spelling.
+#[derive(Debug, Clone)]
+enum PresentElem {
+    Scalar(SceType),
+    Decimal(crate::forge::value_type::DecimalType),
+}
+
+impl PresentElem {
+    /// What a present value of `optional<elem>` is; `None` for a value of more
+    /// than one entry, whose optional place is another's to lower.
+    fn of(elem: &crate::forge::model::AlgorithmValueType) -> Option<Self> {
+        match elem.decimal() {
+            Some(decimal) => Some(Self::Decimal(decimal)),
+            None => elem.scalar().cloned().map(Self::Scalar),
+        }
+    }
+
+    /// The scalar it is, for what a text, a byte string and an enum alone need.
+    fn scalar(&self) -> Option<&SceType> {
+        match self {
+            Self::Scalar(scalar) => Some(scalar),
+            Self::Decimal(_) => None,
+        }
+    }
+
+    /// The type a value of it is lowered at.
+    fn slot(&self) -> InferredType {
+        match self {
+            Self::Scalar(scalar) => InferredType::from_sce_type(scalar),
+            Self::Decimal(decimal) => InferredType::Decimal(*decimal),
+        }
+    }
+
+    /// The type of the whole optional value.
+    fn optional_slot(&self) -> InferredType {
+        use crate::forge::quantity::NumericBaseType;
+        use crate::forge::types::OptionalElem;
+        InferredType::Optional(match self {
+            Self::Scalar(scalar) => OptionalElem::of(scalar),
+            Self::Decimal(decimal) => OptionalElem::Number(NumericBaseType::Decimal(*decimal)),
+        })
+    }
+
+    /// The type as a document writes it.
+    fn as_attr(&self) -> String {
+        match self {
+            Self::Scalar(scalar) => scalar.as_attr(),
+            Self::Decimal(decimal) => decimal.to_string(),
+        }
+    }
+}
+
 /// An optional variable, or an optional field of a record variable, as an
 /// `<assign>` to it is lowered (docs/adr/0055): what its present value is
 /// ([`optional_present`]), and the bound a text it holds is held to.
 #[derive(Debug, Clone)]
 struct OptionalPlace {
-    elem: SceType,
+    elem: PresentElem,
     present: String,
     /// The bound of a `string` or `bytes` element: the variable's
     /// `sce:capacity`, or the field's `sce:max-size`. `None` for any other.
@@ -12478,10 +12545,14 @@ fn union_variable_field(
                         ))
                     })?;
                     let place_of = |field: &EntryField| {
-                        field
-                            .sce_type
-                            .optional_elem()
-                            .map(|elem| optional_place(target, machine, elem, field.max_size))
+                        field.sce_type.optional_elem().map(|elem| {
+                            optional_place(
+                                target,
+                                machine,
+                                PresentElem::Scalar(elem.clone()),
+                                field.max_size,
+                            )
+                        })
                     };
                     let values = record_start_values(
                         &var.id,
@@ -12603,10 +12674,14 @@ fn composed_record_start(
     // The fields of one entry, each from its `<sce:set>`, in the schema's
     // order: the values the walk below takes in turn.
     let place_of = |field: &EntryField| {
-        field
-            .sce_type
-            .optional_elem()
-            .map(|elem| optional_place(target, machine, elem, field.max_size))
+        field.sce_type.optional_elem().map(|elem| {
+            optional_place(
+                target,
+                machine,
+                PresentElem::Scalar(elem.clone()),
+                field.max_size,
+            )
+        })
     };
     let mut given = record_start_values(
         &var.id,
@@ -13254,20 +13329,28 @@ fn open_of(parts: Vec<OpenPart>) -> Result<Option<OpenValues>, GenerateError> {
 fn optional_place(
     target: &dyn StaticTarget,
     machine: &str,
-    elem: &SceType,
+    elem: PresentElem,
     bound: Option<u32>,
 ) -> OptionalPlace {
     OptionalPlace {
-        elem: elem.clone(),
-        present: optional_present(target, machine, elem, bound),
-        bound: matches!(elem, SceType::String | SceType::Bytes)
+        present: match &elem {
+            PresentElem::Scalar(scalar) => optional_present(target, machine, scalar, bound),
+            // A target that holds none refused the document before a place of
+            // it is read ([`StaticTarget::decimal_type`]).
+            PresentElem::Decimal(decimal) => target
+                .decimal_type(*decimal)
+                .unwrap_or_else(|| decimal.to_string()),
+        },
+        bound: matches!(elem.scalar(), Some(SceType::String | SceType::Bytes))
             .then_some(bound)
             .flatten(),
+        elem,
     }
 }
 
 /// The optional places of `variables` ([`OptionalPlaces`]): each optional
-/// variable of a scalar element, and each optional field of a record variable.
+/// variable of a scalar or a decimal, and each optional field of a record
+/// variable.
 fn optional_places(
     variables: &[crate::model::Variable],
     records: &std::collections::BTreeMap<String, EntrySchema>,
@@ -13282,8 +13365,8 @@ fn optional_places(
         };
         let target = target_of(target, grown, &var.id);
         let place =
-            |elem: &SceType, bound: Option<u32>| optional_place(target, machine, elem, bound);
-        if let Some(elem) = value_type.optional_elem().and_then(|e| e.scalar()) {
+            |elem: PresentElem, bound: Option<u32>| optional_place(target, machine, elem, bound);
+        if let Some(elem) = value_type.optional_elem().and_then(PresentElem::of) {
             places.insert(var.id.clone(), place(elem, var.capacity()));
         }
         // An optional field of a record variable is written as `<id>.<field>`, and
@@ -13296,7 +13379,7 @@ fn optional_places(
             if let Some(elem) = field.sce_type.optional_elem() {
                 places.insert(
                     format!("{holder}.{}", field.id),
-                    place(elem, field.max_size),
+                    place(PresentElem::Scalar(elem.clone()), field.max_size),
                 );
             }
         }
@@ -13734,11 +13817,11 @@ fn optional_initial(
     if is_null_literal(written) {
         return absent_value(target, &place.present, what);
     }
-    let value = initial(written, InferredType::from_sce_type(&place.elem))?;
+    let value = initial(written, place.elem.slot())?;
     // A text held to a bound starts at its literal, built as the target builds
     // a literal it judges against the bound.
-    let start = match (&place.elem, place.bound) {
-        (elem @ (SceType::String | SceType::Bytes), Some(bound)) => {
+    let start = match (place.elem.scalar(), place.bound) {
+        (Some(elem @ (SceType::String | SceType::Bytes)), Some(bound)) => {
             starting_text(target, elem, bound, written, literal(&value), what)?
         }
         _ => literal(&value),
@@ -13874,6 +13957,15 @@ pub fn lower(
                 format!("{}: {why}", site.place),
                 site.at,
             ));
+        }
+    }
+    // docs/adr/0162, D12: a decimal is refused by name on a target that holds
+    // none, the Interpreter's ecmascript among them, whose numbers are binary.
+    if let Some(site) = crate::forge::decimal_lanes::first_in_statechart(model) {
+        if target.decimal_type(site.decimal).is_none() {
+            let lane = format!("the {} lowering", target.name());
+            let why = crate::forge::value_type::decimal_unserved(&site.decimal.to_string(), &lane);
+            return Err(GenerateError::unsupported(format!("{}: {why}", site.place)));
         }
     }
     // docs/adr/0165, D7: a graph, or a statement over one, is refused by its
@@ -15148,7 +15240,7 @@ pub fn lower(
                 let literal = |value: &str| {
                     place
                         .bound
-                        .and_then(|bound| match place.elem {
+                        .and_then(|bound| match place.elem.scalar()? {
                             SceType::String => target.string_storage(bound, value),
                             SceType::Bytes => target.bytes_storage(bound, value),
                             _ => None,
@@ -15161,7 +15253,10 @@ pub fn lower(
                     start: None,
                     id: var.id.clone(),
                     name,
-                    view: target.optional_view(&ty, &place.elem),
+                    view: place
+                        .elem
+                        .scalar()
+                        .and_then(|elem| target.optional_view(&ty, elem)),
                     ty,
                     init,
                     published,
@@ -15175,11 +15270,11 @@ pub fn lower(
                     // A present value of an enum is saved by the machine's own
                     // type for it, as a variable of the enum is.
                     saved_type: match &place.elem {
-                        SceType::Enum(_) => place.present.clone(),
+                        PresentElem::Scalar(SceType::Enum(_)) => place.present.clone(),
                         other => other.as_attr(),
                     },
                     saved_elem: Some(match place.elem {
-                        SceType::Enum(_) => "enum",
+                        PresentElem::Scalar(SceType::Enum(_)) => "enum",
                         _ => "scalar",
                     }),
                     saved_map: None,
@@ -15189,6 +15284,60 @@ pub fn lower(
                     holds_bytes: false,
                     regexp_states: regexp_states(var),
                     seeded: crate::forge::static_datamodel::seed_slot(var).is_some(),
+                    module_parameter: false,
+                    starts_empty: false,
+                    starts_maps: None,
+                    parts: Vec::new(),
+                    open: None,
+                    rows: false,
+                });
+                continue;
+            }
+            // A decimal is held in the target's type of its precision and scale
+            // (docs/adr/0162, D12), starts at its literal, which the build holds
+            // to the type, and is saved as its canonical text. A host reads it by
+            // value, as it reads a number.
+            if let Some(decimal) = var
+                .value_type
+                .as_ref()
+                .and_then(crate::forge::model::AlgorithmValueType::decimal)
+            {
+                let ty = target.decimal_type(decimal).ok_or_else(|| {
+                    GenerateError::unsupported(format!(
+                        "<data id=\"{}\">: {}",
+                        var.id,
+                        crate::forge::value_type::decimal_unlowered(&decimal.to_string())
+                    ))
+                })?;
+                let init = initial_value(
+                    &var.expr,
+                    target,
+                    &ctx,
+                    &renames,
+                    InferredType::Decimal(decimal),
+                )
+                .map_err(|r| refused("the initial value", &var.expr, r))?;
+                rewrites.note(&var.expr, var.expr_spelling.as_ref(), &init);
+                fields.push(StaticField {
+                    start: None,
+                    id: var.id.clone(),
+                    name,
+                    ty,
+                    init,
+                    published,
+                    view: None,
+                    read: None,
+                    bound: None,
+                    saved_kind: "scalar",
+                    saved_type: decimal.to_string(),
+                    saved_elem: None,
+                    saved_map: None,
+                    elem_ty: None,
+                    elem_bound: None,
+                    reader: None,
+                    holds_bytes: false,
+                    regexp_states: None,
+                    seeded: false,
                     module_parameter: false,
                     starts_empty: false,
                     starts_maps: None,
@@ -16574,7 +16723,12 @@ impl<'t> TypeDeclarations<'t> {
     /// in — and then the optional type over it, for a target that declares one
     /// ([`StaticTarget::optional_def`]).
     fn optional(&mut self, place: &OptionalPlace) -> Result<(), GenerateError> {
-        let storage = match (&place.elem, place.bound) {
+        // A decimal is held in a type of the runtime's, which no machine
+        // declares, and so is the optional type over it.
+        let Some(elem) = place.elem.scalar() else {
+            return Ok(());
+        };
+        let storage = match (elem, place.bound) {
             (SceType::Enum(reference), _) => {
                 self.enum_type(&reference.alias).map_err(|alias| {
                     GenerateError::unsupported(format!(
@@ -16592,7 +16746,7 @@ impl<'t> TypeDeclarations<'t> {
         if let Some(storage) = storage {
             self.string_storage(&storage);
         }
-        self.optional_def(&place.present, &place.elem);
+        self.optional_def(&place.present, elem);
         Ok(())
     }
 
@@ -40184,12 +40338,12 @@ fn optional_whole_value(
                 GenerateError::unsupported(format!("`{text}` has no {lang} lowering: {}", r.error))
             })
     };
-    let optional = InferredType::Optional(crate::forge::types::OptionalElem::of(&place.elem));
+    let optional = place.elem.optional_slot();
     // A present text, held to the bound of the place it is written to, as the
     // place's present value is held: the buffer of the bound, for a target that
     // holds a text in one, as a payload's field taken whole into a record is.
-    let held = |value: &str| match (&place.elem, place.bound) {
-        (SceType::Bytes, Some(bound)) => {
+    let held = |value: &str| match (place.elem.scalar(), place.bound) {
+        (Some(SceType::Bytes), Some(bound)) => {
             target.record_bytes_runtime(bound, &target.bounded_bytes(value, bound))
         }
         (_, Some(bound)) => target.bounded_string_in(&place.present, value, bound),
@@ -40235,7 +40389,7 @@ fn optional_whole_value(
             value
         });
     }
-    let value = lower(expr, InferredType::from_sce_type(&place.elem))?;
+    let value = lower(expr, place.elem.slot())?;
     let (text, can_fail) = if place.bound.is_some() {
         (held(&value.text), true)
     } else {
@@ -40261,7 +40415,7 @@ fn lower_optional_assign(
     let target = rewrites.target();
     let location = action.location.trim().to_string();
     let construct = format!("<assign location='{location}'>");
-    let optional = InferredType::Optional(crate::forge::types::OptionalElem::of(&place.elem));
+    let optional = place.elem.optional_slot();
     let value = optional_whole_value(&action.expr, place, ctx, renames, rewrites, &construct)?;
     let record_field = field_location(&location, rewrites);
     // A target that rewrites the document itself writes a record's field as an
@@ -41568,7 +41722,7 @@ fn lower_child_argument(
             .then_some(capacity)
             .flatten();
         let place = OptionalPlace {
-            elem: elem.clone(),
+            elem: PresentElem::Scalar(elem.clone()),
             present: bound
                 .and_then(|_| target.seed_type(&param.name))
                 .unwrap_or_else(|| optional_present(target, rewrites.machine, elem, bound)),

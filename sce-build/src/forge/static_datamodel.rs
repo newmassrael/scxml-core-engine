@@ -1118,13 +1118,12 @@ fn variable_type(var: &Variable) -> InferredType {
     if let Some(elem) = value_type.optional_elem() {
         return InferredType::Optional(crate::forge::types::OptionalElem::of_value(elem));
     }
-    value_type
-        .scalar()
-        .map_or(InferredType::Unknown, InferredType::from_sce_type)
+    InferredType::of_place(value_type).unwrap_or(InferredType::Unknown)
 }
 
 /// Whether every backend writes a value of `ty` as the text a `<log>` shows:
-/// a bool, a string, an integer, a real, a value of an enum (`enum_value`,
+/// a bool, a string, an integer, a real, a decimal (its canonical text, on the
+/// backends that serve one), a value of an enum (`enum_value`,
 /// which the lattice types `Unknown`), and an optional value of one of those,
 /// shown as `null` where it is absent. A byte string and a record have no
 /// text a C or C++ machine writes — the C++ log writes a value through its
@@ -1133,13 +1132,13 @@ fn variable_type(var: &Variable) -> InferredType {
 /// type, and `null` itself are not among them. A list is refused before its
 /// type is asked ([`list_read_refusal`]).
 fn logged_alike(ty: InferredType, enum_value: bool) -> bool {
-    use crate::forge::quantity::NumericBaseType;
     use crate::forge::types::OptionalElem;
     match ty.strip_quantity() {
         InferredType::Bool
         | InferredType::Str
         | InferredType::Int { .. }
         | InferredType::Float { .. }
+        | InferredType::Decimal(_)
         | InferredType::UntypedInt
         | InferredType::UntypedFloat => true,
         InferredType::Optional(elem) => !matches!(
@@ -1148,7 +1147,6 @@ fn logged_alike(ty: InferredType, enum_value: bool) -> bool {
                 | OptionalElem::Record
                 | OptionalElem::List(_)
                 | OptionalElem::JsonObject
-                | OptionalElem::Number(NumericBaseType::Decimal(_))
         ),
         InferredType::Unknown => enum_value,
         InferredType::Bytes
@@ -1159,8 +1157,6 @@ fn logged_alike(ty: InferredType, enum_value: bool) -> bool {
         | InferredType::JsonObject
         | InferredType::Record(_)
         | InferredType::Null
-        // No machine holds a decimal yet (docs/adr/0162, step 4).
-        | InferredType::Decimal(_)
         | InferredType::Quantity { .. } => false,
     }
 }
@@ -1320,9 +1316,9 @@ fn unseedable_variable(var: &Variable, whose: &str) -> String {
         .unwrap_or_default();
     format!(
         "{whose} `{}` is {declared}, and a value is handed only to a bool, a string, an \
-         integer or a real, or to an optional value of one of them: a list, a record, a \
-         union, an enum, bytes and an optional value of an enum, bytes, a record or a \
-         union are not seeded",
+         integer or a real, or to an optional value of one of them: a decimal, a list, a \
+         record, a union, an enum, bytes and an optional value of a decimal, an enum, bytes, \
+         a record or a union are not seeded",
         var.id
     )
 }
@@ -6936,6 +6932,26 @@ impl<'a> Judge<'a> {
                     self.diag_label,
                 ))
             }
+        }
+        // A decimal, present or not, crosses as its canonical text, whose writer
+        // and reader land with the payload's (docs/adr/0162, "Order of work",
+        // step 5).
+        let decimal = match ty {
+            InferredType::Decimal(decimal)
+            | InferredType::Optional(crate::forge::types::OptionalElem::Number(
+                crate::forge::quantity::NumericBaseType::Decimal(decimal),
+            )) => Some(decimal),
+            _ => None,
+        };
+        if let Some(decimal) = decimal {
+            return Err(self.rule_at(
+                construct,
+                &crate::forge::value_type::decimal_unlowered(&decimal.to_string()),
+                line,
+                col,
+                state,
+                written,
+            ));
         }
         // An optional value crosses as JSON, `null` when absent and its value
         // when present; a carrier that is text alone has no spelling for an

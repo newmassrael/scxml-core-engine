@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use super::{
     crossed_from_unit, execution_failure, fitting_text_bound, held_enum_documents, is_null_literal,
     optional_place, optional_whole_value, place_text, write_place, FieldValue, HeldValue,
-    Receiving, Rewrites,
+    PresentElem, Receiving, Rewrites,
 };
 use crate::forge::composed_lowering::{self as composed, Held, RecordEnv};
 use crate::forge::error::GenerateError;
@@ -302,7 +302,7 @@ fn held_argument(
                 | ValueType::JsonObject(_)
                 | ValueType::Inductive { .. } => return Err(unlowered(format!("it is a `{ty}`"))),
             };
-            let place = optional_place(target, rewrites.machine, &elem, bound);
+            let place = optional_place(target, rewrites.machine, PresentElem::Scalar(elem), bound);
             optional_whole_value(written, &place, ctx, renames, rewrites, construct)
         }
         ValueType::Regexp { .. }
