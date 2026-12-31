@@ -206,7 +206,9 @@ fn a_read_is_answered_with_the_page_and_leaves_nothing() {
 
 /// Item 41: a read of a session whose last run the store did not keep is lost to its sender, who
 /// carries it again, and is answered once the store holds what its page shows. Red if the page of a
-/// state no store holds is told, or if the read stays with a session that did not answer it.
+/// state no store holds is told, or if the read stays with a session that did not answer it; or if
+/// what carried it is acknowledged for the rest, as one no session took in is left out of it
+/// (docs/adr/0248, D5), since the store that kept nothing of the run may keep nothing of theirs.
 #[test]
 fn a_read_is_answered_from_a_state_the_store_holds() {
     let reads = Reads::new();
@@ -219,6 +221,10 @@ fn a_read_is_answered_from_a_state_the_store_holds() {
     reads.dropped();
     let lost = reads.read("a1", r#"{"room":"r1"}"#, 1);
     assert_eq!(lost.fate(), Fate::Lost);
+    assert_eq!(
+        reads.pool.acknowledge_in_part(&[lost]),
+        (Acknowledgement::Withheld, Vec::new())
+    );
     assert_eq!(reads.dropped(), [("r1".to_string(), COUNT.to_string())]);
 
     reads.store.unsaved.store(false, Ordering::SeqCst);

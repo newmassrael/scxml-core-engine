@@ -4410,6 +4410,11 @@ where
                 let refusal = Refusal::unavailable(
                     "the state its page would show is not kept by the store".to_string(),
                 );
+                // Its session took it and lost it, for what may have failed for more than it, so
+                // nothing carried with it is acknowledged ([`Self::acknowledge_in_part`]).
+                if refusal.comes_again(&asked.receipt) {
+                    asked.receipt.settle(Fate::Lost);
+                }
                 self.drop_untaken(&slot.key, Untaken::from(asked), &refusal);
             }
             // docs/adr/0243, D5: a delayed send that came due, or the answer of a call, which no
