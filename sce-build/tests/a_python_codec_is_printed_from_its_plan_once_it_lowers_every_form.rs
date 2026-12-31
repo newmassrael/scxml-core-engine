@@ -1758,6 +1758,16 @@ const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
         "tests/fixtures/static_datamodel/codec_sort_text.scxml",
         TEXT_CODEC,
     ),
+    (
+        "tests/fixtures/test_profile/cbor_message/cbor_message_batch.scxml",
+        "CBOR entry 'counts' holds `list<uint8>[1..4]`, a type of the language whose list the \
+         printer does not lower in a CBOR codec yet",
+    ),
+    (
+        "tests/fixtures/test_profile/cbor_message/cbor_message_note.scxml",
+        "CBOR entry 'offset' holds `int32`, a type of the language whose int32 the printer does \
+         not lower in a CBOR codec yet",
+    ),
 ];
 
 /// What the Python printer names a codec a grammar reads by
