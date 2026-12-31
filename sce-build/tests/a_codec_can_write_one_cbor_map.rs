@@ -154,13 +154,33 @@ fn a_position_on_an_entry_is_refused_rather_than_ignored() {
     assert!(why.contains("field"), "{why}");
 }
 
+/// A key is a number of 0 to 255: one past the largest its head holds in one byte is one, and is
+/// counted at the two bytes it is written in. Red if a key past 23 is refused again, or if the most
+/// a codec encodes to counts every key at one byte.
 #[test]
-fn a_key_is_one_byte_and_names_one_entry() {
+fn a_key_is_a_number_to_255_and_names_one_entry() {
+    use sce_build::forge::cbor_codec::max_encoded_bytes;
+    use sce_build::forge::model::Measured;
+    use sce_build::forge::value_type::TypeScope;
+
+    for (key, bytes) in [(23, 4), (24, 5), (255, 5)] {
+        let m = codec(&document(
+            "",
+            &format!(r#"    <data id="n" sce:type="uint8" sce:key="{key}" sce:direction="out"/>"#),
+        ));
+        assert_eq!(m.cbor_entries[0].key, key);
+        assert_eq!(
+            max_encoded_bytes(&m, Measured::Bound, &TypeScope::default()),
+            Ok(bytes),
+            "the map's head, the key {key} and two bytes of a number"
+        );
+    }
+
     let why = refusal(&document(
         "",
-        r#"    <data id="n" sce:type="uint8" sce:key="24" sce:direction="out"/>"#,
+        r#"    <data id="n" sce:type="uint8" sce:key="256" sce:direction="out"/>"#,
     ));
-    assert!(why.contains("24"), "{why}");
+    assert!(why.contains("256"), "{why}");
 
     let why = refusal(&document(
         "",

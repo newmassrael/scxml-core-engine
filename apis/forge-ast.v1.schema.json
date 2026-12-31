@@ -1771,7 +1771,7 @@
           "type": "string"
         },
         "key": {
-          "description": "The map key, `0..=23` — a key whose CBOR head is one byte.",
+          "description": "The map key, `0..=255`: one byte of the map up to 23, and two past it.",
           "format": "uint8",
           "minimum": 0.0,
           "type": "integer"

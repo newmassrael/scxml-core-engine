@@ -7546,14 +7546,16 @@ fn parse_cbor_entry(
             attr: "sce:key".into(),
         })
     })?;
-    let key = parse_int(&key_text).filter(|k| *k <= 23).ok_or_else(|| {
-        refuse(ValidationError::AttributeRuleViolated {
-            element: element.clone(),
-            attr: "sce:key".into(),
-            value: key_text.clone(),
-            rule: "an integer from 0 to 23, a key whose CBOR head is one byte".into(),
-        })
-    })? as u8;
+    let key = parse_int(&key_text)
+        .and_then(|k| u8::try_from(k).ok())
+        .ok_or_else(|| {
+            refuse(ValidationError::AttributeRuleViolated {
+                element: element.clone(),
+                attr: "sce:key".into(),
+                value: key_text.clone(),
+                rule: "an integer from 0 to 255".into(),
+            })
+        })?;
     if before.iter().any(|e| e.id == id) {
         return Err(refuse(ValidationError::DuplicateId {
             kind: ForgeKind::Codec,

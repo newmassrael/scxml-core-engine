@@ -799,7 +799,8 @@
        `validation/bound-attribute-superseded`. A number, or `name=N` where a
        limit names it (docs/adr/0077 section 8). -->
   <xs:attribute name="max-count" type="sce:positiveBoundType"/>
-  <!-- Section 4.6: a CBOR codec entry's map key — 0..23, a one-byte head.
+  <!-- Section 4.6: a CBOR codec entry's map key — 0..255, one byte of the
+       map up to 23 and two past it.
        On a statechart's `<foreach>` over a map (docs/adr/0108, D5): the name
        each entry's key is bound to, which the parser holds to the name rules
        of the loop's item and index. -->
@@ -808,7 +809,7 @@
       <xs:union memberTypes="xs:NCName">
         <xs:simpleType>
           <xs:restriction base="xs:nonNegativeInteger">
-            <xs:maxInclusive value="23"/>
+            <xs:maxInclusive value="255"/>
           </xs:restriction>
         </xs:simpleType>
       </xs:union>

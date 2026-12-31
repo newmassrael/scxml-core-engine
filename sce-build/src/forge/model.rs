@@ -5148,7 +5148,7 @@ pub struct CborEntry {
     /// 1-based row of the declaring element, as on [`CodecField`].
     #[serde(skip)]
     pub line: Option<u32>,
-    /// The map key, `0..=23` — a key whose CBOR head is one byte.
+    /// The map key, `0..=255`: one byte of the map up to 23, and two past it.
     pub key: u8,
     /// A type of the one type grammar, every bound inside it (docs/adr/0101, section 1): a bare type is an entry a decode of a map without this key refuses, and `optional<T>` one that may be absent (docs/adr/0055, section 8).
     pub sce_type: crate::forge::value_type::ValueType,
