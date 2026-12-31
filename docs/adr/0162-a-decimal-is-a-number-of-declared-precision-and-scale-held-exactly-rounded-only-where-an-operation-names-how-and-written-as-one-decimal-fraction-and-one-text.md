@@ -6,7 +6,8 @@
   over the type and every lane's refusal by name; the crate `sce-decimal` with its Verus proof, the build's rule of
   result types and its exhaustive test; the expressions, and a Rust algorithm and statechart that hold decimals and
   hand them to each other), and of step 5 the payload schema and its GBNF form, the payload, `<param>` and
-  `<donedata>`; the rest of step 5 and steps 6 to 11 are not. No model of it has been run.
+  `<donedata>`, the page surface and a host's completion record; the rest of step 5 and steps 6 to 11 are not. No
+  model of it has been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -1052,6 +1053,13 @@ Each a reading of the record where it left the form open; none changes what a de
 3. **A `record:R` variable built where it is declared gives no decimal**: a `<sce:set>` writes a field of one entry,
    and a decimal is no entry (an entry is what the lanes with no decimal hold). `optional<record:R>` holds such a
    record, written whole by a lift, and its decimals are read as any field is.
+4. **The record a host completes an invocation with (`sce:result`) holds a decimal, and the one it is asked with
+   (`sce:request`) holds none.** A completion is the record's JSON, read by the payload's strict reader, so D9's one
+   text serves it, and the generated record holds the field in the machine's own type for it. A request reaches its host
+   as the text of each `<param>`, which a reader of the field's type reads back, and there is none for a decimal; D9
+   names the result alone among a host's records. A list of decimals waits, as every list does, for a host-run record
+   that holds one, and a decimal is a value of `datamodel="sce-static"`, so under any other data model a result that
+   holds one is refused.
 
 ## Sources
 

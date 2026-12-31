@@ -4434,14 +4434,14 @@ pub fn emitted_beside_templates(model: &SCXMLModel, language: Language) -> Strin
     };
     let native = crate::forge::native_action::render(&mut lowered, &native_name, language);
     let mut out = native.interface_def.clone();
-    // A machine a lane refuses for an enum field of a typed request is never
-    // generated there (docs/adr/0109, D0), so no interface of it is emitted, and
-    // the lane's renderer, which holds no such field, is not asked for one.
-    let emits_interface = crate::forge::standard_host::refuse_enum_request_fields(
-        &model,
-        crate::forge::standard_host::HostLane::Generated(language),
-    )
-    .is_ok();
+    // A machine a lane refuses for an enum field of a typed request
+    // (docs/adr/0109, D0) or for a decimal of a typed result (docs/adr/0162, D12)
+    // is never generated there, so no interface of it is emitted, and the lane's
+    // renderer, which holds no such field, is not asked for one.
+    let lane = crate::forge::standard_host::HostLane::Generated(language);
+    let emits_interface = crate::forge::standard_host::refuse_enum_request_fields(&model, lane)
+        .and_then(|()| crate::forge::standard_host::refuse_decimal_results(&model, lane))
+        .is_ok();
     match language {
         Language::Rust => {
             let payload = crate::forge::generator::build_rust_event_payload(

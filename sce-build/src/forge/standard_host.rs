@@ -830,6 +830,41 @@ pub fn refuse_enum_request_fields(model: &SCXMLModel, lane: HostLane) -> Result<
     Ok(())
 }
 
+/// Refuse `model` for `lane` when the lane serves no decimal
+/// ([`crate::forge::codegen_matrix::DECIMAL_BACKENDS`]) and the `sce:result` of a
+/// host-run `<invoke>` holds one: the first such `<invoke>`, in document order, as
+/// `generate/unsupported-feature`, naming the invoke, the field, its type and the
+/// lanes that serve one (docs/adr/0162, D9 and D12). Asked where
+/// [`refuse_enum_request_fields`] is, and for its reason.
+pub fn refuse_decimal_results(model: &SCXMLModel, lane: HostLane) -> Result<(), GenerateError> {
+    use crate::forge::codegen_matrix::DECIMAL_BACKENDS;
+    use crate::forge::value_type::{decimal_unserved, decimal_unserved_on};
+    for info in host_invokes(model) {
+        let Some((field, decimal)) =
+            crate::forge::typed_invoke::first_decimal_of_result(model, info)
+        else {
+            continue;
+        };
+        let ty = decimal.to_string();
+        let why = match lane {
+            HostLane::Generated(language) if DECIMAL_BACKENDS.contains(&language) => continue,
+            HostLane::Generated(language) => decimal_unserved_on(&ty, language),
+            HostLane::Interpreter => decimal_unserved(&ty, "the Interpreter"),
+        };
+        return Err(GenerateError::unsupported_at(
+            format!(
+                "<invoke id=\"{}\"> names the result record '{}', whose field '{field}' holds a \
+                 decimal: {why}",
+                info.base.invoke_id, info.result_schema
+            ),
+            info.result_schema_at
+                .clone()
+                .or_else(|| info.base.source_location.clone()),
+        ));
+    }
+    Ok(())
+}
+
 /// Refuse `model` when a host-run `<invoke>` of an operation a relation of
 /// [`BOUND_RELATIONS`] names is served at bounds that, as this build resolved
 /// them, break it: the first such `<invoke>`, in document order, as

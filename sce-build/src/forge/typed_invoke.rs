@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
-use crate::forge::model::{EntrySchema, EventSchemaModel, SceType};
+use crate::forge::model::{EntrySchema, EventSchemaModel, SceType, SchemaField};
 use crate::host_processor_analyzer::HOST_INVOKE_DEADLINE_PARAM;
 use crate::model::{Datamodel, Invoke, SCXMLModel, UnsupportedInvokeInfo};
 
@@ -30,7 +30,8 @@ use crate::model::{Datamodel, Invoke, SCXMLModel, UnsupportedInvokeInfo};
 ///
 /// A host-run record crosses as one entry per field, so a schema whose field is
 /// a list, a record or an optional over either is refused by name where the
-/// invoke names it (docs/adr/0086, section 7.3).
+/// invoke names it (docs/adr/0086, section 7.3). A result may hold a decimal
+/// too, which crosses as one text (docs/adr/0162, D9); a request holds none.
 pub fn validate(
     model: &SCXMLModel,
     imported_records: &BTreeMap<String, EventSchemaModel>,
@@ -70,8 +71,13 @@ pub fn validate(
                      <sce:import kind=\"event-schema\" as=\"{alias}\" src=\"…\"/>"
                 )));
             };
-            let schema = whole.entry_schema().map_err(|composed| {
-                Located::new(
+            if let Some(composed) = whole
+                .fields
+                .iter()
+                .filter(|field| decimal_of(field).is_none())
+                .find_map(|field| field.entry_field().err())
+            {
+                return Err(Located::new(
                     GenerateError::unsupported(
                         composed.sentence(&whole.name, &format!("a host-run invocation's {attr}")),
                     )
@@ -79,12 +85,43 @@ pub fn validate(
                     diag_label,
                     at.as_ref().and_then(|l| l.line),
                     at.as_ref().and_then(|l| l.col),
-                )
-            })?;
+                ));
+            }
+            // A decimal of a result crosses in the record's JSON as its
+            // canonical text, which the payload lift that reads a completion
+            // reads as any payload's (docs/adr/0162, D9). A request reaches its
+            // host as the text of each `<param>`, read back by the type its
+            // field has in the request record, and no such reader reads a
+            // decimal. A decimal is a value of `datamodel="sce-static"` alone, so
+            // under any other data model nothing reads a completion's.
+            if let Some(field) = whole
+                .fields
+                .iter()
+                .find(|field| decimal_of(field).is_some())
+            {
+                if attr == "request" {
+                    return Err(refuse(format!(
+                        "field '{}' is a decimal ({}), and a host-run request holds none: the \
+                         host reads each field of a request from the text of its <param>, and no \
+                         reader of one reads a decimal (docs/adr/0162, \"Decided while building \
+                         step 5\")",
+                        field.id, field.sce_type
+                    )));
+                }
+                if model.datamodel != Datamodel::SceStatic {
+                    return Err(refuse(format!(
+                        "field '{}' is a decimal ({}), and only datamodel=\"sce-static\" holds a \
+                         value of one: write the machine under sce-static (docs/adr/0162)",
+                        field.id, field.sce_type
+                    )));
+                }
+            }
+            // The fields of one entry: every field but the decimals judged above.
+            let schema = whole.given_fields();
             // A schema with no field names an event that carries no data,
             // and no backend emits a payload struct for it: a request or a
             // result has to be made of fields.
-            if !schema.carries_payload() {
+            if !whole.carries_payload() {
                 return Err(refuse(
                     "names an event schema that declares no field, so it carries no payload \
                      and there is no record for a host-run request or result to be"
@@ -150,7 +187,7 @@ pub fn validate(
                 }
             }
         }
-        // Every schema the invoke names was taken one entry per field above.
+        // A request's schema was taken one entry per field above.
         if let Some(Ok(schema)) = imported_records
             .get(&info.request_schema)
             .map(|schema| schema.entry_schema())
@@ -159,6 +196,41 @@ pub fn validate(
         }
     }
     Ok(())
+}
+
+/// The type of the decimal `field` holds, present or one that may be absent, as
+/// its schema declares it; `None` for a field of any other type, one that holds a
+/// decimal inside a list or a record among them.
+fn decimal_of(field: &SchemaField) -> Option<crate::forge::value_type::DecimalType> {
+    let present = field.sce_type.optional_elem().unwrap_or(&field.sce_type);
+    present.decimal()
+}
+
+/// The alias of the record `info` completes with, where `sce:result` names it
+/// and it holds a decimal: the one composed value [`validate`] admits in a
+/// result. `None` for a call of a seam, whose completion the build derives.
+pub fn decimal_result<'m>(model: &SCXMLModel, info: &'m UnsupportedInvokeInfo) -> Option<&'m str> {
+    if info.seam_call.is_some() {
+        return None;
+    }
+    let schema = model.imported_records.get(&info.result_schema)?;
+    schema
+        .fields
+        .iter()
+        .any(|field| decimal_of(field).is_some())
+        .then_some(info.result_schema.as_str())
+}
+
+/// The first field of the result of `info` that holds a decimal, with its type.
+pub fn first_decimal_of_result(
+    model: &SCXMLModel,
+    info: &UnsupportedInvokeInfo,
+) -> Option<(String, crate::forge::value_type::DecimalType)> {
+    let schema = model.imported_records.get(decimal_result(model, info)?)?;
+    schema
+        .fields
+        .iter()
+        .find_map(|field| Some((field.id.clone(), decimal_of(field)?)))
 }
 
 /// What every host-run completion's name begins with (§scxml-6.3.1).

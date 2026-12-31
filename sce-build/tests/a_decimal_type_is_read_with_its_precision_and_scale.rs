@@ -380,7 +380,8 @@ fn a_statechart_holds_a_decimal_on_rust_alone() {
 /// with a rounding by a named mode, a division whose divisor an event hands
 /// it, a comparison in a condition and the saved text of each variable; and the
 /// order, which reads decimals from its payloads and a lifted text and writes
-/// them in what it sends and ends with.
+/// them in what it sends and ends with; and the quote, whose host hands a record
+/// of them in.
 #[test]
 fn the_machines_of_the_scenarios_are_generated_for_rust() {
     for (machine, called) in [
@@ -389,6 +390,10 @@ fn the_machines_of_the_scenarios_are_generated_for_rust() {
             ["rounding_product", "rounding_quotient"].as_slice(),
         ),
         ("decimal_order", [".decimal::<", ".to_string())"].as_slice()),
+        (
+            "decimal_quote",
+            ["pub struct DecimalQuoteQuoteResult", "pub amount: "].as_slice(),
+        ),
     ] {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/decimal_machine")
@@ -398,6 +403,7 @@ fn the_machines_of_the_scenarios_are_generated_for_rust() {
             .arg("--workspace-root")
             .arg(repo_root())
             .args(["generate", "--with-imports", "-l", "rust"])
+            .args(["--host-invoker", "x-sce-host"])
             .arg(&fixture)
             .arg("-o")
             .arg(out_dir.path())
@@ -413,6 +419,101 @@ fn the_machines_of_the_scenarios_are_generated_for_rust() {
         for called in called {
             assert!(unit.contains(called), "{called}: {unit}");
         }
+    }
+}
+
+/// A machine of the data model `datamodel` that hands `<invoke id="pay">` to its
+/// host with `attributes`, beside the import of the schema `Payment`.
+fn hosted(datamodel: &str, attributes: &str, params: &str) -> String {
+    format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="paying" datamodel="{datamodel}" name="payer">
+  <sce:import kind="event-schema" src="payment.scxml" as="Payment"/>
+  <state id="paying">
+    <invoke type="x-sce-host" id="pay" {attributes}>{params}</invoke>
+    <transition event="done.invoke.pay" target="paid"/>
+  </state>
+  <state id="paid"/>
+</scxml>
+"##
+    )
+}
+
+/// The record a host completes an invocation with holds a decimal on Rust, in
+/// the machine's own type for it, written as its canonical text (docs/adr/0162,
+/// D9); every other lane, and the Interpreter, refuses the machine at the
+/// attribute, naming the invocation, the field and the lane that serves one.
+#[test]
+fn a_host_completes_an_invocation_with_a_decimal_on_rust_alone() {
+    let machine = hosted("sce-static", r#"sce:result="Payment""#, "");
+    for ty in ["decimal(9, 2)", "optional&lt;decimal(9, 2)&gt;"] {
+        let schema = schema_with(ty, "");
+        let documents = [
+            ("payer.scxml", machine.as_str()),
+            ("payment.scxml", schema.as_str()),
+        ];
+        for lang in Language::ALL {
+            let name = lang.canonical_name();
+            let (ok, out) = run(
+                &["generate", "-l", name, "--host-invoker", "x-sce-host"],
+                &documents,
+                "payer.scxml",
+            );
+            if DECIMAL_BACKENDS.contains(lang) {
+                assert!(ok, "{name}, {ty}: {out}");
+                continue;
+            }
+            assert!(!ok, "{name} generated a decimal result:\n{out}");
+            assert!(
+                out.contains("generate/unsupported-feature")
+                    && out.contains(r#"<invoke id=\"pay\"> names the result record 'Payment'"#)
+                    && out.contains("the lanes that serve one are rust"),
+                "{name}, {ty}: {out}"
+            );
+        }
+        let (ok, out) = run(&["lower"], &documents, "payer.scxml");
+        assert!(!ok, "the Interpreter took a decimal result:\n{out}");
+        assert!(out.contains("decimal(9, 2)"), "{out}");
+    }
+}
+
+/// What a typed invocation holds no decimal in: a request, which its host reads
+/// from the text of each `<param>`; a result under a data model with no value of
+/// one; and a list of them, which no host-run record holds.
+#[test]
+fn a_host_run_record_refuses_every_other_decimal() {
+    let amount = schema_with("decimal(9, 2)", "");
+    let list = schema_with("list&lt;decimal(9, 2)&gt;[3]", "");
+    let param = r#"<param name="amount" expr="1"/>"#;
+    let result = r#"sce:result="Payment""#;
+    for (machine, schema, code, says) in [
+        (
+            hosted("sce-static", r#"sce:request="Payment""#, param),
+            &amount,
+            "validation/typed-invoke-schema",
+            "a host-run request holds none",
+        ),
+        (
+            hosted("ecmascript", result, ""),
+            &amount,
+            "validation/typed-invoke-schema",
+            "write the machine under sce-static",
+        ),
+        (
+            hosted("sce-static", result, ""),
+            &list,
+            "generate/unsupported-feature",
+            "a host-run invocation's result",
+        ),
+    ] {
+        let (ok, out) = run(
+            &["generate", "-l", "rust", "--host-invoker", "x-sce-host"],
+            &[("payer.scxml", &machine), ("payment.scxml", schema)],
+            "payer.scxml",
+        );
+        assert!(!ok, "generated:\n{machine}");
+        assert!(out.contains(code) && out.contains(says), "{says}: {out}");
     }
 }
 

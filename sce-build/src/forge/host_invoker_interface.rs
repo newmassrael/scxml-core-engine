@@ -42,7 +42,7 @@ use crate::forge::static_lowering::StaticEnumType;
 use crate::language::Language;
 use crate::model::{Invoke, SCXMLModel};
 
-mod page_record;
+mod composed_record;
 
 /// Why the renderers of the lanes other than Rust and C++ never meet an enum
 /// field of a host-run record: a result's is refused where the document is
@@ -168,11 +168,24 @@ pub struct TypedHostInvoke<'m> {
     pub field_suffix: &'m str,
     pub request: Option<&'m EntrySchema>,
     pub result: Option<&'m EntrySchema>,
+    /// The alias of the result record where it holds a decimal, which is no
+    /// entry (docs/adr/0162, D9): [`Self::result`] is `None` for it. Only the
+    /// lanes that serve a decimal write one, and every other refuses the machine
+    /// ([`crate::forge::standard_host::refuse_decimal_results`]).
+    pub decimal_result: Option<&'m str>,
+}
+
+impl TypedHostInvoke<'_> {
+    /// Whether the host completes the invocation with a record.
+    fn has_result(&self) -> bool {
+        self.result.is_some() || self.decimal_result.is_some()
+    }
 }
 
 /// The typed host-run invokes of `model`, in document order, each record read one
-/// entry per field from `records` ([`SCXMLModel::entry_records`]): a host-run
-/// record that holds a composition is refused where the invoke is judged
+/// entry per field from `records` ([`SCXMLModel::entry_records`]), but a result
+/// that holds a decimal, which is named: a host-run record that holds any other
+/// composition is refused where the invoke is judged
 /// ([`crate::forge::typed_invoke::validate`]).
 pub fn typed_host_invokes<'m>(
     model: &'m SCXMLModel,
@@ -182,13 +195,18 @@ pub fn typed_host_invokes<'m>(
         .filter_map(|info| {
             let request = records.get(info.request_record());
             let result = records.get(info.result_record());
-            (request.is_some() || result.is_some()).then_some(TypedHostInvoke {
+            let typed = TypedHostInvoke {
                 invoke_type: &info.invoke_type,
                 invoke_id: &info.base.invoke_id,
                 field_suffix: &info.base.field_suffix,
                 request,
                 result,
-            })
+                decimal_result: result
+                    .is_none()
+                    .then(|| crate::forge::typed_invoke::decimal_result(model, info))
+                    .flatten(),
+            };
+            (typed.request.is_some() || typed.has_result()).then_some(typed)
         })
         .collect()
 }
@@ -418,6 +436,27 @@ pub fn render_rust(
                 ));
             }
         }
+        // A result that holds a decimal is no schema of entries, and is
+        // written by the walks of a composed payload (docs/adr/0162, D9).
+        if let Some(alias) = invoke.decimal_result {
+            let name = rust_record_type(machine_name, invoke.field_suffix, "Result");
+            let (members, written) =
+                composed_record::rust(model, machine_name, alias, alias, static_enums);
+            records.push_str(&rust_struct(
+                &name,
+                &format!(
+                    "/// `sce:result`: the record the host completes `<invoke id=\"{}\">`\n/// with (SCE Accepted Subset \u{a7}2.12).\n",
+                    invoke.invoke_id
+                ),
+                "Clone, Debug, PartialEq",
+                &members,
+            ));
+            records.push_str(&wire_impl(
+                &name,
+                &format!("`done.invoke.{}`", invoke.invoke_id),
+                &written,
+            ));
+        }
     }
     // The record the body of a call of an operation that pulls builds of each
     // change of its page (docs/adr/0243, D2), whose wire the record codec
@@ -443,7 +482,13 @@ pub fn render_rust(
             // A record that holds a JSON object of no schema is no schema of
             // entries, and is written by the walks of a composed payload.
             let Some(schema) = entry_records.get(&page.record) else {
-                let (members, written) = page_record::rust(model, machine_name, page, static_enums);
+                let (members, written) = composed_record::rust(
+                    model,
+                    machine_name,
+                    &page.alias,
+                    &page.record,
+                    static_enums,
+                );
                 records.push_str(&rust_struct(
                     &name,
                     &doc,
@@ -486,7 +531,7 @@ pub fn render_rust(
                 .request
                 .map(|_| format!("request: {machine_name}{pascal}Request, "))
                 .unwrap_or_default();
-            let returns = if invoke.result.is_some() {
+            let returns = if invoke.has_result() {
                 format!("{machine_name}{pascal}Result")
             } else {
                 "::sce_rust_runtime::HostInvokeResponse".to_string()
@@ -528,7 +573,7 @@ fn cancel_{snake}(&mut self, token: u64);\n"
             } else {
                 ""
             };
-            let answer = if invoke.result.is_some() {
+            let answer = if invoke.has_result() {
                 format!(
                     ".map(|result| ::sce_rust_runtime::HostInvokeResponse {{\n                            \
 done_data: Some({machine_name}{pascal}Result::wire(&result)),\n                            \
@@ -546,6 +591,8 @@ invoker\n                        .start_{snake}({typed_arg}request.token){answer
             ));
             if let Some(schema) = invoke.result {
                 records.push_str(&result_wire(machine_name, invoke, schema, static_enums));
+            }
+            if invoke.has_result() {
                 ext_methods.push_str(&format!(
                     "    /// Complete `<invoke id=\"{id}\">`'s start `token` with its record —\n    \
 /// `complete_host_invoke` with the record's JSON, so a stale or unknown\n    \

@@ -1,47 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The record the body of a call of an operation that pulls builds of a change
-//! of its page (docs/adr/0243, D2), where the change holds a composed value: a
-//! JSON object of no schema, present or one that may be absent (docs/adr/0163,
-//! "Amendment (2026-12-25)", A1).
+//! A record of the host interface that holds a value no single entry is: the
+//! record the body of a call of an operation that pulls builds of a change of its
+//! page (docs/adr/0243, D2), where the change holds a JSON object of no schema,
+//! present or one that may be absent (docs/adr/0163, "Amendment (2026-12-25)",
+//! A1), and the record a host completes an `<invoke>` with, where it holds a
+//! decimal (docs/adr/0162, D9).
 //!
 //! A record each of whose fields is one entry is written as every host-run
 //! record of a machine is ([`super::rust_record`], [`super::record_wire`]). One
 //! that holds a composed value keeps that spelling for its entries, and holds
 //! and writes the composed value by the walks every composed payload is written
-//! by ([`crate::forge::composed_lowering`]), so the canonical text of an object
-//! goes into the record as it stands and nothing here writes JSON of its own.
+//! by ([`crate::forge::composed_lowering`]), so the canonical text of an object or
+//! of a decimal goes into the record as it stands and nothing here writes JSON of
+//! its own.
 
 use std::collections::BTreeMap;
 
 use crate::forge::composed_lowering::{self as composed, ComposedSpelling, RecordEnv};
-use crate::forge::seam_call::PageRecord;
 use crate::forge::static_lowering::StaticEnumType;
 use crate::model::SCXMLModel;
 
 /// What a walk that fails says: the seam's own check and the call's hold every
-/// field of a page's record to a type the walks spell, so one that reaches here
-/// otherwise is a defect of those checks.
+/// field of a page's record to a type the walks spell, and the judge of a typed
+/// `<invoke>` every field of its result, so one that reaches here otherwise is a
+/// defect of those checks.
 fn unspelled(alias: &str, why: &str) -> String {
     format!(
-        "the record `{alias}` of a page reached the Rust host interface with a field no walk \
-         spells ({why}): forge::seam::check and forge::seam_call hold each field of one"
+        "the record `{alias}` reached the Rust host interface with a field no walk spells \
+         ({why}): forge::seam::check and forge::seam_call hold each field of a page's, and \
+         forge::typed_invoke::validate each of a result's"
     )
 }
 
-/// The members of the Rust struct of `page`, a record of the page of a call the
-/// machine `machine_name` of `model` makes, each field's id with its type, and
-/// the expression that writes the record, held as `self`, as its JSON. An enum
+/// The members of the Rust struct of `record`, a record of the machine
+/// `machine_name` of `model` its document names `alias`, each field's id with its
+/// type, and the expression that writes the record, held as `self`, as its JSON. An enum
 /// field is held in the machine's own type for it (`static_enums`).
 pub(super) fn rust(
     model: &SCXMLModel,
     machine_name: &str,
-    page: &PageRecord,
+    alias: &str,
+    record: &str,
     static_enums: &[StaticEnumType],
 ) -> (Vec<(String, String)>, String) {
     let spelled = |result: Result<Vec<(String, String)>, String>| {
-        result.unwrap_or_else(|why| panic!("{}", unspelled(&page.alias, &why)))
+        result.unwrap_or_else(|why| panic!("{}", unspelled(alias, &why)))
     };
     let records = composed::StatechartRecords::of(model);
     let enums: BTreeMap<String, composed::MachineEnum> = static_enums
@@ -53,13 +58,10 @@ pub(super) fn rust(
         carrier: composed::RustCarrier::Json,
     };
     let held = records
-        .record(None, &page.record)
-        .unwrap_or_else(|why| panic!("{}", unspelled(&page.alias, &why)));
+        .record(None, record)
+        .unwrap_or_else(|why| panic!("{}", unspelled(alias, &why)));
     let members = spelled(composed::record_members(
-        &page.record,
-        &records,
-        &enums,
-        &spelling,
+        record, &records, &enums, &spelling,
     ))
     .into_iter()
     .zip(&held.schema.fields)

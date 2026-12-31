@@ -2545,6 +2545,12 @@ fn lower_parsed(
         crate::forge::standard_host::HostLane::Interpreter,
     )
     .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
+    // docs/adr/0162, D12: nor does it hold a decimal of a typed host-run result.
+    crate::forge::standard_host::refuse_decimal_results(
+        model,
+        crate::forge::standard_host::HostLane::Interpreter,
+    )
+    .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
     // docs/adr/0109, D0 and D9: the Interpreter holds no record codec, so a
     // record signed or sealed by name is refused by name here too.
     crate::forge::payload_record::refuse_unread(

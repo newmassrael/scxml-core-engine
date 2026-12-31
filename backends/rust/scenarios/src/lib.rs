@@ -28,12 +28,13 @@
 // What the machines of the Rust lane alone, which no scenario replays, are held
 // to: the one that keeps a router's table (`graph`, docs/adr/0165), those that
 // answer the requests for the pages of a view (`pages`, docs/adr/0194) and the
-// ones that compute with decimals and carry them in their events (`decimal`,
-// `decimal_order`, docs/adr/0162).
+// ones that compute with decimals, carry them in their events and take them from
+// a host (`decimal`, `decimal_order`, `decimal_quote`, docs/adr/0162).
 pub mod checks;
 pub mod child_mesh;
 pub mod decimal;
 pub mod decimal_order;
+pub mod decimal_quote;
 pub mod graph;
 pub mod hosts;
 pub mod integration;

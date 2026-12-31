@@ -2052,6 +2052,13 @@ pub fn emit_model_artifacts(
         forge::standard_host::HostLane::Generated(language),
     )
     .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
+    // docs/adr/0162, D9 and D12: a decimal of a typed host-run result is held on
+    // the lanes that serve a decimal, and refused by name on every other.
+    forge::standard_host::refuse_decimal_results(
+        model,
+        forge::standard_host::HostLane::Generated(language),
+    )
+    .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
     // docs/adr/0109, D0 and D9: a record a COSE operation signs, seals,
     // verifies or opens by name is encoded and decoded on the lanes whose
     // runtime holds the record codec, and refused by name on every other.

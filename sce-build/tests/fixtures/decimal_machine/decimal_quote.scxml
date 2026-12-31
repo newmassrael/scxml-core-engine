@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0162, D9): a machine whose host answers with
+  decimals.
+
+  `quote.asked` hands a question to the host, which completes the invocation
+  `quote` with a record of a price, a reduction that may be absent and a count.
+  The machine keeps the price in `amount`, the reduction in `off` and what is
+  left of the price, by the count, in `total`; `answered` counts the completions
+  it read.
+
+  The record crosses as JSON, each decimal as its canonical text. A completion
+  that spells one any other way is refused whole: `errors` counts the
+  error.execution, and nothing else is written.
+
+  A machine of the Rust lane alone, the lane that serves a decimal:
+  tools/codegen/trees/rust-static-datamodel.toml generates it for a host that
+  runs `x-sce-host`, and backends/rust/scenarios/tests/decimal_quote.rs drives it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="decimal_quote">
+  <sce:import kind="event-schema" src="decimal_quote_answer.scxml" as="QuoteAnswer"/>
+  <datamodel>
+    <data id="amount" sce:type="decimal(9, 2)" expr="0"/>
+    <data id="off" sce:type="optional&lt;decimal(5, 3)&gt;" expr="null"/>
+    <data id="total" sce:type="decimal(12, 3)" expr="0"/>
+    <data id="answered" sce:type="uint32" expr="0"/>
+    <data id="errors" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="quote.asked" target="asking"/>
+  </state>
+  <state id="asking">
+    <invoke type="x-sce-host" id="quote" sce:result="QuoteAnswer"/>
+    <transition event="done.invoke.quote" cond="_event.data.amount &gt;= 0" target="idle">
+      <assign location="amount" expr="_event.data.amount"/>
+      <assign location="off" expr="_event.data.off"/>
+      <assign location="total" expr="amount * _event.data.count - (off ?? 0)"/>
+      <assign location="answered" expr="saturatingAdd(answered, 1)"/>
+    </transition>
+    <transition event="error.execution" target="idle">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+</scxml>

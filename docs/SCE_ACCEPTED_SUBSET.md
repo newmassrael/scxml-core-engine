@@ -4849,6 +4849,17 @@ untyped one, so a key that is not there already means that and the carrier has n
 spelling of absence left. The field is declared as its present type and the
 `<param>` writes `x ?? d`.
 
+**A decimal of a result** (docs/adr/0162, D9). Under `datamodel="sce-static"`, a
+`sce:result` schema's field may be a `decimal(P, S)` or an optional one, on Rust,
+the lane that serves a decimal: the record the generated interface hands the host
+holds it in the machine's own type for it, and its `wire()` writes the canonical
+text ("A decimal", section 2.15), which the completion's reader takes and no other
+spelling. Every other lane, the Interpreter included, refuses the machine where
+the attribute stands (`generate/unsupported-feature`), naming the invoke, the
+field and the lanes that serve one. A `sce:request` schema holds no decimal, since
+no host-side reader of a request's text reads one, and a list of them is refused in
+either, as every list is.
+
 **An enum field of a request** (docs/adr/0109, step 4 of its order of work). A
 `sce:request` schema's field may be `enum:E`, under `datamodel="sce-static"`. The
 `<param>` that supplies it is held to a value of that enum where it is written
@@ -4892,9 +4903,11 @@ Refused at parse, on the row that shows the problem:
   attribute is empty; the alias names no imported event schema; the
   schema is a `sce:result` and has an enum-typed field, an optional one
   included, which the completion's payload lift does not read — declare it
-  as its underlying integer type; the schema is a `sce:request` with an
-  enum-typed field and the document's data model is not `sce-static`, which
-  alone holds a value of the machine's own enum; or the schema is a
+  as its underlying integer type; the schema is a `sce:request` with a
+  decimal field, or a `sce:result` with one in a document whose data model is
+  not `sce-static`; the schema is a `sce:request` with an enum-typed field and
+  the document's data model is not `sce-static`, which alone holds a value of
+  the machine's own enum; or the schema is a
   `sce:request` and has a field that may be absent, which a text carrier has
   no spelling for (naming `??`).
 - `validation/typed-invoke-request` — a `<param>` the schema lacks, a field
