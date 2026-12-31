@@ -39,7 +39,7 @@ use crate::forge::model::{
     FlagBindSource, FlagDef, FlagInput, PresentIfAtom, PresentIfPredicate, PresentIfScope, SceType,
     TlvTerminateStrategy, ValueRange,
 };
-use crate::forge::value_type::{TypeEnv, ValueType};
+use crate::forge::value_type::{DecimalType, TypeEnv, ValueType};
 use std::collections::BTreeMap;
 
 /// The encode plan of a codec, by the encoding it declares (docs/adr/0081 §1):
@@ -2115,6 +2115,10 @@ pub enum CborShape {
         /// 32 or 64.
         bits: u32,
     },
+    /// A decimal, written as the decimal fraction `4([-S, c])` of its
+    /// coefficient `c` (docs/adr/0162, D8), on a lane that serves one
+    /// ([`crate::forge::cbor_codec::decimal_unserved`]).
+    Decimal(DecimalType),
     /// A boolean.
     Bool,
     /// A text of at most `max` UTF-8 bytes (docs/adr/0077 §3).
@@ -2343,9 +2347,9 @@ fn shape_of(ty: &ValueType, env: &dyn TypeEnv, records: &mut Vec<String>) -> Cbo
             .map_or_else(|what| CborShape::Unresolved { what }, CborShape::Record),
         ValueType::Union { alias } => union_shape(alias, env, records)
             .map_or_else(|what| CborShape::Unresolved { what }, CborShape::Union),
+        ValueType::Decimal(decimal) => CborShape::Decimal(*decimal),
         ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_)
         | ValueType::Param { .. }
         | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => CborShape::Unresolved {
@@ -2481,7 +2485,8 @@ const CBOR_EMPTY_ARRAY: u8 = 0x80;
 /// a number in its shortest head, major type 1 below zero; a float as a
 /// single for a `float32` and a double for a `float64`, the width each reads
 /// exactly; `true` or `false`; a text or a byte string of the default's own
-/// bytes; an enum as the number its named variant declares. `None` for a
+/// bytes; an enum as the number its named variant declares; a decimal, whose
+/// default is its canonical text, as its decimal fraction. `None` for a
 /// default that is no value of `ty`, which the parser refuses before a plan is
 /// made.
 fn default_cbor(ty: &ValueType, text: &str, env: &dyn TypeEnv) -> Option<Vec<u8>> {
@@ -2521,13 +2526,17 @@ fn default_cbor(ty: &ValueType, text: &str, env: &dyn TypeEnv) -> Option<Vec<u8>
             NumericLiteral::Int(n) => cbor_integer(n),
             NumericLiteral::Float(_) => None,
         },
+        ValueType::Decimal(decimal) => {
+            let coefficient =
+                sce_decimal::coefficient_of(text, decimal.precision(), decimal.scale()).ok()?;
+            Some(cbor_decimal(coefficient, decimal.scale()))
+        }
         ValueType::Optional { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_)
         | ValueType::Param { .. }
         | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => None,
@@ -2574,6 +2583,27 @@ fn cbor_integer(n: i128) -> Option<Vec<u8>> {
     } else {
         u64::try_from(-1 - n).ok().map(|n| cbor_head(1, n))
     }
+}
+
+/// The decimal fraction `4([-scale, coefficient])` (docs/adr/0162, D8).
+fn cbor_decimal(coefficient: i128, scale: u8) -> Vec<u8> {
+    let exponent = match scale {
+        0 => cbor_head(0, 0),
+        _ => cbor_head(1, u64::from(scale) - 1),
+    };
+    // A bignum past what a 64-bit argument holds, of no leading zero byte: tag
+    // 2, or tag 3 of `-1 - n` below zero, which is `!n`.
+    let mantissa = cbor_integer(coefficient).unwrap_or_else(|| {
+        let (tag, argument) = if coefficient < 0 {
+            (3, !coefficient)
+        } else {
+            (2, coefficient)
+        };
+        let bytes = argument.to_be_bytes();
+        let zeros = bytes.iter().take_while(|b| **b == 0).count();
+        [cbor_head(6, tag), cbor_head_then(2, &bytes[zeros..])].concat()
+    });
+    [cbor_head(6, 4), cbor_head(4, 2), exponent, mantissa].concat()
 }
 
 /// The union `alias` names in `env`, each case's record read in the union's
@@ -3189,6 +3219,64 @@ mod tests {
         // spells absence: it reads absent, a default it declares unread.
         assert_eq!(default_of("memo"), None);
         assert_eq!(default_of("extra"), None);
+    }
+
+    /// A decimal's default is the decimal fraction the runtime writes for it
+    /// (docs/adr/0162, D8): an integer mantissa within 64 bits, a bignum of no
+    /// leading zero byte past them, and an exponent of two bytes past scale 24.
+    #[test]
+    fn a_decimals_default_is_planned_as_its_decimal_fraction() {
+        let decimal = |precision, scale| ty(&format!("decimal({precision}, {scale})"));
+        assert!(matches!(shape("decimal(9, 2)"), CborShape::Decimal(d) if d.scale() == 2));
+        let cases: [(u8, u8, &str, &[u8]); 8] = [
+            (9, 2, "2.50", &[0xc4, 0x82, 0x21, 0x18, 0xfa]),
+            (9, 2, "-2.50", &[0xc4, 0x82, 0x21, 0x38, 0xf9]),
+            (9, 0, "0", &[0xc4, 0x82, 0x00, 0x00]),
+            (
+                38,
+                25,
+                "0.0000000000000000000000001",
+                &[0xc4, 0x82, 0x38, 0x18, 0x01],
+            ),
+            (
+                20,
+                0,
+                "18446744073709551615",
+                &[
+                    0xc4, 0x82, 0x00, 0x1b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                ],
+            ),
+            (
+                20,
+                0,
+                "18446744073709551616",
+                &[0xc4, 0x82, 0x00, 0xc2, 0x49, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+            ),
+            (
+                20,
+                0,
+                "-18446744073709551616",
+                &[
+                    0xc4, 0x82, 0x00, 0x3b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                ],
+            ),
+            (
+                20,
+                0,
+                "-18446744073709551617",
+                &[0xc4, 0x82, 0x00, 0xc3, 0x49, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+            ),
+        ];
+        let scope = TypeScope::default();
+        for (precision, scale, text, bytes) in cases {
+            assert_eq!(
+                default_cbor(&decimal(precision, scale), text, &scope).as_deref(),
+                Some(bytes),
+                "{text}"
+            );
+        }
+        // Another spelling is no value of the type.
+        assert_eq!(default_cbor(&decimal(9, 2), "2.5", &scope), None);
     }
 
     #[test]

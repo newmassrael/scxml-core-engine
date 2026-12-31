@@ -32,6 +32,7 @@ use crate::forge::cbor_codec::{
 };
 use crate::forge::cbor_unit;
 use crate::forge::codec_totality::RefusalKind;
+use crate::forge::composed_lowering::rust_decimal_type;
 use crate::forge::encode_plan::{CborEnum, CborItem, CborPlan, CborRecord, CborShape, CborUnion};
 use crate::forge::model::CborEntry;
 use crate::rust_derive_policy::RustDeriveCategory;
@@ -49,14 +50,14 @@ pub(in super::super) struct Input<'a> {
     pub(in super::super) inline_encode: bool,
 }
 
-/// The type an accessor returns for the value of `e` when it is present: a
+/// The type an accessor returns for the value of `item` when it is present: a
 /// string or byte string within its bounds where it has them (docs/adr/0077
 /// §3), so a source cannot present a value the encode would have to refuse. A
 /// list, a record and a union are lent: a reference to the value the map
 /// holds, whose type holds no more elements than each list's bound.
-fn value_type(input: &Input<'_>, e: &CborEntry) -> String {
-    let value = cbor_unit::rust_view_value_type(input.l, input.imports, e, "'_");
-    if e.leaf_type().is_none() {
+fn value_type(input: &Input<'_>, item: &CborItem<'_>) -> String {
+    let value = cbor_unit::rust_view_value_type(input.l, input.imports, item.entry, "'_");
+    if lent(&item.value) {
         format!("&{value}")
     } else {
         value
@@ -73,7 +74,7 @@ fn lent(shape: &CborShape) -> bool {
 }
 
 fn accessor_type(input: &Input<'_>, item: &CborItem<'_>) -> String {
-    let value = value_type(input, item.entry);
+    let value = value_type(input, item);
     if item.required {
         value
     } else {
@@ -317,14 +318,17 @@ pub(crate) fn composed_type(shape: &CborShape) -> String {
 
 /// Whether the type [`composed_type`] names for a value of `shape` is `Copy`,
 /// so a printer that takes a value out of a place copies it and clones only a
-/// value that is not: a number and a `bool`; an enum, a record's payload and a
+/// value that is not: a number, a decimal and a `bool`; an enum, a record's payload and a
 /// union's type where the derives each is declared with hold `Copy`, asked of
 /// the one decision of each; and a value that may be absent where its element
 /// is. The runtime's bounded text and bounded list, which a byte string is one
 /// of, are `Clone` only.
 pub(crate) fn composed_is_copy(shape: &CborShape) -> bool {
     match shape {
-        CborShape::Int { .. } | CborShape::Float { .. } | CborShape::Bool => true,
+        CborShape::Int { .. }
+        | CborShape::Float { .. }
+        | CborShape::Decimal(_)
+        | CborShape::Bool => true,
         CborShape::Enum(enumeration) => rust_enum_derives(enumeration.closed).is_copy(),
         CborShape::Record(record) => {
             rust_event_schema_payload_derives(record.fields.iter().map(|field| &field.ty)).is_copy()
@@ -341,6 +345,7 @@ fn rust_type(shape: &CborShape) -> String {
     match shape {
         CborShape::Int { bits, signed } => format!("{}{bits}", if *signed { "i" } else { "u" }),
         CborShape::Float { bits } => format!("f{bits}"),
+        CborShape::Decimal(decimal) => rust_decimal_type(*decimal),
         CborShape::Bool => "bool".to_string(),
         CborShape::Text { max } => format!("{runtime}::SceString<{max}, {RUST_CBOR_STORAGE}>"),
         CborShape::Bytes { max, .. } => format!("{runtime}::SceBytes<{max}, {RUST_CBOR_STORAGE}>"),
@@ -381,6 +386,10 @@ fn decode_expr(shape: &CborShape, cursor: &str, depth: usize) -> String {
         CborShape::Int { bits, signed } => int_decode(*bits, *signed, cursor),
         CborShape::Float { bits: 32 } => format!("cbor::read_float32({cursor})?"),
         CborShape::Float { .. } => format!("cbor::read_float({cursor})?"),
+        CborShape::Decimal(decimal) => format!(
+            "cbor::read_decimal::<{}>({cursor})?",
+            rust_decimal_type(*decimal)
+        ),
         CborShape::Bool => format!("cbor::read_bool({cursor})?"),
         CborShape::Text { max } => format!(
             "{runtime}::SceString::<{max}, {RUST_CBOR_STORAGE}>::from_text(cbor::read_text({cursor}, Some({max}))?)?"
@@ -492,6 +501,7 @@ fn write_stmts(shape: &CborShape, access: &Access, depth: usize) -> Vec<String> 
             format!("cbor::write_float(w, f64::from({}))?;", access.value())
         }
         CborShape::Float { .. } => format!("cbor::write_float(w, {})?;", access.value()),
+        CborShape::Decimal(_) => format!("cbor::write_decimal(w, {})?;", access.value()),
         CborShape::Bool => format!("cbor::write_bool(w, {})?;", access.value()),
         CborShape::Text { .. } => format!("cbor::write_text(w, {})?;", access.call("as_str")),
         CborShape::Bytes { .. } => format!("cbor::write_bytes(w, {})?;", access.call("as_slice")),
@@ -630,6 +640,7 @@ fn check_stmts(
         }
         CborShape::Int { .. }
         | CborShape::Float { .. }
+        | CborShape::Decimal(_)
         | CborShape::Bool
         | CborShape::Text { .. }
         | CborShape::Enum(_)
@@ -660,6 +671,7 @@ fn modules_of(shape: &CborShape, out: &mut Vec<String>) {
         CborShape::List { elem, .. } | CborShape::Nullable(elem) => modules_of(elem, out),
         CborShape::Int { .. }
         | CborShape::Float { .. }
+        | CborShape::Decimal(_)
         | CborShape::Bool
         | CborShape::Text { .. }
         | CborShape::Bytes { .. }

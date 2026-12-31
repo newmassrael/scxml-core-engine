@@ -1416,7 +1416,7 @@ element of its `<datamodel>` keyed by `sce:key`:
 |---|---|
 | `sce:codec-format` | The format the document is written in, on its root: `2`, the only one read (below). |
 | `sce:key` | The entry's map key, `0`–`255`: one byte of the map up to `23`, and two past it. Unique within the codec. |
-| `sce:type` | Any type of the one type grammar (docs/adr/0101, section 1; docs/adr/0086 section 1 with docs/adr/0092's `union:<alias>`), at any depth, every bound in the type: a text with no bound, at any depth, is refused (`validation/attribute-rule-violated`). Rust and C++ print an entry of every type (docs/adr/0101, Landing order steps 4a and 4b, below). The other backends print an unsigned integer (`uint8`–`uint64`), `bool`, `string[N]` (a CBOR text string), `bytes[N]` (a byte string), `enum:<alias>` (the integer of its declared number, major type 1 below zero, checked against the enum's declared values) and a bounded list of records `list<record:R>[N]` (below), or `optional<T>` over one of them; an entry of any other type is read and judged, and each of them refuses its codec by name (`generate/unsupported-feature`, naming the entry and the type) until its printer lowers it (docs/adr/0101, section 5.4). A bare type is an entry a decode of a map without this key refuses; `optional<T>` is an entry that may be absent, in every language (docs/adr/0055, section 8). |
+| `sce:type` | Any type of the one type grammar (docs/adr/0101, section 1; docs/adr/0086 section 1 with docs/adr/0092's `union:<alias>`), at any depth, every bound in the type: a text with no bound, at any depth, is refused (`validation/attribute-rule-violated`). Rust prints an entry of every type, and C++ of every type but a decimal (docs/adr/0101, Landing order steps 4a and 4b, and "A decimal", below). The other backends print an unsigned integer (`uint8`–`uint64`), `bool`, `string[N]` (a CBOR text string), `bytes[N]` (a byte string), `enum:<alias>` (the integer of its declared number, major type 1 below zero, checked against the enum's declared values) and a bounded list of records `list<record:R>[N]` (below), or `optional<T>` over one of them; an entry of any other type is read and judged, and each of them refuses its codec by name (`generate/unsupported-feature`, naming the entry and the type) until its printer lowers it (docs/adr/0101, section 5.4). A bare type is an entry a decode of a map without this key refuses; `optional<T>` is an entry that may be absent, in every language (docs/adr/0055, section 8). |
 | `sce:length` | On a `bytes` or `optional<bytes>` entry that writes no bracket: the exact length, which is also its bound (`bytes[L]`); any other length is refused on decode and on encode. Beside a bracket it is `validation/incompatible-attributes`. |
 | `sce:max-size` | On a top-level `string` or `bytes`: the legacy spelling of the bracket on its type (docs/adr/0101, section 1.3), read as that bracket with the `sce:limit` beside it and reported as `validation/bound-attribute-superseded`; `sce-codegen bound-spelling` moves it into the type. Not with `sce:length`, nor beside a bracket. |
 
@@ -1566,6 +1566,25 @@ Every backend generates the list. `cbor_codec::lowers_record_list` keeps one arm
 per backend: a backend it does not name refuses such a codec by name, and a
 broadcast log over one with it.
 
+**A decimal.** An entry may be a `decimal(P, S)` (docs/adr/0162, D8), or hold one at
+any depth of its type, on Rust, the lane that serves one: it is held, presented and
+read by value in the type of `sce_forge_runtime::portable::decimal` its digits need.
+Its one form is the decimal fraction of RFC 8949 §3.4.4, `4([-S, c])` over its
+coefficient `c`: 2.50 as a `decimal(9, 2)` is `c4 82 21 18 fa`. A coefficient past 64
+bits is a bignum of tag 2 or 3 with no leading zero byte. The exponent is written
+though the type fixes it, so a reader that holds no schema reads the number. A decode
+reads every decimal fraction whose value is a value of the type, whatever exponent,
+head or leading zero bytes its sender chose, and rounds none: a value with a fraction
+digit past `S`, one of more digits than `P` and a mantissa past 128 bits in two's
+complement are `CborOutOfRange`, and any other item (a number, a text, another tag, an
+exponent that is no plain integer) is `CborWrongType`. An encode refuses no decimal.
+Every other backend refuses the codec by name, naming the lanes that serve one
+(`generate/unsupported-feature`), a decimal reached through a record or a union of
+another document included. The corpus's `codec_cbor_decimal`
+(`tests/forge/conformance/codec_cbor_decimal/`) holds the printer to its cases, its
+variant encodings and its rejects
+(`backends/rust/forge-conformance/tests/forge_cbor_decimal.rs`).
+
 **Wire rules.** Encode writes a definite-length map of the entries present,
 in ascending key order, every head in its shortest form (RFC 8949 §4.2.1,
 deterministic encoding) — so two backends given the same value write the
@@ -1579,8 +1598,8 @@ length, which the codec's profile of definite lengths does not hold, is
 `CborMalformed`; an item of a major type, a simple value or a tag its place
 does not take (a key that is not an unsigned integer, a record's key that is
 not a text, a value of another CBOR type than its entry declares, `null`
-under an optional entry's key, a tagged item) is `CborWrongType`; a declared
-key given twice is `CborDuplicateKey`; a required key that is absent is
+under an optional entry's key, a tagged item where no decimal stands) is
+`CborWrongType`; a declared key given twice is `CborDuplicateKey`; a required key that is absent is
 `CborRequiredKeyMissing`; a value its width cannot hold is `CborOutOfRange`;
 and an exact-length byte string of another length is `CborWrongLength`.
 

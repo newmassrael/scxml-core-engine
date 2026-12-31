@@ -1719,7 +1719,8 @@ const REFUSED: &[(&str, &str)] = &[];
 /// lower yet (docs/adr/0101, Landing order step 4e), and the maps of one record
 /// a record signed by name is held to (docs/adr/0109, D9) and of the record whose
 /// byte string and record may be absent, whose record entry it does not lower
-/// either; and the text codecs a grammar reads
+/// either; the map of decimals, which only the lanes that hold one serve
+/// (docs/adr/0162, D12); and the text codecs a grammar reads
 /// ([`TEXT_CODEC`]), which only the lanes that print a grammar's reader serve.
 const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
     ("../stdlib/scim/scim_count_text.scxml", TEXT_CODEC),
@@ -1740,6 +1741,11 @@ const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
         "../tests/forge/conformance/codec_cbor_composed/codec_cbor_payload_note.scxml",
         "CBOR entry 'note' holds `record:Note`, a type of the language whose record the printer \
          does not lower in a CBOR codec yet",
+    ),
+    (
+        "../tests/forge/conformance/codec_cbor_decimal/codec_cbor_decimal.scxml",
+        "the entry 'amount': `decimal(9, 2)`: a decimal is a type of the language, and the \
+         python backend does not serve one; the lanes that serve one are rust (docs/adr/0162, D12)",
     ),
     (
         "tests/fixtures/cbor_codec/codec_cbor_sealed.scxml",

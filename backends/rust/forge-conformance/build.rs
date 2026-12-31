@@ -513,6 +513,27 @@ fn script() {
         &options,
     );
 
+    // A CBOR map of decimals (docs/adr/0162, D8), with the record and the union
+    // it reaches, which `forge_cbor_decimal.rs` includes as sibling modules and
+    // holds to the corpus's cases, variants and rejects.
+    let decimal_fixtures = Path::new(&manifest_dir)
+        .join("../../../tests/forge/conformance/codec_cbor_decimal")
+        .canonicalize()
+        .expect("canonicalize tests/forge/conformance/codec_cbor_decimal");
+    println!("cargo:rerun-if-changed={}", decimal_fixtures.display());
+    generate_stripped_fixtures(
+        &mut generations,
+        &[
+            "cbor_decimal_kind",
+            "cbor_decimal_line",
+            "cbor_decimal_charge",
+            "codec_cbor_decimal",
+        ],
+        &decimal_fixtures,
+        &out_dir,
+        &options,
+    );
+
     // Step 7c'': the printed codecs of the records a COSE operation signs by
     // name (docs/adr/0109, D9), each a map of its record under key 0, which
     // `forge_cbor_payload_record.rs` holds byte for byte to the runtime's

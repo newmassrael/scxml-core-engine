@@ -20,6 +20,10 @@
   that equal values are the same bytes; `C` is `h(B) + B`. A decode reads the text by the type's one reader, and one
   that reader refuses is no value of the type. The journal's records are written so; the entry of a CBOR codec holds
   none yet (`generate/unsupported-feature`).
+- Amended by: ADR 0162, D8 (2026-11-29), built on Rust: section 1.1's grammar gains `decimal(P, S)`, whose form is the
+  decimal fraction `4([-S, c])` of its coefficient (rows of sections 2.1, 2.6 and 4.1), and section 3.3's row that
+  refuses a tagged item excepts tag 4 where a decimal stands and tags 2 and 3 as its mantissa. The other lanes, the
+  TTCN-3 export among them (section 9), refuse one by name.
 - Amends:
   - ADR 0086 section 1.7 ("A codec entry keeps a type of its own"): it now holds for a content-line codec alone;
     a CBOR codec's entry is typed by `ValueType` (section 1). Section 11's row "a composed type on a CBOR or
@@ -261,6 +265,7 @@ message types of the TTCN-3 corpus get their codec documents.**
    | `uint8`-`uint64` | major type 0 |
    | `int8`-`int64` | major type 0 for zero or more, major type 1 below zero |
    | `float32`, `float64` | major type 7, the shortest of half, single and double precision that holds the value exactly; a NaN is `f9 7e 00` (ADR 0086 section 9.2) |
+   | `decimal(P, S)` | tag 4 over an array of two, the exponent `-S` and the coefficient: an integer within 64 bits, a bignum of tag 2 or 3 with no leading zero byte past them (ADR 0162, D8) |
    | `bool` | simple value 20 (`f4`) or 21 (`f5`) |
    | `string[B]` | major type 3 |
    | `bytes[B]` | major type 2 |
@@ -330,6 +335,7 @@ message types of the TTCN-3 corpus get their codec documents.**
    int32 = -2147483648..2147483647
    int64 = -9223372036854775808..9223372036854775807
    ; float32 is written as float16-32, float64 as float; a reader takes any width that holds the value (section 3)
+   ; decimal(P, S)      #6.4([ -S, -n..n ]), n = 10^P - 1; a reader takes any decfrac of a value of the type
    ; string[B]          tstr .size (0..B)
    ; bytes[B]           bstr .size (0..B)
    ; sce:length L       bstr .size L
@@ -419,13 +425,13 @@ message types of the TTCN-3 corpus get their codec documents.**
    | an item that is not well-formed (RFC 8949 Appendix F): reserved additional information 28-30, a break code, a simple value in the two-byte form below 32 | not well-formed | `CborMalformed` (`cbor-malformed`), as today |
    | an indefinite-length array, map, text string or byte string, at any depth | outside the profile (item 1) | `CborMalformed` (`cbor-malformed`), as today |
    | the input ends inside an item | not well-formed | `NeedMoreBytes`, as today |
-   | an item of a major type, a simple value or a tag the type at that place does not take: a text where a number stands, a negative integer where an unsigned type stands, `null` where the place is not a list's optional element, a tagged item (a bignum among them: the types are defined over the basic generic data model), a top-level key that is not an unsigned integer, a record's or a union's key that is not a text string | expected | `CborWrongType` (`cbor-wrong-type`), new |
+   | an item of a major type, a simple value or a tag the type at that place does not take: a text where a number stands, a negative integer where an unsigned type stands, `null` where the place is not a list's optional element, a tagged item, except tag 4 where a decimal stands and tags 2 and 3 as its mantissa (ADR 0162, D8; a bignum where an integer type stands is refused: every other type is defined over the basic generic data model), a top-level key that is not an unsigned integer, a record's or a union's key that is not a text string | expected | `CborWrongType` (`cbor-wrong-type`), new |
    | a map that holds one of its declared keys twice, at any depth | invalid (RFC 8949 section 5.6) | `CborDuplicateKey` (`cbor-duplicate-key`), new |
    | a text that is not UTF-8 | invalid (section 5.3.1) | `InvalidUtf8`, as today |
    | a required entry or a record's field that is not optional, absent, but a field a later revision of its schema added (item 6) | expected | `CborRequiredKeyMissing` (`cbor-required-key-missing`), as today |
    | a union's map whose one key names no case | expected | `CborUnknownVariant` (`cbor-unknown-variant`), new |
    | a union's map of no entry or of more than one | expected | `CborUnionEntries` (`cbor-union-entries`), new |
-   | an integer outside its type's width, a float that is not a value of `float32`, a text or byte string past its bound, a list past its bound or below its lower count | expected | `CborOutOfRange` (`cbor-out-of-range`), as today |
+   | an integer outside its type's width, a decimal fraction that is no value of its type, a float that is not a value of `float32`, a text or byte string past its bound, a list past its bound or below its lower count | expected | `CborOutOfRange` (`cbor-out-of-range`), as today |
    | an exact-length byte string of another length | expected | `CborWrongLength` (`cbor-wrong-length`), as today |
    | a number a closed enum does not declare | expected | `UndeclaredEnumValue`, as today |
    | an undeclared value nested past 16 levels | expected | `CborTooDeep` (`cbor-too-deep`), as today |
@@ -496,6 +502,7 @@ message types of the TTCN-3 corpus get their codec documents.**
    | `uint8`, `uint16`, `uint32`, `uint64` | 2, 3, 5, 9 |
    | `int8`, `int16`, `int32`, `int64` | 2, 3, 5, 9 |
    | `float32`, `float64` | 5, 9 |
+   | `decimal(P, S)` | `2 + E(S) + M(P)`: `E(S)` is 1 for `S` of 24 or less and 2 above, `M(P)` is `h(10^P - 1)` for `P` of 19 or less and 2 more than the bytes of `10^P - 1` above (ADR 0162, D8) |
    | `bool` | 1 |
    | `enum:E` | a closed `E`: the longest over its declared numbers `n` of `h(n)` for `n` of zero or more and `h(-1 - n)` below zero; an open `E`: `C` of its carrier |
    | `string[B]`, `bytes[B]` | `h(B) + B` |
@@ -505,7 +512,7 @@ message types of the TTCN-3 corpus get their codec documents.**
    | `union:U`, case `c` named `nc` holding fields `f1..fm` | the largest over the cases of `h(1) + h(len nc) + len nc + h(m) + Σ (C(id) + C(Tf))`; an empty case's record is `h(0)`, one byte |
    | the codec, entries `e1..en` | `h(n) + Σ (1 + C(Te))`, each key one byte (`sce:key` is below 24); an exact-length entry `h(L) + L` |
 
-   Every row but two is ADR 0086 section 2.1's. The optional row is that table's value counted where a key is left
+   Every row but two is ADR 0086 section 2.1's, the decimal's as ADR 0162 amends it. The optional row is that table's value counted where a key is left
    out, which is never larger. The union row replaces ADR 0092 section 5.1's, which measured the tag beside the case's
    fields, by the amendment of section 2.5, so the codec and the signed form read one union row (in
    `value_type.rs`'s `case_size`); until that amendment lands the codec's walk computes this row itself.

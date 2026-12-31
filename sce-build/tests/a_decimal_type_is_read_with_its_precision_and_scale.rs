@@ -38,10 +38,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::profile_suite::{write_event_schema, write_suite};
+use sce_build::forge::cbor_codec::max_encoded_bytes;
 use sce_build::forge::codegen_matrix::DECIMAL_BACKENDS;
 use sce_build::forge::diagnostic::ToDiagnostics;
 use sce_build::forge::error::{ForgeError, Located};
-use sce_build::forge::model::ForgeDocument;
+use sce_build::forge::import_source::type_scope;
+use sce_build::forge::model::{ForgeDocument, Measured};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::retention::check;
 use sce_build::forge::schema_revision::composed_defaults_wire;
@@ -375,9 +377,8 @@ fn every_lane_but_rust_refuses_a_decimal_by_name() {
                 &[("payment.scxml", document)],
                 "payment.scxml",
             );
-            let serves = DECIMAL_BACKENDS.contains(lang);
-            if serves && document == schema {
-                assert!(ok, "{name} serves a decimal field: {out}");
+            if DECIMAL_BACKENDS.contains(lang) {
+                assert!(ok, "{name} serves {place}: {out}");
                 continue;
             }
             assert!(!ok, "{name} generated a decimal:\n{out}");
@@ -389,23 +390,91 @@ fn every_lane_but_rust_refuses_a_decimal_by_name() {
                 out.contains(place) && out.contains("decimal(9, 2)"),
                 "{name}: {out}"
             );
-            if serves {
-                // Rust serves a decimal place by place, and a codec's entry waits
-                // for its step.
-                assert!(
-                    out.contains("docs/adr/0162, Order of work"),
-                    "{name}: {out}"
-                );
-            } else {
-                assert!(
-                    out.contains(&format!("the {name} backend does not serve one"))
-                        && out.contains("the lanes that serve one are rust")
-                        && out.contains("docs/adr/0162, D12"),
-                    "{name}: {out}"
-                );
-            }
+            assert!(
+                out.contains(&format!("the {name} backend does not serve one"))
+                    && out.contains("the lanes that serve one are rust")
+                    && out.contains("docs/adr/0162, D12"),
+                "{name}: {out}"
+            );
         }
     }
+}
+
+/// A codec holds a decimal through a list of a record of another document: the
+/// lanes that serve none refuse the codec by name, and not only the record's
+/// own unit, though each of them prints a list of records.
+#[test]
+fn a_codec_that_reaches_a_decimal_through_a_record_is_refused_by_name() {
+    let row = schema_with("decimal(9, 2)", "");
+    let codec = LEDGER_CODEC
+        .replace(
+            "  <datamodel>",
+            "  <sce:import kind=\"event-schema\" src=\"row.scxml\" as=\"Row\"/>\n  <datamodel>",
+        )
+        .replace("decimal(9, 2)", "list&lt;record:Row&gt;[2]");
+    for lang in Language::ALL {
+        let name = lang.canonical_name();
+        // Go names the packages of what a document imports by a module path.
+        let (ok, out) = run(
+            &[
+                "generate",
+                "-l",
+                name,
+                "--go-module-prefix",
+                "example.com/generated",
+            ],
+            &[
+                ("payment.scxml", codec.as_str()),
+                ("row.scxml", row.as_str()),
+            ],
+            "payment.scxml",
+        );
+        if DECIMAL_BACKENDS.contains(lang) {
+            assert!(ok, "{name} serves a record of a decimal in a codec: {out}");
+            continue;
+        }
+        assert!(!ok, "{name} generated a codec of a decimal:\n{out}");
+        assert!(
+            out.contains("generate/unsupported-feature")
+                && out.contains("the entry 'amount': `decimal(9, 2)`")
+                && out.contains(&format!("the {name} backend does not serve one"))
+                && out.contains("docs/adr/0162, D12"),
+            "{name}: {out}"
+        );
+    }
+}
+
+/// `C` of a codec of decimals (docs/adr/0162, D8) is the length of its largest
+/// value, which the corpus writes: every type of its vectors, a scale of 25, a
+/// list, a record and a union.
+#[test]
+fn the_size_of_a_codec_of_decimals_is_the_length_of_its_largest_value() {
+    let conformance = repo_root().join("tests/forge/conformance");
+    let documents = conformance.join("codec_cbor_decimal");
+    let text = std::fs::read_to_string(documents.join("codec_cbor_decimal.scxml"))
+        .expect("read the codec");
+    let parsed = parse_forge_with_imports(&text, DocumentLabel::symmetric("codec_cbor_decimal"))
+        .unwrap_or_else(|e| panic!("the codec is read: {e:?}"))
+        .expect("a forge document");
+    let ForgeDocument::Codec(codec) = &parsed.document else {
+        panic!("a codec");
+    };
+    let reference: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(conformance.join("numerical_reference.json"))
+            .expect("read the reference"),
+    )
+    .expect("the reference is JSON");
+    let largest = reference["codecs"]["codec_cbor_decimal"]["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .map(|case| case["encoded"].as_array().expect("bytes").len() as u64)
+        .max();
+    let scope = type_scope(&parsed.imports, &documents);
+    assert_eq!(
+        max_encoded_bytes(codec, Measured::Bound, &scope).ok(),
+        largest
+    );
 }
 
 /// A CBOR codec whose one entry holds a decimal.

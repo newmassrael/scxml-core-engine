@@ -7070,6 +7070,15 @@ name as `generate/unsupported-feature` ("holds a list of records (...), which ha
 <language> lowering yet"), and a broadcast log over one is refused on those
 backends by name.
 
+**A CBOR codec's decimal** (docs/adr/0162, D8; SCE_FORGE.md §4.6.1). An entry of a
+CBOR codec may be a `decimal(P, S)` or `optional<decimal(P, S)>`, and may hold one in
+a list, in a field of a record and in a case of a union, on Rust alone
+(`DECIMAL_BACKENDS`). Every other backend refuses the codec as
+`generate/unsupported-feature`, naming the entry, the decimal and the lanes that serve
+one, whichever document the decimal is written in. Held by
+`every_lane_but_rust_refuses_a_decimal_by_name` and
+`a_codec_that_reaches_a_decimal_through_a_record_is_refused_by_name`.
+
 **An algorithm's optional value** (docs/adr/0055, steps 8 and 9). An algorithm's
 `<sce:param>`, `<sce:return>` and `<sce:var>` take `optional<T>` over a number, a
 `bool`, a text, a byte string, a value of an enum or a record, and a record it reads

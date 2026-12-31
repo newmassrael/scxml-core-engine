@@ -5,8 +5,8 @@
 {%- import '_macros/forge_rust_storage.jinja2' as storage %}
 {#- The read of one entry's value, as the expression bound to it. Every CBOR
     item is the runtime's (`sce_forge_runtime::cbor`); this spells none. A
-    signed integer, a float, a list, a record and a union are read by the
-    expression the printer writes from the plan's shape (`decode_expr`,
+    signed integer, a float, a decimal, a list, a record and a union are read by
+    the expression the printer writes from the plan's shape (`decode_expr`,
     docs/adr/0101 section 5.1). #}
 {% macro decode_value(e) -%}
 {%- if e.decode_expr is defined -%}

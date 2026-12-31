@@ -50,19 +50,15 @@ use crate::generator::Language;
 
 /// Every form of the CBOR codec `plan` the C++ printer does not print, each a
 /// clause the codec's refusal names it by. The printer prints every shape of
-/// docs/adr/0101 section 5.1 ([`cbor_codec::lowers_every_entry_type`]), so a
-/// codec whose types resolve is printed whole; the clauses of the shapes
-/// docs/adr/0085 Landing order step 3a lowers alone
-/// ([`cbor_codec::unlowered_forms`]) are named where that arm says otherwise.
-/// The caller asks every plan alike, as it asks a positional one.
+/// docs/adr/0101 section 5.1 ([`cbor_codec::lowers_every_entry_type`]) but a
+/// decimal (docs/adr/0162, D12), so a codec whose types resolve and that reaches
+/// none is printed whole. The caller asks every plan alike, as it asks a
+/// positional one.
 pub(in super::super) fn unlowered_forms(
     plan: &CborPlan<'_>,
     _imports: &[ImportContext],
 ) -> Vec<String> {
-    if cbor_codec::lowers_every_entry_type(Language::Cpp) {
-        return Vec::new();
-    }
-    cbor_codec::unlowered_forms(plan)
+    cbor_codec::unlowered_forms(plan, Language::Cpp)
 }
 
 // ── Values below an entry's own level ───────────────────────────────────
@@ -177,6 +173,7 @@ fn held_type(shape: &CborShape) -> String {
             cpp_owned_list(&held_type(elem), *max, CPP_GROWN_STORAGE)
         }
         CborShape::Nullable(elem) => format!("std::optional<{}>", held_type(elem)),
+        CborShape::Decimal(decimal) => cbor_codec::decimal_unprinted(decimal),
         CborShape::Unresolved { what } => unresolved(what),
     }
 }
@@ -327,6 +324,7 @@ fn read_stmts_from(shape: &CborShape, c: &str, into: &str, depth: usize) -> Vec<
                 element = indented(&element, 4),
             )]
         }
+        CborShape::Decimal(decimal) => cbor_codec::decimal_unprinted(decimal),
         CborShape::Unresolved { what } => unresolved(what),
     }
 }
@@ -438,6 +436,7 @@ fn write_stmts(shape: &CborShape, value: &str, depth: usize) -> Vec<String> {
                 indented(&inner, 4)
             )
         }
+        CborShape::Decimal(decimal) => cbor_codec::decimal_unprinted(decimal),
         CborShape::Unresolved { what } => unresolved(what),
     };
     vec![line]
@@ -525,6 +524,7 @@ fn check_stmts(
         | CborShape::Text { .. }
         | CborShape::Enum(_)
         | CborShape::Unresolved { .. } => Vec::new(),
+        CborShape::Decimal(decimal) => cbor_codec::decimal_unprinted(decimal),
     }
 }
 

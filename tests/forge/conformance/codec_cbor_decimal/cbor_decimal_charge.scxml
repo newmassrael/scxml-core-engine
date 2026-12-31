@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- A union whose `priced` case holds a record of decimals. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="union"
+       name="cbor_decimal_charge">
+  <sce:import kind="enum" src="cbor_decimal_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="cbor_decimal_line.scxml" as="Line"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:Kind">
+      <sce:case variant="waived"/>
+      <sce:case variant="priced" record="Line"/>
+    </data>
+  </datamodel>
+</scxml>

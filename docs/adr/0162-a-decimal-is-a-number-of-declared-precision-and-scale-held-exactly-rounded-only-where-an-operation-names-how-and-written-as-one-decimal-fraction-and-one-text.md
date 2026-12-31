@@ -7,8 +7,8 @@
   result types and its exhaustive test; the expressions, and a Rust algorithm and statechart that hold decimals and
   hand them to each other), and of step 5 the payload schema and its GBNF form, the payload, `<param>` and
   `<donedata>`, the page surface, a host's completion record and a field's default and retained initial value, which
-  are its text whole; what no lowering holds yet is item 6 of "Decided while building step 5". Steps 6 to 11 are
-  not. No model of it has been run.
+  are its text whole; what no lowering holds yet is item 6 of "Decided while building step 5"; and step 6, the CBOR
+  form of a codec's entry. Steps 7 to 11 are not. No model of it has been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -1074,6 +1074,26 @@ Each a reading of the record where it left the form open; none changes what a de
    and one that may be absent crosses as the optional value it is. A deployment gives a machine a decimal in the
    configuration it writes, as the canonical text of D9 in quotes: a number of YAML is a binary double by the time the
    build reads it, so it is refused rather than rounded, as a number of the file the host reads is.
+
+## Decided while building step 6
+
+Each a reading of the record where it left the form open; none changes what a decimal is or what an operation returns.
+
+1. **The codec of the corpus is a document of its own directory**, `tests/forge/conformance/codec_cbor_decimal/`, as
+   `codec_cbor_composed` is, and not an entry of `fixtures.json`: that file's fixtures are generated for every lane, and
+   a decimal is refused on all but one. Its cases, variants and rejects are `codec_cbor_decimal` of
+   `numerical_reference.json`, their bytes computed by a writer that shares nothing with a lane.
+2. **The decode judges a value and never a spelling.** A coefficient that is zero is read at any exponent a head
+   holds. Of any other mantissa the exponent is brought to the type's scale exactly, by a multiplication that must fit
+   128 bits or a division that must leave nothing, and the result is held to the type's precision; so `4([2, 7])` is the
+   `decimal(5, 0)` 700, and an exponent past 38 either way needs no rule of its own.
+3. **A lane that serves no decimal refuses a codec by what its entries reach**
+   (`cbor_codec::decimal_unserved`), once the types of its imports are read. The refusal of a decimal an entry spells
+   itself comes before the imports are read, and saw none of a record's or a union's own document.
+4. **A decimal's default is zero**, as every number's is, so a map whose every entry has a default still has one.
+5. **An entry of a CBOR codec is read into a local of a name of its own** (`held_` and the entry's name) on Rust,
+   Kotlin and C++, as the other lanes and a record's reader do it: the corpus's entry `count` met the decode's own `count`, and
+   the generated unit did not compile.
 
 ## Sources
 

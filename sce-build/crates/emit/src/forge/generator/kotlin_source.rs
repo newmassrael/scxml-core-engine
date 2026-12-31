@@ -76,7 +76,9 @@ pub(super) fn unlowered(plan: &CodecPlan<'_>, imports: &[ImportContext]) -> Opti
 pub(super) fn unlowered_forms(plan: &CodecPlan<'_>, imports: &[ImportContext]) -> Vec<String> {
     match plan {
         CodecPlan::Positional(plan) => positional_forms(plan, imports),
-        CodecPlan::Cbor(plan) => crate::forge::cbor_codec::unlowered_forms(plan),
+        CodecPlan::Cbor(plan) => {
+            crate::forge::cbor_codec::unlowered_forms(plan, crate::generator::Language::Kotlin)
+        }
         CodecPlan::ContentLine(_) => Vec::new(),
         CodecPlan::Grammar(_) => vec!["a text codec read by a grammar".to_string()],
     }

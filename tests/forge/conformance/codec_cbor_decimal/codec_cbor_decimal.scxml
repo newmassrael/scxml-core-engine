@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A CBOR map of decimals (docs/adr/0162, D8): one entry for each type its
+  vectors name, one of a scale whose exponent takes a second byte, a list of
+  decimals that may each be absent, a record and a union that hold them, and a
+  signed integer, where a bignum is refused as it is at every integer type. Each
+  entry may be absent, so a case holds the one value it is about. A decimal has
+  one encoding and every value of its type has it, so the encode refuses
+  nothing. Its values, their bytes, the encodings a decode reads and the encode
+  never writes, and the inputs a decode refuses are the corpus's
+  (tests/forge/conformance/numerical_reference.json, `codec_cbor_decimal`).
+
+  Kept apart from the shared fixtures, with the documents it imports, since only
+  the lanes that serve a decimal generate it (docs/adr/0162, D12).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="codec_cbor_decimal"
+       version="1.0">
+  <sce:import kind="event-schema" src="cbor_decimal_line.scxml" as="Line"/>
+  <sce:import kind="union" src="cbor_decimal_charge.scxml" as="Charge"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="amount" sce:type="optional&lt;decimal(9, 2)&gt;" sce:key="0" sce:direction="out"/>
+    <data id="ratio" sce:type="optional&lt;decimal(4, 1)&gt;" sce:key="1" sce:direction="out"/>
+    <data id="rate" sce:type="optional&lt;decimal(5, 3)&gt;" sce:key="2" sce:direction="out"/>
+    <data id="whole" sce:type="optional&lt;decimal(5, 0)&gt;" sce:key="3" sce:direction="out"/>
+    <data id="wide" sce:type="optional&lt;decimal(20, 0)&gt;" sce:key="4" sce:direction="out"/>
+    <data id="most" sce:type="optional&lt;decimal(38, 0)&gt;" sce:key="5" sce:direction="out"/>
+    <data id="fine" sce:type="optional&lt;decimal(38, 25)&gt;" sce:key="6" sce:direction="out"/>
+    <data id="rates" sce:type="optional&lt;list&lt;optional&lt;decimal(5, 3)&gt;&gt;[3]&gt;" sce:key="7" sce:direction="out"/>
+    <data id="line" sce:type="optional&lt;record:Line&gt;" sce:key="8" sce:direction="out"/>
+    <data id="charge" sce:type="optional&lt;union:Charge&gt;" sce:key="9" sce:direction="out"/>
+    <data id="count" sce:type="optional&lt;int64&gt;" sce:key="10" sce:direction="out"/>
+  </datamodel>
+</scxml>

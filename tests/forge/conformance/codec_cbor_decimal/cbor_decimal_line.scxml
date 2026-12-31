@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A record of decimals: one that is always there, one that may be absent, and
+  one its second revision added, whose default a map of the first revision
+  reads (docs/adr/0044).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="cbor_decimal_line"
+       sce:event-name="cbor.decimal.line"
+       sce:revision="2">
+  <datamodel>
+    <data id="price" sce:type="decimal(9, 2)" sce:direction="in"/>
+    <data id="weight" sce:type="optional&lt;decimal(9, 3)&gt;" sce:direction="in"/>
+    <data id="fee" sce:type="decimal(5, 2)" sce:direction="in" sce:since="2" sce:default="0.50"/>
+  </datamodel>
+</scxml>

@@ -5573,7 +5573,11 @@ pub fn compile_forge_from_parsed(
         // by name and alike for every language. What a backend does not print
         // yet is its own refusal (`cbor_codec::refusal`, section 5.4).
         let record_scope = forge::generator::import_type_scope(&import_ctx);
-        if let Some(why) = forge::cbor_codec::unheld_value(m, &record_scope) {
+        // A decimal is served by the lanes of one table (docs/adr/0162, D12), a
+        // record of another document that holds one included.
+        if let Some(why) = forge::cbor_codec::decimal_unserved(m, &record_scope, language)
+            .or_else(|| forge::cbor_codec::unheld_value(m, &record_scope))
+        {
             return Err(Located::in_file(
                 forge::error::ForgeError::from(forge::error::GenerateError::unsupported_at(
                     format!("codec '{}': {why}", m.name),

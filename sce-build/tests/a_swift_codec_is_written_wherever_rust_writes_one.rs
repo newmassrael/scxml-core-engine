@@ -39,7 +39,8 @@ const CODEC_ROOTS: &[&str] = &[
 /// map of every constructor of the language, which
 /// Rust, the reference, prints and Swift does not yet (docs/adr/0101, Landing order steps 4a and
 /// 4g), the maps of one record a record signed by name is held to (docs/adr/0109, D9), whose
-/// record entry Swift does not print yet either; a chain whose parts place its entries by
+/// record entry Swift does not print yet either; the map of decimals, which only the lanes that
+/// hold one serve (docs/adr/0162, D12); a chain whose parts place its entries by
 /// identity, which Rust alone prints (docs/adr/0199, D7; docs/adr/0229, D5), while every other
 /// chain that states which entries it admits Swift prints too (docs/adr/0229); a field aligned to
 /// a DMA burst, which only an
@@ -117,6 +118,11 @@ const REFUSED: &[(&str, &str)] = &[
         "../tests/forge/conformance/codec_cbor_composed/codec_cbor_payload_note.scxml",
         "CBOR entry 'note' holds `record:Note`, a type of the language whose record the printer \
          does not lower in a CBOR codec yet",
+    ),
+    (
+        "../tests/forge/conformance/codec_cbor_decimal/codec_cbor_decimal.scxml",
+        "the entry 'amount': `decimal(9, 2)`: a decimal is a type of the language, and the \
+         swift backend does not serve one",
     ),
     (
         "../tests/forge/resources/codec_chain_placed.scxml",

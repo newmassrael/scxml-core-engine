@@ -9,7 +9,7 @@
 // with the shortest heads (RFC 8949 §4.2.1). Its unit is rendered by
 // `forge::cbor_unit`.
 
-use crate::forge::encode_plan::{CborPlan, CborRecord, CborShape, CborUnion};
+use crate::forge::encode_plan::{CborItem, CborPlan, CborRecord, CborShape, CborUnion};
 use crate::forge::error::ForgeError;
 
 use crate::forge::import_context::ImportContext;
@@ -18,8 +18,8 @@ use crate::forge::model::{CborEntry, CodecModel, Measured, SceType};
 use crate::forge::storage_fields::rust_storage_field;
 use crate::forge::term::Term;
 use crate::forge::value_type::{
-    bytes_at_build, cbor_head_len, codec_cbor_max_len, codec_cbor_max_term, Composition, SizeError,
-    TypeEnv, TypeScope, ValueType,
+    bytes_at_build, cbor_head_len, codec_cbor_max_len, codec_cbor_max_term, Composition,
+    DecimalType, SizeError, TypeEnv, TypeScope, ValueType,
 };
 
 // ⚠ An entry's `name` is the backend's field identifier
@@ -119,14 +119,24 @@ pub fn unlowered_part(e: &CborEntry) -> Option<&ValueType> {
     (!printed).then_some(present)
 }
 
-/// Each entry of `plan` of a type the printers do not lower ([`unlowered_part`]),
-/// as the clause a printer's list of the forms it does not print names it by
-/// (docs/adr/0101, section 5.4), in declaration order; empty for a codec whose
-/// every entry they print.
-pub fn unlowered_forms(plan: &CborPlan<'_>) -> Vec<String> {
+/// Each entry of `plan` the printer of `lang` does not lower, as the clause its
+/// list of the forms it does not print names it by (docs/adr/0101, section 5.4),
+/// in the order the codec is refused: first each entry that reaches a decimal on
+/// a lane that serves none (docs/adr/0162, D12), then, where `lang` prints only
+/// the types of docs/adr/0085 Landing order step 3a
+/// ([`lowers_every_entry_type`]), each other entry of a type beyond them
+/// ([`unlowered_part`]). Empty for a codec it prints.
+pub fn unlowered_forms(plan: &CborPlan<'_>, lang: Language) -> Vec<String> {
+    let unserved = |item: &CborItem<'_>| unserved_decimal(&item.entry.id, &item.value, lang);
+    let past_step_3a = plan
+        .entries
+        .iter()
+        .filter(|item| !lowers_every_entry_type(lang) && unserved(item).is_none())
+        .filter_map(|item| unlowered_clause(item.entry));
     plan.entries
         .iter()
-        .filter_map(|item| unlowered_clause(item.entry))
+        .filter_map(unserved)
+        .chain(past_step_3a)
         .collect()
 }
 
@@ -223,6 +233,67 @@ pub fn refusal(lang: Language, m: &CodecModel) -> Option<String> {
     None
 }
 
+/// Why `lang` does not generate `m` for a decimal an entry reaches, at any
+/// depth and through a record or a union of another document, its types read in
+/// `scope`. `None` for a codec that reaches none. A decimal the codec's own
+/// entry spells is refused in the same words before its imports are read
+/// ([`crate::forge::decimal_lanes::refusal`]).
+pub fn decimal_unserved(m: &CodecModel, scope: &TypeScope, lang: Language) -> Option<String> {
+    m.cbor_entries
+        .iter()
+        .find_map(|e| unserved_decimal(&e.id, &CborShape::of(e.present_type(), scope), lang))
+}
+
+/// The clause that refuses the entry `id` of `shape` on `lang` for the first
+/// decimal it reaches: the lanes that serve one are
+/// [`crate::forge::codegen_matrix::DECIMAL_BACKENDS`] (docs/adr/0162, D12). `None`
+/// on such a lane, and for an entry that reaches none.
+fn unserved_decimal(id: &str, shape: &CborShape, lang: Language) -> Option<String> {
+    if crate::forge::codegen_matrix::DECIMAL_BACKENDS.contains(&lang) {
+        return None;
+    }
+    let decimal = first_decimal(shape)?.to_string();
+    let why = crate::forge::value_type::decimal_unserved_on(&decimal, lang);
+    Some(format!("the entry '{id}': {why}"))
+}
+
+/// The first decimal a value of `shape` holds, in the order its type writes
+/// them.
+fn first_decimal(shape: &CborShape) -> Option<DecimalType> {
+    let of_record = |record: &CborRecord| {
+        record
+            .fields
+            .iter()
+            .find_map(|field| first_decimal(&field.shape))
+    };
+    match shape {
+        CborShape::Decimal(decimal) => Some(*decimal),
+        CborShape::Record(record) => of_record(record),
+        CborShape::Union(union) => union
+            .cases
+            .iter()
+            .filter_map(|case| case.record.as_ref())
+            .find_map(of_record),
+        CborShape::List { elem, .. } | CborShape::Nullable(elem) => first_decimal(elem),
+        CborShape::Int { .. }
+        | CborShape::Float { .. }
+        | CborShape::Bool
+        | CborShape::Text { .. }
+        | CborShape::Bytes { .. }
+        | CborShape::Enum(_)
+        | CborShape::Unresolved { .. } => None,
+    }
+}
+
+/// What a printer of a lane that serves no decimal answers for one, which the
+/// compile refused before any printer reads the plan ([`decimal_unserved`]).
+pub fn decimal_unprinted(decimal: &DecimalType) -> ! {
+    unreachable!(
+        "`{decimal}` reached the printer of a lane that serves no decimal, which the compile \
+         refuses before any printer reads the plan (`cbor_codec::decimal_unserved`)"
+    )
+}
+
 /// Why a value an entry of `m` holds, at any depth, has no type a backend
 /// holds it in, its types read in `scope`, or `None` where every one has: an
 /// enum, a record or a union the codec's imports do not resolve, and a record
@@ -251,6 +322,7 @@ fn unheld(shape: &CborShape) -> Option<String> {
         CborShape::List { elem, .. } | CborShape::Nullable(elem) => unheld(elem),
         CborShape::Int { .. }
         | CborShape::Float { .. }
+        | CborShape::Decimal(_)
         | CborShape::Bool
         | CborShape::Text { .. }
         | CborShape::Bytes { .. }
@@ -294,6 +366,7 @@ pub fn reach_composites<'p>(shape: &'p CborShape, out: &mut Vec<CborComposite<'p
         CborShape::List { elem, .. } | CborShape::Nullable(elem) => reach_composites(elem, out),
         CborShape::Int { .. }
         | CborShape::Float { .. }
+        | CborShape::Decimal(_)
         | CborShape::Bool
         | CborShape::Text { .. }
         | CborShape::Bytes { .. }
@@ -335,6 +408,7 @@ fn holds_storage(shape: &CborShape) -> bool {
         CborShape::Union(union) => union_holds_storage(union),
         CborShape::Int { .. }
         | CborShape::Float { .. }
+        | CborShape::Decimal(_)
         | CborShape::Bool
         | CborShape::Enum(_)
         | CborShape::Unresolved { .. } => false,
@@ -437,13 +511,14 @@ pub fn record_field(ty: &ValueType) -> Option<(&'static str, Option<u32>)> {
 
 /// What an entry is on the wire, as the templates branch on it: a leaf by the
 /// kind of its value (`bool`, `text`, `bytes`, `bytes_exact`, `enum`, `uint`,
-/// and `int` and `float`, which only a printer of every shape meets), a list
+/// and `int`, `float` and `decimal`, which only a printer of every shape meets), a list
 /// of records as `record_list`, and any other list, a record and a union as
 /// `composed`, which only a printer of every shape meets: a codec that holds
 /// one is refused by name where the printer does not lower it ([`refusal`]).
 pub fn kind(entry: &CborEntry) -> &'static str {
     match entry.leaf_type() {
         None if record_list(entry).is_some() => "record_list",
+        None if entry.present_type().decimal().is_some() => "decimal",
         None => "composed",
         Some(SceType::Bool) => "bool",
         Some(SceType::String) => "text",

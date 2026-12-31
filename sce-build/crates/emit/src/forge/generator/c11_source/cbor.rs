@@ -176,6 +176,7 @@ fn can_refuse(shape: &CborShape) -> bool {
         CborShape::Int { .. } | CborShape::Float { .. } | CborShape::Bool | CborShape::Enum(_) => {
             false
         }
+        CborShape::Decimal(decimal) => cbor_codec::decimal_unprinted(decimal),
         CborShape::Unresolved { what } => unresolved(what),
     }
 }
@@ -359,6 +360,7 @@ impl Printer {
                     format!("if (!{null}) {{\n{}}}", indent(&present, 4)),
                 ])]
             }
+            CborShape::Decimal(decimal) => cbor_codec::decimal_unprinted(decimal),
             CborShape::Unresolved { what } => unresolved(what),
         }
     }
@@ -426,6 +428,7 @@ impl Printer {
                     indent(&element, 4)
                 )];
             }
+            CborShape::Decimal(decimal) => cbor_codec::decimal_unprinted(decimal),
             CborShape::Unresolved { what } => unresolved(what),
         };
         vec![checked(&call)]
@@ -481,6 +484,7 @@ impl Printer {
             | CborShape::Float { .. }
             | CborShape::Bool
             | CborShape::Enum(_) => Vec::new(),
+            CborShape::Decimal(decimal) => cbor_codec::decimal_unprinted(decimal),
             CborShape::Unresolved { what } => unresolved(what),
         }
     }

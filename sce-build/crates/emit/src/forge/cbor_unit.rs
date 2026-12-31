@@ -777,11 +777,11 @@ fn rust_context(
     ctx.insert("frame_read_cold".into(), m.frequency.is_per_link().into());
     if let Some(serde_json::Value::Array(entries)) = ctx.get_mut("entries") {
         for (entry, item) in entries.iter_mut().zip(&plan.entries) {
-            // A signed integer, a float, a list, a record and a union are read
-            // by the expression the plan's shape prints: a list, a record and a
+            // A signed integer, a float, a decimal, a list, a record and a union
+            // are read by the expression the plan's shape prints: a list, a record and a
             // union into the type a schema unit holds it in (section 5.3).
             match kind(item.entry) {
-                "int" | "float" => {
+                "int" | "float" | "decimal" => {
                     entry["decode_expr"] =
                         crate::forge::generator::rust_cbor_decode(&item.value, "&mut c").into();
                 }

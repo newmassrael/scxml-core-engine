@@ -53572,6 +53572,306 @@
         }
       ]
     },
+    "codec_cbor_decimal": {
+      "fixture": "CodecCborDecimal",
+      "signature": "(raw: &[u8]) <-> CBOR map of decimals (docs/adr/0162, D8)",
+      "description": "docs/adr/0162, D8 and docs/adr/0101, sections 2 and 3: a decimal as the decimal fraction 4([-S, c]) of its coefficient at its scale. The codec's map is an object of its present entries by id, a decimal its canonical text (docs/adr/0162, D9), and every other value as codec_cbor_composed writes it. `cases` hold every vector of D8, a scale past 24 and the largest value, whose length is the size the codec states; each of `variants` is another decimal fraction of a value of the type, with the bytes it is written as (`canonical`); `rejects` are refused by the name of their class, a bignum at an integer type among them. The bytes were computed by a CBOR writer that shares nothing with a lane. The documents are under tests/forge/conformance/codec_cbor_decimal/.",
+      "cases": [
+        {
+          "decoded": {},
+          "encoded": [160],
+          "note": "no entry: every decimal is optional"
+        },
+        {
+          "decoded": {"amount": "2.50"},
+          "encoded": [161, 0, 196, 130, 33, 24, 250],
+          "note": "the vector of docs/adr/0162, D8: amount 2.50 as c4 82 21 18 fa"
+        },
+        {
+          "decoded": {"amount": "-2.50"},
+          "encoded": [161, 0, 196, 130, 33, 56, 249],
+          "note": "the vector of docs/adr/0162, D8: amount -2.50 as c4 82 21 38 f9"
+        },
+        {
+          "decoded": {"amount": "0.00"},
+          "encoded": [161, 0, 196, 130, 33, 0],
+          "note": "the vector of docs/adr/0162, D8: amount 0.00 as c4 82 21 00"
+        },
+        {
+          "decoded": {"ratio": "95.0"},
+          "encoded": [161, 1, 196, 130, 32, 25, 3, 182],
+          "note": "the vector of docs/adr/0162, D8: ratio 95.0 as c4 82 20 19 03 b6"
+        },
+        {
+          "decoded": {"rate": "0.025"},
+          "encoded": [161, 2, 196, 130, 34, 24, 25],
+          "note": "the vector of docs/adr/0162, D8: rate 0.025 as c4 82 22 18 19"
+        },
+        {
+          "decoded": {"whole": "7"},
+          "encoded": [161, 3, 196, 130, 0, 7],
+          "note": "the vector of docs/adr/0162, D8: whole 7 as c4 82 00 07"
+        },
+        {
+          "decoded": {"wide": "18446744073709551615"},
+          "encoded": [161, 4, 196, 130, 0, 27, 255, 255, 255, 255, 255, 255, 255, 255],
+          "note": "the vector of docs/adr/0162, D8: wide 18446744073709551615 as c4 82 00 1b ff ff ff ff ff ff ff ff"
+        },
+        {
+          "decoded": {"wide": "18446744073709551616"},
+          "encoded": [161, 4, 196, 130, 0, 194, 73, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+          "note": "the vector of docs/adr/0162, D8: wide 18446744073709551616 as c4 82 00 c2 49 01 00 00 00 00 00 00 00 00"
+        },
+        {
+          "decoded": {"wide": "-18446744073709551616"},
+          "encoded": [161, 4, 196, 130, 0, 59, 255, 255, 255, 255, 255, 255, 255, 255],
+          "note": "the vector of docs/adr/0162, D8: wide -18446744073709551616 as c4 82 00 3b ff ff ff ff ff ff ff ff"
+        },
+        {
+          "decoded": {"wide": "-18446744073709551617"},
+          "encoded": [161, 4, 196, 130, 0, 195, 73, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+          "note": "the vector of docs/adr/0162, D8: wide -18446744073709551617 as c4 82 00 c3 49 01 00 00 00 00 00 00 00 00"
+        },
+        {
+          "decoded": {"most": "99999999999999999999999999999999999999"},
+          "encoded": [161, 5, 196, 130, 0, 194, 80, 75, 59, 76, 168, 90, 134, 196, 122, 9, 138, 34, 63, 255, 255, 255, 255],
+          "note": "the vector of docs/adr/0162, D8: most 99999999999999999999999999999999999999 as c4 82 00 c2 50 4b 3b 4c a8 5a 86 c4 7a 09 8a 22 3f ff ff ff ff"
+        },
+        {
+          "decoded": {"most": "-99999999999999999999999999999999999999"},
+          "encoded": [161, 5, 196, 130, 0, 195, 80, 75, 59, 76, 168, 90, 134, 196, 122, 9, 138, 34, 63, 255, 255, 255, 254],
+          "note": "the vector of docs/adr/0162, D8: most -99999999999999999999999999999999999999 as c4 82 00 c3 50 4b 3b 4c a8 5a 86 c4 7a 09 8a 22 3f ff ff ff fe"
+        },
+        {
+          "decoded": {"fine": "0.0000000000000000000000001"},
+          "encoded": [161, 6, 196, 130, 56, 24, 1],
+          "note": "a scale of 25, whose exponent takes a second byte: 38 18"
+        },
+        {
+          "decoded": {"amount": "-9999999.99", "ratio": "-999.9", "rate": "-99.999", "whole": "-99999", "wide": "-99999999999999999999", "most": "-99999999999999999999999999999999999999", "fine": "-9999999999999.9999999999999999999999999", "rates": ["-99.999", "-99.999", "-99.999"], "line": {"price": "-9999999.99", "weight": "-999999.999", "fee": "-999.99"}, "charge": {"priced": {"price": "-9999999.99", "weight": "-999999.999", "fee": "-999.99"}}, "count": "-9223372036854775808"},
+          "encoded": [171, 0, 196, 130, 33, 58, 59, 154, 201, 254, 1, 196, 130, 32, 57, 39, 14, 2, 196, 130, 34, 58, 0, 1, 134, 158, 3, 196, 130, 0, 58, 0, 1, 134, 158, 4, 196, 130, 0, 195, 73, 5, 107, 199, 94, 45, 99, 15, 255, 254, 5, 196, 130, 0, 195, 80, 75, 59, 76, 168, 90, 134, 196, 122, 9, 138, 34, 63, 255, 255, 255, 254, 6, 196, 130, 56, 24, 195, 80, 75, 59, 76, 168, 90, 134, 196, 122, 9, 138, 34, 63, 255, 255, 255, 254, 7, 131, 196, 130, 34, 58, 0, 1, 134, 158, 196, 130, 34, 58, 0, 1, 134, 158, 196, 130, 34, 58, 0, 1, 134, 158, 8, 163, 99, 102, 101, 101, 196, 130, 33, 58, 0, 1, 134, 158, 101, 112, 114, 105, 99, 101, 196, 130, 33, 58, 59, 154, 201, 254, 102, 119, 101, 105, 103, 104, 116, 196, 130, 34, 58, 59, 154, 201, 254, 9, 161, 102, 112, 114, 105, 99, 101, 100, 163, 99, 102, 101, 101, 196, 130, 33, 58, 0, 1, 134, 158, 101, 112, 114, 105, 99, 101, 196, 130, 33, 58, 59, 154, 201, 254, 102, 119, 101, 105, 103, 104, 116, 196, 130, 34, 58, 59, 154, 201, 254, 10, 59, 127, 255, 255, 255, 255, 255, 255, 255],
+          "note": "the largest value: every decimal at its most digits, at every place, and the size of the codec"
+        },
+        {
+          "decoded": {"rates": ["0.025", null, "-1.000"], "line": {"price": "2.50", "fee": "0.00"}, "charge": {"waived": {}}},
+          "encoded": [163, 7, 131, 196, 130, 34, 24, 25, 246, 196, 130, 34, 57, 3, 231, 8, 162, 99, 102, 101, 101, 196, 130, 33, 0, 101, 112, 114, 105, 99, 101, 196, 130, 33, 24, 250, 9, 161, 102, 119, 97, 105, 118, 101, 100, 160],
+          "note": "a list of a decimal, an absent one and a decimal; a record whose optional decimal is absent; the case of no record"
+        }
+      ],
+      "variants": [
+        {
+          "why": "amount: the exponent -1 for the scale 2: 4([-1, 25])",
+          "decoded": {"amount": "2.50"},
+          "encoded": [161, 0, 196, 130, 32, 24, 25],
+          "canonical": [161, 0, 196, 130, 33, 24, 250]
+        },
+        {
+          "why": "amount: the exponent -3 for the scale 2: 4([-3, 2500])",
+          "decoded": {"amount": "2.50"},
+          "encoded": [161, 0, 196, 130, 34, 25, 9, 196],
+          "canonical": [161, 0, 196, 130, 33, 24, 250]
+        },
+        {
+          "why": "whole: an exponent above zero: 4([2, 7])",
+          "decoded": {"whole": "700"},
+          "encoded": [161, 3, 196, 130, 2, 7],
+          "canonical": [161, 3, 196, 130, 0, 25, 2, 188]
+        },
+        {
+          "why": "amount: tag 4 in a two-byte head",
+          "decoded": {"amount": "2.50"},
+          "encoded": [161, 0, 216, 4, 130, 33, 24, 250],
+          "canonical": [161, 0, 196, 130, 33, 24, 250]
+        },
+        {
+          "why": "amount: a mantissa within 64 bits as a bignum, its tag in a two-byte head",
+          "decoded": {"amount": "2.50"},
+          "encoded": [161, 0, 196, 130, 33, 216, 2, 65, 250],
+          "canonical": [161, 0, 196, 130, 33, 24, 250]
+        },
+        {
+          "why": "amount: a bignum's leading zero byte",
+          "decoded": {"amount": "2.50"},
+          "encoded": [161, 0, 196, 130, 33, 194, 66, 0, 250],
+          "canonical": [161, 0, 196, 130, 33, 24, 250]
+        },
+        {
+          "why": "amount: a bignum of twenty bytes, nineteen of them zero",
+          "decoded": {"amount": "2.50"},
+          "encoded": [161, 0, 196, 130, 33, 194, 84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 250],
+          "canonical": [161, 0, 196, 130, 33, 24, 250]
+        },
+        {
+          "why": "amount: a negative mantissa within 64 bits as a bignum of tag 3",
+          "decoded": {"amount": "-2.50"},
+          "encoded": [161, 0, 196, 130, 33, 195, 65, 249],
+          "canonical": [161, 0, 196, 130, 33, 56, 249]
+        },
+        {
+          "why": "amount: an empty bignum, which is zero",
+          "decoded": {"amount": "0.00"},
+          "encoded": [161, 0, 196, 130, 33, 194, 64],
+          "canonical": [161, 0, 196, 130, 33, 0]
+        },
+        {
+          "why": "amount: the exponent and the mantissa in longer heads",
+          "decoded": {"amount": "2.50"},
+          "encoded": [161, 0, 196, 130, 56, 1, 26, 0, 0, 0, 250],
+          "canonical": [161, 0, 196, 130, 33, 24, 250]
+        },
+        {
+          "why": "amount: the array of two in a two-byte head",
+          "decoded": {"amount": "2.50"},
+          "encoded": [161, 0, 196, 152, 2, 33, 24, 250],
+          "canonical": [161, 0, 196, 130, 33, 24, 250]
+        },
+        {
+          "why": "amount: a zero whose exponent is the least a head holds",
+          "decoded": {"amount": "0.00"},
+          "encoded": [161, 0, 196, 130, 59, 255, 255, 255, 255, 255, 255, 255, 255, 0],
+          "canonical": [161, 0, 196, 130, 33, 0]
+        },
+        {
+          "why": "amount: a zero whose exponent is the greatest a head holds",
+          "decoded": {"amount": "0.00"},
+          "encoded": [161, 0, 196, 130, 27, 255, 255, 255, 255, 255, 255, 255, 255, 0],
+          "canonical": [161, 0, 196, 130, 33, 0]
+        },
+        {
+          "why": "line: a map of the schema's first revision, which has no fee, whose default is 0.50",
+          "decoded": {"line": {"price": "2.50", "fee": "0.50"}},
+          "encoded": [161, 8, 161, 101, 112, 114, 105, 99, 101, 196, 130, 33, 24, 250],
+          "canonical": [161, 8, 162, 99, 102, 101, 101, 196, 130, 33, 24, 50, 101, 112, 114, 105, 99, 101, 196, 130, 33, 24, 250]
+        }
+      ],
+      "rejects": [
+        {
+          "why": "amount: a bare integer",
+          "encoded": [161, 0, 24, 250],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: a float",
+          "encoded": [161, 0, 249, 65, 0],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: the text of the number",
+          "encoded": [161, 0, 100, 50, 46, 53, 48],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: a bigfloat, tag 5",
+          "encoded": [161, 0, 197, 130, 33, 24, 250],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: a bignum with no decimal fraction around it",
+          "encoded": [161, 0, 194, 65, 250],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: a tag 4 over an integer",
+          "encoded": [161, 0, 196, 24, 250],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: a tag 4 over an array of one",
+          "encoded": [161, 0, 196, 129, 33],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: a tag 4 over an array of three",
+          "encoded": [161, 0, 196, 131, 33, 24, 250, 0],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: an exponent that is a bignum",
+          "encoded": [161, 0, 196, 130, 195, 64, 24, 250],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: a mantissa that is a text",
+          "encoded": [161, 0, 196, 130, 33, 99, 50, 53, 48],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: a mantissa that is a decimal fraction",
+          "encoded": [161, 0, 196, 130, 33, 196, 130, 33, 24, 250],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: a bignum over an integer",
+          "encoded": [161, 0, 196, 130, 33, 194, 24, 250],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "amount: a third fraction digit that is not zero: 4([-3, 2505])",
+          "encoded": [161, 0, 196, 130, 34, 25, 9, 201],
+          "error": "cbor-out-of-range"
+        },
+        {
+          "why": "amount: a magnitude past the precision: 4([-2, 1000000000])",
+          "encoded": [161, 0, 196, 130, 33, 26, 59, 154, 202, 0],
+          "error": "cbor-out-of-range"
+        },
+        {
+          "why": "amount: a magnitude past the precision through the exponent: 4([7, 1])",
+          "encoded": [161, 0, 196, 130, 7, 1],
+          "error": "cbor-out-of-range"
+        },
+        {
+          "why": "most: 10^38, a digit past the most a type holds",
+          "encoded": [161, 5, 196, 130, 0, 194, 80, 75, 59, 76, 168, 90, 134, 196, 122, 9, 138, 34, 64, 0, 0, 0, 0],
+          "error": "cbor-out-of-range"
+        },
+        {
+          "why": "most: a mantissa of 2^127, past 128 bits in two's complement",
+          "encoded": [161, 5, 196, 130, 0, 194, 80, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          "error": "cbor-out-of-range"
+        },
+        {
+          "why": "most: a mantissa of seventeen bytes",
+          "encoded": [161, 5, 196, 130, 0, 194, 81, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          "error": "cbor-out-of-range"
+        },
+        {
+          "why": "amount: a number that is not zero at an exponent past 38",
+          "encoded": [161, 0, 196, 130, 24, 100, 1],
+          "error": "cbor-out-of-range"
+        },
+        {
+          "why": "amount: a number that is not zero at an exponent below -40",
+          "encoded": [161, 0, 196, 130, 56, 100, 1],
+          "error": "cbor-out-of-range"
+        },
+        {
+          "why": "amount: a mantissa cut short",
+          "encoded": [161, 0, 196, 130, 33, 25, 9],
+          "error": "need-more-bytes"
+        },
+        {
+          "why": "amount: an indefinite-length array",
+          "encoded": [161, 0, 196, 159, 33, 24, 250, 255],
+          "error": "cbor-malformed"
+        },
+        {
+          "why": "rates: a decimal of a list past its precision: 4([-3, 100000])",
+          "encoded": [161, 7, 129, 196, 130, 34, 26, 0, 1, 134, 160],
+          "error": "cbor-out-of-range"
+        },
+        {
+          "why": "count: a bignum where an integer type stands",
+          "encoded": [161, 10, 194, 65, 5],
+          "error": "cbor-wrong-type"
+        },
+        {
+          "why": "count: a decimal fraction where an integer type stands",
+          "encoded": [161, 10, 196, 130, 0, 5],
+          "error": "cbor-wrong-type"
+        }
+      ]
+    },
     "codec_cbor_payload_record": {
       "description": "docs/adr/0109, D9 (a record signed by name) and docs/adr/0101, section 2: each record's deterministic CBOR, which the runtimes' record codecs (sce_rust_runtime::record_cbor, common/RecordCbor.h) write from `payload` under `description` and read back to it, and which the codec ADR 0101 prints for a map of the record under key 0 (`codec`, beside this file's other composed codecs in codec_cbor_composed/) writes as the value after `a1 00` and reads back. `payload` is the record's JSON as a machine writes it: an integer of 64 bits the text of its digits, a byte string its Latin-1 text, an enum the name of its variant, an absent optional `null`, a union its tag beside the case's fields. Each `description` is the build's for the record (payload_record::describe), held so by sce-build/tests/the_standard_host_features_are_one_set.rs. The bytes were computed by a CBOR writer that shares nothing with either lane, whose first case reproduces the note of tests/host_features/payload_record_cross_language.json.",
       "records": {

@@ -1410,6 +1410,7 @@ fn out_of_range(shape: &CborShape, place: &str, field: bool) -> Option<String> {
         }),
         CborShape::Int { .. }
         | CborShape::Float { .. }
+        | CborShape::Decimal(_)
         | CborShape::Bool
         | CborShape::Text { .. }
         | CborShape::Bytes { .. }

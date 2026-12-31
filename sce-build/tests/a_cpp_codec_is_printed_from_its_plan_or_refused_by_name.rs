@@ -321,14 +321,21 @@ const REFUSED: &[(&str, &str)] = &[];
 /// The codecs of the repository outside the resources that the C++ backend
 /// refuses, by path from `sce-build`, each with the clause it is refused by, in
 /// order: the text codecs a grammar reads ([`TEXT_CODEC`]), which only the
-/// lanes that print a grammar's reader serve. The C++ printer prints a CBOR
-/// entry of every type of the language (docs/adr/0101, Landing order step 4b),
-/// the map of every constructor (`codec_cbor_composed`) among them.
+/// lanes that print a grammar's reader serve, and the map of decimals, which
+/// only the lanes that hold one do (docs/adr/0162, D12). The C++ printer prints
+/// a CBOR entry of every other type of the language (docs/adr/0101, Landing
+/// order step 4b), the map of every constructor (`codec_cbor_composed`) among
+/// them.
 const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
     ("../stdlib/scim/scim_count_text.scxml", TEXT_CODEC),
     ("../stdlib/scim/scim_filter_text.scxml", TEXT_CODEC),
     ("../stdlib/scim/scim_names_text.scxml", TEXT_CODEC),
     ("../stdlib/scim/scim_path_text.scxml", TEXT_CODEC),
+    (
+        "../tests/forge/conformance/codec_cbor_decimal/codec_cbor_decimal.scxml",
+        "the entry 'amount': `decimal(9, 2)`: a decimal is a type of the language, and the \
+         cpp backend does not serve one; the lanes that serve one are rust (docs/adr/0162, D12)",
+    ),
     (
         "tests/fixtures/formal_properties/lift_release_text.scxml",
         TEXT_CODEC,
