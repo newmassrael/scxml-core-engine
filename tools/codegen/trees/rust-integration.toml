@@ -115,7 +115,10 @@ keep = ["*.rs"]
 # that ends, a shallow and a deep <history> restored, and a <history> inside
 # a region whose default transition has content. Two keep their delayed sends in
 # slots of the machine's own and two ask `In()` (docs/adr/0168, the amendment
-# of 2026-12-17). Only the Rust backend prints that body, so no document here
+# of 2026-12-17). Two are written for what a machine at rest is put down as
+# (docs/adr/0252): the bench rig is two regions, flags and counts whose effects
+# are duties, and the door's minder holds a value of each width beside a turn it
+# samples. Only the Rust backend prints that body, so no document here
 # is a stem of the seven channels; they sit with the other documents of their
 # class in tests/integration/static_class.
 [[generation]]
@@ -155,6 +158,8 @@ each = { list = [
     "lease_and_beat",
     "in_ladder",
     "in_beside_data",
+    "bench_rig",
+    "door_minder",
 ], as = "document" }
 arguments = ["generate", "tests/integration/static_class/{document}.scxml", "-l", "rust", "-o", "{out}", "--children"]
 place = "backends/rust/tests/src/integration/{document}"

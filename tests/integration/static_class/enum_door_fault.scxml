@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  What is wrong with the door of door_minder.scxml. The values are not the
+  variants' positions, so a value put down by one and taken up by the other
+  would be another fault.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum"
+       name="enum_door_fault"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="sound" value="2"/>
+      <sce:variant name="left_open" value="5"/>
+      <sce:variant name="stuck" value="7"/>
+    </data>
+  </datamodel>
+</scxml>

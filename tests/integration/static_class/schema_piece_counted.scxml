@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The payload of `piece.counted`, the event the bench rig (bench_rig.scxml)
+  takes with data: what the piece weighs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       name="piece_counted_schema"
+       sce:kind="event-schema"
+       sce:event-name="piece.counted">
+  <datamodel>
+    <data id="weight" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

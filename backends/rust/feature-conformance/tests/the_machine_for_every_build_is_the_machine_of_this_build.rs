@@ -17,7 +17,7 @@
 
 use sce_feature_conformance::{lifted, variant};
 use sce_rust_runtime::saved_state::SavedState;
-use sce_rust_runtime::{Engine, SceClock, StatePolicy};
+use sce_rust_runtime::{Engine, NotAtRest, SceClock, StatePolicy};
 
 /// Every event name either machine knows, and one neither does: a name a build
 /// does not hold is discarded by both.
@@ -73,6 +73,43 @@ macro_rules! observe {
     }};
 }
 
+/// The state the machine of `$module` printed as its own transition body ends a
+/// run of events in, what it asked its host to do, and whether it ended; put
+/// down as its small value and taken up again before every event it is at rest
+/// for (docs/adr/0252) where `$put_down`.
+macro_rules! run_compiled {
+    ($module:ident, $sequence:expr, $put_down:expr) => {{
+        use $module as machine;
+        type Host = machine::RecordingSessionActions;
+        type Policy = machine::SessionPolicy<Host>;
+        let mut run = machine::SessionMachine::<Host>::new(Policy::new(Host::default()));
+        let Ok(()) = run.initialize();
+        let mut calls: Vec<String> = Vec::new();
+        for name in $sequence {
+            if $put_down {
+                match run.held() {
+                    Ok(held) => {
+                        let recorded = run.actions().calls().iter();
+                        calls.extend(recorded.map(|call| format!("{call:?}")));
+                        run = machine::SessionMachine::from_held(held, Host::default());
+                    }
+                    Err(refused) => assert_eq!(refused, NotAtRest::Ended),
+                }
+            }
+            if let Some(event) = Policy::get_event_from_name(name) {
+                run.process_event(event);
+            }
+        }
+        let recorded = run.actions().calls().iter();
+        calls.extend(recorded.map(|call| format!("{call:?}")));
+        (
+            Policy::get_state_name(run.get_current_state()),
+            calls,
+            run.terminal_state().map(Policy::get_state_name),
+        )
+    }};
+}
+
 /// Every sequence of up to `length` events, the empty one included.
 fn sequences(length: usize) -> Vec<Vec<&'static str>> {
     let mut all = vec![Vec::new()];
@@ -118,6 +155,37 @@ fn every_run_of_events_is_observed_alike() {
             .any(|sequence| !observe!(variant, sequence.iter().copied()).calls.is_empty()),
         "no run called the host"
     );
+}
+
+/// What a machine at rest is put down as is laid out for the states this build
+/// holds: the machine for every build, put down before each event, runs as this
+/// build's own does that never is (docs/adr/0252).
+#[test]
+fn a_machine_put_down_between_events_is_this_builds() {
+    for sequence in &sequences(4) {
+        let events = || sequence.iter().copied();
+        let alone = run_compiled!(variant, events(), false);
+        assert_eq!(run_compiled!(lifted, events(), true), alone, "{sequence:?}");
+        assert_eq!(alone.1, observe!(variant, events()).calls, "{sequence:?}");
+    }
+    assert_eq!(
+        lifted::SESSION_HELD_BYTES,
+        variant::SESSION_HELD_BYTES,
+        "both lay out this build's states"
+    );
+}
+
+/// The constant first value stands in the builds whose first entry does no
+/// work: the machine starts in `probe`, which has no content, only where
+/// `session-unicast` is on, and in `idle`, which calls the host, where it is
+/// off.
+#[cfg(feature = "session-unicast")]
+#[test]
+fn the_constant_first_value_is_this_builds() {
+    use lifted::{RecordingSessionActions, SessionHeld, SessionMachine, SessionPolicy};
+    let mut run = SessionMachine::new(SessionPolicy::new(RecordingSessionActions::default()));
+    let Ok(()) = run.initialize();
+    assert_eq!(run.held(), Ok(SessionHeld::INITIAL));
 }
 
 /// The features this build turns on, sorted: the configuration a saved state

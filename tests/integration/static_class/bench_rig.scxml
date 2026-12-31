@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine of the compiled class whose state between two events is a few bits
+  (docs/adr/0252): two regions under one <parallel>, of three and of four
+  atomic states, nine bools and two uint8s. Its regions tell each other what
+  they did by raised events, a guard and an eventless transition read its data,
+  one event carries a typed payload, and its effects are duties, a chute and a
+  motor each given back as the state that took it is left. It keeps no time,
+  invokes nothing and never ends.
+
+  Its first entry runs no content, raises nothing and enables no eventless
+  transition, so what it leaves is a constant. A lone <parallel> child of the
+  <scxml> element is always active and takes no bit.
+
+  Every expression is of the static data model and cannot fail: the counts
+  saturate.
+
+  Held by backends/rust/tests/tests/a_machine_at_rest_is_put_down_and_taken_up.rs
+  and backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drive the printed body, put down and taken up after every call and kept,
+  and Engine<P> side by side with the same events and data.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="bench_rig"
+       initial="rig"
+       datamodel="sce-static">
+  <sce:import kind="event-schema" src="schema_piece_counted.scxml" as="PieceCounted"/>
+  <datamodel>
+    <data id="powered" sce:type="bool" expr="false"/>
+    <data id="covered" sce:type="bool" expr="false"/>
+    <data id="armed" sce:type="bool" expr="false"/>
+    <data id="loaded" sce:type="bool" expr="false"/>
+    <data id="jammed" sce:type="bool" expr="false"/>
+    <data id="paused" sce:type="bool" expr="false"/>
+    <data id="warned" sce:type="bool" expr="false"/>
+    <data id="latched" sce:type="bool" expr="true"/>
+    <data id="attention" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="pieces" sce:type="uint8" expr="0"/>
+    <data id="faults" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <parallel id="rig">
+    <transition event="power.on">
+      <assign location="powered" expr="true"/>
+      <assign location="armed" expr="covered"/>
+    </transition>
+    <transition event="power.off">
+      <assign location="powered" expr="false"/>
+      <assign location="armed" expr="false"/>
+    </transition>
+    <transition event="cover.close">
+      <assign location="covered" expr="true"/>
+      <assign location="latched" expr="powered"/>
+    </transition>
+    <state id="feeder" initial="parked">
+      <state id="parked">
+        <transition event="load" cond="!jammed" target="loading"/>
+      </state>
+      <state id="loading">
+        <onentry>
+          <sce:action name="open_chute" effect="duty" released-by="close_chute"/>
+        </onentry>
+        <onexit>
+          <sce:action name="close_chute" effect="duty"/>
+        </onexit>
+        <transition cond="loaded" target="running"/>
+        <transition event="piece.counted" cond="_event.data.weight &gt; 0">
+          <assign location="loaded" expr="true"/>
+        </transition>
+        <transition event="cover.open" target="parked">
+          <assign location="covered" expr="false"/>
+          <assign location="latched" expr="false"/>
+        </transition>
+      </state>
+      <state id="running">
+        <onentry>
+          <sce:action name="start_motor" effect="duty" released-by="stop_motor"/>
+          <raise event="feeder.running"/>
+        </onentry>
+        <onexit>
+          <sce:action name="stop_motor" effect="duty"/>
+        </onexit>
+        <transition event="piece.counted" cond="_event.data.weight &gt; 200" target="parked">
+          <assign location="jammed" expr="true"/>
+          <assign location="loaded" expr="false"/>
+          <assign location="faults" expr="saturatingAdd(faults, 1)"/>
+          <raise event="feeder.jammed"/>
+        </transition>
+        <transition event="piece.counted">
+          <assign location="pieces" expr="saturatingAdd(pieces, 1)"/>
+        </transition>
+        <transition event="pause" cond="!paused">
+          <assign location="paused" expr="true"/>
+          <raise event="feeder.paused"/>
+        </transition>
+        <transition event="pause">
+          <assign location="paused" expr="false"/>
+          <raise event="feeder.running"/>
+        </transition>
+        <transition event="cover.open" target="parked">
+          <assign location="covered" expr="false"/>
+          <assign location="latched" expr="false"/>
+          <assign location="loaded" expr="false"/>
+          <assign location="paused" expr="false"/>
+          <raise event="feeder.stopped"/>
+        </transition>
+      </state>
+    </state>
+    <state id="lamp" initial="dark">
+      <state id="dark">
+        <transition event="feeder.running" target="green"/>
+      </state>
+      <state id="green">
+        <transition event="feeder.paused" target="amber"/>
+        <transition event="feeder.jammed" target="red"/>
+        <transition event="feeder.stopped" target="dark"/>
+      </state>
+      <state id="amber">
+        <transition event="feeder.running" target="green"/>
+        <transition event="feeder.jammed" target="red"/>
+        <transition event="feeder.stopped" target="dark"/>
+      </state>
+      <state id="red">
+        <onentry>
+          <sce:action name="sound_alarm" effect="duty"/>
+          <assign location="attention" expr="true"/>
+          <assign location="warned" expr="armed || pieces &gt; 0"/>
+        </onentry>
+        <transition event="clear" target="dark">
+          <assign location="jammed" expr="false"/>
+          <assign location="paused" expr="false"/>
+          <assign location="attention" expr="warned &amp;&amp; latched"/>
+        </transition>
+      </state>
+    </state>
+  </parallel>
+</scxml>

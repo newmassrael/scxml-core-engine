@@ -129,6 +129,13 @@
 //! with the records of what it is told at
 //! `tests/integration/revoking/doorkeeper.scxml`, and
 //! `tests/a_revocation_reaches_the_processor_its_host_serves.rs` runs it.
+//!
+//! `bench_rig` and `door_minder` are the forty-fifth and forty-sixth, documents
+//! of the compiled class whose machine at rest is a small value
+//! (docs/adr/0252). They live with the others of their class;
+//! `tests/a_machine_at_rest_is_put_down_and_taken_up.rs` holds what the value
+//! is, and `tests/a_compiled_machine_runs_as_its_engine_does.rs` drives both
+//! forms, and the machine put down and taken up after every call.
 
 // One module per directory the tree placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so

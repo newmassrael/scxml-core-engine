@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine of the compiled class that reads its turn, an input and the turn's
+  instant, and arms nothing, so what stands between two events of it is its
+  state and its data alone (docs/adr/0252). It has one path of states and a
+  variable of each width a value put down is written in: an unsigned and a
+  signed integer, a floating-point number, an enum, an optional number and an
+  optional enum, the one present and the other absent at the start. `visits` is
+  not published. `chill` starts negative.
+
+  Its first entry does no work, so what it leaves is a constant. Every
+  expression is of the static data model and cannot fail.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body, put down and taken up after every call and
+  kept, and Engine<P> side by side on one manual clock, and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="door_minder"
+       initial="shut"
+       datamodel="sce-static">
+  <sce:import kind="enum" src="enum_door_fault.scxml" as="DoorFault"/>
+  <datamodel>
+    <data id="open" sce:type="bool" sce:direction="in"/>
+    <data id="opened_at" sce:type="uint64" expr="0" sce:direction="out"/>
+    <data id="chill" sce:type="int16" expr="-300" sce:direction="out"/>
+    <data id="share" sce:type="float64" expr="0.5" sce:direction="out"/>
+    <data id="fault" sce:type="enum:DoorFault" expr="DoorFault.sound" sce:direction="out"/>
+    <data id="grace" sce:type="optional&lt;uint8&gt;" expr="2" sce:direction="out"/>
+    <data id="last_fault" sce:type="optional&lt;enum:DoorFault&gt;" expr="null" sce:direction="out"/>
+    <data id="visits" sce:type="uint16" expr="0"/>
+  </datamodel>
+  <state id="shut">
+    <transition event="check" cond="open" target="ajar">
+      <assign location="opened_at" expr="_x.now_ms"/>
+      <assign location="visits" expr="saturatingAdd(visits, 1)"/>
+      <assign location="chill" expr="1200"/>
+    </transition>
+    <transition event="retire" cond="visits &gt; 1" target="retired"/>
+  </state>
+  <state id="ajar">
+    <transition event="check" cond="!open" target="shut">
+      <assign location="fault" expr="DoorFault.sound"/>
+      <assign location="grace" expr="null"/>
+      <assign location="share" expr="0.25"/>
+      <assign location="chill" expr="-1"/>
+      <sce:action name="note_shut" effect="notice"/>
+    </transition>
+    <transition event="check" cond="saturatingSub(_x.now_ms, opened_at) &gt;= 100">
+      <assign location="fault" expr="DoorFault.left_open"/>
+      <assign location="last_fault" expr="DoorFault.left_open"/>
+      <assign location="grace" expr="9"/>
+      <sce:action name="complain" effect="notice"/>
+    </transition>
+    <transition event="push">
+      <assign location="fault" expr="DoorFault.stuck"/>
+      <assign location="last_fault" expr="DoorFault.stuck"/>
+      <assign location="share" expr="1.5"/>
+    </transition>
+    <transition event="retire" target="retired"/>
+  </state>
+  <final id="retired"/>
+</scxml>

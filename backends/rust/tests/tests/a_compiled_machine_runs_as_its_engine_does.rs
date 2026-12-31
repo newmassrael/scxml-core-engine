@@ -21,6 +21,14 @@
 // walk and the seeded runs must show what they showed of the machine that
 // owns its host, call for call.
 //
+// A document whose machine at rest is a small value (`<Machine>Held`,
+// docs/adr/0252) is driven once more, the machine put down after every call and
+// taken up before the next, against the engine that is never put down. The two
+// must show the same after every call, the counts of the machines let go taken
+// together with those of the one that is there; each published variable must read
+// the same from the value as from the policy; and a machine that is not started,
+// is stopped or has ended must say which.
+//
 // The documents: the consumer-shaped session of the class, whose every effect
 // is a host call, the flat and nested lifecycles of integration_resources,
 // which reach the selection rules with no content at all, and two scouting
@@ -111,6 +119,11 @@
 // active states, by which the walk over every reachable pair tells two
 // configurations with one current state apart.
 //
+// Two documents are written for the machine put down (docs/adr/0252): a bench rig
+// of two regions, flags and counts, whose effects are duties, driven as the
+// machine that owns a performing host; and a door's minder with a value of each
+// width, which reads an input and the turn's instant and arms nothing.
+//
 // Fixtures: tests/integration/static_class/{reactive_session,payload_scout,
 // payload_scout_answered,lease_keeper,lease_ranged,keep_alive,settle_timer,
 // eventless_chain,raise_in_turn,eventless_raise,eventless_after_raise,
@@ -119,7 +132,7 @@
 // invoke_talk,invoke_order,invoke_argument_fails,regions_step_together,
 // region_preempts_leaving,parallel_completes,history_restores,
 // history_in_region,due_slots,lease_and_beat,in_ladder,
-// in_beside_data}.scxml and
+// in_beside_data,bench_rig,door_minder}.scxml and
 // integration_resources/{flat_lifecycle,nested_lifecycle,
 // late_tick_honours_cancel}/*.scxml.
 //
@@ -131,14 +144,21 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::compiled::LentHost;
-use sce_rust_runtime::{Engine, MachineForm, RangedU64, SceClock, StatePolicy, TransitionTaken};
+use sce_rust_runtime::{
+    ActionRealization, Engine, MachineForm, NotAtRest, RangedU64, SceClock, StatePolicy,
+    TransitionTaken,
+};
+use sce_rust_tests::integration::bench_rig::{
+    BenchRigActions, BenchRigHeld, BenchRigInject, BenchRigMachine, BenchRigPieceCountedRef,
+    BenchRigPolicy, BenchRigState, BENCH_RIG_FORM,
+};
 use sce_rust_tests::integration::done_chain::{
-    DoneChainActionsCall, DoneChainMachine, DoneChainPolicy, DoneChainRun, DoneChainState,
-    RecordingDoneChainActions, DONE_CHAIN_FORM,
+    DoneChainActionsCall, DoneChainHeld, DoneChainMachine, DoneChainPolicy, DoneChainRun,
+    DoneChainState, RecordingDoneChainActions, DONE_CHAIN_FORM,
 };
 use sce_rust_tests::integration::done_data_fails::DONE_DATA_FAILS_FORM;
 use sce_rust_tests::integration::done_in_order::{
-    DoneInOrderActionsCall, DoneInOrderMachine, DoneInOrderPolicy, DoneInOrderRun,
+    DoneInOrderActionsCall, DoneInOrderHeld, DoneInOrderMachine, DoneInOrderPolicy, DoneInOrderRun,
     DoneInOrderState, RecordingDoneInOrderActions, DONE_IN_ORDER_FORM,
 };
 use sce_rust_tests::integration::done_nested_data::{
@@ -149,43 +169,50 @@ use sce_rust_tests::integration::done_top_data::{
     DoneTopDataActionsCall, DoneTopDataMachine, DoneTopDataPolicy, DoneTopDataRun,
     DoneTopDataState, RecordingDoneTopDataActions, DONE_TOP_DATA_FORM,
 };
+use sce_rust_tests::integration::door_minder::{
+    DoorMinderActions, DoorMinderDoorFaultEnum as DoorFault, DoorMinderHeld, DoorMinderMachine,
+    DoorMinderPolicy, DoorMinderRun, DoorMinderState, DOOR_MINDER_FORM,
+};
 use sce_rust_tests::integration::due_slots::{
     DueSlotsActionsCall, DueSlotsMachine, DueSlotsPolicy, DueSlotsRun, DueSlotsState,
     RecordingDueSlotsActions, DUE_SLOTS_DUE_SLOTS, DUE_SLOTS_FORM,
 };
 use sce_rust_tests::integration::eventless_after_raise::{
-    EventlessAfterRaiseActionsCall, EventlessAfterRaiseMachine, EventlessAfterRaisePolicy,
-    EventlessAfterRaiseRun, EventlessAfterRaiseState, RecordingEventlessAfterRaiseActions,
-    EVENTLESS_AFTER_RAISE_FORM,
+    EventlessAfterRaiseActionsCall, EventlessAfterRaiseHeld, EventlessAfterRaiseMachine,
+    EventlessAfterRaisePolicy, EventlessAfterRaiseRun, EventlessAfterRaiseState,
+    RecordingEventlessAfterRaiseActions, EVENTLESS_AFTER_RAISE_FORM,
 };
 use sce_rust_tests::integration::eventless_budget::{
     EventlessBudgetMachine, EventlessBudgetPolicy, EventlessBudgetState, EVENTLESS_BUDGET_FORM,
 };
 use sce_rust_tests::integration::eventless_chain::{
-    EventlessChainActionsCall, EventlessChainMachine, EventlessChainPolicy, EventlessChainRun,
-    EventlessChainState, RecordingEventlessChainActions, EVENTLESS_CHAIN_FORM,
+    EventlessChainActionsCall, EventlessChainHeld, EventlessChainMachine, EventlessChainPolicy,
+    EventlessChainRun, EventlessChainState, RecordingEventlessChainActions, EVENTLESS_CHAIN_FORM,
 };
 use sce_rust_tests::integration::eventless_macrostep_is_bounded::EVENTLESS_MACROSTEP_IS_BOUNDED_FORM;
 use sce_rust_tests::integration::eventless_raise::{
-    EventlessRaiseActionsCall, EventlessRaiseMachine, EventlessRaisePolicy, EventlessRaiseRun,
-    EventlessRaiseState, RecordingEventlessRaiseActions, EVENTLESS_RAISE_FORM,
+    EventlessRaiseActionsCall, EventlessRaiseHeld, EventlessRaiseMachine, EventlessRaisePolicy,
+    EventlessRaiseRun, EventlessRaiseState, RecordingEventlessRaiseActions, EVENTLESS_RAISE_FORM,
 };
 use sce_rust_tests::integration::flat_lifecycle::{
-    FlatLifecycleMachine, FlatLifecyclePolicy, FLAT_LIFECYCLE_FORM,
+    FlatLifecycleHeld, FlatLifecycleMachine, FlatLifecyclePolicy, FLAT_LIFECYCLE_FORM,
 };
 use sce_rust_tests::integration::history_in_region::{
-    HistoryInRegionActionsCall, HistoryInRegionMachine, HistoryInRegionPolicy, HistoryInRegionRun,
-    HistoryInRegionState, RecordingHistoryInRegionActions, HISTORY_IN_REGION_FORM,
+    HistoryInRegionActionsCall, HistoryInRegionHeld, HistoryInRegionMachine, HistoryInRegionPolicy,
+    HistoryInRegionRun, HistoryInRegionState, RecordingHistoryInRegionActions,
+    HISTORY_IN_REGION_FORM,
 };
 use sce_rust_tests::integration::history_restores::{
-    HistoryRestoresActionsCall, HistoryRestoresMachine, HistoryRestoresPolicy, HistoryRestoresRun,
-    HistoryRestoresState, RecordingHistoryRestoresActions, HISTORY_RESTORES_FORM,
+    HistoryRestoresActionsCall, HistoryRestoresHeld, HistoryRestoresMachine, HistoryRestoresPolicy,
+    HistoryRestoresRun, HistoryRestoresState, RecordingHistoryRestoresActions,
+    HISTORY_RESTORES_FORM,
 };
 use sce_rust_tests::integration::in_beside_data::{
-    InBesideDataMachine, InBesideDataPolicy, InBesideDataState, IN_BESIDE_DATA_FORM,
+    InBesideDataHeld, InBesideDataMachine, InBesideDataPolicy, InBesideDataState,
+    IN_BESIDE_DATA_FORM,
 };
 use sce_rust_tests::integration::in_ladder::{
-    InLadderMachine, InLadderPolicy, InLadderState, IN_LADDER_FORM,
+    InLadderHeld, InLadderMachine, InLadderPolicy, InLadderState, IN_LADDER_FORM,
 };
 use sce_rust_tests::integration::invoke_argument_fails::INVOKE_ARGUMENT_FAILS_FORM;
 use sce_rust_tests::integration::invoke_cancel::{
@@ -227,44 +254,44 @@ use sce_rust_tests::integration::lease_ranged::{
 use sce_rust_tests::integration::lease_unproven::LEASE_UNPROVEN_FORM;
 use sce_rust_tests::integration::lease_unranged::LEASE_UNRANGED_FORM;
 use sce_rust_tests::integration::nested_lifecycle::{
-    NestedLifecycleMachine, NestedLifecyclePolicy, NESTED_LIFECYCLE_FORM,
+    NestedLifecycleHeld, NestedLifecycleMachine, NestedLifecyclePolicy, NESTED_LIFECYCLE_FORM,
 };
 use sce_rust_tests::integration::parallel_completes::{
-    ParallelCompletesActionsCall, ParallelCompletesMachine, ParallelCompletesPolicy,
-    ParallelCompletesRun, ParallelCompletesState, RecordingParallelCompletesActions,
-    PARALLEL_COMPLETES_FORM,
+    ParallelCompletesActionsCall, ParallelCompletesHeld, ParallelCompletesMachine,
+    ParallelCompletesPolicy, ParallelCompletesRun, ParallelCompletesState,
+    RecordingParallelCompletesActions, PARALLEL_COMPLETES_FORM,
 };
 use sce_rust_tests::integration::payload_scout::{
-    PayloadScoutActionsCall, PayloadScoutEventData, PayloadScoutInject, PayloadScoutMachine,
-    PayloadScoutPolicy, PayloadScoutRun, PayloadScoutScoutStartRef, PayloadScoutState,
-    RecordingPayloadScoutActions, PAYLOAD_SCOUT_FORM,
+    PayloadScoutActionsCall, PayloadScoutEventData, PayloadScoutHeld, PayloadScoutInject,
+    PayloadScoutMachine, PayloadScoutPolicy, PayloadScoutRun, PayloadScoutScoutStartRef,
+    PayloadScoutState, RecordingPayloadScoutActions, PAYLOAD_SCOUT_FORM,
 };
 use sce_rust_tests::integration::payload_scout_answered::{
-    PayloadScoutAnsweredActionsCall, PayloadScoutAnsweredEventData, PayloadScoutAnsweredInject,
-    PayloadScoutAnsweredMachine, PayloadScoutAnsweredPolicy, PayloadScoutAnsweredRun,
-    PayloadScoutAnsweredScoutStartRef, PayloadScoutAnsweredState,
+    PayloadScoutAnsweredActionsCall, PayloadScoutAnsweredEventData, PayloadScoutAnsweredHeld,
+    PayloadScoutAnsweredInject, PayloadScoutAnsweredMachine, PayloadScoutAnsweredPolicy,
+    PayloadScoutAnsweredRun, PayloadScoutAnsweredScoutStartRef, PayloadScoutAnsweredState,
     RecordingPayloadScoutAnsweredActions, PAYLOAD_SCOUT_ANSWERED_FORM,
 };
 use sce_rust_tests::integration::raise_at_end::{
-    RaiseAtEndActionsCall, RaiseAtEndMachine, RaiseAtEndPolicy, RaiseAtEndRun, RaiseAtEndState,
-    RecordingRaiseAtEndActions, RAISE_AT_END_FORM,
+    RaiseAtEndActionsCall, RaiseAtEndHeld, RaiseAtEndMachine, RaiseAtEndPolicy, RaiseAtEndRun,
+    RaiseAtEndState, RecordingRaiseAtEndActions, RAISE_AT_END_FORM,
 };
 use sce_rust_tests::integration::raise_in_turn::{
-    RaiseInTurnActionsCall, RaiseInTurnMachine, RaiseInTurnPolicy, RaiseInTurnRun,
+    RaiseInTurnActionsCall, RaiseInTurnHeld, RaiseInTurnMachine, RaiseInTurnPolicy, RaiseInTurnRun,
     RaiseInTurnState, RecordingRaiseInTurnActions, RAISE_IN_TURN_FORM,
 };
 use sce_rust_tests::integration::raise_unproven::RAISE_UNPROVEN_FORM;
 use sce_rust_tests::integration::reactive_session::{
-    ReactiveSessionActionsCall, ReactiveSessionMachine, ReactiveSessionPolicy, ReactiveSessionRun,
-    RecordingReactiveSessionActions, REACTIVE_SESSION_FORM,
+    ReactiveSessionActionsCall, ReactiveSessionHeld, ReactiveSessionMachine, ReactiveSessionPolicy,
+    ReactiveSessionRun, RecordingReactiveSessionActions, REACTIVE_SESSION_FORM,
 };
 use sce_rust_tests::integration::region_preempts_leaving::{
     RecordingRegionPreemptsLeavingActions, RegionPreemptsLeavingActionsCall,
-    RegionPreemptsLeavingMachine, RegionPreemptsLeavingPolicy, RegionPreemptsLeavingRun,
-    RegionPreemptsLeavingState, REGION_PREEMPTS_LEAVING_FORM,
+    RegionPreemptsLeavingHeld, RegionPreemptsLeavingMachine, RegionPreemptsLeavingPolicy,
+    RegionPreemptsLeavingRun, RegionPreemptsLeavingState, REGION_PREEMPTS_LEAVING_FORM,
 };
 use sce_rust_tests::integration::regions_step_together::{
-    RecordingRegionsStepTogetherActions, RegionsStepTogetherActionsCall,
+    RecordingRegionsStepTogetherActions, RegionsStepTogetherActionsCall, RegionsStepTogetherHeld,
     RegionsStepTogetherMachine, RegionsStepTogetherPolicy, RegionsStepTogetherRun,
     RegionsStepTogetherState, REGIONS_STEP_TOGETHER_FORM,
 };
@@ -528,6 +555,167 @@ impl Rng {
     }
 }
 
+/// A machine whose state at rest is a small value (docs/adr/0252), as the walk
+/// puts it down and takes it up: the `held` and the `from_held` its generated
+/// type has, and the variables its document publishes.
+trait PutDown {
+    /// What the machine is put down as.
+    type Held: Copy + PartialEq + Debug;
+
+    /// The machine put down.
+    fn held(&self) -> Result<Self::Held, NotAtRest>;
+
+    /// The machine becomes the one taken up from `held`, beside the host it
+    /// had.
+    fn take_up(&mut self, held: Self::Held);
+
+    /// Each published variable reads the same from `held` as from the machine's
+    /// policy.
+    fn reads_as(&self, held: Self::Held);
+}
+
+/// `PutDown` for the run `$run` lent `$host` by each call, or for the machine
+/// `$machine` of a document with no host, put down as `$held`, whose published
+/// variables are `$reader`s.
+macro_rules! puts_down {
+    (lent $run:ident, $host:ty, $held:ident $(, $reader:ident)*) => {
+        puts_down!(
+            @ Lent<$run, $host>, $held, |machine| machine.run,
+            |held| $run::from_held(held, LentHost) $(, $reader)*
+        );
+    };
+    ($machine:ident, $held:ident $(, $reader:ident)*) => {
+        puts_down!(
+            @ $machine, $held, |machine| *machine,
+            |held| $machine::from_held(held) $(, $reader)*
+        );
+    };
+    (
+        @ $form:ty, $held:ident, |$m:ident| $place:expr,
+        |$h:ident| $taken_up:expr $(, $reader:ident)*
+    ) => {
+        impl PutDown for $form {
+            type Held = $held;
+
+            fn held(&self) -> Result<$held, NotAtRest> {
+                let $m = self;
+                $place.held()
+            }
+
+            fn take_up(&mut self, $h: $held) {
+                let $m = self;
+                $place = $taken_up;
+            }
+
+            fn reads_as(&self, _held: $held) {
+                $(
+                    assert_eq!(
+                        _held.$reader(),
+                        self.policy().$reader(),
+                        stringify!($reader)
+                    );
+                )*
+            }
+        }
+    };
+}
+
+puts_down!(lent ReactiveSessionRun, RecordingReactiveSessionActions, ReactiveSessionHeld);
+puts_down!(lent PayloadScoutRun, RecordingPayloadScoutActions, PayloadScoutHeld);
+puts_down!(lent PayloadScoutAnsweredRun, RecordingPayloadScoutAnsweredActions, PayloadScoutAnsweredHeld);
+puts_down!(lent EventlessChainRun, RecordingEventlessChainActions, EventlessChainHeld);
+puts_down!(lent RaiseInTurnRun, RecordingRaiseInTurnActions, RaiseInTurnHeld);
+puts_down!(lent EventlessRaiseRun, RecordingEventlessRaiseActions, EventlessRaiseHeld);
+puts_down!(lent EventlessAfterRaiseRun, RecordingEventlessAfterRaiseActions, EventlessAfterRaiseHeld);
+puts_down!(lent RaiseAtEndRun, RecordingRaiseAtEndActions, RaiseAtEndHeld);
+puts_down!(lent DoneInOrderRun, RecordingDoneInOrderActions, DoneInOrderHeld);
+puts_down!(lent DoneChainRun, RecordingDoneChainActions, DoneChainHeld);
+puts_down!(lent RegionsStepTogetherRun, RecordingRegionsStepTogetherActions, RegionsStepTogetherHeld);
+puts_down!(lent RegionPreemptsLeavingRun, RecordingRegionPreemptsLeavingActions, RegionPreemptsLeavingHeld);
+puts_down!(lent ParallelCompletesRun, RecordingParallelCompletesActions, ParallelCompletesHeld);
+puts_down!(lent HistoryRestoresRun, RecordingHistoryRestoresActions, HistoryRestoresHeld);
+puts_down!(lent HistoryInRegionRun, RecordingHistoryInRegionActions, HistoryInRegionHeld);
+puts_down!(FlatLifecycleMachine, FlatLifecycleHeld);
+puts_down!(NestedLifecycleMachine, NestedLifecycleHeld);
+puts_down!(
+    InLadderMachine,
+    InLadderHeld,
+    climbing_enters_with_low,
+    climbing_exits_with_a_child,
+    low_enters_in_climbing,
+    low_exits_in_low,
+    leaves_in_climbing,
+    rung
+);
+puts_down!(InBesideDataMachine, InBesideDataHeld, armed);
+
+/// A machine put down and taken up again, or why it cannot be put down now. What
+/// it is put down as reads as the machine does, and the machine taken up is put
+/// down as the same.
+fn put_down<M: PutDown>(machine: &mut M) -> Result<(), NotAtRest> {
+    let held = machine.held()?;
+    machine.reads_as(held);
+    machine.take_up(held);
+    assert_eq!(machine.held(), Ok(held), "taken up and put down again");
+    machine.reads_as(held);
+    Ok(())
+}
+
+/// The counts a machine that is put down does not keep (docs/adr/0252, D5): what
+/// the machines the walk let go had counted.
+#[derive(Debug)]
+struct LetGo<E> {
+    discarded: u32,
+    last_discarded: Option<E>,
+    unseen: u32,
+    last_unseen: Option<E>,
+    unhandled: u32,
+    last_unhandled: Option<E>,
+}
+
+impl<E: Copy> LetGo<E> {
+    /// No machine was let go.
+    fn nothing() -> Self {
+        Self {
+            discarded: 0,
+            last_discarded: None,
+            unseen: 0,
+            last_unseen: None,
+            unhandled: 0,
+            last_unhandled: None,
+        }
+    }
+
+    /// What was counted in all once the machine that showed `seen` is let go.
+    fn after<S, C>(seen: &Seen<S, E, C>) -> Self {
+        Self {
+            discarded: seen.discarded,
+            last_discarded: seen.last_discarded,
+            unseen: seen.unseen,
+            last_unseen: seen.last_unseen,
+            unhandled: seen.unhandled,
+            last_unhandled: seen.last_unhandled,
+        }
+    }
+
+    /// `seen` of the machine that is there, with what those before it counted.
+    fn beside<S, C>(&self, seen: Seen<S, E, C>) -> Seen<S, E, C> {
+        Seen {
+            discarded: self.discarded + seen.discarded,
+            last_discarded: seen.last_discarded.or(self.last_discarded),
+            unseen: self.unseen + seen.unseen,
+            last_unseen: seen.last_unseen.or(self.last_unseen),
+            unhandled: self.unhandled + seen.unhandled,
+            last_unhandled: seen.last_unhandled.or(self.last_unhandled),
+            ..seen
+        }
+    }
+}
+
+/// What the walk does to the compiled form after every call it shows: nothing,
+/// or put it down and take it up again ([`put_down`]).
+type BetweenCalls<M> = Option<fn(&mut M) -> Result<(), NotAtRest>>;
+
 /// The two forms of one document, built alike and driven alike.
 struct Pair<'f, M1, M2, S, E, C, I> {
     engine_form: &'f Form<M1, S, E, C, I>,
@@ -537,6 +725,10 @@ struct Pair<'f, M1, M2, S, E, C, I> {
     engine_log: Log<S>,
     compiled_log: Log<S>,
     calls: usize,
+    /// Whether the run was started and not stopped.
+    running: bool,
+    between: BetweenCalls<M2>,
+    let_go: LetGo<E>,
 }
 
 impl<'f, M1, M2, S, E, C, I> Pair<'f, M1, M2, S, E, C, I>
@@ -546,7 +738,11 @@ where
     C: Clone + PartialEq + Debug,
     I: Copy + Debug,
 {
-    fn new(engine_form: &'f Form<M1, S, E, C, I>, compiled_form: &'f Form<M2, S, E, C, I>) -> Self {
+    fn new(
+        engine_form: &'f Form<M1, S, E, C, I>,
+        compiled_form: &'f Form<M2, S, E, C, I>,
+        between: BetweenCalls<M2>,
+    ) -> Self {
         let mut engine = (engine_form.build)();
         let mut compiled = (compiled_form.build)();
         let engine_log: Log<S> = Arc::default();
@@ -561,6 +757,9 @@ where
             engine_log,
             compiled_log,
             calls: 0,
+            running: false,
+            between,
+            let_go: LetGo::nothing(),
         }
     }
 
@@ -568,7 +767,9 @@ where
     fn agree(&mut self, what: &dyn Fn() -> String) -> Seen<S, E, C> {
         self.calls += 1;
         let engine = (self.engine_form.seen)(&self.engine);
-        let compiled = (self.compiled_form.seen)(&self.compiled);
+        let compiled = self
+            .let_go
+            .beside((self.compiled_form.seen)(&self.compiled));
         assert_eq!(compiled, engine, "{}", what());
         let engine_told = self
             .engine_log
@@ -586,12 +787,30 @@ where
             "{}: the transitions told",
             what()
         );
+        if let Some(between) = self.between {
+            // A machine is at rest while its run goes on, and says why where it
+            // is not (docs/adr/0252, D4).
+            let expected = if engine.ended {
+                Err(NotAtRest::Ended)
+            } else if self.running {
+                Ok(())
+            } else {
+                Err(NotAtRest::NotRunning)
+            };
+            let put_down = between(&mut self.compiled);
+            assert_eq!(put_down, expected, "{}: put down", what());
+            if put_down.is_ok() {
+                self.let_go = LetGo::after(&engine);
+                (self.compiled_form.observe)(&mut self.compiled, Arc::clone(&self.compiled_log));
+            }
+        }
         engine
     }
 
     fn initialize(&mut self, what: &dyn Fn() -> String) -> Seen<S, E, C> {
         (self.engine_form.initialize)(&mut self.engine);
         (self.compiled_form.initialize)(&mut self.compiled);
+        self.running = true;
         self.agree(&|| format!("{}, started", what()))
     }
 
@@ -604,6 +823,7 @@ where
     fn stop(&mut self, what: &dyn Fn() -> String) -> Seen<S, E, C> {
         (self.engine_form.stop)(&mut self.engine);
         (self.compiled_form.stop)(&mut self.compiled);
+        self.running = false;
         self.agree(&|| format!("{}, stopped", what()))
     }
 }
@@ -666,13 +886,57 @@ where
     C: Clone + PartialEq + Debug,
     I: Copy + Debug,
 {
+    walk(name, engine_form, compiled_form, events, None)
+}
+
+/// `drive` with the compiled form put down after every call and taken up before
+/// the next (docs/adr/0252): it must show what the engine shows, as the one that
+/// is never put down does.
+fn drive_put_down<M1, M2, S, E, C, I>(
+    name: &str,
+    engine_form: &Form<M1, S, E, C, I>,
+    compiled_form: &Form<M2, S, E, C, I>,
+    events: &[I],
+) -> Driven
+where
+    M2: PutDown,
+    S: Copy + PartialEq + Debug + Send + 'static,
+    E: Copy + PartialEq + Debug,
+    C: Clone + PartialEq + Debug,
+    I: Copy + Debug,
+{
+    let name = format!("{name}, put down");
+    walk(
+        &name,
+        engine_form,
+        compiled_form,
+        events,
+        Some(put_down::<M2>),
+    )
+}
+
+/// The walk of `drive`, `between` being what is done to the compiled form after
+/// every call.
+fn walk<M1, M2, S, E, C, I>(
+    name: &str,
+    engine_form: &Form<M1, S, E, C, I>,
+    compiled_form: &Form<M2, S, E, C, I>,
+    events: &[I],
+    between: BetweenCalls<M2>,
+) -> Driven
+where
+    S: Copy + PartialEq + Debug + Send + 'static,
+    E: Copy + PartialEq + Debug,
+    C: Clone + PartialEq + Debug,
+    I: Copy + Debug,
+{
     let mut driven = Driven::default();
 
     // Every configuration the run reaches, each by its shortest path of
     // events from the start.
     let mut reached: Vec<Reached<S, I>> = Vec::new();
     {
-        let mut pair = Pair::new(engine_form, compiled_form);
+        let mut pair = Pair::new(engine_form, compiled_form, between);
         // An event told a machine that has not started is unseen by both.
         if let Some(&first) = events.first() {
             pair.tell(first, &|| format!("{name}: before the start"));
@@ -690,7 +954,7 @@ where
         let path = reached[next].path.clone();
         next += 1;
         for &event in events {
-            let mut pair = Pair::new(engine_form, compiled_form);
+            let mut pair = Pair::new(engine_form, compiled_form, between);
             let what = || format!("{name}: after {path:?}");
             pair.initialize(&what);
             for &step in &path {
@@ -719,7 +983,7 @@ where
     // new start.
     for seed in 1..=SEEDS {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-        let mut pair = Pair::new(engine_form, compiled_form);
+        let mut pair = Pair::new(engine_form, compiled_form, between);
         let what = || format!("{name}, seed {seed}");
         let mut seen = pair.initialize(&what);
         for _ in 0..STEPS {
@@ -816,6 +1080,10 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     assert_eq!(PARALLEL_COMPLETES_FORM, MachineForm::Compiled);
     assert_eq!(HISTORY_RESTORES_FORM, MachineForm::Compiled);
     assert_eq!(HISTORY_IN_REGION_FORM, MachineForm::Compiled);
+    // Duties, a sampled turn that arms nothing and data of each small width
+    // keep no document out.
+    assert_eq!(BENCH_RIG_FORM, MachineForm::Compiled);
+    assert_eq!(DOOR_MINDER_FORM, MachineForm::Compiled);
 }
 
 #[test]
@@ -849,6 +1117,11 @@ fn a_compiled_session_makes_the_host_calls_its_engine_makes() {
     );
     assert_eq!(
         drive("reactive_session, lent", &engine, &lent, events),
+        driven
+    );
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("reactive_session", &engine, &lent, events),
         driven
     );
 
@@ -896,6 +1169,11 @@ fn a_compiled_lifecycle_takes_the_transitions_its_engine_takes() {
     );
     let events = <FlatLifecyclePolicy as StatePolicy>::EVENTS;
     let flat = drive("flat_lifecycle", &engine, &compiled, events);
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("flat_lifecycle", &engine, &compiled, events),
+        flat
+    );
     assert!(flat.pairs >= 3 * 6, "{flat:?}");
     assert!(flat.discarded >= 1, "{flat:?}");
 
@@ -911,6 +1189,11 @@ fn a_compiled_lifecycle_takes_the_transitions_its_engine_takes() {
     );
     let events = <NestedLifecyclePolicy as StatePolicy>::EVENTS;
     let nested = drive("nested_lifecycle", &engine, &compiled, events);
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("nested_lifecycle", &engine, &compiled, events),
+        nested
+    );
     assert!(nested.pairs >= 6 * 8, "{nested:?}");
     assert!(nested.ended >= 1, "{nested:?}");
 }
@@ -1077,6 +1360,11 @@ fn a_compiled_scout_reads_the_payload_its_engine_reads() {
         drive("payload_scout, lent", &engine, &lent, &inputs),
         driven
     );
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("payload_scout", &engine, &lent, &inputs),
+        driven
+    );
 
     // One run, written out. A guard that reads the payload splits on it; a
     // delivery the door refuses, with no data or with a peer past its bound,
@@ -1226,6 +1514,11 @@ fn a_compiled_scout_answers_a_refused_delivery_as_its_engine_does() {
     );
     assert_eq!(
         drive("payload_scout_answered, lent", &engine, &lent, &inputs),
+        driven
+    );
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("payload_scout_answered", &engine, &lent, &inputs),
         driven
     );
 
@@ -2104,6 +2397,11 @@ fn a_compiled_machine_answers_in_as_its_engine_does() {
     );
     let events = <InLadderPolicy as StatePolicy>::EVENTS;
     let driven = drive("in_ladder", &engine, &compiled, events);
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("in_ladder", &engine, &compiled, events),
+        driven
+    );
     // Every state was reached but the one its eventless transitions leave in
     // the turn that enters it.
     assert!(driven.pairs >= 5 * events.len(), "{driven:?}");
@@ -2173,6 +2471,11 @@ fn a_compiled_machine_answers_in_beside_its_data_as_its_engine_does() {
     );
     let events = <InBesideDataPolicy as StatePolicy>::EVENTS;
     let driven = drive("in_beside_data", &engine, &compiled, events);
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("in_beside_data", &engine, &compiled, events),
+        driven
+    );
     // The walk tells configurations apart by their state alone, so it starts
     // from `left` unarmed and the seeded runs reach `right`, as the run below.
     assert!(driven.pairs >= 2 * events.len(), "{driven:?}");
@@ -2346,6 +2649,11 @@ fn a_compiled_eventless_chain_runs_to_its_rest_as_its_engine_does() {
         drive("eventless_chain, lent", &engine, &lent, events),
         driven
     );
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("eventless_chain", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. The start takes `boot`'s eventless transition
     // before `initialize` returns; `go` is followed in the same call by the
@@ -2402,6 +2710,11 @@ fn a_compiled_machine_takes_the_events_it_raised_in_the_order_its_engine_does() 
         |m| m.host.calls().to_vec()
     );
     assert_eq!(drive("raise_in_turn, lent", &engine, &lent, events), driven);
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("raise_in_turn", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `go` raises `first` and sends `second` to
     // `#_internal`; both are taken in the call that raised them, in the order
@@ -2461,6 +2774,11 @@ fn a_compiled_eventless_transition_raises_as_its_engine_does() {
         drive("eventless_raise, lent", &engine, &lent, events),
         driven
     );
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("eventless_raise", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `busy`'s eventless transition raises `note`,
     // which no transition takes: it is taken off the internal queue and moves
@@ -2513,6 +2831,11 @@ fn a_compiled_eventless_guard_reads_what_a_raised_event_wrote_as_its_engine_does
     );
     assert_eq!(
         drive("eventless_after_raise, lent", &engine, &lent, events),
+        driven
+    );
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("eventless_after_raise", &engine, &lent, events),
         driven
     );
 
@@ -2660,6 +2983,11 @@ fn a_compiled_machine_starts_again_with_none_of_the_events_an_ended_run_raised()
         |m| m.host.calls().to_vec()
     );
     assert_eq!(drive("raise_at_end, lent", &engine, &lent, events), driven);
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("raise_at_end", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `finish` raises `leftover` and ends the run in
     // `done` with the event still queued. Started again, the machine rests in
@@ -2712,6 +3040,11 @@ fn a_compiled_final_raises_its_done_event_after_its_entry_as_its_engine_does() {
         |m| m.host.calls().to_vec()
     );
     assert_eq!(drive("done_in_order, lent", &engine, &lent, events), driven);
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("done_in_order", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `finish` raises `from_content` in its content and
     // enters `finished`, whose <onentry> raises `from_entry`; the entry of the
@@ -2768,6 +3101,8 @@ fn a_compiled_chain_of_done_events_runs_as_its_engines_does() {
         |m| m.host.calls().to_vec()
     );
     assert_eq!(drive("done_chain, lent", &engine, &lent, events), driven);
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(drive_put_down("done_chain", &engine, &lent, events), driven);
 
     // One run, written out. `finish` enters `inner_done`, whose done event
     // `outer`'s internal transition takes into `outer_done`, whose done event
@@ -3251,6 +3586,11 @@ fn compiled_regions_take_one_event_together_as_their_engine_does() {
         drive("regions_step_together, lent", &engine, &lent, events),
         driven
     );
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("regions_step_together", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `step` in `left_a` and `right_a` takes a
     // transition in each region in one microstep: the two atomic states are
@@ -3314,6 +3654,11 @@ fn a_compiled_region_and_a_transition_leaving_its_parallel_conflict_as_in_its_en
         drive("region_preempts_leaving, lent", &engine, &lent, events),
         driven
     );
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("region_preempts_leaving", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `split`: `left_a`'s own transition, selected
     // first, preempts `both`'s, which `right_a` reached. `quit`: `both`'s,
@@ -3373,6 +3718,11 @@ fn a_compiled_parallel_completes_as_its_engine_does() {
         drive("parallel_completes, lent", &engine, &lent, events),
         driven
     );
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("parallel_completes", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `finish_left` enters `left_done`, whose done
     // event `both` notes; `finish_right` enters `right_done`, which
@@ -3429,6 +3779,11 @@ fn a_compiled_history_restores_what_it_recorded_as_its_engine_does() {
     // configuration and makes the same calls.
     assert_eq!(
         drive("history_restores, lent", &engine, &lent, events),
+        driven
+    );
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("history_restores", &engine, &lent, events),
         driven
     );
 
@@ -3507,6 +3862,11 @@ fn a_compiled_history_in_a_region_runs_its_default_as_its_engine_does() {
         drive("history_in_region, lent", &engine, &lent, events),
         driven
     );
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("history_in_region", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. With nothing recorded, `resume` takes the
     // default transition of `left_memory`, whose content runs after `left`'s
@@ -3542,5 +3902,320 @@ fn a_compiled_history_in_a_region_runs_its_default_as_its_engine_does() {
             Call::EnteredRight,
             Call::EnteredRight,
         ]
+    );
+}
+
+/// One duty of the bench rig, as its host performed it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RigCall {
+    OpenChute,
+    CloseChute,
+    StartMotor,
+    StopMotor,
+    SoundAlarm,
+}
+
+/// The bench rig's host: it performs the duties, which here is to write them
+/// into the rig's one log. A machine taken up is handed another of these over
+/// the same log, as a host hands each a value that reaches its one device.
+#[derive(Debug, Clone, Default)]
+struct RigHost {
+    log: Arc<Mutex<Vec<RigCall>>>,
+}
+
+impl RigHost {
+    fn write(&self, call: RigCall) {
+        self.log.lock().expect("the log is not poisoned").push(call);
+    }
+
+    fn calls(&self) -> Vec<RigCall> {
+        self.log.lock().expect("the log is not poisoned").clone()
+    }
+}
+
+impl BenchRigActions for RigHost {
+    const REALIZATION: ActionRealization = ActionRealization::Performs;
+
+    fn open_chute(&mut self) {
+        self.write(RigCall::OpenChute);
+    }
+
+    fn close_chute(&mut self) {
+        self.write(RigCall::CloseChute);
+    }
+
+    fn start_motor(&mut self) {
+        self.write(RigCall::StartMotor);
+    }
+
+    fn stop_motor(&mut self) {
+        self.write(RigCall::StopMotor);
+    }
+
+    fn sound_alarm(&mut self) {
+        self.write(RigCall::SoundAlarm);
+    }
+}
+
+puts_down!(
+    @ BenchRigMachine<RigHost>, BenchRigHeld, |machine| *machine,
+    |held| BenchRigMachine::from_held(held, machine.actions().clone()), attention, faults
+);
+
+/// What the bench rig is told: an event with no data, or a piece of a weight.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Rig<E> {
+    Bare(E),
+    Piece(u8),
+}
+
+/// How a rig of type `$machine` is told a `Rig` step: one spelling for both
+/// forms.
+macro_rules! rig_tell {
+    ($machine:ty) => {
+        |machine: &mut $machine, step: Rig<_>| match step {
+            Rig::Bare(event) => machine.process_event(event),
+            Rig::Piece(weight) => {
+                machine.process_piece_counted_with(BenchRigPieceCountedRef { weight })
+            }
+        }
+    };
+}
+
+/// What a rig shows of its host and its data, both forms by one spelling: the
+/// duties performed, and what its published variables hold.
+fn rig_seen(policy: &BenchRigPolicy<RigHost>) -> Vec<(Vec<RigCall>, bool, u8)> {
+    vec![(
+        policy.actions().calls(),
+        policy.attention(),
+        policy.faults(),
+    )]
+}
+
+#[test]
+fn a_compiled_machine_of_regions_flags_and_duties_runs_as_its_engine_does() {
+    type Policy = BenchRigPolicy<RigHost>;
+    let engine = form!(
+        Engine<Policy>,
+        Engine::new(BenchRigPolicy::new(RigHost::default())),
+        |m| rig_seen(m.policy()),
+        rig_tell!(Engine<Policy>),
+        |_untimed| None,
+        |a| Some(a.get_active_states())
+    );
+    let compiled = form!(
+        BenchRigMachine<RigHost>,
+        BenchRigMachine::new(BenchRigPolicy::new(RigHost::default())),
+        |m| rig_seen(m.policy()),
+        rig_tell!(BenchRigMachine<RigHost>),
+        |_untimed| None,
+        |a| Some(a.get_active_states())
+    );
+    let mut inputs: Vec<Rig<_>> = <Policy as StatePolicy>::EVENTS
+        .iter()
+        .map(|&event| Rig::Bare(event))
+        .collect();
+    inputs.extend([Rig::Piece(0), Rig::Piece(40), Rig::Piece(240)]);
+    let driven = drive("bench_rig", &engine, &compiled, &inputs);
+    // Each region was moved through its states, and a piece with no data was
+    // refused at the door.
+    assert!(driven.pairs >= 5 * inputs.len(), "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0252: put down between two calls, it shows the same.
+    assert_eq!(
+        drive_put_down("bench_rig", &engine, &compiled, &inputs),
+        driven
+    );
+
+    // One run, written out, each step taken by a machine that stands for that
+    // step alone.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let bare = |name: &str| Rig::Bare(names(name).expect("the machine numbers the event"));
+    let host = RigHost::default();
+    let mut row = BenchRigHeld::INITIAL;
+    use BenchRigState as S;
+    for (step, feeder, lamp) in [
+        (bare("cover.close"), S::Parked, S::Dark),
+        (bare("power.on"), S::Parked, S::Dark),
+        (bare("load"), S::Loading, S::Dark),
+        (Rig::Piece(0), S::Loading, S::Dark),
+        (Rig::Piece(40), S::Running, S::Green),
+        (Rig::Piece(40), S::Running, S::Green),
+        (bare("pause"), S::Running, S::Amber),
+        (bare("pause"), S::Running, S::Green),
+        (Rig::Piece(240), S::Parked, S::Red),
+        (bare("load"), S::Parked, S::Red),
+        (bare("clear"), S::Parked, S::Dark),
+        (bare("load"), S::Loading, S::Dark),
+    ] {
+        let mut machine = BenchRigMachine::from_held(row, host.clone());
+        (rig_tell!(BenchRigMachine<RigHost>))(&mut machine, step);
+        assert_eq!(
+            machine.get_active_states(),
+            [S::Rig, S::Feeder, feeder, S::Lamp, lamp],
+            "after {step:?}"
+        );
+        row = machine.held().expect("the machine is at rest");
+    }
+    assert_eq!((row.attention(), row.faults()), (false, 1));
+    use RigCall as Call;
+    assert_eq!(
+        host.calls(),
+        [
+            Call::OpenChute,
+            Call::CloseChute,
+            Call::StartMotor,
+            Call::StopMotor,
+            Call::SoundAlarm,
+            Call::OpenChute,
+        ]
+    );
+}
+
+/// One call the door's minder made of its host, or, as `Fields`, what its
+/// published variables hold.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DoorCall {
+    Open(bool),
+    NoteShut,
+    Complain,
+    Fields {
+        opened_at: u64,
+        chill: i16,
+        share: f64,
+        fault: DoorFault,
+        grace: Option<u8>,
+        last_fault: Option<DoorFault>,
+    },
+}
+
+/// The door's host: whether its row says the door is open, and the calls the
+/// machine made of it.
+#[derive(Debug, Default)]
+struct DoorRow {
+    open: Cell<bool>,
+    calls: RefCell<Vec<DoorCall>>,
+}
+
+impl DoorMinderActions for DoorRow {
+    fn note_shut(&mut self) {
+        self.calls.get_mut().push(DoorCall::NoteShut);
+    }
+
+    fn complain(&mut self) {
+        self.calls.get_mut().push(DoorCall::Complain);
+    }
+
+    fn open(&self) -> bool {
+        let open = self.open.get();
+        self.calls.borrow_mut().push(DoorCall::Open(open));
+        open
+    }
+}
+
+/// What the minder shows of its host and its data.
+fn door_seen<A>(policy: &DoorMinderPolicy<A>, host: &DoorRow) -> Vec<DoorCall> {
+    let mut seen = host.calls.borrow().clone();
+    seen.push(DoorCall::Fields {
+        opened_at: policy.opened_at(),
+        chill: policy.chill(),
+        share: policy.share(),
+        fault: policy.fault(),
+        grace: policy.grace(),
+        last_fault: policy.last_fault(),
+    });
+    seen
+}
+
+// A minder taken up reads the clock the one put down read: the host's.
+puts_down!(
+    @ Lent<DoorMinderRun, DoorRow>, DoorMinderHeld, |machine| machine.run,
+    |held| DoorMinderRun::from_held(held, machine.run.clock(), LentHost),
+    opened_at, chill, share, fault, grace, last_fault
+);
+
+/// The `Clock` of `$m`, a machine that keeps time and arms nothing, but for the
+/// steps it took before any tick, which a machine put down does not keep
+/// (docs/adr/0252, D5).
+macro_rules! armless_clock_of {
+    ($m:expr) => {
+        Clock {
+            unattended: 0,
+            ..clock_of!($m)
+        }
+    };
+}
+
+#[test]
+fn a_compiled_machine_that_samples_its_turn_is_put_down_between_two_events() {
+    type Policy = DoorMinderPolicy<DoorRow>;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(DoorMinderPolicy::new(DoorRow::default()))),
+        |m| door_seen(m.policy(), m.policy().actions()),
+        timed_tell!(Engine<Policy>, |machine, word| machine
+            .policy()
+            .actions()
+            .open
+            .set(word != 0)),
+        |t| Some(armless_clock_of!(t))
+    );
+    let lent = lent_form!(
+        DoorMinderRun,
+        DoorRow,
+        on_manual_clock!(lent!(DoorMinderRun, DoorMinderPolicy, DoorRow::default())),
+        |m| door_seen(m.run.policy(), &m.host),
+        lent_timed_tell!(DoorMinderRun, DoorRow, |lent, word| lent
+            .host
+            .open
+            .set(word != 0)),
+        |t| Some(armless_clock_of!(t))
+    );
+    let inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[0, 1]);
+    let driven = drive("door_minder, lent", &engine, &lent, &inputs);
+    assert!(driven.host_calls >= 4, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    assert_eq!(
+        drive_put_down("door_minder", &engine, &lent, &inputs),
+        driven
+    );
+
+    // One run, written out: every width is read back as it was written, a
+    // negative number and an absent value among them.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let first = DoorMinderHeld::INITIAL;
+    assert_eq!(
+        (first.opened_at(), first.chill(), first.share()),
+        (0, -300, 0.5)
+    );
+    assert_eq!(
+        (first.fault(), first.grace(), first.last_fault()),
+        (DoorFault::Sound, Some(2), None)
+    );
+    let mut host = DoorRow::default();
+    host.open.set(true);
+    let mut minder =
+        DoorMinderMachine::<LentHost>::from_held(first, SceClock::Manual(5_000_000), LentHost);
+    minder.process_event_in(event("check"), &mut host);
+    let ajar = minder.held().expect("the machine is at rest");
+    assert_eq!((ajar.opened_at(), ajar.chill()), (5_000, 1200));
+    let mut minder =
+        DoorMinderMachine::<LentHost>::from_held(ajar, SceClock::Manual(5_100_000), LentHost);
+    assert_eq!(minder.get_current_state(), DoorMinderState::Ajar);
+    minder.process_event_in(event("check"), &mut host);
+    let late = minder.held().expect("the machine is at rest");
+    assert_eq!(
+        (late.fault(), late.grace(), late.last_fault()),
+        (DoorFault::LeftOpen, Some(9), Some(DoorFault::LeftOpen))
+    );
+    host.open.set(false);
+    minder.process_event_in(event("check"), &mut host);
+    let shut = minder.held().expect("the machine is at rest");
+    assert_eq!((shut.chill(), shut.share()), (-1, 0.25));
+    assert_eq!(
+        (shut.fault(), shut.grace(), shut.last_fault()),
+        (DoorFault::Sound, None, Some(DoorFault::LeftOpen))
     );
 }
