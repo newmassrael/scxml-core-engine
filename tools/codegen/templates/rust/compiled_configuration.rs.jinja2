@@ -76,7 +76,7 @@
 {% if configured.guard_arms %}
         match sce_guard {
 {% for arm in configured.guard_arms %}
-            {{ arm.number }} => self.policy.sce_guard_{{ arm.function }}({{ lend_first }}sce_event_data),
+            {{ arm.number }} => self.policy.sce_guard_{{ arm.function }}({{ lend_first }}*sce_event_data),
 {% endfor %}
             _ => true,
         }
@@ -85,8 +85,13 @@
 {% endif %}
 {% endset %}
     /// Whether the guard numbered `sce_guard` holds of the event's data; a
-    /// candidate with none, numbered `0`, holds.
-    fn sce_guard{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(guard_body) }}: &mut L{% endif %}, {{ "sce_guard" | named_if_read(guard_body) }}: {{ types.guard }}, {{ "sce_event_data" | named_if_read(guard_body) }}: {{ compiled_event_data }}) -> bool{{ lend_where }} {
+    /// candidate with none, numbered `0`, holds. Never inlined: a guard reads
+    /// only the event's data and the datamodel, which a selection does not
+    /// write, so the compiler would otherwise move every guard of the document
+    /// ahead of the walk over the candidates and evaluate them all for each
+    /// event.
+    #[inline(never)]
+    fn sce_guard{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(guard_body) }}: &mut L{% endif %}, {{ "sce_guard" | named_if_read(guard_body) }}: {{ types.guard }}, {{ "sce_event_data" | named_if_read(guard_body) }}: &{{ compiled_event_data }}) -> bool{{ lend_where }} {
 {{ guard_body }}    }
 
 {% set enabled_body %}
@@ -101,7 +106,7 @@
         for sce_ask in Self::SCE_ASKS.get(usize::from(sce_first)..usize::from(sce_end)).unwrap_or_default() {
             if (sce_active & sce_ask.bit) != 0 {
                 for &(sce_row, sce_guard) in Self::SCE_CANDIDATES.get(usize::from(sce_ask.from)..usize::from(sce_ask.to)).unwrap_or_default() {
-                    if self.sce_guard({{ lend_first }}sce_guard, sce_event_data) {
+                    if self.sce_guard({{ lend_first }}sce_guard, &sce_event_data) {
                         sce_enabled.add_once(u16::from(sce_row));
                         break;
                     }

@@ -1156,9 +1156,18 @@ stage 3 printed them.
 would have been smaller by some tens of bytes. A second form chosen by a size model (ADR 0203) would double what the
 differential tests drive for a saving no consumer asked for.
 
+**The guards stay behind a call.** The `match` over the guard's number (`sce_guard`) is never inlined, and takes the
+event's data by reference. A guard reads only that data and the datamodel, which a selection does not write, so an
+inlined dispatch is moved ahead of the walk over the candidates: every guard of the document is then evaluated for
+every event, and on the consumer's document the instructions per delivered event were 2 to 2.4 times those of stage
+3's body. Behind the call they are 1.2 to 1.7 times (callgrind, x86-64, `opt-level = 3`, fat LTO, one codegen unit:
+join 1,051 to 1,247; keep-alive 1,058 to 1,518; frame 316 to 535; declaration 322 to 540; lease timeout 343 to 403;
+ask timeout 351 to 447). The rest is the walk itself: a call and a jump for each candidate asked, where stage 3's
+body had the chain of one state's guards in line.
+
 **Measured on SCE's build of the consumer's document** (x86-64, fat LTO, one codegen unit, host calls left out of
 line): the selection and the microstep together, with what the compiler inlines into them, were 9,558 bytes at
-`opt-level = 3` and are 4,776; 8,316 and 4,466 at `"s"`; 7,727 and 4,227 at `"z"`. The consumer's own image, whose
+`opt-level = 3` and are 4,776 with the guards inlined, 3,946 behind the call; 8,316 and 4,466 at `"s"`; 7,727 and 4,227 at `"z"`. The consumer's own image, whose
 host calls are inlined into the body, is the measurement that judges it.
 
 **Held by** `sce-build/tests/a_configured_machine_is_printed_as_tables.rs` (a transition more is a row more and no

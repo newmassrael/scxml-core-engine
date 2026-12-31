@@ -134,6 +134,16 @@ fn a_transition_more_is_a_row_more_and_no_code_more() {
                 "{events}: the printed body selects by the transition: `{per_transition}`"
             );
         }
+        // The guards stay behind a call: inlined into the walk over the candidates,
+        // the compiler moves them ahead of it and every event evaluates them all.
+        // A machine whose host acts lends it to each call, so the name may
+        // be followed by its generics.
+        assert!(
+            ["(", "<"]
+                .iter()
+                .any(|next| body.contains(&format!("#[inline(never)]fnsce_guard{next}"))),
+            "{events}: the guard dispatch may be inlined into the selection"
+        );
         // Every transition is still a row the machine reads.
         assert_eq!(
             code.matches("RigSceRow{source:RigState::").count(),
