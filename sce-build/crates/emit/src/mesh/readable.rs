@@ -32,6 +32,17 @@
 //!         max_viewers: 500
 //!         read_hold_ms: 60000
 //!         waiting_reads: 4
+//!       - value: prices                       # asked for by a gate, for whom it quotes
+//!         event: service.request.list.prices
+//!         audience: viewer
+//!         viewer: quoted                      # who that is, by the word of the machine that asks
+//!         by: [storefront]                    # the machines that may quote one
+//!         kinds:
+//!           user: "https://id.example"
+//!           anonymous: single                 # one principal, which the gate states
+//!         max_viewers: 500
+//!         read_hold_ms: 60000
+//!         waiting_reads: 4
 //! ```
 //!
 //! The host answers the request from the view, between two macrosteps of the
@@ -49,7 +60,12 @@
 //!   are kept for those who read a value as for those who subscribe to it;
 //! * `kinds:` gives each kind of principal the one issuer that vouches for it, no
 //!   two kinds one: a subject is unique within its issuer alone (OpenID Connect
-//!   Core 1.0, section 2);
+//!   Core 1.0, section 2); a kind of one principal is `single` in its place, where
+//!   a machine quotes who asks and states it itself;
+//! * `by:` is written exactly beside `viewer: quoted`, and names open machines, each
+//!   once, each joined to the machine by bindings that prove which instance sends
+//!   ([`proves_instances`]): a quote is the word of the machine that signed it (the
+//!   amendment of 2026-12-27, A1);
 //! * how many reads of one viewer, or of one instance where the view has none,
 //!   wait for a position is written exactly where one may, and the reads that may
 //!   wait at once leave room in the machine's inbox for what else it is sent.
@@ -66,13 +82,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::forge::model::ViewerOf;
-use crate::forge::view::readable::{Listed, ListedViewers, ReadableView};
+use crate::forge::view::readable::{Listed, ListedViewers, ReadableView, SINGLE};
 use crate::mesh::deploy::{
-    DeployConfig, MachineConfig, SessionKeySource, SessionsConfig, MAX_MESH_MILLIS,
+    DeployConfig, MachineConfig, MembersConfig, SessionKeySource, SessionsConfig, MAX_MESH_MILLIS,
 };
 use crate::mesh::error::{DeployError, ReadableAt};
 use crate::mesh::pattern::CommunicationPattern;
-use crate::mesh::principal::proof_of_person;
+use crate::mesh::principal::{proof_of_person, proves_instances};
 use crate::mesh::subscribable::{by_name, joined, viewing, Audience};
 use crate::model::{HeldView, SCXMLModel};
 
@@ -96,6 +112,10 @@ pub struct ReadableConfig {
     /// 2026-12-27, A1): written exactly where the audience is `viewer`.
     #[serde(default)]
     pub viewer: Option<ViewerWord>,
+    /// The machines whose word it is, which judged who they ask for and quote them
+    /// (the amendment of 2026-12-27, A1): written exactly for `viewer: quoted`.
+    #[serde(default)]
+    pub by: Option<Vec<String>>,
     /// The issuer that vouches for a principal of each kind (the amendment of
     /// 2026-12-27, A2): written exactly for a view whose viewers are of the kinds
     /// it names, each of them and no other.
@@ -111,10 +131,11 @@ pub struct ReadableConfig {
     pub read_hold_ms: Option<u64>,
 }
 
-/// What a kind of one principal alone is written with in place of an issuer
-/// (docs/adr/0194, the amendment of 2026-12-27, A2): no one vouches for it, the
-/// machine that quotes it states it.
-const SINGLE: &str = "single";
+/// The most bytes of a subject and of an issuer an envelope quotes, the bounds of
+/// `quoted_subject` and `quoted_issuer` of `stdlib/mesh/envelope.scxml`: a longer
+/// one is quoted by no machine, so a kind that names it would have no viewer.
+const QUOTED_SUBJECT_BYTES: usize = 256;
+const QUOTED_ISSUER_BYTES: usize = 1024;
 
 /// The issuer that vouches for a principal of each kind, in the order the entry
 /// writes them: a kind written twice is kept twice, for [`validate`] to refuse,
@@ -154,6 +175,10 @@ pub enum ViewerWord {
     /// it is proved to act for, or the instance itself, as `<sce:viewer of>` of the
     /// view says.
     Principal,
+    /// `viewer: quoted`: that of the machine that asks, which judged the credential of
+    /// whom it asks for and quotes them beside the request; the entry's `by:` lists
+    /// the machines whose word is taken.
+    Quoted,
 }
 
 /// A request a machine's host answers with a page, as the peer table of the
@@ -162,8 +187,9 @@ pub enum ViewerWord {
 pub struct AnsweredRead {
     /// The request.
     pub event: String,
-    /// The machines whose instances may ask, in the order listed, or in name
-    /// order where the audience is `viewer`.
+    /// The machines whose instances may ask, in the order listed (`audience:`, or
+    /// `by:` where they quote who a read is for), or in name order where the audience
+    /// is `viewer` and every one joined to the machine may.
     pub audience: Vec<String>,
     /// How many reads of one viewer, or of one instance where the view has none,
     /// wait at once; `None` where the machine reads no position, and no read
@@ -179,6 +205,9 @@ pub struct AnsweredRead {
 pub struct AnsweredViewers {
     /// Who a viewer is.
     pub of: ViewerOf,
+    /// Whether the machine that asks quotes them, and the server does not know them
+    /// itself.
+    pub quoted: bool,
     /// The kinds of principal one is of, each with the issuer that vouches for it,
     /// in the order the entry writes them; none for a view of one kind.
     pub kinds: Vec<IssuedKind>,
@@ -186,17 +215,23 @@ pub struct AnsweredViewers {
     pub max_viewers: u32,
 }
 
-/// A kind of principal and the issuer that vouches for one of it.
+/// A kind of principal and the issuer that vouches for one of it; none for a kind of
+/// one principal, which the machine that quotes states ([`SINGLE`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IssuedKind {
     pub kind: String,
-    pub issuer: String,
+    pub issuer: Option<String>,
 }
 
 impl ReadableConfig {
     /// The kinds the entry gives an issuer; none where it writes none.
     fn issuers(&self) -> &[(String, String)] {
         self.kinds.as_ref().map_or(&[], |issuers| &issuers.0)
+    }
+
+    /// Whether the machine that asks quotes who it asks for.
+    fn is_quoted(&self) -> bool {
+        self.viewer == Some(ViewerWord::Quoted)
     }
 }
 
@@ -236,9 +271,11 @@ pub fn reads(cfg: &DeployConfig, machine: &str, views: &[HeldView]) -> Vec<Answe
     entries(cfg, machine)
         .map(|entry| AnsweredRead {
             event: entry.event.clone(),
-            audience: match &entry.audience {
-                Audience::Machines(listed) => listed.clone(),
-                Audience::Viewer => viewing(&machines, machine)
+            audience: match (&entry.audience, &entry.by) {
+                (Audience::Machines(listed), _) | (Audience::Viewer, Some(listed)) => {
+                    listed.clone()
+                }
+                (Audience::Viewer, None) => viewing(&machines, machine)
                     .into_iter()
                     .map(str::to_string)
                     .collect(),
@@ -247,12 +284,13 @@ pub fn reads(cfg: &DeployConfig, machine: &str, views: &[HeldView]) -> Vec<Answe
             viewers: viewer_of(views, &entry.value).zip(entry.max_viewers).map(
                 |(of, max_viewers)| AnsweredViewers {
                     of,
+                    quoted: entry.is_quoted(),
                     kinds: entry
                         .issuers()
                         .iter()
                         .map(|(kind, issuer)| IssuedKind {
                             kind: kind.clone(),
-                            issuer: issuer.clone(),
+                            issuer: (issuer != SINGLE).then(|| issuer.clone()),
                         })
                         .collect(),
                     max_viewers,
@@ -320,7 +358,9 @@ pub fn validate(cfg: &DeployConfig) -> Result<(), DeployError> {
             entry_named(entry, twice, !events.insert(&entry.event)).map_err(refuse)?;
             let readers = match viewers(machine, entry).map_err(refuse)? {
                 Some(kept) => {
-                    if viewing(&machines, name).is_empty() {
+                    if let Some(by) = &entry.by {
+                        quoters(cfg, &machines, name, machine, &entry.value, by).map_err(refuse)?;
+                    } else if viewing(&machines, name).is_empty() {
                         return Err(refuse((
                             at_field(&entry.value, "audience", Some("viewer")),
                             "the audience is `viewer`, whoever asks shown the rows it may see, \
@@ -408,6 +448,7 @@ fn viewers<'e>(
         (Audience::Machines(_), word) => {
             let of_viewers = [
                 ("viewer", word.is_some()),
+                ("by", entry.by.is_some()),
                 ("kinds", entry.kinds.is_some()),
                 ("max_viewers", entry.max_viewers.is_some()),
                 ("read_hold_ms", entry.read_hold_ms.is_some()),
@@ -427,12 +468,34 @@ fn viewers<'e>(
             "viewer",
             "it is not written and has no default: the audience is `viewer`, and \
              `viewer: principal` says that a viewer is who the server itself knows the asking \
-             instance as"
+             instance as, `viewer: quoted` that it is whom the asking machine quotes (`by:`)"
                 .to_string(),
         ),
-        (Audience::Viewer, Some(ViewerWord::Principal)) => {
+        (Audience::Viewer, Some(word)) => {
+            match (word, &entry.by) {
+                (ViewerWord::Principal, None) | (ViewerWord::Quoted, Some(_)) => {}
+                (ViewerWord::Principal, Some(_)) => {
+                    return refuse(
+                        "by",
+                        "it is written, and `viewer: principal` says that a viewer is who the \
+                         server itself knows the asking instance as: the machines whose word is \
+                         taken instead are listed beside `viewer: quoted`"
+                            .to_string(),
+                    )
+                }
+                (ViewerWord::Quoted, None) => {
+                    return refuse(
+                        "by",
+                        "it is not written and has no default: `viewer: quoted` takes the word \
+                         of the machine that asks, and `by:` lists the machines whose word is \
+                         taken"
+                            .to_string(),
+                    )
+                }
+            }
             issued(entry).map_err(|reason| (at_field(&entry.value, "kinds", None), reason))?;
             let kept = ListedViewers {
+                quoted: entry.is_quoted(),
                 kinds: entry.issuers(),
                 max_viewers: entry.max_viewers.unwrap_or(0),
                 read_hold_ms: entry.read_hold_ms.unwrap_or(0),
@@ -493,7 +556,8 @@ fn viewers<'e>(
 
 /// Refuse `kinds:` of `entry` where it does not say, of a principal the server was told
 /// of, which one kind it is of: its issuer is all that tells (docs/adr/0194, the
-/// amendment of 2026-12-27, A2). Whether the kinds are the view's is judged beside the
+/// amendment of 2026-12-27, A2), or of a kind of one principal, that the machine that
+/// quotes it states it. Whether the kinds are the view's is judged beside the
 /// view ([`resolve`]).
 fn issued(entry: &ReadableConfig) -> Result<(), String> {
     let Some(Issuers(written)) = &entry.kinds else {
@@ -518,10 +582,26 @@ fn issued(entry: &ReadableConfig) -> Result<(), String> {
             ));
         }
         if issuer == SINGLE {
+            if entry.is_quoted() {
+                if kind.len() > QUOTED_SUBJECT_BYTES {
+                    return Err(format!(
+                        "it says the kind '{kind}' is of one principal (`{SINGLE}`), and its name \
+                         is past the {QUOTED_SUBJECT_BYTES} bytes a request quotes it in"
+                    ));
+                }
+                continue;
+            }
             return Err(format!(
                 "it says the kind '{kind}' is of one principal (`{SINGLE}`), which a machine \
                  states that judged the caller and quotes it; under `viewer: principal` a \
                  viewer is who a proof names, and a proof has an issuer"
+            ));
+        }
+        if entry.is_quoted() && issuer.len() > QUOTED_ISSUER_BYTES {
+            return Err(format!(
+                "it gives the kind '{kind}' an issuer of {} bytes, and a request quotes one in \
+                 {QUOTED_ISSUER_BYTES} at most",
+                issuer.len()
             ));
         }
         if let Some(other) = issuers.insert(issuer, kind) {
@@ -559,38 +639,97 @@ fn readers(
     let mut named: BTreeSet<&str> = BTreeSet::new();
     let mut readers: u64 = 0;
     for member in listed {
-        let refuse = |reason: &str| {
-            Err((
-                ReadableAt::Audience {
-                    value: value.to_string(),
-                    machine: member.clone(),
-                },
-                reason.to_string(),
-            ))
-        };
-        if !named.insert(member) {
-            return refuse("the audience names the machine twice");
-        }
-        let Some(&other) = machines.get(member.as_str()) else {
-            return refuse("the deployment declares no machine of that name");
-        };
-        // The terms of membership are an open machine's, and every open machine
-        // writes them (`deploy::validate_instances`).
-        let Some(members) = other.members.filter(|_| other.is_open()) else {
-            return refuse(
-                "it is not an open machine (`instances: open`), and a reader is an instance of \
-                 one, which the server knows as it arrives",
-            );
-        };
-        if !joined(name, machine, member, other) {
-            return refuse(
-                "no binding of each side joins the two machines: an instance asks on the binding \
-                 it dials, and the server answers on its own",
-            );
-        }
+        let members =
+            asking(machines, name, machine, member, named.insert(member)).map_err(|reason| {
+                (
+                    ReadableAt::Audience {
+                        value: value.to_string(),
+                        machine: member.clone(),
+                    },
+                    reason.to_string(),
+                )
+            })?;
         readers = readers.saturating_add(u64::from(members.max_instances));
     }
     Ok(readers)
+}
+
+/// The terms the machine `member`, which an entry of `machine` under `name` lists, lets
+/// its instances in by, or why none of them can ask: `first` where the list names it
+/// here first.
+fn asking(
+    machines: &BTreeMap<&str, &MachineConfig>,
+    name: &str,
+    machine: &MachineConfig,
+    member: &str,
+    first: bool,
+) -> Result<MembersConfig, &'static str> {
+    if !first {
+        return Err("the list names the machine twice");
+    }
+    let &other = machines
+        .get(member)
+        .ok_or("the deployment declares no machine of that name")?;
+    // The terms of membership are an open machine's, and every open machine
+    // writes them (`deploy::validate_instances`).
+    let members = other.members.filter(|_| other.is_open()).ok_or(
+        "it is not an open machine (`instances: open`), and a reader is an instance of one, \
+         which the server knows as it arrives",
+    )?;
+    if !joined(name, machine, member, other) {
+        return Err(
+            "no binding of each side joins the two machines: an instance asks on the binding it \
+             dials, and the server answers on its own",
+        );
+    }
+    Ok(members)
+}
+
+/// Refuse `by`, the machines whose word `machine` under `name` takes of who a read of
+/// `value` is for, where one of them cannot give it: the word is a machine's that signed
+/// it, so each is one whose requests name their sender by its key (docs/adr/0194, the
+/// amendment of 2026-12-27, A1).
+fn quoters(
+    cfg: &DeployConfig,
+    machines: &BTreeMap<&str, &MachineConfig>,
+    name: &str,
+    machine: &MachineConfig,
+    value: &str,
+    by: &[String],
+) -> Result<(), (ReadableAt, String)> {
+    if by.is_empty() {
+        return Err((
+            at_field(value, "by", None),
+            "it names no machine, so nobody may ask: name the open machines that judge who asks \
+             them, or remove the entry"
+                .to_string(),
+        ));
+    }
+    let mut named: BTreeSet<&str> = BTreeSet::new();
+    for member in by {
+        let at = |reason: String| {
+            (
+                ReadableAt::By {
+                    value: value.to_string(),
+                    machine: member.clone(),
+                },
+                reason,
+            )
+        };
+        asking(machines, name, machine, member, named.insert(member))
+            .map_err(|reason| at(reason.to_string()))?;
+        for (target, binding) in &machine.bindings {
+            if target.name() == member {
+                proves_instances(name, target, binding, cfg).map_err(|why| {
+                    at(format!(
+                        "it would quote who a read is for, and nothing proves that a request is \
+                         its own: {why}"
+                    ))
+                })?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// How many reads of one viewer or one instance wait at once for `entry` of a machine whose
@@ -645,6 +784,7 @@ pub fn resolve(
                         Audience::Machines(_) => None,
                         Audience::Viewer => entry.max_viewers.zip(entry.read_hold_ms).map(
                             |(max_viewers, read_hold_ms)| ListedViewers {
+                                quoted: entry.is_quoted(),
                                 kinds: entry.issuers(),
                                 max_viewers,
                                 read_hold_ms,
@@ -653,7 +793,13 @@ pub fn resolve(
                     },
                 },
             )
-            .and_then(|view| told(cfg, &machines, machine, &view).map(|()| view))
+            .and_then(|view| match entry.viewer {
+                // The machine that asks tells who, and its key is judged beside `by:`.
+                Some(ViewerWord::Quoted) => Ok(view),
+                Some(ViewerWord::Principal) | None => {
+                    told(cfg, &machines, machine, &view).map(|()| view)
+                }
+            })
             .map_err(|reason| DeployError::ReadableMismatch {
                 machine: machine.to_string(),
                 at: ReadableAt::Entry {
@@ -877,6 +1023,11 @@ topology:
                 "is listed with `audience: viewer`",
             ),
             (
+                vec![format!("{ASSETS}, by: [console]")],
+                at_field("assets", "by", None),
+                "is listed with `audience: viewer`",
+            ),
+            (
                 vec![format!("{ASSETS}, kinds: {{ user: u }}")],
                 at_field("assets", "kinds", None),
                 "is listed with `audience: viewer`",
@@ -1017,6 +1168,7 @@ topology:
                 read[0].viewers,
                 Some(AnsweredViewers {
                     of,
+                    quoted: false,
                     kinds: Vec::new(),
                     max_viewers: 3
                 })
@@ -1142,12 +1294,13 @@ topology:
         };
         let vouched = |kind: &str, issuer: &str| IssuedKind {
             kind: kind.to_string(),
-            issuer: issuer.to_string(),
+            issuer: Some(issuer.to_string()),
         };
         assert_eq!(
             reads(&cfg, "inventory", &people(of.clone()))[0].viewers,
             Some(AnsweredViewers {
                 of,
+                quoted: false,
                 kinds: vec![
                     vouched("user", "https://id.example"),
                     vouched("license", "https://licenses.example"),
@@ -1168,6 +1321,164 @@ topology:
             let (found, reason) = refusal(&viewed(kinds));
             assert_eq!(found, at_field("people", "kinds", None), "{reason}");
             assert!(reason.contains(said), "{said}: {reason}");
+        }
+    }
+
+    /// The machine `inventory` whose view `people` the open machine `console` asks for,
+    /// quoting whom it asks for, as `quoted` says beside `audience: viewer`, over a binding
+    /// whose sides sign.
+    fn gated(quoted: &str) -> String {
+        let entry = format!("{VIEWED}, max_viewers: 3, read_hold_ms: 60000{quoted}");
+        deployment(POOL, &[&entry])
+            .replace(
+                "listen: \"127.0.0.1:9443\"",
+                "listen: \"127.0.0.1:9443\", authenticator: key, fresh_ms: 60000, sign: inventory-key",
+            )
+            .replace(
+                "max_instances: 4 }
+        bindings:
+          \"#inventory\": { transport: https, url: \"https://inventory.example\"",
+                "max_instances: 4 }
+        bindings:
+          \"#inventory\": { transport: https, url: \"https://inventory.example\", \
+                 authenticator: key, verify: inventory-trust",
+            )
+    }
+
+    const QUOTED: &str =
+        ", viewer: quoted, by: [console], kinds: { user: https://id.example, anonymous: single }";
+
+    /// The amendment of 2026-12-27, A1 and A2: a view is read for whom a machine quotes, and
+    /// the peer table says which machines may and who vouches for each kind, a kind of one
+    /// principal by none. Red if every joined machine may, or if `single` is read as an issuer.
+    #[test]
+    fn a_view_is_read_for_whom_the_machines_listed_quote() {
+        let cfg = parse_deploy_str(&gated(QUOTED)).expect("a gate that signs");
+        let of = ViewerOf::Principal {
+            kinds: ["anonymous", "user"].map(str::to_string).into(),
+        };
+        let read = reads(&cfg, "inventory", &people(of.clone()));
+        assert_eq!(read[0].audience, ["console"]);
+        assert_eq!(
+            read[0].viewers,
+            Some(AnsweredViewers {
+                of,
+                quoted: true,
+                kinds: vec![
+                    IssuedKind {
+                        kind: "user".to_string(),
+                        issuer: Some("https://id.example".to_string()),
+                    },
+                    IssuedKind {
+                        kind: "anonymous".to_string(),
+                        issuer: None,
+                    },
+                ],
+                max_viewers: 3
+            })
+        );
+    }
+
+    /// The most bytes a kind and an issuer are quoted in are the bounds of the envelope's
+    /// entries. Red if one of the two is moved alone: a deployment would be taken whose gate
+    /// can quote none of a kind.
+    #[test]
+    fn what_a_request_quotes_is_bounded_as_the_envelope_is() {
+        let path = std::path::Path::new(crate::PACKAGE_DIR).join("../stdlib/mesh/envelope.scxml");
+        let envelope = std::fs::read_to_string(&path)
+            .unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+        for (entry, most) in [
+            ("quoted_subject", QUOTED_SUBJECT_BYTES),
+            ("quoted_issuer", QUOTED_ISSUER_BYTES),
+        ] {
+            let written = format!("id=\"{entry}\" sce:type=\"optional&lt;string[{most}]&gt;\"");
+            assert!(envelope.contains(&written), "{written}");
+        }
+    }
+
+    /// The amendment of 2026-12-27, A1 and A8: the machines that quote are listed exactly beside
+    /// `viewer: quoted`, each one whose requests its key signs, and a kind is one a request can
+    /// quote. Red if any of them is taken: a quote would be the word of nobody known, or a kind
+    /// would have no viewer.
+    #[test]
+    fn a_quote_nobody_can_give_is_refused() {
+        let at = |field| at_field("people", field, None);
+        let by = |machine: &str| ReadableAt::By {
+            value: "people".to_string(),
+            machine: machine.to_string(),
+        };
+        let listed = |list: &str| QUOTED.replace("[console]", list);
+        let kinds = |kinds: &str| format!(", viewer: quoted, by: [console], kinds: {{ {kinds} }}");
+        for (quoted, stands, said) in [
+            (
+                ", viewer: quoted".to_string(),
+                at("by"),
+                "is not written and has no default",
+            ),
+            (
+                ", viewer: principal, by: [console]".to_string(),
+                at("by"),
+                "listed beside `viewer: quoted`",
+            ),
+            (listed("[]"), at("by"), "names no machine"),
+            (
+                listed("[console, console]"),
+                by("console"),
+                "names the machine twice",
+            ),
+            (
+                listed("[nobody]"),
+                by("nobody"),
+                "declares no machine of that name",
+            ),
+            (listed("[clock]"), by("clock"), "not an open machine"),
+            (listed("[tablet]"), by("tablet"), "no binding of each side"),
+            (
+                kinds("user: a, staff: a"),
+                at("kinds"),
+                "gives 'a' for both 'user' and 'staff'",
+            ),
+            (
+                kinds(&format!("user: {}", "i".repeat(QUOTED_ISSUER_BYTES + 1))),
+                at("kinds"),
+                "an issuer of 1025 bytes",
+            ),
+            (
+                kinds(&format!("{}: single", "k".repeat(QUOTED_SUBJECT_BYTES + 1))),
+                at("kinds"),
+                "past the 256 bytes",
+            ),
+        ] {
+            let (found, reason) = refusal(&gated(&quoted));
+            assert_eq!(found, stands, "{reason}");
+            assert!(reason.contains(said), "{said}: {reason}");
+        }
+        let at_most = format!(
+            "user: {}, {}: single",
+            "i".repeat(QUOTED_ISSUER_BYTES),
+            "k".repeat(QUOTED_SUBJECT_BYTES)
+        );
+        parse_deploy_str(&gated(&kinds(&at_most))).expect("as long as a request quotes one");
+
+        // Each side of the gate's binding signs, or its word is anybody's.
+        for (written, without, said) in [
+            (
+                "authenticator: key, fresh_ms: 60000, sign",
+                "authenticator: bearer, sign",
+                "which proves no key",
+            ),
+            (", sign: inventory-key", "", "names no `sign:`"),
+            (", verify: inventory-trust", "", "names no `verify:`"),
+        ] {
+            let yaml = gated(QUOTED);
+            assert!(yaml.contains(written), "{written}: {yaml}");
+            let (found, reason) = refusal(&yaml.replace(written, without));
+            assert_eq!(found, by("console"), "{reason}");
+            assert!(
+                reason.contains("nothing proves that a request is its own")
+                    && reason.contains(said),
+                "{said}: {reason}"
+            );
         }
     }
 

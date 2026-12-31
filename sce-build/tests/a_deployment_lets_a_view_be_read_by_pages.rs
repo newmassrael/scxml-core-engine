@@ -47,7 +47,7 @@ fn generate(language: &str, changes: &[(&str, &str, &str)]) -> (bool, String, St
 
 /// Generate the machine of the fixture for `language` with its deployment, each of
 /// `changes` a document, a text it holds once, and what is written in its place: whether
-/// the run succeeded, what it said, and the machine it wrote.
+/// the run succeeded, what it said, and the machine it wrote, with its peer table behind it.
 fn generate_from(
     (documents, source, deployment): Fixture,
     language: &str,
@@ -85,7 +85,11 @@ fn generate_from(
         output.status.success(),
         String::from_utf8_lossy(&output.stderr).into_owned()
             + &String::from_utf8_lossy(&output.stdout),
-        std::fs::read_to_string(out.join(format!("{source}_sm.rs"))).unwrap_or_default(),
+        ["sm", "mesh_peers"]
+            .map(|part| {
+                std::fs::read_to_string(out.join(format!("{source}_{part}.rs"))).unwrap_or_default()
+            })
+            .concat(),
     )
 }
 
@@ -387,6 +391,89 @@ fn each_kind_the_view_names_is_given_its_issuer() {
         ),
     ] {
         let (ok, said, _) = generate_from(fixture, "rust", &[change]);
+        assert!(!ok, "{told}: it is taken");
+        assert!(
+            said.contains("\"code\":\"view/readable-mismatch\""),
+            "{told}: {said}"
+        );
+        assert!(said.contains(told), "{told}: {said}");
+    }
+}
+
+/// docs/adr/0194, the amendment of 2026-12-27, A1 and A2: a view is listed for those a machine
+/// quotes, whose binding signs and need prove no person, and the peer table names the machine and
+/// who vouches for each kind. Persons are one kind, whose issuer is written, and are never one
+/// alone. Red if the table lets another machine quote, or reads `single` as an issuer.
+#[test]
+fn a_view_is_read_for_whom_a_machine_quotes() {
+    let word = "viewer: principal";
+    let both = "kinds: { user: \"https://id.example\", license: \"https://licenses.example\" }";
+    let persons = "viewer: quoted
+            by: [seen_console]
+            kinds: { person: \"https://id.example\" }";
+    let received_once = (
+        "deploy.yaml",
+        ", receipt: durable }
+  desk:",
+        " }
+  desk:",
+    );
+    for (fixture, changes, written) in [
+        (
+            BY_PERSON,
+            vec![("deploy.yaml", word, persons), received_once],
+            vec![
+                "audience: &[\"seen_console\"]",
+                "peers::ReadAs::Quoted(sce_rust_mesh::peers::QuotedAs::Person { issuer: \
+                 \"https://id.example\" })",
+            ],
+        ),
+        (
+            BY_KIND,
+            vec![
+                (
+                    "kind_deploy.yaml",
+                    word,
+                    "viewer: quoted
+            by: [kind_console]",
+                ),
+                (
+                    "kind_deploy.yaml",
+                    both,
+                    "kinds: { user: \"https://id.example\", license: single }",
+                ),
+            ],
+            vec![
+                "audience: &[\"kind_console\"]",
+                "peers::ReadAs::Quoted(sce_rust_mesh::peers::QuotedAs::Principal(&[",
+                "QuotedKind { kind: \"user\", issuer: Some(\"https://id.example\") }",
+                "QuotedKind { kind: \"license\", issuer: None }",
+            ],
+        ),
+    ] {
+        let (ok, said, machine) = generate_from(fixture, "rust", &changes);
+        assert!(ok, "{said}");
+        for text in written {
+            assert!(machine.contains(text), "{text}: {machine}");
+        }
+    }
+    for (kinds, told) in [
+        (
+            "",
+            "whose viewer is a person, and the entry gives the kind 'person' no issuer",
+        ),
+        (
+            "
+            kinds: { person: single }",
+            "whose viewer is `person`, one of many",
+        ),
+    ] {
+        let quoted = persons.replace(
+            "
+            kinds: { person: \"https://id.example\" }",
+            kinds,
+        );
+        let (ok, said, _) = generate_from(BY_PERSON, "rust", &[("deploy.yaml", word, &quoted)]);
         assert!(!ok, "{told}: it is taken");
         assert!(
             said.contains("\"code\":\"view/readable-mismatch\""),

@@ -3340,7 +3340,10 @@ topology:
         # a view with a viewer, who is then taken from what the server itself
         # knows of the asking instance (`viewer: principal`): the instance, or
         # the person it acts for, of the kind `kinds` says the person's issuer
-        # vouches for. Beside `viewer` alone: how many viewers are kept at once
+        # vouches for; or whom that instance quotes (`viewer: quoted`), where
+        # its machine is one `by` lists, which judged them itself and signs what
+        # it sends (§mesh-22.9): a principal of a kind of `kinds`, or the one
+        # principal of a kind written `single`. Beside `viewer` alone: how many viewers are kept at once
         # and how long past the last read. `waiting_reads`, exactly where
         # `sessions:` names a `position_from`: how many reads of one viewer wait
         # at once. No bound has a default, and what does not fit is
@@ -3348,6 +3351,7 @@ topology:
         readable:
           - { value: <variable>, event: service.request.<name>, audience: [<open machine>, ...], waiting_reads: <integer> }
           - { value: <variable>, event: service.request.<name>, audience: viewer, viewer: principal, kinds: { <kind>: <issuer> }, max_viewers: <integer>, read_hold_ms: <integer>, waiting_reads: <integer> }
+          - { value: <variable>, event: service.request.<name>, audience: viewer, viewer: quoted, by: [<open machine>, ...], kinds: { <kind>: <issuer> | single }, max_viewers: <integer>, read_hold_ms: <integer>, waiting_reads: <integer> }
 
         bindings:
           "<target_id>":

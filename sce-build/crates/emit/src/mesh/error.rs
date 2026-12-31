@@ -5001,6 +5001,9 @@ pub enum ReadableAt {
     },
     /// A machine the audience of the entry that names `value` lists.
     Audience { value: String, machine: String },
+    /// A machine the `by:` of the entry that names `value` lists: one that quotes
+    /// who a read is for.
+    By { value: String, machine: String },
 }
 
 impl ReadableAt {
@@ -5014,18 +5017,19 @@ impl ReadableAt {
             Self::Audience { value, machine } => {
                 list.item("value", value).key("audience").value(machine)
             }
+            Self::By { value, machine } => list.item("value", value).key("by").value(machine),
         }
     }
 
     /// What the refusal stands on, as the deployment writes it (the record's
     /// `actual`): the value or the event an entry names, or the machine an
-    /// audience lists; none for the key and for a field of no one word, which
+    /// audience or a `by:` lists; none for the key and for a field of no one word, which
     /// stand by their key paths.
     pub fn actual(&self) -> Option<String> {
         match self {
             Self::Entry { value } if !value.is_empty() => Some(value.clone()),
             Self::Field { said, .. } => said.clone(),
-            Self::Audience { machine, .. } => Some(machine.clone()),
+            Self::Audience { machine, .. } | Self::By { machine, .. } => Some(machine.clone()),
             Self::List | Self::Entry { .. } => None,
         }
     }
@@ -5038,6 +5042,7 @@ impl ReadableAt {
             Self::Entry { value } => format!("entry:{value}"),
             Self::Field { value, field, .. } => format!("field:{value}:{field}"),
             Self::Audience { value, machine } => format!("audience:{value}:{machine}"),
+            Self::By { value, machine } => format!("by:{value}:{machine}"),
         }
     }
 }
@@ -5053,6 +5058,10 @@ impl std::fmt::Display for ReadableAt {
             Self::Audience { value, machine } => write!(
                 f,
                 "the machine '{machine}' in the audience of `readable:` entry '{value}'"
+            ),
+            Self::By { value, machine } => write!(
+                f,
+                "the machine '{machine}' in the `by` of `readable:` entry '{value}'"
             ),
         }
     }

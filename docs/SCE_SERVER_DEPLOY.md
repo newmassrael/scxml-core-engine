@@ -139,9 +139,8 @@ left holding what the other one holds. It is a test suite, not a guarantee of a 
 Not built, and a server must not count on them:
 
 - The journal's retention (ADR 0114, D8): a journal keeps every entry, and a reader's mark every position.
-- A read asked for another by a machine that judged them, a gate that states whose page it asks for (ADR 0194, A1:
-  `viewer: quoted` with `by:`), and with it the kind of one principal (`anonymous: single`): `readable:` takes
-  `viewer: principal` alone (section 2.9).
+- A quote for anything but a read: a document that sends for another (`sce:on-behalf`) is refused, and an event or a
+  request that quotes is taken in by no machine (ADR 0116, D4; section 2.9).
 - An adapter for an observed stream that is pushed (ADR 0114, D6). A stream declared `pull:` is written by the writer
   the build generates, from the pages a session's call answers (ADR 0243, D2), and one declared `inbound:` by the
   machine another system's calls reach over a binding (ADR 0238, order step 8). What another system sends in a form no
@@ -883,6 +882,15 @@ readable:
     max_viewers: <integer>             # how many viewers are kept at once
     read_hold_ms: <integer>            # how long one is kept past its last read
     waiting_reads: <integer>
+  - value: <variable>
+    event: service.request.<name>
+    audience: viewer
+    viewer: quoted                     # who a gate asks for, which judged them itself
+    by: [<open machine>, ...]          # the gates whose word is taken
+    kinds: { <kind>: <issuer>, <kind>: single }  # single: a kind of one principal, such as anonymous
+    max_viewers: <integer>
+    read_hold_ms: <integer>
+    waiting_reads: <integer>
 ```
 
 No bound has a default, and what does not fit is refused as `view/readable-mismatch`, where the deployment is read or
@@ -906,12 +914,29 @@ already knows of the instance, by the view's own declaration:
 
 The relation tuples name a viewer by a `string[B]` or an unsigned integer, which that identity is read as.
 
+**A gate in front of clients the server never meets** judges their credentials itself and says for whom it asks
+(`viewer: quoted`; ADR 0194, A1). Its request carries the principal beside its own name, in the envelope and not in the
+data, so a client of the gate's has no way to state one, and under the gate's signature, so nobody on the way has
+either.
+
+- **Whose word is taken** is `by:`, and nobody else's: another machine's request is answered `Unimplemented`, whether or
+  not it quotes, and one of a listed machine that quotes nobody `no-viewer`. Each is an open machine whose binding here is under
+  `authenticator: key` with `sign:`, and whose own names `verify:` (section 2.5). It proves no person, so it needs no
+  identity provider.
+- **Whom it may quote** is `kinds:`: a principal of one of these issuers, by the subject as the issuer writes it, or the
+  one principal of a kind written `single`, such as whoever brought no credential. The tuples name that one `0`. A view
+  `of="person"` names the one kind `person`; a view `of="instance"` is read for nobody quoted.
+- **A gate can quote any principal of those kinds.** That is what being the gate means, and the server keeps no record
+  of a read, so a gate that must answer for whom it asked logs it.
+- **On the gate**, a Rust host gives its endpoint a `Quoter` (`Endpoint::set_quoter`), which is shown each request the
+  machine starts and answers whom it is asked for. A quote is sent over `https` alone.
+
 **What a client is told** in place of a page:
 
 | Answer | Reason | What it means |
 |---|---|---|
 | `NotFound` | `no-session` | nothing yet: no request has begun a session of the key, and a read begins none |
-| `NotFound` | `no-viewer` | the instance acts for nobody, or for one no kind of `kinds:` is of |
+| `NotFound` | `no-viewer` | the instance acts for nobody, or quotes nobody where it is to, or one no kind of `kinds:` is of |
 | `Unavailable` | `viewers-full` | `max_viewers` others are kept; ask again after `read_hold_ms` |
 | `Unavailable` | `reads-waiting` | `waiting_reads` of this viewer wait already; the client carries it again |
 
@@ -931,9 +956,9 @@ the rows its viewers may see. Two choices of the document decide that sum:
   operator of the view reads one row at a time (no group, left join or cut).
 - **Watch a view keyed by a person that lets a person see every row.** An administrator whose own tuples reach every row
   costs, while kept, a copy of the whole index, and ten of them ten copies. The remedy is one viewer for the role they
-  read as, which a machine that judged the person quotes (ADR 0194, A6), and no server takes a quote yet (section 0).
-  Until one does, size `max_viewers` for the copies and keep `read_hold_ms` short: a viewer costs from its first read
-  to that long past its last.
+  read as, a kind of principal a gate that judged the person quotes (ADR 0194, A6). Where no gate stands before them,
+  size `max_viewers` for the copies and keep `read_hold_ms` short: a viewer costs from its first read to that long past
+  its last.
 
 ADR 0194, "Measured", gives the bytes a row takes and the time a coming viewer takes; a viewer that comes back within
 `read_hold_ms` finds its index kept. The pool lets go of the viewers whose time is over where it lets go of idle sessions

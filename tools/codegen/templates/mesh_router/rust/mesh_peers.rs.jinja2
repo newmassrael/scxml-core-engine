@@ -307,7 +307,11 @@ pub const MACHINE: Machine = Machine {
                 waiting_reads: {% if read.waiting_reads is not none %}Some({{ read.waiting_reads }}){% else %}None{% endif %},
 {%- if read.viewers %}
                 viewers: Some(sce_rust_mesh::peers::ReadViewers {
+{%- if read.viewers.quoted %}
+                    of: sce_rust_mesh::peers::ReadAs::Quoted(sce_rust_mesh::peers::QuotedAs::{% if read.viewers.of == "person" %}Person { issuer: "{{ read.viewers.kinds[0].issuer | escape_rust }}" }{% else %}Principal(&[{% for vouched in read.viewers.kinds %}sce_rust_mesh::peers::QuotedKind { kind: "{{ vouched.kind | escape_rust }}", issuer: {% if vouched.issuer is not none %}Some("{{ vouched.issuer | escape_rust }}"){% else %}None{% endif %} }{% if not loop.last %}, {% endif %}{% endfor %}]){% endif %}),
+{%- else %}
                     of: sce_rust_mesh::peers::ReadAs::{% if read.viewers.of == "person" %}Person{% elif read.viewers.of == "instance" %}Instance{% else %}Principal(&[{% for vouched in read.viewers.kinds %}sce_rust_mesh::peers::IssuedKind { kind: "{{ vouched.kind | escape_rust }}", issuer: "{{ vouched.issuer | escape_rust }}" }{% if not loop.last %}, {% endif %}{% endfor %}]){% endif %},
+{%- endif %}
                     max_viewers: {{ read.viewers.max_viewers }},
                 }),
 {%- else %}

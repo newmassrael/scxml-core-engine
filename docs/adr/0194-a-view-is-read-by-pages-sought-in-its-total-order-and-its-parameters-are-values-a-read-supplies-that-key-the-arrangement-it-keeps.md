@@ -2,8 +2,8 @@
 
 - Status: Accepted (2026-12-05), under the owner's standing order to decide: the most long-term correct, textbook
   structure, cost ignored, decided rather than asked. Steps 2 to 5 of "Order of work" are built, and of step 6
-  `view_<name>` and `readable:` with `viewer: principal`; a page read by an expression (`.page`) and `viewer: quoted`
-  are not. "Decided while building" records what they decided.
+  `view_<name>` and `readable:`, with `viewer: principal` and `viewer: quoted`; a page read by an expression (`.page`)
+  is not. "Decided while building" records what they decided.
 - Date: 2026-12-05
 - Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust; the contract is
   general; what is special to one application stays in the application. The request came from a downstream consumer
@@ -736,7 +736,7 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     host makes by the kind's name (`<View>Viewer::of`), so no viewer of a kind the view does not name is ever held.
 54. **`anonymous: single` is refused under `viewer: principal`.** A2 gives it to a gate, which quotes it for a request
     that brought no credential. The server's own word of who asks is a proof, a proof has an issuer, and none makes one
-    of nobody, so the kind would never be read: a view that names it is listed for the gates that quote it. A person
+    of nobody, so the kind would never be read: a view that names it is listed for the gates that quote it (item 57). A person
     whose issuer is none of `kinds:` is answered `no-viewer`, as one who acts for nobody is.
 55. **A viewer of the model is a kind and an identity, told by one number.** The model asked every relation of the integer
     a viewer was, so where a text names a viewer no tuple was ever of it, and the statement of two runs held of nothing a
@@ -767,6 +767,14 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     did what it records (ADR 0116, D7), and a read runs no macrostep and writes nothing (item 40). The pool's metrics
     count a read as any request, and a gate that must answer for whom it asked logs it, as A6 leaves it. The principal
     who acts in a quoted role is therefore not carried: nothing would write it down.
+62. **`by:` is the audience of a quote**, and its machines are held to what an audience's are (open, joined by a binding
+    of each side) and to a binding whose two sides sign. No person is proved to the server on it and none is asked for:
+    a quote is the machine's word, so `receipt: durable` and an identity provider, which a person's proof needs, are
+    not. A machine of the deployment that `by:` does not list is answered `Unimplemented` for the request, as every
+    machine outside an audience is, whether or not it quotes.
+63. **A view of persons that a gate quotes names the one kind `person`** in `kinds:`, though the view names no kind. The
+    server's own word has one issuer a machine, its identity provider's; a gate may know several, so the entry says
+    whose subjects the view's persons are. A view of instances is read for nobody quoted: an instance is who sends.
 
 ## Measured
 

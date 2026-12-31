@@ -90,48 +90,64 @@ pub fn proof_of_person(machine: &str, deploy: &DeployConfig) -> Result<(), Strin
         );
     }
     for (target, binding) in bindings {
-        let at = format!("its binding '{}'", target.as_str());
-        let authenticator = binding
-            .extra
-            .get("authenticator")
-            .and_then(|a| a.as_str())
-            .unwrap_or(DEFAULT_AUTHENTICATOR);
-        if authenticator != "key" {
-            return Err(format!(
-                "{at} is under the `{authenticator}` authenticator, which proves no key a proof \
-                 of a person is bound to"
-            ));
-        }
-        if !binding.extra.contains_key("sign") {
-            return Err(format!(
-                "{at} names no `sign:`, so no key of the server's signs the answer to the \
-                 exchange that carries a proof"
-            ));
-        }
-        let verified = deploy
-            .topology
-            .values()
-            .find_map(|device| device.machines.get(target.name()))
-            .and_then(|open| {
-                open.bindings
-                    .iter()
-                    .find(|(back, _)| back.name() == machine)
-            })
-            .is_some_and(|(_, back)| back.extra.contains_key("verify"));
-        if !verified {
-            return Err(format!(
-                "the binding of '{}' to it names no `verify:`, so an instance verifies no answer \
-                 of the server's",
-                target.name()
-            ));
-        }
+        proves_instances(machine, target, binding, deploy)?;
         if binding.receipt() != ReceiptMode::Durable {
             return Err(format!(
-                "{at} does not receive under `receipt: durable`, and an event is told the person \
+                "its binding '{}' does not receive under `receipt: durable`, and an event is told the person \
                  of the incarnation it was taken in under, which only an instance's completion \
-                 records judge (docs/adr/0113, D5)"
+                 records judge (docs/adr/0113, D5)",
+                target.as_str()
             ));
         }
+    }
+    Ok(())
+}
+
+/// `Ok` when the binding `binding` of `machine` to the open machine `target` proves which
+/// instance each request comes from, and proves the server to it: each side signs with a key
+/// the other knows (SCE_MESH.md section 22.9). It is under the `key` authenticator and names
+/// `sign:`, and the instances' own names `verify:`. What rests on the word of an instance
+/// asks it: the person one acts for ([`proof_of_person`]), and whom one quotes
+/// (`mesh::readable`, docs/adr/0194, A1). Otherwise why not.
+pub(crate) fn proves_instances(
+    machine: &str,
+    target: &TargetId,
+    binding: &BindingConfig,
+    deploy: &DeployConfig,
+) -> Result<(), String> {
+    let at = format!("its binding '{}'", target.as_str());
+    let authenticator = binding
+        .extra
+        .get("authenticator")
+        .and_then(|a| a.as_str())
+        .unwrap_or(DEFAULT_AUTHENTICATOR);
+    if authenticator != "key" {
+        return Err(format!(
+            "{at} is under the `{authenticator}` authenticator, which proves no key of the \
+             instance that sends"
+        ));
+    }
+    if !binding.extra.contains_key("sign") {
+        return Err(format!(
+            "{at} names no `sign:`, so no key of the server's signs what it answers an instance"
+        ));
+    }
+    let verified = deploy
+        .topology
+        .values()
+        .find_map(|device| device.machines.get(target.name()))
+        .and_then(|open| {
+            open.bindings
+                .iter()
+                .find(|(back, _)| back.name() == machine)
+        })
+        .is_some_and(|(_, back)| back.extra.contains_key("verify"));
+    if !verified {
+        return Err(format!(
+            "the binding of '{}' to it names no `verify:`, so an instance verifies no answer of \
+             the server's",
+            target.name()
+        ));
     }
     Ok(())
 }

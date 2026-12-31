@@ -2548,11 +2548,16 @@ with no value, a value or a request listed twice, and an `event` that is no
 request; an audience that names no machine, one twice, one the deployment does
 not declare, one that is not open, or one no binding of each side joins, and
 `audience: viewer` on a machine bound to no open machine; beside a list of
-machines, any of `viewer`, `kinds`, `max_viewers` and `read_hold_ms`, and beside
-`viewer`, none of `viewer: principal`, `max_viewers` and `read_hold_ms` or a
-bound of 0 or past what a Mesh core counts to, and a `max_viewers` other than the
-one `subscribable:` says of the same value; `kinds:` that names no kind, one
-twice, an empty issuer, `single`, or one issuer for two kinds; and
+machines, any of `viewer`, `by`, `kinds`, `max_viewers` and `read_hold_ms`, and
+beside `viewer`, none of `viewer:`, `max_viewers` and `read_hold_ms` or a bound of
+0 or past what a Mesh core counts to, and a `max_viewers` other than the one
+`subscribable:` says of the same value; `by:` beside `viewer: principal`, none
+beside `viewer: quoted`, and one that names no machine, one twice, one an audience
+could not name, or one whose binding does not prove which instance sends
+(`authenticator: key` with `sign:`, and `verify:` on the instances' side);
+`kinds:` that names no kind, one twice, an empty issuer, one issuer for two
+kinds, `single` beside `viewer: principal`, or beside `viewer: quoted` an issuer
+past 1024 bytes or a `single` kind past 256, which no request quotes; and
 `waiting_reads` left out or 0 where `sessions:` names a `position_from`, written
 where it names none, or, over the entries and all who may ask, not below
 `sessions.max_inbox`.
@@ -2565,9 +2570,11 @@ declares each parameter of the view at its type, `after`, an optional value
 of the page's seek key, `limit`, an unsigned integer, and no other field but
 those `sessions:` reads, and the schema of the answer, `service.response.<name>`,
 which is the page's record. A view with a viewer names it in its relations by a
-`string[B]` or an unsigned integer; one of `person` or of `principal` is listed
-where the server is proved the person (docs/adr/0116, D8), and `kinds:` is
-written for the latter alone, with each kind the view names and no other. The
+`string[B]` or an unsigned integer. Beside `viewer: principal`, one of `person` or
+of `principal` is listed where the server is proved the person (docs/adr/0116,
+D8), and `kinds:` is written for the latter alone, with each kind the view names
+and no other; beside `viewer: quoted`, `kinds:` gives a view of `person` the
+issuer of that one kind, and a view of `instance` is not listed. The
 entry's `max_viewers` bounds the machine, in place of `--limit max_viewers`.
 
 A device takes `servers:` (docs/adr/0238, D1), a map from a server's name (a

@@ -55,12 +55,24 @@ pub struct Listed<'a> {
     pub viewers: Option<ListedViewers<'a>>,
 }
 
+/// What a deployment writes in place of an issuer for a kind that has one principal
+/// alone (docs/adr/0194, the amendment of 2026-12-27, A2): no one vouches for it, the
+/// machine that quotes it states it.
+pub const SINGLE: &str = "single";
+
+/// The kind of the viewers of a view of persons, which a deployment that has them
+/// quoted gives an issuer as it does each kind a view of principals names.
+const PERSON: &str = "person";
+
 /// The viewers a deployment lets a machine keep for those who read a view with a
 /// viewer (docs/adr/0194, D7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListedViewers<'a> {
-    /// Each kind of principal it lets read, with the issuer that vouches for it;
-    /// none where it names none.
+    /// Whether the machine that asks quotes whom it asks for (`viewer: quoted`), and
+    /// not the server's own word of the one that asks (`viewer: principal`).
+    pub quoted: bool,
+    /// Each kind of principal it lets read, with the issuer that vouches for it, or
+    /// [`SINGLE`]; none where it names none.
     pub kinds: &'a [(String, String)],
     /// The most kept at once.
     pub max_viewers: u32,
@@ -180,11 +192,11 @@ fn whose(
         ),
         (Some(_), None) => Err(
             "which shows each viewer the rows it may see, and the entry says of none who that is: \
-             write `audience: viewer` and `viewer: principal`"
+             write `audience: viewer` and whose word it is (`viewer:`)"
                 .to_string(),
         ),
         (Some(of), Some(kept)) => {
-            vouched(of, kept.kinds)?;
+            vouched(of, kept.kinds, kept.quoted)?;
             let identity = view.viewer_identity.as_ref().ok_or_else(|| {
                 "whose viewers are named by no document of relations (docs/adr/0151, D5)"
                     .to_string()
@@ -206,10 +218,12 @@ fn whose(
 
 /// Refuse the `issuers` a deployment gives the kinds of principal a viewer is one of,
 /// where they are not one for each kind `of` names (docs/adr/0194, the amendment of
-/// 2026-12-27, A2).
-fn vouched(of: &ViewerOf, issuers: &[(String, String)]) -> Result<(), String> {
-    let kinds = match of {
-        ViewerOf::Person | ViewerOf::Instance => {
+/// 2026-12-27, A2). A view of persons names none where the server itself proves them, and
+/// the one kind `person` where they are `quoted`: a subject says who it is within its
+/// issuer alone, and the machine that quotes may know several.
+fn vouched(of: &ViewerOf, issuers: &[(String, String)], quoted: bool) -> Result<(), String> {
+    let kinds: Vec<&str> = match (of, quoted) {
+        (ViewerOf::Person | ViewerOf::Instance, false) => {
             return match issuers.first() {
                 None => Ok(()),
                 Some((kind, _)) => Err(format!(
@@ -218,9 +232,27 @@ fn vouched(of: &ViewerOf, issuers: &[(String, String)]) -> Result<(), String> {
                 )),
             }
         }
-        ViewerOf::Principal { kinds } => kinds,
+        (ViewerOf::Instance, true) => {
+            return Err(format!(
+                "whose viewer is `{of}`, the one that asks, which the server itself knows and \
+                 no machine quotes (`viewer: quoted`): write `viewer: principal`"
+            ))
+        }
+        (ViewerOf::Person, true) => {
+            if issuers.iter().any(|(_, issuer)| issuer == SINGLE) {
+                return Err(format!(
+                    "whose viewer is `{of}`, one of many, and the entry says a kind is of one \
+                     principal (`{SINGLE}`): write the issuer that vouches for its persons"
+                ));
+            }
+            vec![PERSON]
+        }
+        (ViewerOf::Principal { kinds }, _) => kinds.iter().map(String::as_str).collect(),
     };
-    if let Some((kind, _)) = issuers.iter().find(|(kind, _)| !kinds.contains(kind)) {
+    if let Some((kind, _)) = issuers
+        .iter()
+        .find(|(kind, _)| !kinds.contains(&kind.as_str()))
+    {
         return Err(format!(
             "whose viewer is a {of}, and the entry gives the kind '{kind}' an issuer, which the \
              view does not name"
@@ -364,5 +396,36 @@ fn declares(
              reads"
         )),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// docs/adr/0194, the amendment of 2026-12-27, A1 and A2: who a machine quotes is a person of
+    /// one issuer or a principal of a kind the view names, and an instance is told by nobody but
+    /// itself. Red if a view of instances is read for one that is quoted.
+    #[test]
+    fn nobody_quotes_an_instance() {
+        let given = |kind: &str, issuer: &str| [(kind.to_string(), issuer.to_string())];
+        let why = vouched(&ViewerOf::Instance, &[], true).expect_err("nobody quotes one");
+        assert!(why.contains("no machine quotes"), "{why}");
+        assert_eq!(vouched(&ViewerOf::Instance, &[], false), Ok(()));
+
+        let one = ViewerOf::Principal {
+            kinds: ["anonymous".to_string()].into(),
+        };
+        assert_eq!(vouched(&one, &given("anonymous", SINGLE), true), Ok(()));
+        assert_eq!(
+            vouched(&ViewerOf::Person, &given("person", "urn:id"), true),
+            Ok(())
+        );
+        let why = vouched(&ViewerOf::Person, &given("person", "urn:id"), false)
+            .expect_err("the server itself knows a person");
+        assert!(why.contains("remove `kinds:`"), "{why}");
+        let why = vouched(&ViewerOf::Person, &given("user", "urn:id"), true)
+            .expect_err("a person is of no kind the view does not name");
+        assert!(why.contains("the kind 'user' an issuer"), "{why}");
     }
 }
