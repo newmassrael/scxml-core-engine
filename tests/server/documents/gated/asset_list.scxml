@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- Asks for a page of the assets an environment shows. It names nobody: for whom it is asked is
+     what the gate that sends it quotes (docs/adr/0194, A1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="asset_list"
+       sce:event-name="service.request.list.assets">
+  <sce:import kind="event-schema" src="asset_after.scxml" as="AssetAfter"/>
+  <datamodel>
+    <data id="environment" sce:type="uint64" sce:direction="in"/>
+    <data id="after" sce:type="optional&lt;record:AssetAfter&gt;" sce:direction="in"/>
+    <data id="limit" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>

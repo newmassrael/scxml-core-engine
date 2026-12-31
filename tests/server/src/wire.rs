@@ -144,6 +144,29 @@ pub fn request(ids: &mut Ids, event: &str, data: &str) -> Request {
     Request { wire_id, bytes }
 }
 
+/// `sent` as a machine writes it that judged a caller itself and quotes them (docs/adr/0194, the
+/// amendment of 2026-12-27, A1): the `subject`, and the `issuer` that vouches for it, none for the
+/// name of a kind of one principal.
+pub fn quoting(sent: &Request, subject: &str, issuer: Option<&str>) -> Request {
+    let mut envelope = Envelope::decode(&mut SceCursor::new(&sent.bytes)).expect("a request");
+    envelope.quoted_subject = Some(Bounded::try_from(subject).expect("a subject fits"));
+    envelope.quoted_issuer =
+        issuer.map(|issuer| Bounded::try_from(issuer).expect("an issuer fits an envelope"));
+    Request {
+        wire_id: sent.wire_id,
+        bytes: envelope.encode_to_vec(),
+    }
+}
+
+/// The event `event` with `data` from the client `ids` are of, which nothing answers.
+pub fn said(ids: &mut Ids, event: &str, data: &str) -> Vec<u8> {
+    let sent = request(ids, event, data);
+    let mut envelope = Envelope::decode(&mut SceCursor::new(&sent.bytes)).expect("a request");
+    envelope.pattern = PatternKind::FireForget;
+    envelope.invoke_id = None;
+    envelope.encode_to_vec()
+}
+
 /// An envelope the server sent, as much of it as the scenarios read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
@@ -158,6 +181,8 @@ pub struct Seen {
     pub wire_id: Option<[u8; 16]>,
     /// The payload, as the text a JSON payload is.
     pub data: String,
+    /// Why a reply is not `Ok`, where it says so.
+    pub reason: Option<String>,
 }
 
 impl Seen {
@@ -170,7 +195,7 @@ impl Seen {
 
 /// The envelope `bytes` are, or `None` for bytes that are not one.
 pub fn read(bytes: Vec<u8>) -> Option<Seen> {
-    let (id, event, pattern, status, wire_id, data) = {
+    let (id, event, pattern, status, wire_id, data, reason) = {
         let envelope = Envelope::decode(&mut SceCursor::new(&bytes)).ok()?;
         (
             <[u8; 16]>::from(envelope.id),
@@ -179,6 +204,7 @@ pub fn read(bytes: Vec<u8>) -> Option<Seen> {
             envelope.rpc_status,
             envelope.invoke_id.map(<[u8; 16]>::from),
             String::from_utf8_lossy(envelope.data.as_slice()).into_owned(),
+            envelope.rpc_error_message.map(|why| why.to_string()),
         )
     };
     Some(Seen {
@@ -189,6 +215,7 @@ pub fn read(bytes: Vec<u8>) -> Option<Seen> {
         status,
         wire_id,
         data,
+        reason,
     })
 }
 

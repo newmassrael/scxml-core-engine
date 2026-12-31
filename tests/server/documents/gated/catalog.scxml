@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A catalog of the assets of several environments, asked by a gate in front of it for users,
+  licenses, products, administrators and whoever brought no credential (docs/adr/0194, the
+  amendment of 2026-12-27, A5): its host answers each the page of the assets it may read. The gate
+  says what the catalog holds as well, on its own word.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="serving" datamodel="sce-static" name="catalog">
+  <sce:import kind="event-schema" src="asset.scxml" as="Asset"/>
+  <sce:import kind="event-schema" src="asset_put.scxml" as="AssetPut"/>
+  <sce:import kind="event-schema" src="reach.scxml" as="Reach"/>
+  <sce:import kind="event-schema" src="reach_put.scxml" as="ReachPut"/>
+  <sce:import kind="event-schema" src="access_tuple.scxml" as="AccessTuple"/>
+  <sce:import kind="event-schema" src="access_put.scxml" as="AccessPut"/>
+  <sce:import kind="event-schema" src="asset_line.scxml" as="AssetLine"/>
+  <sce:import kind="event-schema" src="asset_list.scxml" as="AssetList"/>
+  <sce:import kind="event-schema" src="asset_page.scxml" as="AssetPage"/>
+  <sce:import kind="view" src="assets_in.scxml" as="AssetsIn"/>
+  <datamodel>
+    <data id="assets" sce:type="map&lt;uint64, record:Asset&gt;[assets_max=16]"/>
+    <data id="reaches" sce:type="map&lt;uint64, record:Reach&gt;[reaches_max=8]"/>
+    <data id="tuples" sce:type="set&lt;record:AccessTuple&gt;[access_max=32]"/>
+    <data id="asset" sce:type="record:Asset">
+      <sce:set name="environment" expr="0"/>
+      <sce:set name="name" expr="''"/>
+      <sce:set name="created" expr="0"/>
+    </data>
+    <data id="reach" sce:type="record:Reach">
+      <sce:set name="environment" expr="0"/>
+      <sce:set name="shows" expr="0"/>
+    </data>
+    <data id="tuple" sce:type="record:AccessTuple">
+      <sce:set name="object_type" expr="''"/>
+      <sce:set name="object_id" expr="0"/>
+      <sce:set name="relation" expr="''"/>
+      <sce:set name="subject_type" expr="''"/>
+      <sce:set name="subject_id" expr="0"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="assets_in" sce:view="AssetsIn">
+      <sce:bind table="assets" expr="assets"/>
+      <sce:bind table="reaches" expr="reaches"/>
+      <sce:bind view="Access" table="tuples" expr="tuples"/>
+    </data>
+  </datamodel>
+  <state id="serving">
+    <transition event="asset.put" type="internal">
+      <assign location="asset.environment" expr="_event.data.environment"/>
+      <assign location="asset.name" expr="_event.data.name"/>
+      <assign location="asset.created" expr="_event.data.created"/>
+      <sce:put target="assets" key="_event.data.id" expr="asset"/>
+    </transition>
+    <transition event="reach.put" type="internal">
+      <assign location="reach.environment" expr="_event.data.environment"/>
+      <assign location="reach.shows" expr="_event.data.shows"/>
+      <sce:put target="reaches" key="_event.data.id" expr="reach"/>
+    </transition>
+    <transition event="access.put" type="internal">
+      <assign location="tuple.object_type" expr="_event.data.object_type"/>
+      <assign location="tuple.object_id" expr="_event.data.object_id"/>
+      <assign location="tuple.relation" expr="_event.data.relation"/>
+      <assign location="tuple.subject_type" expr="_event.data.subject_type"/>
+      <assign location="tuple.subject_id" expr="_event.data.subject_id"/>
+      <assign location="tuple.subject_relation" expr="_event.data.subject_relation"/>
+      <sce:put target="tuples" key="tuple"/>
+    </transition>
+  </state>
+</scxml>

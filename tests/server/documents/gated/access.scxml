@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  Who may read an asset, and who may name an environment when it reads a list (docs/adr/0194, the
+  amendment of 2026-12-27, A5): its owner, whom it is attached to, its product, the owners of its
+  group, who administers its environment, and everyone where a tuple says so.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="access">
+  <sce:import kind="event-schema" src="access_tuple.scxml" as="AccessTuple"/>
+  <sce:table name="tuples" type="set&lt;record:AccessTuple&gt;[access_max=32]"/>
+  <sce:relation name="reader" object="asset">
+    <sce:direct everyone="true"/>
+    <sce:through relation="product" then="holder"/>
+    <sce:through relation="group" then="owner"/>
+    <sce:through relation="environment" then="steward"/>
+  </sce:relation>
+  <sce:relation name="product" object="asset">
+    <sce:direct/>
+  </sce:relation>
+  <sce:relation name="group" object="asset">
+    <sce:direct/>
+  </sce:relation>
+  <sce:relation name="environment" object="asset">
+    <sce:direct/>
+  </sce:relation>
+  <sce:relation name="holder" object="product">
+    <sce:direct everyone="true"/>
+  </sce:relation>
+  <sce:relation name="owner" object="group">
+    <sce:direct/>
+  </sce:relation>
+  <!-- Who administers a shared environment stewards the global one too, to read it. -->
+  <sce:relation name="steward" object="environment">
+    <sce:direct subjects="environment#admin"/>
+    <sce:computed relation="admin"/>
+  </sce:relation>
+  <sce:relation name="actor" object="environment">
+    <sce:direct everyone="true"/>
+    <sce:computed relation="admin"/>
+  </sce:relation>
+  <sce:relation name="admin" object="environment">
+    <sce:direct/>
+  </sce:relation>
+</scxml>

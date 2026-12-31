@@ -775,6 +775,11 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
 63. **A view of persons that a gate quotes names the one kind `person`** in `kinds:`, though the view names no kind. The
     server's own word has one issuer a machine, its identity provider's; a gate may know several, so the entry says
     whose subjects the view's persons are. A view of instances is read for nobody quoted: an instance is who sends.
+64. **A relation that shows rows is one of one type of object** (ADR 0151, D5): a `<sce:visible>` names the relation
+    alone, so A5 calls the product's own `holder`, where it was `reader` beside the asset's.
+65. **A gate's binding needs no `receipt: durable`**: a read leaves nothing to receive twice. Where it is durable, for
+    what else the gate sends, the server is proved the persons its instances act for as well (ADR 0116, D10), and asks
+    `members.person` of a gate that acts for none. A deployment has no word yet for an open machine of nobody.
 
 ## Measured
 
@@ -870,7 +875,7 @@ A relation tuple's subject is already a pair, `subject_type:subject_id` (ADR 015
 
 ### A3. A row every viewer may read is said once, and kept once
 
-**Said.** `everyone` is a subject a tuple may name, `product:5#reader@everyone` (Zanzibar's `user:*`): whoever the
+**Said.** `everyone` is a subject a tuple may name, `product:5#holder@everyone` (Zanzibar's `user:*`): whoever the
 viewer is, and of whatever kind, it stands in that relation. The tuple's `subject_type` is `everyone`, its
 `subject_id` the zero or the empty text of its type, its `subject_relation` empty.
 
@@ -981,11 +986,11 @@ it, and is not trusted to.
 ```xml
 <sce:relation name="reader" object="asset">
   <sce:direct everyone="true"/>                             <!-- its owner, who is attached to it, or everyone -->
-  <sce:through relation="product" then="reader"/>           <!-- its product, and whoever reads an open one -->
+  <sce:through relation="product" then="holder"/>           <!-- its product, and whoever reads an open one -->
   <sce:through relation="group" then="owner"/>              <!-- the owners of its group -->
   <sce:through relation="environment" then="steward"/>      <!-- who administers its environment -->
 </sce:relation>
-<sce:relation name="reader" object="product">
+<sce:relation name="holder" object="product">
   <sce:direct everyone="true"/>
 </sce:relation>
 <sce:relation name="steward" object="environment">
@@ -1025,7 +1030,7 @@ asset of 1 of product 5, and a second asset of 0 that everyone may read:
 | `user:7`, who owns the asset of 1 and one in 2, in 1 | `asset#reader@user:7` for each, `environment:1#actor` | the one in 1, and the open one of 0 |
 | the same user, in 2 | the same: no `actor` of 2 | none, `total` 0 |
 | `license:7`, attached to the asset of 1, in 1 | `asset#reader@license:7`, `environment:1#actor` | the one in 1, and the open one of 0 |
-| `product:5` by any of its tokens, in 1 | `product:5#reader@product:5`, `environment:1#actor` | the one in 1, and the open one of 0 |
+| `product:5` by any of its tokens, in 1 | `product:5#holder@product:5`, `environment:1#actor` | the one in 1, and the open one of 0 |
 | `anonymous`, in 1, open to everyone | `environment:1#actor@everyone` | the open one of 0 |
 | `staff:1`, who administers 1, in 1 | `environment:1#admin@staff:1`, `environment:0#steward@environment:1#admin` | those of 1 and of 0, the open one once |
 | `staff:2`, in 2 | `environment:2#admin@staff:2` | those of 2 |

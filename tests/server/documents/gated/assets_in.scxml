@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The view docs/adr/0194 works out (the amendment of 2026-12-27, A5): the assets an environment
+  shows, its own and a shared one's global ones, that the one it is read for may read, the last
+  made first, read by pages; and none where that one may not name the environment.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="assets_in">
+  <sce:import kind="event-schema" src="asset.scxml" as="Asset"/>
+  <sce:import kind="event-schema" src="reach.scxml" as="Reach"/>
+  <sce:import kind="event-schema" src="asset_line.scxml" as="AssetLine"/>
+  <sce:import kind="event-schema" src="asset_after.scxml" as="AssetAfter"/>
+  <sce:import kind="event-schema" src="asset_page.scxml" as="AssetPage"/>
+  <sce:import kind="view" src="access.scxml" as="Access"/>
+  <sce:viewer of="principal" kinds="user license product environment staff anonymous"/>
+  <sce:param name="environment" type="uint64">
+    <sce:visible relations="Access" relation="actor"/>
+  </sce:param>
+  <sce:table name="assets" type="map&lt;uint64, record:Asset&gt;[assets_max=16]">
+    <sce:visible relations="Access" relation="reader" object="key"/>
+  </sce:table>
+  <sce:table name="reaches" type="map&lt;uint64, record:Reach&gt;[reaches_max=8]" public="true"/>
+  <sce:query>
+    <sce:from table="assets" as="a"/>
+    <sce:join table="reaches" as="r" on="r.row.shows === a.row.environment"/>
+    <sce:where cond="r.row.environment === $environment"/>
+    <sce:select>
+      <sce:field name="id" expr="a.key"/>
+      <sce:field name="reach" expr="r.key"/>
+      <sce:field name="name" expr="a.row.name"/>
+      <sce:field name="created" expr="a.row.created"/>
+    </sce:select>
+    <sce:order by="created desc"/>
+  </sce:query>
+  <sce:result type="record:AssetLine" key="id reach" bound="assets_page=4"/>
+  <sce:page type="record:AssetPage" after="record:AssetAfter"/>
+</scxml>

@@ -51,8 +51,10 @@ sce-rust-host-features = { path = "../../backends/rust/host-features" }
 # The bounded fields an envelope the client sends is built from, and the cursor a reply is read with;
 # a `datamodel="sce-static"` machine checks its integer operations with its helpers too.
 # `grammar-text`: the endpoint for provisioning lifts its paths and filters by the grammars of text
-# codecs, which it reads with the runtime's reader (docs/adr/0163, D12).
-sce-forge-runtime = { path = "../../backends/rust/forge-runtime", features = ["grammar-text"] }
+# codecs, which it reads with the runtime's reader (docs/adr/0163, D12). `view-maintenance`: the
+# server behind a gate holds a view, kept by the circuit its unit prints over the runtime's view
+# operators (docs/adr/0151, D4).
+sce-forge-runtime = { path = "../../backends/rust/forge-runtime", features = ["grammar-text", "view-maintenance"] }
 
 # The generator, with its commands (`cli`): the build script writes the machines and the server
 # programs, the tree `rust-server-suite`, into OUT_DIR as their generator (docs/adr/0097).

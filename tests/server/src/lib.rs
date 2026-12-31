@@ -59,6 +59,11 @@
 //!   sign one in, the join that announces no proof refused, the code of a provider redeemed, and
 //!   the machine told the person.
 //!
+//! * `a_gate_reads_for_whom_it_quotes` (docs/adr/0194, the amendment of 2026-12-27): a program that
+//!   answers a gate, for each principal it quotes, the page of a view that one may read: each row of
+//!   the table the amendment works out, and a request that states another, a quote of a machine that
+//!   is no gate and one altered on its way refused.
+//!
 //! * `a_server_upgraded_in_place_under_load_loses_nothing` (docs/adr/0109, D11, and
 //!   "Conformance"): a server of the first version of a generated document, stopped in order under
 //!   load, and the next build started on its store: every session migrates or is refused as D11
@@ -158,6 +163,7 @@
 //! * [`upgrade`]: the document a server is upgraded between, and the keys its servers are
 //!   configured with; [`machines`]: its two versions as the in-process scenario of the session
 //!   contract pools them, with the machine that answers later.
+//! * [`signing`]: an instance of an open machine as a scenario plays it under the `key` authenticator.
 //! * [`wire`], [`clock`], [`draw`] and [`scratch`]: envelopes, time, seeded randomness and a
 //!   directory for a store.
 
@@ -187,6 +193,7 @@ pub mod scratch;
 pub mod sealed;
 pub mod servers;
 pub mod shape;
+pub mod signing;
 pub mod upgrade;
 pub mod wire;
 

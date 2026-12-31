@@ -135,6 +135,13 @@ const REFUSED_BY_EVERY_BACKEND: &[(&str, Refusals, &str)] = &[
          sweep, reading no deployment, gives none of",
     ),
     (
+        "tests/server/documents/gated/catalog.scxml",
+        HELD_VIEW_WITH_A_VIEWER,
+        "it holds a view whose viewers are of two kinds, read by pages, and the deployment \
+         of its server writes the max_viewers the Rust lane keeps (docs/adr/0194, D7), which \
+         this sweep, reading no deployment, gives none of",
+    ),
+    (
         "sce-build/tests/fixtures/formal_properties/view_pages.scxml",
         HELD_VIEW_WITH_A_VIEWER,
         "it holds a view with a viewer, read by pages, which only the Rust lane lowers \

@@ -505,6 +505,7 @@ mod tests {
             status: None,
             wire_id: None,
             data,
+            reason: None,
         }
     }
 

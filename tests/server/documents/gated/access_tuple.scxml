@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- A relation tuple (docs/adr/0151, D5): a subject, a kind of principal and its number, stands in
+     a relation to an object; or a set of subjects, where subject_relation is not empty; or
+     everyone, by that type and the number 0. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="access_tuple"
+       sce:event-name="catalog.access_tuple">
+  <datamodel>
+    <data id="object_type" sce:type="string[16]" sce:direction="in"/>
+    <data id="object_id" sce:type="uint64" sce:direction="in"/>
+    <data id="relation" sce:type="string[16]" sce:direction="in"/>
+    <data id="subject_type" sce:type="string[16]" sce:direction="in"/>
+    <data id="subject_id" sce:type="uint64" sce:direction="in"/>
+    <data id="subject_relation" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

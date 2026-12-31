@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A server behind a gate (docs/adr/0194, the amendment of 2026-12-27, A5): the
+# open machine `gate` judged the credential of whom it asks for, and the
+# catalog takes its word of who that is, by an issuer for each kind of
+# principal and by its name for the one of nobody. The open machine `desk`
+# reaches the catalog as the gate does, and its word of another is not taken.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      catalog:
+        source: ../../documents/gated/catalog.scxml
+        sessions: { key_from: none, idle_ms: 60000 }
+        readable:
+          - value: assets_in
+            event: service.request.list.assets
+            audience: viewer
+            viewer: quoted
+            by: [gate]
+            kinds:
+              user: "https://id.example"
+              license: "urn:gate:license"
+              product: "urn:gate:product"
+              environment: "urn:gate:environment"
+              staff: "urn:gate:staff"
+              anonymous: single
+            max_viewers: 16
+            read_hold_ms: 60000
+        bindings:
+          "#gate": { transport: https, listen: "127.0.0.1:9451", authenticator: key, sign: catalog-door, fresh_ms: 600000, rate: none }
+          "#desk": { transport: https, listen: "127.0.0.1:9452", authenticator: key, sign: catalog-door, fresh_ms: 600000, rate: none }
+    servers:
+      gated:
+        machines: [catalog]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: clear
+        stop_within_ms: 20000
+        key_pins: first_use
+  edge:
+    machines:
+      gate:
+        source: ../../documents/client.scxml
+        instances: open
+        members: { lease_ms: 600000, provisional_ms: 600000, max_instances: 4 }
+        bindings:
+          "#catalog": { transport: https, url: "http://127.0.0.1:9451", authenticator: key, verify: catalog }
+      desk:
+        source: ../../documents/client.scxml
+        instances: open
+        members: { lease_ms: 600000, provisional_ms: 600000, max_instances: 4 }
+        bindings:
+          "#catalog": { transport: https, url: "http://127.0.0.1:9452", authenticator: key, verify: catalog }

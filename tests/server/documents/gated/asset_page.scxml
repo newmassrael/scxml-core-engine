@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- A page of the assets an environment shows the one it is read for. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="asset_page"
+       sce:event-name="service.response.list.assets">
+  <sce:import kind="event-schema" src="asset_line.scxml" as="AssetLine"/>
+  <sce:import kind="event-schema" src="asset_after.scxml" as="AssetAfter"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:AssetLine&gt;[assets_page=4]" sce:direction="in"/>
+    <data id="total" sce:type="uint32" sce:direction="in"/>
+    <data id="next" sce:type="optional&lt;record:AssetAfter&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>
