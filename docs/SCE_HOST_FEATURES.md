@@ -1319,9 +1319,13 @@ event schema on the invoke, and the build carries the record across.
   values that are not finite the printed codec writes (`f9 7e 00` for a NaN)
   and no payload spells, and an open enum, whose numbers no variant names the
   printed codec writes and no payload, which names a value by its variant,
-  spells. Every other kind (integers of every width and sign, `bool`, bounded
-  texts and byte strings, closed enums, records, unions, lists and optional
-  values, at any depth) is held to one set of bytes on Rust and C++ by
+  spells. A number people write in decimal is declared `decimal(p, s)`, which
+  holds it exactly: its text in the record's JSON, and in the bytes the decimal
+  fraction `4([-s, c])` (docs/adr/0162, D8 to D10), one set of bytes with the
+  printed codec's (`backends/rust/forge-conformance/tests/forge_cbor_decimal.rs`).
+  Every other kind (integers of every width and sign, `bool`, bounded texts and
+  byte strings, closed enums, records, unions, lists and optional values, at any
+  depth) is held to one set of bytes on Rust and C++ by
   `codec_cbor_payload_record` of `tests/forge/conformance/numerical_reference.json`
   (`backends/rust/forge-conformance/tests/forge_cbor_payload_record.rs`,
   `tests/integration/APayloadRecordCodecTest.cpp`).
@@ -1329,7 +1333,10 @@ event schema on the invoke, and the build carries the record across.
   is `sce_rust_runtime::record_cbor` (the runtime's feature `record-cbor`) and
   `common/RecordCbor.h`, each the one map between the record's JSON, as a
   machine writes and reads a payload, and its CBOR, under the description of
-  the record's type the build writes once. Every other lane refuses the
+  the record's type the build writes once. A record that holds a decimal, at any
+  depth, is served by Rust alone: C++ refuses the machine as
+  `generate/unsupported-feature`, naming the `<invoke>`, the decimal and the
+  lanes that serve one (docs/adr/0162, D12). Every other lane refuses the
   machine by name: `codegen/standard-host-type-not-served` while it serves no
   COSE operation, and `generate/unsupported-feature` naming `sce:payload` once
   it serves them and not the record codec.
@@ -1864,7 +1871,10 @@ whose `fact` is a value of `U`, and the generated machine opens the page into it
 where the completion is lifted, each fact read by the case its schema names; a fact
 no case holds makes the completion `not_a_record` (SCE Accepted Subset §2.15, "A
 page of the event journal"). A document reads only its own journal and those its
-machine follows, which the build generated with its deployment holds it to.
+machine follows, which the build generated with its deployment holds it to. A fact
+may hold a decimal (docs/adr/0162, D10), which its entry keeps as a decimal fraction
+and the machine that follows the journal, or reads a page of it, is given as the same
+number.
 
 **The store.** The Rust host reads the journal store it is given
 (`ReferenceHost::set_journal_store`, a `sce_rust_session_store::JournalStore`: in

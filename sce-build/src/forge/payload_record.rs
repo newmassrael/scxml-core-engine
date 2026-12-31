@@ -50,6 +50,7 @@
 //!   C++ encode and decode one (docs/adr/0109, D0); every other lane refuses
 //!   the machine by name.
 
+use crate::forge::codegen_matrix::DECIMAL_BACKENDS;
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
 use crate::forge::json_depth;
 use crate::forge::model::SceType;
@@ -273,6 +274,7 @@ fn bytes_bound(model: &SCXMLModel, alias: &str, field: &str) -> Option<(u32, Opt
 /// | `uint8`-`uint64` | `{"uint":<bits>}` |
 /// | `int8`-`int64` | `{"int":<bits>}` |
 /// | `bool` | `{"bool":{}}` |
+/// | `decimal(P, S)` | `{"decimal":{"precision":P,"scale":S}}`, on Rust alone (docs/adr/0162, D10) |
 /// | `string[B]` | `{"text":B}` |
 /// | `bytes[B]` | `{"bytes":B}` |
 /// | `enum:E`, closed | `{"enum":{"closed":true,"variants":[[<name>,<number>],...]}}` |
@@ -364,9 +366,9 @@ fn describe_value(
             records.pop();
             json!({ "union": { "tag": union.tag, "cases": cases } })
         }
-        TypeOf::Decimal(_) => {
-            return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
-        }
+        TypeOf::Decimal(decimal) => json!({
+            "decimal": { "precision": decimal.precision(), "scale": decimal.scale() }
+        }),
         TypeOf::JsonObject(object) => {
             let (bytes, depth, members) = object.numbers();
             json!({ "json_object": { "bytes": bytes, "depth": depth, "members": members } })
@@ -438,7 +440,8 @@ fn describe_scalar(scalar: &SceType, env: &dyn TypeEnv) -> Result<serde_json::Va
             return Err(format!(
                 "`{}` holds values that are not finite, which the printed codec writes and \
                  no payload spells, so the record codec could not write or read every value \
-                 of it as the printed codec does",
+                 of it as the printed codec does; a number people write in decimal is declared \
+                 `decimal(p, s)`, which holds it exactly",
                 scalar.as_attr()
             ))
         }
@@ -755,35 +758,56 @@ pub fn machine_reads_records(model: &SCXMLModel) -> bool {
         .any(|info| !info.payload_schema.is_empty())
 }
 
-/// Refuse `model` for `lane` when the lane is not one of
-/// [`PAYLOAD_RECORD_LANES`] and an `<invoke>` of `model` names a record by
-/// `sce:payload`: the first such `<invoke>`, in document order, as
-/// `generate/unsupported-feature`, naming the invoke, the record, the lane and
-/// the lanes that read one (docs/adr/0109, D0). Asked where
+/// Refuse `model` for `lane` when an `<invoke>` of `model` names by
+/// `sce:payload` a record the lane does not read: the first such `<invoke>`, in
+/// document order, as `generate/unsupported-feature`. A lane that is not one of
+/// [`PAYLOAD_RECORD_LANES`] reads none, and is refused naming the invoke, the
+/// record, the lane and the lanes that read one (docs/adr/0109, D0); a lane that
+/// reads records and serves no decimal is refused a record that reaches one,
+/// naming the type and the lanes that serve it (docs/adr/0162, D12). Asked where
 /// [`crate::forge::standard_host::refuse_unserved`] is, and after it, so a lane
 /// that serves no COSE operation is refused as that first.
 pub fn refuse_unread(model: &SCXMLModel, lane: HostLane) -> Result<(), GenerateError> {
-    if PAYLOAD_RECORD_LANES.contains(&lane) {
-        return Ok(());
-    }
-    let Some(info) = host_invokes(model)
+    let unread = |info: &UnsupportedInvokeInfo| {
+        if !PAYLOAD_RECORD_LANES.contains(&lane) {
+            let readers: Vec<&str> = PAYLOAD_RECORD_LANES
+                .iter()
+                .map(|reader| reader.wire_name())
+                .collect();
+            return Some(format!(
+                "the {} lane does not encode or decode a record a signing or a seal carries by \
+                 name; it is read on {}",
+                lane.wire_name(),
+                readers.join(", ")
+            ));
+        }
+        let HostLane::Generated(language) = lane else {
+            return None;
+        };
+        if DECIMAL_BACKENDS.contains(&language) {
+            return None;
+        }
+        let record = ValueType::Record {
+            alias: info.payload_schema.clone(),
+        };
+        let decimal =
+            crate::forge::cbor_codec::first_decimal_of(&record, &model.imported_type_scope)?;
+        Some(crate::forge::value_type::decimal_unserved_on(
+            &decimal.to_string(),
+            language,
+        ))
+    };
+    let refused = host_invokes(model)
         .into_iter()
-        .find(|info| !info.payload_schema.is_empty())
-    else {
+        .filter(|info| !info.payload_schema.is_empty())
+        .find_map(|info| Some((info, unread(info)?)));
+    let Some((info, why)) = refused else {
         return Ok(());
     };
-    let readers: Vec<&str> = PAYLOAD_RECORD_LANES
-        .iter()
-        .map(|reader| reader.wire_name())
-        .collect();
     Err(GenerateError::unsupported_at(
         format!(
-            "<invoke id=\"{}\" sce:payload=\"{}\">: the {} lane does not encode or decode a record \
-             a signing or a seal carries by name; it is read on {}",
-            info.base.invoke_id,
-            info.payload_schema,
-            lane.wire_name(),
-            readers.join(", ")
+            "<invoke id=\"{}\" sce:payload=\"{}\">: {why}",
+            info.base.invoke_id, info.payload_schema
         ),
         info.payload_schema_at
             .clone()
@@ -1180,6 +1204,7 @@ mod tests {
             let why = described(&probe_scope(TypeOf::Scalar(float), TypeScope::default()))
                 .expect_err("a float is refused");
             assert!(why.contains("not finite"), "{why}");
+            assert!(why.contains("`decimal(p, s)`"), "{why}");
         }
         // Inside a list it is refused as well.
         let listed = TypeOf::List {
@@ -1187,6 +1212,53 @@ mod tests {
             max: Bound::of(2),
         };
         assert!(described(&probe_scope(listed, TypeScope::default())).is_err());
+    }
+
+    /// A field, an element of a list and a later revision's default of a decimal
+    /// (docs/adr/0162, D10): the default is the decimal fraction the plan of the
+    /// printed codec writes.
+    #[test]
+    fn a_decimal_is_described_by_its_precision_and_scale() {
+        use crate::forge::value_type::{AddedField, DecimalType};
+        let decimal = |precision, scale| {
+            TypeOf::Decimal(DecimalType::new(precision, scale).expect("a type of a decimal"))
+        };
+        let fields = vec![
+            ("price".to_string(), decimal(9, 2)),
+            ("fee".to_string(), decimal(5, 2)),
+            (
+                "rates".to_string(),
+                TypeOf::List {
+                    elem: Box::new(TypeOf::Optional {
+                        elem: Box::new(decimal(5, 3)),
+                    }),
+                    max: Bound::of(2),
+                },
+            ),
+        ];
+        let mut scope = TypeScope::default();
+        scope.records.insert(
+            "Probe".to_string(),
+            ScopedRecord {
+                identity: "/here/probe.scxml".to_string(),
+                name: "probe".to_string(),
+                fields,
+                scope: TypeScope::default(),
+                added: std::iter::once((
+                    "fee".to_string(),
+                    AddedField {
+                        since: 2,
+                        default: Some("0.50".to_string()),
+                    },
+                ))
+                .collect(),
+                lineage: Default::default(),
+            },
+        );
+        assert_eq!(
+            described(&scope).expect("a decimal is described"),
+            r#"{"record":[["fee",false,{"decimal":{"precision":5,"scale":2}},"c482211832"],["price",false,{"decimal":{"precision":9,"scale":2}},null],["rates",false,{"list":{"max":2,"min":0,"of":{"nullable":{"decimal":{"precision":5,"scale":3}}}}},null]]}"#
+        );
     }
 
     #[test]

@@ -44,6 +44,7 @@ use cbor_decimal_charge::CborDecimalCharge as Charge;
 use cbor_decimal_line::CborDecimalLinePayload as Line;
 use codec_cbor_decimal::CodecCborDecimal;
 use sce_forge_runtime::codec::{BoundedList, CodecError, SceCursor};
+use sce_rust_runtime::record_cbor;
 use serde_json::Value;
 
 /// The corpus's entry of the codec.
@@ -173,6 +174,56 @@ fn another_decimal_fraction_of_a_value_is_read_and_written_in_its_one_form() {
         assert_eq!(read, value(&variant["decoded"]), "{why}");
         assert_eq!(read.encode_to_vec(), canonical, "{why}");
     }
+}
+
+/// The type of the record under `line` as the build describes it to the record
+/// codec: its second revision's fee reads 0.50 in a map of the first.
+const LINE: &str = r#"{"record":[["fee",false,{"decimal":{"precision":5,"scale":2}},"c482211832"],["price",false,{"decimal":{"precision":9,"scale":2}},null],["weight",true,{"decimal":{"precision":9,"scale":3}},null]]}"#;
+
+/// A record signed by name and a fact of a journal are written by the runtime's
+/// record codec, and a peer reads them with the printed one (docs/adr/0162,
+/// D10): the two write one set of bytes for a record of decimals, and each reads
+/// what the other wrote.
+#[test]
+fn the_record_codec_writes_the_bytes_of_the_printed_codec() {
+    let corpus = corpus();
+    let mut held = 0;
+    for row in rows(&corpus, "cases")
+        .iter()
+        .chain(rows(&corpus, "variants"))
+    {
+        let mut record = row["decoded"]["line"].clone();
+        let Some(fields) = record.as_object_mut() else {
+            continue;
+        };
+        held += 1;
+        // The payload of a record holds every field, an absent one as null.
+        fields.entry("weight").or_insert(Value::Null);
+
+        let printed = value(&serde_json::json!({ "line": &record })).encode_to_vec();
+        let map = printed
+            .strip_prefix(&[0xa1, 0x08])
+            .expect("a map of the one entry under key 8");
+        assert_eq!(
+            record_cbor::encode(&record.to_string(), LINE).as_deref(),
+            Ok(map),
+            "{record}: one set of bytes"
+        );
+        let read = record_cbor::decode(map, LINE)
+            .unwrap_or_else(|e| panic!("{record}: the record codec reads it: {e}"));
+        let read: Value = serde_json::from_str(&read).expect("a record is JSON");
+        assert_eq!(read, record, "the record codec's value");
+    }
+    assert!(held >= 3, "the corpus holds a record of decimals");
+
+    // {"price": 2.50}, a map of the first revision, reads the fee's default.
+    let first = [
+        0xa1, 0x65, b'p', b'r', b'i', b'c', b'e', 0xc4, 0x82, 0x21, 0x18, 0xfa,
+    ];
+    assert_eq!(
+        record_cbor::decode(&first, LINE).as_deref(),
+        Ok(r#"{"fee":"0.50","price":"2.50","weight":null}"#)
+    );
 }
 
 /// A fraction that is no value of the type is refused and never rounded, and a

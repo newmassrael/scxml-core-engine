@@ -7,8 +7,9 @@
   result types and its exhaustive test; the expressions, and a Rust algorithm and statechart that hold decimals and
   hand them to each other), and of step 5 the payload schema and its GBNF form, the payload, `<param>` and
   `<donedata>`, the page surface, a host's completion record and a field's default and retained initial value, which
-  are its text whole; what no lowering holds yet is item 6 of "Decided while building step 5"; and step 6, the CBOR
-  form of a codec's entry. Steps 7 to 11 are not. No model of it has been run.
+  are its text whole; what no lowering holds yet is item 6 of "Decided while building step 5"; step 6, the CBOR
+  form of a codec's entry; and of step 7 the record codec. The rest of step 7 and steps 8 to 11 are not. No model of it
+  has been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -1094,6 +1095,19 @@ Each a reading of the record where it left the form open; none changes what a de
 5. **An entry of a CBOR codec is read into a local of a name of its own** (`held_` and the entry's name) on Rust,
    Kotlin and C++, as the other lanes and a record's reader do it: the corpus's entry `count` met the decode's own `count`, and
    the generated unit did not compile.
+
+## Decided while building step 7
+
+Each a reading of the record where it left the form open; none changes what a decimal is or what an operation returns.
+
+1. **The record codec prints the text by the crate that reads it.** `sce_decimal::write_coefficient` writes a
+   coefficient at a scale, and `Display` of the type writes through it, so the codec, which knows a precision and a
+   scale only as numbers, has no second writer of D9.
+2. **A signing or a seal of a record that reaches a decimal is refused on C++ at the `<invoke>`**
+   (`payload_record::refuse_unread`), as `generate/unsupported-feature` naming the type and the lanes that serve it.
+   C++ reads records by their description (ADR 0109 D0), so it is a lane of `sce:payload` and none of a decimal, and its
+   description would hold a row its codec does not read. The refusal of a float stays `validation/payload-record-schema`
+   on every lane.
 
 ## Sources
 

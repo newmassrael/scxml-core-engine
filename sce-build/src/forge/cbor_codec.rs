@@ -257,6 +257,12 @@ fn unserved_decimal(id: &str, shape: &CborShape, lang: Language) -> Option<Strin
     Some(format!("the entry '{id}': {why}"))
 }
 
+/// The first decimal a value of `ty` holds at any depth, each record and union
+/// it names read in `env`.
+pub fn first_decimal_of(ty: &ValueType, env: &dyn TypeEnv) -> Option<DecimalType> {
+    first_decimal(&CborShape::of(ty, env))
+}
+
 /// The first decimal a value of `shape` holds, in the order its type writes
 /// them.
 fn first_decimal(shape: &CborShape) -> Option<DecimalType> {

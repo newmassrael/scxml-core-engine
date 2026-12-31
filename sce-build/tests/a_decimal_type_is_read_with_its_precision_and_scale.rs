@@ -758,6 +758,101 @@ fn a_host_run_record_refuses_every_other_decimal() {
     }
 }
 
+/// A machine that signs the record `Payment` by name and verifies one: the
+/// record it holds, and the one the verification hands it.
+const NOTARY: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="waiting" datamodel="sce-static" name="notary">
+  <sce:import kind="event-schema" src="sce:std/host/cose_sign1_request.scxml" as="Sign1Request"/>
+  <sce:import kind="event-schema" src="sce:std/host/cose_sign1_result.scxml" as="Sign1Result"/>
+  <sce:import kind="event-schema" src="sce:std/host/cose_verify1_request.scxml" as="Verify1Request"/>
+  <sce:import kind="event-schema" src="sce:std/host/cose_verify1_result.scxml" as="Verify1Result"/>
+  <sce:import kind="event-schema" src="payment.scxml" as="Payment"/>
+  <datamodel>
+    <data id="payment" sce:type="record:Payment"/>
+    <data id="signed" sce:type="bytes[cose_signed=4352]" expr="''"/>
+    <data id="read" sce:type="optional&lt;record:Payment&gt;" expr="null"/>
+  </datamodel>
+  <state id="waiting">
+    <transition event="payment.made" target="signing">
+      <assign location="payment.amount" expr="_event.data.amount"/>
+    </transition>
+  </state>
+  <state id="signing">
+    <invoke type="sce-host-cose-sign1" id="sign" sce:request="Sign1Request" sce:result="Sign1Result" sce:payload="Payment">
+      <param name="key_id" expr="'till'"/>
+      <param name="payload" expr="payment"/>
+      <param name="external_aad" expr="''"/>
+    </invoke>
+    <transition event="done.invoke.sign" target="verifying">
+      <assign location="signed" expr="_event.data.cose"/>
+    </transition>
+  </state>
+  <state id="verifying">
+    <invoke type="sce-host-cose-verify1" id="verify" sce:request="Verify1Request" sce:result="Verify1Result" sce:payload="Payment">
+      <param name="trust_set" expr="'tills'"/>
+      <param name="cose" expr="signed"/>
+      <param name="external_aad" expr="''"/>
+    </invoke>
+    <transition event="done.invoke.verify">
+      <assign location="read" expr="_event.data.payload"/>
+    </transition>
+  </state>
+</scxml>
+"##;
+
+/// A record that holds a decimal is signed and verified by name on Rust, whose
+/// record codec is handed the decimal's description; C++ reads records by name
+/// and serves no decimal, and refuses the machine naming the invocation, the
+/// type and the lanes that serve one (docs/adr/0162, D10 and D12).
+#[test]
+fn a_record_signed_by_name_holds_a_decimal_on_rust_alone() {
+    // A variable of the record starts with its amount absent.
+    let optional = schema_with("optional&lt;decimal(9, 2)&gt;", "");
+    let payment = schema_with("decimal(9, 2)", "");
+    // Without the signing, so that the machine holds no variable of the record.
+    let verifier = NOTARY
+        .replace("initial=\"waiting\"", "initial=\"verifying\"")
+        .replace(
+            "<data id=\"read\" sce:type=\"optional&lt;record:Payment&gt;\" expr=\"null\"/>",
+            "",
+        )
+        .replace(
+            "<assign location=\"read\" expr=\"_event.data.payload\"/>",
+            "",
+        );
+    let waiting = verifier
+        .find("  <state id=\"waiting\">")
+        .expect("the state");
+    let verifying = verifier
+        .find("  <state id=\"verifying\">")
+        .expect("the state");
+    let verifier = format!("{}{}", &verifier[..waiting], &verifier[verifying..])
+        .replace("<data id=\"payment\" sce:type=\"record:Payment\"/>", "");
+    for (machine, payment, invoke) in [
+        (NOTARY, &optional, "sign"),
+        (verifier.as_str(), &payment, "verify"),
+    ] {
+        let documents = [
+            ("notary.scxml", machine),
+            ("payment.scxml", payment.as_str()),
+        ];
+        let (ok, out) = run(&["generate", "-l", "rust"], &documents, "notary.scxml");
+        assert!(ok, "rust serves {invoke}: {out}");
+        let (ok, out) = run(&["generate", "-l", "cpp"], &documents, "notary.scxml");
+        assert!(!ok, "cpp generated {invoke}:\n{out}");
+        assert!(
+            out.contains("generate/unsupported-feature")
+                && out.contains(&format!(
+                    r#"<invoke id=\"{invoke}\" sce:payload=\"Payment\">: `decimal(9, 2)`"#
+                ))
+                && out.contains("the cpp backend does not serve one")
+                && out.contains("docs/adr/0162, D12"),
+            "{invoke}: {out}"
+        );
+    }
+}
+
 /// The Rust of a machine that sends `expr` as the field `amount` of the event
 /// `payment.made`, whose schema types it `field`, beside variables of three
 /// decimals, none of them `decimal(9, 2)`, of an integer and of a real; or what

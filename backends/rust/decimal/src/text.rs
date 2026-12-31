@@ -66,10 +66,16 @@ pub(crate) fn canonical(buffer: &mut [u8; LONGEST], coefficient: i128, scale: u8
     core::str::from_utf8(&buffer[at..]).expect("a canonical text is ASCII")
 }
 
-/// Write the canonical text of `coefficient` at `scale`.
-pub(crate) fn write(f: &mut fmt::Formatter<'_>, coefficient: i128, scale: u8) -> fmt::Result {
+/// Write the canonical text of the coefficient `coefficient` at the scale
+/// `scale`, for a writer that holds its type as numbers; what
+/// [`coefficient_of`] reads.
+pub fn write_coefficient<W: fmt::Write + ?Sized>(
+    w: &mut W,
+    coefficient: i128,
+    scale: u8,
+) -> fmt::Result {
     let mut buffer = [0u8; LONGEST];
-    f.write_str(canonical(&mut buffer, coefficient, scale))
+    w.write_str(canonical(&mut buffer, coefficient, scale))
 }
 
 /// The coefficient `text` spells at the scale `scale`, where it is the

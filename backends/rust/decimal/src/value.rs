@@ -160,7 +160,7 @@ macro_rules! decimal_carrier {
         impl<const P: u8, const S: u8> fmt::Display for $name<P, S> {
             /// The canonical text (docs/adr/0162, D9).
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                text::write(f, self.coefficient(), S)
+                text::write_coefficient(f, self.coefficient(), S)
             }
         }
 

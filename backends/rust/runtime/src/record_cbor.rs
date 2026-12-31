@@ -17,6 +17,7 @@
 //! | an integer of 8 to 32 bits | a number | major type 0, or 1 below zero |
 //! | an integer of 64 bits | the text of its digits (a number up to 2^53 - 1 read too) | the same |
 //! | a float | a number | the shortest of half, single and double that holds it |
+//! | a decimal | its canonical text (docs/adr/0162, D9) | the decimal fraction `4([-S, c])`, `S` its scale and `c` its coefficient (D8) |
 //! | `bool` | `true`, `false` | `f5`, `f4` |
 //! | a text | a text | a text string |
 //! | a byte string | its Latin-1 text, one character a byte | a byte string |
@@ -65,6 +66,7 @@ use core::fmt;
 
 use sce_forge_runtime::cbor;
 use sce_forge_runtime::codec::{CodecError, SceCursor, VecSink};
+use sce_portable_bytes::decimal;
 
 use crate::json::{self, Value};
 
@@ -121,6 +123,11 @@ enum Shape {
     Unsigned(u32),
     Signed(u32),
     Float(u32),
+    /// A decimal of at most `precision` digits, `scale` of them after the point.
+    Decimal {
+        precision: u8,
+        scale: u8,
+    },
     Bool,
     Text(u64),
     Bytes(u64),
@@ -188,6 +195,25 @@ fn shape_of(value: &Value) -> Result<Shape, String> {
                 return Err(format!("{width} is no width of a float"));
             }
             Shape::Float(width)
+        }
+        "decimal" => {
+            let digits = |name: &str| {
+                argument
+                    .member(name)
+                    .ok_or_else(|| "a decimal names its precision and its scale".to_string())
+                    .and_then(whole)
+            };
+            let (precision, scale) = (digits("precision")?, digits("scale")?);
+            match (u8::try_from(precision), u8::try_from(scale)) {
+                (Ok(precision @ 1..=38), Ok(scale)) if scale <= precision => {
+                    Shape::Decimal { precision, scale }
+                }
+                _ => {
+                    return Err(format!(
+                        "`decimal({precision}, {scale})` is no type of a decimal"
+                    ))
+                }
+            }
         }
         "bool" => Shape::Bool,
         "text" => Shape::Text(whole(argument)?),
@@ -451,6 +477,14 @@ fn write_value(
             }
             infallible(cbor::write_float(w, x));
         }
+        Shape::Decimal { precision, scale } => {
+            let Value::Text(text) = value else {
+                return Err(wrong("a decimal written as a text of its digits"));
+            };
+            let coefficient = decimal::coefficient_of(text, *precision, *scale)
+                .map_err(|why| RecordCborRefusal::at(at, format!("({text}) {why}")))?;
+            infallible(cbor::write_decimal_fraction(w, coefficient, *scale));
+        }
         Shape::Bool => {
             let Value::Bool(b) = value else {
                 return Err(wrong("a truth value"));
@@ -659,6 +693,13 @@ fn read_value(shape: &Shape, c: &mut SceCursor<'_>, at: &str) -> Result<Value, R
                 ));
             }
             Value::Number(json::number_text(x))
+        }
+        Shape::Decimal { precision, scale } => {
+            let coefficient = cbor::read_decimal_fraction(c, *precision, *scale).map_err(refuse)?;
+            let mut text = String::new();
+            decimal::write_coefficient(&mut text, coefficient, *scale)
+                .expect("a growing text refuses nothing");
+            Value::Text(text)
         }
         Shape::Bool => Value::Bool(cbor::read_bool(c).map_err(refuse)?),
         Shape::Text(max) => {
@@ -991,6 +1032,67 @@ mod tests {
             refused(encode(r#"{"id":1,"extra":"{}"}"#, &item(29)).map(drop)),
             "/extra"
         );
+    }
+
+    /// A decimal is its canonical text in the record's JSON and one decimal
+    /// fraction in its bytes, at any depth, and a map of an earlier revision
+    /// reads the default its description holds (docs/adr/0162, D8 to D10).
+    #[test]
+    fn a_decimal_is_one_text_and_one_decimal_fraction() {
+        // {"fee": 0.50, "price": 2.50, "rates": [0.025, null]}, the fee a
+        // later revision's.
+        let priced = r#"{"record":[["fee",false,{"decimal":{"precision":5,"scale":2}},"c482211832"],["price",false,{"decimal":{"precision":9,"scale":2}},null],["rates",false,{"list":{"max":2,"min":0,"of":{"nullable":{"decimal":{"precision":5,"scale":3}}}}},null]]}"#;
+        let record = r#"{"fee":"0.50","price":"-2.50","rates":["0.025",null]}"#;
+        let price = [
+            0x65, b'p', b'r', b'i', b'c', b'e', 0xc4, 0x82, 0x21, 0x38, 0xf9,
+        ];
+        let rates = [
+            0x65, b'r', b'a', b't', b'e', b's', 0x82, 0xc4, 0x82, 0x22, 0x18, 0x19, 0xf6,
+        ];
+        let mut bytes = vec![0xa3, 0x63, b'f', b'e', b'e', 0xc4, 0x82, 0x21, 0x18, 0x32];
+        bytes.extend(price);
+        bytes.extend(rates);
+        assert_eq!(encode(record, priced), Ok(bytes.clone()));
+        assert_eq!(decode(&bytes, priced), Ok(record.to_string()));
+
+        let mut first = vec![0xa2];
+        first.extend(price);
+        first.extend(rates);
+        assert_eq!(decode(&first, priced), Ok(record.to_string()));
+
+        // -25 * 10^-1 is the same price, and 2.501 is none of the type.
+        let amount = r#"{"record":[["v",false,{"decimal":{"precision":3,"scale":2}},null]]}"#;
+        let of = |item: &[u8]| [&[0xa1, 0x61, b'v'], item].concat();
+        assert_eq!(
+            decode(&of(&[0xc4, 0x82, 0x20, 0x38, 0x18]), amount),
+            Ok(r#"{"v":"-2.50"}"#.to_string())
+        );
+        for (item, why) in [
+            (vec![0xc4, 0x82, 0x22, 0x19, 0x09, 0xc5], "CborOutOfRange"),
+            (vec![0xc4, 0x82, 0x21, 0x19, 0x03, 0xe8], "CborOutOfRange"),
+            (vec![0x18, 0xfa], "CborWrongType"),
+            (vec![0xfb, 0x40, 0x04, 0, 0, 0, 0, 0, 0], "CborWrongType"),
+        ] {
+            let refused = decode(&of(&item), amount).expect_err(why);
+            assert_eq!(refused.pointer, "/v", "{refused}");
+            assert!(refused.reason.contains(why), "{refused}");
+        }
+        // A JSON number is no spelling of a decimal, and no text but the
+        // canonical one of a value of the type is read.
+        for spelled in ["2.50", r#""2.5""#, r#""-0.00""#, r#""10.00""#, "null"] {
+            let refused = encode(&format!(r#"{{"v":{spelled}}}"#), amount).expect_err(spelled);
+            assert_eq!(refused.pointer, "/v", "{refused}");
+        }
+        for (precision, scale) in [(0, 0), (39, 0), (3, 4), (256, 0)] {
+            let none = format!(
+                r#"{{"record":[["v",false,{{"decimal":{{"precision":{precision},"scale":{scale}}}}},null]]}}"#
+            );
+            let refused = encode(r#"{"v":"0"}"#, &none).expect_err("no type of a decimal");
+            assert!(
+                refused.reason.contains("is no type of a decimal"),
+                "{refused}"
+            );
+        }
     }
 
     #[test]

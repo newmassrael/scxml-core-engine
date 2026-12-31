@@ -7079,6 +7079,14 @@ one, whichever document the decimal is written in. Held by
 `every_lane_but_rust_refuses_a_decimal_by_name` and
 `a_codec_that_reaches_a_decimal_through_a_record_is_refused_by_name`.
 
+**A decimal of a fact and of a signed record** (docs/adr/0162, D10). The record of a
+`<send type="sce:journal">`, of a case of a journal read's `sce:entries`, of a journal a
+machine `follows:` and of an `<invoke>`'s `sce:payload` may hold a `decimal(P, S)` at any
+depth, on Rust alone: its bytes hold the decimal fraction `4([-S, c])`, and the machine
+that reads them is given the canonical text its own type is read from. A `float32` or a
+`float64` there stays refused, and the refusal names `decimal(p, s)`. Held by
+`a_record_signed_by_name_holds_a_decimal_on_rust_alone`.
+
 **An algorithm's optional value** (docs/adr/0055, steps 8 and 9). An algorithm's
 `<sce:param>`, `<sce:return>` and `<sce:var>` take `optional<T>` over a number, a
 `bool`, a text, a byte string, a value of an enum or a record, and a record it reads
@@ -7752,10 +7760,12 @@ so the two writers of the record could not agree), one whose largest CBOR is pas
 bound of the byte string it crosses in
 (`cose_payload`, `cose_plaintext`, which `--limit` moves), and a completion record whose
 derived alias (`<result alias>Of<invoke>`) the document imports another record under.
-Rust and C++ read the record (docs/adr/0109, D0); every other lane, the Interpreter
-included, refuses the machine by name, as `codegen/standard-host-type-not-served` while
-it serves no COSE operation and as `generate/unsupported-feature` naming `sce:payload`
-once it serves them without the record codec.
+Rust and C++ read the record (docs/adr/0109, D0), one that holds a decimal at any depth
+Rust alone (docs/adr/0162, D12: C++ refuses the machine as `generate/unsupported-feature`,
+naming the `<invoke>` and the decimal); every other lane, the Interpreter included,
+refuses the machine by name, as `codegen/standard-host-type-not-served` while it serves
+no COSE operation and as `generate/unsupported-feature` naming `sce:payload` once it
+serves them without the record codec.
 
 **The bounds of the signing and sealing records** (docs/adr/0109, D17;
 docs/SCE_HOST_FEATURES.md, "Signing and sealing"). The library's records name the bound
