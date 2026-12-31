@@ -49,10 +49,10 @@ const SEEDS: [u64; 3] = [
 ];
 
 /// A splitmix64 sequence (Steele, Lea and Flood 2014).
-struct Draw(u64);
+pub(crate) struct Draw(pub(crate) u64);
 
 impl Draw {
-    fn below(&mut self, n: u64) -> u64 {
+    pub(crate) fn below(&mut self, n: u64) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -60,14 +60,14 @@ impl Draw {
         (z ^ (z >> 31)) % n
     }
 
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+    pub(crate) fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len() as u64) as usize]
     }
 }
 
 /// The fixture view `name`, planned as the build plans it and lowered into the
 /// reference evaluator's form.
-fn reference_plan(name: &str) -> Plan {
+pub(crate) fn reference_plan(name: &str) -> Plan {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../sce-build/tests/fixtures/view")
         .join(format!("{name}.scxml"));
@@ -87,15 +87,15 @@ fn reference_plan(name: &str) -> Plan {
     view::reference::plan(&plan).unwrap_or_else(|e| panic!("{name} is lowered: {e}"))
 }
 
-fn text<const N: usize>(value: &str) -> SceString<N, Heap> {
+pub(crate) fn text<const N: usize>(value: &str) -> SceString<N, Heap> {
     SceString::from_text(value).expect("a text within its bound")
 }
 
-fn int(value: impl Into<i128>) -> Value {
+pub(crate) fn int(value: impl Into<i128>) -> Value {
     Value::Int(value.into())
 }
 
-fn record(fields: Vec<(&str, Value)>) -> Value {
+pub(crate) fn record(fields: Vec<(&str, Value)>) -> Value {
     Value::Record(
         fields
             .into_iter()
@@ -406,11 +406,11 @@ impl Read {
 }
 
 /// A place in the order of `open_tasks`.
-fn place((due, task): (u32, u64)) -> Value {
+pub(crate) fn place((due, task): (u32, u64)) -> Value {
     record(vec![("due", int(due)), ("task", int(task))])
 }
 
-fn page_value(page: &TaskDuePagePayload<Heap>) -> Value {
+pub(crate) fn page_value(page: &TaskDuePagePayload<Heap>) -> Value {
     record(vec![
         (
             "rows",
@@ -439,7 +439,7 @@ fn page_value(page: &TaskDuePagePayload<Heap>) -> Value {
 }
 
 /// What is kept has the bytes of what the reference answers.
-fn assert_same(kept: &Value, reference: &Value, when: &str) {
+pub(crate) fn assert_same(kept: &Value, reference: &Value, when: &str) {
     assert_eq!(
         kept.cbor(),
         reference.cbor(),

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D5: who may read what is under a title, each person and title a text. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="named_access">
+  <sce:import kind="event-schema" src="named_tuple.scxml" as="NamedTuple"/>
+  <sce:table name="tuples" type="set&lt;record:NamedTuple&gt;[tuples_max=4000]"/>
+  <sce:relation name="reader" object="title">
+    <sce:direct/>
+  </sce:relation>
+</scxml>

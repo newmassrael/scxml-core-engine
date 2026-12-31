@@ -42,8 +42,10 @@
 //! one away, each giving the change of that viewer's first rows; `follow_<a>`
 //! for each document of relations `a` a filter reads with a position, which
 //! gives the position the relations were followed to; `viewer_atom`, the atom
-//! of a viewer's identity, an integer of the type a tuple's subject is; and a
-//! `value` of one viewer. A viewer of no row is given the empty value.
+//! of a viewer's identity, a value of the type a tuple's subject is, a text or
+//! bytes lent; `viewer_of_subject`, the atom of the viewer a principal's subject
+//! names, where that type is one a subject is read as ([`SubjectIdentity`]); and
+//! a `value` of one viewer. A viewer of no row is given the empty value.
 //!
 //! A document of relations (D5) is a unit of its own, `<R>`: its rules and
 //! strata as constants, and the method of its table of tuples, which gives the
@@ -71,6 +73,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, RingOp, ShiftOp, UnaryOp};
 use sce_view_reference::Value;
 
+use super::identity::SubjectIdentity;
 use super::plan::{
     Accumulator, EveryoneRows, Operator, OperatorId, ParameterRole, PlanAggregate, PlanBody,
     PlanExpr, PlanNode, PlanOrderKey, PlanPage, PlanParameter, PlanTable, PlanVisibility,
@@ -101,6 +104,7 @@ const OWN_METHODS: &[&str] = &[
     "keep",
     "release",
     "viewer_atom",
+    "viewer_of_subject",
 ];
 
 /// The name of the method that reads a page, which no table's method of a view
@@ -3009,14 +3013,31 @@ impl<'a> Circuit<'a> {
             })?;
             let identity = unit.identity()?;
             let types = &unit.typing.types;
+            // A text and bytes are lent: the storage that would hold one is the
+            // machine's, and the circuit has none.
+            let (viewer_type, viewer_atom) = match identity {
+                ValueType::Text { .. } | ValueType::Regexp { .. } => {
+                    ("str".to_string(), "Atom::text(viewer)".to_string())
+                }
+                ValueType::Bytes { .. } => ("[u8]".to_string(), "Atom::bytes(viewer)".to_string()),
+                other => (
+                    rust_scope_type(other, types, self.options)?,
+                    converters.atom_expr(other, types, Place::Ref("viewer".to_string()), 0)?,
+                ),
+            };
+            ctx.insert("viewer_type".into(), viewer_type.into());
+            ctx.insert("viewer_atom".into(), viewer_atom.into());
             ctx.insert(
-                "viewer_type".into(),
-                rust_scope_type(identity, types, self.options)?.into(),
-            );
-            ctx.insert(
-                "viewer_atom".into(),
-                converters
-                    .atom_expr(identity, types, Place::Ref("viewer".to_string()), 0)?
+                "viewer_of_subject".into(),
+                SubjectIdentity::of(identity)
+                    .map(|read| match read {
+                        SubjectIdentity::Text { max } => {
+                            format!("vm::text_subject(subject, {max})")
+                        }
+                        SubjectIdentity::Unsigned { most } => {
+                            format!("vm::number_subject(subject, {most})")
+                        }
+                    })
                     .into(),
             );
         }

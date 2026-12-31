@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D5: a relation tuple whose object and subject are named by a text. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="named_tuple"
+       sce:event-name="access.named_tuple">
+  <datamodel>
+    <data id="object_type" sce:type="string[16]" sce:direction="in"/>
+    <data id="object_id" sce:type="string[64]" sce:direction="in"/>
+    <data id="relation" sce:type="string[16]" sce:direction="in"/>
+    <data id="subject_type" sce:type="string[16]" sce:direction="in"/>
+    <data id="subject_id" sce:type="string[64]" sce:direction="in"/>
+    <data id="subject_relation" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

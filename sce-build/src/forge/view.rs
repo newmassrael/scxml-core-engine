@@ -37,6 +37,7 @@
 
 pub mod flows;
 pub mod held;
+pub mod identity;
 pub mod plan;
 pub mod readable;
 pub mod reference;

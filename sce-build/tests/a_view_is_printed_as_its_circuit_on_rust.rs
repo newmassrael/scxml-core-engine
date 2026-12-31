@@ -148,6 +148,7 @@ fn rust_prints_the_circuit_of_a_view_lifted_over_its_viewers() {
             "let changes = self.read_access.tuples(",
             "for (viewer, stands) in self.read_access.relations().standing(&change, \"person\", &self.viewers, &mut self.work) {",
             "pub fn viewer_atom(viewer: &u64) -> Atom {",
+            "vm::number_subject(subject, 18446744073709551615)",
             "(&self, viewer: &Atom) -> BoardValue<SceStorage> {",
             "rows: vm::list_in(self.op",
         ],
@@ -250,6 +251,24 @@ fn rust_seeks_a_page_of_a_viewer_by_the_viewer_first() {
             "(&self, viewer: &Atom, params: &ProjectTasksParams, after: Option<&super::task_due_after::TaskDueAfterPayload>, limit: u32, work: &mut vm::ViewWork)",
             "vm::Asked::first([vm::Term::new(viewer.clone(), false, ",
             "vm::SeekOp::Ge",
+        ],
+    );
+}
+
+/// A viewer whose identity is a text: the unit takes it as a text lent, which names
+/// no storage the unit has none of, and reads the subject of a principal as one
+/// within its bound.
+#[test]
+fn rust_names_a_viewer_by_a_text_lent() {
+    let unit = rust_unit("named_tasks.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "pub type NamedTasksViewer = str;",
+            "pub fn viewer_atom(viewer: &str) -> Atom {",
+            "Atom::text(viewer)",
+            "pub fn viewer_of_subject(subject: &str) -> Option<Atom> {",
+            "vm::text_subject(subject, 64)",
         ],
     );
 }

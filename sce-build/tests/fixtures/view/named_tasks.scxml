@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D9, and docs/adr/0194, D7: for each person, whose identity is a
+     text, the tasks whose title the person may read, the first due first, read by
+     pages. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="named_tasks">
+  <sce:import kind="event-schema" src="task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="task_due.scxml" as="TaskDue"/>
+  <sce:import kind="event-schema" src="task_due_after.scxml" as="TaskDueAfter"/>
+  <sce:import kind="event-schema" src="task_due_page.scxml" as="TaskDuePage"/>
+  <sce:import kind="view" src="named_access.scxml" as="Access"/>
+  <sce:viewer of="person"/>
+  <sce:table name="tasks" type="map&lt;uint64, record:Task&gt;[tasks_max=10000]">
+    <sce:visible relations="Access" relation="reader" object="row.title"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+      <sce:field name="title" expr="t.row.title"/>
+      <sce:field name="due" expr="t.row.due"/>
+    </sce:select>
+    <sce:order by="due asc"/>
+  </sce:query>
+  <sce:result type="record:TaskDue" key="task" bound="task_page=4"/>
+  <sce:page type="record:TaskDuePage" after="record:TaskDueAfter"/>
+</scxml>

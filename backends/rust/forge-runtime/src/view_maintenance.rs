@@ -40,6 +40,8 @@
 //! - [`Viewers`]: the viewers a machine keeps for their holds, at most
 //!   `max_viewers` (D8, D9), each hold answered only by the table that gave
 //!   it ([`ForeignHold`]).
+//! - [`ReadHolds`]: the viewers a machine keeps for those who read a view's
+//!   pages, each for a time past its last read (docs/adr/0194, D7).
 //! - [`ViewWork`]: the rows each operator reads from its state and writes to
 //!   its output, which a test holds to the work D4 states.
 //!
@@ -55,6 +57,7 @@ mod filter;
 mod group;
 mod join;
 mod ranked;
+mod readers;
 mod relations;
 mod viewers;
 mod work;
@@ -67,6 +70,7 @@ pub use filter::{lift, Filter, FilterRule};
 pub use group::{Aggregate, Group};
 pub use join::{Join, JoinRule};
 pub use ranked::Ranked;
+pub use readers::{number_subject, text_subject, ReadHolds};
 pub use relations::{
     name_of, principal, viewer_of, PairChange, PairChanges, Principal, RelationRule, Relations,
     Rewrite, RewriteTerm, Tuple,

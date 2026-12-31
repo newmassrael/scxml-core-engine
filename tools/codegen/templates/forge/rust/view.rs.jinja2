@@ -41,8 +41,8 @@ pub struct {{ struct_name }}Params{% if page.generic %}<SceStorage: ::sce_forge_
 {% endif %}
 {% if lifted %}
 /// The identity of a viewer of the view `{{ view_name }}`, of the type a
-/// tuple's subject is (docs/adr/0151, D5): what a machine that holds the view
-/// holds a viewer by.
+/// tuple's subject is (docs/adr/0151, D5), a text or bytes lent: what a machine
+/// that holds the view holds a viewer by.
 pub type {{ struct_name }}Viewer = {{ viewer_type }};
 
 {% endif %}
@@ -116,6 +116,15 @@ impl {{ struct_name }} {
     pub fn viewer_atom(viewer: &{{ viewer_type }}) -> Atom {
         {{ viewer_atom }}
     }
+{% if viewer_of_subject %}
+
+    /// The atom of the viewer that is the principal of the subject `subject`, its
+    /// issuer's name for it (docs/adr/0194, A2); `None` where the subject is no
+    /// identity of a viewer, being too long or no number.
+    pub fn viewer_of_subject(subject: &str) -> Option<Atom> {
+        {{ viewer_of_subject }}
+    }
+{% endif %}
 {% endif %}
 {% if has_value and lifted %}
 
