@@ -1281,12 +1281,20 @@ const TREE_ENTRY_POINTS: &[&str] = &[
 /// Scripts of the regen naming convention that reach no generator binary, each
 /// with why. Each is held to that: a code line of one that names the generator
 /// fails the test, since it would then reach a binary without the locator.
-const REACHES_NO_GENERATOR: &[(&str, &str)] = &[(
-    "scripts/regen_corpus_expected_logs.sh",
-    "writes the expected logs of the TTCN-3 corpus by running the Rust runner \
-     programs cargo builds; the trees those are built from are written by their \
-     crate's build script into its OUT_DIR (docs/adr/0097), not by this script",
-)];
+const REACHES_NO_GENERATOR: &[(&str, &str)] = &[
+    (
+        "scripts/regen_bazel_crates.sh",
+        "writes cargo-bazel-lock.json with crate_universe's own program from \
+         Cargo.lock and the manifests (docs/adr/0237, D1); no document is read \
+         and nothing the generator writes is written",
+    ),
+    (
+        "scripts/regen_corpus_expected_logs.sh",
+        "writes the expected logs of the TTCN-3 corpus by running the Rust runner \
+         programs cargo builds; the trees those are built from are written by their \
+         crate's build script into its OUT_DIR (docs/adr/0097), not by this script",
+    ),
+];
 
 /// Every script that writes committed trees reaches the generator through the
 /// shell locator.
