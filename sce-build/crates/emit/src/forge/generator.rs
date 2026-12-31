@@ -33775,6 +33775,40 @@ pub(crate) fn codec_construct_refusal(
         .or_else(|| imported_construct_refusal(lang, "codec", &m.name, imports))
 }
 
+/// The sentence `lang` refuses the codec `m` with wherever its generation
+/// refuses it for what the backend does not write, or `None` where the backend
+/// writes its unit: what a document that imports `m` asks of it
+/// ([`ImportContext::construct_refused`]). A codec is refused for its encoding,
+/// or for what only an MCU-class backend writes, before its constructs are
+/// asked, so each encoding answers here first, by the sentence its own
+/// generation gives, and [`codec_construct_refusal`] after it.
+///
+/// A capacity C11 is given by no deployment is not asked: it is a statement the
+/// run that generates the codec leaves out, and not a thing the backend does
+/// not write.
+pub(crate) fn codec_unit_refusal(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    let of_its_encoding = match m.encoding {
+        CodecEncoding::Positional => reject_mcu_only_codec(m, lang)
+            .err()
+            .map(|refused| refused.to_string()),
+        CodecEncoding::Cbor => crate::forge::cbor_codec::refusal(lang, m),
+        CodecEncoding::ContentLine => (!crate::forge::content_line_codec::lowers(lang))
+            .then(|| crate::forge::content_line_codec::refusal(lang, m))
+            .flatten(),
+        CodecEncoding::Grammar => crate::forge::grammar::refuse_unserved(
+            m,
+            crate::forge::standard_host::HostLane::Generated(lang),
+        )
+        .err()
+        .map(|refused| refused.to_string()),
+    };
+    of_its_encoding.or_else(|| codec_construct_refusal(lang, m, imports))
+}
+
 /// [`codec_construct_refusal`] of a byte string or a text of `m` whose bound
 /// the build that compiles the tree fixes (`<sce:build-limit>`, docs/adr/0222),
 /// the first in wire order: the generated code reads the bound from a constant
@@ -34046,12 +34080,11 @@ fn own_identity_dispatch_refusal(
 }
 
 /// The refusal of the document `kind` `name` on `lang` for a codec it imports
-/// that the backend refuses for a construct it does not print
-/// ([`codec_construct_refusal`]: identity dispatch, docs/adr/0100 §1.1, §1.2,
-/// a chain's admission, docs/adr/0173 decision 5, a gated arm under a build
-/// feature, docs/adr/0201, a fixed value, docs/adr/0100 §3, or a text to the end of its
-/// frame, docs/adr/0099): the unit its member, its
-/// field, its arm or its list's entry names is not written, so neither is the
+/// that the backend refuses ([`codec_unit_refusal`]: for an entry of a CBOR map
+/// it does not print, a text codec it does not serve, a codec only an MCU-class
+/// backend writes, or a construct it does not print,
+/// [`codec_construct_refusal`]): the unit its member, its field, its arm, its
+/// list's entry or its message type names is not written, so neither is the
 /// document. Each import carries the imported codec's own answer, its imports
 /// read in turn ([`ImportContext::construct_refused`]), so a codec held at any
 /// depth refuses every codec and document above it, in one sentence. `None`
@@ -41281,8 +41314,8 @@ pub fn generate_swift_with_imports(
         // it hold what they need of it by name; a configuration, a test case and
         // a suite are tables the profile's runtime reads, whose refusals are the
         // rows every backend shares ([`swift_test_tables`]).
-        ForgeDocument::TestPortType(_) => return Ok(GeneratedOutput::default()),
-        ForgeDocument::TestConfiguration(_)
+        ForgeDocument::TestPortType(_)
+        | ForgeDocument::TestConfiguration(_)
         | ForgeDocument::TestCase(_)
         | ForgeDocument::TestSuite(_) => None,
         // docs/adr/0151, D11: a view is refused by name on every backend but its
@@ -41315,8 +41348,32 @@ pub fn generate_swift_with_imports(
             };
         }
     };
+    // A document that imports a codec Swift does not write is refused for it,
+    // since the unit it names is not written, once nothing of its own is
+    // refused. A codec names such a codec in its own refusal, at the field, the
+    // arm or the list that holds it.
+    let refused = refused.or_else(|| {
+        if matches!(doc, ForgeDocument::Codec(_)) {
+            return None;
+        }
+        imports
+            .iter()
+            .filter(|import| import.kind == "codec")
+            .find_map(|import| Some((&import.alias, import.swift_unlowered.as_ref()?)))
+            .map(|(alias, why)| {
+                format!(
+                    "{} '{}': the codec `{alias}` it imports is one the Swift backend refuses \
+                     ({why})",
+                    doc.kind(),
+                    doc.name()
+                )
+            })
+    });
     if let Some(why) = refused {
         return Err(GenerateError::unsupported(why).into());
+    }
+    if matches!(doc, ForgeDocument::TestPortType(_)) {
+        return Ok(GeneratedOutput::default());
     }
     let forge_dir = template_dir.join("forge/swift");
     let mut env = generator::new_env();
@@ -61938,5 +61995,57 @@ for src in sys.argv[1:]:
         assert_eq!(c11_place_root("held"), "held");
         assert_eq!(c11_place_root(" next.total "), "next");
         assert_eq!(c11_place_root("rows[i].value"), "rows");
+    }
+
+    /// Each encoding answers what a document that imports a codec of it asks: a text a
+    /// grammar reads is refused where its reader is not served, in the words its own
+    /// generation refuses it with, and a positional or a content-line codec of no such
+    /// construct on no backend, C11 without a deployment among them.
+    ///
+    /// Turns red where [`codec_unit_refusal`] leaves the grammar out, or asks a
+    /// capacity of the content-line codec.
+    #[test]
+    fn an_imported_codec_is_refused_for_its_encoding_where_the_backend_does_not_write_it() {
+        use crate::forge::standard_host::HostLane;
+        use crate::generator::Language;
+        let text = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext" version="1.0"
+       sce:kind="codec" sce:default-endian="big" name="probe">
+  <datamodel>
+    <sce:field id="tag" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+  </datamodel>
+</scxml>"#;
+        let open = std::path::Path::new(crate::PACKAGE_DIR)
+            .join("../tests/forge/resources/codec_content_line_open.scxml");
+        let open = std::fs::read_to_string(open).expect("the content-line codec of no bounds");
+        let codec = |text: &str| {
+            let label = crate::DocumentLabel::symmetric("probe");
+            match crate::forge::parser::parse_forge(text, label) {
+                Ok(Some(ForgeDocument::Codec(m))) => m,
+                _ => panic!("the document is a codec"),
+            }
+        };
+        let content_line = codec(&open);
+        assert!(crate::forge::content_line_codec::refusal(Language::C11, &content_line).is_some());
+        let mut m = codec(text);
+        for &lang in Language::ALL {
+            assert_eq!(
+                codec_unit_refusal(lang, &content_line, &[]),
+                None,
+                "{lang:?}"
+            );
+            m.encoding = CodecEncoding::Positional;
+            assert_eq!(codec_unit_refusal(lang, &m, &[]), None, "{lang:?}");
+            m.encoding = CodecEncoding::Grammar;
+            let served = crate::forge::print::TEXT_CODEC_LANES.contains(&HostLane::Generated(lang));
+            let told = codec_unit_refusal(lang, &m, &[]);
+            assert_eq!(told.is_none(), served, "{lang:?}: {told:?}");
+            if let Some(told) = told {
+                assert!(
+                    told.contains("codec 'probe' (sce:encoding=\"grammar\")"),
+                    "{told}"
+                );
+            }
+        }
     }
 }

@@ -2272,9 +2272,13 @@ fn an_embedded_codec_swift_does_not_write_is_refused_by_name() {
     ) else {
         panic!("an embedded codec Swift does not write is not written");
     };
+    let refusal = refusal.to_string();
     assert!(
-        format!("{refusal:?}").contains("which has no Swift lowering"),
-        "{refusal:?}"
+        refusal.contains(
+            "codec 'codec_embed_aligned': the codec `codec_dma_aligned_basic` it imports is one \
+             the Swift backend refuses (MCU-class kind 'codec 'codec_dma_aligned_basic'"
+        ),
+        "{refusal}"
     );
 }
 

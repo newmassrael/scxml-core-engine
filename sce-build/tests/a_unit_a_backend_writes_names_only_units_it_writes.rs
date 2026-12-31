@@ -177,6 +177,113 @@ fn unwritten(
     (found, asked)
 }
 
+/// A test port type of a codec is written where the unit of the codec is: one whose
+/// CBOR entry a backend does not print, and one only an MCU-class backend writes. Each other backend refuses the port type, naming
+/// the import and the codec's own refusal.
+///
+/// Turns red where `codec_unit_refusal` stops asking either.
+#[test]
+fn a_port_type_of_a_codec_a_backend_refuses_is_refused_by_the_codecs_words() {
+    let sce_build = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let codecs = [
+        (
+            "tests/fixtures/test_profile/cbor_message/cbor_message_note.scxml",
+            "CBOR entry 'offset' holds `int32`",
+        ),
+        (
+            "../tests/forge/resources/codec_dma_aligned_basic.scxml",
+            "codec 'codec_dma_aligned_basic' (MCU-only sub-features)",
+        ),
+    ];
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    for (codec, words) in codecs {
+        let codec = sce_build.join(codec);
+        let port = dir.path().join("one_codec_port.scxml");
+        std::fs::write(
+            &port,
+            format!(
+                "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
+                 xmlns:sce=\"http://sce.dev/ext\" version=\"1.0\" \
+                 sce:kind=\"test-port-type\" name=\"one_codec_port\">\
+                 <sce:import kind=\"codec\" src=\"{}\" as=\"Carried\"/>\
+                 <sce:message type=\"Carried\" direction=\"inout\"/></scxml>",
+                codec.display()
+            ),
+        )
+        .expect("the port type is written");
+        let mut served = Vec::new();
+        for &language in Language::ALL {
+            let of_codec = refusal(&codec, UnitKind::Forge, language);
+            let of_port = refusal(&port, UnitKind::Forge, language);
+            let (Some(of_codec), Some(of_port)) = (&of_codec, &of_port) else {
+                assert!(
+                    of_codec.is_none() && of_port.is_none(),
+                    "{}: {}: the codec: {of_codec:?}, the port type: {of_port:?}",
+                    language.canonical_name(),
+                    codec.display()
+                );
+                served.push(language);
+                continue;
+            };
+            let (own, told) = (of_codec.to_string(), of_port.to_string());
+            assert!(own.contains(words), "{own}");
+            assert!(
+                told.contains("the codec `Carried` it imports is one the") && told.contains(words),
+                "{}: {told}",
+                language.canonical_name()
+            );
+            assert_eq!(of_port.error.exit_code(), DECLINED, "{told}");
+        }
+        assert!(
+            served.contains(&Language::Rust) && served.len() < Language::ALL.len(),
+            "{}: {served:?}",
+            codec.display()
+        );
+    }
+}
+
+/// A codec that embeds one only an MCU-class backend writes is refused on every other
+/// backend, naming the import and the embedded codec's own refusal: its unit would name
+/// a type of a unit that is not there.
+///
+/// Turns red where `codec_unit_refusal` stops asking what only such a backend writes.
+#[test]
+fn a_codec_that_embeds_one_a_backend_refuses_is_refused_by_its_words() {
+    let sce_build = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let aligned = sce_build.join("../tests/forge/resources/codec_dma_aligned_basic.scxml");
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    let embedding = dir.path().join("codec_embed_aligned.scxml");
+    std::fs::write(
+        &embedding,
+        format!(
+            "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
+             xmlns:sce=\"http://sce.dev/ext\" sce:kind=\"codec\" \
+             sce:default-endian=\"big\" name=\"codec_embed_aligned\">\
+             <sce:import kind=\"codec\" src=\"{}\" as=\"codec_dma_aligned_basic\"/>\
+             <datamodel>\
+             <sce:field id=\"tag\" sce:type=\"uint8\" sce:byte=\"0\" sce:bit-size=\"8\"/>\
+             <sce:embed id=\"inner\" type=\"codec_dma_aligned_basic\" sce:byte=\"1\"/>\
+             </datamodel></scxml>",
+            aligned.display()
+        ),
+    )
+    .expect("the embedding codec is written");
+    for &language in Language::ALL {
+        if refusal(&aligned, UnitKind::Forge, language).is_none() {
+            continue;
+        }
+        let told = refusal(&embedding, UnitKind::Forge, language)
+            .unwrap_or_else(|| panic!("{} writes the codec", language.canonical_name()))
+            .to_string();
+        assert!(
+            told.contains("the codec `codec_dma_aligned_basic` it imports is one the")
+                && told.contains("codec 'codec_dma_aligned_basic' (MCU-only sub-features)"),
+            "{}: {told}",
+            language.canonical_name()
+        );
+    }
+}
+
 #[test]
 fn a_document_is_refused_where_a_unit_it_names_is() {
     let documents = documents();

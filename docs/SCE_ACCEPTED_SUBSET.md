@@ -2013,8 +2013,11 @@ its place, with the `<sce:import>` that names it as a `reached-from` site
 (SCE_ERROR_CONTRACT §2.4). Whether a backend writes a unit is asked of
 that document's own generation and of no list
 (`sce-build/crates/emit/src/forge/named_units.rs`), any number of documents down, and
-once for all that name it. A codec is held to the narrower rule of what
-the backend prints of it. A statechart declares the types it holds
+once for all that name it. A codec is asked where its import is read: a
+validator, a procedure or a test port type of a codec the backend
+refuses, for its encoding, for the type of a CBOR entry or for a
+construct, is refused as `generate/unsupported-feature`, naming the
+import and the codec's own refusal. A statechart declares the types it holds
 itself and judges the algorithms it calls where it lowers the calls.
 `sce-build/tests/a_unit_a_backend_writes_names_only_units_it_writes.rs`
 holds every fixture and every standard document to it, on each backend.

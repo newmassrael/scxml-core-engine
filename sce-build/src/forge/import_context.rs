@@ -961,14 +961,12 @@ pub struct ImportContext {
 
     /// For a codec import, when the generation is for a backend that does not
     /// print every construct some backend prints alone
-    /// (`forge::generator::prints_every_codec_construct`: identity dispatch, docs/adr/0100
-    /// §1.1, §1.2, a chain's admission, docs/adr/0173 decision 5, a gated arm
-    /// under a build feature, docs/adr/0201, and a fixed value, docs/adr/0100
-    /// §3): the sentence the backend refuses the imported codec with
-    /// (`forge::generator::codec_construct_refusal`), read as the codec is generated, its own
-    /// imports resolved, so a codec it holds that is refused refuses it too.
-    /// `None` for a codec the backend writes, on a backend that prints every
-    /// construct, and for non-codec imports. The document that imports it is
+    /// (`forge::generator::prints_every_codec_construct`): the sentence the
+    /// backend refuses the imported codec with, for its encoding or for a
+    /// construct of it (`forge::generator::codec_unit_refusal`), read as the
+    /// codec is generated, its own imports resolved, so a codec it holds that is
+    /// refused refuses it too. `None` for a codec the backend writes, on a
+    /// backend that prints every construct, and for non-codec imports. The document that imports it is
     /// refused for it (`forge::generator::imported_construct_refusal`).
     #[serde(skip)]
     pub construct_refused: Option<String>,

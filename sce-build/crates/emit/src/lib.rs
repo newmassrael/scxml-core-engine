@@ -5503,11 +5503,10 @@ pub fn compile_forge_from_parsed(
         }
     }
 
-    // docs/adr/0100 §1.1, §1.2, docs/adr/0173 decision 5: a document that
-    // imports a codec the backend refuses for a construct it does not print is
-    // refused for it, since the unit its member names is not written. A codec
-    // is refused where it is rendered, after its own validators, in the same
-    // sentence (`codec_construct_refusal`).
+    // A document that imports a codec the backend refuses is refused for it,
+    // since the unit its member or its message type names is not written
+    // (`codec_unit_refusal`). A codec is refused where it is rendered, after
+    // its own validators, in the same sentence.
     if !matches!(parsed.document, forge::model::ForgeDocument::Codec(_)) {
         if let Some(why) = forge::generator::imported_construct_refusal(
             language,
@@ -8602,16 +8601,24 @@ fn validate_and_enrich_imports(
                     &inner_base,
                     &mut reach_visited,
                 );
-                // docs/adr/0100 §1.1, §1.2, docs/adr/0173 decision 5: whether
-                // the backend refuses the import for a construct it does not
-                // print, and with what sentence, so the document that imports
-                // it is refused for it too. Read as the import is generated,
-                // its own imports resolved, which carries the refusal of a
-                // codec it holds at any depth.
+                // Whether the backend refuses the import, for its encoding or
+                // for a construct it does not print, and with what sentence,
+                // so the document that imports it is refused for it too. Read
+                // as the import is generated, its own imports resolved, which
+                // carries the refusal of a codec it holds at any depth. Rust,
+                // which prints every construct, writes a codec of every
+                // encoding.
                 if !forge::generator::prints_every_codec_construct(*language) {
-                    ctx.construct_refused =
-                        codec_construct_refusal_file(&source.path, &[], options, *language)?
-                            .flatten();
+                    ctx.construct_refused = read_codec_file_as(
+                        &source.path,
+                        &[],
+                        options,
+                        *language,
+                        |model, imports, _| {
+                            forge::generator::codec_unit_refusal(*language, &model, imports)
+                        },
+                    )?
+                    .flatten();
                 }
                 // docs/adr/0081 step 4: whether the C++ backend prints the
                 // import from its plan, so a parent, a procedure or a
