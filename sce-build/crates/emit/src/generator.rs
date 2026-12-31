@@ -3386,34 +3386,19 @@ fn rust_configured_machine(
         })
         .collect();
 
+    let tabled = ConfiguredTables::of(lowered, tables, plan)?;
     let selection: Vec<Value> = plan
         .cells
         .iter()
-        .map(|cell| {
-            let asks: Vec<Value> = cell
-                .asks
-                .iter()
-                .map(|ask| {
-                    let candidates: Vec<Value> = ask
-                        .candidates
-                        .iter()
-                        .map(|candidate| {
-                            serde_json::json!({
-                                "transition": candidate.transition,
-                                "guarded": candidate.guarded,
-                            })
-                        })
-                        .collect();
-                    serde_json::json!({ "bit": mask(bit(ask.state)), "candidates": candidates })
-                })
-                .collect();
+        .zip(&tabled.cells)
+        .map(|(cell, &(from, to))| {
             // The null event's cell among them: a host may deliver the null
             // event itself, and the engine selects for it what it selects for
             // no event, the eventless transitions.
             if cell.event == null_event {
-                serde_json::json!({ "null": true, "asks": asks })
+                serde_json::json!({ "null": true, "from": from, "to": to })
             } else {
-                serde_json::json!({ "event": events[usize::from(cell.event)], "asks": asks })
+                serde_json::json!({ "event": events[usize::from(cell.event)], "from": from, "to": to })
             }
         })
         .collect();
@@ -3422,70 +3407,33 @@ fn rust_configured_machine(
         .conflicts
         .iter()
         .map(|pair| {
-            serde_json::json!({
-                "kept": pair.kept,
-                "candidate": pair.candidate,
+            Some(serde_json::json!({
+                "kept": tabled.row_of(pair.kept)?,
+                "candidate": tabled.row_of(pair.candidate)?,
                 "kept_wins": pair.kept_wins,
-            })
+            }))
         })
-        .collect();
-    let observed: Vec<Value> = plan
-        .transitions
-        .iter()
-        .map(|transition| {
-            serde_json::json!({
-                "transition": transition.transition,
-                "source": id(transition.source),
-                "index": transition.index_in_source,
-            })
-        })
-        .collect();
-    let contents: Vec<u16> = plan
-        .transitions
-        .iter()
-        .filter(|transition| transition.content)
-        .map(|transition| transition.transition)
-        .collect();
-    let scopes: Vec<Value> = plan
-        .transitions
-        .iter()
-        .filter(|transition| transition.exits != 0)
-        .map(|transition| {
-            serde_json::json!({
-                "transition": transition.transition,
-                "exits": mask(transition.exits),
-            })
-        })
-        .collect();
+        .collect::<Option<_>>()?;
     let mut restored: Vec<u16> = Vec::new();
-    let entries: Vec<Value> = plan
-        .transitions
-        .iter()
-        .filter_map(|transition| match &transition.entry {
-            TransitionEntry::Nothing => None,
-            TransitionEntry::Fixed(entry) => Some(serde_json::json!({
-                "transition": transition.transition,
-                "fixed": entry_json(entry),
-            })),
-            TransitionEntry::History {
-                history,
-                default,
-                above,
-            } => {
-                if !restored.contains(history) {
-                    restored.push(*history);
-                }
-                Some(serde_json::json!({
-                    "transition": transition.transition,
-                    "history": {
-                        "number": history,
-                        "default": entry_json(default),
-                        "above": entry_json(above),
-                    },
-                }))
+    let mut history_entries: Vec<Value> = Vec::new();
+    for (row, transition) in plan.transitions.iter().enumerate() {
+        if let TransitionEntry::History {
+            history,
+            default,
+            above,
+        } = &transition.entry
+        {
+            if !restored.contains(history) {
+                restored.push(*history);
             }
-        })
-        .collect();
+            history_entries.push(serde_json::json!({
+                "row": row,
+                "number": history,
+                "default": entry_json(default),
+                "above": entry_json(above),
+            }));
+        }
+    }
     restored.sort_unstable();
     let record: Vec<Value> = plan
         .histories
@@ -3573,6 +3521,26 @@ fn rust_configured_machine(
         })
         .collect();
     let functions = acts.functions()?;
+    // One function for each guard the document writes, however many
+    // transitions write it, and no function of its own for any transition's
+    // content: the statements are numbered and each program is a range of
+    // them (docs/adr/0168, the amendment of 2027-01-01).
+    let guards: Vec<Value> = functions
+        .guards
+        .into_iter()
+        .filter(|function| {
+            function["number"]
+                .as_u64()
+                .and_then(|number| u16::try_from(number).ok())
+                .is_some_and(|number| tabled.guard_functions.contains(&number))
+        })
+        .collect();
+    let guard_arms: Vec<Value> = tabled
+        .guard_functions
+        .iter()
+        .zip(1u32..)
+        .map(|(&function, number)| serde_json::json!({ "number": number, "function": function }))
+        .collect();
     Some(serde_json::json!({
         "timed": plan.keeps_time,
         "macrostep": plan.macrostep,
@@ -3583,8 +3551,8 @@ fn rust_configured_machine(
         "enter": functions.enter,
         "exit": functions.exit,
         "initial": functions.initial,
-        "guards": functions.guards,
-        "contents": functions.contents,
+        "guards": guards,
+        "contents": Vec::<Value>::new(),
         "histories_content": histories_content,
         "configured": {
             "bits": bits,
@@ -3592,11 +3560,17 @@ fn rust_configured_machine(
             "capacity": plan.capacity,
             "atomic": mask(plan.atomic),
             "selection": selection,
+            "asks": tabled.asks,
+            "candidates": tabled.candidates,
+            "guard_arms": guard_arms,
             "conflicts": conflicts,
-            "observed": observed,
-            "contents": contents,
-            "scopes": scopes,
-            "entries": entries,
+            "rows": tabled.rows,
+            "moves": tabled.moves,
+            "statements": tabled.statements,
+            "code": tabled.code,
+            "types": tabled.types,
+            "has": tabled.has,
+            "history_entries": history_entries,
             "initial": entry_json(&plan.initial),
             "record": record,
             "restores": restores,
@@ -3617,6 +3591,278 @@ fn rust_configured_machine(
 /// [`StateHooks`]: crate::effect_plan::StateHooks
 struct CompiledActs<'m> {
     hooks: crate::effect_plan::StateHooks<'m>,
+}
+
+/// The tables the printed body of a configured machine walks
+/// (docs/adr/0168, the amendment of 2027-01-01): what a selection asks and
+/// what each transition does are data the body reads, so its code grows with
+/// the distinct guards, statements and state hooks a document writes and not
+/// with its transitions.
+struct ConfiguredTables {
+    /// The row of each `TransitionId` a selection can enable.
+    row_numbers: std::collections::BTreeMap<u16, u16>,
+    /// Each event's range of `asks`, in the order of the plan's cells.
+    cells: Vec<(u16, u16)>,
+    /// Each atomic state's ask: its bit and its range of `candidates`.
+    asks: Vec<serde_json::Value>,
+    /// The candidates asked, in the order asked: a transition's row and the
+    /// number of its guard, `0` for none.
+    candidates: Vec<serde_json::Value>,
+    /// For each guard number from `1`, the transition whose guard function
+    /// decides it.
+    guard_functions: Vec<u16>,
+    /// One row for each transition a selection can enable.
+    rows: Vec<serde_json::Value>,
+    /// Each distinct exit scope and fixed entry a transition takes.
+    moves: Vec<serde_json::Value>,
+    /// Each distinct statement of transition content, by the place it is first
+    /// written.
+    statements: Vec<serde_json::Value>,
+    /// The statement numbers of every distinct content, one range each.
+    code: Vec<u16>,
+    /// The narrowest unsigned type each column of the tables holds its values
+    /// in.
+    types: serde_json::Value,
+    /// Which columns a document has any value of, so that none is printed
+    /// that nothing reads.
+    has: serde_json::Value,
+}
+
+/// The narrowest unsigned integer that holds `most`.
+fn narrowest_unsigned(most: usize) -> &'static str {
+    if u8::try_from(most).is_ok() {
+        "u8"
+    } else if u16::try_from(most).is_ok() {
+        "u16"
+    } else {
+        "u32"
+    }
+}
+
+/// `run` in `flat`, at a place it already stands or appended: two asks or two
+/// cells that read alike share one run.
+fn interned_run<T: Clone + PartialEq>(flat: &mut Vec<T>, run: &[T]) -> Option<(u16, u16)> {
+    let found = if run.is_empty() {
+        Some(0)
+    } else {
+        flat.windows(run.len()).position(|window| window == run)
+    };
+    let from = match found {
+        Some(from) => from,
+        None => {
+            let from = flat.len();
+            flat.extend_from_slice(run);
+            from
+        }
+    };
+    Some((
+        u16::try_from(from).ok()?,
+        u16::try_from(from.checked_add(run.len())?).ok()?,
+    ))
+}
+
+/// Everything of `action` its printed statement can read: its own fields but
+/// for where it was written and what it was derived from.
+fn statement_key(action: &crate::model::Action) -> Option<String> {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                for key in ["source_location", "req", "provenance", "unresolved"] {
+                    fields.remove(key);
+                }
+                fields.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(values) => values.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut value = serde_json::to_value(action).ok()?;
+    strip(&mut value);
+    Some(format!(
+        "{value}{:?}{:?}{:?}{:?}",
+        action.link_send, action.link_close, action.in_place_arguments, action.test_message
+    ))
+}
+
+impl ConfiguredTables {
+    /// `None` for tables of more rows, statements or candidates than a `u16`
+    /// numbers.
+    fn of(
+        lowered: &SCXMLModel,
+        tables: &crate::document_tables::DocumentTables,
+        plan: &crate::effect_plan::ConfiguredPlan,
+    ) -> Option<Self> {
+        use crate::effect_plan::TransitionEntry;
+        use serde_json::Value;
+
+        let id = |state: u16| tables.states[usize::from(state)].id.as_str();
+        let written = |transition: u16| crate::effect_plan::written(lowered, tables, transition);
+        let mut row_numbers = std::collections::BTreeMap::new();
+        for (row, transition) in plan.transitions.iter().enumerate() {
+            row_numbers.insert(transition.transition, u16::try_from(row).ok()?);
+        }
+
+        // Guards: one number for each distinct guard, told apart by exactly
+        // what the guard macro reads.
+        let mut guard_keys: Vec<String> = Vec::new();
+        let mut guard_functions: Vec<u16> = Vec::new();
+        let mut guard_of = |transition: u16| -> Option<u16> {
+            let guard = written(transition)?;
+            let key = format!(
+                "{:?}{:?}{:?}{:?}{:?}",
+                guard.native_guard,
+                guard.cond_cpp,
+                guard.cond,
+                guard.cond_constant,
+                guard.is_pure_in_predicate
+            );
+            let number = match guard_keys.iter().position(|known| *known == key) {
+                Some(number) => number,
+                None => {
+                    guard_keys.push(key);
+                    guard_functions.push(transition);
+                    guard_keys.len().checked_sub(1)?
+                }
+            };
+            u16::try_from(number.checked_add(1)?).ok()
+        };
+
+        let mut candidates: Vec<(u16, u16)> = Vec::new();
+        let mut asks: Vec<(u128, u16, u16)> = Vec::new();
+        let mut cells: Vec<(u16, u16)> = Vec::new();
+        for cell in &plan.cells {
+            let mut run = Vec::with_capacity(cell.asks.len());
+            for ask in &cell.asks {
+                let mut asked = Vec::with_capacity(ask.candidates.len());
+                for candidate in &ask.candidates {
+                    let guard = if candidate.guarded {
+                        guard_of(candidate.transition)?
+                    } else {
+                        0
+                    };
+                    asked.push((*row_numbers.get(&candidate.transition)?, guard));
+                }
+                let (from, to) = interned_run(&mut candidates, &asked)?;
+                run.push((1u128 << ask.state, from, to));
+            }
+            cells.push(interned_run(&mut asks, &run)?);
+        }
+
+        // Content: each distinct statement once, each distinct list of them
+        // one range of the code.
+        let mut statement_keys: Vec<String> = Vec::new();
+        let mut statements: Vec<Value> = Vec::new();
+        let mut code: Vec<u16> = Vec::new();
+        let mut moves: Vec<(u128, u128, u128, u128, u128)> = Vec::new();
+        let mut rows: Vec<Value> = Vec::new();
+        for transition in &plan.transitions {
+            let mut program = Vec::new();
+            if transition.content {
+                let source = id(transition.source);
+                let actions = &written(transition.transition)?.actions;
+                for (position, action) in actions.iter().enumerate() {
+                    let key = statement_key(action)?;
+                    let number = match statement_keys.iter().position(|known| *known == key) {
+                        Some(number) => number,
+                        None => {
+                            statement_keys.push(key);
+                            statements.push(serde_json::json!({
+                                "source": source,
+                                "index": transition.index_in_source,
+                                "position": position,
+                            }));
+                            statement_keys.len().checked_sub(1)?
+                        }
+                    };
+                    program.push(u16::try_from(number).ok()?);
+                }
+            }
+            let (code_from, code_to) = interned_run(&mut code, &program)?;
+            let (enter, by_default, owed, from) = match &transition.entry {
+                TransitionEntry::Fixed(entry) => {
+                    (entry.enter, entry.by_default, entry.owed, entry.from)
+                }
+                // A `<history>`'s entry is read from its record, by code.
+                TransitionEntry::Nothing | TransitionEntry::History { .. } => (0, 0, 0, 0),
+            };
+            let taken = (transition.exits, enter, by_default, owed, from);
+            let number = match moves.iter().position(|known| *known == taken) {
+                Some(number) => number,
+                None => {
+                    moves.push(taken);
+                    moves.len().checked_sub(1)?
+                }
+            };
+            rows.push(serde_json::json!({
+                "source": id(transition.source),
+                "index": transition.index_in_source,
+                "move": number,
+                "from": code_from,
+                "to": code_to,
+            }));
+        }
+
+        let most_guard = guard_functions.len();
+        let most_index = plan
+            .transitions
+            .iter()
+            .map(|transition| usize::from(transition.index_in_source))
+            .max()
+            .unwrap_or(0);
+        let types = serde_json::json!({
+            "row": narrowest_unsigned(rows.len()),
+            "guard": narrowest_unsigned(most_guard),
+            "candidate": narrowest_unsigned(candidates.len()),
+            "ask": narrowest_unsigned(asks.len()),
+            "statement": narrowest_unsigned(statements.len()),
+            "code": narrowest_unsigned(code.len()),
+            "move": narrowest_unsigned(moves.len()),
+            "index": narrowest_unsigned(most_index),
+        });
+        let has = serde_json::json!({
+            "exits": moves.iter().any(|taken| taken.0 != 0),
+            "enter": moves.iter().any(|taken| taken.1 != 0),
+            "by_default": moves.iter().any(|taken| taken.2 != 0),
+            "owed": moves.iter().any(|taken| taken.3 != 0),
+            "content": !statements.is_empty(),
+        });
+        let set = |set: u128| format!("{set:#x}");
+        Some(Self {
+            row_numbers,
+            cells,
+            asks: asks
+                .into_iter()
+                .map(|(bit, from, to)| serde_json::json!({ "bit": set(bit), "from": from, "to": to }))
+                .collect(),
+            candidates: candidates
+                .into_iter()
+                .map(|(row, guard)| serde_json::json!({ "row": row, "guard": guard }))
+                .collect(),
+            guard_functions,
+            rows,
+            moves: moves
+                .into_iter()
+                .map(|(exits, enter, by_default, owed, from)| {
+                    serde_json::json!({
+                        "exits": set(exits),
+                        "enter": set(enter),
+                        "by_default": set(by_default),
+                        "owed": set(owed),
+                        "from": set(from),
+                    })
+                })
+                .collect(),
+            statements,
+            code,
+            types,
+            has,
+        })
+    }
+
+    /// The row of `transition`.
+    fn row_of(&self, transition: u16) -> Option<u16> {
+        self.row_numbers.get(&transition).copied()
+    }
 }
 
 /// The policy's functions a printed body calls, as the template names them:

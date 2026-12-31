@@ -7,6 +7,8 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+#[path = "../a_configured_machine_is_printed_as_tables.rs"]
+mod a_configured_machine_is_printed_as_tables;
 #[path = "../a_marker_names_where_a_state_was_written.rs"]
 mod a_marker_names_where_a_state_was_written;
 #[path = "../a_program_that_never_names_the_transition_table_carries_none_of_it.rs"]

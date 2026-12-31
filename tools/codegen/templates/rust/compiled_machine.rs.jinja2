@@ -370,6 +370,43 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {{ function_body }}    }
 
 {% endfor %}
+{% if configured and configured.statements %}
+{# docs/adr/0168, the amendment of 2027-01-01: each distinct statement of the
+   content of a configured machine's transitions is one arm, called by the
+   programs its microstep walks, so a host call is printed once however many
+   transitions make it. #}
+{% set statement_body %}
+{% if configured.statements | length == 1 %}
+        let _ = sce_statement;
+{% else %}
+        match sce_statement {
+{% endif %}
+{% for statement in configured.statements %}
+{% if configured.statements | length > 1 %}
+            {{ loop.index0 }} => {
+{% endif %}
+        'action_block: {
+{% with action = model.states[statement.source].transitions[statement.index].actions[statement.position] %}
+{% with block_flow = namespace(ended=false) %}
+            {% with in_action_block=true %}{{ action_code('actions/' ~ action.type ~ '.rs.jinja2') }}{% endwith %}
+
+{% endwith %}
+{% endwith %}
+        }
+{% if configured.statements | length > 1 %}
+            }
+{% endif %}
+{% endfor %}
+{% if configured.statements | length > 1 %}
+            _ => {}
+        }
+{% endif %}
+{% endset %}
+{% if lent_form %}{% set statement_body = statement_body | lent_host %}{% endif %}
+    fn sce_statement{{ lend_generics }}(&mut self, sce_statement: {{ configured.types.statement }}{% if lent_form %}, {{ "sce_lend" | named_if_read(statement_body) }}: &mut L{% endif %}{% if hands_run %}, {{ "engine" | named_if_read(statement_body) }}: &mut {{ compiled_run }}{% endif %}){{ lend_where }} {
+{{ statement_body }}    }
+
+{% endif %}
 {% for function in compiled.guards %}
 {% set function_body %}
         {{ guard_expr(model.states[function.source].transitions[function.index], model) }}
@@ -507,6 +544,49 @@ pub struct {{ machine_name }}Compiled{{ policy_slot_decl }} {
 /// Built as the machine that owns its host is built, from its policy over
 /// `LentHost` in place of the host.
 pub type {{ machine_name }}Run = {{ machine_name }}Compiled<::sce_rust_runtime::compiled::LentHost>;
+{% endif %}
+{% if configured %}
+{% set has = configured.has %}
+{% set moved = has.exits or has.enter %}
+
+/// A transition a selection can enable, as the machine's tables hold it.
+struct {{ machine_name }}SceRow {
+    source: {{ machine_name }}State,
+    index: {{ configured.types.index }},
+{% if moved %}
+    moved: {{ configured.types.move }},
+{% endif %}
+{% if has.content %}
+    from: {{ configured.types.code }},
+    to: {{ configured.types.code }},
+{% endif %}
+}
+{% if moved %}
+
+/// What a transition exits and enters.
+struct {{ machine_name }}SceMove {
+{% if has.exits %}
+    exits: {{ configured.bits }},
+{% endif %}
+{% if has.enter %}
+    enter: {{ configured.bits }},
+    from: {{ configured.bits }},
+{% endif %}
+{% if has.by_default %}
+    by_default: {{ configured.bits }},
+{% endif %}
+{% if has.owed %}
+    owed: {{ configured.bits }},
+{% endif %}
+}
+{% endif %}
+
+/// What one atomic state asks for one event: its bit and its candidates.
+struct {{ machine_name }}SceAsk {
+    bit: {{ configured.bits }},
+    from: {{ configured.types.candidate }},
+    to: {{ configured.types.candidate }},
+}
 {% endif %}
 {% if not configured %}
 {# docs/adr/0168, the amendment of 2026-12-19: a shell the effects share

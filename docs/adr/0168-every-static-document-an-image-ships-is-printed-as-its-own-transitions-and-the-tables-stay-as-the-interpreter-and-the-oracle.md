@@ -1122,6 +1122,49 @@ the entry into the initial configuration call that hook, one shell of one arm; e
 removed. The differential test of the compiled form against its engine
 (`backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs`) holds the printed bodies to the tables.
 
+### A configured machine's selection and microstep as tables it walks (2027-01-01)
+
+A downstream consumer measured the compiled Rust form of a parallel session statechart (11 states, about 140
+transitions) in its release image: its selection and microstep were 17 kB of the machine's 20 kB. Stage 3's body
+printed one block of code for each atomic state and event, one arm of a `match` for each transition in each of the
+exit, content and entry passes, and one function for each transition's content, so its code grew with the transitions
+although most of them say the same: 117 contents of which 84 differed, and 94 guards of which 66 did.
+
+**The textbook.** A state machine of many transitions over few distinct actions is compiled to tables walked by one
+body (the table-driven parser of Aho, Lam, Sethi and Ullman, "Compilers", 4.7, and the table-driven scanner of 3.8),
+and its repeated actions are abstracted once and named by number (procedural abstraction, as the amendment of
+2026-12-19). What is a fact of the document becomes data; what is computed stays code.
+
+**What is printed**, for a document with a `<parallel>` or a `<history>`, decided by one producer
+(`ConfiguredTables::of` in the Rust generator, over `ConfiguredPlan`):
+
+- **Selection.** Each event's `match` arm is a range of the asks, one per atomic state (its bit and a range of
+  candidates); a candidate is a transition's row and the number of its guard. Equal ranges are one. A guard is one
+  function for each distinct guard, chosen by number in one `match`.
+- **The microstep.** Each transition is a row (its source and position, for the observer; its move; the range of its
+  content's statements). A move is each distinct exit scope and fixed entry. A `<history>`'s entry is read from its
+  record, and stays code.
+- **Content.** Each distinct statement is one arm of one function (`sce_statement`), and a content is a run of
+  statement numbers, so a host call is printed once however many transitions make it: a consumer's duty, which the
+  compiler inlines where it is called, is inlined once.
+
+No indexing and no unchecked arithmetic is printed (each table is read by `get`). The plan of rows (stage 2) and the
+C11 walk are not changed. The exit and entry sets, each state's content, the history records and the shell are as
+stage 3 printed them.
+
+**One form, not a choice by size.** A document with a few transitions pays a table and a loop where an unrolled body
+would have been smaller by some tens of bytes. A second form chosen by a size model (ADR 0203) would double what the
+differential tests drive for a saving no consumer asked for.
+
+**Measured on SCE's build of the consumer's document** (x86-64, fat LTO, one codegen unit, host calls left out of
+line): the selection and the microstep together, with what the compiler inlines into them, were 9,558 bytes at
+`opt-level = 3` and are 4,776; 8,316 and 4,466 at `"s"`; 7,727 and 4,227 at `"z"`. The consumer's own image, whose
+host calls are inlined into the body, is the measurement that judges it.
+
+**Held by** `sce-build/tests/a_configured_machine_is_printed_as_tables.rs` (a transition more is a row more and no
+function, arm or host call more) and by the differential test of the compiled form against its engine, which drives
+the documents of the configured class.
+
 ## Alternatives considered
 
 - **Accept on a predicted saving** (ADR 0159's criterion 3). A prediction tests the model and can only reject a gain

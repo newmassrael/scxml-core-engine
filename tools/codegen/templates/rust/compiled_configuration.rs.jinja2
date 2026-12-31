@@ -27,31 +27,86 @@
         self.sce_settle({{ lend_first }}{{ configured.initial.enter }}, {{ configured.initial.from }});
     }
 
+{% set has = configured.has %}
+{% set types = configured.types %}
+{% set moved = has.exits or has.enter %}
+    // docs/adr/0168, the amendment of 2027-01-01: what a selection asks and
+    // what a transition does are tables of the document's facts, which the
+    // body walks, so the code grows with the distinct guards, statements and
+    // state hooks the document writes and not with its transitions.
+
+    /// Each transition a selection can enable, by its row: the source and the
+    /// position an observer is told{% if moved %}, the move it makes{% endif %}{% if has.content %} and the range of
+    /// `SCE_CODE` its content is{% endif %}.
+    const SCE_ROWS: &'static [{{ machine_name }}SceRow] = &[
+{% for row in configured.rows %}
+        {{ machine_name }}SceRow { source: {{ machine_name }}State::{{ row.source | to_state_variant }}, index: {{ row.index }}{% if moved %}, moved: {{ row.move }}{% endif %}{% if has.content %}, from: {{ row.from }}, to: {{ row.to }}{% endif %} },
+{% endfor %}
+    ];
+{% if moved %}
+
+    /// Each distinct move of a transition: the states it exits{% if has.enter %}, and those a
+    /// fixed entry enters, with the set its current state is read from (`0`
+    /// for a transition that enters nothing){% endif %}.
+    const SCE_MOVES: &'static [{{ machine_name }}SceMove] = &[
+{% for taken in configured.moves %}
+        {{ machine_name }}SceMove { {% if has.exits %}exits: {{ taken.exits }},{% endif %}{% if has.enter %} enter: {{ taken.enter }}, from: {{ taken.from }},{% endif %}{% if has.by_default %} by_default: {{ taken.by_default }},{% endif %}{% if has.owed %} owed: {{ taken.owed }},{% endif %} },
+{% endfor %}
+    ];
+{% endif %}
+{% if has.content %}
+
+    /// The statements of every distinct content, one range for each.
+    const SCE_CODE: &'static [{{ types.statement }}] = &[{% for statement in configured.code %}{{ statement }},{% endfor %}];
+{% endif %}
+
+    /// For each event, the range of `SCE_ASKS` of its atomic states, in
+    /// document order.
+    const SCE_ASKS: &'static [{{ machine_name }}SceAsk] = &[
+{% for ask in configured.asks %}
+        {{ machine_name }}SceAsk { bit: {{ ask.bit }}, from: {{ ask.from }}, to: {{ ask.to }} },
+{% endfor %}
+    ];
+
+    /// The candidates each atomic state asks, in the order asked: a
+    /// transition's row and the number of its guard, `0` for none.
+    const SCE_CANDIDATES: &'static [({{ types.row }}, {{ types.guard }})] = &[{% for candidate in configured.candidates %}({{ candidate.row }},{{ candidate.guard }}),{% endfor %}];
+
+{% set guard_body %}
+{% if configured.guard_arms %}
+        match sce_guard {
+{% for arm in configured.guard_arms %}
+            {{ arm.number }} => self.policy.sce_guard_{{ arm.function }}({{ lend_first }}sce_event_data),
+{% endfor %}
+            _ => true,
+        }
+{% else %}
+        true
+{% endif %}
+{% endset %}
+    /// Whether the guard numbered `sce_guard` holds of the event's data; a
+    /// candidate with none, numbered `0`, holds.
+    fn sce_guard{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(guard_body) }}: &mut L{% endif %}, {{ "sce_guard" | named_if_read(guard_body) }}: {{ types.guard }}, {{ "sce_event_data" | named_if_read(guard_body) }}: {{ compiled_event_data }}) -> bool{{ lend_where }} {
+{{ guard_body }}    }
+
 {% set enabled_body %}
         let sce_active = self.run.configuration_bits();
         let mut sce_enabled = ::sce_rust_runtime::compiled::Enabled::<{{ configured.capacity }}>::new();
-        match event {
+        let (sce_first, sce_end): ({{ types.ask }}, {{ types.ask }}) = match event {
 {% for cell in configured.selection %}
-            {{ machine_name }}Event::{% if cell.null %}Null{% else %}{{ cell.event | to_event_variant }}{% endif %} => {
-{% for ask in cell.asks %}
-                if (sce_active & {{ ask.bit }}) != 0 {
-                    'sce_ask: {
-{% for candidate in ask.candidates %}
-{% if candidate.guarded %}
-                        if self.policy.sce_guard_{{ candidate.transition }}({{ lend_first }}sce_event_data) {
-                            sce_enabled.add_once({{ candidate.transition }});
-                            break 'sce_ask;
-                        }
-{% else %}
-                        sce_enabled.add_once({{ candidate.transition }});
-{% endif %}
+            {{ machine_name }}Event::{% if cell.null %}Null{% else %}{{ cell.event | to_event_variant }}{% endif %} => ({{ cell.from }}, {{ cell.to }}),
 {% endfor %}
+            _ => (0, 0),
+        };
+        for sce_ask in Self::SCE_ASKS.get(usize::from(sce_first)..usize::from(sce_end)).unwrap_or_default() {
+            if (sce_active & sce_ask.bit) != 0 {
+                for &(sce_row, sce_guard) in Self::SCE_CANDIDATES.get(usize::from(sce_ask.from)..usize::from(sce_ask.to)).unwrap_or_default() {
+                    if self.sce_guard({{ lend_first }}sce_guard, sce_event_data) {
+                        sce_enabled.add_once(u16::from(sce_row));
+                        break;
                     }
                 }
-{% endfor %}
             }
-{% endfor %}
-            _ => {}
         }
 {% if configured.conflicts %}
         sce_enabled.remove_conflicting(Self::sce_conflict);
@@ -90,11 +145,8 @@
     /// microstep, as the engine tells it.
     fn sce_observe(&mut self, sce_transitions: &[u16]) {
         for &sce_transition in sce_transitions {
-            match sce_transition {
-{% for transition in configured.observed %}
-                {{ transition.transition }} => self.run.observe({{ machine_name }}State::{{ transition.source | to_state_variant }}, {{ transition.index }}),
-{% endfor %}
-                _ => {}
+            if let ::core::option::Option::Some(sce_row) = Self::SCE_ROWS.get(usize::from(sce_transition)) {
+                self.run.observe(sce_row.source, u32::from(sce_row.index));
             }
         }
     }
@@ -110,13 +162,10 @@
     fn sce_microstep{{ lend_generics }}(&mut self{{ lend_param }}, sce_transitions: &[u16]){{ lend_where }} {
         let sce_before = self.run.configuration_bits();
         let mut sce_exit: {{ configured_bits }} = 0;
-{% if configured.scopes %}
+{% if configured.has.exits %}
         for &sce_transition in sce_transitions {
-            match sce_transition {
-{% for scope in configured.scopes %}
-                {{ scope.transition }} => sce_exit |= {{ scope.exits }},
-{% endfor %}
-                _ => {}
+            if let ::core::option::Option::Some(sce_move) = Self::sce_move(sce_transition) {
+                sce_exit |= sce_move.exits;
             }
         }
         sce_exit &= sce_before;
@@ -125,13 +174,13 @@
         self.sce_record(sce_before, sce_exit);
 {% endif %}
         self.sce_exit_set({{ lend_first }}sce_exit);
-{% if configured.contents %}
+{% if configured.has.content %}
         for &sce_transition in sce_transitions {
-            match sce_transition {
-{% for transition in configured.contents %}
-                {{ transition }} => self.policy.sce_content_{{ transition }}({{ body_args }}),
-{% endfor %}
-                _ => {}
+            let ::core::option::Option::Some(sce_row) = Self::SCE_ROWS.get(usize::from(sce_transition)) else {
+                continue;
+            };
+            for &sce_statement in Self::SCE_CODE.get(usize::from(sce_row.from)..usize::from(sce_row.to)).unwrap_or_default() {
+                self.policy.sce_statement(sce_statement{% if body_args %}, {{ body_args }}{% endif %});
             }
         }
 {% endif %}
@@ -139,52 +188,50 @@
         let mut sce_default: {{ configured_bits }} = 0;
         let mut sce_owed: {{ configured_bits }} = 0;
         let mut sce_from: {{ configured_bits }} = 0;
-{% if configured.entries %}
+{% if configured.has.enter or configured.history_entries %}
         for &sce_transition in sce_transitions {
-            match sce_transition {
-{% for entry in configured.entries %}
-                {{ entry.transition }} => {
-{% if entry.fixed %}
-{% with fixed = entry.fixed %}
-                    sce_enter |= {{ fixed.enter }};
-{% if fixed.by_default is not none %}
-                    sce_default |= {{ fixed.by_default }};
+{% if configured.has.enter %}
+            if let ::core::option::Option::Some(sce_move) = Self::sce_move(sce_transition) {
+                if sce_move.from != 0 {
+                    sce_enter |= sce_move.enter;
+{% if configured.has.by_default %}
+                    sce_default |= sce_move.by_default;
 {% endif %}
-{% if fixed.owed is not none %}
-                    sce_owed |= {{ fixed.owed }};
+{% if configured.has.owed %}
+                    sce_owed |= sce_move.owed;
 {% endif %}
-                    sce_from = {{ fixed.from }};
-{% endwith %}
-{% else %}
-{% with default_entry = entry.history.default, above_entry = entry.history.above %}
-                    let sce_record = self.run.history_record({{ entry.history.number }});
-                    if sce_record == 0 {
-                        sce_enter |= {{ default_entry.enter }};
+                    sce_from = sce_move.from;
+                }
+            }
+{% endif %}
+{% for entry in configured.history_entries %}
+{% with default_entry = entry.default, above_entry = entry.above %}
+            if sce_transition == {{ entry.row }} {
+                let sce_record = self.run.history_record({{ entry.number }});
+                if sce_record == 0 {
+                    sce_enter |= {{ default_entry.enter }};
 {% if default_entry.by_default is not none %}
-                        sce_default |= {{ default_entry.by_default }};
+                    sce_default |= {{ default_entry.by_default }};
 {% endif %}
 {% if default_entry.owed is not none %}
-                        sce_owed |= {{ default_entry.owed }};
+                    sce_owed |= {{ default_entry.owed }};
 {% endif %}
-                        sce_from = {{ default_entry.from }};
-                    } else {
-                        let (sce_restored, sce_restored_by_default) = Self::sce_restore_{{ entry.history.number }}(sce_record);
-                        sce_enter |= sce_restored;
-                        sce_default |= sce_restored_by_default;
+                    sce_from = {{ default_entry.from }};
+                } else {
+                    let (sce_restored, sce_restored_by_default) = Self::sce_restore_{{ entry.number }}(sce_record);
+                    sce_enter |= sce_restored;
+                    sce_default |= sce_restored_by_default;
 {% if above_entry.enter is not none %}
-                        sce_enter |= {{ above_entry.enter }};
+                    sce_enter |= {{ above_entry.enter }};
 {% endif %}
 {% if above_entry.by_default is not none %}
-                        sce_default |= {{ above_entry.by_default }};
+                    sce_default |= {{ above_entry.by_default }};
 {% endif %}
-                        sce_from = {{ above_entry.from }};
-                    }
-{% endwith %}
-{% endif %}
+                    sce_from = {{ above_entry.from }};
                 }
-{% endfor %}
-                _ => {}
             }
+{% endwith %}
+{% endfor %}
         }
 {% endif %}
         if sce_enter != 0 {
@@ -192,6 +239,14 @@
             self.sce_settle({{ lend_first }}sce_enter, sce_from);
         }
     }
+{% if moved %}
+
+    /// The move of the transition of row `sce_transition`.
+    fn sce_move(sce_transition: u16) -> ::core::option::Option<&'static {{ machine_name }}SceMove> {
+        let sce_row = Self::SCE_ROWS.get(usize::from(sce_transition))?;
+        Self::SCE_MOVES.get(usize::from(sce_row.moved))
+    }
+{% endif %}
 {% if configured.record %}
 
     /// What each `<history>` whose parent is in `sce_exit` records, from
