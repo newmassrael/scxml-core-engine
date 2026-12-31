@@ -299,9 +299,20 @@ fn a_limits_file_builds_what_the_same_limits_on_the_command_line_build() {
 /// the algorithm both take one far past what a stack holds, and the backends whose lists
 /// live on the heap take the same. C++ holds a list in place (docs/adr/0086, section
 /// 16.12), so it refuses the bound by the bytes it comes to on one stack.
+///
+/// The list a call returns costs a tick an element (docs/adr/0223, D5), so the largest of
+/// the bounds is past the default budget of a call: the algorithm declares what it needs
+/// as a term of the same limit, and without that it is refused by its cost and not by its
+/// bytes.
 #[test]
 fn a_c11_build_takes_a_bound_no_stack_could_hold() {
-    let (dir, path) = documents(&algorithm(4, ROOM), &machine(4, ROOM));
+    let undeclared = algorithm(4, ROOM);
+    let declared = undeclared.replace(
+        "  </sce:signature>",
+        "    <sce:budget ticks=\"room=4 + 128\"/>\n  </sce:signature>",
+    );
+    assert_ne!(declared, undeclared, "the algorithm declares a budget");
+    let (dir, path) = documents(&declared, &machine(4, ROOM));
     let algorithm_path = dir.path().join("copies.scxml");
     for given in ["room=200000", "room=300000", "room=16777216"] {
         for document in [&path, &algorithm_path] {
@@ -321,6 +332,16 @@ fn a_c11_build_takes_a_bound_no_stack_could_hold() {
             assert!(ok, "{}: C11 at {given}:\n{text}", document.display());
         }
     }
+    let (dir, _path) = documents(&undeclared, &machine(4, ROOM));
+    let (ok, out) = codegen(
+        &["--limit", "room=16777216", "check", "-l", "c"],
+        &dir.path().join("copies.scxml"),
+    );
+    assert!(
+        !ok && out.contains("obligation/cost-over-budget")
+            && !out.contains("codegen/inline-value-over-stack-budget"),
+        "C11 refuses the undeclared cost and not the bytes:\n{out}"
+    );
     for language in ["rust", "kotlin", "python"] {
         let (_dir, path) = documents(&algorithm(4, ROOM), &machine(4, ROOM));
         let (ok, out) = codegen(&["--limit", "room=300000", "check", "-l", language], &path);
