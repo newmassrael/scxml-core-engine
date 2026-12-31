@@ -424,8 +424,14 @@ class Tree:
         return [(package, name, found) for (package, name), found in self._modules.items()]
 
 
+# A test file that is compiled under a feature as a whole holds no test without
+# it, so the run that answers it turns the feature on.
+_FILE_FEATURE = re.compile(r'^#!\[cfg\(feature\s*=\s*"([^"]+)"\)\]', re.M)
+
+
 def test_file_check(tree, row, cause):
     package, target, features, name, path = row
+    features = tuple(dict.fromkeys((*features, *_FILE_FEATURE.findall(tree.text(path)))))
     return Check("test", package, f"test {target}", features,
                  f"{name}::" if (package, target) in tree.grouped else "", path, cause)
 
@@ -1214,6 +1220,12 @@ def self_test():
 
         def holds(got, want):
             assert got == want, f"{got}\nwhere it should be\n{want}"
+
+        # A file under a feature as a whole is asked with the feature.
+        put("tests/gated.rs", '#![cfg(feature = "cli")]\n#[test]\nfn is_gated() {}\n')
+        row = ("probe", "gated", (), "gated", "tests/gated.rs")
+        holds(test_file_check(tree, row, "tests/gated.rs").features, ("cli",))
+        Path(root, "tests/gated.rs").unlink()
 
         # A filter that would take no test is the whole of the target's tests, and a
         # target without a test owes none.
