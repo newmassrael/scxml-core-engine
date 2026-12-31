@@ -18,14 +18,16 @@
 //!   the place by its value, and a value that would be rounded there is refused
 //!   by the name of the operation that says how.
 
+use super::decimal_lowering::Step;
 use super::{
-    is_len_builtin, is_string_concatenation, BinOp, ExprKind, Refusal, TypedExpr, UnaryOp,
+    is_len_builtin, is_string_concatenation, BinOp, Discharge, ExprKind, Refusal, TypedExpr,
+    UnaryOp,
 };
 use crate::forge::decimal_result::{self, DecimalRefusal, DecimalResult};
 use crate::forge::error::ExprError;
 use crate::forge::model::SceType;
 use crate::forge::quantity::NumericBaseType;
-use crate::forge::types::{InferredType, OptionalElem};
+use crate::forge::types::{InferredType, OptionalElem, TypeCtx};
 use crate::forge::value_type::DecimalType;
 
 /// An operation of a decimal the author names (docs/adr/0162, D4 and D7). The
@@ -45,6 +47,10 @@ pub enum DecimalOp {
     ToFloat64,
     /// `toFloat32(x)`: the nearest binary32, a tie to even.
     ToFloat32,
+    /// No operation the author names: a step the build wrote over one, or over
+    /// an operator or a value that meets a decimal, once the tree was judged
+    /// ([`super::decimal_lowering::settle`]), and when it is discharged.
+    Settled(Step, Discharge),
 }
 
 /// How many operands a named operation takes, its scale among them.
@@ -127,6 +133,7 @@ impl DecimalOp {
             Self::ToDecimal(_) => "toDecimal",
             Self::ToFloat64 => "toFloat64",
             Self::ToFloat32 => "toFloat32",
+            Self::Settled(step, _) => step.name(),
         }
     }
 
@@ -137,7 +144,7 @@ impl DecimalOp {
             | Self::RoundingMul(_)
             | Self::RoundingDiv(_)
             | Self::ToDecimal(_) => true,
-            Self::ToFloat64 | Self::ToFloat32 => false,
+            Self::ToFloat64 | Self::ToFloat32 | Self::Settled(..) => false,
         }
     }
 }
@@ -313,6 +320,36 @@ fn literal_of(node: &TypedExpr) -> Option<(&str, bool)> {
     }
 }
 
+/// The coefficient of `node` at the scale of its own type, where it is a literal
+/// a decimal was made of ([`adopt`], [`land`]), and that type; none for anything
+/// else.
+pub(crate) fn adopted_literal(node: &TypedExpr) -> Option<(i128, DecimalType)> {
+    let InferredType::Decimal(held) = node.ty else {
+        return None;
+    };
+    let (text, negated) = literal_of(node)?;
+    let Literal::Decimal { coefficient, ty } = read_literal(text) else {
+        return None;
+    };
+    // The fraction digits past the type's are zeros ([`within`]).
+    let kept = coefficient / 10i128.pow(u32::from(ty.scale().saturating_sub(held.scale())));
+    Some((if negated { -kept } else { kept }, held))
+}
+
+/// The place in [`ROUNDINGS`] of the mode `node` writes, `Rounding.ties_to_even`,
+/// or none for any other value of the enum.
+pub(super) fn vocabulary_mode(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<usize> {
+    let ExprKind::Member { object, property } = &node.kind else {
+        return None;
+    };
+    let ExprKind::Ident(alias) = &object.kind else {
+        return None;
+    };
+    ctx.lookup_enum(alias)
+        .filter(|scope| scope.names_roundings)?;
+    ROUNDINGS.iter().position(|(name, _)| name == property)
+}
+
 /// Whether `node` is made of number literals alone: a literal, a sign, an
 /// operation of literals, or a conditional whose arms are.
 fn of_literals(node: &TypedExpr) -> bool {
@@ -393,8 +430,8 @@ pub(super) fn adopt(node: &mut TypedExpr) {
 }
 
 /// The decimal `ty` is, a present one or the one an optional value holds.
-fn decimal_in(ty: InferredType) -> Option<DecimalType> {
-    match ty.unwrap_optional() {
+pub(super) fn decimal_in(ty: InferredType) -> Option<DecimalType> {
+    match ty.unwrap_optional().strip_quantity() {
         InferredType::Decimal(decimal) => Some(decimal),
         _ => None,
     }
@@ -412,16 +449,19 @@ fn integer_digits(signed: bool, bits: u8) -> u8 {
     }
 }
 
+/// The decimal every value of an integer type is one of, at scale 0.
+pub(super) fn decimal_of_integer(signed: bool, bits: u8) -> Option<DecimalType> {
+    DecimalType::new(integer_digits(signed, bits), 0)
+}
+
 /// The type `node` is a decimal of where one meets it: its own, or
 /// `decimal(d, 0)` for an integer of a declared type and for a length, which no
 /// lane holds in more than 64 bits. None for a real, for an integer whose type
 /// only its context gives, and for anything that is no number.
-fn operand_type(node: &TypedExpr) -> Option<DecimalType> {
-    match (node.ty, &node.kind) {
+pub(crate) fn operand_type(node: &TypedExpr) -> Option<DecimalType> {
+    match (node.ty.strip_quantity(), &node.kind) {
         (InferredType::Decimal(decimal), _) => Some(decimal),
-        (InferredType::Int { signed, bits }, _) => {
-            DecimalType::new(integer_digits(signed, bits), 0)
-        }
+        (InferredType::Int { signed, bits }, _) => decimal_of_integer(signed, bits),
         (InferredType::UntypedInt, ExprKind::Call { callee, args, .. })
             if is_len_builtin(callee, args) =>
         {
@@ -434,7 +474,7 @@ fn operand_type(node: &TypedExpr) -> Option<DecimalType> {
 /// The result of `left op right`, one of the exact operations, over the
 /// decimals the operands are; none where an operand is no decimal, or for an
 /// operator that is not offered.
-fn arithmetic(op: BinOp, left: &TypedExpr, right: &TypedExpr) -> Option<DecimalResult> {
+pub(super) fn arithmetic(op: BinOp, left: &TypedExpr, right: &TypedExpr) -> Option<DecimalResult> {
     let of = match op {
         BinOp::Add => decimal_result::sum,
         BinOp::Sub => decimal_result::difference,
@@ -453,7 +493,7 @@ fn held(result: DecimalResult) -> Option<DecimalType> {
 }
 
 /// Whether `left op right` is an operation a decimal takes part in.
-fn meets(op: BinOp, left: &TypedExpr, right: &TypedExpr) -> bool {
+pub(super) fn meets(op: BinOp, left: &TypedExpr, right: &TypedExpr) -> bool {
     !is_string_concatenation(op, left.ty, right.ty)
         && (decimal_in(left.ty).is_some() || decimal_in(right.ty).is_some())
 }
@@ -490,9 +530,9 @@ pub(super) fn typed_binary(
 pub(super) fn join_arms(a: InferredType, b: InferredType) -> Option<InferredType> {
     decimal_in(a).or(decimal_in(b))?;
     let absent = |ty: InferredType| ty.is_optional() || ty == InferredType::Null;
-    let of = |ty: InferredType| match ty.unwrap_optional() {
+    let of = |ty: InferredType| match ty.unwrap_optional().strip_quantity() {
         InferredType::Decimal(decimal) => Some(decimal),
-        InferredType::Int { signed, bits } => DecimalType::new(integer_digits(signed, bits), 0),
+        InferredType::Int { signed, bits } => decimal_of_integer(signed, bits),
         _ => None,
     };
     let joined = match (of(a), of(b)) {
@@ -516,7 +556,7 @@ pub(super) fn join_arms(a: InferredType, b: InferredType) -> Option<InferredType
 pub(super) fn stand_together(a: InferredType, b: InferredType) -> bool {
     let number = |ty: InferredType| {
         matches!(
-            ty.unwrap_optional(),
+            ty.unwrap_optional().strip_quantity(),
             InferredType::Decimal(_) | InferredType::Int { .. }
         )
     };
@@ -548,7 +588,7 @@ pub(super) fn adopt_arms(consequent: &mut TypedExpr, alternate: &mut TypedExpr) 
 
 /// The result of a named operation over its typed operands; none where an
 /// operand is no number it takes, and for a conversion to a real.
-fn named_result(op: DecimalOp, operands: &[TypedExpr]) -> Option<DecimalResult> {
+pub(super) fn named_result(op: DecimalOp, operands: &[TypedExpr]) -> Option<DecimalResult> {
     let of = |i: usize| operands.get(i).and_then(operand_type);
     match op {
         DecimalOp::Quantize(t) => Some(decimal_result::quantize(of(0)?, t)),
@@ -559,7 +599,7 @@ fn named_result(op: DecimalOp, operands: &[TypedExpr]) -> Option<DecimalResult> 
         DecimalOp::ToDecimal(t) => {
             DecimalType::new(DecimalType::MAX_PRECISION, t).map(DecimalResult::Checked)
         }
-        DecimalOp::ToFloat64 | DecimalOp::ToFloat32 => None,
+        DecimalOp::ToFloat64 | DecimalOp::ToFloat32 | DecimalOp::Settled(..) => None,
     }
 }
 
@@ -581,6 +621,8 @@ pub(super) fn typed_operation(op: DecimalOp, operands: &mut [TypedExpr]) -> Infe
             operands.iter_mut().for_each(adopt);
             typed(named_result(op, operands))
         }
+        // Written once the tree is typed, with the type of each step.
+        DecimalOp::Settled(..) => InferredType::Unknown,
     }
 }
 

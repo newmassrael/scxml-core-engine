@@ -90,6 +90,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use crate::attribute_spelling::AttributeSpelling;
+use crate::forge::expr::decimal::{self, DecimalOp};
 use crate::forge::expr::{
     is_string_concatenation, judged, BinOp, Expected, ExprKind, TypedExpr, UnaryOp,
 };
@@ -101,6 +102,7 @@ use crate::forge::ring_ops::{self, RingOp};
 use crate::forge::static_enum::present_value_path;
 use crate::forge::text_bound::{present_bound, TextBound};
 use crate::forge::types::{InferredType, ShiftCount, ShiftCounts, TypeCtx};
+use crate::forge::value_type::DecimalType;
 
 /// Why an operation can fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +129,10 @@ pub enum HazardKind {
     /// UTF-8 encoding and fails `out-of-range` (docs/adr/0184, D3) — the
     /// value's type is the hazard's `ty`.
     NotAScalarValue,
+    /// A real made a decimal that can be a NaN or an infinity, which no decimal
+    /// is, and fails `precondition` (docs/adr/0162, D7): the decimal's type is
+    /// the hazard's `ty`.
+    NotFinite,
 }
 
 /// What the analysis proves of one operation of the integer arithmetic
@@ -142,17 +148,20 @@ pub(crate) enum Proof {
     /// An integer value that the place it is stored in, a local, a returned
     /// value or a call's argument, holds: one whose type holds `lo` to `hi`.
     /// The place is part of the proof, so a value proven to fit one place is
-    /// never taken as fitting a narrower one the same text is stored in.
-    Fits { lo: i128, hi: i128 },
+    /// never taken as fitting a narrower one the same text is stored in. Of a
+    /// decimal the two are coefficients at the scale `scale` of the place
+    /// (docs/adr/0162, D5), which an integer's place has none of.
+    Fits { lo: i128, hi: i128, scale: u8 },
 }
 
 impl Proof {
-    /// That a value fits a place of type `place`, `None` for a place of no
-    /// integer type.
+    /// That a value fits a place of type `place`, `None` for a place of a type
+    /// that is neither an integer's nor a decimal's.
     pub(crate) fn fits_in(place: InferredType) -> Option<Self> {
         type_range(place).map(|slot| Self::Fits {
             lo: slot.lo,
             hi: slot.hi,
+            scale: scale_of(place),
         })
     }
 }
@@ -193,9 +202,10 @@ impl IntHazard {
     /// point appended to a text buffer.
     fn refutes(&self) -> Option<Proof> {
         match self.kind {
-            HazardKind::Overflow | HazardKind::DivideByZero | HazardKind::MinDividedByMinusOne => {
-                Some(Proof::Arithmetic)
-            }
+            HazardKind::Overflow
+            | HazardKind::DivideByZero
+            | HazardKind::MinDividedByMinusOne
+            | HazardKind::NotFinite => Some(Proof::Arithmetic),
             HazardKind::IndexOutOfRange => Some(Proof::Index),
             HazardKind::DoesNotFit => Proof::fits_in(self.ty),
             HazardKind::NegativeShiftCount | HazardKind::NotAScalarValue => None,
@@ -522,9 +532,62 @@ fn is_sequence(ty: &InferredType) -> bool {
     )
 }
 
-/// The values an integer type holds; `None` for any other type.
+/// The values an integer type holds, and of a decimal type the coefficients of
+/// its values, the numbers at its scale (docs/adr/0162, D5); `None` for any other
+/// type. Every range of a decimal here is of coefficients at the scale of the
+/// type of the node or of the place it is the range of.
 fn type_range(ty: InferredType) -> Option<Interval> {
+    if let Some(decimal) = decimal_of(ty) {
+        let most = i128::try_from(decimal.largest_coefficient()).ok()?;
+        return Some(Interval {
+            lo: -most,
+            hi: most,
+        });
+    }
     ty.int_bounds().map(|(lo, hi)| Interval { lo, hi })
+}
+
+/// The decimal type `ty` is, of a value that is present.
+fn decimal_of(ty: InferredType) -> Option<DecimalType> {
+    match ty.strip_quantity() {
+        InferredType::Decimal(decimal) => Some(decimal),
+        _ => None,
+    }
+}
+
+/// The scale the range of a value of `ty` is at: a decimal's own, and 0 for an
+/// integer.
+fn scale_of(ty: InferredType) -> u8 {
+    decimal_of(ty).map_or(0, DecimalType::scale)
+}
+
+/// The numbers `range` holds at the scale `from`, as whole numbers at the scale
+/// `to`, each end moved outward where the change drops digits, so nothing is
+/// left out; `None` where an end is past what an `i128` holds.
+fn rescaled(range: Interval, from: u32, to: u32) -> Option<Interval> {
+    if to >= from {
+        let raise = 10i128.checked_pow(to - from)?;
+        return Some(Interval {
+            lo: range.lo.checked_mul(raise)?,
+            hi: range.hi.checked_mul(raise)?,
+        });
+    }
+    // Past the digits of an `i128` every number is below one unit.
+    let drop = 10i128.checked_pow(from - to).unwrap_or(i128::MAX);
+    let floor = |v: i128| v.div_euclid(drop);
+    Some(Interval {
+        lo: floor(range.lo),
+        hi: floor(range.hi) + i128::from(range.hi.rem_euclid(drop) != 0),
+    })
+}
+
+/// The range `value` of a value of type `from` where a value of type `to` is: at
+/// its scale where one of the two is a decimal, and itself where neither is.
+fn landed(value: Interval, from: InferredType, to: InferredType) -> Option<Interval> {
+    if decimal_of(from).is_none() && decimal_of(to).is_none() {
+        return Some(value);
+    }
+    rescaled(value, u32::from(scale_of(from)), u32::from(scale_of(to)))
 }
 
 fn scalar_range(ty: &AlgorithmValueType) -> Option<Interval> {
@@ -2294,7 +2357,7 @@ impl Analysis<'_, '_> {
 
     /// Judge `expr`, stored in a place of type `place`, recording its hazards
     /// — a value `place` cannot hold among them — and return the range of its
-    /// value when it is an integer.
+    /// value when it is an integer or a decimal, as `place` holds it.
     fn stored(
         &mut self,
         expr: &str,
@@ -2305,7 +2368,10 @@ impl Analysis<'_, '_> {
         let tree = self.typed(expr, place)?;
         let value = self.eval(&tree, expr, spelling, env);
         self.fits(&tree, expr, spelling, value, place);
-        value
+        match place {
+            Some(place) => value.and_then(|value| landed(value, tree.ty, place)),
+            None => value,
+        }
     }
 
     /// Record a [`HazardKind::DoesNotFit`] when `value`, the range of `node`,
@@ -2319,12 +2385,21 @@ impl Analysis<'_, '_> {
         value: Option<Interval>,
         place: Option<InferredType>,
     ) {
-        let (Some(value), Some(place)) = (value, place) else {
+        let Some(mut place) = place else {
             return;
         };
-        let Some(slot) = type_range(place) else {
+        let mut value = value;
+        // A decimal that may be absent, or lands where one may be, is held to the
+        // place by its present value (docs/adr/0162, D5).
+        let present = node.ty.unwrap_optional();
+        if decimal_of(present).is_some() || decimal_of(place.unwrap_optional()).is_some() {
+            place = place.unwrap_optional();
+            value = value.or_else(|| type_range(present));
+        }
+        let (Some(value), Some(slot)) = (value, type_range(place)) else {
             return;
         };
+        let value = landed(value, present, place);
         // A literal the place cannot hold is not a store that MAY fail but
         // one that always would: it is refused where it is lowered, as
         // `expression/literal-out-of-range` naming the literal ([`typed`]'s
@@ -2334,10 +2409,11 @@ impl Analysis<'_, '_> {
         if is_integer_literal(node) {
             return;
         }
-        if value.within(slot) {
+        if value.is_some_and(|value| value.within(slot)) {
             let proof = Proof::Fits {
                 lo: slot.lo,
                 hi: slot.hi,
+                scale: scale_of(place),
             };
             self.safe_at(node, expr, proof);
         } else {
@@ -2469,6 +2545,128 @@ impl Analysis<'_, '_> {
         *held = (*held).min(known);
     }
 
+    /// The range of the value of `node` where it is a literal of a decimal or an
+    /// operation of decimals, recording every hazard in it (docs/adr/0162, D5):
+    /// its coefficient at the scale of its type. An operation whose exact range
+    /// this arithmetic cannot hold is not proven. `None` for any other node, a
+    /// decimal that is a name or one of two values among them, which
+    /// [`Self::eval`] reads as it reads an integer.
+    fn eval_decimal(
+        &mut self,
+        node: &TypedExpr,
+        expr: &str,
+        spelling: Option<&AttributeSpelling>,
+        env: &Env,
+    ) -> Option<Interval> {
+        let ty = decimal_of(node.ty)?;
+        let own = type_range(node.ty)?;
+        if let Some((coefficient, _)) = decimal::adopted_literal(node) {
+            return Some(Interval::point(coefficient));
+        }
+        let scale = u32::from(ty.scale());
+        let mut proven = true;
+        let exact = match &node.kind {
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => {
+                let (v, _) = self.eval_number(operand, expr, spelling, env)?;
+                Some(Interval {
+                    lo: -v.hi,
+                    hi: -v.lo,
+                })
+            }
+            ExprKind::Binary {
+                op: op @ (BinOp::Add | BinOp::Sub | BinOp::Mul),
+                left,
+                right,
+            } => {
+                let l = self.eval_number(left, expr, spelling, env)?;
+                let r = self.eval_number(right, expr, spelling, env)?;
+                if *op == BinOp::Mul {
+                    product(l.0, r.0)
+                } else {
+                    rescaled(l.0, l.1, scale)
+                        .zip(rescaled(r.0, r.1, scale))
+                        .and_then(|(l, r)| {
+                            let r = if *op == BinOp::Sub {
+                                Interval {
+                                    lo: -r.hi,
+                                    hi: -r.lo,
+                                }
+                            } else {
+                                r
+                            };
+                            Some(Interval {
+                                lo: l.lo.checked_add(r.lo)?,
+                                hi: l.hi.checked_add(r.hi)?,
+                            })
+                        })
+                }
+            }
+            ExprKind::Decimal { op, operands } => match (op, operands.as_slice()) {
+                (DecimalOp::Quantize(_), [x, ..]) => {
+                    let (x, at) = self.eval_number(x, expr, spelling, env)?;
+                    rescaled(x, at, scale)
+                }
+                (DecimalOp::RoundingMul(_), [a, b, ..]) => {
+                    let (a, of_a) = self.eval_number(a, expr, spelling, env)?;
+                    let (b, of_b) = self.eval_number(b, expr, spelling, env)?;
+                    product(a, b).and_then(|exact| rescaled(exact, of_a + of_b, scale))
+                }
+                (DecimalOp::RoundingDiv(_), [a, b, ..]) => {
+                    let (dividend, of_a) = self.eval_number(a, expr, spelling, env)?;
+                    let (divisor, of_b) = self.eval_number(b, expr, spelling, env)?;
+                    let guarded = name_of(b).is_some_and(|key| env.nonzero.contains(&key));
+                    if divisor.contains(0) && !guarded {
+                        self.hazard(node, expr, spelling, HazardKind::DivideByZero);
+                        proven = false;
+                    }
+                    rounded_quotient(dividend, divisor, of_a, of_b, scale)
+                }
+                (DecimalOp::ToDecimal(_), [real, ..]) => {
+                    self.eval(real, expr, spelling, env);
+                    self.hazard(node, expr, spelling, HazardKind::NotFinite);
+                    None
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        match exact {
+            Some(range) if range.within(own) => {
+                if proven {
+                    self.safe_at(node, expr, Proof::Arithmetic);
+                }
+                Some(range)
+            }
+            _ => {
+                self.hazard(node, expr, spelling, HazardKind::Overflow);
+                Some(
+                    exact
+                        .map(|range| range.clamp(own))
+                        .filter(|held| held.lo <= held.hi)
+                        .unwrap_or(own),
+                )
+            }
+        }
+    }
+
+    /// The range of `node`, an operand of an operation of decimals, and the scale
+    /// it is at: a decimal's own, and 0 for an integer, which is the decimal of
+    /// scale 0 its value is (docs/adr/0162, D3).
+    fn eval_number(
+        &mut self,
+        node: &TypedExpr,
+        expr: &str,
+        spelling: Option<&AttributeSpelling>,
+        env: &Env,
+    ) -> Option<(Interval, u32)> {
+        let whole = type_range(InferredType::Decimal(decimal::operand_type(node)?))?;
+        let value = self.eval(node, expr, spelling, env).unwrap_or(whole);
+        Some((value, u32::from(scale_of(node.ty))))
+    }
+
     /// The range of `node`'s value when it is an integer, recording every
     /// hazard in it.
     fn eval(
@@ -2478,6 +2676,9 @@ impl Analysis<'_, '_> {
         spelling: Option<&AttributeSpelling>,
         env: &Env,
     ) -> Option<Interval> {
+        if let Some(range) = self.eval_decimal(node, expr, spelling, env) {
+            return Some(range);
+        }
         let own = type_range(node.ty);
         match &node.kind {
             ExprKind::NumberLit(text) => integer_literal(text).or(own),
@@ -2661,7 +2862,10 @@ impl Analysis<'_, '_> {
                     if branch_env.unreachable {
                         continue;
                     }
-                    match self.eval(branch, expr, spelling, &branch_env) {
+                    let range = self
+                        .eval(branch, expr, spelling, &branch_env)
+                        .and_then(|v| landed(v, branch.ty, node.ty));
+                    match range {
                         Some(v) => value = Some(value.map_or(v, |acc| acc.join(v))),
                         None => every_branch_integer = false,
                     }
@@ -2864,14 +3068,18 @@ impl Analysis<'_, '_> {
                 let op = if truth { *op } else { negate(*op) };
                 // Narrow whichever side names a tracked value, against
                 // the range of the other.
-                if let (Some(key), Some(bound)) = (name_of(left), self.eval(right, "", None, &out))
-                {
-                    restrict(&mut out, &key, op, bound);
-                }
-                if let (Some(key), Some(bound)) = (name_of(right), self.eval(left, "", None, &out))
-                {
-                    restrict(&mut out, &key, flip(op), bound);
-                }
+                // A decimal is compared by its number (docs/adr/0162, D2), so
+                // the range is read at the scale of the side it narrows.
+                let mut against = |this: &mut Self, side: &TypedExpr, other: &TypedExpr, op| {
+                    let bound = name_of(side).zip(this.eval(other, "", None, &out));
+                    if let Some((key, bound)) = bound {
+                        if let Some(bound) = landed(bound, other.ty, side.ty) {
+                            restrict(&mut out, &key, op, bound);
+                        }
+                    }
+                };
+                against(self, left, right, op);
+                against(self, right, left, flip(op));
                 if !out.unreachable {
                     compare(&mut out, left, op, right);
                 }
@@ -2908,9 +3116,14 @@ impl Analysis<'_, '_> {
     /// collection stored anew holds a length nothing here relates but that it
     /// is at least 0.
     fn relate_store(&mut self, env: &mut Env, name: &str, expr: &str) {
-        let form = self
-            .typed(expr, self.declared_type(name))
-            .and_then(|tree| linear_form(&tree));
+        // A decimal is no whole number, so it is related to nothing, an integer
+        // stored in one among them.
+        let place = self.declared_type(name);
+        let form = if place.is_some_and(|ty| decimal_of(ty.unwrap_optional()).is_some()) {
+            None
+        } else {
+            self.typed(expr, place).and_then(|tree| linear_form(&tree))
+        };
         let me = Term::Name(name.into());
         match form {
             Some((term, k)) if term == me => {
@@ -3487,6 +3700,55 @@ fn arith(op: BinOp, l: Interval, r: Interval) -> Interval {
     Interval { lo, hi }
 }
 
+/// The exact range of the products of two coefficients, which is one of the
+/// products of the ends; `None` where one is past what an `i128` holds.
+fn product(l: Interval, r: Interval) -> Option<Interval> {
+    let mut ends = [(l.lo, r.lo), (l.lo, r.hi), (l.hi, r.lo), (l.hi, r.hi)]
+        .into_iter()
+        .map(|(a, b)| a.checked_mul(b));
+    let first = Interval::point(ends.next()??);
+    ends.try_fold(first, |range, end| Some(range.join(Interval::point(end?))))
+}
+
+/// The range of `dividend / divisor` rounded to the scale `to` by any mode, the
+/// two at the scales `of_dividend` and `of_divisor` (docs/adr/0162, D4): no
+/// further from zero than the largest dividend over the least divisor that is
+/// not zero. `None` where that is past what an `i128` holds.
+fn rounded_quotient(
+    dividend: Interval,
+    divisor: Interval,
+    of_dividend: u32,
+    of_divisor: u32,
+    to: u32,
+) -> Option<Interval> {
+    let largest = dividend.lo.abs().max(dividend.hi.abs());
+    let least = if divisor.contains(0) {
+        1
+    } else {
+        divisor.lo.abs().min(divisor.hi.abs())
+    };
+    // The coefficients' quotient times 10 to the raise, less the drop.
+    let (raise, drop) = (to + of_divisor, of_dividend);
+    let (over, under) = if raise >= drop {
+        let raised = 10i128
+            .checked_pow(raise - drop)
+            .and_then(|power| largest.checked_mul(power))?;
+        (raised, least)
+    } else {
+        let dropped = 10i128
+            .checked_pow(drop - raise)
+            .and_then(|power| least.checked_mul(power))
+            .unwrap_or(i128::MAX);
+        (largest, dropped)
+    };
+    let most = over / under + i128::from(over % under != 0);
+    let positive = dividend.lo >= 0 && divisor.lo >= 0;
+    Some(Interval {
+        lo: if positive { 0 } else { -most },
+        hi: most,
+    })
+}
+
 /// The exact range of the truncated quotient `l / r`, or `None` when the
 /// divisor's range holds zero.
 ///
@@ -3642,6 +3904,7 @@ impl HazardKind {
             HazardKind::IndexOutOfRange => "read outside its collection",
             HazardKind::NegativeShiftCount => "shift by a count below 0",
             HazardKind::NotAScalarValue => "append a code point that is no Unicode scalar value",
+            HazardKind::NotFinite => "take a value that is no finite number",
         }
     }
 }
@@ -3993,6 +4256,9 @@ pub(crate) fn proven_operations(
 /// pipeline refuses, which is not judged. `tree` names what it reads as the
 /// author wrote it.
 pub(crate) fn proven_range(tree: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<(i128, i128)> {
+    if decimal_of(tree.ty).is_some() {
+        return None;
+    }
     let (mut analysis, env) = statechart_analysis(tree, ctx, &HashMap::new());
     let range = analysis.eval(tree, "", None, &env)?;
     (!analysis.untyped.get()).then_some((range.lo, range.hi))

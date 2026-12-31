@@ -3580,11 +3580,12 @@ pub enum ValidationError {
         operation: String,
         /// What the operation can do: `overflow`, `divide by zero`,
         /// `divide the minimum by -1`, `leave the type it is stored in`,
-        /// `read outside its collection`, `shift by a count below 0`, or
-        /// `append a code point that is no Unicode scalar value`.
+        /// `read outside its collection`, `shift by a count below 0`,
+        /// `append a code point that is no Unicode scalar value`, or
+        /// `take a value that is no finite number`.
         hazard: String,
-        /// The integer type the operation computes in — for a store, the
-        /// type of the place.
+        /// The integer or decimal type the operation computes in — for a
+        /// store, the type of the place.
         ty: String,
         observed: Option<String>,
     },

@@ -27,6 +27,8 @@
 use crate::codec::{CodecError, SceCursor, SceSink};
 use sce_portable_bytes::{CapacityExceeded, Destination, ListStorage};
 
+pub mod decimal;
+
 /// Why a `may-fail` algorithm has no value to return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlgorithmError {
@@ -613,6 +615,8 @@ macro_rules! proven_width {
 /// program whose every algorithm that reads an index declares `may-fail` holds no
 /// stop for a read.
 pub mod proven {
+    pub mod decimal;
+
     /// The element of `xs` at `i`, `i` proven at least 0 and below the
     /// length, and read by `value_at`.
     #[inline(always)]

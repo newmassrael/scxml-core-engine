@@ -79,6 +79,7 @@ pub type Refusal = Spanned<ExprError>;
 pub(crate) mod c_tree;
 pub(crate) mod cpp_tree;
 pub(crate) mod decimal;
+pub(crate) mod decimal_lowering;
 pub(crate) mod go_tree;
 pub(crate) mod json_object;
 pub(crate) mod kotlin_tree;
@@ -639,13 +640,16 @@ struct Lowered {
 }
 
 /// Whether `node` or anything under it can record a failure: a checked
-/// integer operation, or a call of a callee that declares `may-fail`. An
+/// operation of integers or of decimals, or a call of a callee that declares `may-fail`. An
 /// operation proven at build time ([`Discharge::AtBuild`]) records none.
 fn can_fail(node: &TypedExpr) -> bool {
     matches!(
         node.kind,
         ExprKind::Checked {
             discharge: Discharge::AtRun,
+            ..
+        } | ExprKind::Decimal {
+            op: decimal::DecimalOp::Settled(_, Discharge::AtRun),
             ..
         } | ExprKind::Call { fails: true, .. }
     ) || node.children().into_iter().any(can_fail)
@@ -681,7 +685,7 @@ fn rewritten_at(
     // `Raw` arm of `infer_types` already documents).
     resolve_then_rename(&mut ast, ctx, renames, target, &[], expr, position)?;
     judge_value(&mut ast, slot, expr)?;
-    refuse_unlowered_decimals(&ast, target)?;
+    refuse_unlowered_decimals(&ast, target, ctx)?;
     land_reals_in_slot(&mut ast, expected);
     if matches!(
         position,
@@ -706,6 +710,12 @@ fn rewritten_at(
         let proven = ctx
             .proves_operations
             .then(|| crate::forge::int_ranges::proven_operations(&ast, ctx, renames));
+        // docs/adr/0162, D5: the steps of a decimal, each proved by its types, by
+        // its declared ranges or by the body's analysis, or checked.
+        decimal_lowering::settle(&mut ast, slot_type(slot), expr)?;
+        for proven in proven.iter().chain(ctx.proven_in_body.get(expr)) {
+            decimal_lowering::discharge(&mut ast, Some(proven));
+        }
         check_integer_arithmetic(&mut ast, expected, Discharge::AtRun);
         if let Some(proven) = &proven {
             discharge_proven_arithmetic(&mut ast, proven, target);
@@ -729,6 +739,8 @@ fn rewritten_at(
             views_for_bytes_equality(&mut ast);
         }
     } else if ctx.integers_proven && matches!(target, ExprTarget::Rust) {
+        decimal_lowering::settle(&mut ast, slot_type(slot), expr)?;
+        decimal_lowering::discharge(&mut ast, None);
         prove_integer_operations(&mut ast, expected);
     }
     if ctx.rounds_to_single {
@@ -756,10 +768,20 @@ fn rewritten_at(
     Ok((ast, expected))
 }
 
-/// Refuse a decimal, or an operation of one, on `target`, by name and where it
-/// is written: no emitter lowers one yet (docs/adr/0162, "Order of work").
-fn refuse_unlowered_decimals(ast: &TypedExpr, target: ExprTarget) -> Result<(), Refusal> {
-    let Some(node) = decimal::first_of(ast) else {
+/// Refuse a decimal, or an operation of one, by name and where it is written,
+/// unless `target` is Rust, the one lane that lowers one (docs/adr/0162), in the
+/// body of an algorithm or an expression of a `sce-static` statechart: what can
+/// fail there is proved or handed on, and nowhere else is either. A body
+/// evaluated at build runs in a constant, which the runtime's decimals do not.
+fn refuse_unlowered_decimals(
+    ast: &TypedExpr,
+    target: ExprTarget,
+    ctx: &TypeCtx<'_>,
+) -> Result<(), Refusal> {
+    let lowers = target == ExprTarget::Rust
+        && (ctx.receives_failures || ctx.integers_proven)
+        && !ctx.evaluated_at_build;
+    let Some(node) = decimal::first_of(ast).filter(|_| !lowers) else {
         return Ok(());
     };
     let backend = target
@@ -1260,7 +1282,7 @@ pub fn transpile_typed_with_import_lowering(
         Position::Operand,
     )?;
     judge_value(&mut ast, expected, expr)?;
-    refuse_unlowered_decimals(&ast, ExprTarget::C)?;
+    refuse_unlowered_decimals(&ast, ExprTarget::C, ctx)?;
     settle_shifts(&mut ast, ctx, expr);
     if ctx.receives_failures {
         check_integer_arithmetic(&mut ast, expected.ty(), Discharge::AtRun);
@@ -1351,6 +1373,11 @@ fn resolve_then_rename(
     }
     if !lowerings.is_empty() {
         lower_stateful_import_calls(ast, lowerings);
+    }
+    // docs/adr/0162, D4: the mode of each rounding, while the enum and its
+    // variants are the names the author wrote.
+    if matches!(target, ExprTarget::Rust) {
+        decimal_lowering::read_modes(ast, ctx);
     }
     lower_enum_conversions(ast, ctx, target);
     // docs/adr/0092, "Decided while handing a union from one algorithm to
@@ -17222,6 +17249,10 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
                 operands,
             )
         }
+        ExprKind::Decimal {
+            op: decimal::DecimalOp::Settled(step, discharge),
+            operands,
+        } => decimal_lowering::rust(expr, *step, *discharge, operands)?,
         ExprKind::Decimal { .. } => return Err(decimal::unlowered(expr, "Rust").into()),
         ExprKind::NumberLit(n) => RustExpr::atom(portable_number_literal(n)),
         ExprKind::StringLit { value } => rust_string_literal(value),
