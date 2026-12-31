@@ -392,3 +392,9 @@ always within it, and the same set in a document with no `<history>`
 the states a delayed `<send>` is armed in again (ADR 0132, rule 4) and the states a macrostep enters more than once
 (ADR 0169, D2 item 5) read this one answer, so each of them can fall and none rises. The start of the machine is still
 read as any one configuration for `R`; the cost of a macrostep reads it as the default entry of the `<scxml>` element.
+
+**Measured** over the 974 statecharts of the repository. One queue bound falls: that of
+`stdlib/scim/provider.scxml`, from 27 to 18, and with it the microsteps its macrostep is counted at, from 495 to 333.
+No scheduler bound moves. The cost of three small machines falls, by 1 tick, by 1 and from 141 to 90, and three machines
+have fewer terms without a value. Nothing rises and nothing is newly refused. No golden and no committed generated tree
+holds one of these numbers.
