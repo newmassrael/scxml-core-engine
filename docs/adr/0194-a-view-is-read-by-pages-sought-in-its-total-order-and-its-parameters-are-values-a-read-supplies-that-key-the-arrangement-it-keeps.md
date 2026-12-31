@@ -729,6 +729,10 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     told so as its request is received, since no session could answer it otherwise. A full set of viewers is told from the
     run that read it, and not lost to be carried again as what is shed is: a place is free when a hold lapses, which is
     `read_hold_ms` away and not the time of one exchange.
+53. **The kinds of a viewer are a set, and a viewer of one is a pair.** Two views that name the same kinds have the same
+    viewers, however each writes them, so one passes its rows on to the other; two that name others do not, though the
+    kinds of one be among the other's. The circuit holds a viewer as the place of its kind and its identity, which a
+    host makes by the kind's name (`<View>Viewer::of`), so no viewer of a kind the view does not name is ever held.
 
 ## Measured
 

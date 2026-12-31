@@ -17978,7 +17978,8 @@ pub enum ViewCommand {
     /// name (a table of an imported view by the import's alias, a dot and its
     /// name), a map's row an object of `key` and `row` and a set's an object of
     /// `key`, each value in the language-neutral value form; `viewers`, the
-    /// identities of the viewers kept; and `followed`, the position each
+    /// identities of the viewers kept, or an object of the `kind` and the `id` of
+    /// each where a viewer is of one of several kinds; and `followed`, the position each
     /// document of relations was followed to, by its alias. The answer, on
     /// stdout, is for each viewer its identity, its value (`rows` and `total`)
     /// and the value's deterministic CBOR bytes in hexadecimal; for a view with

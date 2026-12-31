@@ -824,7 +824,10 @@ their own `<sce:step>` guarantees of the two.
 
 `view` is a read model (docs/adr/0151, D1). Amended by: ADR 0151 (D1, D2, D3, D5, D6,
 D8 and D12, step 2 of its order of work): a view document holds at most one
-`<sce:viewer of>`, `person` or `instance`; one `<sce:table name>` per input table, of a
+`<sce:viewer of>`, `person`, `instance`, or `principal` with its `kinds`, the
+`subject_type` of each kind of principal a viewer may be, separated by spaces, each once
+and none of them `everyone` (ADR 0194, the amendment of 2026-12-27, A2): such a viewer
+is its kind and its identity; one `<sce:table name>` per input table, of a
 `type` that is a `map<K, V>[B]` or a `set<K>[B]`, or of another `view` it imports,
 each saying who may read a row by one `<sce:visible relations relation object at>`
 (`at`, where written, the row's unsigned field that holds the position of the relations'

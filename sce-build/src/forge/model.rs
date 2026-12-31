@@ -11403,35 +11403,59 @@ pub struct ViewViewer {
 }
 
 /// Who a viewer is (docs/adr/0151, D6): the person a delegation names
-/// (docs/adr/0116, D1) or the instance a request comes from (docs/adr/0113,
-/// D1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+/// (docs/adr/0116, D1), the instance a request comes from (docs/adr/0113, D1),
+/// or a principal of one of several kinds (docs/adr/0194, the amendment of
+/// 2026-12-27, A2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum ViewerOf {
     Person,
     Instance,
+    /// A principal by its kind and its identity, the pair a tuple's subject is.
+    /// The kinds are a set: in whatever order two views name them, theirs are
+    /// one viewer.
+    Principal {
+        kinds: std::collections::BTreeSet<String>,
+    },
 }
 
 impl ViewerOf {
     /// Every value `of` takes, as written.
-    pub const ALL_NAMES: &'static [&'static str] = &["person", "instance"];
+    pub const ALL_NAMES: &'static [&'static str] = &["person", "instance", "principal"];
 
     /// The value as `<sce:viewer of>` writes it.
-    pub fn as_attr(self) -> &'static str {
+    pub fn as_attr(&self) -> &'static str {
         match self {
             Self::Person => "person",
             Self::Instance => "instance",
+            Self::Principal { .. } => "principal",
         }
     }
 
-    /// The viewer `of` names, or `None` for a value it does not take.
-    pub fn from_attr(of: &str) -> Option<Self> {
+    /// The viewer `of` names, of the kinds `kinds` where it is of several, or
+    /// `None` for a value it does not take.
+    pub fn from_attr(of: &str, kinds: std::collections::BTreeSet<String>) -> Option<Self> {
         match of {
             "person" => Some(Self::Person),
             "instance" => Some(Self::Instance),
+            "principal" => Some(Self::Principal { kinds }),
             _ => None,
         }
+    }
+}
+
+/// Who a viewer is, as a sentence says it.
+impl std::fmt::Display for ViewerOf {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_attr())?;
+        if let Self::Principal { kinds } = self {
+            f.write_str(" of the kinds")?;
+            for kind in kinds {
+                write!(f, " {kind}")?;
+            }
+        }
+        Ok(())
     }
 }
 

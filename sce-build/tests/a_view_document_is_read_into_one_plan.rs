@@ -688,6 +688,109 @@ fn a_view_reads_no_view_of_another_viewer() {
     );
 }
 
+/// docs/adr/0194, the amendment of 2026-12-27, A2: a viewer may be a principal of one
+/// of the kinds the view names, a set of them however they are written, and a view
+/// passes its rows on to a view of the same kinds alone. Red if the order the kinds are
+/// written in tells two views apart, if two views of other kinds are one's viewer, or
+/// if a viewer of no kind, of one named twice or of everyone is read.
+#[test]
+fn a_viewer_may_be_a_principal_of_one_of_several_kinds() {
+    let path = fixture("principal_tasks.scxml");
+    let text = std::fs::read_to_string(&path).expect("the fixture reads");
+    let written = "<sce:viewer of=\"principal\" kinds=\"user license\"/>";
+    let of = |viewer: &str| {
+        let edited = text.replacen(written, viewer, 1);
+        assert!(viewer == written || edited != text, "the edit applies");
+        read_text(&edited, &path)
+    };
+    let plan = of(written).unwrap_or_else(|e| panic!("the view is planned: {e:?}"));
+    let kinds = ["license", "user"].map(str::to_string);
+    assert_eq!(
+        plan.viewer,
+        Some(ViewerOf::Principal {
+            kinds: kinds.into_iter().collect()
+        })
+    );
+    assert_eq!(plan.verify(), Ok(()));
+    let turned = of("<sce:viewer of=\"principal\" kinds=\"license user\"/>");
+    assert_eq!(turned.expect("the same kinds").viewer, plan.viewer);
+    let json = serde_json::to_string(&plan).expect("a plan is plain data");
+    let read_back: ViewPlan = serde_json::from_str(&json).expect("it reads back");
+    assert_eq!(read_back, plan);
+
+    for (viewer, code, says) in [
+        (
+            "<sce:viewer of=\"principal\"/>",
+            DiagnosticCode::ValidationMissingAttribute,
+            "kinds",
+        ),
+        (
+            "<sce:viewer of=\"principal\" kinds=\"user license user\"/>",
+            DiagnosticCode::ValidationAttributeRuleViolated,
+            "each named once",
+        ),
+        (
+            "<sce:viewer of=\"principal\" kinds=\"user everyone\"/>",
+            DiagnosticCode::ValidationAttributeRuleViolated,
+            "names every viewer",
+        ),
+        (
+            "<sce:viewer of=\"person\" kinds=\"user\"/>",
+            DiagnosticCode::ValidationAttributeRuleViolated,
+            "of that kind alone",
+        ),
+    ] {
+        let refusal = of(viewer).expect_err(viewer);
+        let said = refusal.error.to_string();
+        assert_eq!(refusal.error.to_diagnostics()[0].code, code, "{said}");
+        assert!(said.contains(says), "{viewer}: {said}");
+        assert_eq!(
+            refusal.location.line,
+            Some(row("principal_tasks.scxml", "<sce:viewer")),
+            "{viewer}: {said}"
+        );
+    }
+}
+
+/// A view of principals reads the rows of a view of the same kinds, in whatever order
+/// each names them, and of no view of others. Red if one is read as the other's.
+#[test]
+fn a_view_of_principals_reads_a_view_of_the_same_kinds() {
+    let dir = tempfile::tempdir().expect("a directory");
+    for file in std::fs::read_dir(fixture("")).expect("the fixtures") {
+        let file = file.expect("a file");
+        std::fs::copy(file.path(), dir.path().join(file.file_name())).expect("copied");
+    }
+    let of = |name: &str, viewer: &str, kinds: &str| {
+        let text = std::fs::read_to_string(fixture(name)).expect("the fixture reads");
+        let said = format!("<sce:viewer of=\"principal\" kinds=\"{kinds}\"/>");
+        assert!(text.contains(viewer), "{name}");
+        text.replacen(viewer, &said, 1)
+    };
+    let board = of(
+        "board.scxml",
+        "<sce:viewer of=\"person\"/>",
+        "person product",
+    );
+    std::fs::write(dir.path().join("board.scxml"), board).expect("written");
+    let reads = |kinds: &str| {
+        let name = "viewer_mismatch_view.scxml";
+        let text = of(name, "<sce:viewer of=\"instance\"/>", kinds);
+        read_text(&text, &dir.path().join(name))
+    };
+    reads("product person").unwrap_or_else(|e| panic!("the kinds are the board's: {e:?}"));
+    let refusal = reads("person").expect_err("the board has viewers of another kind");
+    assert_eq!(
+        refusal.error.to_diagnostics()[0].code,
+        DiagnosticCode::ViewViewerMismatch
+    );
+    let said = refusal.error.to_string();
+    assert!(
+        said.contains("principal of the kinds person product"),
+        "{said}"
+    );
+}
+
 #[test]
 fn an_expression_the_build_does_not_prove_total_is_refused() {
     let (code, refusal) = refused("expression_may_fail.scxml");

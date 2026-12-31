@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, the amendment of 2026-12-27, A2 and A3: who may read what is under a
+     title, a principal of any kind or everyone, each named by a text. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="principal_access">
+  <sce:import kind="event-schema" src="named_tuple.scxml" as="NamedTuple"/>
+  <sce:table name="tuples" type="set&lt;record:NamedTuple&gt;[tuples_max=4000]"/>
+  <sce:relation name="reader" object="title">
+    <sce:direct everyone="true"/>
+  </sce:relation>
+</scxml>

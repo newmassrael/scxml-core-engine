@@ -45,7 +45,9 @@
 //! of a viewer's identity, a value of the type a tuple's subject is, a text or
 //! bytes lent; `viewer_of_subject`, the atom of the viewer a principal's subject
 //! names, where that type is one a subject is read as ([`SubjectIdentity`]); and
-//! a `value` of one viewer. A viewer of no row is given the empty value.
+//! a `value` of one viewer. A viewer of no row is given the empty value. Where a
+//! viewer is a principal of one of several kinds (docs/adr/0194, A2), the unit
+//! names them, `VIEWER_KINDS`, and a viewer is one of them beside its identity.
 //!
 //! A document of relations (D5) is a unit of its own, `<R>`: its rules and
 //! strata as constants, and the method of its table of tuples, which gives the
@@ -84,7 +86,7 @@ use super::{TableRow, TableTyping, Typing};
 use crate::forge::error::{ForgeError, GenerateError};
 
 use crate::forge::model::{
-    RelationRewrite, RewriteCombine, RewriteTerm, SceType, ViewJoinKind, ViewModel,
+    RelationRewrite, RewriteCombine, RewriteTerm, SceType, ViewJoinKind, ViewModel, ViewerOf,
 };
 use crate::forge::schema_unit_type::{
     holds_storage, record_holds_storage, rust_enum_type, rust_payload_path, rust_record_type,
@@ -1853,13 +1855,17 @@ impl<'a> Circuit<'a> {
             .ok_or_else(|| format!("nothing is read as '{alias}'"))
     }
 
-    /// The type of principal a viewer of the view is, as a tuple names it
-    /// (`person` or `instance`, D6).
-    fn viewer_type(&self) -> Result<&'static str, String> {
-        self.plan
-            .viewer
-            .map(|of| of.as_attr())
-            .ok_or_else(|| format!("the view '{}' has no viewer", self.plan.view))
+    /// Who a viewer of the view is, as the operators over the relations are given
+    /// it: the type its principal is of (`person` or `instance`, D6), or the kinds
+    /// it is one of.
+    fn viewer_is(&self) -> Result<String, String> {
+        match &self.plan.viewer {
+            Some(of @ (ViewerOf::Person | ViewerOf::Instance)) => {
+                Ok(format!("\"{}\"", of.as_attr()))
+            }
+            Some(ViewerOf::Principal { .. }) => Ok("&Self::VIEWER_KINDS".to_string()),
+            None => Err(format!("the view '{}' has no viewer", self.plan.view)),
+        }
     }
 
     /// The document of relations the circuit, or a circuit of a view it reads,
@@ -1958,7 +1964,7 @@ impl<'a> Circuit<'a> {
         call: &str,
         lines: &mut Vec<String>,
     ) -> Result<Vec<OperatorId>, String> {
-        let viewer_type = self.viewer_type()?;
+        let viewer_is = self.viewer_is()?;
         let mut by_relation: BTreeMap<usize, Vec<OperatorId>> = BTreeMap::new();
         let mut rules = Vec::new();
         for (f, visibility) in self.filters()? {
@@ -1991,11 +1997,11 @@ impl<'a> Circuit<'a> {
         let field = &self.read(alias)?.field;
         let standing = if self.shares_everyones() {
             format!(
-                "if let Some((viewer, stands)) = vm::viewer_of(&change, \"{viewer_type}\", &self.viewers)"
+                "if let Some((viewer, stands)) = vm::viewer_of(&change, {viewer_is}, &self.viewers)"
             )
         } else {
             format!(
-                "for (viewer, stands) in self.{field}.relations().standing(&change, \"{viewer_type}\", &self.viewers, &mut self.work)"
+                "for (viewer, stands) in self.{field}.relations().standing(&change, {viewer_is}, &self.viewers, &mut self.work)"
             )
         };
         lines.push("for change in changes {".to_string());
@@ -2030,7 +2036,7 @@ impl<'a> Circuit<'a> {
     /// stands in a filter's relation to, and of each view of the same viewer
     /// read (D6, D9); and the operators they give a change to.
     fn keep_lines(&self, keep: bool, lines: &mut Vec<String>) -> Result<Vec<OperatorId>, String> {
-        let viewer_type = self.viewer_type()?;
+        let viewer_is = self.viewer_is()?;
         lines.push(
             if keep {
                 "if !self.viewers.insert(viewer.clone()) {"
@@ -2087,7 +2093,7 @@ impl<'a> Circuit<'a> {
                         "objects"
                     };
                     lines.push(format!(
-                        "for object in self.{field}.relations().{objects}({place}, &vm::principal(\"{viewer_type}\", {viewer}), &mut self.work) {{"
+                        "for object in self.{field}.relations().{objects}({place}, &vm::principal({viewer_is}, {viewer}), &mut self.work) {{"
                     ));
                     lines.push(format!("    {}", each("object")));
                     lines.push("}".to_string());
@@ -2855,11 +2861,11 @@ impl<'a> Circuit<'a> {
                 ));
             };
             lines.push(format!(
-                "let named = self.{}.relations().names({}, &{}, &vm::principal(\"{}\", viewer), work);",
+                "let named = self.{}.relations().names({}, &{}, &vm::principal({}, viewer), work);",
                 read.field,
                 unit.place(&visible.object_type, &visible.relation)?,
                 self.param_atom(parameter, converters)?,
-                self.viewer_type()?,
+                self.viewer_is()?,
             ));
             lines.push("let asked = asked.where_named(named);".to_string());
         }
@@ -3015,20 +3021,30 @@ impl<'a> Circuit<'a> {
             let types = &unit.typing.types;
             // A text and bytes are lent: the storage that would hold one is the
             // machine's, and the circuit has none.
-            let (viewer_type, viewer_atom) = match identity {
+            let kinds = match &self.plan.viewer {
+                Some(ViewerOf::Principal { kinds }) => Some(kinds),
+                Some(ViewerOf::Person | ViewerOf::Instance) | None => None,
+            };
+            // The identity is the viewer itself, or a part of it beside its kind.
+            let id = if kinds.is_some() {
+                "viewer.id"
+            } else {
+                "viewer"
+            };
+            let (identity_type, identity_atom) = match identity {
                 ValueType::Text { .. } | ValueType::Regexp { .. } => {
-                    ("str".to_string(), "Atom::text(viewer)".to_string())
+                    ("str".to_string(), format!("Atom::text({id})"))
                 }
-                ValueType::Bytes { .. } => ("[u8]".to_string(), "Atom::bytes(viewer)".to_string()),
+                ValueType::Bytes { .. } => ("[u8]".to_string(), format!("Atom::bytes({id})")),
                 other => (
                     rust_scope_type(other, types, self.options)?,
-                    converters.atom_expr(other, types, Place::Ref("viewer".to_string()), 0)?,
+                    converters.atom_expr(other, types, Place::Ref(id.to_string()), 0)?,
                 ),
             };
-            ctx.insert("viewer_type".into(), viewer_type.into());
-            ctx.insert("viewer_atom".into(), viewer_atom.into());
+            ctx.insert("identity_type".into(), identity_type.into());
+            ctx.insert("identity_atom".into(), identity_atom.into());
             ctx.insert(
-                "viewer_of_subject".into(),
+                "identity_of_subject".into(),
                 SubjectIdentity::of(identity)
                     .map(|read| match read {
                         SubjectIdentity::Text { max } => {
@@ -3037,6 +3053,17 @@ impl<'a> Circuit<'a> {
                         SubjectIdentity::Unsigned { most } => {
                             format!("vm::number_subject(subject, {most})")
                         }
+                    })
+                    .into(),
+            );
+            ctx.insert(
+                "viewer_kinds".into(),
+                kinds
+                    .map(|kinds| {
+                        kinds
+                            .iter()
+                            .map(|kind| format!("{kind:?}"))
+                            .collect::<Vec<_>>()
                     })
                     .into(),
             );

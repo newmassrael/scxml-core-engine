@@ -572,7 +572,7 @@ fn subscribed_key(
                 held.view
             ));
         };
-        match (&entry.audience, view.viewer) {
+        match (&entry.audience, &view.viewer) {
             (Audience::Machines(_), Some(_)) => {
                 return Err(format!(
                     "names a variable that holds the view '{}', whose value is one per viewer, \

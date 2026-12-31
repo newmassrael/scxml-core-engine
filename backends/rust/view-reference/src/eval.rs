@@ -24,7 +24,7 @@ use crate::float::ExactSum;
 use crate::lifted;
 use crate::page::{first_after, seek_terms};
 use crate::plan::{
-    Aggregate, Body, Input, Operator, OrderKey, Page, Plan, Query, Source, Visibility,
+    Aggregate, Body, Input, Operator, OrderKey, Page, Plan, Query, Source, Viewer, Visibility,
 };
 use crate::relations::{self, Derived};
 use crate::value::{compare, Value};
@@ -354,10 +354,10 @@ impl<'a> Evaluator<'a> {
             let derived = self.derived.get(&visible.relations).ok_or_else(|| {
                 EvalError(format!("the relations {} are not read", visible.relations))
             })?;
-            let viewer_type = self.viewer_type()?;
+            let (viewer_type, viewer) = self.principal(k)?;
             if !derived.stands(
-                viewer_type,
-                &self.input.viewers[k],
+                &viewer_type,
+                &viewer,
                 &visible.object_type,
                 value,
                 &visible.relation,
@@ -368,12 +368,22 @@ impl<'a> Evaluator<'a> {
         Ok(true)
     }
 
-    /// The type of the view's viewer, of a view that names a relation.
-    fn viewer_type(&self) -> Result<&'a str, EvalError> {
-        self.plan
-            .viewer
-            .as_deref()
-            .ok_or_else(|| EvalError(format!("{} names a relation and no viewer", self.plan.view)))
+    /// The type and the identity of the viewer at `k`, of a view that names a relation.
+    fn principal(&self, k: usize) -> Result<(String, Value), EvalError> {
+        let viewer = self.plan.viewer.as_ref().ok_or_else(|| {
+            EvalError(format!("{} names a relation and no viewer", self.plan.view))
+        })?;
+        let given = &self.input.viewers[k];
+        match viewer {
+            Viewer::Of(ty) => Ok((ty.clone(), given.clone())),
+            Viewer::Principal { kinds } => match given.field("kind") {
+                Value::Text(kind) if kinds.contains(&kind) => Ok((kind, given.field("id"))),
+                _ => Err(EvalError(format!(
+                    "the viewer {given:?} is of no kind {} names",
+                    self.plan.view
+                ))),
+            },
+        }
     }
 
     /// The page `read` of `rows`, a binding's rows in the order `by`: those
@@ -654,14 +664,13 @@ impl<'a> Evaluator<'a> {
             ("key".to_string(), read.field("key")),
             ("row".to_string(), read.field("row")),
         ]);
-        let viewer_type = self.viewer_type()?;
+        let (viewer_type, viewer) = self.principal(k)?;
         let derived = self
             .derived
             .get(relations)
             .ok_or_else(|| EvalError(format!("the relations {relations} are not read")))?;
         let object = object.eval(&own)?;
-        let viewer = &self.input.viewers[k];
-        if !derived.stands(viewer_type, viewer, object_type, &object, relation) {
+        if !derived.stands(&viewer_type, &viewer, object_type, &object, relation) {
             return Ok(false);
         }
         let Some(at) = at else {

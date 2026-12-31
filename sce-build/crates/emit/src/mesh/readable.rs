@@ -123,7 +123,7 @@ pub struct AnsweredRead {
 
 /// The viewers of a view whose pages a machine's host answers requests with, as
 /// its peer table carries them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AnsweredViewers {
     /// Who a viewer is.
     pub of: ViewerOf,
@@ -157,7 +157,7 @@ fn viewer_of(views: &[HeldView], id: &str) -> Option<ViewerOf> {
         .iter()
         .find(|held| held.id == id)
         .and_then(|held| held.resolved.as_ref())
-        .and_then(|view| view.viewer)
+        .and_then(|view| view.viewer.clone())
 }
 
 /// What the peer table of `machine`, whose document holds `views`, says of the
@@ -547,15 +547,21 @@ fn told(
     machine: &str,
     view: &ReadableView,
 ) -> Result<(), String> {
-    match view.viewer.map(|viewer| viewer.of) {
+    match view.viewer.as_ref().map(|viewer| &viewer.of) {
         None => Ok(()),
-        Some(ViewerOf::Person) => proof_of_person(machine, cfg).map_err(|why| {
-            format!(
-                "'{}' holds a view whose viewers are persons, and no person an instance acts for \
-                 is proved to the machine: {why} (docs/adr/0116, D10)",
-                view.value
-            )
-        }),
+        // Who the server itself knows an instance to act for is its person.
+        Some(of @ (ViewerOf::Person | ViewerOf::Principal { .. })) => proof_of_person(machine, cfg)
+            .map_err(|why| {
+                format!(
+                    "'{}' holds a view whose viewers are {}, and no person an instance acts for \
+                     is proved to the machine: {why} (docs/adr/0116, D10)",
+                    view.value,
+                    match of {
+                        ViewerOf::Principal { .. } => "principals",
+                        ViewerOf::Person | ViewerOf::Instance => "persons",
+                    }
+                )
+            }),
         Some(ViewerOf::Instance) => {
             let asking = viewing(machines, machine);
             if asking.len() > 1 {
@@ -873,7 +879,7 @@ topology:
         let viewed = format!("{VIEWED}{KEPT}");
         let cfg = parse_deploy_str(&deployment(POOL, &[&viewed, ASSETS])).expect("two views");
         for of in [ViewerOf::Person, ViewerOf::Instance] {
-            let read = reads(&cfg, "inventory", &people(of));
+            let read = reads(&cfg, "inventory", &people(of.clone()));
             assert_eq!(read[0].audience, ["console"]);
             assert_eq!(
                 read[0].viewers,

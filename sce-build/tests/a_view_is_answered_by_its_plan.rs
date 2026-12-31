@@ -29,7 +29,9 @@ use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::view;
 use sce_build::DocumentLabel;
 use sce_view_reference::types::encode;
-use sce_view_reference::{evaluate, input_from_json, readable, Plan, Value};
+use sce_view_reference::{
+    answer_json, evaluate, evaluate_page, input_from_json, readable, PageRead, Plan, Value,
+};
 use serde_json::{json, Value as Json};
 
 fn fixture(name: &str) -> PathBuf {
@@ -387,6 +389,66 @@ fn the_generated_cases_are_answered_as_the_model_answers() {
         }
     }
     assert!(answered >= 7 * 24, "{answered} values");
+}
+
+/// docs/adr/0194, the amendment of 2026-12-27, A2: a viewer of one of several kinds is
+/// given as its kind and its identity, of the type a tuple's subject is, and answered
+/// as that. Red if a principal is answered as another of its identity, or one of a kind
+/// the view does not name is answered.
+#[test]
+fn a_viewer_of_one_of_several_kinds_is_given_with_its_kind() {
+    let plan = reference_plan("principal_tasks.scxml");
+    let reader = |title: &str, kind: &str, id: &str| {
+        json!({"key": {"object_type": "title", "object_id": title, "relation": "reader",
+                       "subject_type": kind, "subject_id": id, "subject_relation": ""}})
+    };
+    let task = |key: u64, title: &str| {
+        json!({"key": key, "row": {"project": 1, "assignee": 1, "open": true, "due": key,
+                                   "title": title, "points": 1, "hours": 1.0,
+                                   "relations_at": 0}})
+    };
+    let contents = |viewers: Json| {
+        json!({
+            "tables": {
+                "tasks": [task(1, "plan"), task(2, "bill"), task(3, "news")],
+                "Access.tuples": [reader("plan", "user", "ann"), reader("bill", "license", "ann"),
+                                  reader("bill", "person", "bob"), reader("news", "everyone", "")],
+            },
+            "viewers": viewers,
+        })
+    };
+    let ann = |kind: &str| json!({"kind": kind, "id": "ann"});
+    let contents_of_ann = contents(json!([ann("user"), ann("license")]));
+    let input = input_from_json(&plan, &contents_of_ann).expect("the viewers read");
+    let read = PageRead {
+        limit: 9,
+        ..PageRead::default()
+    };
+    let pages = evaluate_page(&plan, &input, &read).expect("the pages are answered");
+    let keys: Vec<Vec<Value>> = pages
+        .iter()
+        .map(|page| rows(page).iter().map(|row| row.field("task")).collect())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            vec![Value::Int(1), Value::Int(3)],
+            vec![Value::Int(2), Value::Int(3)]
+        ]
+    );
+    let printed = answer_json(&plan, &input, &pages);
+    assert_eq!(printed[0]["viewer"], ann("user"));
+
+    for viewer in [
+        ann("person"),
+        json!("ann"),
+        json!({"kind": "user", "id": 7}),
+    ] {
+        assert!(
+            input_from_json(&plan, &contents(json!([viewer]))).is_err(),
+            "{viewer}"
+        );
+    }
 }
 
 #[test]

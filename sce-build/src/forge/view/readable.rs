@@ -80,7 +80,7 @@ pub struct ReadableView {
 }
 
 /// The viewers of a view that read its pages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadViewer {
     /// Who a viewer is: what of the one that asks is its identity.
     pub of: ViewerOf,
@@ -165,7 +165,7 @@ fn whose(
     view: &ResolvedView,
     viewers: Option<ListedViewers>,
 ) -> Result<Option<ReadViewer>, String> {
-    match (view.viewer, viewers) {
+    match (&view.viewer, viewers) {
         (None, None) => Ok(None),
         (None, Some(_)) => Err(
             "which has no viewer, and the entry says whose word a viewer is taken from \
@@ -178,7 +178,12 @@ fn whose(
              write `audience: viewer` and `viewer: principal`"
                 .to_string(),
         ),
-        (Some(of), Some(kept)) => {
+        (Some(ViewerOf::Principal { .. }), Some(_)) => Err(
+            "whose viewers are principals of several kinds, and the entry gives no kind the \
+             issuer that vouches for it"
+                .to_string(),
+        ),
+        (Some(of @ (ViewerOf::Person | ViewerOf::Instance)), Some(kept)) => {
             let identity = view.viewer_identity.as_ref().ok_or_else(|| {
                 "whose viewers are named by no document of relations (docs/adr/0151, D5)"
                     .to_string()
@@ -190,7 +195,7 @@ fn whose(
                 ));
             }
             Ok(Some(ReadViewer {
-                of,
+                of: of.clone(),
                 max_viewers: kept.max_viewers,
                 read_hold_ms: kept.read_hold_ms,
             }))

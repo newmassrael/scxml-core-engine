@@ -39,11 +39,32 @@ pub struct {{ struct_name }}Params{% if page.generic %}<SceStorage: ::sce_forge_
 }
 
 {% endif %}
-{% if lifted %}
+{% if lifted and viewer_kinds %}
+/// A viewer of the view `{{ view_name }}`: a principal by its kind, one of
+/// [`VIEWER_KINDS`]({{ struct_name }}::VIEWER_KINDS), and its identity, of the type a tuple's
+/// subject is (docs/adr/0194, A2), a text or bytes lent: what a machine that holds
+/// the view holds a viewer by.
+#[derive(Clone, Copy)]
+pub struct {{ struct_name }}Viewer<'a> {
+    kind: usize,
+    id: &'a {{ identity_type }},
+}
+
+#[allow(dead_code)]
+impl<'a> {{ struct_name }}Viewer<'a> {
+    /// The principal of the kind `kind` whose identity is `id`; `None` where the view
+    /// has no viewer of that kind.
+    pub fn of(kind: &str, id: &'a {{ identity_type }}) -> Option<Self> {
+        let kind = {{ struct_name }}::VIEWER_KINDS.place(kind)?;
+        Some(Self { kind, id })
+    }
+}
+
+{% elif lifted %}
 /// The identity of a viewer of the view `{{ view_name }}`, of the type a
 /// tuple's subject is (docs/adr/0151, D5), a text or bytes lent: what a machine
 /// that holds the view holds a viewer by.
-pub type {{ struct_name }}Viewer = {{ viewer_type }};
+pub type {{ struct_name }}Viewer = {{ identity_type }};
 
 {% endif %}
 /// The circuit that maintains the view `{{ view_name }}` (docs/adr/0151, D4): each
@@ -78,6 +99,11 @@ impl<SceStorage: ::sce_forge_runtime::portable::ListStorage> vm::PagedView<SceSt
 {# The circuit's methods are its API, read or not (see the enum's template). #}
 #[allow(dead_code)]
 impl {{ struct_name }} {
+{% if lifted and viewer_kinds %}
+    /// The kinds of principal a viewer of the view is one of (docs/adr/0194, A2).
+    pub const VIEWER_KINDS: vm::ViewerKinds = vm::ViewerKinds(&[{{ viewer_kinds | join(", ") }}]);
+
+{% endif %}
     /// The circuit of empty tables, whose value has no row.
     pub fn new() -> Self {
         Self {
@@ -109,20 +135,39 @@ impl {{ struct_name }} {
 {% endfor %}
     }
 {% endif %}
-{% if lifted %}
+{% if lifted and viewer_kinds %}
+
+    /// The atom of the viewer `viewer`, as `keep`, `release` and `value` take
+    /// it: the place of its kind and its identity (docs/adr/0194, A2).
+    pub fn viewer_atom(viewer: &{{ struct_name }}Viewer<'_>) -> Atom {
+        Self::VIEWER_KINDS.atom(viewer.kind, {{ identity_atom }})
+    }
+{% if identity_of_subject %}
+
+    /// The atom of the viewer that is the principal of the kind `kind` and of the
+    /// subject `subject`, its issuer's name for it (docs/adr/0194, A2); `None` where
+    /// the view has no viewer of that kind, or the subject is no identity of one,
+    /// being too long or no number.
+    pub fn viewer_of_subject(kind: &str, subject: &str) -> Option<Atom> {
+        let kind = Self::VIEWER_KINDS.place(kind)?;
+        let id = {{ identity_of_subject }}?;
+        Some(Self::VIEWER_KINDS.atom(kind, id))
+    }
+{% endif %}
+{% elif lifted %}
 
     /// The atom of the viewer `viewer`, as `keep`, `release` and `value` take
     /// it: its identity, of the type a tuple's subject is (docs/adr/0151, D5).
-    pub fn viewer_atom(viewer: &{{ viewer_type }}) -> Atom {
-        {{ viewer_atom }}
+    pub fn viewer_atom(viewer: &{{ identity_type }}) -> Atom {
+        {{ identity_atom }}
     }
-{% if viewer_of_subject %}
+{% if identity_of_subject %}
 
     /// The atom of the viewer that is the principal of the subject `subject`, its
     /// issuer's name for it (docs/adr/0194, A2); `None` where the subject is no
     /// identity of a viewer, being too long or no number.
     pub fn viewer_of_subject(subject: &str) -> Option<Atom> {
-        {{ viewer_of_subject }}
+        {{ identity_of_subject }}
     }
 {% endif %}
 {% endif %}

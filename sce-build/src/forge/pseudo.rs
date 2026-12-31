@@ -2919,7 +2919,7 @@ fn render_view(m: &ViewModel) -> Vec<Node> {
     ]);
     out.nested(|out| {
         if let Some(viewer) = &m.viewer {
-            out.line(&format!("viewer {}", viewer.of.as_attr()));
+            out.line(&format!("viewer {}", text(&viewer.of.to_string())));
         }
         for param in &m.params {
             out.line(&format!(

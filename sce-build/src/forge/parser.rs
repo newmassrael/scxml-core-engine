@@ -5604,6 +5604,60 @@ fn read_explored_processors(
     Ok(types)
 }
 
+/// The kinds `<sce:viewer kinds>` names of a viewer that is `of` (docs/adr/0194,
+/// the amendment of 2026-12-27, A2): the `subject_type` of the tuples that name
+/// one, written exactly where the viewer is a principal, each once. None of them
+/// is `everyone`, which a tuple says of every principal there is.
+fn read_viewer_kinds(
+    node: &roxmltree::Node,
+    of: &str,
+    doc: &str,
+) -> Result<std::collections::BTreeSet<String>, Located<ForgeError>> {
+    let mut kinds = std::collections::BTreeSet::new();
+    let refused = |value: &str, rule: String| {
+        located(
+            node,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:viewer>".into(),
+                attr: "kinds".into(),
+                value: value.into(),
+                rule,
+            },
+        )
+    };
+    if of != "principal" {
+        return match node.attribute("kinds") {
+            Some(written) => Err(refused(
+                written,
+                format!(
+                    "written exactly where the viewer is `of=\"principal\"`, one of several \
+                     kinds: a viewer that is `of=\"{of}\"` is of that kind alone"
+                ),
+            )),
+            None => Ok(kinds),
+        };
+    }
+    let written = required_text(node, "<sce:viewer>", "kinds", doc)?;
+    for kind in written.split_whitespace() {
+        if kind == "everyone" {
+            return Err(refused(
+                kind,
+                "no kind of principal: a tuple whose subject is `everyone` names every viewer, \
+                 of whatever kind"
+                    .into(),
+            ));
+        }
+        if !kinds.insert(kind.to_string()) {
+            return Err(refused(
+                kind,
+                "the kinds of principal a viewer is one of, each named once".into(),
+            ));
+        }
+    }
+    Ok(kinds)
+}
+
 /// Read a `sce:kind="view"` document (docs/adr/0151, D1 and D5): its viewer,
 /// its tables and who may read their rows, and its query and result or its
 /// relations. The parser holds the document to its shape; the keys, the order,
@@ -5633,7 +5687,8 @@ fn parse_view(
     let viewer = match viewers.first() {
         Some(node) => {
             let of = required_text(node, "<sce:viewer>", "of", doc)?;
-            let Some(of) = ViewerOf::from_attr(&of) else {
+            let kinds = read_viewer_kinds(node, &of, doc)?;
+            let Some(of) = ViewerOf::from_attr(&of, kinds) else {
                 return Err(located(
                     node,
                     doc,

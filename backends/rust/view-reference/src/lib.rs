@@ -42,28 +42,45 @@ pub use expr::Expr;
 pub use plan::{Input, Plan};
 pub use value::Value;
 
-use plan::{Body, Source};
+use plan::{Body, Source, Viewer};
 use types::{decode, Type};
 
 /// What `plan` is evaluated over, read from its JSON form: `tables`, each
 /// table's rows by its name (a table of an imported view by the import's alias,
 /// a dot and its name), a map's row an object of `key` and `row` and a set's
-/// an object of `key`; `viewers`, the identities of the viewers kept; and
-/// `followed`, the position each document of relations was followed to, by
-/// its alias.
+/// an object of `key`; `viewers`, the identities of the viewers kept, each
+/// in the value form of a tuple's `subject_id`, or, where a viewer is of one of
+/// several kinds, an object of its `kind` and its `id`; and `followed`, the
+/// position each document of relations was followed to, by its alias.
 pub fn input_from_json(plan: &Plan, json: &Json) -> Result<Input, EvalError> {
     let mut input = Input::default();
     let tables = &json["tables"];
     read_tables(plan, "", tables, &mut input)?;
     if let Some(viewers) = json["viewers"].as_array() {
-        let identity = Type::Int {
+        let identity = identity(plan).unwrap_or(Type::Int {
             signed: false,
             bits: 64,
-        };
+        });
+        let id = |id: &Json| decode(id, &identity, &plan.records).map_err(EvalError);
         for viewer in viewers {
-            input
-                .viewers
-                .push(decode(viewer, &identity, &plan.records).map_err(EvalError)?);
+            input.viewers.push(match &plan.viewer {
+                None | Some(Viewer::Of(_)) => id(viewer)?,
+                Some(Viewer::Principal { kinds }) => {
+                    let kind = viewer["kind"]
+                        .as_str()
+                        .filter(|kind| kinds.contains(*kind))
+                        .ok_or_else(|| {
+                            EvalError(format!(
+                                "the viewer {viewer} is of no kind {} names",
+                                plan.view
+                            ))
+                        })?;
+                    Value::Record(vec![
+                        ("kind".to_string(), Value::Text(kind.to_string())),
+                        ("id".to_string(), id(&viewer["id"])?),
+                    ])
+                }
+            });
         }
     }
     if let Some(followed) = json["followed"].as_object() {
@@ -75,6 +92,21 @@ pub fn input_from_json(plan: &Plan, json: &Json) -> Result<Input, EvalError> {
         }
     }
     Ok(input)
+}
+
+/// The type of a viewer's identity: a tuple's `subject_id`, in the first document of
+/// relations `plan`, or a view it reads, reads (docs/adr/0151, D5); `None` where
+/// none does.
+fn identity(plan: &Plan) -> Option<Type> {
+    plan.reads.iter().find_map(|(_, read)| match &read.body {
+        Body::Relations(relations) => read
+            .records
+            .get(&relations.record)?
+            .iter()
+            .find(|(name, _)| name == "subject_id")
+            .map(|(_, ty)| ty.clone()),
+        Body::Query(_) => identity(read),
+    })
 }
 
 /// A read of a page of `plan` (docs/adr/0194, D4), from its JSON form:

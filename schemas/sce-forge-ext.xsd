@@ -1556,6 +1556,7 @@
   <xs:element name="viewer">
     <xs:complexType>
       <xs:attribute name="of" type="xs:string"/>
+      <xs:attribute name="kinds" type="xs:string"/>
     </xs:complexType>
   </xs:element>
 

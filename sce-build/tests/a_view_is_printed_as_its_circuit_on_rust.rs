@@ -273,6 +273,28 @@ fn rust_names_a_viewer_by_a_text_lent() {
     );
 }
 
+/// A viewer that is a principal of one of several kinds: the unit names the kinds, takes
+/// a viewer as one of them beside its identity, and gives the relations' operators the
+/// kinds where a view of one type gives them that type.
+#[test]
+fn rust_names_a_viewer_by_its_kind_and_its_identity() {
+    let unit = rust_unit("principal_tasks.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "pub struct PrincipalTasksViewer<'a> {",
+            "    id: &'a str,",
+            "pub fn of(kind: &str, id: &'a str) -> Option<Self> {",
+            "pub const VIEWER_KINDS: vm::ViewerKinds = vm::ViewerKinds(&[\"license\", \"user\"]);",
+            "pub fn viewer_atom(viewer: &PrincipalTasksViewer<'_>) -> Atom {",
+            "Self::VIEWER_KINDS.atom(viewer.kind, Atom::text(viewer.id))",
+            "pub fn viewer_of_subject(kind: &str, subject: &str) -> Option<Atom> {",
+            "vm::viewer_of(&change, &Self::VIEWER_KINDS, &self.viewers)",
+            "&vm::principal(&Self::VIEWER_KINDS, ",
+        ],
+    );
+}
+
 /// A view read by pages some of whose rows everyone may read keeps them once, under
 /// the viewer that is everyone: a page is read of both, and of neither for a viewer
 /// that is not kept. A view that counts the rows of one viewer keeps them for each.

@@ -665,7 +665,7 @@ impl Build<'_> {
         alias: &str,
         read: &Read,
     ) -> Result<PlanVisibility, Located<ForgeError>> {
-        match (read.plan.viewer, self.view.viewer.as_ref().map(|v| v.of)) {
+        match (&read.plan.viewer, self.view.viewer.as_ref().map(|v| &v.of)) {
             (None, _) => Ok(PlanVisibility::Public),
             (Some(theirs), Some(ours)) if theirs == ours => Ok(PlanVisibility::PassedOn {
                 view: alias.to_string(),
@@ -675,10 +675,8 @@ impl Build<'_> {
                     view: self.view.name.clone(),
                     table: table.name.clone(),
                     reason: format!(
-                        "the view '{alias}' is a value per {}, and this one per {}: a view reads \
-                         views of its own viewer, passed on, and views with none",
-                        theirs.as_attr(),
-                        ours.as_attr()
+                        "the view '{alias}' is a value per {theirs}, and this one per {ours}: a \
+                         view reads views of its own viewer, passed on, and views with none"
                     ),
                 },
                 table.line,
@@ -688,9 +686,8 @@ impl Build<'_> {
                     view: self.view.name.clone(),
                     table: table.name.clone(),
                     reason: format!(
-                        "the view '{alias}' is a value per {}, and a view with no viewer reads \
-                         only views with none",
-                        theirs.as_attr()
+                        "the view '{alias}' is a value per {theirs}, and a view with no viewer \
+                         reads only views with none"
                     ),
                 },
                 table.line,

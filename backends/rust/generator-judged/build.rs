@@ -88,6 +88,8 @@ const VIEWS: &[&str] = &[
     "named_tuple",
     "named_access",
     "named_tasks",
+    "principal_access",
+    "principal_tasks",
 ];
 
 /// The machine that holds a view, among the views it names.

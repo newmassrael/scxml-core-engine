@@ -30,7 +30,7 @@ use crate::forge::expr::{
     Refusal, C_BUFFER_TEXT, RUST_LIST_DESTINATION, RUST_TEXT_DESTINATION,
 };
 use crate::forge::model::{
-    EntryField, EntrySchema, EntryType, EnumModel, EventSchemaModel, SceType,
+    EntryField, EntrySchema, EntryType, EnumModel, EventSchemaModel, SceType, ViewerOf,
 };
 use crate::forge::narrowing::{walks_a_copy, Chain, Facts, Writes};
 use crate::forge::static_datamodel::{
@@ -2512,8 +2512,8 @@ pub struct StaticViewer {
     /// The holds of the viewers that read the view's pages, where the machine's
     /// host answers requests for them (docs/adr/0194, D7).
     pub readers: Option<StaticReaders>,
-    /// The type of a viewer's identity, as the circuit's `viewer_atom` takes
-    /// it: the alias the unit of the view declares.
+    /// The type of a viewer, as the circuit's `viewer_atom` takes it, which the
+    /// unit of the view declares: its identity, or its kind and its identity.
     pub identity: String,
     /// The type of the view's value for one viewer, through the unit of the
     /// view's document.
@@ -10144,17 +10144,26 @@ impl StaticTarget for RustTarget<'_> {
         // subject is.
         // The unit of the view names the type of the identity
         // (`<circuit>Viewer`) and of the value for one viewer.
-        let viewer = match (view.viewer, &view.viewer_identity, viewers) {
+        let viewer = match (&view.viewer, &view.viewer_identity, viewers) {
             (None, _, _) => None,
             (Some(_), None, _) | (Some(_), _, None) => return None,
-            (Some(_), Some(_), Some(kept)) => Some(StaticViewer {
+            (Some(of), Some(_), Some(kept)) => Some(StaticViewer {
                 field: format!("sce_viewers_{stem}"),
                 max_viewers: kept.max,
                 readers: kept.read_hold_ms.map(|hold_ms| StaticReaders {
                     field: format!("sce_readers_{stem}"),
                     hold_ms,
                 }),
-                identity: format!("{}::{}Viewer", identity.module, identity.type_name),
+                identity: format!(
+                    "{}::{}Viewer{}",
+                    identity.module,
+                    identity.type_name,
+                    // A principal is lent with its kind.
+                    match of {
+                        ViewerOf::Person | ViewerOf::Instance => "",
+                        ViewerOf::Principal { .. } => "<'_>",
+                    }
+                ),
                 value_type: format!("{}::{}Value", identity.module, identity.type_name),
                 hold: format!("hold_{stem}"),
                 view: format!("view_{stem}"),

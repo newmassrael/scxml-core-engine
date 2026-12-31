@@ -55,6 +55,7 @@ fn person(subject: &str) -> Reader<'_> {
     Reader {
         person: Some(subject),
         instance: Some("a1"),
+        ..Reader::default()
     }
 }
 
@@ -126,6 +127,7 @@ fn nobody_is_answered_as_another() {
     let nobody = Reader {
         person: None,
         instance: Some("alice"),
+        ..Reader::default()
     };
     for reader in [nobody, person("a subject past eight bytes")] {
         assert_eq!(

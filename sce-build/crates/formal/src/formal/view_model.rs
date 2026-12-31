@@ -36,7 +36,7 @@ use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, UnaryOp};
 use sce_view_reference::page::seek_terms;
 use sce_view_reference::plan::{
     Aggregate, Body, Operator, OrderKey, Page, Parameter, Plan, Query, Relations, Rewrite, Source,
-    Term, Visibility,
+    Term, Viewer, Visibility,
 };
 use sce_view_reference::types::{Records, Type};
 use sce_view_reference::Value;
@@ -516,10 +516,7 @@ impl Writer<'_> {
             let Some(visible) = &parameter.visible else {
                 continue;
             };
-            let viewer = plan
-                .viewer
-                .as_deref()
-                .ok_or_else(|| format!("{} names a relation and no viewer", plan.view))?;
+            let viewer = viewer_type(plan)?;
             let under = NamedUnder {
                 derived: format!("{name}_{}_Derived", visible.relations),
                 viewer: text_value(viewer),
@@ -661,10 +658,7 @@ impl Writer<'_> {
                         dotted(path, &declared.name)
                     ));
                 }
-                let viewer = plan
-                    .viewer
-                    .as_deref()
-                    .ok_or_else(|| format!("{} names a relation and no viewer", plan.view))?;
+                let viewer = viewer_type(plan)?;
                 let tuples = self.tuples_variable(path, relations, plan)?;
                 let filter = Filter {
                     variable: variable.clone(),
@@ -980,6 +974,19 @@ impl Writer<'_> {
             sequence(&parts)
         );
         self.line(&text);
+    }
+}
+
+/// The type a viewer of `plan`, which names a relation, is of.
+fn viewer_type(plan: &Plan) -> Result<&str, String> {
+    match &plan.viewer {
+        Some(Viewer::Of(ty)) => Ok(ty),
+        Some(Viewer::Principal { .. }) => Err(format!(
+            "a viewer of {} is a principal of one of several kinds, which no operator of a view \
+             is written over",
+            plan.view
+        )),
+        None => Err(format!("{} names a relation and no viewer", plan.view)),
     }
 }
 

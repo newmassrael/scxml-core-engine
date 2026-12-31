@@ -14956,12 +14956,41 @@
       ]
     },
     "ViewerOf": {
-      "description": "Who a viewer is (docs/adr/0151, D6): the person a delegation names (docs/adr/0116, D1) or the instance a request comes from (docs/adr/0113, D1).",
-      "enum": [
-        "person",
-        "instance"
-      ],
-      "type": "string"
+      "description": "Who a viewer is (docs/adr/0151, D6): the person a delegation names (docs/adr/0116, D1), the instance a request comes from (docs/adr/0113, D1), or a principal of one of several kinds (docs/adr/0194, the amendment of 2026-12-27, A2).",
+      "oneOf": [
+        {
+          "enum": [
+            "person",
+            "instance"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A principal by its kind and its identity, the pair a tuple's subject is. The kinds are a set: in whatever order two views name them, theirs are one viewer.",
+          "properties": {
+            "principal": {
+              "properties": {
+                "kinds": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "kinds"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "principal"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "WrittenType": {
       "anyOf": [

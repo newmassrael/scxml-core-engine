@@ -1086,12 +1086,11 @@ fn statements_declared(
     };
     let of_view = row_deriving(|derived| matches!(derived, Derived::ViewStatement));
     for held in &model.views {
-        let viewer = held
+        let resolved = held
             .resolved
             .as_ref()
-            .expect("a statechart read from its file resolves every view it holds")
-            .viewer;
-        if viewer.is_none()
+            .expect("a statechart read from its file resolves every view it holds");
+        if resolved.viewer.is_none()
             || declared
                 .iter()
                 .any(|statement| statement.view.as_deref() == Some(held.view.as_str()))

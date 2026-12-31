@@ -310,7 +310,7 @@ impl Planner {
         };
         let plan = ViewPlan {
             view: view.name.clone(),
-            viewer: view.viewer.as_ref().map(|viewer| viewer.of),
+            viewer: view.viewer.as_ref().map(|viewer| viewer.of.clone()),
             records: types
                 .records
                 .iter()

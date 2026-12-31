@@ -388,13 +388,14 @@ fn resolve_one(
             document: view.name.clone(),
             value,
             row: row.0,
-            viewer: typed.plan.viewer,
+            viewer: typed.plan.viewer.clone(),
             key: query.result.key.clone(),
             parameters: !query.parameters.is_empty(),
             page,
             viewer_identity: typed
                 .plan
                 .viewer
+                .as_ref()
                 .and_then(|_| viewer_identity(&typed.plan, &typed.typing)),
             tables,
             reference: super::reference::plan(&typed.plan),

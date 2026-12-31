@@ -53,10 +53,60 @@ use super::work::ViewWork;
 /// A principal: its type and its identity.
 pub type Principal = (String, Atom);
 
-/// The principal of the type `ty` and the identity `id`, as a circuit
-/// names a viewer of the type its view names (`person` or `instance`).
-pub fn principal(ty: &str, id: &Atom) -> Principal {
-    (String::from(ty), id.clone())
+/// Who a viewer of a view is: the principal a viewer names, as a tuple names its
+/// subject, and the viewer a principal is.
+pub trait ViewerOf {
+    /// The principal `viewer` is.
+    fn principal(&self, viewer: &Atom) -> Principal;
+
+    /// The viewer `principal` is, where it may be one of the view.
+    fn viewer(&self, principal: &Principal) -> Option<Atom>;
+}
+
+/// The one type every viewer of the view is of, `person` or `instance`: a viewer is
+/// its identity.
+impl ViewerOf for str {
+    fn principal(&self, viewer: &Atom) -> Principal {
+        (String::from(self), viewer.clone())
+    }
+
+    fn viewer(&self, (ty, id): &Principal) -> Option<Atom> {
+        (ty == self).then(|| id.clone())
+    }
+}
+
+/// The kinds of principal a viewer of the view is one of (docs/adr/0194, the
+/// amendment of 2026-12-27, A2): a viewer is a record of the place of its kind
+/// among them and its identity, so two of one identity and two kinds are two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewerKinds(pub &'static [&'static str]);
+
+impl ViewerKinds {
+    /// The place of `kind`, where it is one of them.
+    pub fn place(&self, kind: &str) -> Option<usize> {
+        self.0.iter().position(|named| *named == kind)
+    }
+
+    /// The viewer of the kind at `place` and the identity `id`.
+    pub fn atom(&self, place: usize, id: Atom) -> Atom {
+        Atom::record([Atom::Integer(place as i128), id])
+    }
+}
+
+impl ViewerOf for ViewerKinds {
+    fn principal(&self, viewer: &Atom) -> Principal {
+        let place: usize = viewer.part(0).as_integer();
+        (String::from(self.0[place]), viewer.part(1).clone())
+    }
+
+    fn viewer(&self, (ty, id): &Principal) -> Option<Atom> {
+        self.place(ty).map(|place| self.atom(place, id.clone()))
+    }
+}
+
+/// The principal `viewer` is, of a view whose viewers are `of`.
+pub fn principal<V: ViewerOf + ?Sized>(of: &V, viewer: &Atom) -> Principal {
+    of.principal(viewer)
 }
 
 /// The type of the subject that is every principal there is.
@@ -95,15 +145,17 @@ fn subject(ty: &str, id: &Atom) -> Option<Principal> {
 
 /// The viewer a circuit that keeps everyone's rows once gives `change` to, and whether
 /// it now stands there: everyone, the absent value, or the principal of the change
-/// where it is one of `viewers`, of the type `ty`.
-pub fn viewer_of(change: &PairChange, ty: &str, viewers: &KeptViewers) -> Option<(Atom, bool)> {
-    let (of, id) = &change.principal;
+/// where it is one of `viewers`, who are `of`.
+pub fn viewer_of<V: ViewerOf + ?Sized>(
+    change: &PairChange,
+    of: &V,
+    viewers: &KeptViewers,
+) -> Option<(Atom, bool)> {
     let viewer = if is_everyone(&change.principal) {
         Atom::Absent
-    } else if of == ty && viewers.contains(id) {
-        id.clone()
     } else {
-        return None;
+        of.viewer(&change.principal)
+            .filter(|viewer| viewers.contains(viewer))?
     };
     Some((viewer, change.holds))
 }
@@ -353,15 +405,15 @@ impl Relations {
         objects
     }
 
-    /// The viewers kept, principals of the type `ty`, that `change` may have
-    /// given an object or taken it from, each with whether it, or everyone, stands
-    /// in the change's relation to the object now: the principal of the change
-    /// where it is one of `viewers`, and every one of them where the change is of
-    /// everyone. Each is counted as read.
-    pub fn standing(
+    /// The viewers kept, who are `of`, that `change` may have given an object or
+    /// taken it from, each with whether it, or everyone, stands in the change's
+    /// relation to the object now: the principal of the change where it is one of
+    /// `viewers`, and every one of them where the change is of everyone. Each is
+    /// counted as read.
+    pub fn standing<V: ViewerOf + ?Sized>(
         &self,
         change: &PairChange,
-        ty: &str,
+        of: &V,
         viewers: &KeptViewers,
         work: &mut ViewWork,
     ) -> Vec<(Atom, bool)> {
@@ -371,20 +423,18 @@ impl Relations {
         } else {
             self.holds(change.relation, &change.object, &self::everyone())
         };
-        let one = Some(&change.principal.1)
-            .filter(|viewer| !everyone && change.principal.0 == ty && viewers.contains(viewer));
-        let all = everyone.then(|| viewers.iter());
+        let one = Some(&change.principal)
+            .filter(|_| !everyone)
+            .and_then(|principal| of.viewer(principal))
+            .filter(|viewer| viewers.contains(viewer));
+        let all = everyone.then(|| viewers.iter().cloned());
         let reached: Vec<(Atom, bool)> = one
             .into_iter()
             .chain(all.into_iter().flatten())
             .map(|viewer| {
                 let stands = to_everyone
-                    || self.holds(
-                        change.relation,
-                        &change.object,
-                        &(String::from(ty), viewer.clone()),
-                    );
-                (viewer.clone(), stands)
+                    || self.holds(change.relation, &change.object, &of.principal(&viewer));
+                (viewer, stands)
             })
             .collect();
         work.count_read(reached.len() as u64);
@@ -823,12 +873,57 @@ pub fn name_of(atom: &Atom, names: &[(i128, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        everyone, PairChange, Principal, RelationRule, Relations, Rewrite, RewriteTerm, Tuple,
+        everyone, principal, viewer_of, PairChange, Principal, RelationRule, Relations, Rewrite,
+        RewriteTerm, Tuple, ViewerKinds, ViewerOf,
     };
     use crate::view_maintenance::{Atom, KeptViewers, ViewWork};
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
+
+    /// docs/adr/0194, A2: a principal of one of several kinds is a viewer by its kind and
+    /// its identity. Red if two principals of one identity are one viewer, if one of a
+    /// kind the view does not name is a viewer, or if a view of one type is shown a
+    /// principal of another.
+    #[test]
+    fn a_viewer_of_several_kinds_is_a_kind_and_an_identity() {
+        const KINDS: ViewerKinds = ViewerKinds(&["license", "user"]);
+        let of = |kind: &str, id| (String::from(kind), Atom::Integer(id));
+        let seven = |kind: &str| KINDS.viewer(&of(kind, 7));
+        let (license, user) = (seven("license"), seven("user"));
+        assert!(license.is_some() && user.is_some() && license != user);
+        assert_eq!(seven("person"), None);
+        assert_eq!(KINDS.place("person"), None);
+        let user = user.expect("a kind of the view");
+        assert_eq!(
+            Some(&user),
+            KINDS
+                .place("user")
+                .map(|place| KINDS.atom(place, Atom::Integer(7)))
+                .as_ref()
+        );
+        assert_eq!(principal(&KINDS, &user), of("user", 7));
+        assert_eq!("user".viewer(&of("user", 7)), Some(Atom::Integer(7)));
+        assert_eq!("user".viewer(&of("license", 7)), None);
+
+        let mut kept = KeptViewers::new();
+        kept.insert(user.clone());
+        let change = |principal: Principal| PairChange {
+            relation: 0,
+            object: Atom::Integer(1),
+            principal,
+            holds: true,
+        };
+        assert_eq!(
+            viewer_of(&change(of("user", 7)), &KINDS, &kept),
+            Some((user, true))
+        );
+        assert_eq!(viewer_of(&change(of("license", 7)), &KINDS, &kept), None);
+        assert_eq!(
+            viewer_of(&change(everyone()), &KINDS, &kept),
+            Some((Atom::Absent, true))
+        );
+    }
 
     /// The subjects of a relation's own tuples, no set of them and not everyone.
     const DIRECT: RewriteTerm = RewriteTerm::Direct {

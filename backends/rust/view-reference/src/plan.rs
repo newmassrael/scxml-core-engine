@@ -8,7 +8,7 @@
 //! into this one; the operators, their order and what each reads are the
 //! build's, one for one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::expr::{BinaryOp, Expr};
 use crate::float::Format;
@@ -19,14 +19,24 @@ use crate::types::{Records, Type};
 #[derive(Debug, Clone)]
 pub struct Plan {
     pub view: String,
-    /// The type of principal a viewer is, `person` or `instance`, where the
-    /// view has a viewer (D6).
-    pub viewer: Option<String>,
+    /// Who a viewer is, where the view has a viewer (D6).
+    pub viewer: Option<Viewer>,
     /// Every record the view's tables, its result and its nests are of.
     pub records: Records,
     /// The plans of the views it reads, each by the alias it imports it under.
     pub reads: Vec<(String, Plan)>,
     pub body: Body,
+}
+
+/// Who a viewer of a view is, as a relation tuple names its subject: by a type and an
+/// identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Viewer {
+    /// A principal of this type, `person` or `instance`, given by its identity.
+    Of(String),
+    /// A principal of one of these types (docs/adr/0194, the amendment of
+    /// 2026-12-27, A2), given as a record of its `kind` and its `id`.
+    Principal { kinds: BTreeSet<String> },
 }
 
 /// A query's plan, or a document of relations'.

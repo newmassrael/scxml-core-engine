@@ -30,7 +30,7 @@ use super::plan::{
 };
 use crate::forge::expr::{self, BinOp, CheckedOp, ExprKind, TypedExpr};
 use crate::forge::model::{
-    parse_int_literal, RelationRewrite, RewriteCombine, RewriteTerm, ViewJoinKind,
+    parse_int_literal, RelationRewrite, RewriteCombine, RewriteTerm, ViewJoinKind, ViewerOf,
 };
 use crate::forge::ring_ops::{self, OverflowRule, TotalOp};
 use crate::forge::types::InferredType;
@@ -305,7 +305,14 @@ pub fn plan(view: &ViewPlan) -> Result<reference::Plan, String> {
     };
     Ok(reference::Plan {
         view: view.view.clone(),
-        viewer: view.viewer.map(|viewer| viewer.as_attr().to_string()),
+        viewer: view.viewer.as_ref().map(|viewer| match viewer {
+            ViewerOf::Person | ViewerOf::Instance => {
+                reference::Viewer::Of(viewer.as_attr().to_string())
+            }
+            ViewerOf::Principal { kinds } => reference::Viewer::Principal {
+                kinds: kinds.clone(),
+            },
+        }),
         records,
         reads,
         body,
