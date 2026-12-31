@@ -70,6 +70,11 @@
 //! configuration. Every other document's run holds [`Unconfigured`], which is
 //! of no size.
 //!
+//! A machine at rest is put down as a small value and taken up again
+//! (docs/adr/0252): what its run keeps beside the configuration is the storage
+//! of one macrostep and the reports of a life, and a machine that is not at
+//! rest says why ([`NotAtRest`]).
+//!
 //! The generated machine derefs to a [`CompiledRun`], as an `Engine` derefs
 //! to its [`EngineState`], so a host reads both by the same names. The methods
 //! marked hidden are the printed body's own and are not a host's to call.
@@ -104,8 +109,12 @@ use crate::policy::{CurrentEventData, StatePolicy};
 use crate::scheduler_storage::sealed::SchedulerOps;
 
 mod due_slots;
+mod held;
 
 pub use due_slots::DueSlots;
+#[doc(hidden)]
+pub use held::{case_at, number_of};
+pub use held::{HeldReader, HeldWriter, NotAtRest};
 
 /// What an event no transition takes is counted as by a machine printed as its
 /// own transition body (`CompiledRun::untaken`). The printed body's.
@@ -1021,6 +1030,10 @@ pub trait RunQueue: sealed::Sealed {
     /// A run starts: nothing an earlier run raised waits for it, and the
     /// macrostep its start begins has its whole budget.
     fn restart(&mut self);
+
+    /// Whether the last macrostep was completed: it was not stopped at its
+    /// budget, and nothing the machine raised waits (docs/adr/0252, D4).
+    fn is_complete(&self) -> bool;
 }
 
 impl sealed::Sealed for Unqueued {}
@@ -1030,6 +1043,11 @@ impl RunQueue for Unqueued {
 
     #[inline]
     fn restart(&mut self) {}
+
+    #[inline]
+    fn is_complete(&self) -> bool {
+        true
+    }
 }
 
 /// What the run of a machine printed as its own transition body keeps of
@@ -1085,6 +1103,11 @@ impl<P: StatePolicy> RunQueue for CompiledQueue<P> {
         self.queue = <P::InternalQueue as EventQueueStorage<P::Payload>>::EMPTY;
         self.microsteps_taken = 0;
         self.truncated = false;
+    }
+
+    #[inline]
+    fn is_complete(&self) -> bool {
+        !self.truncated && !self.queue.has_events()
     }
 }
 

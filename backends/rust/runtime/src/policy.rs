@@ -1387,9 +1387,11 @@ pub trait StatePolicy: Sized {
 
     /// This session's own id (`_sessionid`; docs/adr/0045): the one its host
     /// gave or the runtime drew when it was created, the one its parent gave a
-    /// child, or the one a restore bound. Every generated policy has one from
-    /// its construction on, a `no_std` one included; the empty text is the
-    /// default of a policy written by hand that binds none.
+    /// child, or the one a restore bound. Every generated policy an `Engine`
+    /// runs has one from its construction on, a `no_std` one included; the
+    /// empty text is the default of a policy written by hand that binds none,
+    /// and the answer of a compiled machine taken up at rest, whose document
+    /// reads no id and whose row names it (docs/adr/0252, D2).
     fn own_session_id(&self) -> &str {
         ""
     }

@@ -674,11 +674,12 @@ pub use compiled::CompiledInvokes;
 /// docs/adr/0159: what a machine printed as its own transition body keeps
 /// beside its policy, and the form the generator printed a machine in; what
 /// its run keeps of time (docs/adr/0168, stage 2), the slots of its delayed
-/// sends among it; and what it keeps of a configuration of more than one path
-/// down the tree (docs/adr/0168, stage 3).
+/// sends among it; what it keeps of a configuration of more than one path
+/// down the tree (docs/adr/0168, stage 3); and why it cannot be put down as a
+/// small value (docs/adr/0252).
 pub use compiled::{
     CompiledClock, CompiledQueue, CompiledRun, ConfigurationBits, Configured, ConfiguredStates,
-    DueSlots, MachineForm, Unconfigured, Uninvoked, Unqueued, Untimed,
+    DueSlots, MachineForm, NotAtRest, Unconfigured, Uninvoked, Unqueued, Untimed,
 };
 pub use donedata_storage::{DoneDataStorage, NoDoneData};
 pub use engine::PullScheduler;
