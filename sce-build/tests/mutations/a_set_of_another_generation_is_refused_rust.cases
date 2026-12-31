@@ -17,7 +17,7 @@
 mutation_tests -p sce-build --test a_set_prints_an_admission_its_chains_state_alike_once
 mutation_targets backends/rust/forge-runtime/src/chain.rs
 mutation_targets backends/rust/forge-runtime/src/records.rs
-mutation_targets sce-build/src/forge/generator/rust_view.rs
+mutation_targets sce-build/crates/emit/src/forge/generator/rust_view.rs
 mutation_oracles sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs
 
 # Killed by each read under the other generation's set: the body is read by whichever
@@ -64,7 +64,7 @@ PY
 
 # Killed by the reads under a set of their own generation, which refuse it.
 mutation_case "a set's body is made of other bodies than its chain's" <<'PY'
-edit("sce-build/src/forge/generator/rust_view.rs",
+edit("sce-build/crates/emit/src/forge/generator/rust_view.rs",
      r'''                    .map_or(NO_BODIES, |plan| plan.bodies.as_str());
                 bodies.push(format!(''',
      r'''                    .map_or(NO_BODIES, |_| NO_BODIES);
