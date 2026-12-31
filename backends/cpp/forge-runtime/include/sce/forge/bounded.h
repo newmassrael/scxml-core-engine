@@ -322,9 +322,13 @@ public:
     /// length is, so `literal({0x01, 0x02})` past the bound does not compile.
     /// What a generated machine starts a byte-string place at; an empty one
     /// starts at the default, which holds none.
+    ///
+    /// The type of an element is named through `M`, so that nothing of it is
+    /// deduced: GCC 8 deduces `K` from braces only where the elements deduce
+    /// too, and refuses an `int` written where `value_type` is a byte.
     template <std::size_t K, typename M = L,
               std::enable_if_t<!Detail::IsText<M>::value && Detail::MakesCopies<M>::value, int> = 0>
-    [[nodiscard]] static constexpr Bounded literal(const value_type (&items)[K]) {
+    [[nodiscard]] static constexpr Bounded literal(const typename M::value_type (&items)[K]) {
         static_assert(K <= Max, "the literal holds more elements than the bound its place holds");
         static_assert(Min <= K, "the literal holds fewer elements than the fewest its place holds");
         return Bounded(Viewed(typename Viewed::Checked{}, View(std::data(items), K)));
