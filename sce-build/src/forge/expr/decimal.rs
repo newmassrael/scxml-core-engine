@@ -1010,7 +1010,7 @@ fn holds(place: DecimalType, coefficient: i128, ty: DecimalType) -> bool {
 
 /// The least and the largest value of `place`, as their canonical texts
 /// (docs/adr/0162, D9).
-fn extremes(place: DecimalType) -> (String, String) {
+pub(crate) fn extremes(place: DecimalType) -> (String, String) {
     let digits = "9".repeat(usize::from(place.precision()));
     let (whole, fraction) = digits.split_at(usize::from(place.precision() - place.scale()));
     let whole = if whole.is_empty() { "0" } else { whole };

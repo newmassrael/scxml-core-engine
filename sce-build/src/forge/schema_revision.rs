@@ -42,7 +42,7 @@ use crate::forge::model::{
     EntryField, EntrySchema, EntryType, EnumModel, EnumRef, EnumVariant, EventSchemaModel,
     ForgeDocument, ForgeField, NumericLiteral, ParsedForge, SceType, SchemaField,
 };
-use crate::forge::value_type::{Bound, ScopedRecord, TypeScope, ValueType};
+use crate::forge::value_type::{Bound, DecimalType, ScopedRecord, TypeScope, ValueType};
 
 /// Why a default is no value of its field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +122,15 @@ pub fn wire_of(ty: &SceType, max_size: Option<u32>, text: &str) -> Result<String
     }
 }
 
+/// [`wire_of`] of a field of the decimal `ty`: the text a delivery carries, which
+/// is the canonical text of a value of the type and nothing else (docs/adr/0162,
+/// D6 and D9), so the default is written as it crosses.
+pub fn decimal_wire_of(ty: DecimalType, text: &str) -> Result<String, Unfit> {
+    ty.hold_text(text)
+        .map(|()| json_text(text))
+        .map_err(Unfit::Rule)
+}
+
 /// The JSON a delivery that lacks `field` reads in its place: its default as
 /// [`wire_of`] spells it, and `null` for an optional field a later revision
 /// added that declares none, which reads absent (docs/adr/0055, section 4).
@@ -159,10 +168,8 @@ pub fn defaults_wire(schema: &EntrySchema) -> Option<String> {
 
 /// [`defaults_wire`] of a schema whose fields are of any type of the language
 /// (docs/adr/0086, section 10): a field one entry holds takes its default as
-/// [`default_wire`] spells it, a list a later revision added reads as the
-/// empty list `[]`, and an optional value one added declares no default and
-/// reads absent, `null`. A record a later revision added is refused where the
-/// schema is parsed, since no literal spells one.
+/// [`default_wire`] spells it, and one no entry holds what
+/// [`composition_default`] says of its type.
 pub fn composed_defaults_wire(
     schema: &crate::forge::model::EventSchemaModel<ValueType>,
 ) -> Option<String> {
@@ -173,24 +180,7 @@ pub fn composed_defaults_wire(
         .filter_map(|f| {
             let default = match f.entry_field() {
                 Ok(entry) => default_wire(&entry)?,
-                Err(_) => match &f.sce_type {
-                    ValueType::List { .. } => "[]".to_string(),
-                    ValueType::Optional { .. } => "null".to_string(),
-                    // A map or a set a schema holds has no wire form, so no
-                    // delivery lacks one (docs/adr/0108, D13 item 2).
-                    ValueType::Scalar(_)
-                    | ValueType::Text { .. }
-                    | ValueType::Regexp { .. }
-                    | ValueType::Bytes { .. }
-                    | ValueType::Record { .. }
-                    | ValueType::Union { .. }
-                    | ValueType::Map { .. }
-                    | ValueType::Set { .. }
-                    | ValueType::Decimal(_)
-                    | ValueType::Param { .. }
-                    | ValueType::JsonObject(_)
-                    | ValueType::Inductive { .. } => return None,
-                },
+                Err(_) => composition_default(&f.sce_type, f.default.as_deref())?,
             };
             Some(format!("{}:{default}", json_text(&f.id)))
         })
@@ -199,6 +189,37 @@ pub fn composed_defaults_wire(
         None
     } else {
         Some(format!("{{{}}}", members.join(",")))
+    }
+}
+
+/// The JSON a reader takes for a field of the type `ty`, which no entry holds,
+/// that a later revision added and what it reads lacks; `default` is what the
+/// field declares. A decimal takes its default as [`decimal_wire_of`] spells it. A
+/// composition declares none and reads as its one value without a writer
+/// (docs/adr/0086, section 10): a list the empty list `[]`, and an optional value,
+/// a decimal that declares no default among them, absent, `null`. `None` for a
+/// type no added field is of: a record, which the parser refuses since no literal
+/// spells one, and a map or a set, which has no wire form, so no delivery lacks
+/// one (docs/adr/0108, D13 item 2).
+pub(crate) fn composition_default(ty: &ValueType, default: Option<&str>) -> Option<String> {
+    if let (Some(decimal), Some(text)) = (ty.present_decimal(), default) {
+        return decimal_wire_of(decimal, text).ok();
+    }
+    match ty {
+        ValueType::List { .. } => Some("[]".to_string()),
+        ValueType::Optional { .. } => Some("null".to_string()),
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. }
+        | ValueType::JsonObject(_)
+        | ValueType::Inductive { .. } => None,
     }
 }
 

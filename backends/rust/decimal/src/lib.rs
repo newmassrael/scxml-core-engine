@@ -16,7 +16,8 @@
 //!   (`P <= 18`) and `i128`, the precision and the scale parameters of the
 //!   type, so a value outside them cannot be built. Equality, order and hash
 //!   are the coefficient's; [`core::fmt::Display`] writes the canonical text and
-//!   [`core::str::FromStr`] reads it and nothing else (D9). The operations on
+//!   [`core::str::FromStr`] reads it and nothing else (D9), as [`coefficient_of`]
+//!   does for a build, which has the parameters as numbers. The operations on
 //!   them ([`sum`], [`compare`], [`quantize`], ...) call [`exact`], and each
 //!   result type is the caller's, which the build computes (D3, D4); a result
 //!   type of the wrong scale does not compile.
@@ -37,7 +38,7 @@ mod value;
 
 pub use binary::Binary;
 pub use exact::{Failure, Rounding};
-pub use text::TextRefused;
+pub use text::{coefficient_of, TextRefused};
 pub use value::{
     compare, difference, from_integer, negate, product, quantize, rounding_product,
     rounding_quotient, store, sum, to_decimal, to_float32, to_float64, to_integer, Decimal,

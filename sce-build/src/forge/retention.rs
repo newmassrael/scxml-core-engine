@@ -34,7 +34,18 @@ use std::path::Path;
 use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::model::{ForgeDocument, ForgeField, ParsedForge, SceType};
+use crate::forge::value_type::DecimalType;
 use crate::forge::{import_source, previous_value};
+
+/// The type an initial value is a value of.
+enum InitialType {
+    /// A number, a `bool`, a value of an enum, a text or a byte string.
+    Entry(SceType),
+    /// A decimal of an event schema's field, whose initial value is its
+    /// canonical text, the one spelling a reader of the type takes
+    /// (docs/adr/0162, D9).
+    Decimal(DecimalType),
+}
 
 /// A field as this check reads it: its id, what it says about retention, and
 /// the type its initial value is judged against.
@@ -43,12 +54,12 @@ struct RetainedField<'a> {
     initial: Option<&'a str>,
     initial_spelling: Option<&'a AttributeSpelling>,
     retained: bool,
-    ty: SceType,
+    ty: InitialType,
 }
 
 impl<'a> RetainedField<'a> {
     /// `field`, whose initial value is a value of `ty`.
-    fn of<T>(field: &'a ForgeField<T>, ty: SceType) -> Self {
+    fn of<T>(field: &'a ForgeField<T>, ty: InitialType) -> Self {
         Self {
             id: &field.id,
             initial: field.initial.as_deref(),
@@ -60,7 +71,7 @@ impl<'a> RetainedField<'a> {
 
     /// A field of a kind whose fields are scalar by contract.
     fn scalar(field: &'a ForgeField) -> Self {
-        Self::of(field, field.sce_type.clone())
+        Self::of(field, InitialType::Entry(field.sce_type.clone()))
     }
 }
 
@@ -95,8 +106,11 @@ fn fields_of(doc: &ForgeDocument) -> Vec<RetainedField<'_>> {
             .fields
             .iter()
             .filter_map(|f| {
-                let (entry, _) = f.sce_type.entry().ok()?;
-                Some(RetainedField::of(f, entry.present_type().clone()))
+                let ty = match f.sce_type.present_decimal() {
+                    Some(decimal) => InitialType::Decimal(decimal),
+                    None => InitialType::Entry(f.sce_type.entry().ok()?.0.present_type().clone()),
+                };
+                Some(RetainedField::of(f, ty))
             })
             .collect(),
         _ => Vec::new(),
@@ -174,7 +188,30 @@ pub fn check(
                 col,
             ))
         };
-        match &field.ty {
+        let breaks = |rule: String| {
+            Err(Located::new(
+                ValidationError::AttributeRuleViolated {
+                    element: element.clone(),
+                    attr: "sce:initial".into(),
+                    value: value.to_string(),
+                    rule,
+                }
+                .into(),
+                document,
+                line,
+                col,
+            ))
+        };
+        let entry = match &field.ty {
+            InitialType::Decimal(decimal) => {
+                if let Err(rule) = decimal.hold_text(value) {
+                    return breaks(rule);
+                }
+                continue;
+            }
+            InitialType::Entry(entry) => entry,
+        };
+        match entry {
             SceType::Enum(eref) => {
                 // An unreadable import is silent here; see
                 // `import_source::parse_quietly`.
@@ -201,18 +238,7 @@ pub fn check(
             // is not a number, and it reached the emitted code as written.
             ty if ty.is_numeric() => {
                 if let Err(rule) = ty.numeric_literal(value) {
-                    return Err(Located::new(
-                        ValidationError::AttributeRuleViolated {
-                            element,
-                            attr: "sce:initial".into(),
-                            value: value.to_string(),
-                            rule,
-                        }
-                        .into(),
-                        document,
-                        line,
-                        col,
-                    ));
+                    return breaks(rule);
                 }
             }
             // String and bytes: nothing here to refuse by value — stated

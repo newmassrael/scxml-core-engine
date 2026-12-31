@@ -16,6 +16,7 @@ checks! {
     decimal_order::CHECKS;
     a_decimal_is_read_and_sent_as_its_canonical_text,
     a_delivery_that_spells_a_decimal_another_way_is_refused_whole,
+    a_decimal_a_later_revision_added_is_read_at_its_default,
     a_total_past_its_type_is_not_sent,
     a_lifted_record_holds_its_decimals,
     the_data_a_machine_ends_with_holds_canonical_texts,

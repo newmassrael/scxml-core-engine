@@ -8,7 +8,9 @@
   `order.placed` carries a unit price, a count, a reduction that may be absent
   and the prices of the extras, whose number `extras` keeps. The total is
   computed and sent to this machine with `order.priced`, which holds what
-  arrived in `said`, `saidOff` and `rate`. `order.read` reads a text as such
+  arrived in `said`, `saidOff` and `rate`. The answer names no field a later
+  revision of its schema added, so `fee`, `tip` and `refund` hold what such a
+  delivery is read with. `order.read` reads a text as such
   an answer into `last`, or keeps in `why` where it is none. The machine ends
   with its total, its reduction and its rate as its data, and publishes the three.
 
@@ -36,6 +38,9 @@
     <data id="said" sce:type="optional&lt;decimal(10, 2)&gt;" expr="null"/>
     <data id="saidOff" sce:type="optional&lt;decimal(9, 2)&gt;" expr="null"/>
     <data id="rate" sce:type="decimal(5, 3)" expr="0" sce:direction="out"/>
+    <data id="fee" sce:type="decimal(5, 2)" expr="0"/>
+    <data id="tip" sce:type="optional&lt;decimal(5, 2)&gt;" expr="null"/>
+    <data id="refund" sce:type="optional&lt;decimal(5, 2)&gt;" expr="1"/>
     <data id="last" sce:type="optional&lt;record:Priced&gt;" expr="null"/>
     <data id="why" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null"/>
     <data id="errors" sce:type="uint32" expr="0"/>
@@ -56,6 +61,9 @@
       <assign location="said" expr="_event.data.total"/>
       <assign location="saidOff" expr="_event.data.off"/>
       <assign location="rate" expr="_event.data.rate"/>
+      <assign location="fee" expr="_event.data.fee"/>
+      <assign location="tip" expr="_event.data.tip"/>
+      <assign location="refund" expr="_event.data.refund"/>
     </transition>
     <transition event="order.read" type="internal">
       <sce:lift text="_event.data.text" schema="Priced" location="last" refusal="why"/>

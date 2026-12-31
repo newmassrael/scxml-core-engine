@@ -494,6 +494,26 @@ impl DecimalType {
         2 + exponent + mantissa
     }
 
+    /// Hold `text`, a value of the type an attribute writes, to the canonical
+    /// text of one (docs/adr/0162, D6 and D9), by the reader a delivered value is
+    /// read with; the rule it breaks where it is none.
+    pub fn hold_text(self, text: &str) -> Result<(), String> {
+        sce_decimal::coefficient_of(text, self.precision, self.scale)
+            .map(|_| ())
+            .map_err(|_| {
+                let (least, largest) = crate::forge::expr::decimal::extremes(self);
+                let fraction = match self.scale {
+                    0 => "no point".to_string(),
+                    1 => "1 digit after the point".to_string(),
+                    s => format!("{s} digits after the point"),
+                };
+                format!(
+                    "the canonical text of a value of `{self}`, from `{least}` to `{largest}`: \
+                     no leading zero, {fraction} and no sign on a zero (docs/adr/0162, D9)"
+                )
+            })
+    }
+
     /// The canonical text of zero at this scale (docs/adr/0162, D9): `0`, or `0.`
     /// and `scale` zeros; zero has no sign.
     pub fn zero_text(self) -> String {
@@ -1547,6 +1567,13 @@ impl<B> TypeOf<B> {
             | Self::JsonObject(_)
             | Self::Inductive { .. } => None,
         }
+    }
+
+    /// The decimal a value of the type is where it is present: of
+    /// `decimal(P, S)` and of `optional<decimal(P, S)>`; `None` for every other
+    /// type, one that holds a decimal inside a list or a record among them.
+    pub fn present_decimal(&self) -> Option<DecimalType> {
+        self.optional_elem().unwrap_or(self).decimal()
     }
 
     /// The JSON object of no schema a value of the type is, where present:

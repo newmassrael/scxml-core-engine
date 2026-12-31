@@ -51,12 +51,9 @@ impl Judge<'_> {
         if param.written.trim().is_empty() {
             return Ok(false);
         }
-        let Some((schema, field)) =
-            self.declared_field(&action.event, param.name)
-                .filter(|(_, field)| {
-                    let present = field.ty.optional_elem().unwrap_or(&field.ty);
-                    present.decimal().is_some()
-                })
+        let Some((schema, field)) = self
+            .declared_field(&action.event, param.name)
+            .filter(|(_, field)| field.ty.present_decimal().is_some())
         else {
             return Ok(false);
         };

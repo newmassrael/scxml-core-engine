@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
-use crate::forge::model::{EntrySchema, EventSchemaModel, SceType, SchemaField};
+use crate::forge::model::{EntrySchema, EventSchemaModel, SceType};
 use crate::host_processor_analyzer::HOST_INVOKE_DEADLINE_PARAM;
 use crate::model::{Datamodel, Invoke, SCXMLModel, UnsupportedInvokeInfo};
 
@@ -74,7 +74,7 @@ pub fn validate(
             if let Some(composed) = whole
                 .fields
                 .iter()
-                .filter(|field| decimal_of(field).is_none())
+                .filter(|field| field.sce_type.present_decimal().is_none())
                 .find_map(|field| field.entry_field().err())
             {
                 return Err(Located::new(
@@ -97,7 +97,7 @@ pub fn validate(
             if let Some(field) = whole
                 .fields
                 .iter()
-                .find(|field| decimal_of(field).is_some())
+                .find(|field| field.sce_type.present_decimal().is_some())
             {
                 if attr == "request" {
                     return Err(refuse(format!(
@@ -198,14 +198,6 @@ pub fn validate(
     Ok(())
 }
 
-/// The type of the decimal `field` holds, present or one that may be absent, as
-/// its schema declares it; `None` for a field of any other type, one that holds a
-/// decimal inside a list or a record among them.
-fn decimal_of(field: &SchemaField) -> Option<crate::forge::value_type::DecimalType> {
-    let present = field.sce_type.optional_elem().unwrap_or(&field.sce_type);
-    present.decimal()
-}
-
 /// The alias of the record `info` completes with, where `sce:result` names it
 /// and it holds a decimal: the one composed value [`validate`] admits in a
 /// result. `None` for a call of a seam, whose completion the build derives.
@@ -217,7 +209,7 @@ pub fn decimal_result<'m>(model: &SCXMLModel, info: &'m UnsupportedInvokeInfo) -
     schema
         .fields
         .iter()
-        .any(|field| decimal_of(field).is_some())
+        .any(|field| field.sce_type.present_decimal().is_some())
         .then_some(info.result_schema.as_str())
 }
 
@@ -230,7 +222,7 @@ pub fn first_decimal_of_result(
     schema
         .fields
         .iter()
-        .find_map(|field| Some((field.id.clone(), decimal_of(field)?)))
+        .find_map(|field| Some((field.id.clone(), field.sce_type.present_decimal()?)))
 }
 
 /// What every host-run completion's name begins with (§scxml-6.3.1).

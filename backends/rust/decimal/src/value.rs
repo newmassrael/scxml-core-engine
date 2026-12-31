@@ -172,7 +172,7 @@ macro_rules! decimal_carrier {
             /// The value whose canonical text `text` is, and nothing else.
             fn from_str(text: &str) -> Result<Self, TextRefused> {
                 let () = Self::PARAMETERS;
-                text::read(text, P, S).map(Self::held)
+                text::coefficient_of(text, P, S).map(Self::held)
             }
         }
     };

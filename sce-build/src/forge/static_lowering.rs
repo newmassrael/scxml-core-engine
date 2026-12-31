@@ -19014,7 +19014,6 @@ fn holder_steps(steps: &[SavedHeldStep]) -> (bool, Option<u32>, Vec<SavedHeldSte
 /// The same for the record wherever it is held, since every reader of it reads
 /// one schema. Its holders are the caller's to add.
 fn record_lineage(record: &crate::forge::value_type::ScopedRecord) -> SavedRecordLineage {
-    use crate::forge::value_type::ValueType;
     let revision = record.lineage.revision.max(1);
     SavedRecordLineage {
         event: record_identity(record).to_string(),
@@ -19029,10 +19028,7 @@ fn record_lineage(record: &crate::forge::value_type::ScopedRecord) -> SavedRecor
                 let added = record.added.get(id)?;
                 // A field of one entry takes its default, written as a delivery
                 // writes the value; an optional one that declares none reads
-                // absent (docs/adr/0055, section 4). A composition a later
-                // revision added reads as its one value without a writer: a list
-                // the empty list, an optional record absent (docs/adr/0086,
-                // section 10).
+                // absent (docs/adr/0055, section 4).
                 let default = match ty.entry() {
                     Ok((entry, bound)) => match added.default.as_deref() {
                         Some(text) => crate::forge::schema_revision::wire_of(
@@ -19044,22 +19040,10 @@ fn record_lineage(record: &crate::forge::value_type::ScopedRecord) -> SavedRecor
                         None if entry.optional_elem().is_some() => "null".to_string(),
                         None => return None,
                     },
-                    Err(_) => match ty {
-                        ValueType::List { .. } => "[]".to_string(),
-                        ValueType::Optional { .. } => "null".to_string(),
-                        ValueType::Scalar(_)
-                        | ValueType::Text { .. }
-                        | ValueType::Regexp { .. }
-                        | ValueType::Bytes { .. }
-                        | ValueType::Record { .. }
-                        | ValueType::Union { .. }
-                        | ValueType::Map { .. }
-                        | ValueType::Set { .. }
-                        | ValueType::Decimal(_)
-                        | ValueType::Param { .. }
-                        | ValueType::JsonObject(_)
-                        | ValueType::Inductive { .. } => return None,
-                    },
+                    Err(_) => crate::forge::schema_revision::composition_default(
+                        ty,
+                        added.default.as_deref(),
+                    )?,
                 };
                 Some(SavedAddedField {
                     id: id.clone(),

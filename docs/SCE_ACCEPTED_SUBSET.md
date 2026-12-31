@@ -1722,7 +1722,9 @@ hold (an enum variant, `true`/`false`, an integer inside the declared
 width). That check earns its place because the initial value is taken on
 the day a system is first switched on and on no other day — the value
 least likely to be reached by a test, and the one whose mistake survives
-longest.
+longest. Of an event schema's decimal field, `sce:initial` is the canonical
+text of a value of its type (`"2.50"` of a `decimal(9, 2)`), the one spelling
+a reader of the type takes; any other is `validation/attribute-rule-violated`.
 
 ⚠⚠ **The scope label is opaque.** SCE compares it for equality and never
 interprets it, so `"battery"`, `"ignition"` and `"sd-card"` are all
@@ -14410,7 +14412,9 @@ lacks it takes, and the lift reads that default in its place.
 - A default is a value of its field, held to the rules a delivered value is held
   to: an integer within its width (decimal, `0x` or `0b`, as every typed numeric
   attribute reads one), a real that is finite and within its width, `true` or
-  `false` for a `bool` (`validation/invalid-attribute`, naming the two), a text
+  `false` for a `bool` (`validation/invalid-attribute`, naming the two), for a
+  decimal the canonical text of a value of its type and no other spelling
+  (`2.50` of a `decimal(9, 2)`; docs/adr/0162, D6), a text
   of at most the field's `sce:max-size` UTF-8 bytes when it declares one, a byte
   string of printable ASCII with no backslash within its bound, and for an enum
   one of the names its variants declare (`validation/invalid-attribute`, naming
@@ -14462,9 +14466,9 @@ now states it.
 The default is spelled once, by the generator, as the JSON a delivery would carry
 for the field (`forge::schema_revision::wire_of`: an integer in decimal, a 64-bit
 one as the text of its digits, a real with a point or an exponent, a text, a byte
-string or an enum's declared name quoted), and every engine reads it with the
-reader it reads a delivered value with. The generated lifts on Rust, Kotlin, Go,
-Python, C++ and C11 are handed the schema's defaults as one JSON object and read a
+string, a decimal's canonical text or an enum's declared name quoted), and every
+engine reads it with the reader it reads a delivered value with. The generated
+lifts on Rust, Kotlin, Go, Python, C++ and C11 are handed the schema's defaults as one JSON object and read a
 field the delivery lacks out of it (`PayloadFields::decode_with_defaults`,
 `EventPayload.decode(data, defaults)`, `sce.LiftPayloadWithDefaults`,
 `event_payload.lift(data, fields, defaults)`,

@@ -766,7 +766,7 @@ fn first_unlowered_composed_use(
         // every lane that serves none refuses by name too
         // ([`crate::forge::decimal_lanes`]); one inside another type is a
         // composition no slot holds yet, refused below.
-        let decimal = ty.optional_elem().unwrap_or(ty).decimal().is_some();
+        let decimal = ty.present_decimal().is_some();
         let view =
             if (lowers_maps && ty.map_key().is_some()) || ty.json_object().is_some() || decimal {
                 Ok(ty)

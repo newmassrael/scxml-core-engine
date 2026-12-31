@@ -4,7 +4,7 @@
 //! A decimal has one text, its canonical spelling, and the reader takes that
 //! spelling and nothing else (docs/adr/0162, D9).
 
-use sce_decimal::{Decimal, Decimal128, Decimal32, Decimal64, TextRefused};
+use sce_decimal::{coefficient_of, Decimal, Decimal128, Decimal32, Decimal64, TextRefused};
 
 /// The coefficient `text` reads as at `decimal(9, 2)`.
 fn amount(text: &str) -> Result<i128, TextRefused> {
@@ -47,6 +47,26 @@ fn a_value_is_written_as_its_coefficient_at_its_scale() {
         least.to_string(),
         "-0.00000000000000000000000000000000000001"
     );
+}
+
+/// A build, which has the parameters of a type as numbers, reads a text as the
+/// type itself does.
+#[test]
+fn a_text_is_read_by_the_parameters_of_its_type() {
+    for text in [
+        "2.50",
+        "-9999999.99",
+        "0.00",
+        "-0.00",
+        "2.5",
+        "10000000.00",
+        "",
+    ] {
+        assert_eq!(coefficient_of(text, 9, 2), amount(text), "`{text}`");
+    }
+    assert_eq!(coefficient_of("7", 1, 0), Ok(7));
+    assert_eq!(coefficient_of("0.7", 1, 1), Ok(7));
+    assert_eq!(coefficient_of("10", 1, 0), Err(TextRefused::OutOfRange));
 }
 
 /// A constant of a generated unit is made where it is declared, of each carrier,

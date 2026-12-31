@@ -115,6 +115,36 @@ pub fn a_delivery_that_spells_a_decimal_another_way_is_refused_whole() {
     }
 }
 
+/// A delivery that lacks a field a later revision of its schema added reads the
+/// field's default, a decimal's canonical text, and an optional decimal that
+/// declares none reads absent; a field the delivery carries is read as it came.
+pub fn a_decimal_a_later_revision_added_is_read_at_its_default() {
+    let mut engine = started();
+    assert_eq!(
+        of(&engine, &["fee", "tip", "refund"]),
+        json!(["0.00", null, "1.00"])
+    );
+    place(&mut engine, &an_order());
+    assert_eq!(
+        of(&engine, &["fee", "tip", "refund", "errors"]),
+        json!(["1.50", "-0.25", null, 0])
+    );
+
+    let mut priced = json!({
+        "total": "1.00", "off": null, "rate": "0.000",
+        "fee": "2.00", "tip": null, "refund": "0.10"
+    });
+    send(&mut engine, "order.priced", &priced.to_string());
+    assert_eq!(
+        of(&engine, &["fee", "tip", "refund", "errors"]),
+        json!(["2.00", null, "0.10", 0])
+    );
+    // What it carries is held to its type, whatever its default.
+    priced["fee"] = json!("1.5");
+    send(&mut engine, "order.priced", &priced.to_string());
+    assert_eq!(of(&engine, &["fee", "errors"]), json!(["2.00", 1]));
+}
+
 /// A total past the digits of its variable ends its block, so nothing is sent.
 pub fn a_total_past_its_type_is_not_sent() {
     let mut engine = started();
@@ -126,8 +156,9 @@ pub fn a_total_past_its_type_is_not_sent() {
     );
 }
 
-/// A record lifted from a text holds its decimals, and is saved and restored
-/// with them; a text that spells one another way is told where.
+/// A record lifted from a text holds its decimals, those its text lacks at their
+/// defaults, and is saved and restored with them; a text that spells one another
+/// way is told where.
 pub fn a_lifted_record_holds_its_decimals() {
     let mut engine = started();
     let read = |engine: &mut Engine<Policy>, priced: Value| {
@@ -136,7 +167,11 @@ pub fn a_lifted_record_holds_its_decimals() {
     };
     let priced = json!({ "total": "12345678.90", "off": null, "rate": "-0.100" });
     read(&mut engine, priced.clone());
-    assert_eq!(of(&engine, &["last", "why"]), json!([priced, null]));
+    let mut grown = priced.clone();
+    grown["fee"] = json!("1.50");
+    grown["tip"] = json!("-0.25");
+    grown["refund"] = json!(null);
+    assert_eq!(of(&engine, &["last", "why"]), json!([grown, null]));
 
     let text = save(&engine).to_json();
     let saved = SavedState::from_json(&text)
@@ -145,6 +180,23 @@ pub fn a_lifted_record_holds_its_decimals() {
         <Policy as PersistentPolicy>::restore_boxed(built, &saved, SceClock::default(), 0)
             .unwrap_or_else(|refusal| panic!("the machine restores: {refusal}"));
     assert_eq!(save(&restored).to_json(), text);
+
+    // A state of the first revision holds none of the fields the second added,
+    // and is read with their defaults.
+    let mut first: Value = serde_json::from_str(&text).expect("a saved state is JSON");
+    first["shape"] = json!(<Policy as PersistentPolicy>::SHAPE.format2_first);
+    first
+        .as_object_mut()
+        .expect("a saved state is an object")
+        .remove("revisions")
+        .expect("it names the revision it holds");
+    first["variables"]["last"] = priced.clone();
+    let saved = SavedState::from_json(&first.to_string())
+        .unwrap_or_else(|refusal| panic!("a state of the first revision reads: {refusal}"));
+    let restored =
+        <Policy as PersistentPolicy>::restore_boxed(built, &saved, SceClock::default(), 0)
+            .unwrap_or_else(|refusal| panic!("the machine restores: {refusal}"));
+    assert_eq!(of(&restored, &["last"]), json!([grown]));
 
     for (field, spelled, code) in [
         ("total", json!("12345678.9"), "badNumber"),
@@ -218,6 +270,10 @@ pub const CHECKS: Checks = Checks::new(
         (
             "a_delivery_that_spells_a_decimal_another_way_is_refused_whole",
             a_delivery_that_spells_a_decimal_another_way_is_refused_whole as fn(),
+        ),
+        (
+            "a_decimal_a_later_revision_added_is_read_at_its_default",
+            a_decimal_a_later_revision_added_is_read_at_its_default as fn(),
         ),
         (
             "a_total_past_its_type_is_not_sent",

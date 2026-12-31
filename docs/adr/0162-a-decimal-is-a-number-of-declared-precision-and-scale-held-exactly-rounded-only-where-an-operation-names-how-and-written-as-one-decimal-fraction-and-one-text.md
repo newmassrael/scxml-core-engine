@@ -6,8 +6,8 @@
   over the type and every lane's refusal by name; the crate `sce-decimal` with its Verus proof, the build's rule of
   result types and its exhaustive test; the expressions, and a Rust algorithm and statechart that hold decimals and
   hand them to each other), and of step 5 the payload schema and its GBNF form, the payload, `<param>` and
-  `<donedata>`, the page surface and a host's completion record; the rest of step 5 and steps 6 to 11 are not. No
-  model of it has been run.
+  `<donedata>`, the page surface, a host's completion record and a field's default and retained initial value; the
+  rest of step 5 and steps 6 to 11 are not. No model of it has been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -1060,6 +1060,12 @@ Each a reading of the record where it left the form open; none changes what a de
    names the result alone among a host's records. A list of decimals waits, as every list does, for a host-run record
    that holds one, and a decimal is a value of `datamodel="sce-static"`, so under any other data model a result that
    holds one is refused.
+5. **`sce:initial` of a decimal field is its canonical text, as D6 says of `sce:default`**, and not a literal of any
+   spelling, as a `<data expr>` is: the build hands the text to the host that keeps the store, which reads it by the
+   type's one reader. Both attributes are read of `optional<decimal(P, S)>` as of the decimal, the value being the one
+   the field holds when present; `null` spells no default, and an optional field that declares none reads absent.
+   A default is held to its type by the reader the generated code calls (`sce_decimal::coefficient_of`), so the build
+   and the machine cannot disagree on what it says.
 
 ## Sources
 

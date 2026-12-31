@@ -22592,7 +22592,8 @@ fn read_revision(
 /// optional field a later revision added may leave its default out, and a
 /// delivery that lacks it then reads absent (docs/adr/0055, section 4). Each
 /// other combination is refused here, and so is a default that is no value of
-/// its field ([`crate::forge::schema_revision::wire_of`]), except an enum
+/// its field ([`crate::forge::schema_revision::wire_of`],
+/// [`crate::forge::schema_revision::decimal_wire_of`]), except an enum
 /// default naming no variant, which needs the enum document
 /// ([`crate::forge::schema_revision::check`]). An optional field widened from
 /// `T` by a later revision says which ([`read_optional_since`]).
@@ -22602,7 +22603,7 @@ fn read_field_revision(
     revision: Option<u32>,
     doc_name: &str,
 ) -> Result<(), Located<ForgeError>> {
-    use crate::forge::schema_revision::{wire_of, Unfit};
+    use crate::forge::schema_revision::{decimal_wire_of, wire_of, Unfit};
 
     let element = format!("EventSchema field '{}'", field.id);
     let latest = revision.unwrap_or(1);
@@ -22754,25 +22755,31 @@ fn read_field_revision(
         (Some(_), Some(value)) => {
             // A default is a value of what the field holds when present: absence
             // is never spelled by one (docs/adr/0055). A literal is one value of a
-            // leaf; a composition has none to write.
-            let (entry, bound) = field.sce_type.entry().map_err(|composition| {
-                located(
-                    data,
-                    doc_name,
-                    ValidationError::AttributeRuleViolated {
-                        element: element.clone(),
-                        attr: "sce:default".into(),
-                        value: value.to_string(),
-                        rule: format!(
-                            "a literal of a number, bool, enum, string or bytes — `{}` is a \
-                             {}, which no literal spells",
-                            composition.place, composition.constructor
-                        ),
-                    },
-                )
-            })?;
-            let bound = bound.map(|b| b.max).or(field.max_size);
-            if let Err(unfit) = wire_of(entry.present_type(), bound, value) {
+            // leaf; a composition has none to write. A decimal's is its canonical
+            // text (docs/adr/0162, D6).
+            let wire = if let Some(decimal) = field.sce_type.present_decimal() {
+                decimal_wire_of(decimal, value)
+            } else {
+                let (entry, bound) = field.sce_type.entry().map_err(|composition| {
+                    located(
+                        data,
+                        doc_name,
+                        ValidationError::AttributeRuleViolated {
+                            element: element.clone(),
+                            attr: "sce:default".into(),
+                            value: value.to_string(),
+                            rule: format!(
+                                "a literal of a number, bool, enum, string or bytes — `{}` is a \
+                                 {}, which no literal spells",
+                                composition.place, composition.constructor
+                            ),
+                        },
+                    )
+                })?;
+                let bound = bound.map(|b| b.max).or(field.max_size);
+                wire_of(entry.present_type(), bound, value)
+            };
+            if let Err(unfit) = wire {
                 let error = match unfit {
                     Unfit::Rule(rule) => ValidationError::AttributeRuleViolated {
                         element,
@@ -24791,12 +24798,12 @@ fn parse_schema_field(
     }
     let (sce_type, max_size, limit) =
         read_schema_value_type(data, doc_name, &format!("field '{id}'"), &type_str, place)?;
-    // docs/adr/0162, D1: a decimal is one value, whose quantity is read with
-    // its own rules ([`read_decimal_quantity`]).
-    let decimal_quantity = if matches!(sce_type, ValueType::Decimal(_)) {
-        Some(read_decimal_quantity(data, doc_name, &id, &type_str)?)
-    } else {
-        None
+    // docs/adr/0162, D1: a decimal is one value, present or one that may be
+    // absent, whose quantity is read with its own rules
+    // ([`read_decimal_quantity`]).
+    let decimal_quantity = match sce_type.present_decimal() {
+        Some(_) => Some(read_decimal_quantity(data, doc_name, &id, &type_str)?),
+        None => None,
     };
     let present = match sce_type.entry() {
         Ok((entry, _)) => Some(entry.present_type().clone()),
@@ -24839,6 +24846,7 @@ fn parse_schema_field(
             },
         ));
     }
+    let owner = format!("field '{id}'");
     let mut field = parse_field_body(
         data,
         doc_name,
@@ -24850,6 +24858,7 @@ fn parse_schema_field(
     )?;
     if let Some(quantity) = decimal_quantity {
         field.quantity = quantity;
+        (field.retain, field.initial) = parse_retention_attrs(data, doc_name, &owner, false)?;
     }
     Ok(field)
 }
@@ -24968,10 +24977,7 @@ fn parse_link_field(
 /// (docs/adr/0162, D1): its unit alone, from `sce:quantity`, so the unit checks
 /// hold of it as of any number. `sce:scale` and `sce:offset` are refused: a
 /// decimal holds its scale in its type, and the physical value they declare is
-/// computed in binary64, which would round what the type holds exactly. A
-/// retained initial value (`sce:retain`, `sce:initial`) is refused until a
-/// decimal's literal is read, with its expressions (that record's order of
-/// work).
+/// computed in binary64, which would round what the type holds exactly.
 fn read_decimal_quantity(
     data: &roxmltree::Node,
     doc_name: &str,
@@ -25002,19 +25008,6 @@ fn read_decimal_quantity(
                      type, and `sce:scale` and `sce:offset` declare a physical value computed in \
                      binary64, which would round what the type holds exactly; a decimal takes \
                      `sce:quantity` alone (docs/adr/0162, D1)"
-                ),
-            );
-        }
-    }
-    for attr in ["retain", "initial"] {
-        if let Some(value) = sce_attr(data, attr) {
-            return refused(
-                attr,
-                value,
-                format!(
-                    "no retained initial value on `{type_str}` yet: a decimal's initial value is \
-                     read from its literal, which lands with its expressions ({})",
-                    crate::forge::value_type::DECIMAL_LANDING
                 ),
             );
         }
@@ -25083,8 +25076,9 @@ fn field_id_and_type(
 /// same for every kind. `present` is the type a present value of the field is —
 /// the declared type itself for every kind but an event schema's optional field —
 /// which the quantity and the retained initial value are judged against; `None`
-/// for an event schema's field whose type is a composition, which holds no one
-/// value and whose caller has refused those attributes on it.
+/// for an event schema's field that no entry holds, whose caller reads those
+/// attributes of a decimal and has refused them on a composition, which holds no
+/// one value.
 /// `max_size` and `limit` are a bound beside the type as its kind reads it: an
 /// event schema's legacy `sce:max-size` on a type with no length (its bounds are
 /// in its type, docs/adr/0086), every other kind's `sce:max-size`.
@@ -25142,7 +25136,12 @@ fn parse_field_body<T>(
         .unwrap_or_default();
 
     let (retain, initial) = match present {
-        Some(present) => parse_retention_attrs(data, doc_name, &format!("field '{id}'"), present)?,
+        Some(present) => parse_retention_attrs(
+            data,
+            doc_name,
+            &format!("field '{id}'"),
+            matches!(present, SceType::String | SceType::Bytes),
+        )?,
         None => (None, None),
     };
     let initial_spelling = AttributeSpelling::of(data, Some(SCE_NAMESPACE), "initial");
@@ -25205,9 +25204,9 @@ fn parse_field_body<T>(
 /// needs the imported enum's variants, so it lives in
 /// [`crate::forge::retention::check`] rather than in this parse.
 ///
-/// ⚠ A `string` or `bytes` field's initial value is its TEXT: an empty one
-/// is the empty value, which is how a latch that shows nothing yet starts,
-/// and surrounding spaces are part of it. Every other type's is a literal,
+/// ⚠ The initial value of a `string` or `bytes` field (`is_text`) is its
+/// TEXT: an empty one is the empty value, which is how a latch that shows
+/// nothing yet starts, and surrounding spaces are part of it. Every other type's is a literal,
 /// for which empty means "not written" and spaces mean nothing.
 ///
 /// Returns `(sce:retain, sce:initial)`: the scope trimmed, the initial value
@@ -25216,10 +25215,9 @@ fn parse_retention_attrs(
     node: &roxmltree::Node,
     doc_name: &str,
     owner_label: &str,
-    sce_type: &SceType,
+    is_text: bool,
 ) -> Result<(Option<String>, Option<String>), Located<ForgeError>> {
     let scope = sce_attr(node, "retain");
-    let is_text = matches!(sce_type, SceType::String | SceType::Bytes);
     let initial = sce_attr(node, "initial").map(|i| if is_text { i } else { i.trim().to_string() });
     let orphan = |attr: &str, value: String, rule: &str| {
         Err(located(

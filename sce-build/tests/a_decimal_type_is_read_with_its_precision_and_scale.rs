@@ -29,6 +29,8 @@
 //!   that has more integer digits.
 //! * `sce:scale` and `sce:offset` on a decimal are refused, and
 //!   `sce:quantity` is read.
+//! * `sce:default` and `sce:initial` of a decimal field are the canonical text
+//!   of a value of its type, and every other text is refused.
 
 use crate::common;
 
@@ -40,6 +42,9 @@ use sce_build::forge::codegen_matrix::DECIMAL_BACKENDS;
 use sce_build::forge::diagnostic::ToDiagnostics;
 use sce_build::forge::error::{ForgeError, Located};
 use sce_build::forge::model::ForgeDocument;
+use sce_build::forge::parser::parse_forge_with_imports;
+use sce_build::forge::retention::check;
+use sce_build::forge::schema_revision::composed_defaults_wire;
 use sce_build::forge::value_type::{
     cbor_max_len, json_max_len, DecimalType, TypeRefusal, TypeScope, ValueType, WrittenType,
 };
@@ -91,7 +96,7 @@ fn schema_with(ty: &str, extra: &str) -> String {
 
 /// `document` read as the forge parser reads it.
 fn parsed(document: &str) -> Result<ForgeDocument, Located<ForgeError>> {
-    sce_build::forge::parser::parse_forge_with_imports(document, DocumentLabel::symmetric("probe"))
+    parse_forge_with_imports(document, DocumentLabel::symmetric("probe"))
         .map(|parsed| parsed.expect("a forge document").document)
 }
 
@@ -217,6 +222,117 @@ fn a_decimal_takes_a_quantity_and_no_conversion_factor() {
     let quantity = schema.fields[0].quantity.expect("the quantity is read");
     assert_eq!(quantity.unit.as_str(), "eur");
     assert!(quantity.is_identity());
+}
+
+/// A default is the canonical text of a value of its type (docs/adr/0162, D6),
+/// of a field that may be absent as of one that may not, and is what a delivery
+/// that lacks the field is read with, as the JSON string a delivery would carry.
+#[test]
+fn a_default_of_a_decimal_is_its_canonical_text() {
+    let grown = |ty: &str, extra: &str| {
+        parsed(
+            &schema_with(ty, extra).replace("sce:event-name", "sce:revision=\"2\" sce:event-name"),
+        )
+    };
+    let read_with = |ty: &str, extra: &str| {
+        let Ok(ForgeDocument::EventSchema(schema)) = grown(ty, extra) else {
+            panic!("`{ty}` {extra} is read")
+        };
+        composed_defaults_wire(&schema)
+    };
+    for (ty, text) in [
+        ("decimal(9, 2)", "2.50"),
+        ("decimal(9, 2)", "-9999999.99"),
+        ("decimal(3, 3)", "0.000"),
+        ("decimal(38, 0)", "99999999999999999999999999999999999999"),
+        ("optional&lt;decimal(9, 2)>", "-0.05"),
+    ] {
+        assert_eq!(
+            read_with(ty, &format!("sce:since=\"2\" sce:default=\"{text}\"")).as_deref(),
+            Some(format!("{{\"amount\":\"{text}\"}}").as_str()),
+            "{ty}"
+        );
+    }
+    assert_eq!(
+        read_with("optional&lt;decimal(9, 2)>", "sce:since=\"2\"").as_deref(),
+        Some("{\"amount\":null}")
+    );
+
+    for ty in ["decimal(9, 2)", "optional&lt;decimal(9, 2)>"] {
+        for text in [
+            "2.5",
+            "2.500",
+            "2",
+            "+2.50",
+            "02.50",
+            "-0.00",
+            ".50",
+            " 2.50",
+            "10000000.00",
+            "2.5e1",
+            "null",
+            "",
+        ] {
+            let refusal =
+                grown(ty, &format!("sce:since=\"2\" sce:default=\"{text}\"")).expect_err(text);
+            assert_eq!(
+                code_of(&refusal),
+                "validation/attribute-rule-violated",
+                "{ty} `{text}`"
+            );
+            let said = refusal.error.to_string();
+            assert!(
+                said.contains("sce:default")
+                    && said.contains("from `-9999999.99` to `9999999.99`")
+                    && said.contains("2 digits after the point"),
+                "{ty} `{text}`: {said}"
+            );
+        }
+    }
+    let refusal = grown("decimal(9, 2)", "sce:since=\"2\"").expect_err("it declares none");
+    assert_eq!(code_of(&refusal), "validation/missing-attribute");
+}
+
+/// The value a store holds before anything was written to it is a decimal's
+/// canonical text too, the one spelling the reader of the type takes.
+#[test]
+fn a_retained_decimal_begins_at_its_canonical_text() {
+    let read = |ty: &str, extra: &str| {
+        let parsed =
+            parse_forge_with_imports(&schema_with(ty, extra), DocumentLabel::symmetric("probe"))?
+                .expect("a forge document");
+        check(&parsed, Path::new("."), "probe").map(|()| parsed.document)
+    };
+    for ty in ["decimal(9, 2)", "optional&lt;decimal(9, 2)>"] {
+        let Ok(ForgeDocument::EventSchema(schema)) =
+            read(ty, "sce:retain=\"nvm\" sce:initial=\"-2.50\"")
+        else {
+            panic!("a retained `{ty}` is read")
+        };
+        assert_eq!(schema.fields[0].retain.as_deref(), Some("nvm"));
+        assert_eq!(schema.fields[0].initial.as_deref(), Some("-2.50"));
+        for (extra, says) in [
+            (
+                "sce:retain=\"nvm\" sce:initial=\"2.5\"",
+                "2 digits after the point",
+            ),
+            (
+                "sce:retain=\"nvm\" sce:initial=\"10000000.00\"",
+                "9999999.99",
+            ),
+            ("sce:retain=\"nvm\"", "sce:initial"),
+            ("sce:initial=\"2.50\"", "sce:retain"),
+        ] {
+            let refusal = read(ty, extra).expect_err(extra);
+            assert_eq!(
+                code_of(&refusal),
+                "validation/attribute-rule-violated",
+                "{ty} {extra}"
+            );
+            let said = refusal.error.to_string();
+            assert!(said.contains(says), "{ty} {extra}: {said}");
+        }
+    }
 }
 
 /// `sce-codegen <args> <file>` over `documents` written to a directory of

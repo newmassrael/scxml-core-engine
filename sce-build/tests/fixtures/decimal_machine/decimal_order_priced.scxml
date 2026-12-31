@@ -2,16 +2,24 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
 <!-- What decimal_order answers. `total` holds one more digit than the variable it is
-     sent from, and `rate` is given a literal. -->
+     sent from, and `rate` is given a literal. The second revision added a fee and a tip,
+     each with the text a delivery that lacks it takes, and a refund, which reads absent
+     from one. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0"
        sce:kind="event-schema"
        name="decimal_order_priced"
-       sce:event-name="order.priced">
+       sce:event-name="order.priced"
+       sce:revision="2">
   <datamodel>
     <data id="total" sce:type="decimal(10, 2)" sce:direction="in"/>
     <data id="off" sce:type="optional&lt;decimal(9, 2)>" sce:direction="in"/>
     <data id="rate" sce:type="decimal(5, 3)" sce:direction="in"/>
+    <data id="fee" sce:type="decimal(5, 2)" sce:direction="in"
+          sce:since="2" sce:default="1.50"/>
+    <data id="tip" sce:type="optional&lt;decimal(5, 2)>" sce:direction="in"
+          sce:since="2" sce:default="-0.25"/>
+    <data id="refund" sce:type="optional&lt;decimal(5, 2)>" sce:direction="in" sce:since="2"/>
   </datamodel>
 </scxml>

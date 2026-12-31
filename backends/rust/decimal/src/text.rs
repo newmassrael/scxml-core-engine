@@ -73,8 +73,9 @@ pub(crate) fn write(f: &mut fmt::Formatter<'_>, coefficient: i128, scale: u8) ->
 }
 
 /// The coefficient `text` spells at the scale `scale`, where it is the
-/// canonical text of a value of `decimal(precision, scale)`.
-pub(crate) fn read(text: &str, precision: u8, scale: u8) -> Result<i128, TextRefused> {
+/// canonical text of a value of `decimal(precision, scale)`, a type of the
+/// language: a precision from 1 to 38 and a scale from 0 to the precision.
+pub fn coefficient_of(text: &str, precision: u8, scale: u8) -> Result<i128, TextRefused> {
     let bytes = text.as_bytes();
     let (negative, body) = match bytes.split_first() {
         Some((b'-', rest)) => (true, rest),
