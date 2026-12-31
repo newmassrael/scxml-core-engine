@@ -421,7 +421,8 @@ fn every_authored_machine_is_lint_clean() {
             violations.push(format!(
                 "{path}: listed as refused by every backend ({reason}) as {expected:?}, \
                  but the sweep never judged its generation; remove the entry or restore \
-                 the document"
+                 the document. Plain `check` answers it:\n{}",
+                check(path, false).stderr.trim()
             ));
         }
     }
