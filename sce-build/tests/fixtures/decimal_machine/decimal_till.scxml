@@ -5,8 +5,10 @@
   datamodel="sce-static" (docs/adr/0162): a till that computes with decimals.
   `amount` is what is charged, its hundredths first held in `cents`, `fee` two
   and a half percent of it, rounded once, and `share` the amount in equal parts,
-  absent until it is asked. `total` counts tenths exactly, and `near` counts the
-  same tenths in a binary real, which holds no tenth.
+  absent until it is asked. `due` and `left` are what two algorithms answer of
+  the two, handed over and taken back as decimals. `total` counts tenths
+  exactly, and `near` counts the same tenths in a binary real, which holds no
+  tenth.
 
   A machine of the Rust lane alone, the lane that serves a decimal: it is
   generated into the Rust tree by a generation of its own
@@ -22,11 +24,15 @@
   <sce:import kind="event-schema" src="decimal_till_charge.scxml" as="Charge"/>
   <sce:import kind="event-schema" src="decimal_till_split.scxml" as="Split"/>
   <sce:import kind="enum" src="sce:std/decimal/rounding.scxml" as="Rounding"/>
+  <sce:import kind="algorithm" src="decimal_till_due.scxml" as="Due"/>
+  <sce:import kind="algorithm" src="decimal_till_left.scxml" as="Left"/>
   <datamodel>
     <data id="cents" sce:type="decimal(10, 0)" expr="0"/>
     <data id="amount" sce:type="decimal(9, 2)" expr="0"/>
     <data id="fee" sce:type="decimal(9, 2)" expr="0"/>
     <data id="share" sce:type="optional&lt;decimal(9, 2)&gt;" expr="null"/>
+    <data id="due" sce:type="decimal(9, 2)" expr="0"/>
+    <data id="left" sce:type="optional&lt;decimal(9, 2)&gt;" expr="null"/>
     <data id="total" sce:type="decimal(9, 1)" expr="0"/>
     <data id="near" sce:type="float64" expr="0"/>
     <data id="met" sce:type="bool" expr="false"/>
@@ -44,6 +50,10 @@
     <transition event="split.asked" type="internal">
       <assign location="share"
               expr="roundingDiv(amount, _event.data.parts, 2, Rounding.ties_to_even)"/>
+    </transition>
+    <transition event="due.asked" type="internal">
+      <assign location="left" expr="Left(amount, share)"/>
+      <assign location="due" expr="Due(amount, share, Rounding.ties_to_even)"/>
     </transition>
     <transition event="tenth.counted" type="internal">
       <assign location="total" expr="total + 0.1"/>

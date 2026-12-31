@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  docs/adr/0162: what is left of the amount `decimal_till` holds after one
+  share of it, absent where no share was asked. It takes and answers a decimal
+  that may be absent.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="decimal_till_left"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="amount" type="decimal(9, 2)"/>
+    <sce:param name="share" type="optional&lt;decimal(9, 2)&gt;"/>
+    <sce:return type="optional&lt;decimal(9, 2)&gt;" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="share === null">
+      <sce:return expr="null"/>
+    </sce:if>
+    <sce:return expr="amount - (share ?? 0)"/>
+  </sce:body>
+</scxml>

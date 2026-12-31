@@ -109,6 +109,28 @@ pub fn ten_thousand_tenths_sum_to_one_thousand() {
     );
 }
 
+/// An algorithm takes a decimal and one that may be absent, and answers each:
+/// two and a half percent on 2.50 is 2.5625, and on a share of 0.62 is 0.6355,
+/// each rounded once. An answer past nine digits raises error.execution and is
+/// not written.
+pub fn an_algorithm_takes_a_decimal_and_answers_one() {
+    let mut engine = started();
+    charge(&mut engine, 250);
+    ask(&mut engine, "due.asked");
+    assert_eq!(of(&engine, &["due", "left"]), json!(["2.56", null]));
+    split(&mut engine, 4);
+    ask(&mut engine, "due.asked");
+    assert_eq!(of(&engine, &["due", "left"]), json!(["0.64", "1.88"]));
+
+    let mut engine = started();
+    charge(&mut engine, 999_999_999);
+    ask(&mut engine, "due.asked");
+    assert_eq!(
+        of(&engine, &["due", "left", "failures"]),
+        json!(["0.00", null, 1])
+    );
+}
+
 /// A division by zero has no value (docs/adr/0099): it raises error.execution,
 /// and the variable it was to be stored in keeps what it held, absent or not.
 pub fn a_division_by_zero_raises_error_execution() {
@@ -187,6 +209,10 @@ pub const CHECKS: Checks = Checks::new(
         (
             "ten_thousand_tenths_sum_to_one_thousand",
             ten_thousand_tenths_sum_to_one_thousand as fn(),
+        ),
+        (
+            "an_algorithm_takes_a_decimal_and_answers_one",
+            an_algorithm_takes_a_decimal_and_answers_one as fn(),
         ),
         (
             "a_division_by_zero_raises_error_execution",

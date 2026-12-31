@@ -17,6 +17,7 @@ checks! {
     two_and_a_half_percent_of_an_amount_is_rounded_once,
     a_value_on_its_target_is_judged_on_the_target,
     ten_thousand_tenths_sum_to_one_thousand,
+    an_algorithm_takes_a_decimal_and_answers_one,
     a_division_by_zero_raises_error_execution,
     an_amount_past_its_type_raises_error_execution,
     a_restored_machine_holds_every_decimal_it_saved,

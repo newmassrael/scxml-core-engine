@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  docs/adr/0162: what `decimal_till` is owed of a share, or of the whole amount
+  where none was asked, two and a half percent added and rounded once by
+  `mode`. It takes a decimal, one that may be absent and a value of an enum, and
+  answers a decimal, which overflows past nine digits.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="decimal_till_due"
+       version="1.0">
+  <sce:import kind="enum" src="sce:std/decimal/rounding.scxml" as="Rounding"/>
+  <sce:signature>
+    <sce:param name="amount" type="decimal(9, 2)"/>
+    <sce:param name="share" type="optional&lt;decimal(9, 2)&gt;"/>
+    <sce:param name="mode" type="enum:Rounding"/>
+    <sce:return type="decimal(9, 2)" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="roundingMul(share ?? amount, 1.025, 2, mode)"/>
+  </sce:body>
+</scxml>
