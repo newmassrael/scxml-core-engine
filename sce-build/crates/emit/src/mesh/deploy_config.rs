@@ -401,9 +401,20 @@ fn conform(value: &Yaml, ty: &ValueType, env: &dyn TypeEnv, at: &str) -> Result<
         ValueType::Map { .. } | ValueType::Set { .. } => Err(fault(format!(
             "`{ty}` has no wire form yet, so no deployment supplies one (docs/adr/0108, D7)"
         ))),
-        ValueType::Decimal(_) => Err(fault(crate::forge::value_type::decimal_unlowered(
-            &ty.to_string(),
-        ))),
+        // A number of YAML is a binary double by the time it is read, so a
+        // decimal is written as its text, as the wire writes it.
+        ValueType::Decimal(decimal) => {
+            let Yaml::String(text) = value else {
+                return Err(fault(format!(
+                    "is {}, and a `{ty}` is written as its canonical text, in quotes",
+                    kind(value)
+                )));
+            };
+            decimal
+                .hold_text(text)
+                .map_err(|held| fault(format!("is `{text}`, and is held to {held}")))?;
+            Ok(quoted(text))
+        }
         ValueType::Inductive { .. } => Err(fault(crate::forge::value_type::inductive_unlowered(
             &ty.to_string(),
         ))),
@@ -666,6 +677,12 @@ mod tests {
         assert_eq!(json("high", "enum:Level"), Ok("\"high\"".to_string()));
         assert_eq!(json("main", "string[16]"), Ok("\"main\"".to_string()));
         assert_eq!(json("~", "optional<uint8>"), Ok("null".to_string()));
+        assert_eq!(json("'2.50'", "decimal(9, 2)"), Ok("\"2.50\"".to_string()));
+        assert_eq!(
+            json("['-0.01', '7.00']", "list<decimal(3, 2)>[2]"),
+            Ok("[\"-0.01\",\"7.00\"]".to_string())
+        );
+        assert_eq!(json("~", "optional<decimal(9, 2)>"), Ok("null".to_string()));
         assert_eq!(
             json("[a.example, b.example]", "list<string[16]>[4]"),
             Ok("[\"a.example\",\"b.example\"]".to_string())
@@ -697,6 +714,17 @@ mod tests {
             .reason
             .contains("past the 16"));
         assert!(refused("~", "uint32").reason.contains("never absent"));
+        assert!(refused("2.50", "decimal(9, 2)")
+            .reason
+            .contains("is a number, and a `decimal(9, 2)` is written as its canonical text"));
+        for text in ["'2.5'", "'02.50'", "'10000000.00'", "'-0.00'"] {
+            let fault = refused(text, "decimal(9, 2)");
+            assert!(
+                fault.reason.contains("2 digits after the point"),
+                "{text}: {}",
+                fault.reason
+            );
+        }
         assert!(refused("[1, 2, 3]", "list<uint8>[2]")
             .reason
             .contains("past the 2"));

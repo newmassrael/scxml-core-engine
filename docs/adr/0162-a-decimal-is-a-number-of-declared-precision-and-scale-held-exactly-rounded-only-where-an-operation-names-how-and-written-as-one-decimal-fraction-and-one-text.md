@@ -1071,7 +1071,9 @@ Each a reading of the record where it left the form open; none changes what a de
    a list, a map or a set of a variable or of an algorithm, a record that holds one taken or answered by an algorithm,
    and a `<param>` of an invocation a host runs (item 4). A child machine is handed a decimal as any other number:
    the `<param>` is held to the type of the child's variable as an `<assign>` to it is, a value past it is left out,
-   and one that may be absent crosses as the optional value it is.
+   and one that may be absent crosses as the optional value it is. A deployment gives a machine a decimal in the
+   configuration it writes, as the canonical text of D9 in quotes: a number of YAML is a binary double by the time the
+   build reads it, so it is refused rather than rounded, as a number of the file the host reads is.
 
 ## Sources
 

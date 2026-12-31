@@ -16,4 +16,5 @@ checks! {
     decimal_split::CHECKS;
     a_child_is_handed_decimals_and_answers_with_them,
     a_decimal_past_the_childs_variable_is_not_handed,
+    a_configuration_that_spells_a_decimal_another_way_is_refused,
 }

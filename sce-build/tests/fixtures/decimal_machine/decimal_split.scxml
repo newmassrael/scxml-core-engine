@@ -9,8 +9,9 @@
   handed `whole`, twice the amount, held to the type of the child's variable as
   an <assign> to it is: past it the value is left out, error.execution is raised,
   and the child keeps the 1 its <data> gave it. It is handed the tip as the
-  optional value it is, and `rate` as a literal. It multiplies the two and sends
-  `split.done` to this machine, which keeps what arrived in `part` and `tip`.
+  optional value it is, and as `rate` the `share` this machine's deployment
+  supplies. It multiplies the two and sends `split.done` to this machine, which
+  keeps what arrived in `part` and `tip`.
 
   A machine of the Rust lane alone, the lane that serves a decimal:
   tools/codegen/trees/rust-static-datamodel.toml generates it and
@@ -21,6 +22,7 @@
   <sce:import kind="event-schema" src="decimal_split_bill.scxml" as="Bill"/>
   <sce:import kind="event-schema" src="decimal_split_done.scxml" as="Done"/>
   <datamodel>
+    <data id="share" sce:type="decimal(3, 2)" sce:from="deployment"/>
     <data id="amount" sce:type="decimal(9, 2)" expr="0"/>
     <data id="handed" sce:type="optional&lt;decimal(5, 2)&gt;" expr="null"/>
     <data id="part" sce:type="decimal(12, 4)" expr="0"/>
@@ -41,7 +43,7 @@
     <invoke type="scxml" id="share">
       <param name="whole" expr="amount + amount"/>
       <param name="tip" expr="handed"/>
-      <param name="rate" expr="0.25"/>
+      <param name="rate" expr="share"/>
       <content>
         <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                version="1.0" initial="waiting" datamodel="sce-static">

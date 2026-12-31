@@ -2892,7 +2892,8 @@ entry that writes neither key for a machine that declares one, is
 declares and `config:` does not give yet (none when every one is given); a value that
 is no value of its type by the type's payload schema (docs/adr/0087, section 1: every
 bound held, an integer in its type's range, a 64-bit one written as a YAML integer or as
-the text of its digits, a byte string as the text of its bytes, an enum value by its
+the text of its digits, a decimal as its canonical text in quotes, since a YAML number
+loses its spelling, a byte string as the text of its bytes, an enum value by its
 variant's name, a record by every field it declares and no other key, an absent
 optional value written `null`) is `mesh/deploy-config-invalid`, its `actual` the key
 and the strict RFC 6901 pointer of the place (`config/limits/max_rows`). What is
