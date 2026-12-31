@@ -1460,7 +1460,9 @@ impl<B> TypeOf<B> {
     /// text or a byte string read as `string` or `bytes`; `None` for a list,
     /// a map, a set, a record, a union or an optional value. An optional
     /// scalar is not a scalar: a value of it may be absent. A written type and
-    /// a resolved one answer alike: the bound plays no part.
+    /// a resolved one answer alike: the bound plays no part. A decimal is one
+    /// value too, and no scalar the backends share a spelling of: it is
+    /// [`Self::decimal`].
     pub fn scalar(&self) -> Option<&SceType> {
         match self {
             Self::Scalar(t) => Some(t),
@@ -1499,6 +1501,28 @@ impl<B> TypeOf<B> {
             | Self::Param { .. }
             | Self::JsonObject(_)
             | Self::Inductive { .. } => false,
+        }
+    }
+
+    /// The decimal a value of the type is (docs/adr/0162, D1), and `None` for
+    /// every other type, an optional decimal among them, a value of which may be
+    /// absent.
+    pub fn decimal(&self) -> Option<DecimalType> {
+        match self {
+            Self::Decimal(decimal) => Some(*decimal),
+            Self::Scalar(_)
+            | Self::Text { .. }
+            | Self::Regexp { .. }
+            | Self::Bytes { .. }
+            | Self::Optional { .. }
+            | Self::List { .. }
+            | Self::Map { .. }
+            | Self::Set { .. }
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::Param { .. }
+            | Self::JsonObject(_)
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -3852,10 +3876,15 @@ impl WrittenType {
     /// `regexp[N]` and `optional<regexp[N]>` are held whole as a `string[N]` is,
     /// each value of one judged by [`crate::forge::regexp_value`] where it is
     /// handed, stored or returned (docs/adr/0149, D6).
+    ///
+    /// `decimal(P, S)` and `optional<decimal(P, S)>` are held whole as a number
+    /// is (docs/adr/0162, D12); which backend lowers one is said before it is
+    /// rendered ([`crate::forge::decimal_lanes`]).
     pub fn algorithm_view(&self) -> Result<&Self, Composition> {
         match self {
-            Self::Union { .. } | Self::Regexp { .. } => Ok(self),
+            Self::Union { .. } | Self::Regexp { .. } | Self::Decimal(_) => Ok(self),
             Self::Optional { .. } if self.is_regexp() => Ok(self),
+            Self::Optional { elem } if matches!(**elem, Self::Decimal(_)) => Ok(self),
             Self::List { elem, .. }
                 if matches!(**elem, Self::Union { .. } | Self::Scalar(SceType::Enum(_))) =>
             {
@@ -3876,7 +3905,6 @@ impl WrittenType {
             | Self::Optional { .. }
             | Self::Record { .. }
             | Self::List { .. }
-            | Self::Decimal(_)
             | Self::Param { .. }
             | Self::JsonObject(_)
             | Self::Inductive { .. } => self.slot_view(),

@@ -422,6 +422,10 @@ pub struct IndexedList<'a> {
 pub struct AlgorithmTypes<'a> {
     /// Parameters, locals and byte foreach items, each a scalar.
     pub env: Vec<(String, SceType)>,
+    /// Every parameter and local of `decimal(P, S)` (docs/adr/0162), with its
+    /// type: a value as a number of [`Self::env`] is, of a type every number an
+    /// expression meets it with is held to.
+    decimals: Vec<(String, crate::forge::value_type::DecimalType)>,
     /// Every parameter and local of `optional<T>` (docs/adr/0055), with the
     /// element it holds when present: read by `x !== null`, `x.value` where a
     /// test proves it present and `x ?? d`, and written whole.
@@ -629,6 +633,12 @@ impl<'a> AlgorithmTypes<'a> {
             .iter()
             .filter_map(|p| p.sce_type.scalar().map(|t| (p.name.clone(), t.clone())))
             .collect();
+        let mut decimals: Vec<(String, crate::forge::value_type::DecimalType)> = m
+            .signature
+            .params
+            .iter()
+            .filter_map(|p| p.sce_type.decimal().map(|ty| (p.name.clone(), ty)))
+            .collect();
         let list_params: Vec<(String, AlgorithmValueType)> = m
             .signature
             .params
@@ -804,6 +814,7 @@ impl<'a> AlgorithmTypes<'a> {
                         }
                         Some(t) => t.clone(),
                         None => {
+                            decimals.extend(sce_type.decimal().map(|ty| (name.to_string(), ty)));
                             if let Some(elem) = held_elem(sce_type) {
                                 let held = crate::forge::types::HeldList {
                                     elem,
@@ -1228,6 +1239,7 @@ impl<'a> AlgorithmTypes<'a> {
 
         Ok(Self {
             env,
+            decimals,
             optionals,
             optional_enums,
             list_params,
@@ -1483,6 +1495,9 @@ impl<'a> AlgorithmTypes<'a> {
         let mut type_ctx = TypeCtx::new();
         for (name, ty) in &self.env {
             type_ctx.insert_var(name.as_str(), InferredType::from_sce_type(ty));
+        }
+        for (name, decimal) in &self.decimals {
+            type_ctx.insert_var(name.as_str(), InferredType::Decimal(*decimal));
         }
         for (name, elem) in &self.optionals {
             type_ctx.insert_var(name.as_str(), InferredType::Optional(*elem));

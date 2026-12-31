@@ -101,7 +101,7 @@ use crate::forge::narrowing::{
 use crate::forge::ring_ops::{self, RingOp};
 use crate::forge::static_enum::present_value_path;
 use crate::forge::text_bound::{present_bound, TextBound};
-use crate::forge::types::{InferredType, ShiftCount, ShiftCounts, TypeCtx};
+use crate::forge::types::{InferredType, OptionalElem, ShiftCount, ShiftCounts, TypeCtx};
 use crate::forge::value_type::DecimalType;
 
 /// Why an operation can fail.
@@ -387,9 +387,7 @@ pub(crate) fn judge(
 ) -> Option<Judgement> {
     let mut analysis = Analysis {
         ctx,
-        ret: ret
-            .and_then(AlgorithmValueType::scalar)
-            .map(InferredType::from_sce_type),
+        ret: ret.and_then(held_type),
         returns_by_name: matches!(
             ret,
             Some(AlgorithmValueType::Record { .. } | AlgorithmValueType::Union { .. })
@@ -590,9 +588,19 @@ fn landed(value: Interval, from: InferredType, to: InferredType) -> Option<Inter
     rescaled(value, u32::from(scale_of(from)), u32::from(scale_of(to)))
 }
 
+/// The type a value stored in a place declared `ty` is held to: one value's,
+/// and an optional decimal's, whose present value is held to the decimal's type
+/// ([`Analysis::fits`]).
+fn held_type(ty: &AlgorithmValueType) -> Option<InferredType> {
+    let optional = ty
+        .optional_elem()
+        .filter(|elem| elem.decimal().is_some())
+        .map(|elem| InferredType::Optional(OptionalElem::of_value(elem)));
+    optional.or_else(|| InferredType::of_place(ty))
+}
+
 fn scalar_range(ty: &AlgorithmValueType) -> Option<Interval> {
-    ty.scalar()
-        .and_then(|t| type_range(InferredType::from_sce_type(t)))
+    InferredType::of_place(ty).and_then(type_range)
 }
 
 /// A value the analysis relates others to: `0`, a tracked name, or the length
@@ -1448,7 +1456,7 @@ impl Analysis<'_, '_> {
                 init_spelling,
                 ..
             } => {
-                let place = sce_type.scalar().map(InferredType::from_sce_type);
+                let place = held_type(sce_type);
                 let value = init
                     .as_deref()
                     .and_then(|e| self.stored(e, init_spelling.as_ref(), env, place));
@@ -7284,5 +7292,164 @@ mod tests {
         assert!(entailed(&env, &Term::Zero, &i).is_some_and(|d| d < far));
         // A term nothing relates to them is still related to nothing.
         assert_eq!(entailed(&env, &Term::Len("b".into()), &i), None);
+    }
+
+    /// The hazards of a body over `amount` and `other`, each a `decimal(9, 2)`,
+    /// `wide`, a `decimal(38, 2)`, `n`, an `int32`, and `real`, a `float64`,
+    /// that returns the value written `expr` as a `returned` where `guard` holds
+    /// and zero where it does not.
+    fn decimal_hazards(guard: &str, expr: &str, returned: &str) -> Vec<(String, HazardKind)> {
+        let types: Vec<(String, AlgorithmValueType)> = [
+            ("amount", "decimal(9, 2)"),
+            ("other", "decimal(9, 2)"),
+            ("wide", "decimal(38, 2)"),
+            ("n", "int32"),
+            ("real", "float64"),
+        ]
+        .into_iter()
+        .map(|(name, written)| {
+            let ty = AlgorithmValueType::read(written).expect("a type of the grammar");
+            (name.to_string(), ty)
+        })
+        .collect();
+        let returned = AlgorithmValueType::read(returned).expect("a type of the grammar");
+        let inferred = |ty: &AlgorithmValueType| {
+            InferredType::of_value(&ty.clone().bounded().expect("a type that states its bounds"))
+        };
+        let modes = ["ties_to_even".to_string()];
+        let mut ctx = TypeCtx::new();
+        for (name, ty) in &types {
+            ctx.insert_var(name, inferred(ty));
+        }
+        ctx.insert_enum(
+            "Rounding",
+            crate::forge::types::EnumScope {
+                variants: &modes,
+                qualified_type: "Rounding",
+                source_name: "Rounding",
+                carrier: InferredType::Int {
+                    signed: false,
+                    bits: 8,
+                },
+                to_number: "rounding_number",
+                from_number: "rounding_of",
+                open: false,
+                names_roundings: true,
+            },
+        );
+        let body = [if_(guard, vec![ret(expr)]), ret("0")];
+        hazards(&types, Some(&returned), &body, &ctx, &BTreeMap::new())
+            .expect("the body types")
+            .into_iter()
+            .map(|h| (h.expr, h.kind))
+            .collect()
+    }
+
+    /// docs/adr/0162, D5: an operation of decimals is judged over the coefficients
+    /// of its operands, at the scale of its result, and a store over the numbers
+    /// at the scale of its place.
+    #[test]
+    fn an_operation_of_decimals_is_proven_by_its_coefficients() {
+        for (guard, expr, returned) in [
+            ("true", "amount + other", "decimal(10, 2)"),
+            ("true", "amount * other", "decimal(18, 4)"),
+            ("wide < 100 && wide > -100", "wide + wide", "decimal(5, 2)"),
+            ("wide <= 9.99 && wide >= 0", "wide * 1.5", "decimal(5, 3)"),
+            ("n < 100 && n >= 0", "n", "decimal(4, 2)"),
+            (
+                "other !== 0",
+                "roundingDiv(amount, other, 0, Rounding.ties_to_even)",
+                "decimal(9, 0)",
+            ),
+            (
+                "other >= 1",
+                "roundingDiv(amount, other, 2, Rounding.ties_to_even)",
+                "decimal(9, 2)",
+            ),
+        ] {
+            assert_eq!(
+                decimal_hazards(guard, expr, returned),
+                vec![],
+                "{expr} where {guard}"
+            );
+        }
+    }
+
+    /// ... and one nothing proves is a hazard at what it can do.
+    #[test]
+    fn an_unproven_operation_of_decimals_is_a_hazard() {
+        let one = |expr: &str, kind: HazardKind| vec![(expr.to_string(), kind)];
+        for (guard, expr, returned, hazards) in [
+            (
+                "true",
+                "amount + other",
+                "decimal(9, 2)",
+                one("amount + other", HazardKind::DoesNotFit),
+            ),
+            (
+                "true",
+                "wide + 1",
+                "decimal(38, 2)",
+                one("wide + 1", HazardKind::Overflow),
+            ),
+            (
+                "n < 100",
+                "n",
+                "decimal(4, 2)",
+                one("n", HazardKind::DoesNotFit),
+            ),
+            (
+                "true",
+                "toDecimal(real, 2, Rounding.ties_to_even)",
+                "decimal(38, 2)",
+                // A binary64 is also held past thirty-eight digits.
+                [HazardKind::NotFinite, HazardKind::Overflow]
+                    .map(|kind| {
+                        (
+                            "toDecimal(real, 2, Rounding.ties_to_even)".to_string(),
+                            kind,
+                        )
+                    })
+                    .to_vec(),
+            ),
+            (
+                "true",
+                "amount",
+                "optional<decimal(8, 2)>",
+                one("amount", HazardKind::DoesNotFit),
+            ),
+        ] {
+            assert_eq!(
+                decimal_hazards(guard, expr, returned),
+                hazards,
+                "{expr} where {guard}"
+            );
+        }
+        let divided = decimal_hazards(
+            "true",
+            "roundingDiv(amount, other, 0, Rounding.ties_to_even)",
+            "decimal(38, 0)",
+        );
+        assert!(
+            divided
+                .iter()
+                .any(|(_, kind)| *kind == HazardKind::DivideByZero),
+            "{divided:?}"
+        );
+    }
+
+    /// A range moved to fewer digits holds every number it held.
+    #[test]
+    fn a_range_moved_to_fewer_digits_leaves_nothing_out() {
+        let range = |lo, hi| Interval { lo, hi };
+        for (given, from, to, moved) in [
+            (range(-125, 125), 2, 1, range(-13, 13)),
+            (range(-120, 120), 2, 1, range(-12, 12)),
+            (range(1, 9), 2, 0, range(0, 1)),
+            (range(-1, 1), 0, 2, range(-100, 100)),
+        ] {
+            assert_eq!(rescaled(given, from, to), Some(moved), "{given:?}");
+        }
+        assert_eq!(rescaled(range(0, i128::MAX), 0, 1), None);
     }
 }

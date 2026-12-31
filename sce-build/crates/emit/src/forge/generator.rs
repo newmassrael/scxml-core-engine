@@ -46254,6 +46254,7 @@ fn algorithm_optional_slot_parts(
     // The type a present value is held in: a scalar's, or the payload struct of the
     // schema an optional record is of.
     let present = match (elem.scalar(), elem.record_alias()) {
+        _ if elem.decimal().is_some() => decimal_type_name(l.lang, elem).ok_or_else(refused)?,
         (Some(SceType::String), _)
             if kind == SlotKind::Param && l.lang == crate::generator::Language::Rust =>
         {
@@ -46291,6 +46292,41 @@ fn algorithm_optional_slot_parts(
         })
         .ok_or_else(refused)?;
     Ok((present, optional))
+}
+
+/// The type an algorithm of `lang` holds a value of `ty` in where it is a
+/// decimal, a parameter, a local or the value it returns: a value of plain data,
+/// passed and held whole as a number is. `None` for a value of any other type and
+/// on a backend that serves no decimal (docs/adr/0162, D12), whose document was
+/// refused before it was rendered ([`crate::forge::decimal_lanes`]).
+fn decimal_type_name(lang: crate::generator::Language, ty: &AlgorithmValueType) -> Option<String> {
+    use crate::generator::Language;
+    match lang {
+        Language::Rust => ty
+            .decimal()
+            .map(crate::forge::composed_lowering::rust_decimal_type),
+        Language::Cpp
+        | Language::Kotlin
+        | Language::Go
+        | Language::Python
+        | Language::C11
+        | Language::Swift => None,
+    }
+}
+
+/// The refusal of `name`, a place of the decimal `ty`, by a backend that serves
+/// none and reached its rendering all the same.
+fn decimal_unspelled(
+    lang: crate::generator::Language,
+    name: &str,
+    ty: &AlgorithmValueType,
+) -> ForgeError {
+    let ty = ty.as_attr();
+    GenerateError::unsupported(format!(
+        "`{name}` of an algorithm: {}",
+        crate::forge::value_type::decimal_unserved_on(&ty, lang)
+    ))
+    .into()
 }
 
 /// The type a C++ algorithm holds a value of `ty` in where it is a text, a local
@@ -50163,7 +50199,11 @@ fn c11_held_argument_type(
             CalleeSlot::Record { .. }
             | CalleeSlot::OptionalRecord { .. }
             | CalleeSlot::Union(_)
-            | CalleeSlot::List(_),
+            | CalleeSlot::List(_)
+            // C11 serves no decimal (docs/adr/0162, D12): the callee's own
+            // document is refused.
+            | CalleeSlot::Decimal(_)
+            | CalleeSlot::OptionalDecimal(_),
         )
         | None => Ok(None),
     }
@@ -51452,6 +51492,14 @@ fn lower_algorithm_stmt(
             // optional type by value, and its initial value `null`, a value of
             // its element (lifted) or an optional value.
             let (ty, slot) = match (sce_type.scalar(), sce_type.optional_elem()) {
+                _ if sce_type.decimal().is_some() => {
+                    let spelled = decimal_type_name(lang, sce_type)
+                        .ok_or_else(|| decimal_unspelled(lang, name, sce_type))?;
+                    (
+                        spelled,
+                        InferredType::of_place(sce_type).unwrap_or(InferredType::Unknown),
+                    )
+                }
                 (Some(scalar), _) => (
                     cpp_held_text(sce_type)
                         .filter(|_| lang == Language::Cpp)
@@ -56518,6 +56566,11 @@ fn render_algorithm(
                 )?;
                 return Ok(l.place_param(&p.name, &c11_lent_param(lang, &p.sce_type, held)));
             }
+            if p.sce_type.decimal().is_some() {
+                return decimal_type_name(lang, &p.sce_type)
+                    .map(|ty| l.place_param(&p.name, &ty))
+                    .ok_or_else(|| decimal_unspelled(lang, &p.name, &p.sce_type));
+            }
             p.sce_type
                 .scalar()
                 .map(|t| algorithm_format_param(&l, &p.name, t))
@@ -56931,6 +56984,23 @@ fn render_algorithm(
             | Language::C11
             | Language::Swift,
         ) if return_optional.is_some() => return_optional.clone().expect("guarded by the arm"),
+        (
+            _,
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::C11
+            | Language::Swift,
+        ) if declared_return.is_some_and(|ty| ty.decimal().is_some()) => declared_return
+            .and_then(|ty| {
+                Some(
+                    decimal_type_name(lang, ty)
+                        .ok_or_else(|| decimal_unspelled(lang, "return", ty)),
+                )
+            })
+            .expect("guarded by the arm")?,
         // The text is written into the caller's `SceString<M>` (docs/adr/0184,
         // D1 and D3): the call answers whether it was, as a byte string's does.
         (Some(SceType::String), Language::Rust) if rust_text_written => {
@@ -57444,7 +57514,9 @@ fn render_algorithm(
     // value of its element (lifted) or an optional value (docs/adr/0055).
     let return_ty_inferred = match declared_return.and_then(|t| t.optional_elem()) {
         Some(elem) => InferredType::Optional(crate::forge::types::OptionalElem::of_value(elem)),
-        None => return_scalar.map_or(InferredType::Unknown, InferredType::from_sce_type),
+        None => declared_return
+            .and_then(InferredType::of_place)
+            .unwrap_or(InferredType::Unknown),
     };
     let records: std::collections::HashMap<String, String> = types
         .records

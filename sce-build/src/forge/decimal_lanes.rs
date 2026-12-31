@@ -108,15 +108,27 @@ pub fn first_in_statechart(model: &crate::model::SCXMLModel) -> Option<DecimalSi
         })
 }
 
+/// Whether a lane that serves a decimal lowers one in the places of `doc`: a
+/// parameter, a local and the return of an algorithm. A document of another kind
+/// waits for its step of the order of work.
+fn is_lowered(doc: &ForgeDocument) -> bool {
+    matches!(doc, ForgeDocument::Algorithm(_))
+}
+
 /// The refusal of `doc` by `lang`, naming the first decimal the document
 /// declares: on a backend that serves no decimal, with the lanes that serve
 /// one; on a backend that serves one, with the order of work that lowers it
-/// place by place, of which no place of a document is lowered yet. `None` for
-/// a document that declares no decimal.
+/// place by place, where the document's places are not lowered yet
+/// ([`is_lowered`]). `None` for a document that declares no decimal, and for one
+/// whose places `lang` lowers.
 pub fn refusal(doc: &ForgeDocument, lang: Language) -> Option<GenerateError> {
     let site = first_in(doc)?;
     let ty = site.decimal.to_string();
-    let why = if DECIMAL_BACKENDS.contains(&lang) {
+    let serves = DECIMAL_BACKENDS.contains(&lang);
+    if serves && is_lowered(doc) {
+        return None;
+    }
+    let why = if serves {
         decimal_unlowered(&ty)
     } else {
         decimal_unserved_on(&ty, lang)

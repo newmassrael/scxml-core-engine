@@ -827,9 +827,9 @@ fn judge_body(algorithm: &AlgorithmModel, file: &str) -> Result<(), Located<Forg
 }
 
 /// Each local's `init` and each returned value of `body` judged against the
-/// scalar it lands in: a literal its type cannot hold is refused there. A
-/// return of the buffer the body builds lands nothing: it names the buffer,
-/// which is no value ([`TypeCtx::names_buffer`]).
+/// scalar or the decimal it lands in: a literal its type cannot hold is refused
+/// there. A return of the buffer the body builds lands nothing: it names the
+/// buffer, which is no value ([`TypeCtx::names_buffer`]).
 fn land_values(
     body: &[AlgorithmStmt],
     returns: Option<&WrittenType>,
@@ -843,7 +843,7 @@ fn land_values(
                 init_spelling,
                 ..
             } => {
-                if let Some(place) = sce_type.scalar() {
+                if let Some(place) = InferredType::of_place(sce_type) {
                     land(init, init_spelling.as_ref(), place, ctx)?;
                 }
             }
@@ -851,7 +851,7 @@ fn land_values(
                 expr: Some(expr),
                 expr_spelling,
             } if !ctx.names_buffer(expr) => {
-                if let Some(place) = returns.and_then(WrittenType::scalar) {
+                if let Some(place) = returns.and_then(InferredType::of_place) {
                     land(expr, expr_spelling.as_ref(), place, ctx)?;
                 }
             }
@@ -896,16 +896,12 @@ fn land_values(
 fn land(
     expr: &str,
     spelling: Option<&AttributeSpelling>,
-    place: &SceType,
+    place: InferredType,
     ctx: &TypeCtx<'_>,
 ) -> Result<(), ForgeError> {
-    crate::forge::expr::judge_into(
-        expr,
-        ctx,
-        Expected::Slot(InferredType::from_sce_type(place)),
-    )
-    .map(|_| ())
-    .map_err(|refusal| ExpressionSite::new(expr, spelling).place(refusal))
+    crate::forge::expr::judge_into(expr, ctx, Expected::Slot(place))
+        .map(|_| ())
+        .map_err(|refusal| ExpressionSite::new(expr, spelling).place(refusal))
 }
 
 // ── The check of a generic where it is read ─────────────────────────────────

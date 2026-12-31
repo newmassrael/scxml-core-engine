@@ -263,7 +263,11 @@ fn imported<'a>(
                         .and_then(|alias| imports.iter().find(|own| own.alias == alias))
                         .and_then(|own| own.record.as_ref())
                         .is_some_and(|record| record.id == *id),
+                    // The numbers of a decimal key are compared by the type
+                    // itself (docs/adr/0108, D1), which takes no comparison.
                     CalleeSlot::Optional(_)
+                    | CalleeSlot::Decimal(_)
+                    | CalleeSlot::OptionalDecimal(_)
                     | CalleeSlot::OptionalRecord { .. }
                     | CalleeSlot::Union(_)
                     | CalleeSlot::List(_) => false,

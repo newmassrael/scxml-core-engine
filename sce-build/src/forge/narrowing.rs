@@ -899,8 +899,7 @@ fn value_type(ty: &crate::forge::model::AlgorithmValueType) -> InferredType {
     if let Some(elem) = ty.optional_elem() {
         return InferredType::Optional(OptionalElem::of_value(elem));
     }
-    ty.scalar()
-        .map_or(InferredType::Unknown, InferredType::from_sce_type)
+    InferredType::of_place(ty).unwrap_or(InferredType::Unknown)
 }
 
 /// The walk of one algorithm's body ([`check_algorithm`]).

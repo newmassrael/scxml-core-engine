@@ -14,6 +14,8 @@ mod a_body_that_walks_a_list_of_records_is_judged;
 mod a_change_outside_a_viewers_relations_leaves_its_value_byte_identical;
 #[path = "../a_collection_keeps_the_order_its_entries_were_inserted_in.rs"]
 mod a_collection_keeps_the_order_its_entries_were_inserted_in;
+#[path = "../a_decimal_operation_is_exact_or_names_its_rounding.rs"]
+mod a_decimal_operation_is_exact_or_names_its_rounding;
 #[path = "../a_decimal_result_type_holds_every_exact_result.rs"]
 mod a_decimal_result_type_holds_every_exact_result;
 #[path = "../a_may_fail_algorithm_keeps_what_the_analysis_proves.rs"]

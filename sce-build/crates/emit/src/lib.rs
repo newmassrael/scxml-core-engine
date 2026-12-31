@@ -11288,6 +11288,10 @@ fn algorithm_record_slots(
             | AlgorithmValueType::Text { .. }
             | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. } => ty.scalar().cloned().map(CalleeSlot::Scalar),
+            AlgorithmValueType::Decimal(decimal) => Some(CalleeSlot::Decimal(*decimal)),
+            AlgorithmValueType::Optional { elem } if elem.decimal().is_some() => {
+                elem.decimal().map(CalleeSlot::OptionalDecimal)
+            }
             AlgorithmValueType::Optional { elem } => match (elem.scalar(), elem.record_alias()) {
                 // An optional slot over a scalar (docs/adr/0055): the value of an
                 // enum in one is held to its enum by `algorithm_enum_slots`.
@@ -11315,7 +11319,6 @@ fn algorithm_record_slots(
             AlgorithmValueType::Union { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Decimal(_)
             | AlgorithmValueType::JsonObject(_)
             | AlgorithmValueType::Inductive { .. } => None,
             // docs/adr/0166, D5: a generic is called as its instances, whose
@@ -11328,10 +11331,11 @@ fn algorithm_record_slots(
     };
     let sig = &am.signature;
     // A slot no scalar signature says: a record, a value that may be absent, a
-    // union and a list.
+    // decimal, a union and a list.
     let beyond_scalars = |t: &AlgorithmValueType| {
         t.record_alias().is_some()
             || t.optional_elem().is_some()
+            || t.decimal().is_some()
             || t.union_alias().is_some()
             || t.list_elem().is_some()
     };

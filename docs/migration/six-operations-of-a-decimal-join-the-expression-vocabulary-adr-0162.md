@@ -9,8 +9,8 @@ diagnostic of its own, `expression/decimal-rounding-undeclared`, whose `expected
 
 A document that imports an algorithm, a transform or another callable under one of the six names, or declares an
 `<sce:helper>` of one: it is refused as `validation/duplicate-id` where the callable is declared. A value of such a name,
-a parameter or a variable, is not refused. A reader that lists the diagnostic codes meets one more. No lane lowers a
-decimal yet, so no document that generated before generates otherwise.
+a parameter or a variable, is not refused. A reader that lists the diagnostic codes meets one more. No document that
+generated before generates otherwise.
 
 ## What to do
 

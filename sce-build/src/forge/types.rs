@@ -484,12 +484,16 @@ impl OptionalElem {
     }
 
     /// The element of the `optional<elem>` a variable declares: a scalar, a
-    /// text, a byte string, a record, a list or a JSON object of no schema. A
+    /// text, a byte string, a decimal, a record, a list or a JSON object of no
+    /// schema. A
     /// list whose element leaves a bound out is no type of the language, and is
     /// held as the record no expression reads.
     pub fn of_value(elem: &crate::forge::model::AlgorithmValueType) -> Self {
         if elem.json_object().is_some() {
             return Self::JsonObject;
+        }
+        if let Some(decimal) = elem.decimal() {
+            return Self::Number(NumericBaseType::Decimal(decimal));
         }
         match (elem.scalar(), elem.list_elem()) {
             (Some(ty), _) => Self::of(ty),
@@ -944,6 +948,17 @@ impl InferredType {
             }),
             Self::UntypedFloat => Some(Self::Float { bits: 64 }),
             _ => None,
+        }
+    }
+
+    /// The type of the one value a place declared `ty` holds where an expression
+    /// reads or writes it: a scalar's, as [`Self::from_sce_type`] maps it, and a
+    /// decimal's. `None` for a type of more than one value, and for one whose
+    /// value may be absent.
+    pub fn of_place(ty: &crate::forge::model::AlgorithmValueType) -> Option<Self> {
+        match ty.decimal() {
+            Some(decimal) => Some(Self::Decimal(decimal)),
+            None => ty.scalar().map(Self::from_sce_type),
         }
     }
 

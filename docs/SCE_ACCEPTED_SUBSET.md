@@ -3253,8 +3253,9 @@ declared, a real stored as a decimal, and a scale that is no such literal. A
 decimal beside a real, and one where a real is declared, are
 `expression/type-mismatch`. A literal that meets a decimal is read from its text
 and held to its place by its value: `2.505` where `decimal(9, 2)` is declared is
-`expression/literal-out-of-range`, and one with an exponent is a real. No lane
-lowers a decimal yet, so each refuses one by name.
+`expression/literal-out-of-range`, and one with an exponent is a real. Rust
+lowers these in the body of an algorithm that is not evaluated at build; every
+other place, and every other lane, refuses a decimal by name.
 
 `matches` and `search` take a regular expression written as a string literal,
 an I-Regexp (RFC 9485), which the build compiles (docs/adr/0149, D2), or a

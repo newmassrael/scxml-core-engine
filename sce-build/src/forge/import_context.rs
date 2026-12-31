@@ -1496,6 +1496,11 @@ pub enum CalleeSlot {
     /// lifted, `null` is absent. A value of an enum is one: which enum is the
     /// importing body's enum rule ([`CalleeEnumSlots`]).
     Optional(SceType),
+    /// `decimal(P, S)` (docs/adr/0162): an argument that is a decimal of
+    /// another type, or an integer, is brought to it where it is handed.
+    Decimal(crate::forge::value_type::DecimalType),
+    /// `optional<decimal(P, S)>`, as [`Self::Optional`] is over a scalar.
+    OptionalDecimal(crate::forge::value_type::DecimalType),
     /// `optional<record:X>` of the schema `id` (docs/adr/0055, step 9): `null`,
     /// an optional record and a record of that very schema stand in it. The type
     /// an expression has names no schema, so which one is held to is the check of
@@ -1528,6 +1533,10 @@ impl CalleeSlot {
             Self::Scalar(ty) => InferredType::from_sce_type(ty),
             Self::Record { id, .. } => InferredType::Record(*id),
             Self::Optional(elem) => InferredType::Optional(OptionalElem::of(elem)),
+            Self::Decimal(decimal) => InferredType::Decimal(*decimal),
+            Self::OptionalDecimal(decimal) => InferredType::Optional(OptionalElem::Number(
+                crate::forge::quantity::NumericBaseType::Decimal(*decimal),
+            )),
             Self::OptionalRecord { .. } => InferredType::Optional(OptionalElem::Record),
             Self::Union(_) | Self::List(_) => InferredType::Unknown,
         }
@@ -1540,6 +1549,8 @@ impl CalleeSlot {
             Self::Scalar(_)
             | Self::Record { .. }
             | Self::Optional(_)
+            | Self::Decimal(_)
+            | Self::OptionalDecimal(_)
             | Self::OptionalRecord { .. }
             | Self::Union(_) => None,
         }
@@ -1552,6 +1563,8 @@ impl CalleeSlot {
             Self::Scalar(_)
             | Self::Record { .. }
             | Self::Optional(_)
+            | Self::Decimal(_)
+            | Self::OptionalDecimal(_)
             | Self::OptionalRecord { .. }
             | Self::List(_) => None,
         }

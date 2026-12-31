@@ -353,6 +353,8 @@ fn optional_record_id(slot: &CalleeSlot) -> Option<RecordId> {
         CalleeSlot::Scalar(_)
         | CalleeSlot::Record { .. }
         | CalleeSlot::Optional(_)
+        | CalleeSlot::Decimal(_)
+        | CalleeSlot::OptionalDecimal(_)
         | CalleeSlot::Union(_)
         | CalleeSlot::List(_) => None,
     }
