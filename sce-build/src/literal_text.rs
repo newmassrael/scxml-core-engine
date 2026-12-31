@@ -82,9 +82,13 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::template_lexing::{
-    applies_last_to_the_whole_value, interpolations, set_bindings, tag_renders_bare_name,
-    with_routes, without_template_prose, Class, Interpolation, Syntax,
+// By `super`, since the emitter's build script compiles this file as a module
+// of its own beside the two it names ([`template_routes`]).
+use super::comment_text;
+use super::template_lexing::{
+    applies_last_to_the_whole_value, interpolations, routes_at, set_bindings,
+    tag_renders_bare_name, with_routes, without_template_prose, Class, Interpolation, Route,
+    Syntax,
 };
 
 /// Filters whose output is already fit to sit inside a string literal.
@@ -281,16 +285,14 @@ fn names_bound_to_a_fit_value(template: &str) -> BTreeSet<String> {
 /// Untouched is the whole point: a raw literal reproduces its bytes, so the
 /// value is already correct there. What it cannot survive is the closing
 /// sequence, and no escape exists for that inside the literal — so the only
-/// answer left is to say so, loudly, at the document that carries it.
-pub fn guard(value: String) -> Result<String, minijinja::Error> {
+/// answer left is to say so, loudly, at the document that carries it. The door
+/// that registers the filter makes the refusal the template engine's.
+pub fn guard(value: String) -> Result<String, String> {
     for (_, terminator) in GUARDED_RAW_FORMS {
         if value.contains(terminator) {
-            return Err(minijinja::Error::new(
-                minijinja::ErrorKind::InvalidOperation,
-                format!(
-                    "a value written into a raw string literal contains {terminator}, \
-                     which closes it, and a raw literal admits no escape for it: {value:?}"
-                ),
+            return Err(format!(
+                "a value written into a raw string literal contains {terminator}, \
+                 which closes it, and a raw literal admits no escape for it: {value:?}"
             ));
         }
     }
@@ -314,27 +316,29 @@ pub fn encode_template_literals(
     if !plan.refuse.is_empty() {
         return Err(plan.refuse);
     }
-    Ok(with_routes(template, &plan.route))
+    Ok(with_routes(template, &routes_at(template, &plan.route)))
 }
 
-/// `template` with every value it writes encoded for the place it lands in:
-/// what [`crate::comment_text::encode_template_comments`] does for a comment
+/// The routes that encode every value `template` writes for the place it lands
+/// in: what [`crate::comment_text::encode_template_comments`] does for a comment
 /// and a directive and [`encode_template_literals`] for a string literal, from
 /// one reading of the template. A tag stands in one place, so no site is both
 /// passes', and neither moves a line the other names.
-pub fn encode_template(
-    template: &str,
-    syntax: Syntax,
-) -> Result<Cow<'_, str>, Vec<RawLiteralSite>> {
+///
+/// The reading takes every character of the template through the lexing, so the
+/// emitter's build script asks this once for each template it compiles in and
+/// writes the answer beside it, and a run asks it only of a text the generator
+/// was not built with (`generator::register_template`).
+pub fn template_routes(template: &str, syntax: Syntax) -> Result<Vec<Route>, Vec<RawLiteralSite>> {
     let sites = interpolations(template, syntax);
     let plan = plan_of(template, &sites, syntax);
     if !plan.refuse.is_empty() {
         return Err(plan.refuse);
     }
-    let mut routes = crate::comment_text::routes(&sites);
-    routes.extend(plan.route);
-    routes.sort_by_key(|(site, _)| site.start);
-    Ok(with_routes(template, &routes))
+    let mut routed = comment_text::routes(&sites);
+    routed.extend(plan.route);
+    routed.sort_by_key(|(site, _)| site.start);
+    Ok(routes_at(template, &routed))
 }
 
 /// What the door decided about one template, before it rewrote anything.
@@ -429,7 +433,9 @@ mod tests {
                 encoded_by_each[0] += usize::from(comments != template);
                 encoded_by_each[1] += usize::from(both.as_ref().is_ok_and(|b| *b != comments));
                 assert_eq!(
-                    encode_template(template, syntax).map_err(told),
+                    template_routes(template, syntax)
+                        .map(|routes| with_routes(template, &routes))
+                        .map_err(told),
                     both.map_err(told),
                     "{name} in the scope of {language:?}"
                 );

@@ -86,7 +86,7 @@ sce-gen-toolchain = { path = "../crates/toolchain" }
 # `from_file` (`xsd_validator::with_compiled_schema`).
 libxml = { version = "0.3.26", optional = true }
 # The template engine of the emitter.
-# The core renders none: it says what a value is to one (`literal_text`, `comment_text`) and
+# The core renders none: it says what a value of a document is to one (`model`) and
 # writes the filters a template asks a reason by (`forge::c11_reasons`). With the features the
 # emitter asks for, so that a build of either compiles one minijinja.
 minijinja = { version = "2", features = ["builtins", "loader"] }

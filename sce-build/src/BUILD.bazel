@@ -44,6 +44,17 @@ exports_files(
     ],
 )
 
+# What the emitter's build script reads a template by, compiled by path.
+exports_files(
+    [
+        "comment_text.rs",
+        "language.rs",
+        "literal_text.rs",
+        "template_lexing.rs",
+    ],
+    visibility = ["//sce-build/crates/emit:__pkg__"],
+)
+
 # The build script compiles in the schemas, the standard library, the kind
 # examples and the files `checkout_file!` names, each from the copy it is given
 # here, and reads off the templates and the runtimes the names they write.

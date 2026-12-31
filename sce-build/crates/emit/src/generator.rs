@@ -26,9 +26,10 @@ pub use crate::machine_unit::{
 pub(crate) use crate::mesh_route::mesh_templates_exist_for;
 use crate::model::SCXMLModel;
 use crate::run_time_templates::TemplateFile;
-use crate::template_lexing::Syntax;
+use crate::template_lexing::{with_routes, Route, Syntax};
 use crate::template_names::transition_function_template;
 use minijinja::Environment;
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -8137,17 +8138,24 @@ pub fn register_template_in(
 /// filter.
 fn install_rewrite_filters(env: &mut Environment<'_>, syntax: Syntax) {
     env.add_filter(crate::comment_text::FILTER, crate::comment_text::filter);
-    env.add_filter(
-        crate::comment_text::DIRECTIVE_GUARD,
-        crate::comment_text::directive_guard,
-    );
+    env.add_filter(crate::comment_text::DIRECTIVE_GUARD, |value: String| {
+        crate::comment_text::directive_guard(value).map_err(refused_value)
+    });
     // Same door, second class of place. A value landing in a COMMENT is
     // encoded for the comment; a value landing in a STRING LITERAL is escaped
     // for the literal, or guarded where the literal is raw and admits no
     // escape. The two never overlap — a character is in one class or the
     // other — so the passes compose and order does not matter.
     crate::filters::register_literal_escaper(env, syntax);
-    env.add_filter(crate::literal_text::GUARD, crate::literal_text::guard);
+    env.add_filter(crate::literal_text::GUARD, |value: String| {
+        crate::literal_text::guard(value).map_err(refused_value)
+    });
+}
+
+/// What a filter the rewrite writes says of a value it refuses, as the error of
+/// the render that wrote the value.
+fn refused_value(said: String) -> minijinja::Error {
+    minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, said)
 }
 
 /// Every rewritten template text this process has produced, by the syntax
@@ -8158,16 +8166,23 @@ type RewrittenTemplates = HashMap<Syntax, HashMap<String, Arc<str>>>;
 /// value written into a comment encoded for the comment, every value written
 /// into a string literal escaped or guarded for it.
 ///
-/// Computed once per process for each text and syntax. The rewrite is a
-/// function of those two alone — the property [`register_template`]'s own
-/// paragraph rests on — and it is the costly part of loading a template, which
-/// reads every character of it. `generate-w3c` builds a
-/// fresh environment for each of its 202 documents, and `forge_conformance`
-/// one for each of its compiles, so recomputing it paid that cost once per
-/// document for text that had not changed. Measured 2026-09-24 with a debug
-/// `sce-codegen` on one tree: `generate-w3c -l rust` took 800s before this
-/// and [`load_templates`] reading on demand, and 35s after, writing the same
-/// bytes.
+/// Which values are routed, and through what, is read while the generator is
+/// built, for every template it compiles in
+/// ([`crate::template_registry::routes_of`]): it is a function of the text and
+/// the syntax alone — the property [`register_template`]'s own paragraph rests on
+/// — and the costly part of loading a template, which reads every character of it.
+/// Read by each run, it was 128 of the 170 ms of processor time a generation of
+/// one document took (measured 2026-12-31, docs/adr/0097, the amendment of that
+/// day). A text the generator was not built with, a template edited in a checkout
+/// since or one a caller hands over, is read here.
+///
+/// The text is written once per process for each template and syntax.
+/// `generate-w3c` builds a fresh environment for each of its 202 documents, and
+/// `forge_conformance` one for each of its compiles, so recomputing it paid that
+/// cost once per document for text that had not changed. Measured 2026-09-24 with
+/// a debug `sce-codegen` on one tree: `generate-w3c -l rust` took 800s before
+/// this and [`load_templates`] reading on demand, and 35s after, writing the
+/// same bytes.
 fn rewritten_template(
     name: &str,
     content: &str,
@@ -8185,20 +8200,25 @@ fn rewritten_template(
         return Ok(text);
     }
 
-    let encoded = crate::literal_text::encode_template(content, syntax).map_err(|sites| {
-        minijinja::Error::new(
-            minijinja::ErrorKind::InvalidOperation,
-            format!(
-                "{name} writes a value into a raw string literal:\n  {}",
-                sites
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect::<Vec<_>>()
-                    .join("\n  ")
-            ),
-        )
-    })?;
-    let text: Arc<str> = Arc::from(encoded.as_ref());
+    let routes: Cow<'_, [Route]> = match crate::template_registry::routes_of(content, syntax) {
+        Some(routes) => Cow::Borrowed(routes),
+        None => crate::literal_text::template_routes(content, syntax)
+            .map(Cow::Owned)
+            .map_err(|sites| {
+                minijinja::Error::new(
+                    minijinja::ErrorKind::InvalidOperation,
+                    format!(
+                        "{name} writes a value into a raw string literal:\n  {}",
+                        sites
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect::<Vec<_>>()
+                            .join("\n  ")
+                    ),
+                )
+            })?,
+    };
+    let text: Arc<str> = Arc::from(with_routes(content, &routes).as_ref());
     memo.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .entry(syntax)
@@ -8645,6 +8665,33 @@ mod tests {
             .render(minijinja::context! { e => "a*/int b;/*", flag => false })
             .expect("renders");
         assert_eq!(out, "/* expr=\"a*\\x2Fint b;/\\x2A\" */\n/* [] */");
+    }
+
+    /// A template edited since the generator was built is read as it stands: no
+    /// routes were compiled in for its text, and the value the edit writes into a
+    /// comment is encoded for it all the same, beside those that were there.
+    #[test]
+    fn a_template_the_generator_was_not_built_with_is_read_as_it_stands() {
+        let (name, built_with) = crate::template_registry::EMBEDDED_TEMPLATES
+            .iter()
+            .copied()
+            .find(|(name, _)| *name == "rust/state_machine.rs.jinja2")
+            .expect("the template of a Rust machine");
+        let known = crate::template_registry::routes_of(built_with, Syntax::Rust)
+            .expect("the routes compiled in");
+        assert!(!known.is_empty(), "{name} writes values that are routed");
+
+        let edited = format!("{built_with}// {{{{ added }}}}\n");
+        assert_eq!(
+            crate::template_registry::routes_of(&edited, Syntax::Rust),
+            None
+        );
+        let written = rewritten_template(name, &edited, Syntax::Rust).expect("it is accepted");
+        let before = rewritten_template(name, built_with, Syntax::Rust).expect("it is accepted");
+        assert_eq!(
+            written.strip_prefix(&*before),
+            Some("// {{ (added) | comment_text }}\n")
+        );
     }
 
     /// A value in a Go `//line` directive reaches the compiler as written,

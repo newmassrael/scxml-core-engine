@@ -17,12 +17,32 @@
 //! missing from the list was invisible to every gate the project had.
 
 use crate::generator::Language;
+use crate::language::SHARED_MACRO_PREFIX;
+use crate::template_lexing::{Route, Syntax};
 
 include!(concat!(env!("OUT_DIR"), "/embedded_templates.rs"));
 
-/// Cross-backend macro directory, shared by every language and
-/// therefore addressed by the same name from every scope.
-const SHARED_MACRO_PREFIX: &str = "_macros/";
+// `TEMPLATE_ROUTES`: for each of `EMBEDDED_TEMPLATES`, in their order, the routes
+// of its text (`literal_text::template_routes`) in each syntax a loader reads it
+// in, read by the build script. A syntax its text is refused in has no row.
+include!(concat!(env!("OUT_DIR"), "/template_routes.rs"));
+
+/// The routes of `text` read in `syntax`, where it is a template compiled in:
+/// what [`crate::literal_text::template_routes`] answers of it, without the
+/// reading. `None` for any other text, which is to be read.
+///
+/// Asked by the text and not by a name: a run reads the templates of a checkout,
+/// where one may have been edited since the generator was built, and each loader
+/// names a template by its own scope.
+pub(crate) fn routes_of(text: &str, syntax: Syntax) -> Option<&'static [Route]> {
+    EMBEDDED_TEMPLATES
+        .iter()
+        .zip(TEMPLATE_ROUTES)
+        .filter(|((_, built_with), _)| *built_with == text)
+        .flat_map(|(_, routes)| routes.iter())
+        .find(|(read_in, _)| *read_in == syntax)
+        .map(|(_, routes)| *routes)
+}
 
 /// The compiled-in templates a loader scoped to `subdir` reads, a directory
 /// named by its path under the template tree's root (`""` for the root),
@@ -306,6 +326,33 @@ mod tests {
                     panic!("{language:?} failed to render from the embedded registry: {e}")
                 });
         }
+    }
+
+    /// The routes the build script wrote are those a reading of the template finds,
+    /// for every template in the scope of every backend, and none of them is left
+    /// to be read by a run. Turns red when the script reads another text or
+    /// another syntax than a loader does, or leaves a template out.
+    #[test]
+    fn the_routes_the_build_wrote_are_those_a_reading_finds() {
+        assert_eq!(
+            TEMPLATE_ROUTES.len(),
+            EMBEDDED_TEMPLATES.len(),
+            "a row for each template"
+        );
+        let mut routed = 0usize;
+        for &language in Language::ALL {
+            for (name, text) in embedded_templates_for(language) {
+                let syntax = Syntax::of_template(name, language);
+                let read = crate::literal_text::template_routes(text, syntax);
+                assert_eq!(
+                    routes_of(text, syntax),
+                    read.as_deref().ok(),
+                    "{name} in the scope of {language:?}"
+                );
+                routed += read.map_or(0, |routes| routes.len());
+            }
+        }
+        assert!(routed > 1000, "the templates write {routed} routed values");
     }
 
     /// The embedded set and the filesystem set agree, name for name.

@@ -98,8 +98,11 @@
 
 use std::borrow::Cow;
 
-use crate::template_lexing::{
-    applies_last_to_the_whole_value, interpolations, with_routes, Class, Interpolation, Syntax,
+// By `super`, since the emitter's build script compiles this file as a module
+// of its own beside the lexing (`literal_text::template_routes`).
+use super::template_lexing::{
+    applies_last_to_the_whole_value, interpolations, routes_at, with_routes, Class, Interpolation,
+    Syntax,
 };
 
 /// The name the filter is registered under, and the one the rewrite writes.
@@ -110,7 +113,8 @@ pub const FILTER: &str = "comment_text";
 /// through [`directive_guard`]. Borrowed and unchanged when there is none
 /// ([`with_routes`]).
 pub fn encode_template_comments(template: &str, syntax: Syntax) -> Cow<'_, str> {
-    with_routes(template, &routes(&interpolations(template, syntax)))
+    let sites = routes(&interpolations(template, syntax));
+    with_routes(template, &routes_at(template, &sites))
 }
 
 /// The `sites` of a template this pass routes, each with the filter it is
@@ -201,16 +205,14 @@ pub const DIRECTIVE_GUARD: &str = "directive_text";
 /// comment has no delimiter to close and Go splices no lines. A line break is
 /// the one character that ends the directive, and nothing inside it can
 /// escape one, so the only answer left is to say so, at the document that
-/// carries it.
-pub fn directive_guard(value: String) -> Result<String, minijinja::Error> {
+/// carries it. The door that registers the filter makes the refusal the
+/// template engine's.
+pub fn directive_guard(value: String) -> Result<String, String> {
     if value.contains(['\n', '\r']) {
-        return Err(minijinja::Error::new(
-            minijinja::ErrorKind::InvalidOperation,
-            format!(
-                "a value written into a toolchain directive contains a line break, \
-                 which ends the directive, and a directive admits no escape for it: \
-                 {value:?}"
-            ),
+        return Err(format!(
+            "a value written into a toolchain directive contains a line break, \
+             which ends the directive, and a directive admits no escape for it: \
+             {value:?}"
         ));
     }
     Ok(value)

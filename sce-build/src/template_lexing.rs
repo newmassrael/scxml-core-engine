@@ -48,9 +48,10 @@
 //! once rendered, so no reading of its text can call it one. Such a macro
 //! encodes its values itself.
 //!
-//! The build script compiles this file too, by its path
-//! ([`crate::template_names`]), so its code names nothing else of the crate but
-//! `language.rs`, which the build script compiles beside it.
+//! The build scripts of the core and of the emitter compile this file too, by its
+//! path ([`crate::template_names`], [`crate::literal_text::template_routes`]), so
+//! its code names nothing else of the crate but `language.rs`, which each
+//! compiles beside it.
 
 use std::borrow::Cow;
 
@@ -439,26 +440,62 @@ pub fn routed_through(tag: &str, filter: &str) -> String {
     )
 }
 
-/// `template` with the tag at each of `sites` routed through the filter beside
-/// it ([`routed_through`]), the sites in the order of their places. Borrowed
-/// and unchanged when there is none.
+/// One value a template writes, and the filter it is to be written through: its
+/// tag, by the byte the opening `{{` begins at and the byte after the closing
+/// `}}`.
+///
+/// Bytes, where an [`Interpolation`] counts characters: a text is cut at a byte
+/// without being read, and the build script writes the routes of every template
+/// it compiles in, so that a run cuts each template and reads none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Route {
+    pub start: usize,
+    pub end: usize,
+    pub filter: &'static str,
+}
+
+/// The routes of `sites`, places of `template` each with its filter.
+pub fn routes_at(template: &str, sites: &[(Interpolation, &'static str)]) -> Vec<Route> {
+    if sites.is_empty() {
+        return Vec::new();
+    }
+    let bytes: Vec<usize> = template
+        .char_indices()
+        .map(|(byte, _)| byte)
+        .chain([template.len()])
+        .collect();
+    sites
+        .iter()
+        .map(|(site, filter)| Route {
+            start: bytes[site.start],
+            end: bytes[site.end],
+            filter,
+        })
+        .collect()
+}
+
+/// `template` with the tag of each of `routes` routed through its filter
+/// ([`routed_through`]), the routes in the order of their places. Borrowed and
+/// unchanged when there is none.
 ///
 /// No newline is added and each tag keeps its whitespace control, so the
 /// rendered layout is the template's and a template error still names the line
 /// its author wrote.
-pub fn with_routes<'a>(template: &'a str, sites: &[(Interpolation, &'static str)]) -> Cow<'a, str> {
-    if sites.is_empty() {
+pub fn with_routes<'a>(template: &'a str, routes: &[Route]) -> Cow<'a, str> {
+    if routes.is_empty() {
         return Cow::Borrowed(template);
     }
-    let chars: Vec<char> = template.chars().collect();
-    let mut out = String::with_capacity(template.len() + sites.len() * 24);
+    let mut out = String::with_capacity(template.len() + routes.len() * 24);
     let mut at = 0usize;
-    for (site, filter) in sites {
-        out.extend(&chars[at..site.start]);
-        out.push_str(&routed_through(&site.tag, filter));
-        at = site.end;
+    for route in routes {
+        out.push_str(&template[at..route.start]);
+        out.push_str(&routed_through(
+            &template[route.start..route.end],
+            route.filter,
+        ));
+        at = route.end;
     }
-    out.extend(&chars[at..]);
+    out.push_str(&template[at..]);
     Cow::Owned(out)
 }
 

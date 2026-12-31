@@ -1872,6 +1872,35 @@ A golden no row of the test names was refreshed by nothing and failed nothing; i
 
 *Rollback*: revert. The goldens are compared by `forge_conformance` again, beside the cases that compile them.
 
+## Amendment (2026-12-31): the values a template encodes are found while the generator is built
+
+The amendment of 2026-12-26 left each run the reading that finds which values of a template are written into a comment
+or a literal. A generation is a process of its own, so each paid it again. Measured 2026-12-31 on the script of
+`sce-rust-scenarios`, 303 generations: one document in a process of its own took 170 ms of processor time and 128 of
+them went into that reading, of the 17 templates the document renders. A run reads a template when a render first names
+it, so there was no template left that a run read and did not ask for.
+
+- **The routes are compiled in, and the encoded text is not.** `sce-build/crates/emit/build.rs` reads every template in
+  each syntax a loader reads it in, and writes beside the registry the places it found, as bytes of the text, with the
+  filter of each. A run cuts the text at those bytes. The reason the encoded text stays out is the one the amendment of
+  2026-12-26 gives: a second copy of the tree in every binary that links the generator.
+- **There is one reading.** The build script compiles `template_lexing.rs`, `comment_text.rs`, `literal_text.rs` and
+  `language.rs` of the core by their paths, so what it writes is what a run would find. The two guards among them say
+  what they refuse as a text, and the door that registers them as filters makes it the template engine's error.
+- **A text is known by itself and not by its name.** A run reads the templates of the checkout, where one may have been
+  edited since the generator was built. Its text then equals none compiled in, and it is read as before.
+- **A refused template is refused by the run that loads it.** One that writes a value into a raw literal has no routes
+  for that syntax, so the run reads it and names the template and its lines.
+- **What holds it.** `the_routes_the_build_wrote_are_those_a_reading_finds` in `template_registry.rs` of the emitter
+  reads every template in the scope of every backend again and compares;
+  `a_template_the_generator_was_not_built_with_is_read_as_it_stands` in its `generator.rs` holds the other way.
+
+Measured the same way after it: that document takes 60 ms of processor time, 1 of them for the cuts, and the 303
+generations take 63 s of it where they took 100 s, into files of the same names and sizes. The machine was shared at
+both readings. No golden of `tests/forge/expected` moved.
+
+*Rollback*: revert, and each run reads its templates again.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and

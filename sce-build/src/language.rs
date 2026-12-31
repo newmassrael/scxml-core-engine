@@ -4,8 +4,9 @@
 //! The languages the generator emits, their names, and which templates of the
 //! tree are whose.
 //!
-//! The build script compiles this file too, by its path, for what it reads off
-//! the templates (`template_names`), and so does the test that holds a new
+//! The build scripts of the core and of the emitter compile this file too, by its
+//! path, for what they read off the templates (`template_names`,
+//! `literal_text::template_routes`), and so does the test that holds a new
 //! backend to be decided at every site
 //! (`a_backend_is_decided_at_every_site_and_listed_once` of
 //! `sce-repository-tests`), so it names nothing else of the crate.
@@ -27,6 +28,10 @@ pub enum Language {
     C11,
     Swift,
 }
+
+/// The directory of the macros every backend's templates share, under the root of
+/// the template tree. Every loader reads it by this name, whatever its own scope.
+pub const SHARED_MACRO_PREFIX: &str = "_macros/";
 
 impl Language {
     /// Every backend, in the canonical order used wherever a run spans
@@ -70,6 +75,18 @@ impl Language {
             Language::C11 => "",
             Language::Swift => "swift",
         }
+    }
+
+    /// Whether the loader of this language's templates reads `template`, a path
+    /// under the root of the tree: those of [`Self::template_subdir`], and the
+    /// macros every backend shares.
+    pub fn loads_template(self, template: &str) -> bool {
+        let scope = self.template_subdir();
+        scope.is_empty()
+            || template.starts_with(SHARED_MACRO_PREFIX)
+            || template
+                .strip_prefix(scope)
+                .is_some_and(|rest| rest.starts_with('/'))
     }
 
     /// The identifier [`FromStr`](std::str::FromStr) accepts for this
