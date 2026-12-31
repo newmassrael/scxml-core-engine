@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, the amendment of 2026-12-31: a desk that holds the view
+     label_desk_tasks for each person, which it reads by the labels it names. It is
+     given five tasks, and person 1 views the first project and everyone the
+     second. So the tasks person 2 may not read have labels too, and a page of its
+     own may tell nothing of them: not by a row, not by which list of a label is the
+     shorter, and not by the key of the last row looked at. The self-composition
+     changes what a person may not read in one copy, and finds every page the person
+     reads the same. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="empty" datamodel="sce-static" name="label_desk">
+  <sce:import kind="event-schema" src="label_desk_filled.scxml" as="Filled"/>
+  <sce:import kind="event-schema" src="label_desk_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="view_desk_tuple.scxml" as="Tuple"/>
+  <sce:import kind="event-schema" src="view_pages_row.scxml" as="Row"/>
+  <sce:import kind="view" src="label_desk_tasks.scxml" as="Labelled"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint8, record:Task&gt;[label_tasks=5]"/>
+    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[pages_tuples=4]"/>
+    <data id="ours" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="1"/>
+      <sce:set name="relation" expr="'viewer'"/>
+      <sce:set name="subject_type" expr="'person'"/>
+      <sce:set name="subject_id" expr="1"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="open" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="2"/>
+      <sce:set name="relation" expr="'viewer'"/>
+      <sce:set name="subject_type" expr="'everyone'"/>
+      <sce:set name="subject_id" expr="0"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="labelled" sce:view="Labelled">
+      <sce:bind table="tasks" expr="tasks"/>
+      <sce:bind view="Access" table="tuples" expr="tuples"/>
+    </data>
+  </datamodel>
+  <state id="empty">
+    <transition event="desk.filled" target="filled">
+      <sce:put target="tuples" key="ours"/>
+      <sce:put target="tuples" key="open"/>
+      <foreach array="_event.data.tasks" item="each">
+        <sce:put target="tasks" key="each.number" expr="each"/>
+      </foreach>
+    </transition>
+  </state>
+  <state id="filled"/>
+</scxml>

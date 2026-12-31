@@ -15,10 +15,12 @@
 //! values `a` of its parameters too, in their order, or `<<>>` for the query
 //! that selects none, `View_<id>_Page(d, v, a, after, limit)` is a page, and
 //! `View_<id>_Same(d, e, v)` says that every page two data give the viewer is
-//! one. Each table is read from the variable the machine binds to
-//! it, in the form of the evaluator's input; a view the plan reads is written
-//! under its alias, and a document of relations as the least fixed point of
-//! each stratum of its rules.
+//! one. A page of a view searched by the members of a JSON object is of the rows
+//! its other parameters select, and the object asked for says which of them it
+//! looks at and shows (the amendment of 2026-12-31, B2). Each table is read from
+//! the variable the machine binds to it, in the form of the evaluator's input; a
+//! view the plan reads is written under its alias, and a document of relations as
+//! the least fixed point of each stratum of its rules.
 //!
 //! Beside the value it writes what a self-composition holds fixed and what it
 //! changes ([`super::self_composed`]): `View_<id>_Vis(d, v)`, what the viewer
@@ -545,22 +547,27 @@ impl Writer<'_> {
 
     /// The rows `body` gives at the operator `at` of `query`, or, where the conjunct of
     /// a parameter was read over them, those its value selects: the query with the
-    /// values `a` in place (docs/adr/0194, D3), and every row where `a` is `<<>>`.
+    /// values `a` in place (docs/adr/0194, D3), and every row where `a` is `<<>>`. The
+    /// object of a search selects none here: what it says is of a page
+    /// ([`Self::page_of`]).
     fn selected(&self, query: &Query, at: usize, body: String) -> Result<String, String> {
         let conjuncts = query
             .parameters
             .iter()
             .enumerate()
             .filter(|(_, parameter)| parameter.at == at)
-            .map(|(place, parameter)| {
-                let comparison = match parameter.test {
-                    Test::Contains => return Err(unsearched(parameter)),
-                    Test::Compared(BinaryOp::Eq) => "VwEq",
-                    Test::Compared(BinaryOp::Lt) => "VwLt",
-                    Test::Compared(BinaryOp::Le) => "VwLe",
-                    Test::Compared(BinaryOp::Gt) => "VwGt",
-                    Test::Compared(BinaryOp::Ge) => "VwGe",
-                    Test::Compared(other) => {
+            .filter_map(|(place, parameter)| match parameter.test {
+                Test::Contains => None,
+                Test::Compared(op) => Some((place, parameter, op)),
+            })
+            .map(|(place, parameter, op)| {
+                let comparison = match op {
+                    BinaryOp::Eq => "VwEq",
+                    BinaryOp::Lt => "VwLt",
+                    BinaryOp::Le => "VwLe",
+                    BinaryOp::Gt => "VwGt",
+                    BinaryOp::Ge => "VwGe",
+                    other => {
                         return Err(format!(
                             "the parameter {} stands against its column by {other:?}, which is \
                              neither a lookup nor a bound (docs/adr/0194, D2)",
@@ -622,9 +629,15 @@ impl Writer<'_> {
             sequence(&after)
         ));
         let rows = self.named(plan, query, name)?;
+        let read = self.page_of(plan, query, page, &rows, &flags, name)?;
         let parts = record_of(&page.record)?
             .iter()
             .map(|(field, _)| match field.as_str() {
+                "total" if page.examines.is_some() => Err(format!(
+                    "the page of {} declares the total of a search, which no read counts \
+                     (docs/adr/0194, the amendment of 2026-12-31, B2)",
+                    plan.view
+                )),
                 "rows" | "total" | "next" => Ok(format!("<<{}, p.{field}>>", tla_string(field))),
                 other => Err(format!(
                     "the page of {} declares {other}, which no page holds",
@@ -638,10 +651,8 @@ impl Writer<'_> {
         ));
         self.line(&format!(
             "{name}_Page(d, v{given}, after, limit) ==\n    \
-             LET p == VwPage({rows}, {name}_SeekKey, {flags},\n                    \
-             after, limit, {}, {name}_Result, {name}_After)\n    \
+             LET p == {read}\n    \
              IN VwRecord({})\n",
-            page.bound,
             sequence(&parts)
         ));
         self.line(&format!(
@@ -664,6 +675,54 @@ impl Writer<'_> {
         ));
         self.out.paged = true;
         Ok(())
+    }
+
+    /// The page of `rows`, the rows of a binding: as the bound and the limit cut them,
+    /// or, where a parameter searches the members of a JSON object, as a read of the
+    /// object it names looks at them (docs/adr/0194, D4, and the amendment of
+    /// 2026-12-31, B2).
+    fn page_of(
+        &mut self,
+        plan: &Plan,
+        query: &Query,
+        page: &Page,
+        rows: &str,
+        flags: &str,
+        name: &str,
+    ) -> Result<String, String> {
+        let search = query
+            .parameters
+            .iter()
+            .enumerate()
+            .find(|(_, parameter)| parameter.test == Test::Contains);
+        let bound = page.bound;
+        match (search, page.examines) {
+            (None, None) => Ok(format!(
+                "VwPage({rows}, {name}_SeekKey, {flags},\n                    \
+                 after, limit, {bound}, {name}_Result, {name}_After)"
+            )),
+            (Some((place, search)), Some(examines)) => {
+                self.line(&format!(
+                    "\\* The object of a row whose members the parameter {} names (docs/adr/0194,\n\
+                     \\* the amendment of 2026-12-31, B1).\n\
+                     {name}_Object(row) == VwAt(row, {})",
+                    search.name,
+                    tla_string(&search.carried)
+                ));
+                Ok(format!(
+                    "VwSearchPage({rows}, {name}_SeekKey, {flags},\n                    \
+                     {name}_Object, a[{}], after, limit, {bound}, {examines}, {name}_Result, \
+                     {name}_After)",
+                    place + 1
+                ))
+            }
+            _ => Err(format!(
+                "{} searches the members of a JSON object and states no bound of the rows a read \
+                 looks at, or states one and searches none (docs/adr/0194, the amendment of \
+                 2026-12-31, B2)",
+                plan.view
+            )),
+        }
     }
 
     /// The rows of a binding the viewer `v` is shown: those of the output of `query`, or
@@ -714,18 +773,23 @@ impl Writer<'_> {
         let mut places = Vec::new();
         for (place, parameter) in query.parameters.iter().enumerate() {
             let of = format!("{name}_Values{}", place + 1);
-            let (least, optional) = least_of(parameter, &plan.records)?;
-            let drawn = match parameter.test {
-                Test::Contains => return Err(unsearched(parameter)),
-                Test::Compared(BinaryOp::Eq) => "VwAsked",
-                Test::Compared(_) => "VwBounds",
+            let (drawn, by, absent) = match parameter.test {
+                Test::Contains => ("VwSearched", members_of(parameter)?.to_string(), ""),
+                Test::Compared(op) => {
+                    let (least, optional) = least_of(parameter, &plan.records)?;
+                    let drawn = match op {
+                        BinaryOp::Eq => "VwAsked",
+                        _ => "VwBounds",
+                    };
+                    let absent = if optional { " \\cup {VwAbsent}" } else { "" };
+                    (drawn, least, absent)
+                }
             };
-            let absent = if optional { " \\cup {VwAbsent}" } else { "" };
             self.line(&format!(
                 "\\* What the parameter {} is read with.\n\
                  {of}(d, e) ==\n    \
                  LET rows == UNION {{VwRange({name}_{at}(x, w, <<>>)) : x \\in {{d, e}}, w \\in Viewers}}\n    \
-                 IN {drawn}({{{column} : row \\in rows}}, {least}){absent}",
+                 IN {drawn}({{{column} : row \\in rows}}, {by}){absent}",
                 parameter.name,
                 at = parameter.at,
                 column = expr(&parameter.column, "row")?,
@@ -1266,14 +1330,16 @@ fn arguments(query: &Query) -> &'static str {
     }
 }
 
-/// Why the search `parameter` of the members of a JSON object has no page in the
-/// model.
-fn unsearched(parameter: &Parameter) -> String {
-    format!(
-        "the parameter {} searches the members of a JSON object by `contains`, of which the \
-         model has no page yet (docs/adr/0194, the amendment of 2026-12-31, B7)",
-        parameter.name
-    )
+/// The most members of an object the search `parameter` is read with.
+fn members_of(parameter: &Parameter) -> Result<usize, String> {
+    match parameter.ty {
+        Type::JsonObject { members, .. } => Ok(members),
+        _ => Err(format!(
+            "the parameter {} is searched for by a value that is no JSON object (docs/adr/0194, \
+             the amendment of 2026-12-31, B1)",
+            parameter.name
+        )),
+    }
 }
 
 /// That each of `parameters` stands against one column, once (docs/adr/0194, D2): the

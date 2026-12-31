@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, the amendment of 2026-12-31: the tasks a person may view that
+     have every label a read names, the last first, a row at a time, of at most two
+     looked at. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="label_desk_tasks">
+  <sce:import kind="event-schema" src="label_desk_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="view_pages_row.scxml" as="Row"/>
+  <sce:import kind="event-schema" src="view_pages_after.scxml" as="After"/>
+  <sce:import kind="event-schema" src="label_desk_page.scxml" as="Page"/>
+  <sce:import kind="view" src="view_pages_access.scxml" as="Access"/>
+  <sce:viewer of="person"/>
+  <sce:param name="labels" type="json_object[32, depth 2, members 2]"/>
+  <sce:table name="tasks" type="map&lt;uint8, record:Task&gt;[label_tasks=5]">
+    <sce:visible relations="Access" relation="viewer" object="row.project"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:where cond="contains(t.row.labels, $labels)"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+    </sce:select>
+    <sce:order by="task desc"/>
+  </sce:query>
+  <sce:result type="record:Row" key="task" bound="label_rows=1"/>
+  <sce:page type="record:Page" after="record:After" examines="label_examined=2"/>
+</scxml>

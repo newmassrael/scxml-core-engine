@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, the amendment of 2026-12-31: the tasks the desk is given. Of the
+     first five, the third is hidden from person 2, and has the label `b`: for that
+     person fewer tasks have `b` than `a`, and with the hidden one as many, so a
+     read of both that counted it would look at the tasks that have `a` and tell of
+     it by where it ends. Of the others, one label is null for some and a list for
+     others, and one task has none. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="label_desk_exploration">
+  <sce:machine src="label_desk.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="desk.filled">
+      <sce:value>{"tasks": [{"number": 1, "project": 2, "labels": {"a": 1, "b": 1}}, {"number": 2, "project": 2, "labels": {"b": 1}}, {"number": 3, "project": 1, "labels": {"b": 1}}, {"number": 4, "project": 2, "labels": {"a": 1}}, {"number": 5, "project": 2, "labels": {"a": 1}}]}</sce:value>
+      <sce:value>{"tasks": [{"number": 1, "project": 1, "labels": {"a": null}}, {"number": 2, "project": 2, "labels": {}}, {"number": 3, "project": 1, "labels": {"a": [1, 2]}}, {"number": 4, "project": 2, "labels": {"a": null}}, {"number": 5, "project": 2, "labels": {"a": [1, 2], "b": null}}]}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

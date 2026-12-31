@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A task of the desk of docs/adr/0194, the amendment of 2026-12-31: the project
+     it is of, and the labels whoever wrote it gave it. Its number is the key the
+     desk holds it at. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="label_desk_task"
+       sce:event-name="labels.task">
+  <datamodel>
+    <data id="number" sce:type="uint8" sce:direction="in"/>
+    <data id="project" sce:type="uint8" sce:direction="in"/>
+    <data id="labels" sce:type="json_object[32, depth 2, members 2]" sce:direction="in"/>
+  </datamodel>
+</scxml>

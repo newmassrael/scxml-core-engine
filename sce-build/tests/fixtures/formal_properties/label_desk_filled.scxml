@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The tasks the desk of docs/adr/0194, the amendment of 2026-12-31, is given at
+     once. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="label_desk_filled"
+       sce:event-name="desk.filled">
+  <sce:import kind="event-schema" src="label_desk_task.scxml" as="Task"/>
+  <datamodel>
+    <data id="tasks" sce:type="list&lt;record:Task&gt;[label_tasks=5]" sce:direction="in"/>
+  </datamodel>
+</scxml>

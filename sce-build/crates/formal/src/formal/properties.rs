@@ -7023,21 +7023,72 @@ mod tests {
     }
 
     /// docs/adr/0194, D9: the statement of a view read by pages is judged as that of
-    /// any other, by the operator that compares every page. Turns red if a machine
+    /// any other, by the operator that compares every page, one searched by the members
+    /// of a JSON object among them (the amendment of 2026-12-31). Turns red if a machine
     /// that holds such a view is refused.
     #[test]
     fn a_statement_of_a_view_read_by_pages_is_judged_on_its_pages() {
-        let written = written_of(
-            "view_pages_properties.scxml",
-            "view_pages_exploration.scxml",
+        for (of, operator) in [
+            ("view_pages", "ViewNoninterference_pages"),
+            ("label_desk", "ViewNoninterference_labelled"),
+        ] {
+            let written = written_of(
+                &format!("{of}_properties.scxml"),
+                &format!("{of}_exploration.scxml"),
+            );
+            let operators: Vec<&str> = written
+                .guarantees
+                .iter()
+                .map(|guarantee| guarantee.operator.as_str())
+                .collect();
+            assert_eq!(operators, [operator]);
+            assert!(written.composed.is_some());
+        }
+    }
+
+    /// docs/adr/0194, the amendment of 2026-12-31, B2 and B5: a page of a view searched
+    /// by the members of a JSON object is asked of every row of its binding, which the
+    /// object selects none of, and is read with each object the labels of the tasks
+    /// make. Turns red if the rows a read looks at are cut to those that have every
+    /// member, since where a read ends is told by the others too; if the object of a
+    /// row is not the column the plan carries; or if the bound of the rows looked at,
+    /// or of the members an object is drawn with, is another.
+    #[test]
+    fn a_view_searched_by_members_is_compared_by_every_object_the_rows_make() {
+        let desk = written_of(
+            "label_desk_properties.scxml",
+            "label_desk_exploration.scxml",
         );
-        let operators: Vec<&str> = written
-            .guarantees
-            .iter()
-            .map(|guarantee| guarantee.operator.as_str())
-            .collect();
-        assert_eq!(operators, ["ViewNoninterference_pages"]);
-        assert!(written.composed.is_some());
+        let (_, pages) = &desk.machine.tables.views[0];
+        assert!(pages.paged);
+        let object = "VwName(row, << \"t\", \"row\", \"labels\" >>)";
+        for written in [
+            format!("\"_param_labels\", {object})"),
+            "View_labelled_Object(row) == VwAt(row, \"_param_labels\")\n".to_string(),
+            "LET p == VwSearchPage(View_labelled_".to_string(),
+            "View_labelled_Object, a[1], after, limit, 1, 2, View_labelled_Result, \
+             View_labelled_After)\n"
+                .to_string(),
+            "IN VwRecord(<< <<\"rows\", p.rows>>, <<\"next\", p.next>> >>)\n".to_string(),
+            format!("IN VwSearched({{{object} : row \\in rows}}, 2)\n"),
+        ] {
+            assert!(
+                pages.text.contains(&written),
+                "missing {written:?} in\n{}",
+                pages.text
+            );
+        }
+        assert!(
+            !pages.text.contains("Asked(row)"),
+            "the object selects no row before the page is read:\n{}",
+            pages.text
+        );
+        let composed = desk.composed.expect("a self-composition");
+        assert!(
+            composed.module.text.contains(&pages.text),
+            "{}",
+            composed.module.text
+        );
     }
 
     /// docs/adr/0151, D7: a statement of a view names it by the alias the

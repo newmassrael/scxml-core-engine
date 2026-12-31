@@ -156,6 +156,14 @@ const REFUSED_BY_EVERY_BACKEND: &[(&str, Refusals, &str)] = &[
          subject of the model of a page (docs/adr/0194, D9) and no tree generates it",
     ),
     (
+        "sce-build/tests/fixtures/formal_properties/label_desk.scxml",
+        HELD_VIEW_WITH_A_VIEWER,
+        "it holds a view with a viewer, searched by the members of a JSON object, which only \
+         the Rust lane lowers and only under the max_viewers a deployment gives (docs/adr/0151, \
+         D8); it is the subject of the model of such a page (docs/adr/0194, the amendment of \
+         2026-12-31) and no tree generates it",
+    ),
+    (
         "sce-build/tests/fixtures/formal_properties/kind_desk.scxml",
         HELD_VIEW_WITH_A_VIEWER,
         "it holds a view whose viewers are of two kinds, which only the Rust lane lowers and \

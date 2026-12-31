@@ -8,7 +8,7 @@ whoever put it, where no document can name them.
 An author of a view read by pages, and a tool that reads the forge AST or runs `sce-codegen view eval`. No document
 accepted before is refused or generated otherwise. The Rust lane, the one that prints a view, prints such a view as the
 circuit that keeps, beside its rows, a list of them for each member some row has: `view_maintenance::Searched` of the
-forge runtime. The formal model refuses such a view by name.
+forge runtime. A statement of noninterference of such a view is judged over every object the members of its rows make.
 
 ## What to do
 

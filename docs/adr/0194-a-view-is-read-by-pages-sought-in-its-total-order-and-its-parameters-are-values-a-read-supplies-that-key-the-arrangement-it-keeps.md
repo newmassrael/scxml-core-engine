@@ -1108,9 +1108,10 @@ change of part; and the count of rows held, which a new anonymous viewer does no
 - Status: the facility is approved by the owner as a consumer's request, and its shape was agreed with the consumer
   before this text: the first level alone, at most 8 members a read, `{}` for every row, no `total`, and a bound on the
   work of a read that may leave a page short of rows. What the text decides beside that is which list a read takes
-  (B2), that the author states the bound (`examines`), and what is kept (B3). Steps 1 to 3 of B7 are
-  built: the document is read and planned, T4 is proved of its walks, and the reference evaluator, the generated cases
-  and the Rust circuit answer its pages, which a machine reads by a statement and answers its clients with. The model refuses such a view by name until its step.
+  (B2), that the author states the bound (`examines`), and what is kept (B3). Its steps (B7) are
+  built: the document is read and planned, T4 is proved of its walks, the reference evaluator, the generated cases and
+  the Rust circuit answer its pages, a machine reads them by a statement and answers its clients with them, and the
+  model compares them. The measurement of step 4 is to be written here.
 - Amends: D2 (a third form of conjunct), D4 (what the page record declares, and what `next` says), D5 (what is kept,
   what a change costs and what a read promises), D9 (the reference, T4 and the model) and D11 (what the codes name
   beside). ADR 0163's amendment of 2026-12-25 made the value (`json_object[B, depth D, members K]`) and
@@ -1222,8 +1223,11 @@ A conjunct `contains(col, $p)`, where `col` is a column of a relation in scope w
 - T4 is proved again for B2's page. Its two facts become: the rows of a list are in the order, which is total; and a
   read whose `limit` and `examines` are at least 1 decides a row while its list has one, so a walk over unchanged
   tables ends.
-- The model's `Page` gains the member lists, by `JsonMember`. The objects asked for are those an exploration names
-  (ADR 0163, V5): an object is drawn from no finite set by itself.
+- The model's page gains the member lists, by `JsonContains` of an object of one member (`VwSearchPage` of
+  `docs/formal/View.tla`). The objects a page is asked with are made of the members the rows have, which the
+  exploration names (ADR 0163, V5), and of one member no row has: none is lost by it, since a member no row has is a
+  list of no row, whatever it is and whatever stands beside it. So the bounds of `$p` in bytes and levels refuse none
+  of them, and a statement that holds of all of them holds of those a document may ask.
 - The cases of the kit draw objects of few names and values, so that lists meet, and hold `{}`, `null`, nested members
   and a number spelled two ways.
 

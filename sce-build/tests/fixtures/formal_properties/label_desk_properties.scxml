@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, the amendment of 2026-12-31: what the desk read by labels
+     promises of what each person reads. LABELS-1, every page a person reads, of any
+     labels it names, after any task and of any length, is the same whatever is in
+     the tables that person may not read. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="label_desk_properties">
+  <sce:machine src="label_desk.scxml"/>
+  <sce:guarantee>
+    <sce:noninterference req="LABELS-1" view="Labelled"/>
+  </sce:guarantee>
+</scxml>

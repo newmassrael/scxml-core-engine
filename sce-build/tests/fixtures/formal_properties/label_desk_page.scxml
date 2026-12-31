@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A page of the desk of docs/adr/0194, the amendment of 2026-12-31: it counts no
+     total. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="label_desk_page"
+       sce:event-name="labels.page">
+  <sce:import kind="event-schema" src="view_pages_row.scxml" as="Row"/>
+  <sce:import kind="event-schema" src="view_pages_after.scxml" as="After"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:Row&gt;[label_rows=1]" sce:direction="in"/>
+    <data id="next" sce:type="optional&lt;record:After&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>
