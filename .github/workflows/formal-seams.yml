@@ -155,20 +155,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The bodies of docs/formal/seams.json in four parts, one job each, spread by the
+  # seconds the manifest weighs each with (`shard_units` in
+  # sce-build/crates/formal/src/formal/seams.rs);
+  # `the_parts_of_the_seams_lane_are_even_and_hold_every_body_once` in
+  # sce-build/tests/workflow_trigger_coverage.rs holds them. Four is the fewest parts none
+  # of which is longer than the heaviest body, which no plan can split.
   formal-seams:
-    name: Formal Seams
+    name: Formal Seams (part ${{ matrix.shard }} of 4)
     runs-on: ubuntu-24.04
-    # Three times the judge's 1400 s on a build machine, for a hosted runner's
-    # slower core and the builds ahead of it, until the lane has runs to measure.
-    # Raised from 90 on 2026-12-24: the last 14 runs of main were cut there, a verdict
-    # lost rather than a red, and no run says what the job takes.
-    # The first run that ends sets the figure.
-    timeout-minutes: 240
+    # Twice the longest part, as `every_job_declares_how_long_it_may_run` in
+    # sce-repository-tests/tests/ci_supersession_policy.rs asks of a job of 20 minutes or
+    # more. The part is the body CopyingLinkTx alone, 55 and 63 minutes in the two runs
+    # that judged every body in one job (2026-12-28), beside about six of builds; the
+    # lane's own runs in parts are to set it.
+    timeout-minutes: 140
     # `packages: read` pulls the gate's image
     # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:
       contents: read
       packages: read
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
 
     steps:
       - name: Checkout Repository
@@ -211,6 +222,7 @@ jobs:
       - name: Formal seams gate
         env:
           SCE_GATE_NO_FAIL_FAST: "1"
+          SCE_FORMAL_SEAMS_SHARD: ${{ matrix.shard }}/4
         run: scripts/gate formal-seams
 
       # What the compile cache answered of this job, and what it could not

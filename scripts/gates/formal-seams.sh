@@ -51,6 +51,21 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+# In parts (docs/adr/0120, D3; docs/adr/0170, "Amended 2026-12-31"): when
+# SCE_FORMAL_SEAMS_SHARD names `k/N`, as the lane's jobs do, the k-th part of the
+# bodies, spread by the seconds docs/formal/seams.json weighs each with
+# (`shard_units` in sce-build/crates/formal/src/formal/seams.rs, whose rule puts every
+# body in one part). Every part judges the manifest's declaration whole. The two
+# judgements after the bodies are of no body of the manifest, and the last part
+# alone runs them: the heaviest body is the first part's, and the others are filled
+# from there. Unset, every body and both.
+SHARD_ARGS=()
+LAST_PART=1
+if [[ -n "${SCE_FORMAL_SEAMS_SHARD:-}" ]]; then
+    SHARD_ARGS=(--shard "$SCE_FORMAL_SEAMS_SHARD")
+    [[ "${SCE_FORMAL_SEAMS_SHARD%/*}" == "${SCE_FORMAL_SEAMS_SHARD#*/}" ]] || LAST_PART=0
+fi
+
 # `target/debug/sce-codegen` is built by `codegen-build`, which the registry
 # names as this gate's dependency.
 for tool in kani verus cbmc; do
@@ -65,7 +80,8 @@ done
 
 part_bodies() {
     local status=0
-    target/debug/sce-codegen formal seams --manifest docs/formal/seams.json || status=$?
+    target/debug/sce-codegen formal seams --manifest docs/formal/seams.json \
+        ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"} || status=$?
     sce_gate_judge_ran "$status" "no Kani, Verus or CBMC, or not the Rust release one runs on: scripts/install_rust.sh --declared"
     (( status == 0 )) || sce_gate_fail "a body of a seam is not as docs/formal/seams.json declares it"
 }
@@ -231,4 +247,7 @@ with open(sys.argv[1], "w", encoding="utf-8") as manifest:
     (( lost == 0 )) || sce_gate_fail "$lost of what docs/adr/0238 accepts order step 4 by did not hold (each is above)"
 }
 
-sce_gate_parts bodies pinned_tools deployment
+sce_gate_parts bodies
+if (( LAST_PART )); then
+    sce_gate_parts pinned_tools deployment
+fi

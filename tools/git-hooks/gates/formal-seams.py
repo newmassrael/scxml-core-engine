@@ -22,6 +22,11 @@
     # fetches and unpacks the pinned tool with.
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
+    # One part of the bodies when SCE_FORMAL_SEAMS_SHARD names `k/N`
+    # (`shard_units` in sce-build/crates/formal/src/formal/seams.rs): a body and its
+    # mutants are one unit, weighed by the seconds docs/formal/seams.json gives it.
+    # A plan makes one unit per part (`shard_count`), read from the lane's jobs.
+    "shard_env": "SCE_FORMAL_SEAMS_SHARD",
     # What a verdict reads: the manifest; the judge, its pins and the generator
     # of the harnesses, of the specification, of the contracts all are written
     # from and of the seam's interface; the seam documents and the
@@ -98,7 +103,7 @@
                "four mutants, measured 2026-12-02 on a build machine with Kani, which "
                "the push set's machine need not carry, nor the Verus a pure seam's "
                "body is specified with, nor the CBMC a C11 body is proved by. "
-               "formal-seams.yml runs it on "
+               "formal-seams.yml runs it in four parts on "
                "every change to a body, a seam or its judge.",
     # Not timed as a gate yet: the judge alone took 1400s on a build machine
     # (2026-12-02), one core busy, beside the generator's build of

@@ -3470,6 +3470,64 @@ fn the_seams_lane_is_started_by_every_file_a_judgement_reads() {
     }
 }
 
+/// The lane of the judge of seams runs the bodies of docs/formal/seams.json in as many
+/// parts as its matrix has jobs (docs/adr/0120, D3; docs/adr/0170, "Amended
+/// 2026-12-31"): every body in one part and in no other, each weighed by the time its
+/// judgement took, and no part longer than the heaviest body, which no plan can split.
+/// Turns red if a job names a part of another count than the matrix has, if a body is
+/// declared with no weight, or if the bodies outgrow the parts: the lane then takes one
+/// job more, in its matrix and in the variable it hands the gate.
+#[test]
+fn the_parts_of_the_seams_lane_are_even_and_hold_every_body_once() {
+    const LANE: &str = "formal-seams.yml";
+
+    let root = repo_root();
+    let lane = fs::read_to_string(root.join(".github/workflows").join(LANE))
+        .unwrap_or_else(|e| panic!("read {LANE}: {e}"));
+    let said = |before: &str| -> &str {
+        let mut found = lane
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix(before));
+        match (found.next(), found.next()) {
+            (Some(rest), None) => rest,
+            _ => panic!("{LANE} says `{before}` once"),
+        }
+    };
+    let count: usize = said("SCE_FORMAL_SEAMS_SHARD: ${{ matrix.shard }}/")
+        .parse()
+        .expect("a count of parts");
+    let jobs: Vec<String> = (1..=count).map(|part| part.to_string()).collect();
+    assert_eq!(said("shard: "), format!("[{}]", jobs.join(", ")));
+
+    let text = fs::read_to_string(root.join("docs/formal/seams.json")).expect("the manifest");
+    let manifest = sce_build::formal::seams::parse(&text).expect("a seams manifest");
+    let weights: BTreeMap<String, u64> = manifest
+        .implementations
+        .iter()
+        .zip(sce_build::formal::seams::implementations_of(&manifest))
+        .map(|(entry, implementation)| {
+            let unit = implementation.unit();
+            assert!(entry.contains_key("weight"), "{unit} says no weight");
+            (unit, implementation.weight)
+        })
+        .collect();
+    let parts = sce_build::formal::seams::shard_units(&manifest, count).expect("a plan");
+    let held: Vec<&String> = parts.iter().flatten().collect();
+    assert_eq!(
+        held.iter().copied().collect::<BTreeSet<_>>(),
+        weights.keys().collect::<BTreeSet<_>>()
+    );
+    assert_eq!(held.len(), weights.len(), "a body in two parts: {parts:?}");
+    let heaviest = *weights.values().max().expect("a body is declared");
+    for part in &parts {
+        let load: u64 = part.iter().map(|unit| weights[unit]).sum();
+        assert!(
+            load <= heaviest,
+            "a part of {LANE} weighs {load}, over the heaviest body's {heaviest}: {part:?}"
+        );
+    }
+}
+
 /// The matcher separates the two wildcards, and says so about the exact
 /// pair that produced the hole.
 ///

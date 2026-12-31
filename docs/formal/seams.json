@@ -8,6 +8,7 @@
       "type": "PassThroughLinkTx",
       "file": "backends/rust/link-runtime/src/link_tx_bodies.rs",
       "interface": "crate::generated::link_tx",
+      "weight": 467,
       "mutants": [
         {
           "breaks": "a frame the world dropped is answered sent",
@@ -23,6 +24,7 @@
       "type": "CopyingLinkTx",
       "file": "backends/rust/link-runtime/src/link_tx_bodies.rs",
       "interface": "crate::generated::link_tx",
+      "weight": 3273,
       "mutants": [
         {
           "breaks": "the world is handed the frame staged before, not this one",
@@ -38,6 +40,7 @@
       "type": "BlockingLinkTx",
       "file": "backends/rust/link-runtime/src/link_tx_bodies.rs",
       "interface": "crate::generated::link_tx",
+      "weight": 1260,
       "mutants": [
         {
           "breaks": "a frame every try dropped is answered sent",
@@ -58,6 +61,7 @@
       "type": "LoopbackLinkLend",
       "file": "backends/rust/link-runtime/src/link_lend_bodies.rs",
       "interface": "crate::generated::link_lend",
+      "weight": 36,
       "mutants": [
         {
           "breaks": "a slot the world still reads is returned to the pool",
@@ -88,6 +92,7 @@
       "type": "ShelfStock",
       "file": "backends/rust/seam-conformance/src/stock_bodies.rs",
       "interface": "crate::generated::stock",
+      "weight": 4,
       "mutants": [
         {
           "breaks": "a reservation answers more than was wanted",
@@ -103,6 +108,7 @@
       "type": "RelaySender",
       "file": "backends/rust/seam-conformance/src/sender_bodies.rs",
       "interface": "crate::generated::sender",
+      "weight": 1008,
       "mutants": [
         {
           "breaks": "a send hands the link its frame twice, so the count moves by two",
@@ -123,6 +129,7 @@
       "type": "PrintedLabel",
       "file": "backends/rust/seam-conformance/src/label_bodies.rs",
       "interface": "crate::generated::label",
+      "weight": 2495,
       "mutants": [
         {
           "breaks": "a title is answered empty, shorter than the name it titles",
@@ -138,6 +145,7 @@
       "type": "IssuedBadge",
       "file": "backends/rust/seam-conformance/src/badge_bodies.rs",
       "interface": "crate::generated::badge",
+      "weight": 1333,
       "mutants": [
         {
           "breaks": "the display is handed the name held before, not the one given",
@@ -163,6 +171,7 @@
       "type": "Ruler",
       "file": "backends/rust/seam-conformance/src/measure_bodies.rs",
       "interface": "crate::generated::measure",
+      "weight": 8,
       "mutants": [
         {
           "breaks": "a span is measured from the higher mark down, below zero",
@@ -188,6 +197,7 @@
       "type": "LentTxSlot",
       "file": "backends/rust/seam-conformance/src/tx_slot_bodies.rs",
       "interface": "crate::generated::tx_slot",
+      "weight": 10,
       "mutants": [
         {
           "breaks": "the slot held is the one held before, not the one the pool lent",
@@ -226,6 +236,7 @@
       "include": [
         "backends/c/runtime/include"
       ],
+      "weight": 36,
       "mutants": [
         {
           "breaks": "a reading answers a sample it did not take",
@@ -249,6 +260,7 @@
         "backends/c/forge-runtime/include",
         "backends/c/runtime/include"
       ],
+      "weight": 4,
       "mutants": [
         {
           "breaks": "the world is handed the frame staged before, not this one",
@@ -267,6 +279,7 @@
         "backends/c/forge-runtime/include",
         "backends/c/runtime/include"
       ],
+      "weight": 3,
       "mutants": [
         {
           "breaks": "a slot the world still reads is returned to the pool",
@@ -299,6 +312,7 @@
       "include": [
         "backends/c/runtime/include"
       ],
+      "weight": 3,
       "mutants": [
         {
           "breaks": "the display is handed the name held before, not the one given",

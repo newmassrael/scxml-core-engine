@@ -1537,7 +1537,8 @@ place is. A statechart whose fragment no directory holds cannot be read, which i
 ### 6.5 In this repository
 
 The gate `formal-seams` (`scripts/gates/formal-seams.sh`, `.github/workflows/formal-seams.yml`) installs Kani, Verus
-and CBMC and runs the judge on `docs/formal/seams.json`. It is `ci_only`: no push and no landing runs it, since a
+and CBMC and runs the judge on `docs/formal/seams.json`, the workflow in four parts (section 6.3), so a new body is
+declared there with the `weight` its judgement takes. It is `ci_only`: no push and no landing runs it, since a
 developer's machine need not carry the tools. Hosted CI runs it on each push of `main` whose paths its workflow names,
 and `--ci-owed` names it for a change that reaches it; a red there is repaid by a follow-up commit, as for every gate
 hosted CI audits after landing (docs/adr/0196, D2). A session that wants the verdict before landing runs
