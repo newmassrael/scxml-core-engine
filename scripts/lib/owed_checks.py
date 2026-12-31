@@ -24,6 +24,14 @@ WHAT IS OWED is read of what the commits change and kept in no list:
   - each test file, and each unit test, that names a changed file that is no
     Rust source: a fixture, a template, a script, a page.
 
+A filter is never one that takes no test: a module without tests of its own has
+the whole of its target's unit tests owed, and a target without a test none.
+
+A test that judges what an action of bx.toml derives says so above it
+("// judged-after-derivation: <action>"). Where a changed file is an input of the
+action, its failure is named and refuses nothing: hosted CI judges it on the
+derived tree.
+
 A file that more than MANY test files name is judged by hosted CI's run of the
 whole workspace: which of them the change concerns is in no text. The gates that
 the change reaches are the landing queue's and hosted CI's to run; they are
@@ -87,11 +95,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "tools" / "git-hooks")]
 
+import gate_table  # noqa: E402
 import test_groups  # noqa: E402  (found by the line above)
 
 # More test files than this that name one file say nothing about which of them a
@@ -264,6 +274,68 @@ def test_filters(module, text):
     return out
 
 
+# A test as a source declares one, and the macros that write some. One that is
+# missed only widens what is owed.
+_A_TEST = re.compile(r"^\s*(?:#\[(?:\w+::)*(?:test|rstest|test_case)\b|(?:proptest|quickcheck)!)",
+                     re.M)
+
+# Above a test that judges what an action of bx.toml derives from its inputs
+# (bx.toml, "[land] derive"): where a line changed an input, the test cannot pass
+# before the action has run, which the landing queue does on the candidate it
+# judges and a branch may not. Its failure is named and refuses nothing.
+_AFTER_DERIVATION = re.compile(
+    r"^\s*// judged-after-derivation: ([\w-]+)\s*\n(?:\s*(?://.*|#\[.*\])\n)*\s*fn (\w+)", re.M)
+
+
+def holds_a_test(modules, text_of, chosen):
+    """Whether the filter "chosen" takes a test of the target whose sources are
+    "modules", "text_of" giving the text of one."""
+    for path, module in modules.items():
+        prefix = f"{module.name}::" if module.name else ""
+        if prefix.startswith(chosen):
+            if _A_TEST.search(text_of(path)):
+                return True
+        elif chosen.startswith(prefix):
+            # A module the source declares in its own text.
+            name, text = chosen[len(prefix):].split("::")[0], text_of(path)
+            for declared, _, is_file, _, at in modules_declared(text):
+                if declared == name and not is_file:
+                    end = text.find("\n}", at)
+                    if _A_TEST.search(text[at:end if end >= 0 else len(text)]):
+                        return True
+    return False
+
+
+def widened(tree, checks):
+    """"checks" with each filter that takes no test made the whole of its
+    target's unit tests: what a module without tests of its own changes is told
+    by the tests of those that use it, and no text says which those are. A target
+    that has no test at all owes none; the lint compiles it."""
+    targets = {(package, target): modules for package, target, modules in tree.modules()}
+    out = []
+    for check in checks:
+        modules = targets.get((check.package, check.target)) if check.kind == "test" else None
+        if modules is None or holds_a_test(modules, tree.text, check.filter):
+            out.append(check)
+        elif holds_a_test(modules, tree.text, ""):
+            out.append(check._replace(filter=""))
+    return out
+
+
+def judged_after_derivation(tree, changed, actions, matches):
+    """{name} of the tests that judge what an action derives from a file of
+    "changed": "actions" are those of bx.toml, "matches" says whether a path is
+    one a glob names."""
+    out = set()
+    for _, _, modules in tree.modules():
+        for path in modules:
+            for action, name in _AFTER_DERIVATION.findall(tree.text(path)):
+                inputs = actions.get(action, {}).get("inputs", ())
+                if any(matches(glob, p) for glob in inputs for p in changed):
+                    out.add(name)
+    return out
+
+
 # ── What is owed ────────────────────────────────────────────────────────────
 
 
@@ -292,6 +364,8 @@ class Tree:
         self.stems = collections.Counter(os.path.basename(p).split(".", 1)[0] for p in tracked)
         self._modules = {}
         self._literals = {}
+        # The tests that cannot pass before an action has derived what they read.
+        self.after_derivation = set()
 
     def relative(self, path):
         return os.path.relpath(path, self.root)
@@ -440,7 +514,7 @@ def owed(tree, changed, before=lambda path: ""):
         else:
             checks += readers
     seen, out = set(), []
-    for check in sorted(checks, key=lambda c: (c.kind, c.package, c.target or "", c.filter,
+    for check in sorted(widened(tree, checks), key=lambda c: (c.kind, c.package, c.target or "", c.filter,
                                                REASONS.index(reason(c)))):
         if check[:5] not in seen:
             seen.add(check[:5])
@@ -689,10 +763,13 @@ class Run:
         for program in self.programs:
             if (program["path"], program["name"].replace("-", "_")) != (source, name):
                 continue
-            said = [v for test, v in program["tests"].items() if check.filter in test]
-            if "FAILED" in said:
+            said = {test: v for test, v in program["tests"].items() if check.filter in test}
+            failed = [test for test, v in said.items() if v == "FAILED"]
+            if any(test.rsplit("::", 1)[-1] not in tree.after_derivation for test in failed):
                 return "red"
-            return "green" if said and program["ended"] else None
+            if not (said and program["ended"]):
+                return None
+            return "deferred" if failed else "green"
         return "red" if check.package in self.failed_to_compile and self.exit != 0 else None
 
 
@@ -843,11 +920,11 @@ def report(checks, records, stack=False):
         rows.setdefault(key, []).append(check)
     out, green, total = [], True, 0.0
     for (_, said, path, commit), group in rows.items():
-        green = green and said == "green"
+        green = green and said in ("green", "deferred")
         run = next((r for r in records.runs if r.path == path), None)
         shares = {c.target: records.cost(c) for c in group}.values()
         cpu = run.cpu if run else None if None in shares else sum(shares)
-        if said != "green":
+        if said not in ("green", "deferred"):
             total += cpu or 0
         asks = (f"the lint of {group[0].package}" if group[0].kind == "lint" and said == "none"
                 else command(group))
@@ -855,6 +932,9 @@ def report(checks, records, stack=False):
         causes = sorted({c.cause for c in group})
         more = f" and {len(causes) - 3} more" if len(causes) > 3 else ""
         out.append(f"{'':15}for {', '.join(causes[:3])}{more}")
+        if said == "deferred":
+            out.append(f"{'':15}red only in tests that read what an action of bx.toml derives: "
+                       "hosted CI judges them on the derived tree")
         if run:
             same = "this commit" if commit == records.head else \
                 f"{commit[:12]}, and nothing it reads changed since"
@@ -1027,6 +1107,10 @@ def main(argv):
     changed = names_of(git(root, "diff", "--name-only", "--no-renames", "-z", base, head))
     os.chdir(root)
     tree = Tree(root, test_groups.metadata(), names_of(git(root, "ls-files", "-z")))
+    declared = tomllib.loads(read("bx.toml")) if os.path.isfile("bx.toml") else {}
+    tree.after_derivation = judged_after_derivation(
+        tree, changed, declared.get("actions", {}),
+        lambda glob, path: gate_table.glob_to_regex(glob).match(path))
 
     def before(path):
         try:
@@ -1130,6 +1214,20 @@ def self_test():
 
         def holds(got, want):
             assert got == want, f"{got}\nwhere it should be\n{want}"
+
+        # A filter that would take no test is the whole of the target's tests, and a
+        # target without a test owes none.
+        put("core/src/lib.rs", 'mod plan;\n#[path = "../../shared/bound.rs"]\nmod bound;\n'
+                               '#[cfg(feature = "wide")]\nmod wide;\n#[cfg(test)]\nmod aid;\n')
+        put("core/src/aid.rs", "pub fn helps() {}\n")
+        sources = {"": "core/src/lib.rs", "plan": "core/src/plan.rs",
+                   "plan::checks": "core/src/plan/checks.rs", "aid": "core/src/aid.rs"}
+        modules = {path: Module(name, False, ()) for name, path in sources.items()}
+        for chosen, want in (("", True), ("plan::", True), ("plan::tests::", True),
+                             ("plan::checks::", True), ("aid::", False), ("plan::none::", False)):
+            holds((chosen, holds_a_test(modules, tree.text, chosen)), (chosen, want))
+        helped = owed(tree, ["core/src/aid.rs"])[0]
+        assert [c.filter for c in helped if c.kind == "test"] == [""], helped
 
         lint = ("lint", "probe-core", None, ("probe-core/wide",), "")
         others = ("lint", "probe", None, ("cli",), "")
@@ -1265,6 +1363,29 @@ def self_test():
         gone = ran(8, whole, passed, 101)
         os.remove(gone.path)
         holds(told([ran(1, whole, passed, 101), gone], 0), "green")
+        # A test that reads what an action derives refuses nothing before the action
+        # ran, where a changed file is one of the action's inputs.
+        put("tests/derived.rs", "// judged-after-derivation: regen\n#[test]\n"
+                                "fn is_full() {}\n")
+        put("core/src/aid.rs", "// judged-after-derivation: regen\n#[test]\nfn is_full() {}\n")
+        actions = {"regen": {"inputs": ["data/**"]}}
+        for changed, want in ((["data/plain.txt"], {"is_full"}), (["docs/README.md"], set())):
+            holds(judged_after_derivation(tree, changed, actions,
+                                          lambda g, p: p.startswith(g[:-2])), want)
+        only_full = passed.replace("order::is_kept ... FAILED", "order::is_kept ... ok").replace(
+            "is_full ... ok", "is_full ... FAILED")
+        tree.after_derivation = {"is_full"}
+        run = ran(2, whole, only_full, 101)
+        holds(told([run], 0), "deferred")
+        lines, green = report([checks[0]], Records(
+            tree, git(root, "rev-parse", "HEAD").decode().strip(), [run],
+            state=digests.get, reads=lambda *_: lambda path: False))
+        assert green and lines[0].startswith("deferred"), lines
+        tree.after_derivation = set()
+        holds(told([run], 0), "red")
+        Path(root, "tests/derived.rs").unlink()
+        put("core/src/aid.rs", "pub fn helps() {}\n")
+
         # The newest run decides.
         run = ran(3, whole, passed.replace("is_full ... ok", "is_full ... FAILED"), 101)
         holds(told([ran(2, whole, passed, 101), run], 0), "red")

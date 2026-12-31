@@ -1072,3 +1072,18 @@ shorter the command is depends on what else waits, and is for the next reading.
 
 **What holds it.** `a_library_of_generated_text_has_no_test_target`, which reads the members and their dependencies of
 cargo, and holds the four to a list with their reasons.
+
+## Amendment, 2026-12-31: a filter takes a test, and a test of the derived tree is hosted CI's
+
+**What was found.** Two kinds of check that no run could answer held four lines of commits back. A module that is
+compiled for tests alone and holds no test of its own had its name owed as a filter, which takes no test, and a run
+that takes none is no pass. And a test that compares the models an action of `bx.toml` derives with what declares them
+is red on every branch that declares a new one, since the queue derives them and a branch does not.
+
+**What is decided.** A filter that takes no test is widened to every unit test of its target: what such a module changes
+is told by the tests of those that use it, and no text says which those are. A target with no test owes none, and the
+lint compiles it. A test that judges derived files says so above it (`// judged-after-derivation: <action>`); where a
+changed file is an input of that action, its failure is named beside the answer and refuses nothing.
+
+**What it gives up.** Such a test failing for a reason of the branch's own is not refused at the pick: hosted CI finds it
+after the landing. **What holds it.** The cases of `owed_checks.py --self-test`.

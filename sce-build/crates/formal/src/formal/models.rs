@@ -3322,6 +3322,7 @@ mod tests {
     /// refused for the first commit that has one. Turns red if
     /// docs/formal/models.json, a module or a configuration beside it says
     /// what the judge refuses.
+    // judged-after-derivation: regen-trees
     #[test]
     fn this_repositorys_models_are_declared_as_the_judge_reads_them() {
         let manifest = Path::new(crate::PACKAGE_DIR).join("../docs/formal/models.json");
