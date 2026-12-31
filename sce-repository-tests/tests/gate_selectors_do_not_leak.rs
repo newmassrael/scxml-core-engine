@@ -3,7 +3,7 @@
 //
 // A selector in the caller's environment does not become the test's scenario.
 //
-// The `mutation-rounds` gate reads five environment variables to decide WHAT
+// The `mutation-rounds` gate reads seven environment variables to decide WHAT
 // TO RUN and how to judge it, and the suites that drive it run it as a
 // subprocess — which inherits
 // whatever the caller had. The caller is not hypothetical: the round job in
@@ -66,7 +66,7 @@ const LEAKED: &str = "LEAKED-BY-THE-PROBE";
 // ── 1. The derivation ──────────────────────────────────────────────
 
 #[test]
-fn the_selectors_are_derived_from_the_gate_and_there_are_six() {
+fn the_selectors_are_derived_from_the_gate_and_there_are_seven() {
     let selectors = mutation_rounds_selectors();
     // The floor first: a derivation that finds nothing reports no leak for
     // every call site, which reads exactly like a tree with no leak.
@@ -79,9 +79,11 @@ fn the_selectors_are_derived_from_the_gate_and_there_are_six() {
     // suite driving the gate inside that job would have its fixture's duration
     // judged against the real job's start. `SCE_MUTATION_VERDICTS` is the sixth
     // for the same reason: that suite's fixtures would leave the job verdicts of
-    // casefiles it never ran.
+    // casefiles it never ran. `SCE_MUTATION_BUILD_AFTER_EACH` is the seventh: it
+    // names casefiles as `SCE_MUTATION_ROUNDS` does.
     let expected: BTreeSet<String> = [
         "SCE_GATE_CHANGED_FILE",
+        "SCE_MUTATION_BUILD_AFTER_EACH",
         "SCE_MUTATION_JOB_STARTED",
         "SCE_MUTATION_ROUNDS",
         "SCE_MUTATION_ROUNDS_DRY_RUN",

@@ -164,6 +164,14 @@ mutation_ledger_case() {
         "$red" >>"$MUTATION_LEDGER_ROWS"
 }
 
+# Take back every verdict recorded of this round so far: what they were read on
+# turned out not to be the tree the round is of. The caller names the cases again,
+# as ones it did not judge.
+mutation_ledger_unjudge() {
+    [[ -n "${MUTATION_LEDGER_ROWS:-}" ]] || return 0
+    : >"$MUTATION_LEDGER_ROWS"
+}
+
 # Close the round: turn the rows into one JSON line and append it.
 #
 # Called only once the exit status is known, because the status is half of

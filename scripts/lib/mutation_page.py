@@ -8,7 +8,7 @@
 #   mutation_page.py jobs --selected FILE --into DIR [--most N] [--void]
 #   mutation_page.py jobs --selected FILE --into DIR --page FILE [--minutes N]
 #   mutation_page.py verdict --into DIR --casefile C --verdict V --cases N \
-#                            --shard I/N --seconds S [--opened]
+#                            --shard I/N --seconds S [--opened] [--left PATHS]
 #   mutation_page.py fetch --workflow FILE --lane LANE --into DIR
 #   mutation_page.py join --from DIR --corpus FILE [--minutes N] --into DIR \
 #                         --unasked FILE SOURCE...
@@ -42,6 +42,7 @@ import kept_runs
 # said of the casefile before is of another tree, and when it was last asked for
 # is as it was, so a night takes it no later for the push.
 GREEN, RED, NONE, VOID = "green", "red", "none", "void"
+NOTHING = "-"
 
 # The runs of main that leave rows: a round is started by a push, by the clock
 # or by hand.
@@ -84,6 +85,10 @@ class Row:
     opened: bool
     # Which slice of the casefile it is of. A row of the page is of the whole.
     shard: str
+    # What was built otherwise after the last case of a round than before its first
+    # one (docs/adr/0251, D2), or nothing: such a casefile is judged with a build
+    # after each case until a push reaches it.
+    left: str = NOTHING
 
 
 @dataclasses.dataclass(frozen=True)
@@ -107,7 +112,9 @@ def rows_in(path: Path) -> list[Row]:
     with path.open(encoding="utf-8", newline="") as text:
         return [Row(casefile=one["casefile"], verdict=one["verdict"], at=one["at"],
                     run=int(one["run"]), commit=one["commit"], minutes=int(one["minutes"]),
-                    cases=int(one["cases"]), opened=one["opened"] == "yes", shard=one["shard"])
+                    cases=int(one["cases"]), opened=one["opened"] == "yes", shard=one["shard"],
+                    # A row of a run before the column was there has none.
+                    left=one.get("left") or NOTHING)
                 for one in csv.DictReader(text, delimiter="\t")]
 
 
@@ -142,8 +149,13 @@ def here() -> tuple[int, str, str]:
 
 def judged(rows: list[Row], held: Row | None) -> Row:
     """What one run says of one casefile. Its slices are judged together: one
-    that is red makes it red, and one that is missing leaves it no verdict."""
+    that is red makes it red, and one that is missing leaves it no verdict. One
+    whose products differed keeps its place in the line besides, for it is judged
+    again with a build after each case."""
     rounds = [row for row in rows if "/" in row.shard]
+    differed = next((row.left for row in rounds if row.left != NOTHING), NOTHING)
+    reached = any(row.verdict == VOID for row in rows)
+    left = held.left if differed == NOTHING and held and not reached else differed
     if not rounds:
         said = max(rows, key=lambda row: row.at)
         if said.verdict != VOID:
@@ -165,7 +177,9 @@ def judged(rows: list[Row], held: Row | None) -> Row:
         row = dataclasses.replace(
             row, minutes=held.minutes if held else 0, cases=held.cases if held else 0,
             opened=held.opened if held else False)
-    return dataclasses.replace(row, shard="-")
+    if differed != NOTHING and row.verdict == NONE and held:
+        row = dataclasses.replace(row, at=held.at)
+    return dataclasses.replace(row, shard="-", left=left)
 
 
 def laid_over(page: dict[str, Row], rows: list[Row]) -> dict[str, Row]:
@@ -212,16 +226,18 @@ class Jobs:
                 "shard": f"{shard}/{line.shards}",
                 "suite": line.suite if line.shards == 1 else None})
 
-    def matrix(self) -> str:
+    def matrix(self, after_each: set[str]) -> str:
         """As `fromJSON` in the lane reads it: one entry a job. The runner travels
         with it, for a job builds what its own round needs, and the slice, for a
-        round is judged against the job it was scheduled as."""
+        round is judged against the job it was scheduled as. So do those of its
+        casefiles that are judged with a build after each case, AFTER_EACH."""
         entries = []
         for job in self.held:
             first, others = job["casefiles"][0], len(job["casefiles"]) - 1
             entries.append({
                 "casefile": ",".join(job["casefiles"]), "runner": job["runner"],
                 "shard": job["shard"],
+                "after_each": ",".join(one for one in job["casefiles"] if one in after_each),
                 "title": f"{first} and {others} more" if others else first})
         return json.dumps({"include": entries}, separators=(",", ":"))
 
@@ -367,6 +383,7 @@ def jobs(args: argparse.Namespace) -> int:
     into.mkdir(parents=True, exist_ok=True)
     run, commit, now = here()
     left: list[Line] = []
+    after_each: set[str] = set()
     if args.page is None:
         plan, left = packed(lines, args.most)
         asked = [line for line in lines if line not in left]
@@ -374,6 +391,7 @@ def jobs(args: argparse.Namespace) -> int:
         page = {row.casefile: row for row in rows_in(Path(args.page))}
         night = Night(lines, page, args.minutes, now)
         plan, asked = night.jobs, [line for line in lines if line.casefile in night.taken]
+        after_each = {row.casefile for row in page.values() if row.left != NOTHING}
         print(night.says())
     if len(plan.held) > MOST_JOBS:
         print(f"::error title=Mutation rounds past the matrix limit::{len(plan.held)} job(s) "
@@ -387,7 +405,7 @@ def jobs(args: argparse.Namespace) -> int:
     put_rows(into / "rows" / "selected.tsv", [
         Row(line.casefile, said, now, run, commit, 0, line.cases, False, "-")
         for line in (lines if args.void else asked)])
-    (into / "matrix.json").write_text(plan.matrix() + "\n", encoding="utf-8")
+    (into / "matrix.json").write_text(plan.matrix(after_each) + "\n", encoding="utf-8")
     (into / "count").write_text(f"{len(asked)}\n", encoding="utf-8")
     (into / "deferred").write_text("".join(f"{line.casefile}\n" for line in left),
                                    encoding="utf-8")
@@ -399,7 +417,7 @@ def verdict(args: argparse.Namespace) -> int:
     name = f"{args.casefile}.{args.shard}.tsv".replace("/", "+")
     put_rows(Path(args.into) / name, [
         Row(args.casefile, args.verdict, now, run, commit, -(-args.seconds // 60), args.cases,
-            args.opened, args.shard)])
+            args.opened, args.shard, " ".join(args.left.split()) or NOTHING)])
     return 0
 
 
@@ -478,6 +496,14 @@ def join(args: argparse.Namespace) -> int:
                     if was and was.verdict == GREEN else ""
                 print(f"- {row.casefile}{green}")
             print()
+    after_each = [row for row in page.values() if row.left != NOTHING]
+    if after_each:
+        print("Judged with a build after each case until a push reaches them, for after the last "
+              "case these were not built as before the first:\n")
+        for row in sorted(after_each, key=lambda row: row.casefile):
+            first, *others = row.left.split(" ")
+            print(f"- {row.casefile}: {first}{f' and {len(others)} more' if others else ''}")
+        print()
     asks = prices(list(corpus.values()), page)
     # A push that reaches a casefile voids it, so this one was green to the last push.
     unasked = [row for row in held if row.verdict == RED and row.run == run
@@ -554,6 +580,7 @@ def main() -> int:
     verb.add_argument("--shard", required=True)
     verb.add_argument("--seconds", type=int, required=True)
     verb.add_argument("--opened", action="store_true")
+    verb.add_argument("--left", default="")
 
     verb = verbs.add_parser("fetch")
     verb.add_argument("--workflow", required=True)

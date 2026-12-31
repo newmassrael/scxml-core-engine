@@ -611,9 +611,11 @@ fi
 # its casefile, the status it ended with and when it began. The first round of a job
 # is counted from the job's start, so the build before its first case is in its
 # minutes and in no other's. A round that could not run, that a signal ended or that
-# left its tree has no verdict: what it said was said of no tree the page names.
+# left its tree has no verdict: what it said was said of no tree the page names. Of
+# one whose last build was not the baseline's, the products that differed go with
+# it, and it is judged with a build after each case from then on (D2).
 mutation_rounds_tell() {
-    local place="$1" casefile="$2" status="$3" began="$4" verdict=red opened=()
+    local place="$1" casefile="$2" status="$3" began="$4" left="$5" verdict=red opened=()
     [[ -n "${SCE_MUTATION_VERDICTS:-}" ]] || return 0
     if (( status == 0 )); then
         verdict=green
@@ -627,21 +629,32 @@ mutation_rounds_tell() {
     python3 scripts/lib/mutation_page.py verdict --into "$SCE_MUTATION_VERDICTS" \
         --casefile "$casefile" --verdict "$verdict" --cases "${CASES_OF[$casefile]:-0}" \
         --shard "${SCE_MUTATION_SHARD:-1/1}" --seconds "$(( $(date +%s) - began ))" \
-        ${opened[@]+"${opened[@]}"}
+        --left "$left" ${opened[@]+"${opened[@]}"}
 }
 
 # A red casefile stops itself and not the next, but for two ends: a round that
 # could not put its tree back (`mutation_stop_round`, status 4), and one a signal
 # ended before it could. Every casefile behind either would be judged on that
 # tree, so none is begun, and each is named as having no verdict.
+#
+# `SCE_MUTATION_BUILD_AFTER_EACH` names the casefiles, of those selected, that the
+# lane's page holds to a build after each case, comma-separated.
 failed=()
 unbegun=()
+export SCE_MUTATION_PRODUCTS_LEFT
+SCE_MUTATION_PRODUCTS_LEFT="$(mktemp)"
+sce_gate_on_exit "rm -f '$SCE_MUTATION_PRODUCTS_LEFT'"
 for place in "${!SELECTED[@]}"; do
     casefile="${SELECTED[$place]}"
     sce_gate_step "round: $casefile${SCE_MUTATION_SHARD:+ (shard $SCE_MUTATION_SHARD)}"
     # Through `sce_gate_tested`, so a case that did not turn red ends the gate
     # with the round of that one case (`scripts/mutate --case`).
-    round=(sce_gate_tested -- scripts/mutate ${shard_args[@]+"${shard_args[@]}"} "$casefile")
+    round_args=(${shard_args[@]+"${shard_args[@]}"})
+    if [[ ",${SCE_MUTATION_BUILD_AFTER_EACH:-}," == *",$casefile,"* ]]; then
+        sce_gate_step "a build after each case: something was left built after the last one of an earlier round"
+        round_args+=(--build-after-each-case)
+    fi
+    round=(sce_gate_tested -- scripts/mutate ${round_args[@]+"${round_args[@]}"} "$casefile")
     # A toolchain the casefile declared is required here, where the job knows
     # what it was handed: absent, the gate ends as "could not run" (a hosted
     # runner installs it), never as a red the casefile did not earn. The round
@@ -662,8 +675,9 @@ for place in "${!SELECTED[@]}"; do
     fi
     status=0
     began="$(date +%s)"
+    : >"$SCE_MUTATION_PRODUCTS_LEFT"
     "${round[@]}" || status=$?
-    mutation_rounds_tell "$place" "$casefile" "$status" "$began"
+    mutation_rounds_tell "$place" "$casefile" "$status" "$began" "$(<"$SCE_MUTATION_PRODUCTS_LEFT")"
     if (( status != 0 )); then
         failed+=("$casefile")
     fi

@@ -1889,10 +1889,14 @@ fn the_selection_narrows_and_the_round_only_obeys() {
                 "SCE_MUTATION_SHARD".to_string(),
                 "${{ matrix.shard }}".to_string()
             ),
+            (
+                "SCE_MUTATION_BUILD_AFTER_EACH".to_string(),
+                "${{ matrix.after_each }}".to_string()
+            ),
         ]),
         "⚠ the round is handed something other than exactly what its matrix \
-         entry names. Both keys are the same property: the selection decided \
-         which casefile and how many slices, and the round obeys. A key here \
+         entry names. The keys are the same property: the selection decided \
+         which casefile, how many slices and how it is built, and the round obeys. A key here \
          reading anything but `matrix.` is a second narrowing, made in a job \
          that does not hold the inputs the first one used — which is the \
          asymmetry this lane already paid for once, in the other direction. A \
@@ -2377,6 +2381,58 @@ fn a_round_leaves_the_page_what_it_ended_with() {
     }
 }
 
+/// A casefile whose last build was not its first one's goes to the page with what
+/// differed, and the one the page holds to a build after each case is run so, and no
+/// other (docs/adr/0251, D2).
+///
+/// Turns red if the page is not told, so that a night judges the casefile the same
+/// way and leaves it without a verdict again; or if the lane's word for how to run it
+/// does not reach the harness, or reaches the casefile beside it.
+#[test]
+fn a_casefile_that_was_built_otherwise_is_run_with_a_build_after_each_case() {
+    let corpus: Vec<String> = casefiles()
+        .into_iter()
+        .filter(|casefile| is_cargo_casefile(casefile) && declared_needs(casefile).is_empty())
+        .take(2)
+        .collect();
+    let named = [corpus[0].as_str(), corpus[1].as_str()];
+    let left = |run: &RoundArgv| -> Vec<String> {
+        run.rows
+            .iter()
+            .map(|row| row.split('\t').nth(9).expect("what it left").to_string())
+            .collect()
+    };
+
+    let differed = [("SCE_ROUND_LEFT", "target/debug/liba.rlib build/b.o")];
+    let run = round_argv_given(&named, Some("1/1"), 4, &differed);
+    assert_eq!(
+        left(&run),
+        ["target/debug/liba.rlib build/b.o"],
+        "{}",
+        run.log
+    );
+
+    let held = [("SCE_MUTATION_BUILD_AFTER_EACH", named[1])];
+    let run = round_argv_given(&named, Some("1/1"), 0, &held);
+    let wanted = [
+        named[0].to_string(),
+        format!("--build-after-each-case {}", named[1]),
+    ];
+    assert_eq!(run.argv, wanted, "{}", run.log);
+    assert_eq!(left(&run), ["-", "-"], "{}", run.log);
+
+    // Both gates of the lane are handed the matrix's word for it.
+    let workflow = fs::read_to_string(repo_root().join(".github/workflows/mutation-rounds.yml"))
+        .expect("the lane");
+    for step in ["Run the round", "Run the Swift round"] {
+        assert_eq!(
+            step_env(&workflow, step)["SCE_MUTATION_BUILD_AFTER_EACH"],
+            "${{ matrix.after_each }}",
+            "{step}"
+        );
+    }
+}
+
 /// What the gate handed `scripts/mutate` for each round it ran, what it left for
 /// the page, and whether it finished.
 struct RoundArgv {
@@ -2422,6 +2478,18 @@ fn round_argv(rounds: &[&str], shard: Option<&str>) -> RoundArgv {
 /// [`round_argv`] where every round ends with `status`, in a job that began ten
 /// minutes ago.
 fn round_argv_ending(rounds: &[&str], shard: Option<&str>, status: i32) -> RoundArgv {
+    round_argv_given(rounds, shard, status, &[])
+}
+
+/// [`round_argv_ending`], with `given` in the environment of the gate. Every round
+/// leaves the products `SCE_ROUND_LEFT` names as ones built otherwise after its last
+/// case, where the gate reads them.
+fn round_argv_given(
+    rounds: &[&str],
+    shard: Option<&str>,
+    status: i32,
+    given: &[(&str, &str)],
+) -> RoundArgv {
     let dir = tempdir().expect("tempdir");
     let root = dir.path();
     for entry in GATE_TREE {
@@ -2442,6 +2510,9 @@ fn round_argv_ending(rounds: &[&str], shard: Option<&str>, status: i32) -> Round
              \x20 esac\n\
              done\n\
              printf '%s\\n' \"$*\" >> \"$SCE_ROUND_ARGV\"\n\
+             for left in ${{SCE_ROUND_LEFT:-}}; do\n\
+             \x20 printf '%s\\n' \"$left\" >> \"$SCE_MUTATION_PRODUCTS_LEFT\"\n\
+             done\n\
              exit {status}\n",
             harness = harness.display()
         ),
@@ -2470,7 +2541,8 @@ fn round_argv_ending(rounds: &[&str], shard: Option<&str>, status: i32) -> Round
         .env("SCE_MUTATION_JOB_STARTED", began.to_string())
         .env("SCE_MUTATION_VERDICTS", "tmp/verdicts")
         .env("SCE_KEPT_RUNS_AT", "7,0123456789abcdef")
-        .env("SCE_ROUND_ARGV", &observed);
+        .env("SCE_ROUND_ARGV", &observed)
+        .envs(given.iter().copied());
     if let Some(shard) = shard {
         command.env("SCE_MUTATION_SHARD", shard);
     }

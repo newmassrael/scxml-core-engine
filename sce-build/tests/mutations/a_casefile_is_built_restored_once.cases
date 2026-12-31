@@ -1,0 +1,73 @@
+# Mutation cases for "a round builds its restored tree once, behind the last case, and
+# reads there whether anything of a case is left" (docs/adr/0251, D2).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_casefile_is_built_restored_once.cases`.
+#
+# Every way to lose this reads as a round that judged: a tree built behind each case
+# costs a quarter of the lane and says nothing of it, and one whose products are not
+# looked at hands the next casefile a library with a mutant in it.
+
+mutation_tests -p sce-repository-tests --test mutation_a_casefile_is_built_restored_once
+# Run by the tests, and compiled into none of them.
+mutation_runtime_targets scripts/mutate scripts/lib/mutation_artifact_hash.sh \
+    scripts/lib/mutation_ledger.sh
+mutation_oracles sce-repository-tests/src/mutation_probe.rs
+
+mutation_case "the restored tree is built behind every case" <<'PY'
+edit("scripts/mutate",
+     """    [[ -n "$MUTATION_BUILD_AFTER_EACH" ]] || return 0
+
+    # With""",
+     """
+    # With""")
+PY
+
+mutation_case "nothing reads what the last case left" <<'PY'
+edit("scripts/mutate",
+     """[[ "$MUTATION_MODE" != "run" ]] || mutation_end_of_cases""",
+     "")
+PY
+
+mutation_case "of a cargo round only the executables are compared" <<'PY'
+edit("scripts/mutate",
+     """        cargo) mutation_cargo_products ;;""",
+     """        cargo) ;;""")
+PY
+
+mutation_case "of a ctest round only the executables are compared" <<'PY'
+edit("scripts/mutate",
+     """        ctest) mutation_ctest_products ;;""",
+     """        ctest) ;;""")
+PY
+
+mutation_case "what a build script wrote is no product" <<'PY'
+edit("scripts/mutate",
+     """    elif record["reason"] == "build-script-executed":""",
+     """    elif record["reason"] == "nothing says this":""")
+PY
+
+mutation_case "one build is trusted where nothing names what it makes" <<'PY'
+edit("scripts/mutate",
+     """    if ! BASELINE_PRODUCTS="$(mutation_product_hashes)"; then""",
+     """    if ! { BASELINE_PRODUCTS="$(mutation_product_hashes)" || true; }; then""")
+PY
+
+mutation_case "the verdicts stay in the record of a tree that was not restored" <<'PY'
+edit("scripts/mutate",
+     """        mutation_ledger_unjudge
+""",
+     "")
+PY
+
+mutation_case "the caller is not told what differed" <<'PY'
+edit("scripts/mutate",
+     """ || printf '%s\\n' "$moved" >"$MUTATION_PRODUCTS_LEFT\"""",
+     """ || true""")
+PY
+
+mutation_case "a library of C is read with the numbers its compiler picked" <<'PY'
+edit("scripts/lib/mutation_artifact_hash.sh",
+     """ || ( "$magic" == "213c6172" && "$path" == *.a )""",
+     "")
+PY

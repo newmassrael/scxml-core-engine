@@ -44,13 +44,13 @@
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
     # What the lane hands the run inside: the casefiles or the slice of one a round
-    # job runs, when the job started, and where it leaves its verdicts and of which
+    # job runs, which of them it builds restored after each case, when the job started, and where it leaves its verdicts and of which
     # run they are, and for the selection, the change set and the switch that only
     # names what it chose.
     "container_env": ["SCE_MUTATION_ROUNDS", "SCE_MUTATION_SHARD",
-                      "SCE_MUTATION_JOB_STARTED", "SCE_MUTATION_VERDICTS",
-                      "SCE_KEPT_RUNS_AT", "SCE_MUTATION_ROUNDS_DRY_RUN",
-                      "SCE_GATE_CHANGED_FILE"],
+                      "SCE_MUTATION_BUILD_AFTER_EACH", "SCE_MUTATION_JOB_STARTED",
+                      "SCE_MUTATION_VERDICTS", "SCE_KEPT_RUNS_AT",
+                      "SCE_MUTATION_ROUNDS_DRY_RUN", "SCE_GATE_CHANGED_FILE"],
     "runner_workflow": True,
     "narrows": "the workflow is unfiltered so CI starts it on every push; "
                "what actually decides a round is the casefiles' own "

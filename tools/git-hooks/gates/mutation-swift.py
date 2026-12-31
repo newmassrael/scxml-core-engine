@@ -27,11 +27,11 @@
     "container": "tools/ci-images/swift/Containerfile",
     "needs": ["docker"],
     # What the lane's round job hands the run inside: the casefile and the
-    # slice it runs, when the job started, and where it leaves its verdicts and
+    # slice it runs, whether it is built restored after each case, when the job started, and where it leaves its verdicts and
     # of which run they are.
     "container_env": ["SCE_MUTATION_ROUNDS", "SCE_MUTATION_SHARD",
-                      "SCE_MUTATION_JOB_STARTED", "SCE_MUTATION_VERDICTS",
-                      "SCE_KEPT_RUNS_AT"],
+                      "SCE_MUTATION_BUILD_AFTER_EACH", "SCE_MUTATION_JOB_STARTED",
+                      "SCE_MUTATION_VERDICTS", "SCE_KEPT_RUNS_AT"],
     "narrows": "the workflow is unfiltered so CI starts it on every push; "
                "what actually decides a round is the casefiles' own "
                "`mutation_targets`, which the gate reads at run time. "

@@ -97,6 +97,32 @@ edit("scripts/lib/mutation_page.py",
      """GREEN if said == {GREEN} else NONE""")
 PY
 
+# ── A build after each case (D2) ───────────────────────────────────
+
+mutation_case "one that left something built waits as long as the rest" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """        row = dataclasses.replace(row, at=held.at)""",
+     """        pass""")
+PY
+
+mutation_case "one that left something built is judged as before" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """for one in job["casefiles"] if one in after_each)""",
+     """for one in job["casefiles"] if False)""")
+PY
+
+mutation_case "one round with a build after each case is the last such" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """    left = held.left if differed == NOTHING and held and not reached else differed""",
+     """    left = differed""")
+PY
+
+mutation_case "a push does not end the builds after each case" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """ and held and not reached else differed""",
+     """ and held else differed""")
+PY
+
 mutation_case "a round that could not run counts as one that judged" <<'PY'
 edit("scripts/lib/mutation_page.py",
      """    found = {row.casefile for row in rows if row.verdict in (GREEN, RED)}""",

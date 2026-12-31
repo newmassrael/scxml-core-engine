@@ -6,12 +6,15 @@
 # `scripts/gates/mutation-rounds.sh`; side-effect free, so that
 # `mutation_corpus_fits_its_lane` can ask the same functions the gate asks.
 #
-# A round builds TWICE per case: the mutant, then — once the test run has read
-# it — the restored tree, which `scripts/mutate` rebuilds and hashes to prove the
-# baseline is back before the next case. So a job's cost is
-# `setup + cases x per-case`, where per-case is a case end to end (the mutant's
-# build, its test run and the restore build after it), and both terms are
-# properties of the RUNNER.
+# A round builds the mutant of each case and, behind the last one, the restored
+# tree, which `scripts/mutate` hashes to prove that the baseline is back. A job's
+# cost is `setup + cases x per-case`, where per-case is a case end to end, and both
+# terms are properties of the RUNNER.
+#
+# Every per-case figure below was measured when the restored tree was built behind
+# every case (docs/adr/0251, D2), and holds that build: the model promises more than
+# a round takes until a run of today's harness is read. A casefile the page holds to
+# a build after each case still costs all of it.
 #
 # The restore build was missing from the first version of this model, which
 # priced a case as the interval from one verdict to the next. The interval

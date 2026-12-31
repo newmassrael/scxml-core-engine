@@ -46,7 +46,9 @@
 #
 # ELF only, and detected by its magic rather than by extension: a suite
 # registered through ctest can name a shell script as the thing it runs, and
-# a script has no sections to normalise — it is hashed as it is.
+# a script has no sections to normalise — it is hashed as it is. A static library
+# of C or C++ is its objects, so it is read as they are. One of Rust (`.rlib`) is
+# whole: rustc picks nothing anew, and what it holds beside objects is part of it.
 #
 # A DIRECTORY is one artifact too, and that is not a convenience. On the JVM
 # what a test run executes is a class output directory: `:sce-kotlin-tests`
@@ -76,7 +78,8 @@ mutation_artifact_hash() {
     fi
 
     magic="$(head -c 4 "$path" | od -An -tx1 | tr -d ' \n')"
-    if [[ "$magic" == "7f454c46" && -n "${MUTATION_OBJCOPY:-}" ]]; then
+    if [[ -n "${MUTATION_OBJCOPY:-}" ]] &&
+        [[ "$magic" == "7f454c46" || ( "$magic" == "213c6172" && "$path" == *.a ) ]]; then
         local normalized="${MUTATION_HASH_SCRATCH:-${TMPDIR:-/tmp}}/mutation-normalized.$$"
         if "$MUTATION_OBJCOPY" --strip-debug \
                 --remove-section=.note.gnu.build-id \

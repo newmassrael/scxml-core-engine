@@ -541,6 +541,16 @@ MUTATION_SHARD_CASES=()
 # Counts the cases the run pass walks past, so `mutation_case` can tell which
 # slice it is in without the casefile knowing shards exist.
 MUTATION_CASE_ORDINAL=0
+# When the tree is built restored: empty is once, after the last case, and set is
+# after every case (`mutation_end_of_cases` says what each of the two shows).
+# `--build-after-each-case` sets it, and so does a tree whose products the
+# harness cannot name.
+MUTATION_BUILD_AFTER_EACH=""
+# Where the caller reads which products the last build of a casefile left otherwise
+# than before its first case. Taken out of the environment, for a test of a round
+# may start this harness itself, and what that one leaves is not of this round.
+MUTATION_PRODUCTS_LEFT="${SCE_MUTATION_PRODUCTS_LEFT:-}"
+unset SCE_MUTATION_PRODUCTS_LEFT
 
 # `run` (the default) or `check`. Set once by the driver, read by the two
 # places whose work differs: what the baseline has to establish, and how far
@@ -1554,7 +1564,7 @@ mutation_restore_quiet() {
 
 # ── Runner interface ───────────────────────────────────────────────
 #
-# Three operations, one implementation per runner. Everything that decides a
+# Four operations, one implementation per runner. Everything that decides a
 # verdict is written once, against these:
 #
 #   mutation_resolve_artifacts   populate MUTATION_ARTIFACTS with the files a
@@ -1567,6 +1577,8 @@ mutation_restore_quiet() {
 #                                artifact — evidence about what will run,
 #                                which mtime and fingerprint logs only proxy
 #   mutation_run_artifacts       run them; print "<tests_run> <tests_failed>"
+#   mutation_products            name what the last build wrote that a later
+#                                round over the same tests reads
 
 mutation_resolve_artifacts() { "mutation_${MUTATION_RUNNER}_resolve"; }
 mutation_build_and_hash() { "mutation_${MUTATION_RUNNER}_build_and_hash"; }
@@ -1574,6 +1586,71 @@ mutation_run_artifacts() {
     : > "$MUTATION_UNREADABLE"
     : > "$MUTATION_CUT_SHORT"
     "mutation_${MUTATION_RUNNER}_run"
+}
+
+# What the last build wrote that a later casefile of the same tests reads, one path
+# a line: what the tests run and load, and the libraries, objects and generated
+# files those were made of. Non-zero when the runner cannot name all of it.
+#
+# The files a round runs are hashed for every case and are not enough here. A
+# library that still held a case would be linked by the next casefile's first build,
+# whatever the executables of this one say (docs/adr/0251, D2).
+#
+# A generator that a bridge, a test or a Swift package builds for itself is not
+# named: each use of it asks whether it was built from these sources
+# (scripts/lib/sce_codegen.sh).
+mutation_products() {
+    printf '%s\n' "${MUTATION_ARTIFACTS[@]}" \
+        ${MUTATION_COMPANIONS[@]+"${MUTATION_COMPANIONS[@]}"}
+    case "$MUTATION_RUNNER" in
+        cargo) mutation_cargo_products ;;
+        ctest) mutation_ctest_products ;;
+        # What these compile is in the files they run, which under Gradle are the
+        # directories of the classpath.
+        go | pytest | gradle | swift) ;;
+        *)
+            red "mutate: the products of the runner $MUTATION_RUNNER are not named"
+            return 1 ;;
+    esac
+}
+
+# "<sha> <path>" for each of those, in the order of the paths, and the status of
+# `mutation_products`. Many small files, so several are hashed at once.
+mutation_product_hashes() {
+    local listed whole=0
+    listed="$(mutation_products)" || whole=1
+    # shellcheck disable=SC2016
+    printf '%s\n' "$listed" | mutation_unique |
+        MUTATION_OBJCOPY="$MUTATION_OBJCOPY" MUTATION_HASH_SCRATCH="$MUTATION_HASH_SCRATCH" \
+            xargs -r -d '\n' -n 64 -P "$(sce_build_jobs_value)" bash -c '
+                source "$0"
+                for product in "$@"; do
+                    if [[ -e "$product" ]]; then
+                        printf "%s %s\n" "$(mutation_artifact_hash "$product")" "$product"
+                    fi
+                done' "$SCE_REPO_ROOT/scripts/lib/mutation_artifact_hash.sh" |
+        LC_ALL=C sort -k 2
+    return "$whole"
+}
+
+# The products of which one of the two lists of hashes says something else than the
+# other, or nothing: one path a line, in the repository where it is of it.
+mutation_products_moved() {
+    LC_ALL=C comm -3 <(printf '%s\n' "$1" | LC_ALL=C sort) <(printf '%s\n' "$2" | LC_ALL=C sort) |
+        sed -e 's/^\t//' -e 's/^[^ ]* //' -e "s|^$SCE_REPO_ROOT/||" | LC_ALL=C sort -u
+}
+
+# The first of the paths `$1` under a case or a casefile, and how many more.
+mutation_name_products() {
+    local product shown=0 count
+    count="$(printf '%s\n' "$1" | wc -l)"
+    while IFS= read -r product; do
+        (( ++shown <= 10 )) || break
+        red "                $product"
+    done <<<"$1"
+    if (( count > 10 )); then
+        red "                and $(( count - 10 )) more"
+    fi
 }
 
 # Run every declared bridge, in declaration order, from the repository root.
@@ -1895,6 +1972,28 @@ for line in sys.stdin:
 mutation_cargo_build_and_hash() {
     mutation_build mutation_cargo_build_selector || return 1
     mutation_hash_artifacts
+}
+
+# What cargo made of the packages of this repository for the last build: the files
+# of each target, and those a build script wrote. A package of a registry is of no
+# source a case can edit.
+mutation_cargo_products() {
+    python3 -I -c '
+import json, os, sys
+
+for line in sys.stdin:
+    if not line.startswith("{"):
+        continue
+    record = json.loads(line)
+    if not record.get("package_id", "").startswith("path+"):
+        continue
+    if record["reason"] == "compiler-artifact":
+        print(*record["filenames"], sep="\n")
+    elif record["reason"] == "build-script-executed":
+        for directory, _, names in os.walk(record["out_dir"]):
+            for name in names:
+                print(os.path.join(directory, name))
+' <"$MUTATION_BUILD_RECORDS"
 }
 
 # "<sha> <path>" per resolved artifact, then per companion, in resolution
@@ -2593,6 +2692,35 @@ mutation_ctest_generator_is_stale() {
     [[ -n "$codegen" ]] || return 1
     [[ -x "$codegen" ]] || return 0
     ! "$codegen" verify-generator --root "$SCE_REPO_ROOT" >/dev/null 2>&1
+}
+
+# What the tree's build makes on the way to what the round runs, the generator with
+# it: each output of an edge that the outputs a case rebuilds are made from, or that
+# the whole tree is where a case rebuilds that. Only ninja says which those are.
+mutation_ctest_products() {
+    local generator
+    generator="$(mutation_ctest_generator)"
+    [[ -z "$generator" ]] || printf '%s\n' "$generator"
+    [[ -f "$MUTATION_BUILD_DIR/build.ninja" ]] && command -v ninja >/dev/null 2>&1 || return 1
+    python3 -I -c '
+import os, shlex, subprocess, sys
+
+build = os.path.realpath(sys.argv[1])
+asked = sys.argv[2:] or ["all"]
+
+def ninja(*words):
+    return subprocess.run(["ninja", "-C", build, "-t", *words], check=True,
+                          capture_output=True, text=True).stdout.splitlines()
+
+rules = dict(line.rsplit(": ", 1) for line in ninja("targets", "all") if ": " in line)
+read = {word for line in ninja("inputs", *asked) for word in shlex.split(line)}
+made = [name for name in read | set(asked) if rules.get(name, "phony") != "phony"]
+for name in sorted(made):
+    path = os.path.join(build, name)
+    if os.path.isfile(path):
+        print(path)
+sys.exit(0 if made else 1)
+' "$MUTATION_BUILD_DIR" ${MUTATION_CTEST_BUILD_TARGETS[@]+"${MUTATION_CTEST_BUILD_TARGETS[@]}"} 2>/dev/null
 }
 
 mutation_ctest_build_and_hash() {
@@ -4582,6 +4710,12 @@ mutation_init() {
         mutation_build_diagnostics >&2
         exit 2
     }
+    # Of the same build, before a test ran on it.
+    if ! BASELINE_PRODUCTS="$(mutation_product_hashes)"; then
+        MUTATION_BUILD_AFTER_EACH=1
+        dim "the tree is built restored after each case: what its build makes on the way to the"
+        dim "tests cannot be named, so one build after the last case would not show all of it"
+    fi
     # The clock a mutant runs under is read off the baseline, not fixed. A fixed
     # clock near a suite's own time is a verdict by the runner's speed: the whole
     # library of sce-build ran 274 to 332 seconds on a hosted runner against the
@@ -4688,9 +4822,19 @@ mutation_init() {
 # reason to stop here is that the tree is not the one the round began from, so a
 # caller with another casefile to run in this tree must not start it, where after
 # any other red it may.
+#
+# Where the tree is built restored only after the last case, the verdicts of the
+# cases before the stop are not proved by anything (`mutation_end_of_cases`), so
+# none of them stands and every case is one the round did not judge.
 MUTATION_TREE_NOT_RESTORED=4
 mutation_stop_round() {
     local reason="$1" label judged unjudged=()
+    if [[ -z "$MUTATION_BUILD_AFTER_EACH" ]] && (( ${#MUTATION_JUDGED_CASES[@]} )); then
+        red "              no verdict above stands: that the tree is the baseline's is read once,"
+        red "              after the last case, and here it is not"
+        MUTATION_JUDGED_CASES=()
+        mutation_ledger_unjudge
+    fi
     # Set membership, spelled with a loop because the labels are author-written
     # prose and an associative array keyed on them would need the same quoting
     # care for no less code.
@@ -4709,7 +4853,7 @@ mutation_stop_round() {
     done
 
     if (( ${#unjudged[@]} )); then
-        red "              the round stopped here, so ${#unjudged[@]} case(s) were never measured:"
+        red "              the round stopped here, so ${#unjudged[@]} case(s) have no verdict:"
         for label in "${unjudged[@]}"; do
             # Deliberately not the shape of a verdict line. The ledger's
             # log importer reads `^(CAUGHT|SURVIVED|INCONCLUSIVE)  <label>`
@@ -4722,7 +4866,7 @@ mutation_stop_round() {
 
     if [[ "$MUTATION_MODE" == "run" ]]; then
         for label in ${unjudged[@]+"${unjudged[@]}"}; do
-            mutation_ledger_case UNJUDGED "$label" "the round stopped before this case: $reason"
+            mutation_ledger_case UNJUDGED "$label" "the round stopped without a verdict on this case: $reason"
         done
         dim "recorded: $(mutation_ledger_commit "$MUTATION_RUNNER" 2)"
     fi
@@ -4752,7 +4896,7 @@ mutation_stop_round() {
 # genuinely no longer the baseline, and stopping is right — which is why the
 # refusal is a status rather than a message.
 mutation_rebaseline() {
-    local rebuilt="$1" run failed timed_out line
+    local run failed timed_out line
     read -r run failed timed_out <<<"$(mutation_run_artifacts)"
     if [[ -s "$MUTATION_UNREADABLE" ]]; then
         red "              and the run that would retake it produced no readable result:"
@@ -4784,8 +4928,89 @@ mutation_rebaseline() {
         mutation_run_diagnostics
         return 1
     fi
-    BASELINE_HASHES="$rebuilt"
+    BASELINE_HASHES="$MUTATION_RESTORED_HASHES"
+    BASELINE_PRODUCTS="$MUTATION_RESTORED_PRODUCTS"
     return 0
+}
+
+# Restoring must put the tree back where it started. Checking it after a case
+# rather than at the end means a botched restore is attributed to the
+# case that caused it instead of poisoning every case after it.
+#
+# The FILES, before any build of them is asked about. That order is the whole
+# repair: it used to be the other way round, so a build that is not byte-repro-
+# ducible was reported as a botched restore and killed the round over a
+# tree that was in fact exactly where it started. Ask what is on disk
+# before asking what a compiler made of it — the first question has an
+# answer this harness owns, and the second does not.
+mutation_check_restored_files() {
+    [[ "$(mutation_all_target_hashes)" != "$BASELINE_FILE_HASHES" ]] || return 0
+    red "              restore did not reproduce the baseline files"
+    red "              — later cases would be measured against a moved baseline"
+    # Where the bytes still are. The snapshot outlives this check, and
+    # naming it is the difference between a reader who can compare and one
+    # who has to guess which file moved.
+    red "              the snapshot it was restored from is at $WORK/snapshot"
+    mutation_stop_round "restore did not reproduce the baseline files"
+}
+
+# Build the tree with its sources put back, and read what came out of it. A tree
+# that does not build is not the one the round began from, which ends the round.
+MUTATION_RESTORED_HASHES=""
+MUTATION_RESTORED_PRODUCTS=""
+mutation_build_restored() {
+    # What a bridge wrote while the mutation stood is not among the declared
+    # files, so restoring those leaves it as the mutated generator wrote it: a
+    # generator mutation changes the output for every machine it reaches, and a
+    # casefile names the machines it reads, not every one the generator writes. The
+    # pytest runner regenerates inside its build, and so repairs this by
+    # construction; the Go and Rust runners compile what the bridge left, and
+    # rebuilt a tree whose undeclared machines still carried the mutation — which
+    # read as a binary that moved for no reason, and a baseline retaken red.
+    # Regenerating once more, from the restored generator, is what puts those files
+    # back; with no bridge declared it does nothing.
+    if ! mutation_regenerate; then
+        red "              restore left a bridge that no longer regenerates"
+        red "$(printf '%s\n' "$MUTATION_REGEN_ERROR" | sed 's/^/              /')"
+        mutation_stop_round "restore left a bridge that no longer regenerates"
+    fi
+    if ! MUTATION_RESTORED_HASHES="$(mutation_build_and_hash)"; then
+        red "              restore left a tree that does not build"
+        mutation_build_diagnostics >&2
+        mutation_stop_round "restore left a tree that does not build"
+    fi
+    # Whether all of it is named was asked at the baseline.
+    MUTATION_RESTORED_PRODUCTS="$(mutation_product_hashes)" || true
+}
+
+# The one build of the restored tree, after the last case (docs/adr/0251, D2).
+#
+# Within the casefile the sources are put back and compared after every case, and
+# the next mutant is built on them: the build compiles the file put back and the
+# file changed in one step. So the verdict of a case rests on the build having seen
+# the case before it undone, and here is where that is read: every product of the
+# build is what it was before the first case, or no verdict of the casefile stands.
+#
+# Which case left what, this cannot say. `--build-after-each-case` builds the
+# restored tree behind every case and names it there, at the price of as many builds
+# again: on 244 jobs of 2026-12 the test binaries differed after none of 1038 cases,
+# and those builds were 23% of the minutes.
+mutation_end_of_cases() {
+    local moved again
+    [[ -z "$MUTATION_BUILD_AFTER_EACH" ]] && (( ${#MUTATION_JUDGED_CASES[@]} )) || return 0
+    mutation_check_restored_files
+    mutation_build_restored
+    moved="$(mutation_products_moved "$BASELINE_PRODUCTS" "$MUTATION_RESTORED_PRODUCTS")"
+    [[ -n "$moved" ]] || return 0
+    [[ -z "$MUTATION_PRODUCTS_LEFT" ]] || printf '%s\n' "$moved" >"$MUTATION_PRODUCTS_LEFT"
+    red "              every source is the baseline's again and what is built of them is not:"
+    mutation_name_products "$moved"
+    again="scripts/mutate --build-after-each-case"
+    (( MUTATION_SHARD_COUNT == 1 )) || again+=" --shard $MUTATION_SHARD_INDEX/$MUTATION_SHARD_COUNT"
+    red "              A case is still built into them, or they are built otherwise each time."
+    red "              Build this tree anew, and let a build after each case say which:"
+    red "                $again $CASEFILE"
+    mutation_stop_round "after the last case the products were not the baseline's"
 }
 
 # mutation_case <label>  (Python case body on stdin)
@@ -5081,56 +5306,24 @@ changed which tests exist, so the verdict is not comparable"
     fi
 
     mutation_restore
-    # Restoring must put the tree back where it started. Checking it here
-    # rather than at the end means a botched restore is attributed to the
-    # case that caused it instead of poisoning every case after it.
-    #
-    # The FILES first, and the binaries second. That order is the whole repair:
-    # it used to be the other way round, so a build that is not byte-repro-
-    # ducible was reported as a botched restore and killed the round over a
-    # tree that was in fact exactly where it started. Ask what is on disk
-    # before asking what a compiler made of it — the first question has an
-    # answer this harness owns, and the second does not.
-    if [[ "$(mutation_all_target_hashes)" != "$BASELINE_FILE_HASHES" ]]; then
-        red "              restore did not reproduce the baseline files"
-        red "              — later cases would be measured against a moved baseline"
-        # Where the bytes still are. The snapshot outlives this check, and
-        # naming it is the difference between a reader who can compare and one
-        # who has to guess which file moved.
-        red "              the snapshot it was restored from is at $WORK/snapshot"
-        mutation_stop_round "restore did not reproduce the baseline files"
-    fi
+    mutation_check_restored_files
+    [[ -n "$MUTATION_BUILD_AFTER_EACH" ]] || return 0
 
-    # What a bridge wrote while the mutation stood is not among the declared
-    # files, so restoring those leaves it as the mutated generator wrote it: a
-    # generator mutation changes the output for every machine it reaches, and a
-    # casefile names the machines it reads, not every one the generator writes. The
-    # pytest runner regenerates inside its build, and so repairs this by
-    # construction; the Go and Rust runners compile what the bridge left, and
-    # rebuilt a tree whose undeclared machines still carried the mutation — which
-    # read as a binary that moved for no reason, and a baseline retaken red.
-    # Regenerating once more, from the restored generator, is what puts those files
-    # back; with no bridge declared it does nothing.
-    if ! mutation_regenerate; then
-        red "              restore left a bridge that no longer regenerates"
-        red "$(printf '%s\n' "$MUTATION_REGEN_ERROR" | sed 's/^/              /')"
-        mutation_stop_round "restore left a bridge that no longer regenerates"
-    fi
-
-    local restored
-    if ! restored="$(mutation_build_and_hash)"; then
-        red "              restore left a tree that does not build"
-        mutation_build_diagnostics >&2
-        mutation_stop_round "restore left a tree that does not build"
-    fi
-    if [[ "$restored" != "$BASELINE_HASHES" ]]; then
+    # With `--build-after-each-case`, and for a tree whose products cannot be named:
+    # the restored tree is built behind this case, and what this case left is named
+    # here.
+    local moved
+    mutation_build_restored
+    moved="$(mutation_products_moved "$BASELINE_PRODUCTS" "$MUTATION_RESTORED_PRODUCTS")"
+    if [[ -n "$moved" ]]; then
         # Every declared file is byte-identical to the baseline — the check
         # above just said so — so this is a build that moved and not a restore
         # that failed. Retake the baseline rather than ending the casefile on
         # it; `mutation_rebaseline` says what that costs and what it demands.
         red "              the rebuilt binaries are not the baseline's, though every"
         red "              declared file is — so the baseline is being retaken"
-        if ! mutation_rebaseline "$restored"; then
+        mutation_name_products "$moved"
+        if ! mutation_rebaseline; then
             red "              the baseline could not be retaken, so later cases would be"
             red "              measured against a moved baseline"
             mutation_stop_round "the baseline could not be retaken after a rebuilt binary moved"
@@ -5329,6 +5522,7 @@ while (( $# )); do
     case "$1" in
         --check) MUTATION_MODE=check ;;
         --declares) MUTATION_MODE=declares ;;
+        --build-after-each-case) MUTATION_BUILD_AFTER_EACH=1 ;;
         # `I/N`, validated here for SHAPE and in `mutation_shard_resolve` for
         # RANGE — the second needs the case count and so cannot happen until
         # the declare pass has run. Refusing a malformed one here rather than
@@ -5361,7 +5555,8 @@ while (( $# )); do
         # range: a range silently prints the wrong block the first time
         # anything above it grows, and this file's header has grown twice.
         -h|--help)
-            printf 'usage: scripts/mutate [--check|--declares] [--shard I/N | --case <label|n>] <casefile>\n'
+            printf 'usage: scripts/mutate [--check|--declares] [--shard I/N | --case <label|n>]\n'
+            printf '                      [--build-after-each-case] <casefile>\n'
             printf '       scripts/mutate --declares <casefile> <casefile>...\n\n'
             printf '  (default)   full round — build, run, require every case CAUGHT\n'
             printf '  --check     apply and restore only; no test run, and no build but\n'
@@ -5374,7 +5569,10 @@ while (( $# )); do
             printf '  --shard I/N run the I-th contiguous slice of the declared cases, so a\n'
             printf '              casefile too large for one CI job is covered by N of them\n'
             printf '  --case X    run the one case labelled X, or the X-th, as the shard of\n'
-            printf '              one case: what a red gate names to reproduce a case\n\n'
+            printf '              one case: what a red gate names to reproduce a case\n'
+            printf '  --build-after-each-case\n'
+            printf '              build the restored tree after every case and not only after\n'
+            printf '              the last: what says which case left something in a product\n\n'
             printf 'SCE_MUTATION_REPORT_DIR=<dir>  keep each ctest run'\''s console and JUnit\n'
             printf '                               document (or a marker when ctest wrote none),\n'
             printf '                               numbered in run order from the baseline\n'
@@ -5517,6 +5715,7 @@ fi
 MUTATION_PASS="$MUTATION_MODE"
 # shellcheck disable=SC1090
 source "$CASEFILE"
+[[ "$MUTATION_MODE" != "run" ]] || mutation_end_of_cases
 
 # The status first, then the record, then exit with the status. A record
 # written before the status is known would have to guess at it, and `rc` is

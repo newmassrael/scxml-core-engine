@@ -681,6 +681,19 @@ edit("scripts/gates/mutation-rounds.sh",
         verdict=none""")
 PY
 
+mutation_case "the page is not told what a casefile left built" <<'PY'
+edit("scripts/gates/mutation-rounds.sh",
+     """"$(<"$SCE_MUTATION_PRODUCTS_LEFT")\"""",
+     '""')
+PY
+
+mutation_case "a build after each case is asked for and not made" <<'PY'
+edit("scripts/gates/mutation-rounds.sh",
+     """        round_args+=(--build-after-each-case)
+""",
+     "")
+PY
+
 mutation_case "every casefile of a job is counted the build before the first" <<'PY'
 edit("scripts/gates/mutation-rounds.sh",
      """    if (( place == 0 )) && [[""",

@@ -84,8 +84,19 @@ impl Probe {
 
     /// The same, with `given` in the environment of the round.
     pub fn round_given(&self, casefile: &str, given: &[(&str, &OsStr)]) -> String {
+        self.round_asked(&[], casefile, given).1
+    }
+
+    /// The same, with `options` before the casefile, and with the status it ended with.
+    pub fn round_asked(
+        &self,
+        options: &[&str],
+        casefile: &str,
+        given: &[(&str, &OsStr)],
+    ) -> (Option<i32>, String) {
         self.write("probe.cases", casefile);
         let out = Command::new(root().join("scripts/mutate"))
+            .args(options)
             .arg(self.root.join("probe.cases"))
             .current_dir(root())
             .env("SCE_MUTATION_LEDGER_DIR", self.ledger.path())
@@ -94,11 +105,19 @@ impl Probe {
             .envs(given.iter().copied())
             .output()
             .expect("run scripts/mutate");
-        format!(
+        let said = format!(
             "{}{}",
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
-        )
+        );
+        (out.status.code(), said)
+    }
+
+    /// The record of the last round, a line of JSON.
+    pub fn record(&self) -> String {
+        let kept = fs::read_to_string(self.ledger.path().join("probe.jsonl"))
+            .expect("a round leaves its record");
+        kept.lines().last().expect("a line a round").to_string()
     }
 }
 

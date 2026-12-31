@@ -1,6 +1,6 @@
 # ADR 0251 — A mutation round shares its build with the casefiles of the same tests, a night judges what was judged longest ago within a budget, and a red the push should have found is a defect of the selection
 
-- Status: Accepted (2026-12-27), D2 and D3 with the conditions the review set. All but D2 is built.
+- Status: Accepted (2026-12-27), D2 and D3 with the conditions the review set. All of it is built.
 - Date: 2026-12-27
 - Scope: `.github/workflows/mutation-rounds.yml`, `scripts/gates/mutation-rounds.sh`, `scripts/mutate`,
   `scripts/lib/mutation_rounds_cost.sh`, `scripts/lib/mutation_page.py`.
@@ -72,6 +72,36 @@ Built only after D1, and only if the minutes are still there once the compile ca
 compilation the cache has seen. The first sweep on main with the two repairs decides it, by the same column of the table
 above.
 
+As built (2026-12-31, `mutation_end_of_cases` in `scripts/mutate`), and before that sweep, for no round ran on main from
+2026-12-28 to 31 (D3 says why) and the cycle of D3 is too long whatever it says:
+
+- What the restore builds said is read from the logs of 244 jobs of the sweeps before: over 1038 cases the test programs built
+  after a case differed from the baseline's in none.
+- What is compared is what the build tool says it made. For cargo that is every file of the targets of this repository's
+  own packages and what their build scripts wrote; for ctest every output ninja builds on the way to what the round
+  runs, and the generator; for the others what they run, which holds all they compile. A ctest tree that is not
+  ninja's cannot be asked, so it has a build after each case as before.
+- A generator that a bridge or a test builds for itself is not compared: each use of it asks whether it was built from
+  these sources.
+- Where a product differs the job ends, with the status that says a tree was not put back, and the casefiles behind it
+  have no verdict. The text above has the tree built anew and the job go on. In 1038 cases that would have run never,
+  and a way to clean a tree that nothing exercises is not one to judge the next casefile by.
+- The page has the products in a column of their own. Such a casefile has no verdict, keeps its place in the line, so
+  the next night takes it, and is handed to its job as one to build after each case, until a push reaches it. By hand it
+  is `scripts/mutate --build-after-each-case`.
+- Any stop of a round now takes back the verdicts of the cases before it, for the build that would have proved them was
+  never made. With a build after each case they stand, as before.
+
+By those logs it saves this, of the minutes of a job in the mean. The restore builds between two cases are not in a log
+apart, so they are taken for the one after the last case:
+
+| runner | jobs | cases | minutes | one restore build | saved |
+|--------|-----:|------:|--------:|------------------:|------:|
+| ctest | 81 | 202 | 7659 | 10.5 | 17% |
+| cargo | 118 | 639 | 9072 | 5.2 | 30% |
+| go, pytest, gradle, swift | 45 | 197 | 1833 | 1.5 to 3.4 | 15% |
+| all | 244 | 1038 | 18564 | | 23% |
+
 ### D3. A night judges what was judged longest ago, within a budget
 
 Each round leaves its casefile's verdict, the commit, the day and the minutes; a last job joins them to the page of the
@@ -126,8 +156,10 @@ The nights are of five simulations of 250 nights, with none to a third of the co
 10% of it each day, and not of runs. The cycle was 57 nights in the shortest of them.
 
 That is too long: a casefile the push did not find can be dead for eleven weeks. The corpus is 81000 minutes by the
-shares above, and a cycle of a month would need rounds that cost less than half of that. The answer is cheaper rounds,
-D2 first (the restore builds are about 28%), and not longer nights, which would take the runners from the pushes.
+shares above, and a cycle of a month would need rounds that cost less than half of that. The answer is cheaper rounds
+and not longer nights, which would take the runners from the pushes. D2 saves 23% of the minutes, so by it alone the
+cycle is about 63 nights: the rest has to come from the build before the first case, which is over half of what a ctest
+job takes.
 
 ### D4. A push judges what it could have changed, as now
 

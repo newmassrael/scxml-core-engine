@@ -12,7 +12,9 @@
 //!     where no push could have found it;
 //!   * the page is what each run said, laid over in the order the runs were started, whichever
 //!     ended first, and only runs of main say anything;
-//!   * a run whose rounds could not judge is told from one that found every casefile red.
+//!   * a run whose rounds could not judge is told from one that found every casefile red;
+//!   * a casefile that left something of itself built is judged next, and with a build after each
+//!     case until a push reaches it.
 //!
 //! What the lane's own step does with a night is `mutation_rounds_selection`'s.
 #![cfg(unix)]
@@ -36,7 +38,10 @@ case "$1 $2" in
 esac
 "#;
 
+/// The columns as rows were written before D2 added `left`, and as they are.
 const HEADER: &str = "casefile\tverdict\tat\trun\tcommit\tminutes\tcases\topened\tshard\n";
+const HEADER_NOW: &str =
+    "casefile\tverdict\tat\trun\tcommit\tminutes\tcases\topened\tshard\tleft\n";
 
 /// The time a day of the simulation starts: two digits of a month, one of a day.
 fn day(number: u32) -> String {
@@ -714,6 +719,70 @@ fn a_run_that_judged_nothing_is_told_from_one_that_found_every_casefile_red() {
     );
 }
 
+/// A casefile whose products were built otherwise after its last case has no verdict, keeps its
+/// place in the line, is named with the product, and is handed to its job as one to build after
+/// each case: by the night after, and by every one until a push reaches it.
+#[test]
+fn a_casefile_built_otherwise_is_judged_next_and_with_a_build_after_each_case() {
+    let lane = Lane::new();
+    lane.select(&plain(&["a", "b"]));
+    lane.page(&[("a", "green", 1, 30, 1), ("b", "red", 2, 30, 1)]);
+    let row = |verdict: &str, run: u32, shard: &str, left: &str| {
+        format!(
+            "{HEADER_NOW}a\t{verdict}\t{}\t{run}\tc{run}\t30\t1\tyes\t{shard}\t{left}\n",
+            day(run)
+        )
+    };
+    let after_each = |run: u32| -> Vec<(String, String)> {
+        lane.night(run, 3000);
+        let matrix: serde_json::Value =
+            serde_json::from_str(&lane.read("round/matrix.json")).expect("a matrix");
+        let jobs = matrix["include"].as_array().expect("an array of jobs");
+        jobs.iter()
+            .map(|job| {
+                let text = |key: &str| job[key].as_str().expect("a text").to_string();
+                (text("casefile"), text("after_each"))
+            })
+            .collect()
+    };
+    let jobs = |of_a: &str| -> Vec<(String, String)> {
+        [("a", of_a), ("b", "")]
+            .map(|(name, held)| (name.to_string(), held.to_string()))
+            .to_vec()
+    };
+    assert_eq!(after_each(3), jobs(""));
+
+    let left = "target/debug/liba.rlib build/b.o";
+    lane.write("part/0.tsv", &row("none", 5, "1/1", left));
+    let (_, said) = lane.join(5, 3000, "part");
+    let page = lane.rows("page/page.tsv");
+    assert_eq!(page["a"].verdict, "none", "{said}");
+    assert_eq!(page["a"].at, day(1), "it lost its place in the line");
+    assert!(
+        said.contains("- a: target/debug/liba.rlib and 1 more\n"),
+        "{said}"
+    );
+    assert_eq!(after_each(6), jobs("a"));
+
+    // Judged so, it has its verdict and stays with what it was judged by.
+    lane.write("part/0.tsv", &row("red", 6, "1/1", "-"));
+    let (_, said) = lane.join(6, 3000, "part");
+    let page = lane.rows("page/page.tsv");
+    assert_eq!(
+        (page["a"].verdict.as_str(), page["a"].at.as_str()),
+        ("red", day(6).as_str()),
+        "{said}"
+    );
+    assert!(said.contains("- a: target/debug/liba.rlib"), "{said}");
+    assert!(after_each(7).contains(&("a".to_string(), "a".to_string())));
+
+    // A push that reaches it is of other sources, and a round of that push says anew.
+    lane.write("part/0.tsv", &row("void", 8, "-", "-"));
+    let (_, said) = lane.join(8, 3000, "part");
+    assert!(!said.contains("liba.rlib"), "{said}");
+    assert!(after_each(9).contains(&("a".to_string(), String::new())));
+}
+
 /// The page read is the newest one a run of main left, with what every run it had not read said
 /// since laid over it, one that was started before it among them. A pull request's run is passed
 /// over, though its branch is called main and its artifact is named as the page is.
@@ -801,5 +870,5 @@ fn only_what_runs_of_main_said_is_on_the_page() {
     let (code, said) = lane.tool(10, &fetch.replace("page", "none"));
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("every casefile waits"), "{said}");
-    assert_eq!(lane.read("none/page.tsv"), HEADER);
+    assert_eq!(lane.read("none/page.tsv"), HEADER_NOW);
 }
