@@ -677,7 +677,117 @@ pub fn validate(cfg: &DeployConfig) -> Result<(), DeployError> {
             validate_parts(&at, server)?;
         }
     }
+    validate_memberships(cfg)?;
     validate_people(cfg)
+}
+
+/// The names of the machines one store keeps.
+type Kept<'a> = BTreeSet<&'a str>;
+
+/// The machines whose sessions are kept in one store, as far as the deployment says it: those of
+/// one server, one that follows another's journal with that one, and two bound to each other over
+/// the store. Two servers whose configurations name one file for no such reason are not among them.
+fn stores(cfg: &DeployConfig) -> Vec<Kept<'_>> {
+    let of_servers = cfg
+        .topology
+        .values()
+        .flat_map(|device| device.servers.values())
+        .map(|server| -> Kept<'_> { server.machines.iter().map(String::as_str).collect() });
+    let machines = || cfg.topology.values().flat_map(|device| &device.machines);
+    let journaled: BTreeSet<&str> = machines()
+        .filter(|(_, machine)| machine.journal)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let met = machines().map(|(name, machine)| -> Kept<'_> {
+        let followed = machine.follows.iter().map(String::as_str);
+        let sent_to = machine
+            .bindings
+            .iter()
+            .filter(|(_, binding)| binding.transport == "store")
+            .map(|(to, _)| to.name());
+        followed
+            // The other names are of observed streams, which an adapter writes in any store.
+            .filter(|name| journaled.contains(name))
+            .chain(sent_to)
+            .chain([name.as_str()])
+            .collect()
+    });
+    let mut stores: Vec<Kept<'_>> = Vec::new();
+    for mut one in of_servers.chain(met) {
+        stores.retain(|held| {
+            let apart = held.is_disjoint(&one);
+            if !apart {
+                one.extend(held);
+            }
+            apart
+        });
+        stores.push(one);
+    }
+    stores
+}
+
+/// Refuse an open machine whose instances join two served machines of one store. A store keeps an
+/// instance as one member, by its name, so its join at the one ends the incarnation it holds at
+/// the other (docs/adr/0113, D4): each would fence it from the other.
+fn validate_memberships(cfg: &DeployConfig) -> Result<(), DeployError> {
+    let stores = stores(cfg);
+    // The machine the instances of an open machine join, by the store and the open machine.
+    let mut joined: BTreeMap<(usize, &str), (&str, &str)> = BTreeMap::new();
+    let devices: BTreeMap<&String, &DeviceConfig> = cfg.topology.iter().collect();
+    for (device_name, device) in devices {
+        for (server_name, server) in &device.servers {
+            for name in &server.machines {
+                let (Some(machine), Some(store)) = (
+                    device.machines.get(name),
+                    stores.iter().position(|one| one.contains(name.as_str())),
+                ) else {
+                    continue;
+                };
+                let opened: BTreeSet<&str> = machine
+                    .bindings
+                    .iter()
+                    // A binding whose client has a name is one its instances join.
+                    .filter(|(_, binding)| {
+                        accepted_on(binding).is_some()
+                            && door_of(name, binding).authenticator().is_some()
+                    })
+                    .map(|(to, _)| to.name())
+                    .filter(|to| cfg.is_open_machine(to))
+                    .collect();
+                for open in opened {
+                    let Some((other, by)) = joined.insert((store, open), (name, server_name))
+                    else {
+                        continue;
+                    };
+                    let shared = if by == server_name {
+                        "one server keeps both".to_string()
+                    } else {
+                        format!(
+                            "their servers '{server_name}' and '{by}' meet in one, over which a \
+                             journal is followed or a send goes"
+                        )
+                    };
+                    let at = Place {
+                        device: device_name,
+                        server: server_name,
+                    };
+                    return Err(at.refuse_value(
+                        &["machines"],
+                        Some(name),
+                        format!(
+                            "'{name}' and '{other}' both bind the open machine '{open}' and are \
+                             kept in one store ({shared}), and a store keeps an instance as one \
+                             member, whichever machine it joined: its join at the address of the \
+                             one ends the incarnation it holds at the other's, so each would fence \
+                             it from the other. Bind '{open}' to one of the two, and let that one \
+                             send to the other over the store (`transport: store`)"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The open machines a server is proved the persons of (docs/adr/0116, D10): those the machine
@@ -2735,6 +2845,130 @@ topology:
             "{}",
             refused.reason
         );
+    }
+
+    /// A store keeps an instance of an open machine as one member, so one of the machines a store
+    /// keeps binds the open machine: an instance of two would be fenced by the one from the other
+    /// (sce-rust-mesh, `a_join_at_another_server_of_the_store_ends_the_incarnation_of_the_first`).
+    /// The machines of one server are kept in one store, and so are those of two whose machines
+    /// follow each other's journals or send to each other over it. Red if two of one store bind one
+    /// open machine, or if two that bind one each, or two servers nothing joins, are refused.
+    #[test]
+    fn an_open_machine_is_bound_by_one_machine_of_a_store() {
+        const NOTHING: [&str; 3] = [""; 3];
+        // One server of both machines, or one of each; the machine whose instances join `stock`;
+        // and what `rooms`, `stock` and the server of `stock` say beside.
+        let deployed = |apart: bool, stock: &str, [of_rooms, of_stock, of_server]: [&str; 3]| {
+            let server = |name: &str, machines: &str, more: &str| {
+                format!(
+                    "      {name}: {{ machines: [{machines}], lease: {{ ttl_ms: 15000, \
+                     renew_every_ms: 5000 }}, store: clear, stop_within_ms: 20000, \
+                     key_pins: first_use{more} }}\n"
+                )
+            };
+            let servers = if apart {
+                let reads = if of_rooms.contains("transport: store") {
+                    of_server
+                } else {
+                    ""
+                };
+                server("desk", "rooms", reads) + &server("shelf", "stock", of_server)
+            } else {
+                server("desk", "rooms, stock", of_server)
+            };
+            let open = |name: &str, dialled: &[&str]| {
+                let dialled: String = dialled
+                    .iter()
+                    .map(|to| {
+                        format!(
+                            "          \"#{to}\": {{ transport: https, \
+                             url: \"https://{to}.example\", authenticator: key }}\n"
+                        )
+                    })
+                    .collect();
+                format!(
+                    "      {name}:\n        source: {name}.scxml\n        instances: open\n        \
+                     members: {{ lease_ms: 60000, provisional_ms: 1000, max_instances: 4 }}\n        \
+                     bindings:\n{dialled}"
+                )
+            };
+            let handsets = if stock == "phone" {
+                open("phone", &["rooms", "stock"])
+            } else {
+                open("phone", &["rooms"]) + &open(stock, &["stock"])
+            };
+            format!(
+                r##"version: "1.0"
+topology:
+  host:
+    machines:
+      rooms:
+        source: rooms.scxml
+        sessions: {{ key_from: data.key, idle_ms: 60000 }}
+        bindings:
+          "#phone": {{ transport: https, listen: "127.0.0.1:9443", authenticator: key, fresh_ms: 60000 }}
+{of_rooms}      stock:
+        source: stock.scxml
+        sessions: {{ key_from: data.key, idle_ms: 60000 }}
+        bindings:
+          "#{stock}": {{ transport: https, listen: "127.0.0.1:9444", authenticator: key, fresh_ms: 60000 }}
+{of_stock}    servers:
+{servers}  handset:
+    machines:
+{handsets}"##
+            )
+        };
+        const FOLLOWED: [&str; 3] = [
+            "        journal: true\n",
+            "        follows: [rooms]\n",
+            ", read_every_ms: 250",
+        ];
+        const SENT_TO: [&str; 3] = [
+            "          \"#stock\": { transport: store }\n",
+            "          \"#rooms\": { transport: store }\n",
+            ", read_every_ms: 250",
+        ];
+        for joined in [NOTHING, FOLLOWED, SENT_TO] {
+            for apart in [false, true] {
+                parse_deploy_str(&deployed(apart, "tablet", joined)).expect("an open machine each");
+            }
+        }
+        parse_deploy_str(&deployed(true, "phone", NOTHING))
+            .expect("two servers nothing joins, each with a store of its own");
+
+        for (apart, joined, by, shared) in [
+            (false, NOTHING, "desk", "one server keeps both"),
+            (
+                true,
+                FOLLOWED,
+                "shelf",
+                "their servers 'shelf' and 'desk' meet in one",
+            ),
+            (
+                true,
+                SENT_TO,
+                "shelf",
+                "their servers 'shelf' and 'desk' meet in one",
+            ),
+        ] {
+            let refused = refusal(&deployed(apart, "phone", joined));
+            assert_eq!(
+                (
+                    refused.server.as_str(),
+                    refused.keys.join("."),
+                    refused.value.as_deref()
+                ),
+                (by, "machines".to_string(), Some("stock"))
+            );
+            assert!(
+                refused
+                    .reason
+                    .contains("'stock' and 'rooms' both bind the open machine 'phone'")
+                    && refused.reason.contains(shared),
+                "{}",
+                refused.reason
+            );
+        }
     }
 
     /// A destination is read as its origin, the port its scheme's where none is written and an

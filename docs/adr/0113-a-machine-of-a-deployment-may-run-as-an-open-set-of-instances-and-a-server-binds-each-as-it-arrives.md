@@ -28,6 +28,7 @@
 - Amended by: ADR 0117's amendment of 2026-12-27, whose order of work lands it, in D4 and D6: an instance may end its own
   incarnation (a `DELETE` under it), and the configuration of a server chooses `lease_ms` and `max_instances` under what
   the deployment states.
+- Amended 2026-12-31, in D4: one of the machines a store keeps binds an open machine; told in "D4, amended 2026-12-31".
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a new facility is built only on the backends a consumer needs,
@@ -364,6 +365,26 @@ has not.
 - **What a store keeps for it** is a function of the membership conformance kit,
   `an_ended_member_is_ended_to_every_handle`: a member that ended is ended to every handle of the store, removed by a
   sweep or by a revocation, and one that ran out and was not yet removed is answered with the end it ran out at.
+
+### D4, amended 2026-12-31: one machine of a store binds an open machine
+
+- **What was wrong.** A store keeps an instance as one member, by the name `<machine>/<instance>` of the client, which
+  does not say which machine it joined. An instance joins once at each address it dials, and an address leads to one
+  machine. So an instance of an open machine that two machines of one server bind joined twice, and the confirmation of
+  the second join ended the incarnation of the first with its outbox. Its next exchange at the first address was
+  fenced, whereupon it joined there anew and fenced the second: neither binding ever stood. The test
+  `a_join_at_another_server_of_the_store_ends_the_incarnation_of_the_first` of the `https` server shows it.
+- **Decision.** Two machines kept in one store do not both bind one open machine, and a deployment that says so is
+  refused when it is read (`mesh/deploy-invalid-server`, on the second of the two in `machines`). The deployment says
+  which machines are kept in one store: those of one server, one that follows another's journal (ADR 0114, D4) with
+  that one, and two bound to each other over the store (ADR 0182, D1).
+- **Why not a member for each machine.** The incarnation is of the instance, a process that starts and ends once, and
+  what ends with it (its completion records, its outbox, the person proved for it, ADR 0116) ends as one. Two members
+  would end apart: a person signed out at one machine would stay signed in at the other. One machine that binds the
+  instances and sends to the others over the store keeps one membership and one end.
+- **What it does not reach.** Two servers whose configurations name one file although the deployment gives them no
+  reason to meet, and a host written by hand that keeps the members of two pools in one store. Neither is said in the
+  deployment. Each is fenced as above.
 
 ### Not in scope
 

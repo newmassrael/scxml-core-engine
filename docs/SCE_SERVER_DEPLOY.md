@@ -612,6 +612,12 @@ machine, keeping a journal, following one and publishing values (`subscribable:`
 The pools of two servers may meet in one store, when both configurations name its one file: a view in one then follows
 the journal a machine of the other writes, and a machine bound to another over the store sends to it there.
 
+One of the machines kept in one store binds an open machine (section 2.5). A store keeps an instance as one member,
+whichever machine it joined, so a join at a second one would end the incarnation held at the first. Where the instances
+need two machines, they join one of them, and that one sends to the other over the store (`transport: store`). Two
+machines of one server that bind one open machine are refused, and so are two of different servers that meet in a store
+by a journal or a store binding. Two servers the deployment gives no reason to meet are each given a store of its own.
+
 What the deployment alone decides is judged where it is read, and what the machines' documents ask of a server where
 the program is generated: `mesh/deploy-invalid-server` for a key left out, idle or of a value it cannot have, and
 `mesh/codegen-server-unsupported` for a machine no generated server serves (section 0). A name `--server` gives that the

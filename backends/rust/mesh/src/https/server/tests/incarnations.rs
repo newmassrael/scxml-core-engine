@@ -123,6 +123,37 @@ fn a_mailbox_filled_for_one_incarnation_is_not_the_next_ones() {
     assert_eq!((number, body), (None, Vec::new()));
 }
 
+/// A membership is kept by the instance's name, whichever machine of the store's server binds it: an
+/// instance that joins two of them, at the address of each, ends by the second join the incarnation
+/// the first confirmed, and its next exchange there is fenced `412`, whereupon it joins anew and
+/// fences the other. So a deployment has one server bind an open machine to one machine alone
+/// (`mesh/deploy-invalid-server`). Red if a store keeps an instance a member for each, which would
+/// make that refusal one of a deployment that works.
+#[test]
+fn a_join_at_another_server_of_the_store_ends_the_incarnation_of_the_first() {
+    let store = MemoryStore::new();
+    let (desk, _) = serving_instances(&store);
+    let (lobby, _) = serving_instances(&store);
+    let at_desk = offered(&desk, "n1");
+    polled(&desk, at_desk, "n2");
+
+    let at_lobby = offered(&lobby, "n3");
+    polled(&lobby, at_lobby, "n4");
+    let fenced = desk
+        .port
+        .exchange(poll(&desk, at_desk, "n5", 0))
+        .expect("a response");
+    assert_eq!(fenced.status, 412);
+
+    let again = offered(&desk, "n6");
+    polled(&desk, again, "n7");
+    let fenced = lobby
+        .port
+        .exchange(poll(&lobby, at_lobby, "n8", 0))
+        .expect("a response");
+    assert_eq!(fenced.status, 412);
+}
+
 /// An exchange held under an incarnation that ends meanwhile is woken by what the next one is
 /// sent, and is fenced: `412`, and nothing of it. The next one is given it. Red if the exchange is
 /// not judged again once what it carries was read: the person who left the device reads the mail of
