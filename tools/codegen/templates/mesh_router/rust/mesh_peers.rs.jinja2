@@ -307,7 +307,7 @@ pub const MACHINE: Machine = Machine {
                 waiting_reads: {% if read.waiting_reads is not none %}Some({{ read.waiting_reads }}){% else %}None{% endif %},
 {%- if read.viewers %}
                 viewers: Some(sce_rust_mesh::peers::ReadViewers {
-                    of: sce_rust_mesh::peers::ReadAs::{% if read.viewers.of == "person" %}Person{% else %}Instance{% endif %},
+                    of: sce_rust_mesh::peers::ReadAs::{% if read.viewers.of == "person" %}Person{% elif read.viewers.of == "instance" %}Instance{% else %}Principal(&[{% for vouched in read.viewers.kinds %}sce_rust_mesh::peers::IssuedKind { kind: "{{ vouched.kind | escape_rust }}", issuer: "{{ vouched.issuer | escape_rust }}" }{% if not loop.last %}, {% endif %}{% endfor %}]){% endif %},
                     max_viewers: {{ read.viewers.max_viewers }},
                 }),
 {%- else %}

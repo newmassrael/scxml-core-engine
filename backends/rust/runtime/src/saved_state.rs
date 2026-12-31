@@ -84,9 +84,23 @@ pub struct Reader<'a> {
     /// The subject of the person the asking instance acts for (docs/adr/0116,
     /// D2), its issuer's name for it; `None` for one that acts for nobody.
     pub person: Option<&'a str>,
+    /// That person where the view's viewers are of several kinds, of the kind its
+    /// issuer vouches for (docs/adr/0194, A2); `None` where they are of one, and
+    /// for one no issuer of theirs vouches for.
+    pub principal: Option<ReadPrincipal<'a>>,
     /// The id of the asking instance (docs/adr/0113, D1); `None` for one that is
     /// none.
     pub instance: Option<&'a str>,
+}
+
+/// Who asks for a page of a view whose viewers are of several kinds: the pair a
+/// relation tuple's subject is (docs/adr/0194, A2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadPrincipal<'a> {
+    /// The kind, as the view names it.
+    pub kind: &'a str,
+    /// The subject, its issuer's name for it.
+    pub subject: &'a str,
 }
 
 /// Why a machine answers a request for a page with none (docs/adr/0194, D7).

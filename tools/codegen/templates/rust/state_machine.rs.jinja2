@@ -2441,6 +2441,15 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
    read borrows the machine shared, so it writes nothing of it; whose page a view
    with a viewer shows is held by a function of its own before it. #}
 {% set viewer_reads = page_reads | selectattr("viewer") | list %}
+{# The viewer that asks, as its host was told of it: one of several kinds is its
+   kind and its subject (docs/adr/0194, A2). #}
+{% macro asking(viewer) -%}
+{% if viewer.of == "principal" %}reader
+                    .principal
+                    .and_then(|asks| {{ viewer.circuit_type }}::viewer_of_subject(asks.kind, asks.subject)){% else %}reader
+                    .{{ viewer.of }}
+                    .and_then({{ viewer.circuit_type }}::viewer_of_subject){% endif %}
+{%- endmacro %}
 {% if viewer_reads %}
     fn hold_reader(
         engine: &mut Engine<Self>,
@@ -2451,9 +2460,7 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
         match event {
 {% for read in viewer_reads %}
             "{{ read.event | escape_rust }}" => {
-                let sce_viewer = reader
-                    .{{ read.viewer.of }}
-                    .and_then({{ read.viewer.circuit_type }}::viewer_of_subject)
+                let sce_viewer = {{ asking(read.viewer) }}
                     .ok_or(::sce_rust_runtime::saved_state::ReadRefused::NoViewer)?;
                 if engine
                     .policy_mut()
@@ -2519,9 +2526,7 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
                 .map_err(::sce_rust_runtime::saved_state::ReadRefused::from)
                 .and_then(|sce_request| {
 {% if read.viewer %}
-                    let sce_viewer = reader
-                        .{{ read.viewer.of }}
-                        .and_then({{ read.viewer.circuit_type }}::viewer_of_subject);
+                    let sce_viewer = {{ asking(read.viewer) }};
                     let sce_hold = sce_viewer
                         .as_ref()
                         .and_then(|viewer| engine.policy().{{ read.viewer.readers }}.hold_of(viewer))

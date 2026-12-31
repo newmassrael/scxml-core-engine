@@ -514,6 +514,16 @@ arguments = [
 place = "backends/rust/tests/src/integration/readable_by_person"
 keep = ["seen_tasks_sm.rs", "mine_*.rs"]
 
+# The one whose viewers are of two kinds (docs/adr/0194, A2):
+# tests/a_page_is_answered_for_the_kind_of_who_asks.rs asks it.
+[[generation]]
+arguments = [
+    "orchestrate", "--scxml", "sce-build/tests/fixtures/readable_by_person/kind_tasks.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/readable_by_person/kind_deploy.yaml", "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/readable_by_kind"
+keep = ["kind_tasks_sm.rs", "kind_view.rs", "kind_granted.rs", "mine_*.rs"]
+
 # Each directory's module index: a machine is a private module re-exported
 # whole, a transition function a public module of its own.
 [[index]]
@@ -528,6 +538,7 @@ except = [
     "backends/rust/tests/src/integration/reader_by_rows",
     "backends/rust/tests/src/integration/readable_view",
     "backends/rust/tests/src/integration/readable_by_person",
+    "backends/rust/tests/src/integration/readable_by_kind",
 ]
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"

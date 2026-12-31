@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A machine whose host answers each user and each license the page of a view it may read
+# (docs/adr/0194, D7 and A2), each kind vouched for by an issuer of its own, and the open machine
+# whose instances ask, each proved to act for one (docs/adr/0116, D10). The tree `rust-integration`
+# generates the first from here, and
+# backends/rust/tests/tests/a_page_is_answered_for_the_kind_of_who_asks.rs asks it.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      kind_tasks:
+        source: kind_tasks.scxml
+        platform: { class: ap, os: linux }
+        sessions: { key_from: none, idle_ms: 60000 }
+        readable:
+          - value: mine
+            event: service.request.list.mine
+            audience: viewer
+            viewer: principal
+            kinds: { user: "https://id.example", license: "https://licenses.example" }
+            max_viewers: 2
+            read_hold_ms: 1000
+        bindings:
+          "#kind_console": { transport: https, listen: "127.0.0.1:9453", authenticator: key, fresh_ms: 60000, sign: kind-key, receipt: durable }
+  desk:
+    machines:
+      kind_console:
+        source: kind_console.scxml
+        instances: open
+        members: { lease_ms: 60000, provisional_ms: 60000, max_instances: 4 }
+        persistence: checkpoint
+        bindings:
+          "#kind_tasks": { transport: https, url: "http://localhost:9453", authenticator: key, verify: kind-trust, receipt: durable }

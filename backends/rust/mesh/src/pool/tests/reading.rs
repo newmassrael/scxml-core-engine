@@ -21,7 +21,11 @@ pub(super) const COUNT: &str = "service.request.count";
 /// The request a decider answers with a page of the person who asks (module `reading_pages`).
 pub(super) const MINE: &str = "service.request.mine";
 
-/// How many persons a decider holds for [`MINE`], and for how long past the last read of one.
+/// The request a decider answers with a page of the principal who asks, by its kind and its subject
+/// (module `reading_pages`).
+pub(super) const OURS: &str = "service.request.ours";
+
+/// How many viewers a decider holds for [`MINE`] and [`OURS`], and for how long past the last read of one.
 pub(super) const MINE_VIEWERS: usize = 2;
 pub(super) const MINE_HOLD_MS: u64 = 700;
 
@@ -32,8 +36,19 @@ pub(super) struct Decider {
     taken: u32,
     decided: Vec<u32>,
     fresh: Vec<JournalEntry>,
-    /// The persons held for [`MINE`], each with the moment it is let go of.
+    /// The viewers held for [`MINE`] and [`OURS`] ([`viewer`]), each with the moment it is let go of.
     held: BTreeMap<String, u64>,
+}
+
+/// Who `reader` is to the view asked by `event`: the person of [`MINE`], and the kind and the subject
+/// of [`OURS`]; `None` for one that is no viewer of it.
+fn viewer(event: &str, reader: &Reader<'_>) -> Option<String> {
+    if event == MINE {
+        return reader.person.map(str::to_string);
+    }
+    reader
+        .principal
+        .map(|of| alloc::format!("{}:{}", of.kind, of.subject))
 }
 
 impl SessionMachine for Decider {
@@ -103,25 +118,25 @@ impl SessionMachine for Decider {
         core::mem::take(&mut self.fresh)
     }
 
-    /// Hold the person who asks by [`MINE`], as the generated machines hold a viewer.
+    /// Hold the viewer who asks by [`MINE`] or [`OURS`], as the generated machines hold a viewer.
     fn hold_reader(
         &mut self,
         event: &str,
         reader: &Reader<'_>,
         wall_now_ms: u64,
     ) -> Result<(), ReadRefused> {
-        if event != MINE {
+        if ![MINE, OURS].contains(&event) {
             return Ok(());
         }
-        let person = reader.person.ok_or(ReadRefused::NoViewer)?;
+        let viewer = viewer(event, reader).ok_or(ReadRefused::NoViewer)?;
         self.let_readers_go(wall_now_ms);
-        if !self.held.contains_key(person) && self.held.len() == MINE_VIEWERS {
+        if !self.held.contains_key(&viewer) && self.held.len() == MINE_VIEWERS {
             return Err(ReadRefused::ViewersFull {
                 max_viewers: MINE_VIEWERS,
             });
         }
         let until = wall_now_ms + MINE_HOLD_MS;
-        self.held.insert(person.to_string(), until);
+        self.held.insert(viewer, until);
         Ok(())
     }
 
@@ -131,19 +146,18 @@ impl SessionMachine for Decider {
     }
 
     /// The page of [`COUNT`]: how many facts it took in. Its request holds the `limit` a page's
-    /// does, as a number. That of [`MINE`] says beside it whose it is.
+    /// does, as a number. Those of [`MINE`] and [`OURS`] say beside it whose
+    /// they are.
     fn answer_read(
         &self,
         event: &str,
         reader: &Reader<'_>,
         data: &str,
     ) -> Option<Result<String, ReadRefused>> {
-        if event == MINE {
-            let held = reader
-                .person
-                .filter(|person| self.held.contains_key(*person));
+        if [MINE, OURS].contains(&event) {
+            let held = viewer(event, reader).filter(|viewer| self.held.contains_key(viewer));
             return Some(
-                held.map(|person| alloc::format!(r#"{{"taken":{},"of":"{person}"}}"#, self.taken))
+                held.map(|viewer| alloc::format!(r#"{{"taken":{},"of":"{viewer}"}}"#, self.taken))
                     .ok_or(ReadRefused::NoViewer),
             );
         }

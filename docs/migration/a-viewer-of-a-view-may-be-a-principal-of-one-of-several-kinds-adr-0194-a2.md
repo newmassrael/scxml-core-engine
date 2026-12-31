@@ -19,4 +19,4 @@ An author of a view whose readers are not all persons, a Rust host of a machine 
 - `Relations::standing` and `viewer_of` of the runtime take who a viewer is (`ViewerOf`) where they took the name of its
   type; a text is one, so a call that gives a name is written as before.
 - `sce_view_reference::Plan::viewer` is a `plan::Viewer`, no longer the name of a type.
-- A deployment does not list such a view `readable:` yet.
+- A deployment lists such a view `readable:` with the issuer of each kind.

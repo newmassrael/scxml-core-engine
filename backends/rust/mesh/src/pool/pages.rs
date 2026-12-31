@@ -22,7 +22,8 @@
 //!   `waiting_reads`, and the next is shed.
 //! * **It is the page of who asks**, where the view has a viewer: the person the asking instance's
 //!   incarnation acts for, or the instance, as the pool was told of it and never as the request
-//!   says ([`Asked::reader`]). The machine holds the viewer from its first read until its
+//!   says ([`Asked::reader`]). Where the viewers are of several kinds, the person is of the kind
+//!   its issuer vouches for (docs/adr/0194, A2). The machine holds the viewer from its first read until its
 //!   `read_hold_ms` is past ([`SessionMachine::hold_reader`]). One nobody was told of is answered
 //!   `NotFound`, "no-viewer", and one past `max_viewers` `Unavailable`, "viewers-full", for whom no
 //!   viewer held is let go of.
@@ -35,7 +36,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use sce_rust_metrics::PoolShed;
-use sce_rust_runtime::saved_state::{ReadRefused, Reader};
+use sce_rust_runtime::saved_state::{ReadPrincipal, ReadRefused, Reader};
 use sce_rust_runtime::Principal;
 
 use super::slot::Full;
@@ -67,17 +68,46 @@ const VIEWERS_FULL: &str = "viewers-full";
 const NOT_FOLLOWED: &str =
     "no session of its key is kept, and the entries through its position are not read yet";
 
+/// Who asks for a page, as the pool was told of it: what its reads that wait are counted by.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Asker {
+    /// The instance, by its link's name, where a viewer is one or the view's page is the same for
+    /// everyone.
+    Instance(String),
+    /// The person its incarnation acts for, by the subject.
+    Person(String),
+    /// That person where the view's viewers are of several kinds: of the kind its issuer vouches
+    /// for.
+    Principal { kind: &'static str, subject: String },
+}
+
+impl Asker {
+    /// Who a request on `peer`'s link asks as, from an instance whose incarnation acts for
+    /// `acting`, of a view whose viewers are `of`; `None` for one the view has no viewer for: it acts
+    /// for nobody, or for one whose issuer vouches for none of the view's kinds.
+    fn of(of: Option<ReadAs>, peer: &str, acting: Option<&Principal>) -> Option<Self> {
+        match of {
+            None | Some(ReadAs::Instance) => Some(Self::Instance(peer.to_string())),
+            Some(ReadAs::Person) => Some(Self::Person(acting?.subject.clone())),
+            Some(ReadAs::Principal(kinds)) => {
+                let acting = acting?;
+                let vouched = kinds.iter().find(|kind| kind.issuer == acting.issuer)?;
+                Some(Self::Principal {
+                    kind: vouched.kind,
+                    subject: acting.subject.clone(),
+                })
+            }
+        }
+    }
+}
+
 /// A request for a page of a view, as the inbox of its session holds it.
 pub(super) struct Asked {
     pub(super) peer: String,
     pub(super) request: Request,
     /// The request's data, which the machine reads.
     data: String,
-    /// Who its reads that wait are counted as: the viewer it asks for, or the instance that asks
-    /// where the view's page is the same for everyone.
-    asker: String,
-    /// The subject of the person its incarnation acts for, where a viewer of the view is one.
-    person: Option<String>,
+    asker: Asker,
     pub(super) receipt: Receipt,
     /// For an instance whose edge judged it, as an envelope's is
     /// ([`Input::Envelope`]).
@@ -90,8 +120,14 @@ pub(super) struct Asked {
 impl Asked {
     /// Who asks, as the pool was told of it (docs/adr/0194, D7).
     fn reader(&self) -> Reader<'_> {
+        let (person, principal) = match &self.asker {
+            Asker::Instance(_) => (None, None),
+            Asker::Person(subject) => (Some(subject.as_str()), None),
+            Asker::Principal { kind, subject } => (None, Some(ReadPrincipal { kind, subject })),
+        };
         Reader {
-            person: self.person.as_deref(),
+            person,
+            principal,
             instance: instance_of(&self.peer).map(|(_, instance)| instance),
         }
     }
@@ -101,8 +137,7 @@ impl Asked {
 pub(super) struct Asking {
     request: Request,
     data: String,
-    asker: String,
-    person: Option<String>,
+    asker: Asker,
 }
 
 /// Why an envelope that asks for a page is not put in an inbox.
@@ -128,7 +163,6 @@ impl Asking {
             request: self.request,
             data: self.data,
             asker: self.asker,
-            person: self.person,
             receipt,
             judged,
             after,
@@ -164,20 +198,16 @@ impl Asking {
             );
             return Err(NotAsked::Refused(request, refusal));
         }
-        // An instance that acts for nobody is no viewer in any session, so none is asked.
-        let person = match readable.viewers.map(|viewers| viewers.of) {
-            None | Some(ReadAs::Instance) => None,
-            Some(ReadAs::Person) => match acting {
-                Some(person) => Some(person.subject.clone()),
-                None => return Err(NotAsked::Refused(request, no_viewer())),
-            },
+        // One the view has no viewer for is no viewer in any session, so none is asked.
+        let of = readable.viewers.map(|viewers| viewers.of);
+        let Some(asker) = Asker::of(of, peer, acting) else {
+            return Err(NotAsked::Refused(request, no_viewer()));
         };
         match payload_text(envelope) {
             Ok(data) => Ok(Some(Asking {
                 request,
                 data,
-                asker: person.clone().unwrap_or_else(|| peer.to_string()),
-                person,
+                asker,
             })),
             Err(codec) => {
                 let refusal = Refusal::new(
@@ -309,7 +339,7 @@ pub(super) fn waiting_like<'q>(
         if let Input::Page(asked) = input {
             if !taken && asked.request.event == next_asked.request.event {
                 of_asker += u32::from(asked.asker == next_asked.asker);
-                askers.insert(asked.asker.as_str());
+                askers.insert(&asked.asker);
             }
         }
     }

@@ -733,6 +733,10 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     viewers, however each writes them, so one passes its rows on to the other; two that name others do not, though the
     kinds of one be among the other's. The circuit holds a viewer as the place of its kind and its identity, which a
     host makes by the kind's name (`<View>Viewer::of`), so no viewer of a kind the view does not name is ever held.
+54. **`anonymous: single` is refused under `viewer: principal`.** A2 gives it to a gate, which quotes it for a request
+    that brought no credential. The server's own word of who asks is a proof, a proof has an issuer, and none makes one
+    of nobody, so the kind would never be read: a view that names it is listed for the gates that quote it. A person
+    whose issuer is none of `kinds:` is answered `no-viewer`, as one who acts for nobody is.
 
 ## Measured
 

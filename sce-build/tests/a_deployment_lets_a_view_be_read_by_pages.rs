@@ -28,14 +28,17 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// A fixture: the directory of its documents, and its machine.
-type Fixture = (&'static str, &'static str);
+/// A fixture: the directory of its documents, its machine and its deployment.
+type Fixture = (&'static str, &'static str, &'static str);
 
 /// The machine whose view shows everyone the same page.
-const EVERYONE: Fixture = ("readable_view", "readable_tasks");
+const EVERYONE: Fixture = ("readable_view", "readable_tasks", "deploy.yaml");
 
 /// The machine whose view shows each person the rows that person may read.
-const BY_PERSON: Fixture = ("readable_by_person", "seen_tasks");
+const BY_PERSON: Fixture = ("readable_by_person", "seen_tasks", "deploy.yaml");
+
+/// The machine whose view shows each user and each license the rows it may read.
+const BY_KIND: Fixture = ("readable_by_person", "kind_tasks", "kind_deploy.yaml");
 
 /// [`generate_from`] the machine whose view has no viewer.
 fn generate(language: &str, changes: &[(&str, &str, &str)]) -> (bool, String, String) {
@@ -46,7 +49,7 @@ fn generate(language: &str, changes: &[(&str, &str, &str)]) -> (bool, String, St
 /// `changes` a document, a text it holds once, and what is written in its place: whether
 /// the run succeeded, what it said, and the machine it wrote.
 fn generate_from(
-    (documents, source): Fixture,
+    (documents, source, deployment): Fixture,
     language: &str,
     changes: &[(&str, &str, &str)],
 ) -> (bool, String, String) {
@@ -73,7 +76,7 @@ fn generate_from(
         .args(["--error-format=json", "orchestrate", "--scxml"])
         .arg(dir.path().join(format!("{source}.scxml")))
         .args(["--with-imports", "-l", language, "--deploy"])
-        .arg(dir.path().join("deploy.yaml"))
+        .arg(dir.path().join(deployment))
         .arg("-o")
         .arg(&out)
         .output()
@@ -328,6 +331,62 @@ fn whose_page_is_read_is_what_the_view_says() {
         ),
     ] {
         let (ok, said, _) = generate_from(fixture, "rust", &changes);
+        assert!(!ok, "{told}: it is taken");
+        assert!(
+            said.contains("\"code\":\"view/readable-mismatch\""),
+            "{told}: {said}"
+        );
+        assert!(said.contains(told), "{told}: {said}");
+    }
+}
+
+/// docs/adr/0194, the amendment of 2026-12-27, A2: a view whose viewers are of several kinds is
+/// listed with the issuer of each kind it names and of no other, and its machine reads who asks as a
+/// kind and a subject. Red if a kind the view names is left without an issuer, or one it does not
+/// name is taken.
+#[test]
+fn each_kind_the_view_names_is_given_its_issuer() {
+    let (ok, said, machine) = generate_from(BY_KIND, "rust", &[]);
+    assert!(ok, "{said}");
+    assert!(
+        machine.contains("viewer_of_subject(asks.kind, asks.subject)"),
+        "{machine}"
+    );
+    let both = "kinds: { user: \"https://id.example\", license: \"https://licenses.example\" }";
+    let person = "read_hold_ms: 1000";
+    for (fixture, change, told) in [
+        (
+            BY_KIND,
+            (
+                "kind_deploy.yaml",
+                both,
+                "kinds: { user: \"https://id.example\" }",
+            ),
+            "whose viewer is a principal of the kinds license user, and the entry gives the kind \
+             'license' no issuer",
+        ),
+        (
+            BY_KIND,
+            ("kind_deploy.yaml", both, ""),
+            "the entry gives the kind 'license' no issuer",
+        ),
+        (
+            BY_KIND,
+            ("kind_view.scxml", "user license", "user"),
+            "the entry gives the kind 'license' an issuer, which the view does not name",
+        ),
+        (
+            BY_PERSON,
+            (
+                "deploy.yaml",
+                person,
+                "read_hold_ms: 1000
+            kinds: { person: \"https://id.example\" }",
+            ),
+            "whose viewer is `person`, one kind, and the entry gives the kind 'person' an issuer",
+        ),
+    ] {
+        let (ok, said, _) = generate_from(fixture, "rust", &[change]);
         assert!(!ok, "{told}: it is taken");
         assert!(
             said.contains("\"code\":\"view/readable-mismatch\""),

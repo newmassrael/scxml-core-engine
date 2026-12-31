@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, D7 and A2: for each user and each license, the tasks of the projects it may
+     read, the first due first, read by pages of two. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="kind_view">
+  <sce:import kind="event-schema" src="mine_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="mine_line.scxml" as="Line"/>
+  <sce:import kind="event-schema" src="mine_after.scxml" as="After"/>
+  <sce:import kind="event-schema" src="mine_page.scxml" as="Page"/>
+  <sce:import kind="view" src="mine_access.scxml" as="Access"/>
+  <sce:viewer of="principal" kinds="user license"/>
+  <sce:table name="tasks" type="map&lt;uint64, record:Task&gt;[mine_tasks=16]">
+    <sce:visible relations="Access" relation="reader" object="row.project"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+      <sce:field name="due" expr="t.row.due"/>
+      <sce:field name="title" expr="t.row.title"/>
+    </sce:select>
+    <sce:order by="due asc"/>
+  </sce:query>
+  <sce:result type="record:Line" key="task" bound="mine_rows=2"/>
+  <sce:page type="record:Page" after="record:After"/>
+</scxml>

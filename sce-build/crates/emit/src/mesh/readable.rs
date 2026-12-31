@@ -22,6 +22,16 @@
 //!         max_viewers: 500                    # the viewers kept at once
 //!         read_hold_ms: 60000                 # how long one is kept past its last read
 //!         waiting_reads: 4
+//!       - value: releases                     # a view whose viewers are of several kinds
+//!         event: service.request.list.releases
+//!         audience: viewer
+//!         viewer: principal
+//!         kinds:                              # who vouches for a principal of each
+//!           user: "https://id.example"
+//!           license: "https://licenses.example"
+//!         max_viewers: 500
+//!         read_hold_ms: 60000
+//!         waiting_reads: 4
 //! ```
 //!
 //! The host answers the request from the view, between two macrosteps of the
@@ -37,6 +47,9 @@
 //! * whose word a viewer is taken from, how many are kept and for how long are
 //!   written exactly beside `audience: viewer`, none with a default, and as many
 //!   are kept for those who read a value as for those who subscribe to it;
+//! * `kinds:` gives each kind of principal the one issuer that vouches for it, no
+//!   two kinds one: a subject is unique within its issuer alone (OpenID Connect
+//!   Core 1.0, section 2);
 //! * how many reads of one viewer, or of one instance where the view has none,
 //!   wait for a position is written exactly where one may, and the reads that may
 //!   wait at once leave room in the machine's inbox for what else it is sent.
@@ -83,6 +96,11 @@ pub struct ReadableConfig {
     /// 2026-12-27, A1): written exactly where the audience is `viewer`.
     #[serde(default)]
     pub viewer: Option<ViewerWord>,
+    /// The issuer that vouches for a principal of each kind (the amendment of
+    /// 2026-12-27, A2): written exactly for a view whose viewers are of the kinds
+    /// it names, each of them and no other.
+    #[serde(default)]
+    pub kinds: Option<Issuers>,
     /// How many viewers are kept at once for those who read (docs/adr/0151, D8):
     /// written, at least 1, exactly where the audience is `viewer`.
     #[serde(default)]
@@ -91,6 +109,40 @@ pub struct ReadableConfig {
     /// least 1, exactly where the audience is `viewer`.
     #[serde(default)]
     pub read_hold_ms: Option<u64>,
+}
+
+/// What a kind of one principal alone is written with in place of an issuer
+/// (docs/adr/0194, the amendment of 2026-12-27, A2): no one vouches for it, the
+/// machine that quotes it states it.
+const SINGLE: &str = "single";
+
+/// The issuer that vouches for a principal of each kind, in the order the entry
+/// writes them: a kind written twice is kept twice, for [`validate`] to refuse,
+/// where a map would keep the last alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Issuers(pub Vec<(String, String)>);
+
+impl<'de> Deserialize<'de> for Issuers {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Written;
+        impl<'de> serde::de::Visitor<'de> for Written {
+            type Value = Issuers;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a mapping of a kind of principal to the issuer that vouches for it")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Issuers, A::Error> {
+                let mut written = Vec::new();
+                while let Some(entry) = map.next_entry::<String, String>()? {
+                    written.push(entry);
+                }
+                Ok(Issuers(written))
+            }
+        }
+        deserializer.deserialize_map(Written)
+    }
 }
 
 /// Whose word the viewer of a read is taken from (docs/adr/0194, the amendment of
@@ -127,8 +179,25 @@ pub struct AnsweredRead {
 pub struct AnsweredViewers {
     /// Who a viewer is.
     pub of: ViewerOf,
+    /// The kinds of principal one is of, each with the issuer that vouches for it,
+    /// in the order the entry writes them; none for a view of one kind.
+    pub kinds: Vec<IssuedKind>,
     /// How many are kept at once.
     pub max_viewers: u32,
+}
+
+/// A kind of principal and the issuer that vouches for one of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IssuedKind {
+    pub kind: String,
+    pub issuer: String,
+}
+
+impl ReadableConfig {
+    /// The kinds the entry gives an issuer; none where it writes none.
+    fn issuers(&self) -> &[(String, String)] {
+        self.kinds.as_ref().map_or(&[], |issuers| &issuers.0)
+    }
 }
 
 /// The entries of the machine `machine` of `cfg`; none for a machine that lists
@@ -175,9 +244,20 @@ pub fn reads(cfg: &DeployConfig, machine: &str, views: &[HeldView]) -> Vec<Answe
                     .collect(),
             },
             waiting_reads: entry.waiting_reads,
-            viewers: viewer_of(views, &entry.value)
-                .zip(entry.max_viewers)
-                .map(|(of, max_viewers)| AnsweredViewers { of, max_viewers }),
+            viewers: viewer_of(views, &entry.value).zip(entry.max_viewers).map(
+                |(of, max_viewers)| AnsweredViewers {
+                    of,
+                    kinds: entry
+                        .issuers()
+                        .iter()
+                        .map(|(kind, issuer)| IssuedKind {
+                            kind: kind.clone(),
+                            issuer: issuer.clone(),
+                        })
+                        .collect(),
+                    max_viewers,
+                },
+            ),
         })
         .collect()
 }
@@ -318,16 +398,17 @@ fn entry_named(
 
 /// The viewers `entry` of `machine` keeps for those who read, or the refusal of what
 /// it says of them; `None` for an entry whose audience is a list of machines.
-fn viewers(
+fn viewers<'e>(
     machine: &MachineConfig,
-    entry: &ReadableConfig,
-) -> Result<Option<ListedViewers>, (ReadableAt, String)> {
+    entry: &'e ReadableConfig,
+) -> Result<Option<ListedViewers<'e>>, (ReadableAt, String)> {
     let refuse =
         |field: &'static str, reason: String| Err((at_field(&entry.value, field, None), reason));
     match (&entry.audience, entry.viewer) {
         (Audience::Machines(_), word) => {
             let of_viewers = [
                 ("viewer", word.is_some()),
+                ("kinds", entry.kinds.is_some()),
                 ("max_viewers", entry.max_viewers.is_some()),
                 ("read_hold_ms", entry.read_hold_ms.is_some()),
             ];
@@ -350,7 +431,9 @@ fn viewers(
                 .to_string(),
         ),
         (Audience::Viewer, Some(ViewerWord::Principal)) => {
+            issued(entry).map_err(|reason| (at_field(&entry.value, "kinds", None), reason))?;
             let kept = ListedViewers {
+                kinds: entry.issuers(),
                 max_viewers: entry.max_viewers.unwrap_or(0),
                 read_hold_ms: entry.read_hold_ms.unwrap_or(0),
             };
@@ -406,6 +489,49 @@ fn viewers(
             Ok(Some(kept))
         }
     }
+}
+
+/// Refuse `kinds:` of `entry` where it does not say, of a principal the server was told
+/// of, which one kind it is of: its issuer is all that tells (docs/adr/0194, the
+/// amendment of 2026-12-27, A2). Whether the kinds are the view's is judged beside the
+/// view ([`resolve`]).
+fn issued(entry: &ReadableConfig) -> Result<(), String> {
+    let Some(Issuers(written)) = &entry.kinds else {
+        return Ok(());
+    };
+    if written.is_empty() {
+        return Err(
+            "it names no kind: give each kind the view names the issuer that vouches for it, or \
+             remove the key"
+                .to_string(),
+        );
+    }
+    let mut kinds: BTreeSet<&str> = BTreeSet::new();
+    let mut issuers: BTreeMap<&str, &str> = BTreeMap::new();
+    for (kind, issuer) in written {
+        if !kinds.insert(kind) {
+            return Err(format!("it names the kind '{kind}' twice"));
+        }
+        if issuer.is_empty() {
+            return Err(format!(
+                "it gives the kind '{kind}' an empty issuer, and no proof is made by one"
+            ));
+        }
+        if issuer == SINGLE {
+            return Err(format!(
+                "it says the kind '{kind}' is of one principal (`{SINGLE}`), which a machine \
+                 states that judged the caller and quotes it; under `viewer: principal` a \
+                 viewer is who a proof names, and a proof has an issuer"
+            ));
+        }
+        if let Some(other) = issuers.insert(issuer, kind) {
+            return Err(format!(
+                "it gives '{issuer}' for both '{other}' and '{kind}', and a principal it vouches \
+                 for would be of either: an issuer is of one kind"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// How many instances the audience of `entry`, listed by `machine` under `name`,
@@ -519,6 +645,7 @@ pub fn resolve(
                         Audience::Machines(_) => None,
                         Audience::Viewer => entry.max_viewers.zip(entry.read_hold_ms).map(
                             |(max_viewers, read_hold_ms)| ListedViewers {
+                                kinds: entry.issuers(),
                                 max_viewers,
                                 read_hold_ms,
                             },
@@ -750,6 +877,11 @@ topology:
                 "is listed with `audience: viewer`",
             ),
             (
+                vec![format!("{ASSETS}, kinds: {{ user: u }}")],
+                at_field("assets", "kinds", None),
+                "is listed with `audience: viewer`",
+            ),
+            (
                 vec![format!("{ASSETS}, max_viewers: 3")],
                 at_field("assets", "max_viewers", None),
                 "is listed with `audience: viewer`",
@@ -883,7 +1015,11 @@ topology:
             assert_eq!(read[0].audience, ["console"]);
             assert_eq!(
                 read[0].viewers,
-                Some(AnsweredViewers { of, max_viewers: 3 })
+                Some(AnsweredViewers {
+                    of,
+                    kinds: Vec::new(),
+                    max_viewers: 3
+                })
             );
             assert_eq!(read[1].viewers, None);
         }
@@ -987,6 +1123,52 @@ topology:
             "{reason}"
         );
         parse_deploy_str(&yaml(7)).expect("one place beside the reads that wait");
+    }
+
+    /// docs/adr/0194, A2: each kind of principal is given the one issuer that vouches for
+    /// it, which the peer table says as it is written. Red if a kind written twice is read
+    /// as its last, if an issuer vouches for two kinds, or if a kind that no proof is made
+    /// of is taken under `viewer: principal`.
+    #[test]
+    fn a_kind_of_principal_is_vouched_for_by_one_issuer() {
+        let viewed = |kinds: &str| {
+            let entry = format!("{VIEWED}{KEPT}, kinds: {{ {kinds} }}");
+            deployment(POOL, &[&entry])
+        };
+        let yaml = viewed("user: https://id.example, license: https://licenses.example");
+        let cfg = parse_deploy_str(&yaml).expect("an issuer of each");
+        let of = ViewerOf::Principal {
+            kinds: ["license", "user"].map(str::to_string).into(),
+        };
+        let vouched = |kind: &str, issuer: &str| IssuedKind {
+            kind: kind.to_string(),
+            issuer: issuer.to_string(),
+        };
+        assert_eq!(
+            reads(&cfg, "inventory", &people(of.clone()))[0].viewers,
+            Some(AnsweredViewers {
+                of,
+                kinds: vec![
+                    vouched("user", "https://id.example"),
+                    vouched("license", "https://licenses.example"),
+                ],
+                max_viewers: 3
+            })
+        );
+        for (kinds, said) in [
+            ("", "it names no kind"),
+            ("user: a, user: b", "names the kind 'user' twice"),
+            ("user: ''", "gives the kind 'user' an empty issuer"),
+            (
+                "user: a, anonymous: single",
+                "says the kind 'anonymous' is of one principal",
+            ),
+            ("user: a, staff: a", "gives 'a' for both 'user' and 'staff'"),
+        ] {
+            let (found, reason) = refusal(&viewed(kinds));
+            assert_eq!(found, at_field("people", "kinds", None), "{reason}");
+            assert!(reason.contains(said), "{said}: {reason}");
+        }
     }
 
     /// docs/adr/0194, D7: a host is told who a viewer is by what the deployment proves

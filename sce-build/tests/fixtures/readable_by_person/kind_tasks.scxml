@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0194, D7 and A2): a machine that holds a view whose viewers are
+  users and licenses, read by pages, whose host answers each the page of the tasks it may read: the
+  user 7 is one viewer and the license 7 another. kind_deploy.yaml lists the view `readable:` and
+  gives each kind the issuer that vouches for it.
+
+  A machine of the Rust lane alone, the lane that prints a view's circuit.
+  backends/rust/tests/tests/a_page_is_answered_for_the_kind_of_who_asks.rs asks it.
+
+  `mine.task_put` puts a task at its key, and `kind.granted` makes a principal a reader of a
+  project.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="running" datamodel="sce-static" name="kind_tasks">
+  <sce:import kind="event-schema" src="mine_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="mine_line.scxml" as="Line"/>
+  <sce:import kind="event-schema" src="mine_task_put.scxml" as="TaskPut"/>
+  <sce:import kind="event-schema" src="kind_granted.scxml" as="Granted"/>
+  <sce:import kind="event-schema" src="mine_tuple.scxml" as="Tuple"/>
+  <sce:import kind="event-schema" src="mine_list.scxml" as="ListMine"/>
+  <sce:import kind="event-schema" src="mine_page.scxml" as="MinePage"/>
+  <sce:import kind="view" src="kind_view.scxml" as="Mine"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint64, record:Task&gt;[mine_tasks=16]"/>
+    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[mine_tuples=8]"/>
+    <data id="draft" sce:type="record:Task">
+      <sce:set name="project" expr="''"/>
+      <sce:set name="due" expr="0"/>
+      <sce:set name="title" expr="''"/>
+    </data>
+    <data id="grant" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="''"/>
+      <sce:set name="relation" expr="'reader'"/>
+      <sce:set name="subject_type" expr="''"/>
+      <sce:set name="subject_id" expr="''"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="mine" sce:view="Mine">
+      <sce:bind table="tasks" expr="tasks"/>
+      <sce:bind view="Access" table="tuples" expr="tuples"/>
+    </data>
+  </datamodel>
+  <state id="running">
+    <transition event="mine.task_put" type="internal">
+      <assign location="draft.project" expr="_event.data.project"/>
+      <assign location="draft.due" expr="_event.data.due"/>
+      <assign location="draft.title" expr="_event.data.title"/>
+      <sce:put target="tasks" key="_event.data.key" expr="draft"/>
+    </transition>
+    <transition event="kind.granted" type="internal">
+      <assign location="grant.object_id" expr="_event.data.project"/>
+      <assign location="grant.subject_type" expr="_event.data.kind"/>
+      <assign location="grant.subject_id" expr="_event.data.subject"/>
+      <sce:put target="tuples" key="grant"/>
+    </transition>
+  </state>
+</scxml>

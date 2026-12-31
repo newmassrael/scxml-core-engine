@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The machine whose instances ask kind_tasks for a page of the tasks the user or the license each
+     acts for may read (docs/adr/0194, D7 and A2). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="kind_console" initial="idle">
+  <state id="idle">
+    <transition event="look" target="looking">
+      <send target="#kind_tasks" event="service.request.list.mine"/>
+    </transition>
+  </state>
+  <state id="looking">
+    <transition event="service.response.list.mine" target="idle"/>
+    <transition event="error.communication" target="idle"/>
+  </state>
+</scxml>

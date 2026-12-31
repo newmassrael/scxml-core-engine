@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Makes the principal of a kind, named by the subject its issuer names it by, a reader of a
+     project of kind_tasks. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="kind_granted"
+       sce:event-name="kind.granted">
+  <datamodel>
+    <data id="project" sce:type="string[8]" sce:direction="in"/>
+    <data id="kind" sce:type="string[16]" sce:direction="in"/>
+    <data id="subject" sce:type="string[8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

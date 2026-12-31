@@ -449,6 +449,19 @@ pub enum ReadAs {
     Person,
     /// The instance itself (docs/adr/0113, D1).
     Instance,
+    /// The person its incarnation acts for, of the one of these kinds whose issuer proved it
+    /// (docs/adr/0194, A2): one proved by no issuer of them is no viewer.
+    Principal(&'static [IssuedKind]),
+}
+
+/// A kind of principal and the one issuer that vouches for one of it (deploy.yaml's `kinds:` of a
+/// `readable:` entry, docs/adr/0194, A2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IssuedKind {
+    /// The kind, as the view and its relations name it.
+    pub kind: &'static str,
+    /// The issuer, as the proof of a person names it.
+    pub issuer: &'static str,
 }
 
 impl Readable {

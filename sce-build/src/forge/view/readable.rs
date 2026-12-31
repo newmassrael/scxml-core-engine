@@ -14,9 +14,11 @@
 //!   `<sce:page>` names.
 //! - **The document takes no transition on the request**: the host answers it
 //!   from the view, and no event of its name reaches the machine.
-//! - **Whose page it is.** A view with a viewer is read as the person or the
-//!   instance that asks, whose subject is an identity of the view's viewers
-//!   ([`SubjectIdentity`]); a view without one is the same for everyone.
+//! - **Whose page it is.** A view with a viewer is read as the person, the
+//!   instance or the principal that asks, whose subject is an identity of the
+//!   view's viewers ([`SubjectIdentity`]); a view without one is the same for
+//!   everyone. Of a view of principals the deployment gives each kind it names,
+//!   and no other, the issuer that vouches for it.
 //!
 //! What does not fit is told in a sentence, which the deployment that lists the
 //! view is refused with (`view/readable-mismatch`).
@@ -50,13 +52,16 @@ pub struct Listed<'a> {
     pub read_by_the_host: &'a [String],
     /// The viewers it keeps for those who read, where it lists a view with a
     /// viewer.
-    pub viewers: Option<ListedViewers>,
+    pub viewers: Option<ListedViewers<'a>>,
 }
 
 /// The viewers a deployment lets a machine keep for those who read a view with a
 /// viewer (docs/adr/0194, D7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ListedViewers {
+pub struct ListedViewers<'a> {
+    /// Each kind of principal it lets read, with the issuer that vouches for it;
+    /// none where it names none.
+    pub kinds: &'a [(String, String)],
     /// The most kept at once.
     pub max_viewers: u32,
     /// How long one is kept past its last read, in milliseconds.
@@ -163,7 +168,7 @@ pub fn resolve(model: &SCXMLModel, listed: &Listed<'_>) -> Result<ReadableView, 
 /// who read it, or why the two do not fit.
 fn whose(
     view: &ResolvedView,
-    viewers: Option<ListedViewers>,
+    viewers: Option<ListedViewers<'_>>,
 ) -> Result<Option<ReadViewer>, String> {
     match (&view.viewer, viewers) {
         (None, None) => Ok(None),
@@ -178,12 +183,8 @@ fn whose(
              write `audience: viewer` and `viewer: principal`"
                 .to_string(),
         ),
-        (Some(ViewerOf::Principal { .. }), Some(_)) => Err(
-            "whose viewers are principals of several kinds, and the entry gives no kind the \
-             issuer that vouches for it"
-                .to_string(),
-        ),
-        (Some(of @ (ViewerOf::Person | ViewerOf::Instance)), Some(kept)) => {
+        (Some(of), Some(kept)) => {
+            vouched(of, kept.kinds)?;
             let identity = view.viewer_identity.as_ref().ok_or_else(|| {
                 "whose viewers are named by no document of relations (docs/adr/0151, D5)"
                     .to_string()
@@ -200,6 +201,40 @@ fn whose(
                 read_hold_ms: kept.read_hold_ms,
             }))
         }
+    }
+}
+
+/// Refuse the `issuers` a deployment gives the kinds of principal a viewer is one of,
+/// where they are not one for each kind `of` names (docs/adr/0194, the amendment of
+/// 2026-12-27, A2).
+fn vouched(of: &ViewerOf, issuers: &[(String, String)]) -> Result<(), String> {
+    let kinds = match of {
+        ViewerOf::Person | ViewerOf::Instance => {
+            return match issuers.first() {
+                None => Ok(()),
+                Some((kind, _)) => Err(format!(
+                    "whose viewer is `{of}`, one kind, and the entry gives the kind '{kind}' an \
+                     issuer (`kinds:`), which a view of principals alone has: remove `kinds:`"
+                )),
+            }
+        }
+        ViewerOf::Principal { kinds } => kinds,
+    };
+    if let Some((kind, _)) = issuers.iter().find(|(kind, _)| !kinds.contains(kind)) {
+        return Err(format!(
+            "whose viewer is a {of}, and the entry gives the kind '{kind}' an issuer, which the \
+             view does not name"
+        ));
+    }
+    match kinds
+        .iter()
+        .find(|kind| !issuers.iter().any(|(given, _)| given == *kind))
+    {
+        Some(kind) => Err(format!(
+            "whose viewer is a {of}, and the entry gives the kind '{kind}' no issuer that \
+             vouches for it: write `kinds: {{ {kind}: <issuer> }}`"
+        )),
+        None => Ok(()),
     }
 }
 

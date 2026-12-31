@@ -12,10 +12,10 @@
 use super::failing::HalfDown;
 use super::reading::{
     ask, decided, deciders, deciders_machine, follow_all, say, Deciders, COUNT, MINE, MINE_HOLD_MS,
-    MINE_VIEWERS,
+    MINE_VIEWERS, OURS,
 };
 use super::*;
-use crate::peers::{ReadAs, ReadViewers, Readable};
+use crate::peers::{IssuedKind, ReadAs, ReadViewers, Readable};
 
 /// The deciders, bound to the instances of `phone`, two reads of one of which may wait at once.
 /// One instance of it is all a session binds, and one session is all the pool holds in memory.
@@ -37,6 +37,24 @@ fn read_deciders() -> Machine {
                     waiting_reads: Some(2),
                     viewers: Some(ReadViewers {
                         of: ReadAs::Person,
+                        max_viewers: MINE_VIEWERS as u32,
+                    }),
+                },
+                Readable {
+                    event: OURS,
+                    audience: &["phone"],
+                    waiting_reads: Some(2),
+                    viewers: Some(ReadViewers {
+                        of: ReadAs::Principal(&[
+                            IssuedKind {
+                                kind: "user",
+                                issuer: "https://id.example",
+                            },
+                            IssuedKind {
+                                kind: "license",
+                                issuer: "https://licenses.example",
+                            },
+                        ]),
                         max_viewers: MINE_VIEWERS as u32,
                     }),
                 },
@@ -123,14 +141,28 @@ impl Reads {
     /// The `n`th envelope of the instance `instance`, whose incarnation acts for `person`: a
     /// request for the person's own page with `data`.
     fn read_mine(&self, instance: &str, person: Option<&str>, data: &str, n: u32) -> Receipt {
+        let person = person.map(|person| ("https://id.example", person));
+        self.read_as(instance, person, MINE, data, n)
+    }
+
+    /// The `n`th envelope of the instance `instance`, whose incarnation acts for the person of an
+    /// issuer and a subject `person`: the request `event` with `data`.
+    fn read_as(
+        &self,
+        instance: &str,
+        person: Option<(&str, &str)>,
+        event: &str,
+        data: &str,
+        n: u32,
+    ) -> Receipt {
         let standing = Standing {
             incarnation: 1,
             mark: 1,
             behind: None,
         };
-        let acting = person.map(|person| Principal {
-            issuer: "https://id.example".to_string(),
-            subject: person.to_string(),
+        let acting = person.map(|(issuer, subject)| Principal {
+            issuer: issuer.to_string(),
+            subject: subject.to_string(),
             proved_ms: T0,
             method: "pwd".to_string(),
             instance: instance.to_string(),
@@ -140,7 +172,7 @@ impl Reads {
             1,
             standing,
             acting,
-            sent_by(instance, MINE, data, n, true),
+            sent_by(instance, event, data, n, true),
         );
         if let Some(key) = key {
             self.pool.run(&key);
@@ -175,8 +207,9 @@ impl Reads {
             .into_iter()
             .map(|sent| {
                 assert_eq!(sent.pattern, PatternKind::RpcReply);
-                assert!(["service.response.count", "service.response.mine"]
-                    .contains(&sent.event.as_str()));
+                let answers =
+                    ["count", "mine", "ours"].map(|of| alloc::format!("service.response.{of}"));
+                assert!(answers.contains(&sent.event));
                 let number = sent.wire_id.and_then(|id| id.last_chunk::<4>().copied());
                 (
                     sent.peer,
@@ -576,6 +609,52 @@ fn a_page_is_that_of_the_person_the_instance_acts_for() {
     );
     assert_eq!(reads.version(), version, "a viewer held is no write");
     assert!(reads.pool.take_errors().is_empty());
+}
+
+/// A2: of a view whose viewers are of several kinds, a page is that of the kind the issuer of the
+/// person vouches for and of the subject, so one subject of two issuers is two viewers, and a
+/// person of an issuer that vouches for none of them is no viewer. Red if a viewer is told by its
+/// subject alone, or if one of an issuer the deployment does not name is taken for one it does.
+#[test]
+fn a_page_is_that_of_the_kind_the_issuer_vouches_for() {
+    let reads = Reads::new();
+    follow_all(&reads.pool);
+    let data = r#"{"room":"r1","kind":"user"}"#;
+    let ours = |instance, issuer, n| reads.read_as(instance, Some((issuer, "7")), OURS, data, n);
+    let asked = [
+        ours("a1", "https://id.example", 1),
+        ours("a2", "https://licenses.example", 2),
+        ours("a3", "https://other.example", 3),
+        reads.read_as("a4", None, OURS, data, 4),
+    ];
+    assert_eq!(asked.each_ref().map(Receipt::fate), [Fate::Answered; 4]);
+    assert_eq!(
+        reads.told(&asked),
+        [
+            mine("a1", "user:7", 1, 2),
+            mine("a2", "license:7", 2, 2),
+            refused("a3", 3, RpcStatus::NotFound, "no-viewer"),
+            refused("a4", 4, RpcStatus::NotFound, "no-viewer"),
+        ]
+    );
+}
+
+/// A2 and A7: the reads that wait of one subject under two kinds are those of two viewers. Red if
+/// they are counted by the subject.
+#[test]
+fn the_reads_that_wait_are_counted_by_the_kind_too() {
+    let reads = Reads::new();
+    reads.begin();
+    let data = r#"{"room":"r1","after":2}"#;
+    let ours = |issuer, n| {
+        reads
+            .read_as("a1", Some((issuer, "7")), OURS, data, n)
+            .fate()
+    };
+    let (user, license) = ("https://id.example", "https://licenses.example");
+    let fates = [(user, 1), (user, 2), (license, 3), (license, 4)].map(|(of, n)| ours(of, n));
+    assert_eq!(fates, [Fate::Pending; 4], "two of each");
+    assert_eq!([ours(user, 5), ours(license, 6)], [Fate::Lost; 2]);
 }
 
 /// D7: a session holds `max_viewers` viewers for those who read, and one past them is told so at
