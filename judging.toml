@@ -1,5 +1,5 @@
 value = "e35bc534d4fdb7755aed206c68ac42a1031b47d9"
-at = 1798749828
+at = 1798757709
 
 [[prefixes]]
 items = [1081]
@@ -11,3 +11,14 @@ name = "repository-checks"
 state = "fail"
 exit = 1
 tail = ["==> reproduce gate[repository-checks]", "1 command(s), each the smallest that reproduces one failure, from the root of a clean checkout:", "# every_ledger_binding_names_what_its_file_holds (sce-repository-tests test target every_ledger_binding_names_what_its_file_holds)", "# builds first: sce-repository-tests test target every_ledger_binding_names_what_its_file_holds and what it depends on", "SCE_REQUIRE_TOOLS=1 cargo test --target-dir target/repository-checks -p sce-repository-tests --test every_ledger_binding_names_what_its_file_holds -- every_ledger_binding_names_what_its_file_holds --exact", "the whole gate: scripts/gate repository-checks"]
+
+[[prefixes]]
+items = [1082]
+verdict = "fail"
+said = "repository-checks: | assertion `left == right` failed: row `error-channel` reports 29 distinguishable failures; `ExprError` now has 30 variants. The number in the document is what a decision is being taken on — re-derive it and rewrite the ..."
+
+[[prefixes.units]]
+name = "repository-checks"
+state = "fail"
+exit = 1
+tail = ["==> reproduce gate[repository-checks]", "1 command(s), each the smallest that reproduces one failure, from the root of a clean checkout:", "# the_d1_ledger_is_classified_and_holds_to_the_tree (sce-repository-tests test target lowering_decision_ledger)", "# builds first: sce-repository-tests test target lowering_decision_ledger and what it depends on", "SCE_REQUIRE_TOOLS=1 cargo test --target-dir target/repository-checks -p sce-repository-tests --test lowering_decision_ledger -- the_d1_ledger_is_classified_and_holds_to_the_tree --exact", "the whole gate: scripts/gate repository-checks"]
