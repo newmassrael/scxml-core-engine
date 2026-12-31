@@ -423,8 +423,8 @@ impl Relations {
         } else {
             self.holds(change.relation, &change.object, &self::everyone())
         };
-        let one = Some(&change.principal)
-            .filter(|_| !everyone)
+        let one = (!everyone)
+            .then_some(&change.principal)
             .and_then(|principal| of.viewer(principal))
             .filter(|viewer| viewers.contains(viewer));
         let all = everyone.then(|| viewers.iter().cloned());

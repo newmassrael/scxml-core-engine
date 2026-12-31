@@ -88,10 +88,7 @@ impl Joined {
         loop {
             assert_eq!(answer.status, 200);
             let seen = self.instance.read(&answer).into_iter();
-            if let Some(reply) = seen
-                .filter(|seen| seen.wire_id == Some(request.wire_id))
-                .last()
-            {
+            if let Some(reply) = seen.rfind(|seen| seen.wire_id == Some(request.wire_id)) {
                 return reply;
             }
             assert!(Instant::now() < deadline, "no answer in time");

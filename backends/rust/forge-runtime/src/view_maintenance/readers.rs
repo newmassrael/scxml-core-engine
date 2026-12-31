@@ -167,7 +167,7 @@ mod tests {
         );
         assert!(readers.lapsed(1_109).is_empty());
         let lapsed = readers.lapsed(1_110);
-        assert_eq!(viewers_of(&lapsed), [bob.clone()]);
+        assert_eq!(viewers_of(&lapsed), std::slice::from_ref(&bob));
         assert!(readers.hold_of(&bob).is_none());
         assert_eq!(readers.hold_of(&ann).map(ViewHold::viewer), Some(&ann));
         assert_eq!(readers.len(), 1);
