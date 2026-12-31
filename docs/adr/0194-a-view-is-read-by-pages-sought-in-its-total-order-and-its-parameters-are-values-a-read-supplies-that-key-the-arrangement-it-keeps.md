@@ -1111,7 +1111,7 @@ change of part; and the count of rows held, which a new anonymous viewer does no
   (B2), that the author states the bound (`examines`), and what is kept (B3). Its steps (B7) are
   built: the document is read and planned, T4 is proved of its walks, the reference evaluator, the generated cases and
   the Rust circuit answer its pages, a machine reads them by a statement and answers its clients with them, and the
-  model compares them. The measurement of step 4 is to be written here.
+  model compares them. The measurement of step 4 is in B8.
 - Amends: D2 (a third form of conjunct), D4 (what the page record declares, and what `next` says), D5 (what is kept,
   what a change costs and what a read promises), D9 (the reference, T4 and the model) and D11 (what the codes name
   beside). ADR 0163's amendment of 2026-12-25 made the value (`json_object[B, depth D, members K]`) and
@@ -1262,6 +1262,27 @@ A conjunct `contains(col, $p)`, where `col` is a column of a relation in scope w
 5. The model's page.
 6. `SCE_FORGE.md` §4.13, `docs/SCE_ACCEPTED_SUBSET.md` §2.15, `docs/SCE_SERVER_DEPLOY.md` and the migration entry, each
    with the step that moves it.
+
+### B8. Measured
+
+One view of 10 000 and of 100 000 rows of one viewer, read by pages of 100 with `examines` 1000, once as it is and once
+searched by the members of an object, over a debug build (the test profile, `opt-level` 1), bytes counted by the
+allocator, times the middle and the most of 200. The program that measured is not kept: a time is of one machine, and
+the counts B7 names are held by the tests of step 3.
+
+- **A row costs** 160 bytes without a search and 224 with one, before it has a member.
+- **A member costs** 49 bytes in a row that shares it with others, whether the row has 8 or 32 of them, and 166 where no
+  other row has it: a list of one row holds its own text and its own run. So 10 000 rows of 8 shared members keep
+  6.2 MB where the same view without the search keeps 1.6 MB, and 15.5 MB where no two rows share one.
+- **A change** of a row that moves reads the index at 2 places without a member, 18 with 8 and 66 with 32: `2 + 2 K`, as
+  B4 says. With 10 000 rows it takes 2 µs without a member, 11 to 19 µs with 8 and 20 µs with 32; with 100 000 rows
+  4, 19 to 36 and 51 µs.
+- **A read** of one member that 100 rows have makes 102 reads, and one of 8 such members 116, with 10 000 rows and with
+  100 000, in 7 and 20 µs. A read of two members that no row has together looks at `examines` rows and no more, 1004
+  reads in 8 µs with 10 000 rows and 17 µs with 100 000.
+
+A change therefore pays for each member of the row whether or not anyone asks for it, and a view whose rows have many
+members nobody reads by is better given a column for the few that are (B6).
 
 ## Sources
 
