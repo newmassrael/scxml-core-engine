@@ -20,10 +20,12 @@
 #include <spdlog/spdlog.h>
 #endif
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <ostream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -264,6 +266,83 @@ TEST(SpdlogBackend, WritesToTheStandardErrorAndNothingToTheStandardOutput) {
     spdlog::drop("SCE");
     SCE::SpdlogBackend backend;
     expectOnTheStandardErrorAlone(backend, "the spdlog backend's diagnostic");
+    spdlog::drop("SCE");
+}
+
+// A capture takes debug messages the backend's level leaves out, writes none of them
+// anywhere else, and once it has ended the backend is as it was.
+TEST(SpdlogBackend, ACaptureHoldsWhatWasLoggedDuringItAndNothingElse) {
+    spdlog::drop("SCE");
+    SCE::SpdlogBackend backend;
+    backend.setLevel(SCE::LogLevel::Error);
+    const auto log = [&backend](SCE::LogLevel level, const char *message) {
+        backend.log(level, message, SCE::source_location::current());
+    };
+    EXPECT_EQ(backend.getCapturedLogs(), "") << "nothing is captured before a capture starts";
+
+    testing::internal::CaptureStderr();
+    log(SCE::LogLevel::Error, "before the capture");
+    // A message can have the level `Off` too, and no level of a sink that keeps out what
+    // is less than `Off` keeps it out.
+    log(SCE::LogLevel::Off, "before the capture, at the level off");
+    backend.startCapture();
+    EXPECT_TRUE(backend.shouldLog(SCE::LogLevel::Debug));
+    log(SCE::LogLevel::Debug, "a detail of the capture");
+    log(SCE::LogLevel::Error, "an error of the capture");
+    backend.stopCapture();
+    EXPECT_FALSE(backend.shouldLog(SCE::LogLevel::Debug));
+    log(SCE::LogLevel::Error, "after the capture");
+    backend.flush();
+    const std::string err = testing::internal::GetCapturedStderr();
+
+    const std::string captured = backend.getCapturedLogs();
+    EXPECT_NE(captured.find("a detail of the capture"), std::string::npos) << captured;
+    EXPECT_NE(captured.find("an error of the capture"), std::string::npos) << captured;
+    EXPECT_EQ(captured.find("before the capture"), std::string::npos) << captured;
+    EXPECT_EQ(captured.find("after the capture"), std::string::npos) << captured;
+    EXPECT_EQ(backend.getCapturedLogs(), "") << "what was read is no longer held";
+
+    EXPECT_EQ(err.find("a detail of the capture"), std::string::npos) << err;
+    EXPECT_NE(err.find("an error of the capture"), std::string::npos) << err;
+    EXPECT_NE(err.find("after the capture"), std::string::npos) << err;
+
+    backend.startCapture();
+    log(SCE::LogLevel::Debug, "never read");
+    backend.startCapture();
+    backend.stopCapture();
+    EXPECT_EQ(backend.getCapturedLogs(), "") << "a new capture holds nothing of the one before";
+    spdlog::drop("SCE");
+}
+
+// A machine's own threads log while a runner starts and ends a capture around it. Under
+// ThreadSanitizer this fails where a capture changes what such a thread reads without a
+// lock: the logger's list of sinks, or a flag that is not atomic.
+TEST(SpdlogBackend, AnotherThreadLogsWhileACaptureStartsAndEnds) {
+    spdlog::drop("SCE");
+    SCE::SpdlogBackend backend;
+    backend.setLevel(SCE::LogLevel::Off);
+    std::atomic<bool> done{false};
+    std::thread logging([&] {
+        while (!done) {
+            if (backend.shouldLog(SCE::LogLevel::Debug)) {
+                backend.log(SCE::LogLevel::Debug, "of the other thread", SCE::source_location::current());
+            } else {
+                std::this_thread::yield();
+            }
+        }
+    });
+    for (int capture = 0; capture < 100; ++capture) {
+        backend.startCapture();
+        std::string captured;
+        while (captured.empty()) {
+            std::this_thread::yield();
+            captured = backend.getCapturedLogs();
+        }
+        EXPECT_NE(captured.find("of the other thread"), std::string::npos) << captured;
+        backend.stopCapture();
+    }
+    done = true;
+    logging.join();
     spdlog::drop("SCE");
 }
 #endif

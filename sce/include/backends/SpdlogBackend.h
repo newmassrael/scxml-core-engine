@@ -16,6 +16,7 @@
 #pragma once
 
 #include "common/ILoggerBackend.h"
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <spdlog/sinks/base_sink.h>
@@ -39,9 +40,17 @@ public:
     }
 
     void clearBuffer() {
+        takeBuffer();
+    }
+
+    /// What was captured, which the buffer then no longer holds. One step under the sink's
+    /// lock, so a message another thread logs is in this text or in the next.
+    std::string takeBuffer() {
         std::lock_guard<Mutex> lock(spdlog::sinks::base_sink<Mutex>::mutex_);
+        std::string taken = buffer_.str();
         buffer_.str("");
         buffer_.clear();
+        return taken;
     }
 
 protected:
@@ -71,6 +80,11 @@ using CaptureSinkMt = CaptureSink<std::mutex>;
  * - Per-test log capture for failure diagnostics
  *
  * This is the default backend when spdlog is available.
+ *
+ * Any thread may log while another starts or ends a capture. The logger's list of
+ * sinks is read by every thread that logs and has no lock, so it is made whole in
+ * the constructor, the capture's sink in it, and a capture changes levels alone,
+ * which are atomic.
  */
 class SpdlogBackend : public ILoggerBackend {
 public:
@@ -87,9 +101,16 @@ public:
 
 private:
     std::shared_ptr<spdlog::logger> logger_;
+    /// The last of the logger's sinks; its level lets a message in only during a capture.
     std::shared_ptr<CaptureSinkMt> captureSink_;
+    /// Held by whoever starts or ends a capture, and guards `preCaptureLevel_`.
+    std::mutex captureMutex_;
     spdlog::level::level_enum preCaptureLevel_ = spdlog::level::off;
-    bool capturing_ = false;
+    /// Read by every thread that asks whether a message is wanted.
+    std::atomic<bool> capturing_{false};
+
+    /// Ends the capture under way, if any; the caller holds `captureMutex_`.
+    void endCapture();
 
     spdlog::level::level_enum convertLevel(LogLevel level) const;
 };

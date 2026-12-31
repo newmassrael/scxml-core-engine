@@ -15,13 +15,19 @@
 
 #include "backends/SpdlogBackend.h"
 #include "common/StringUtils.h"
-#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
 namespace SCE {
+
+namespace {
+
+/// The level of a sink that takes no message: past `off`, which a message can have.
+constexpr spdlog::level::level_enum kTakesNothing = spdlog::level::n_levels;
+
+}  // namespace
 
 SpdlogBackend::SpdlogBackend(const std::string &logDir, bool logToFile) {
     if (logDir.empty() && !logToFile) {
@@ -51,6 +57,10 @@ SpdlogBackend::SpdlogBackend(const std::string &logDir, bool logToFile) {
         logger_ = std::make_shared<spdlog::logger>("SCE", sinks.begin(), sinks.end());
         spdlog::register_logger(logger_);
     }
+
+    captureSink_ = std::make_shared<CaptureSinkMt>();
+    captureSink_->set_level(kTakesNothing);
+    logger_->sinks().push_back(captureSink_);
 
     // Default log level: off for WASM (JavaScript controls it), debug for native
 #ifdef __EMSCRIPTEN__
@@ -117,62 +127,57 @@ void SpdlogBackend::startCapture() {
         return;
     }
 
-    // Remove existing capture sink if any
-    stopCapture();
+    std::lock_guard<std::mutex> lock(captureMutex_);
+    endCapture();
+
+    // A new capture holds nothing of the one before. The pattern is stated each time, since a
+    // program may give one to every sink of every logger (`spdlog::set_pattern`).
+    captureSink_->clearBuffer();
+    captureSink_->set_pattern("[%H:%M:%S.%e] [%l] %v");
+    captureSink_->set_level(spdlog::level::debug);
 
     // Save the current logger level and lower it to debug so that
     // debug messages pass through the logger to reach the capture sink.
-    // Existing sinks get their level set to the original level so
+    // The other sinks get their level set to the original level first, so
     // console/file output remains unchanged.
     preCaptureLevel_ = logger_->level();
-    capturing_ = true;
-
     if (preCaptureLevel_ > spdlog::level::debug) {
-        // Set existing sinks to filter at the original level
-        for (auto &sink : logger_->sinks()) {
-            sink->set_level(preCaptureLevel_);
+        for (const auto &sink : logger_->sinks()) {
+            if (sink != captureSink_) {
+                sink->set_level(preCaptureLevel_);
+            }
         }
-        // Lower logger level to debug to let messages through
         logger_->set_level(spdlog::level::debug);
     }
-
-    // Create a new capture sink that captures at debug level
-    captureSink_ = std::make_shared<CaptureSinkMt>();
-    captureSink_->set_level(spdlog::level::debug);
-    captureSink_->set_pattern("[%H:%M:%S.%e] [%l] %v");
-
-    logger_->sinks().push_back(captureSink_);
+    capturing_ = true;
 }
 
 void SpdlogBackend::stopCapture() {
-    if (!logger_ || !capturing_) {
+    if (!logger_) {
         return;
     }
+    std::lock_guard<std::mutex> lock(captureMutex_);
+    endCapture();
+}
 
-    // Remove capture sink
-    if (captureSink_) {
-        auto &sinks = logger_->sinks();
-        sinks.erase(std::remove(sinks.begin(), sinks.end(), captureSink_), sinks.end());
+void SpdlogBackend::endCapture() {
+    if (!capturing_) {
+        return;
     }
+    capturing_ = false;
+    captureSink_->set_level(kTakesNothing);
 
     // Restore original logger level and reset sink levels to trace (default)
     logger_->set_level(preCaptureLevel_);
-    for (auto &sink : logger_->sinks()) {
-        sink->set_level(spdlog::level::trace);
+    for (const auto &sink : logger_->sinks()) {
+        if (sink != captureSink_) {
+            sink->set_level(spdlog::level::trace);
+        }
     }
-
-    capturing_ = false;
 }
 
 std::string SpdlogBackend::getCapturedLogs() {
-    if (!captureSink_) {
-        return {};
-    }
-
-    std::string logs = captureSink_->getBuffer();
-    captureSink_->clearBuffer();
-    captureSink_.reset();
-    return logs;
+    return captureSink_ ? captureSink_->takeBuffer() : std::string{};
 }
 
 spdlog::level::level_enum SpdlogBackend::convertLevel(LogLevel level) const {
