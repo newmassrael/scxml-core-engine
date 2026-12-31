@@ -533,6 +533,15 @@ pub fn rust_decimal_type(decimal: crate::forge::value_type::DecimalType) -> Stri
     )
 }
 
+/// The read of a decimal of the type `decimal` out of `value`, an expression of
+/// a JSON value (`PayloadValue::decimal`).
+pub(crate) fn rust_read_decimal(
+    decimal: crate::forge::value_type::DecimalType,
+    value: &str,
+) -> String {
+    format!("{value}.decimal::<{}>()", rust_decimal_type(decimal))
+}
+
 /// The empty list a Rust machine starts a list variable at, its element and
 /// bound taken from the place ([`rust_bounded_list`]).
 pub const RUST_EMPTY_LIST: &str = "::sce_rust_runtime::portable::BoundedList::new()";
@@ -927,6 +936,14 @@ impl ComposedSpelling for RustComposed<'_> {
     fn read_json_object(&self, ty: &JsonObjectType, value: &str) -> Option<String> {
         Some(rust_read_json_object(ty, value, RUST_STORAGE))
     }
+    // The value of the crate the portable crate re-exports, and the runtime's
+    // reader of its canonical text (docs/adr/0162, D9 and D12).
+    fn decimal_type(&self, ty: DecimalType) -> Option<String> {
+        Some(rust_decimal_type(ty))
+    }
+    fn read_decimal(&self, ty: DecimalType, value: &str) -> Option<String> {
+        Some(rust_read_decimal(ty, value))
+    }
     // A Rust closure's types are inferred, so the element's type is not
     // spelled.
     fn read_optional(&self, value: &str, elem: &str, _elem_ty: &str) -> String {
@@ -1054,6 +1071,16 @@ impl ComposedSpelling for RustComposed<'_> {
             ),
         })
     }
+    // Its canonical text, which its `Display` writes: no character of it needs
+    // an escape.
+    fn write_decimal(&self, held: &Held) -> Option<String> {
+        Some(match self.carrier {
+            RustCarrier::Json => format!("{RUST_PAYLOAD}::quote(&{}.to_string())", held.text),
+            RustCarrier::ScriptValue => {
+                format!("{RUST_SCRIPT_VALUE}::String({}.to_string())", held.text)
+            }
+        })
+    }
     fn write_optional(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         match self.carrier {
             RustCarrier::Json => format!(
@@ -1131,6 +1158,15 @@ impl ComposedSpelling for RustComposed<'_> {
             "<{}>::widened({})",
             rust_json_object_type(to, RUST_RUNTIME),
             held.borrowed()
+        ))
+    }
+    // The build proved the place holds every value of the type copied, so the
+    // store cannot fail (docs/adr/0162, D5).
+    fn copy_decimal(&self, to: DecimalType, held: &Held) -> Option<String> {
+        Some(format!(
+            "::sce_forge_runtime::algorithm::proven::decimal::store::<{}, _>({})",
+            rust_decimal_type(to),
+            rust_copied(held)
         ))
     }
     fn copy_optional(&self, held: &Held, elem: &str, _elem_ty: &str) -> String {

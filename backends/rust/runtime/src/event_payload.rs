@@ -63,6 +63,7 @@ use core::fmt;
 
 use sce_portable_bytes::{BoundedList, ListStorage};
 
+mod decimal;
 mod json_object;
 
 pub use json_object::{held_to_depths, lift_record_holding, lift_value_holding, JsonPlace, Way};

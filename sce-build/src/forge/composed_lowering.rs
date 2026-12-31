@@ -46,7 +46,9 @@
 use std::collections::BTreeMap;
 
 use crate::forge::model::{EventSchemaModel, SceType};
-use crate::forge::value_type::{JsonObjectType, ScopedCase, ScopedUnion, TypeScope, ValueType};
+use crate::forge::value_type::{
+    DecimalType, JsonObjectType, ScopedCase, ScopedUnion, TypeScope, ValueType,
+};
 
 pub mod c11;
 pub mod cpp;
@@ -716,6 +718,21 @@ pub trait ComposedSpelling {
     fn read_json_object(&self, _ty: &JsonObjectType, _value: &str) -> Option<String> {
         None
     }
+    /// The type a decimal is held in, its precision and scale on it
+    /// (docs/adr/0162, D12), and `None`, the default, for a backend that serves
+    /// none ([`crate::forge::codegen_matrix::DECIMAL_BACKENDS`]), which every
+    /// walk refuses by name. A backend that answers one answers
+    /// [`Self::read_decimal`], [`Self::write_decimal`] and
+    /// [`Self::copy_decimal`] too.
+    fn decimal_type(&self, _ty: DecimalType) -> Option<String> {
+        None
+    }
+    /// The reader of a decimal: the runtime's strict reader of its canonical
+    /// text (docs/adr/0162, D9), which refuses every other text and a JSON
+    /// number.
+    fn read_decimal(&self, _ty: DecimalType, _value: &str) -> Option<String> {
+        None
+    }
     /// The reader of a value that may be absent, `elem` the reader of its
     /// present value bound to [`Self::read_binding`], and `elem_ty` the type the
     /// machine holds that present value in, which a backend whose function
@@ -775,6 +792,11 @@ pub trait ComposedSpelling {
     /// "Amendment (2026-12-25)", A6). `None` as for
     /// [`Self::json_object_type`].
     fn write_json_object(&self, _held: &Held) -> Option<String> {
+        None
+    }
+    /// The JSON of a decimal: its canonical text, a string and never a JSON
+    /// number (docs/adr/0162, D9). `None` as for [`Self::decimal_type`].
+    fn write_decimal(&self, _held: &Held) -> Option<String> {
         None
     }
     /// The type the machine holds a part of the type `ty` in, written in the
@@ -849,6 +871,12 @@ pub trait ComposedSpelling {
     /// of whose bounds is at least its own. `None` as for
     /// [`Self::json_object_type`].
     fn copy_json_object(&self, _to: &JsonObjectType, _held: &Held) -> Option<String> {
+        None
+    }
+    /// A copy of the decimal `held` into a place of `to`, which holds every
+    /// value of its type (docs/adr/0162, D5). `None` as for
+    /// [`Self::decimal_type`].
+    fn copy_decimal(&self, _to: DecimalType, _held: &Held) -> Option<String> {
         None
     }
     /// A copy of the value that may be absent `held`, `elem` the copy of its
@@ -1650,8 +1678,11 @@ pub fn shared_plain_field<'u>(union: &'u ScopedUnion, field: &str) -> Option<&'u
 /// ([`ComposedSpelling::copy_whole`]).
 pub fn plain(ty: &ValueType) -> bool {
     match ty {
-        ValueType::Scalar(_) => true,
-        ValueType::Optional { elem } => matches!(**elem, ValueType::Scalar(_)),
+        // A decimal is its coefficient, one integer.
+        ValueType::Scalar(_) | ValueType::Decimal(_) => true,
+        ValueType::Optional { elem } => {
+            matches!(**elem, ValueType::Scalar(_) | ValueType::Decimal(_))
+        }
         ValueType::Text { .. }
         | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
@@ -1660,7 +1691,6 @@ pub fn plain(ty: &ValueType) -> bool {
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_)
         | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => false,
         ValueType::Param { .. } => {
@@ -1842,6 +1872,10 @@ pub fn copier(
         (ValueType::JsonObject(_), ValueType::JsonObject(object)) => spelling
             .copy_json_object(object, held)
             .ok_or_else(|| json_object_unspelled(to)),
+        // docs/adr/0162, D5: a value held at fewer digits, its fit proven.
+        (ValueType::Decimal(_), ValueType::Decimal(decimal)) => spelling
+            .copy_decimal(*decimal, held)
+            .ok_or_else(|| decimal_unspelled(to)),
         (ValueType::Optional { elem: from }, ValueType::Optional { elem: to }) => {
             Ok(spelling.copy_optional(held, &part(from, to, &element)?, &typed(to)?))
         }
@@ -1951,9 +1985,9 @@ pub fn machine_type(
         ValueType::JsonObject(object) => spelling
             .json_object_type(object)
             .ok_or_else(|| json_object_unspelled(ty))?,
-        ValueType::Decimal(_) => {
-            return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
-        }
+        ValueType::Decimal(decimal) => spelling
+            .decimal_type(*decimal)
+            .ok_or_else(|| decimal_unspelled(ty))?,
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -2332,9 +2366,9 @@ pub fn reader(
             &reader(elem, within, records, enums, spelling, bound)?,
             &typed(elem)?,
         ),
-        ValueType::Decimal(_) => {
-            return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
-        }
+        ValueType::Decimal(decimal) => spelling
+            .read_decimal(*decimal, value)
+            .ok_or_else(|| decimal_unspelled(ty))?,
         // docs/adr/0108, D7: a map has no wire form, so no payload holds one.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
@@ -2478,9 +2512,9 @@ pub fn writer(
             &part_writer(elem, within, records, spelling, &bound)?,
             spelling.written_type(elem, within, records)?.as_deref(),
         ),
-        ValueType::Decimal(_) => {
-            return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
-        }
+        ValueType::Decimal(_) => spelling
+            .write_decimal(held)
+            .ok_or_else(|| decimal_unspelled(ty))?,
         // docs/adr/0108, D7: a map has no wire form, so no payload holds one.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
@@ -2619,6 +2653,12 @@ fn names_a_declared_type(ty: &ValueType) -> bool {
 /// none, by the one sentence every lane refuses the type with.
 fn json_object_unspelled(ty: &ValueType) -> String {
     crate::forge::value_type::json_object_unserved(&ty.to_string(), "this lowering")
+}
+
+/// The refusal of the decimal `ty` by a spelling that holds none, by the one
+/// sentence every lane refuses the type with.
+fn decimal_unspelled(ty: &ValueType) -> String {
+    crate::forge::value_type::decimal_unserved(&ty.to_string(), "this lowering")
 }
 
 /// The sentence of `what`, a part of a value the backend makes no machine's
@@ -2774,7 +2814,11 @@ fn part_from_unit(
                 .unit_union(held, union.union, &arms)
                 .ok_or_else(|| unmade(&format!("`union:{alias}`")))
         }
-        ValueType::Decimal(_) => Err(crate::forge::value_type::decimal_unlowered(&ty.to_string())),
+        // One type in the unit and the machine, on a backend that serves it.
+        ValueType::Decimal(decimal) => spelling
+            .decimal_type(*decimal)
+            .and_then(|_| spelling.unit_whole(held, ty))
+            .ok_or_else(|| decimal_unspelled(ty)),
         // docs/adr/0108, D7: no unit holds a map, which has no wire form.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
@@ -2970,7 +3014,10 @@ pub fn into_unit(
                 .ok_or_else(unmade)
         }
         ValueType::Union { .. } => Err(unmade()),
-        ValueType::Decimal(_) => Err(crate::forge::value_type::decimal_unlowered(&ty.to_string())),
+        ValueType::Decimal(decimal) => spelling
+            .decimal_type(*decimal)
+            .map(|_| spelling.copy_whole(held, true))
+            .ok_or_else(|| decimal_unspelled(ty)),
         ValueType::Map { .. } | ValueType::Set { .. } => {
             Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
