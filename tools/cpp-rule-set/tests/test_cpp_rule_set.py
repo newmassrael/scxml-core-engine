@@ -198,6 +198,11 @@ class JudgeCheck(Judged):
         self.assertEqual(config["Checks"], "-*,bugprone-branch-clone")
         self.assertEqual(config["CheckOptions"], dict(classes.CHECK_OPTIONS))
 
+    def test_the_first_finding_after_the_count_of_warnings_is_told_by_its_file(self):
+        found = tool.diagnostics_in("6942 warnings generated.\n" + self.warning(2))
+        self.assertEqual([one.place.path for one in found], [str(self.source)])
+        self.assertEqual(self.judge("6942 warnings generated.\n" + self.warning(2)), [])
+
     def test_a_message_the_class_does_not_ask_for_is_no_finding(self):
         self.assertEqual(self.judge(self.warning(2) + self.warning(3, "switch has 2 branches")), [])
 

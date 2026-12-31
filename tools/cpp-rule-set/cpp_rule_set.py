@@ -74,9 +74,11 @@ _BOUND = re.compile(r'^(?P<path>.+?):(?P<line>\d+):(?P<column>\d+): note: "(?P<n
                     r"binds here$")
 _SUMMARY = re.compile(r"^\d+ match(?:es)?\.$")
 _QUERY_ERROR = re.compile(r"^(?:\S.*?:\d+:\d+: )?(?:fatal )?error: |^\d+:\d+: ", re.M)
-_DIAGNOSTIC = re.compile(r"^(?P<path>[^\s:][^:]*):(?P<line>\d+):(?P<column>\d+): "
+# A path ends on its line: clang-tidy counts its warnings on the line above the
+# first of them, and a path that ran over it would name no file.
+_DIAGNOSTIC = re.compile(r"^(?P<path>[^\s:][^:\n]*):(?P<line>\d+):(?P<column>\d+): "
                          r"(?P<kind>warning|error|fatal error): (?P<text>.*?)"
-                         r"(?: \[(?P<name>[^\[\]]+)\])?$", re.M)
+                         r"(?: \[(?P<name>[^\[\]\n]+)\])?$", re.M)
 _LINE_COMMENT = re.compile(r"//.*$")
 _ATTRIBUTE = re.compile(r"\[\[.*?\]\]", re.S)
 _ARGUMENTS = re.compile(r"<[^<>]*>")
