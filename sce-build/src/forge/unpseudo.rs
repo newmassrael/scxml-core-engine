@@ -1703,8 +1703,10 @@ fn parse_observer(head: &Line<'_>, body: &[&Line<'_>]) -> Result<ObserverModel, 
 /// The first kind whose body nests arbitrarily deep, so [`group`] is
 /// applied recursively rather than once.
 fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel, ParseError> {
-    let (name, rest) =
-        split_outside_types(&head.text["algorithm ".len()..], "(").ok_or_else(|| ParseError {
+    // A name holds no parenthesis, and the word `decimal` may be one.
+    let (name, rest) = head.text["algorithm ".len()..]
+        .split_once('(')
+        .ok_or_else(|| ParseError {
             line: head.number,
             why: "an algorithm head needs a parameter list".to_string(),
         })?;
@@ -4931,27 +4933,42 @@ fn parse_host_handle(w: &[&str], line: usize) -> Result<crate::model::HostHandle
 /// clauses after the space that ends it.
 ///
 /// Not the first space. A type is spelled with a space inside it, the one
-/// after the comma of `map<K, T>` (docs/adr/0108, D1) and those of a member's
-/// bracket, `record:Node[512, depth 16]` (docs/adr/0164, D3), and nowhere
-/// outside its angle and square brackets, so the type ends at the first space
-/// at depth zero. Split at the first space, `map<uint8, uint8>` read as the
-/// type `map<uint8,` and the page of every map variable could not be read
-/// back.
+/// after the comma of `map<K, T>` (docs/adr/0108, D1), of a member's bracket,
+/// `record:Node[512, depth 16]` (docs/adr/0164, D3), and of a decimal's
+/// parameters, `decimal(9, 2)` (docs/adr/0162, D1), and nowhere outside those
+/// brackets, so the type ends at the first space at depth zero. Split at the
+/// first space, `map<uint8, uint8>` read as the type `map<uint8,` and the page
+/// of every map variable could not be read back.
 fn split_type_word(text: &str) -> (&str, &str) {
     split_outside_types(text, " ").unwrap_or((text, ""))
 }
 
-/// The characters of `text` that stand outside every type's angle and square
-/// brackets, with their byte offsets: the one scanner every splitter of a line
-/// that holds a type reads. A type is spelled with characters that divide a
-/// line elsewhere, all of them inside its brackets: the space and the comma of
+/// The characters of `text` that stand outside every type's brackets, with
+/// their byte offsets: the one scanner every splitter of a line that holds a
+/// type reads. A type is spelled with characters that divide a line elsewhere,
+/// all of them inside its brackets: the space and the comma of
 /// `map<K, T>` (docs/adr/0108, D1) and of a member's bracket, `[512, depth 16]`
 /// (docs/adr/0164, D3), and the spaces and parentheses of a bound written as
 /// an expression of bound parameters, `[(4 * $N + 2) / 3]` (docs/adr/0192,
-/// D1). A bracket's own characters are none of these.
+/// D1). The parentheses of `decimal(P, S)` (docs/adr/0162, D1) are brackets of
+/// its type, told from any other by the word they follow. A bracket's own
+/// characters are none of these.
 fn outside_types(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     let mut depth = 0usize;
-    text.char_indices().filter(move |&(_, c)| match c {
+    // Whether the bracket at depth one is a decimal's; one inside another type's
+    // brackets ends with them.
+    let mut decimal = false;
+    text.char_indices().filter(move |&(at, c)| match c {
+        '(' if depth == 0 && ends_in_decimal(&text[..at]) => {
+            depth = 1;
+            decimal = true;
+            false
+        }
+        ')' if decimal => {
+            depth = 0;
+            decimal = false;
+            false
+        }
         '<' | '[' => {
             depth += 1;
             false
@@ -4961,6 +4978,16 @@ fn outside_types(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
             false
         }
         _ => depth == 0,
+    })
+}
+
+/// Whether `text` ends with the word `decimal`, whole.
+fn ends_in_decimal(text: &str) -> bool {
+    text.strip_suffix("decimal").is_some_and(|before| {
+        !before
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
     })
 }
 
@@ -4987,11 +5014,11 @@ fn after_words(text: &str, n: usize) -> &str {
     rest
 }
 
-/// The parameters of an algorithm's head, `text` split at each comma outside
-/// angle and square brackets: a map's type is spelled with a comma inside
-/// them, the one of `map<K, T>` (docs/adr/0108, D1), and so is a member's
-/// bracket, `[512, depth 16]` (docs/adr/0164, D3), neither of which divides
-/// two parameters.
+/// The parameters of an algorithm's head, `text` split at each comma outside a
+/// type's brackets ([`outside_types`]): a map's type is spelled with a comma
+/// inside them, the one of `map<K, T>` (docs/adr/0108, D1), and so are a
+/// member's bracket, `[512, depth 16]` (docs/adr/0164, D3), and a decimal's
+/// parameters, none of which divides two parameters.
 fn split_top_level_commas(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0;
@@ -6878,5 +6905,45 @@ mod tests {
             .collect();
         assert_eq!(closes, vec![head.find(") ->").expect("the list closes")]);
         assert_eq!(split_outside_types("uint8", " = "), None);
+    }
+
+    /// docs/adr/0162, D1: a decimal's parameters divide no line, wherever its type
+    /// stands, and the page of an algorithm that holds one reads back.
+    #[test]
+    fn a_decimals_parameters_divide_no_line() {
+        assert_eq!(
+            split_type_word("decimal(9, 2) direction out"),
+            ("decimal(9, 2)", "direction out")
+        );
+        assert_eq!(
+            split_type_word("optional<decimal(9, 2)> direction out"),
+            ("optional<decimal(9, 2)>", "direction out")
+        );
+        // A parenthesis after another word is not a type's.
+        assert_eq!(
+            split_top_level_commas("a: decimal(9, 2), undecimal(b, c)"),
+            vec!["a: decimal(9, 2)", " undecimal(b", " c)"]
+        );
+        let page = "\
+algorithm decimal(amount: decimal(9, 2), rate: optional<decimal(5, 4)>) -> decimal(12, 4) may-fail
+  var held: decimal(12, 4) = amount
+  return held + (rate ?? 0)
+";
+        let read = parse(page).expect("the page reads");
+        assert_eq!(
+            crate::forge::pseudo::render(&read).expect("the algorithm renders"),
+            page
+        );
+        let ForgeDocument::Algorithm(read) = read else {
+            panic!("the page is an algorithm's");
+        };
+        let types: Vec<String> = read
+            .signature
+            .params
+            .iter()
+            .map(|param| param.sce_type.as_attr())
+            .collect();
+        assert_eq!(types, ["decimal(9, 2)", "optional<decimal(5, 4)>"]);
+        assert!(read.signature.may_fail);
     }
 }
