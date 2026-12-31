@@ -633,7 +633,7 @@ fn statechart_empty_extras_leaves_line_unchanged() {
         "empty extras must leave the State enum at its SSOT default (incl. Default); got:\n{src}"
     );
     assert_eq!(
-        enums_deriving(&src, "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]"),
+        enums_deriving(src, "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]"),
         1,
         "empty extras must leave the Event enum at its SSOT default; got:\n{src}"
     );
