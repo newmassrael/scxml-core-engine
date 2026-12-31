@@ -749,7 +749,9 @@ fn every_standard_algorithm_is_within_its_budget_at_every_limit() {
 /// budget of a standard document, so what it declares holds at every number a
 /// build gives its limits. Red if an algorithm waives its cost, which is refused
 /// where the bounds are small enough to be within the default budget, or if it
-/// declares none and the bounds take it past the default.
+/// declares none and the bounds take it past the default; or if the record of a
+/// revocation holds an issuer or a subject to a number of its own, which the
+/// provider's then passes.
 #[test]
 fn the_scim_endpoint_generates_at_the_bounds_a_deployment_moves() {
     const ALGORITHMS: [&str; 2] = [
@@ -764,11 +766,19 @@ fn the_scim_endpoint_generates_at_the_bounds_a_deployment_moves() {
             asked.push((algorithm, moved, &[]));
         }
     }
-    asked.push((
-        "sce:std/scim/provider.scxml",
+    // A person is told of, and revoked, at the bounds the directory keeps them
+    // at, so those two move together in every record that names the person.
+    for moved in [
         "scim_values=32",
-        &["--with-imports", "--platform-class", "ap"],
-    ));
+        "directory_issuer=2048",
+        "directory_subject=512",
+    ] {
+        asked.push((
+            "sce:std/scim/provider.scxml",
+            moved,
+            &["--with-imports", "--platform-class", "ap"],
+        ));
+    }
     for (document, moved, with) in asked {
         let out = tempfile::tempdir().expect("tempdir");
         let run = std::process::Command::new(env!("CARGO_BIN_EXE_sce-codegen"))

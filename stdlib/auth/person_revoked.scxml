@@ -6,7 +6,9 @@
   step 8; docs/adr/0116, D6).
 
   `issuer` and `subject` are the pair a proof of the person names, as
-  sce:std/auth/identity_finished.scxml answers it. A machine served as a keyed pool
+  sce:std/auth/identity_finished.scxml answers it, each at the bound the directory
+  keeps it at (sce:std/directory/person_removed.scxml): whom a directory can hold, a
+  machine can say stands no more. A machine served as a keyed pool
   says it by <send type="sce:revocation">: the write that keeps the state that says
   so ends every incarnation that acts for the person, whichever machine of the
   store it is a member of. The person may join anew where whoever proves them
@@ -19,7 +21,7 @@
        name="person_revoked"
        sce:event-name="person.revoked">
   <datamodel>
-    <data id="issuer" sce:type="string[1024]" sce:direction="in"/>
-    <data id="subject" sce:type="string[256]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="issuer" sce:type="string[directory_issuer=1024]" sce:direction="in"/>
+    <data id="subject" sce:type="string[directory_subject=256]" sce:direction="in" sce:sensitivity="personal"/>
   </datamodel>
 </scxml>
