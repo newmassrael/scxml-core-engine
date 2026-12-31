@@ -78,6 +78,25 @@ fn python_rules_a_chain_by_its_identities_reserved_value_and_bodies() {
     );
 }
 
+/// docs/adr/0199, D2, amendment of 2026-12-31: a chain whose own rule refuses the
+/// value it reserves says so of its rules, and one that says nothing of it
+/// prints what it printed.
+///
+/// Turns red where `rules_item` of `python_admission.rs` leaves the refusal out or
+/// prints it of every chain.
+#[test]
+fn python_says_of_a_chain_that_it_refuses_its_reserved_value() {
+    assert_says(
+        &flat_python("codec_admission_request"),
+        &["reserved_bits=0x60, body_at=1, refuse_reserved=True, )"],
+    );
+    let push = flat_python("codec_admission_push");
+    assert!(
+        !push.contains("refuse_reserved"),
+        "a chain that says nothing prints a refusal:\n{push}"
+    );
+}
+
 /// docs/adr/0199, D1 and its amendment of 2026-12-10: each set the document
 /// names is a constant of the module, its rules as the document states them,
 /// and a set that reads a body by a codec of its own names it by the chain's
@@ -92,11 +111,11 @@ fn python_prints_each_set_and_the_bodies_it_reads_by_codecs_of_their_own() {
         &code,
         &[
             "ADMISSION_LENIENT = _sce_admission.AdmissionSet( refuse_unknown_mandatory=False, \
-             refuse_reserved=False, refuse_unread_body=False, bodies=(), )",
+             reserved=_sce_admission.ReservedRule.READ, refuse_unread_body=False, bodies=(), )",
             "ADMISSION_STRICT = _sce_admission.AdmissionSet( refuse_unknown_mandatory=True, \
-             refuse_reserved=True, refuse_unread_body=True, bodies=(), )",
+             reserved=_sce_admission.ReservedRule.REFUSE, refuse_unread_body=True, bodies=(), )",
             "ADMISSION_AUDIT = _sce_admission.AdmissionSet( refuse_unknown_mandatory=True, \
-             refuse_reserved=False, refuse_unread_body=True, bodies=( \
+             reserved=_sce_admission.ReservedRule.READ, refuse_unread_body=True, bodies=( \
              _sce_admission.SetBody(_sce_admission.ChainSite(\"codec_admission_push\", \
              \"extensions\"), 0x43, \"codec_admission_source_info_zid\", \
              CodecAdmissionSourceInfoZid.decode), ), )",

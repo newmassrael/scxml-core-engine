@@ -1462,6 +1462,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
                     flag: "enc".to_string(),
                     value: 3,
                     value_text: "0b11".to_string(),
+                    refuse: true,
                 }),
                 place_by_identity: true,
                 tail: None,
@@ -1538,7 +1539,7 @@ terminate entry-flag Z
     entry-id-except header.Z
     entry-id-except header.M
     admit unknown-mandatory refuse mandatory-flag header.M
-    admit-reserved header.enc value 0b11
+    admit-reserved header.enc value 0b11 refuse
     admit-place by-identity
     known 0x1 mandatory false repeat last
     known 34 mandatory true repeat refuse keep session feature transport-shm body shm_body

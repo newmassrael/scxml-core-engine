@@ -313,7 +313,7 @@
 //!       max-count <n> / repeat-body <a> / tlv-body <a> / embed-body <a>
 //!       entry-id <f>[.<flag>] / entry-id-except <f>.<flag> (one per flag)
 //!       admit unknown-mandatory refuse mandatory-flag <carrier>.<flag>
-//!       admit-reserved <carrier>.<flag> value <v> (after admit)
+//!       admit-reserved <carrier>.<flag> value <v> [refuse] (after admit)
 //!       admit-place by-identity (after admit and admit-reserved)
 //!       known <id> mandatory <true|false> repeat <last|refuse> [keep <field>]
 //!         [feature <name>] [body <alias>] (one per identity, after admit)
@@ -6030,13 +6030,16 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
                 text(&admission.mandatory_carrier),
                 text(&admission.mandatory_flag)
             ));
-            // docs/adr/0199, D2: the reserved value, as written.
+            // docs/adr/0199, D2: the reserved value, as written, and the
+            // chain's own refusal of it; a chain whose rule reads it, the
+            // default, writes no word.
             if let Some(reserved) = &admission.reserved {
                 out.line(&format!(
-                    "admit-reserved {}.{} value {}",
+                    "admit-reserved {}.{} value {}{}",
                     word(&reserved.carrier),
                     word(&reserved.flag),
-                    crate::source_literal::as_written(&reserved.value_text, reserved.value)
+                    crate::source_literal::as_written(&reserved.value_text, reserved.value),
+                    if reserved.refuse { " refuse" } else { "" }
                 ));
             }
             // docs/adr/0199, D7: the parts placed by identity; a chain held

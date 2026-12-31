@@ -8,6 +8,7 @@ bits, bit 4 its mandatory mark and the value 0b11 of bits 5..6 reserved; 0x01
 is known, 0x02 refuses its repeat and the body of 0x03 is read by
 ``_one_byte`` from the byte after the carrier."""
 
+from dataclasses import replace
 from typing import Optional
 
 import pytest
@@ -21,6 +22,7 @@ from sce_forge_runtime.admission import (
     KnownIdentity,
     Refusal,
     RefusedEntry,
+    ReservedRule,
     SetBody,
     chain_admit,
     cursor_admit,
@@ -56,15 +58,17 @@ RULES = ChainRules(
 )
 
 
-def _set(unknown_mandatory=False, reserved=False, unread=False, bodies=()) -> AdmissionSet:
+def _set(unknown_mandatory=False, reserved=ReservedRule.READ, unread=False, bodies=()) -> AdmissionSet:
     return AdmissionSet(unknown_mandatory, reserved, unread, tuple(bodies))
 
 
-def _admit(admission: Optional[AdmissionSet], carrier: int, entry: bytes, walk: ChainWalk) -> Optional[RefusedEntry]:
+def _admit(
+    admission: Optional[AdmissionSet], carrier: int, entry: bytes, walk: ChainWalk, rules: ChainRules = RULES
+) -> Optional[RefusedEntry]:
     """The entry the judge refuses of ``entry`` by ``admission``, the document's
     rules where it is ``None``; ``None`` where it admits it."""
     try:
-        chain_admit(DOCUMENT if admission is None else admission, RULES, carrier, entry, walk)
+        chain_admit(DOCUMENT if admission is None else admission, rules, carrier, entry, walk)
     except ChainEntryRefused as refused:
         return refused.entry
     return None
@@ -73,10 +77,30 @@ def _admit(admission: Optional[AdmissionSet], carrier: int, entry: bytes, walk: 
 def test_the_reserved_value_is_refused_first_where_the_set_refuses_it():
     walk = ChainWalk()
     walk.place = 2
-    refused = _admit(_set(unknown_mandatory=True, reserved=True), 0x61, bytes([0x61]), walk)
+    refused = _admit(_set(unknown_mandatory=True, reserved=ReservedRule.REFUSE), 0x61, bytes([0x61]), walk)
     assert refused == RefusedEntry(SITE, 2, 0x01, False, Refusal.RESERVED, None)
     assert _admit(None, 0x61, bytes([0x61]), walk) is None, "the document's rules read the reserved value"
     assert walk.place == 4
+
+
+@pytest.mark.parametrize("carrier", [0x61, 0x64, 0x74])
+def test_the_reserved_value_is_refused_by_the_documents_rules_where_the_chain_refuses_it(carrier):
+    """An entry of the reserved value refuses the frame under a set that leaves
+    the value to the chain where the chain's own document refuses it
+    (docs/adr/0199, D2), whatever the entry is: the known 0x01, 0x04, which the
+    chain does not know, and 0x14, which it does not know and is marked
+    mandatory. It is judged as any other where the document says nothing, and a
+    set that reads it or refuses it does so of both chains."""
+    states = replace(RULES, refuse_reserved=True)
+    otherwise = Refusal.UNKNOWN_MANDATORY if carrier & 0x10 else None
+    for rules, admission, expected in (
+        (states, None, Refusal.RESERVED),
+        (RULES, None, otherwise),
+        (states, _set(unknown_mandatory=True), otherwise),
+        (RULES, _set(unknown_mandatory=True, reserved=ReservedRule.REFUSE), Refusal.RESERVED),
+    ):
+        refused = _admit(admission, carrier, bytes([carrier]), ChainWalk(), rules)
+        assert (None if refused is None else refused.why) == expected
 
 
 def test_an_unknown_mandatory_entry_is_refused_only_where_the_set_refuses_it():

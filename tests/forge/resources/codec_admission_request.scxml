@@ -8,7 +8,10 @@
      zextz64!(0x1, false)), and the target entry 0x24, a ZInt entry whose body
      codec_admission_target reads, which states that they are (zenoh's
      zextz64!(0x4, true), 0x34 on the wire), and is kept in target; it
-     reserves the value 0b11 of enc, as the message's chain does. The identity
+     reserves the value 0b11 of enc, as the message's chain does, and says that
+     its own rule refuses an entry of it (reserved="refuse"), which the
+     message's chain leaves unsaid: a read by the document's rules refuses it
+     here and reads it there. The identity
      a chain knows is whole, its mark one of its bits (docs/adr/0199,
      amendment of 2026-12-10), so an entry whose mandatory flag is not the one
      its identity states is an entry of an identity the chain does not know: a
@@ -39,7 +42,8 @@
                    max-depth="8" terminate-on="entry-flag" entry-flag-name="Z"
                    entry-id="header" entry-id-except="header.Z"
                    unknown-mandatory="refuse" mandatory-flag="header.M"
-                   reserved-flag="header.enc" reserved-value="0b11">
+                   reserved-flag="header.enc" reserved-value="0b11"
+                   reserved="refuse">
       <sce:known id="0x21" mandatory="false"/>
       <sce:known id="0x24" keep="target" body="codec_admission_target" mandatory="true"/>
     </sce:tlv-chain>

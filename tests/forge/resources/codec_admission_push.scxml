@@ -7,7 +7,8 @@
      without Z, whole: the id and encoding each <sce:known> states and the
      mandatory mark it states apart (docs/adr/0199, amendment of 2026-12-10),
      each as zenoh declares the extension. The chain reserves the value 0b11
-     of enc. It knows:
+     of enc, and does not say what its own rule does with an entry of it: a
+     read by the document's rules reads it. It knows:
        0x02 : shared memory, a Unit entry, mandatory (zenoh's
               zextunit!(0x2, true)), 0x12 on the wire, known only in a build
               with the feature gated-known, kept in shm;

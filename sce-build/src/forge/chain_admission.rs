@@ -242,6 +242,9 @@ pub struct ReservedSpan {
     pub width: u32,
     /// The reserved value, read shifted down from `bit`.
     pub value: u64,
+    /// Whether the chain's own rule refuses an entry of it
+    /// ([`crate::forge::model::TlvReserved::refuse`]).
+    pub refuse: bool,
 }
 
 /// Why a chain's admission reads no entry of its entry codec.
@@ -497,6 +500,7 @@ fn chain_reserved_span(
         bit: flag.bit,
         width: flag.width,
         value: reserved.value,
+        refuse: reserved.refuse,
     })
 }
 

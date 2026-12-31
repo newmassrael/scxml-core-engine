@@ -193,7 +193,8 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
           * knows, whole and ascending, each the read of its body where a codec of\n \
           * the document reads it, ended by an entry of no identity; the range of\n \
           * the carrier `{carrier}` an identity is read off, the bit that marks an\n \
-          * entry mandatory, the value it reserves and the byte a body starts at. */\n\
+          * entry mandatory, the value it reserves, whether its own document refuses\n \
+          * that value, and the byte a body starts at. */\n\
          static inline const sce_forge_chain_rules_t *{name}(void) {{\n    \
              static const sce_forge_known_t known[] = {{\n\
          {known}        {{UINT64_MAX, false, NULL}},\n    \
@@ -201,6 +202,7 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
              static const sce_forge_chain_rules_t rules = {{\n        \
                  {site},\n        \
                  {id_shift}u,\n        \
+                 {refuse_reserved},\n        \
                  known,\n        \
                  (sizeof known / sizeof known[0]) - 1u,\n        \
                  {id_mask:#x}u,\n        \
@@ -215,6 +217,7 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
         name = rules_fn(codec, field),
         site = site_macro(codec, field),
         id_shift = plan.spans.id_shift,
+        refuse_reserved = plan.refuses_reserved(),
         id_mask = plan.spans.id_mask,
         mandatory_mask = plan.mandatory_mask(),
         body_at = plan.body_at(),
@@ -270,7 +273,11 @@ fn set_item(codec: &str, set: &SetPlan<'_, '_>) -> String {
              return &set;\n\
          }}\n",
         set.refuse_unknown_mandatory,
-        set.refuse_reserved,
+        rule(
+            set.refuse_reserved,
+            "SCE_FORGE_RESERVED_REFUSE",
+            "SCE_FORGE_RESERVED_READ"
+        ),
         set.refuse_unread_body,
         name = set.name,
         item = set_fn(codec, set.name),

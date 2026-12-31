@@ -213,6 +213,59 @@ fn a_document_states_its_sets_and_a_chain_its_reserved_value_features_and_bodies
     );
 }
 
+/// docs/adr/0199, D2, amendment of 2026-12-31: a chain states what its own rule
+/// does with an entry of the value it reserves; one that says nothing, or that
+/// it reads it, is the chain it was, its serialized form without the key.
+///
+/// Turns red where `parse_tlv_reserved` of `parser.rs` reads the word otherwise,
+/// or where `TlvReserved` writes the default out.
+#[test]
+fn a_chain_states_whether_its_own_rule_refuses_the_value_it_reserves() {
+    for (rule, refuses) in [
+        ("", false),
+        (r#" reserved="read""#, false),
+        (r#" reserved="refuse""#, true),
+    ] {
+        let m = parsed(&chain(
+            "",
+            &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf"{rule}"#),
+            r#"<sce:known id="0x1" mandatory="false"/>"#,
+        ));
+        let reserved = admission(&m)
+            .reserved
+            .as_ref()
+            .expect("the chain reserves a value");
+        assert_eq!((reserved.value, reserved.refuse), (0xf, refuses), "{rule}");
+        let ast = serde_json::to_value(reserved).expect("the reserved value serializes");
+        assert_eq!(
+            ast.get("refuse"),
+            refuses.then_some(&serde_json::Value::Bool(true)),
+            "{rule}: {ast}"
+        );
+    }
+}
+
+/// A word the chain's own rule does not take: the grammar refuses it first
+/// where it runs, and the parser in its own words where it does not.
+#[test]
+fn a_rule_of_a_reserved_value_that_is_no_word_it_takes_is_refused() {
+    let attrs =
+        format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf" reserved="maybe""#);
+    let refused = match sce_build::forge::parser::parse_forge(
+        &chain("", &attrs, r#"<sce:known id="0x1" mandatory="false"/>"#),
+        DocumentLabel::symmetric("push_message"),
+    ) {
+        Err(located) => located,
+        Ok(_) => panic!("a rule that is no word it takes must be refused"),
+    };
+    let expected = if cfg!(feature = "xsd") {
+        "xml/schema-validation"
+    } else {
+        "validation/invalid-attribute"
+    };
+    assert_eq!(refused.diagnostic_payload().code.as_str(), expected);
+}
+
 #[test]
 fn a_document_that_states_none_of_it_keeps_its_ast() {
     let m = parsed(&chain(
@@ -381,6 +434,18 @@ fn a_reserved_value_without_its_other_attribute_or_its_admission_is_refused() {
         (
             r#"reserved-flag="header.ext_id" reserved-value="0xf""#.to_string(),
             r#"reserved-flag="header.ext_id""#,
+            r#"unknown-mandatory="refuse""#,
+        ),
+        // The chain's own rule of a value it does not reserve, with its
+        // admission and without.
+        (
+            format!(r#"{ADMITS} reserved="refuse""#),
+            r#"reserved="refuse""#,
+            "reserved-flag",
+        ),
+        (
+            r#"reserved="refuse""#.to_string(),
+            r#"reserved="refuse""#,
             r#"unknown-mandatory="refuse""#,
         ),
     ] {
@@ -623,9 +688,11 @@ fn rust_prints_each_set_as_a_static_of_the_codecs_module() {
         ("STRICT", [true, true, true]),
     ] {
         let [unknown, reserved, unread] = rules;
+        let reserved = if reserved { "Refuse" } else { "Read" };
         let said = format!(
             "pub static ADMISSION_{name}: {RUNTIME}AdmissionSet = {RUNTIME}AdmissionSet {{ \
-             refuse_unknown_mandatory: {unknown}, refuse_unknown: false, refuse_reserved: {reserved}, \
+             refuse_unknown_mandatory: {unknown}, refuse_unknown: false, \
+             reserved: {RUNTIME}ReservedRule::{reserved}, \
              refuse_unread_body: {unread}, bodies: &[], }};"
         );
         assert!(
@@ -756,6 +823,36 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
         !plain.contains("ChainRules") && !plain.contains(".ruled("),
         "a chain that reserves nothing and reads no body is ruled:\n{plain}"
     );
+}
+
+/// docs/adr/0199, D2, amendment of 2026-12-31: a chain whose own rule refuses
+/// the value it reserves says so of the rules its admission is ruled by, and one
+/// whose rule reads it prints what it printed.
+///
+/// Turns red where `chain_rules_new` of `forge_rust_table.jinja2` leaves the
+/// refusal out or prints it of every chain, or where `ChainScanPlan::context`
+/// drops it.
+#[test]
+fn rust_says_of_a_chain_that_it_refuses_its_reserved_value() {
+    let ruled = |rule: &str| {
+        flat_rust(&chain(
+            "",
+            &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf"{rule}"#),
+            r#"<sce:known id="0x1" mandatory="false"/>"#,
+        ))
+    };
+    let reserving = format!(".reserving({RUNTIME}Span::range(0, 4), 0xf)");
+    let refusing = ruled(r#" reserved="refuse""#);
+    assert!(
+        refusing.contains(&format!("{reserving} .refusing_reserved())")),
+        "the chain's refusal is not printed:\n{refusing}"
+    );
+    let reading = ruled("");
+    assert!(
+        reading.contains(&format!("{reserving})")) && !reading.contains("refusing_reserved"),
+        "a chain that says nothing prints a refusal:\n{reading}"
+    );
+    assert_eq!(reading, ruled(r#" reserved="read""#));
 }
 
 /// docs/adr/0199, D3: an identity known only in a build with a feature is
@@ -1758,7 +1855,8 @@ fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
     for said in [
         format!(
             "pub static ADMISSION_AUDIT: {RUNTIME}AdmissionSet = {RUNTIME}AdmissionSet {{ \
-             refuse_unknown_mandatory: true, refuse_unknown: false, refuse_reserved: false, \
+             refuse_unknown_mandatory: true, refuse_unknown: false, \
+             reserved: {RUNTIME}ReservedRule::Read, \
              refuse_unread_body: true, \
              bodies: &[ {RUNTIME}SetBody::of::<PushMessageBodies>(PUSH_MESSAGE_EXTS_SITE, 0x11, \
              \"codec_zenoh_ext_zint\"), \

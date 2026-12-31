@@ -68,7 +68,7 @@ use core::marker::PhantomData;
 
 use crate::records::{
     show_entry, AdmissionSet, BodyHook, ChainHook, ChainSite, EntryRefused, Refusal, RefusedEntry,
-    SetBody,
+    ReservedRule, SetBody,
 };
 use crate::storage::HeldList;
 use crate::table::{ChainTable, Maybe, Span};
@@ -436,6 +436,12 @@ pub struct ChainAdmit {
     reserved_shift: u8,
     /// The width of that range, zero where the chain reserves no value.
     reserved_width: u8,
+    /// The rules of a set by which an entry of the reserved value refuses the
+    /// frame, the bit of each ([`ReservedRule`]): none where the chain reserves
+    /// no value, the set that refuses it where it does, and the set that leaves
+    /// it to the document besides where the document refuses it
+    /// ([`ChainRules::refusing_reserved`]). It lies in the constant's padding.
+    reserved_by: u8,
     /// Where the numbers of the codecs the body of each rank is read by start
     /// in the table of the bodies of the chain's set
     /// ([`ChainBodies::NUMBERS`]), one for each rank, [`NO_BODIES`] where
@@ -1008,6 +1014,9 @@ pub struct ChainRules {
     reserved_width: u8,
     /// The reserved value, where it lies in the carrier.
     reserved_bits: u64,
+    /// The rules of a set by which an entry of it refuses the frame, the bit of
+    /// each ([`ReservedRule`]); zero where the chain reserves none.
+    reserved_by: u8,
 }
 
 impl Default for ChainRules {
@@ -1023,13 +1032,17 @@ impl ChainRules {
             reserved_shift: 0,
             reserved_width: 0,
             reserved_bits: 0,
+            reserved_by: 0,
         }
     }
 
     /// These rules, the value `value` of the range `flag` of the entry's
-    /// identifier carrier reserved (docs/adr/0199, D2). Made in the constant
-    /// that holds it, so a value past its range, or a range that is no run of
-    /// bits, does not compile.
+    /// identifier carrier reserved (docs/adr/0199, D2): a set that refuses it
+    /// refuses an entry that holds it, and one that leaves it to the chain's
+    /// document reads the entry, unless these rules refuse it
+    /// ([`Self::refusing_reserved`]). Made in the constant that holds it, so a
+    /// value past its range, or a range that is no run of bits, does not
+    /// compile.
     pub const fn reserving(self, flag: Span, value: u64) -> Self {
         assert!(
             flag.mask != 0 && flag.mask & flag.mask.wrapping_add(1) == 0,
@@ -1050,6 +1063,23 @@ impl ChainRules {
                 0
             },
             reserved_bits: if lies { value << flag.shift } else { 0 },
+            reserved_by: if lies { ReservedRule::Refuse as u8 } else { 0 },
+        }
+    }
+
+    /// These rules, an entry of the value they reserve refused by the chain's
+    /// own document (`reserved="refuse"`, docs/adr/0199, D2): under every set
+    /// that leaves the reserved value to it ([`ReservedRule::AsStated`]), which
+    /// a read that names no set is judged by. Made in the constant that holds
+    /// it, so rules that reserve no value do not compile.
+    pub const fn refusing_reserved(self) -> Self {
+        assert!(
+            self.reserved_by != 0,
+            "a chain that refuses its reserved value reserves one"
+        );
+        Self {
+            reserved_by: self.reserved_by | ReservedRule::AsStated as u8,
+            ..self
         }
     }
 }
@@ -1133,6 +1163,7 @@ impl ChainAdmit {
             mark,
             reserved_shift: 0,
             reserved_width: 0,
+            reserved_by: 0,
             bodies_at: NO_BODIES,
             body_at: 0,
         }
@@ -1253,6 +1284,7 @@ impl ChainAdmit {
             reserved_bits: rules.reserved_bits,
             reserved_shift: rules.reserved_shift,
             reserved_width: rules.reserved_width,
+            reserved_by: rules.reserved_by,
             ..self
         }
     }
@@ -1501,11 +1533,13 @@ impl ChainAdmit {
     }
 
     /// Whether the entry whose identifier carrier is `carrier` holds the
-    /// reserved value.
+    /// reserved value and a set of the rule `rule` refuses it: one test of the
+    /// rules the admission refuses by, which are none where the chain reserves
+    /// no value, and one of the carrier.
     #[inline]
-    fn reserved(&self, carrier: u64) -> bool {
-        self.reserved_width != 0
-            && carrier & range_in_place(self.reserved_shift, self.reserved_width)
+    fn refuses_reserved(&self, rule: ReservedRule, carrier: u64) -> bool {
+        self.reserved_by & rule as u8 != 0
+            && carrier & Span::range(self.reserved_shift, self.reserved_width).in_place()
                 == self.reserved_bits
     }
 
@@ -1522,7 +1556,8 @@ impl ChainAdmit {
     /// recording the refusal is its caller's (docs/adr/0225, D7).
     ///
     /// The order is fixed (docs/adr/0199, D5): the reserved value, where `set`
-    /// refuses it, whatever the entry's mandatory flag says; then the identity,
+    /// refuses it or leaves it to the chain's document and that does
+    /// ([`ReservedRule`]), whatever the entry's mandatory flag says; then the identity,
     /// a known one by its repeat, an unknown one by its mandatory flag where
     /// `set` refuses such an entry, then for being unknown where `set` refuses
     /// every such entry. The body of a known identity a codec reads is judged
@@ -1569,7 +1604,7 @@ impl ChainAdmit {
             self.rank_of_identity(id),
             "an entry is judged by the rank of its own identity"
         );
-        if set.refuse_reserved && self.reserved(carrier) {
+        if self.refuses_reserved(set.reserved, carrier) {
             return Err(Refusal::Reserved);
         }
         if let Some(rank) = rank {
@@ -1741,6 +1776,11 @@ impl ChainAdmit {
     /// (`in_place`), the rank is read in place too, as a constant admission's
     /// is ([`Self::rank_held`]), and in the walk out of line by the call every
     /// walk makes for it ([`Self::rank_counted`]).
+    ///
+    /// Where no chain of the read's set of documents refuses the value it
+    /// reserves (`refuses_reserved`, [`ChainTables::REFUSES_RESERVED`]), the
+    /// rule of that value is the constant that reads it, which answers alike
+    /// and asks nothing of the entry (docs/adr/0199, D2).
     #[inline(always)]
     fn admit_by_document(
         &self,
@@ -1748,7 +1788,7 @@ impl ChainAdmit {
         site: ChainSite,
         carrier: u64,
         seen: &mut u64,
-        in_place: bool,
+        (in_place, refuses_reserved): (bool, bool),
     ) -> EntryAdmitted {
         debug_assert!(
             !reader.failed(),
@@ -1764,7 +1804,17 @@ impl ChainAdmit {
         } else {
             self.rank_counted(id)
         };
-        match self.verdict(&AdmissionSet::DOCUMENT, carrier, (id, rank), seen) {
+        let set = if refuses_reserved {
+            &AdmissionSet::DOCUMENT
+        } else {
+            const {
+                &AdmissionSet {
+                    reserved: ReservedRule::Read,
+                    ..AdmissionSet::DOCUMENT
+                }
+            }
+        };
+        match self.verdict(set, carrier, (id, rank), seen) {
             Ok(shown) => EntryAdmitted { shown, rank },
             Err(why) => {
                 self.record_refusal(reader, site, id, why.into());
@@ -2525,6 +2575,25 @@ pub trait ChainTables {
     /// [`ChainAdmit::by_rank`]), each run once, which an admission names by
     /// where it starts ([`AdmitsReading::placing`], [`places_of`]).
     const PLACES: &'static [u8];
+    /// Whether a chain of the set refuses the value it reserves by its own
+    /// document ([`ChainRules::refusing_reserved`]), told from
+    /// [`Self::ADMITS`]: a read by the document's own set ([`ByDocument`]) asks
+    /// its entries for that value only where one does, so the read of a set no
+    /// chain of which does holds no test of it (docs/adr/0199, D2).
+    const REFUSES_RESERVED: bool = refuse_reserved(Self::ADMITS);
+}
+
+/// Whether one of `admits` refuses the value its chain reserves under a set
+/// that leaves it to the chain's document ([`ChainTables::REFUSES_RESERVED`]).
+const fn refuse_reserved(admits: &[ChainAdmit]) -> bool {
+    let mut at = 0;
+    while at < admits.len() {
+        if admits[at].reserved_by & ReservedRule::AsStated as u8 != 0 {
+            return true;
+        }
+        at += 1;
+    }
+    false
 }
 
 /// Where an admission names the run of a view that keeps or notes nothing by
@@ -3586,8 +3655,11 @@ impl<A: Admits> ChainSiteRule<A> {
                 rank: None,
             };
         };
-        let in_place = <A as sealed::Sealed>::SOLE_LAST;
-        self.ranked(admission.admit_by_document(reader, self.site, carrier, seen, in_place))
+        let how = (
+            <A as sealed::Sealed>::SOLE_LAST,
+            <A::Tables as ChainTables>::REFUSES_RESERVED,
+        );
+        self.ranked(admission.admit_by_document(reader, self.site, carrier, seen, how))
     }
 
     /// What the site's admission answered of an entry, `admitted`, its rank
@@ -5369,6 +5441,11 @@ mod tests {
     /// Rules that reserve bit 7 of the carrier, the value 1.
     const RESERVING_BIT_7: &ChainRules = &ChainRules::new().reserving(Span::range(7, 1), 1);
 
+    /// [`RESERVING_BIT_7`], the value refused by the chain's own document.
+    const REFUSING_BIT_7: &ChainRules = &ChainRules::new()
+        .reserving(Span::range(7, 1), 1)
+        .refusing_reserved();
+
     /// An admission of identities below 128 ruled by [`RESERVING_BIT_7`]:
     /// every part of it numbers.
     static DENSE_RULED: ChainAdmit =
@@ -5425,6 +5502,7 @@ mod tests {
             mark: u8,
             reserved_shift: u8,
             reserved_width: u8,
+            reserved_by: u8,
         }
         static READS: ChainAdmit = RULED.reading(2, 3);
         assert!(READS.reads_bodies());
@@ -5446,20 +5524,29 @@ mod tests {
         assert_eq!(RULED.body_place(1), usize::MAX);
     }
 
+    /// The bits of the carrier a chain reserves all set, none where it reserves
+    /// nothing, and whether its own document refuses an entry that holds them.
+    type Reserves = (u64, bool);
+
     /// What an admission of the identities `known`, read as the range `id` of
-    /// the carrier, marked by its bit `mark` and reserving the bits `reserved`
-    /// set, where it reserves any, says of the entry whose carrier is
-    /// `carrier` by `set`, `seen` holding the places among `known` of the
-    /// identities read before it whose repeat the list refuses, the only ones
-    /// noted: the stated rules read off the list itself, which every form of an
-    /// admission is held to.
+    /// the carrier, marked by its bit `mark` and reserving what `reserves`
+    /// states, says of the entry whose carrier is `carrier` by `set`, `seen`
+    /// holding the places among `known` of the identities read before it whose
+    /// repeat the list refuses, the only ones noted: the stated rules read off
+    /// the list itself, which every form of an admission is held to.
     fn stated_verdict(
-        (known, id, mark, reserved): (&[(u64, Repeat)], Span, u32, u64),
+        (known, id, mark, reserves): (&[(u64, Repeat)], Span, u32, Reserves),
         set: &AdmissionSet,
         carrier: u64,
         seen: &mut u64,
     ) -> Result<EntryAdmitted, Refusal> {
-        if set.refuse_reserved && reserved != 0 && carrier & reserved == reserved {
+        let (reserved, refuses) = reserves;
+        let refused = match set.reserved {
+            ReservedRule::Read => false,
+            ReservedRule::Refuse => true,
+            ReservedRule::AsStated => refuses,
+        };
+        if refused && reserved != 0 && carrier & reserved == reserved {
             return Err(Refusal::Reserved);
         }
         let identity = (carrier >> id.shift) & id.mask;
@@ -5503,7 +5590,8 @@ mod tests {
     /// An admission of identities below 128 read as seven bits holds them a bit
     /// each, the same identities read as eight bits are listed, and so are
     /// identities past 128; the first reserves bit 7, the value 1, which no
-    /// identity it reads holds.
+    /// identity it reads holds, and is read as a chain whose document refuses
+    /// that value and as one whose document does not.
     ///
     /// Turns red where `ChainAdmit::rank_of` ranks a known identity otherwise
     /// than by its place in the stated list, `ChainAdmit::refuses` misreads its
@@ -5525,22 +5613,27 @@ mod tests {
             (&HIGH_ALTERNATE, eight, false),
         ];
         for (known, id, dense) in cases {
-            let mut admit = ChainAdmit::new(known, id, Span::range(6, 1));
-            let mut reserved = 0;
-            if dense {
-                admit = admit.ruled(RESERVING_BIT_7);
-                reserved = 0x80;
-            }
+            let plain = ChainAdmit::new(known, id, Span::range(6, 1));
             assert_eq!(
-                matches!(admit.known, Known::Dense { .. }),
+                matches!(plain.known, Known::Dense { .. }),
                 dense,
                 "{known:?}"
             );
-            for set in [
+            let ruled = if dense {
+                [
+                    (plain.ruled(RESERVING_BIT_7), (0x80, false)),
+                    (plain.ruled(REFUSING_BIT_7), (0x80, true)),
+                ]
+            } else {
+                [(plain, (0, false)); 2]
+            };
+            let sets = [
                 &STRICT,
                 &AdmissionSet::DOCUMENT,
                 &AdmissionSet::DOCUMENT.refusing_unknown(),
-            ] {
+            ];
+            let judged = ruled.iter().take(if dense { 2 } else { 1 });
+            for (set, (admit, reserved)) in judged.flat_map(|by| sets.map(|set| (set, by))) {
                 for first in 0..=255u64 {
                     for second in 0..=255u64 {
                         let (mut held, mut expected) = (0u64, 0u64);
@@ -5556,7 +5649,7 @@ mod tests {
                                     )
                                     .map(|shown| (shown, rank)),
                                 stated_verdict(
-                                    (known, id, 6, reserved),
+                                    (known, id, 6, *reserved),
                                     set,
                                     carrier,
                                     &mut expected
@@ -5730,19 +5823,25 @@ mod tests {
         assert_eq!(walked(&[], &[], &mut nothing), (3, Ok(())));
     }
 
-    /// Every set a reader may judge by, each rule on or off: the bits of the
-    /// index name the rules that refuse.
+    /// Every set a reader may judge by, each rule on or off and the reserved
+    /// value read, refused and left to the chain's document: the low three bits
+    /// of the index name the rules that refuse, and what is above them the rule
+    /// of the reserved value.
     const fn set_of(rules: u8) -> AdmissionSet {
         AdmissionSet {
             refuse_unknown_mandatory: rules & 1 != 0,
             refuse_unknown: rules & 2 != 0,
-            refuse_reserved: rules & 4 != 0,
-            refuse_unread_body: rules & 8 != 0,
+            reserved: match rules >> 3 {
+                0 => ReservedRule::Read,
+                1 => ReservedRule::Refuse,
+                _ => ReservedRule::AsStated,
+            },
+            refuse_unread_body: rules & 4 != 0,
             bodies: &[],
         }
     }
 
-    static EVERY_SET: [AdmissionSet; 16] = [
+    static EVERY_SET: [AdmissionSet; 24] = [
         set_of(0),
         set_of(1),
         set_of(2),
@@ -5759,6 +5858,14 @@ mod tests {
         set_of(13),
         set_of(14),
         set_of(15),
+        set_of(16),
+        set_of(17),
+        set_of(18),
+        set_of(19),
+        set_of(20),
+        set_of(21),
+        set_of(22),
+        set_of(23),
     ];
 
     /// Sixty-four identities, every second one below 128, every second of
@@ -5853,9 +5960,10 @@ mod tests {
              reader: &mut SceReader<'static>,
              carrier: u64,
              seen: &mut u64| { admission.admit(reader, SITE, carrier, seen) };
-        let cases: [(&ChainAdmit, bool); 7] = [
+        let cases: [(&ChainAdmit, bool); 8] = [
             (&ADMIT, true),
             (&RULED, true),
+            (&REFUSING, true),
             (&FEATURE_OFF, true),
             (&DENSE_RULED, true),
             (&LOW_REFUSING, true),
@@ -6799,11 +6907,34 @@ mod tests {
     /// table holds from 0.
     const RULED_READING: ChainAdmit = RULED.reading(0, 1);
 
+    /// [`RULES`], the value they reserve refused by the chain's own document
+    /// (docs/adr/0199, D2).
+    const REFUSING_RULES: &ChainRules = &ChainRules::new()
+        .reserving(Span::range(5, 2), 3)
+        .refusing_reserved();
+
+    /// [`RULED_READING`], the chain's document refusing its reserved value.
+    const REFUSING: ChainAdmit = RULED_READING.ruled(REFUSING_RULES);
+
+    /// [`SOLE_ONCE`], the chain's document refusing its reserved value.
+    const SOLE_REFUSING: ChainAdmit = SOLE_ONCE.ruled(REFUSING_RULES);
+
+    /// The tables of a set two of whose chains refuse the value they reserve
+    /// by their own documents, beside the two that say nothing of it: the scans
+    /// of [`Tables`], no chain of which does.
+    struct Refusing;
+
+    impl ChainTables for Refusing {
+        const SCANS: &'static [ChainScanTable] = Tables::SCANS;
+        const ADMITS: &'static [ChainAdmit] = &[REFUSING, RULED_READING, SOLE_REFUSING, SOLE_ONCE];
+        const PLACES: &'static [u8] = &[];
+    }
+
     /// The strict set: every rule refuses.
     static STRICT: AdmissionSet = AdmissionSet {
         refuse_unknown_mandatory: true,
         refuse_unknown: false,
-        refuse_reserved: true,
+        reserved: ReservedRule::Refuse,
         refuse_unread_body: true,
         bodies: &[],
     };
@@ -7673,7 +7804,7 @@ mod tests {
         static TARGET_FOR_ONE: AdmissionSet = AdmissionSet {
             refuse_unknown_mandatory: true,
             refuse_unknown: false,
-            refuse_reserved: true,
+            reserved: ReservedRule::Refuse,
             refuse_unread_body: true,
             bodies: &[SetBody::of::<Bodies>(SITE, 1, "target")],
         };
@@ -8180,11 +8311,26 @@ mod tests {
         ..AdmissionSet::DOCUMENT
     };
 
+    /// The document's rules, the reserved value read whatever the chain's
+    /// document says of it.
+    static READS_RESERVED: AdmissionSet = AdmissionSet {
+        reserved: ReservedRule::Read,
+        ..AdmissionSet::DOCUMENT
+    };
+
+    /// The document's rules, the reserved value refused whatever the chain's
+    /// document says of it.
+    static REFUSES_RESERVED: AdmissionSet = AdmissionSet {
+        reserved: ReservedRule::Refuse,
+        ..AdmissionSet::DOCUMENT
+    };
+
     /// The sets a read by a set named at run time ([`BySet`]) is held to the
     /// hook's own walk under, by name.
-    const SETS: [(&str, &AdmissionSet); 4] = [
+    const SETS: [(&str, &AdmissionSet); 5] = [
         ("document", &AdmissionSet::DOCUMENT),
         ("as the document", &AS_DOCUMENT),
+        ("reads the reserved value", &READS_RESERVED),
         ("strict", &STRICT),
         ("read past", &READ_PAST),
     ];
@@ -8398,6 +8544,126 @@ mod tests {
         held_by_document(&FRAME_ANY, plain(&ADMIT), bytes, judged);
         held_by_document(&FLAG_ANY, plain(&FEATURE_OFF), bytes, judged);
         held_by_document(&FRAME_AT_2, EVERY, bytes, judged);
+        for refusing in [0, 1] {
+            let admit = AdmitsReading::<Refusing, Bodies>::new(refusing);
+            held_by_document(&FRAME_ANY, admit, bytes, judged);
+        }
+        // The site that reads its last entry in place, of the chain that refuses
+        // its reserved value and of the one that says nothing of it.
+        let other = |at: u16| {
+            move |set: &'static AdmissionSet| {
+                let admit = AdmitsReading::<Refusing, Bodies>::new(at);
+                read_by(&FLAG_ANY, admit, bytes, How::Hook(set))
+            }
+        };
+        let refusing = SoleLast::<Refusing, Bodies, 2, 4>::new();
+        held_to_the_walker("in place", (&FLAG_ANY, refusing), bytes, &other(2));
+        let reading = SoleLast::<Refusing, Bodies, 3, 4>::new();
+        held_to_the_walker("in place", (&FLAG_ANY, reading), bytes, &other(3));
+    }
+
+    /// docs/adr/0199, D2, amendment of 2026-12-31: an entry of the value its
+    /// chain reserves refuses the frame of a read judged by the document's own
+    /// rules where the chain's document refuses it, walked out of line, read in
+    /// place and by a set that leaves it to the document, and is judged as any
+    /// other entry where the document says nothing of it; a set that refuses
+    /// it or reads it does so of both chains. It is judged first (D5): of an
+    /// identity the chain knows, of one it does not, and of one marked
+    /// mandatory, whose refusal is the reserved value's and not its mark's. An
+    /// observer's read, judged by no set, is shown it.
+    ///
+    /// Turns red where `ChainRules::refusing_reserved` or `ChainAdmit::ruled`
+    /// drops what the document says, where `ChainAdmit::admit_by_document` reads
+    /// the value in a set that has a chain that refuses it
+    /// (`ChainTables::REFUSES_RESERVED`), where `ChainAdmit::refuses_reserved`
+    /// refuses it of a chain that does not, or where `ChainAdmit::verdict` asks
+    /// another part of the entry before it.
+    #[test]
+    fn a_chain_that_refuses_its_reserved_value_refuses_it_where_the_set_leaves_it_to_the_chain() {
+        assert_eq!(
+            [Tables::REFUSES_RESERVED, Refusing::REFUSES_RESERVED],
+            [false, true]
+        );
+        // What a read answers: the entries counted, the entry refused and the
+        // heads shown.
+        type Said = (u32, Option<RefusedEntry>, heapless::Vec<u8, 8>);
+        let said = |answered: Answered| -> Said {
+            let refusal = answered.2.map(|(site, entry)| {
+                assert_eq!(site, SITE);
+                entry
+            });
+            (answered.0, refusal, answered.4)
+        };
+        let heads = |heads: &[u8]| heapless::Vec::<u8, 8>::from_slice(heads).unwrap();
+        // Each entry, its identity, whether it is marked, and what the chain
+        // answers of it where the reserved value is read.
+        let entries: [(u8, u64, bool, Said); 3] = [
+            (RESERVED | 0x08, 2, false, (1, None, heads(&[0x68]))),
+            (RESERVED | 0x0C, 3, false, (1, None, heads(&[]))),
+            (
+                RESERVED | 0x1C,
+                7,
+                true,
+                (0, refused(7, true, Refusal::UnknownMandatory), heads(&[])),
+            ),
+        ];
+        for (at, stated) in [(0, true), (1, false)] {
+            let admit = AdmitsReading::<Refusing, Bodies>::new(at);
+            for (head, identity, mandatory, otherwise) in &entries {
+                for (name, how, refuses) in [
+                    ("by the document", How::ByDocument, stated),
+                    (
+                        "by a hook of the document's set",
+                        How::Hook(&AdmissionSet::DOCUMENT),
+                        stated,
+                    ),
+                    (
+                        "by the document's set",
+                        How::BySet(&AdmissionSet::DOCUMENT),
+                        stated,
+                    ),
+                    ("by a set that refuses", How::BySet(&REFUSES_RESERVED), true),
+                    ("by a set that reads", How::BySet(&READS_RESERVED), false),
+                ] {
+                    let expected = if refuses {
+                        let refusal = refused(*identity, *mandatory, Refusal::Reserved);
+                        (0, refusal, heads(&[]))
+                    } else {
+                        otherwise.clone()
+                    };
+                    assert_eq!(
+                        said(read_by(&FRAME_ANY, admit, &[*head], how).0),
+                        expected,
+                        "{name}, the chain refusing: {stated}, {head:#x}"
+                    );
+                }
+            }
+        }
+        // The one last entry a site reads in place, identity 1 and its body 2.
+        let last: &[u8] = &[RESERVED | 0x05, 0x02];
+        let refusing = SoleLast::<Refusing, Bodies, 2, 4>::new();
+        assert_eq!(
+            said(read_by(&FLAG_ANY, refusing, last, How::ByDocument).0),
+            (0, refused(1, false, Refusal::Reserved), heads(&[]))
+        );
+        let reading = SoleLast::<Refusing, Bodies, 3, 4>::new();
+        assert_eq!(
+            said(read_by(&FLAG_ANY, reading, last, How::ByDocument).0),
+            (1, None, heads(&[0x65]))
+        );
+        // An observer's read judges by nothing.
+        let mut hook = below_all();
+        let mut r = SceReader::new(&[RESERVED | 0x1C]).observing();
+        let admit = AdmitsReading::<Refusing, Bodies>::new(0);
+        assert_eq!(scan_through(&mut r, &FRAME_ANY, admit, &mut hook), 1);
+        assert_eq!((r.verdict(), hook.seen), (Ok(()), heads(&[0x7C])));
+    }
+
+    /// docs/adr/0199, D2: rules that reserve no value have none to refuse.
+    #[test]
+    #[should_panic(expected = "a chain that refuses its reserved value reserves one")]
+    fn rules_that_reserve_no_value_refuse_none() {
+        let _ = ChainRules::new().refusing_reserved();
     }
 
     /// docs/adr/0225, D7, ninth amendment: a read by the document's own set
@@ -9194,7 +9460,7 @@ mod tests {
     static EMPTY_BODY: AdmissionSet = AdmissionSet {
         refuse_unknown_mandatory: true,
         refuse_unknown: false,
-        refuse_reserved: true,
+        reserved: ReservedRule::Refuse,
         refuse_unread_body: true,
         bodies: &[SetBody::of::<Bodies>(SITE, 1, "empty")],
     };
@@ -9204,7 +9470,7 @@ mod tests {
     static TARGET_BODY: AdmissionSet = AdmissionSet {
         refuse_unknown_mandatory: true,
         refuse_unknown: false,
-        refuse_reserved: true,
+        reserved: ReservedRule::Refuse,
         refuse_unread_body: true,
         bodies: &[SetBody::of::<Bodies>(SITE, 2, "target")],
     };
@@ -9213,7 +9479,7 @@ mod tests {
     static ELSEWHERE: AdmissionSet = AdmissionSet {
         refuse_unknown_mandatory: true,
         refuse_unknown: false,
-        refuse_reserved: true,
+        reserved: ReservedRule::Refuse,
         refuse_unread_body: true,
         bodies: &[SetBody::of::<Bodies>(OTHER_SITE, 1, "empty")],
     };
@@ -9669,7 +9935,7 @@ mod tests {
         static AGAIN: AdmissionSet = AdmissionSet {
             refuse_unknown_mandatory: true,
             refuse_unknown: false,
-            refuse_reserved: true,
+            reserved: ReservedRule::Refuse,
             refuse_unread_body: true,
             bodies: &[SetBody::of::<Bodies>(SITE, 1, "empty")],
         };

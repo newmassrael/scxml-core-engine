@@ -29,7 +29,11 @@ class AdmissionTest {
     /// Refuses every body for the capacity of a deployment.
     private val wholeCapacity = BodyRead { CodecError.CapacityExceeded }
 
-    private val rules = ChainRules(
+    private val rules = rulesOf(refuseReserved = false)
+
+    /// The rules of the chain, whose own document refuses its reserved value
+    /// where `refuseReserved`.
+    private fun rulesOf(refuseReserved: Boolean) = ChainRules(
         site = site,
         known = listOf(
             KnownIdentity(0x01uL, refuseRepeat = false, body = null),
@@ -42,11 +46,12 @@ class AdmissionTest {
         reservedMask = 0x60uL,
         reservedBits = 0x60uL,
         bodyAt = 1,
+        refuseReserved = refuseReserved,
     )
 
     private fun set(
         unknownMandatory: Boolean = false,
-        reserved: Boolean = false,
+        reserved: ReservedRule = ReservedRule.Read,
         unread: Boolean = false,
         bodies: List<SetBody> = emptyList(),
     ) = AdmissionSet(unknownMandatory, reserved, unread, bodies)
@@ -55,9 +60,15 @@ class AdmissionTest {
 
     /// The entry the judge refuses of `entry` by `set`, `null` where it admits
     /// it; the answer and the record of the admission agree.
-    private fun admit(set: AdmissionSet?, carrier: Int, entry: ByteArray, walk: ChainWalk): RefusedEntry? {
+    private fun admit(
+        set: AdmissionSet?,
+        carrier: Int,
+        entry: ByteArray,
+        walk: ChainWalk,
+        by: ChainRules = rules,
+    ): RefusedEntry? {
         val admission = Admission(set)
-        val answer = chainAdmit(admission, rules, carrier.toULong(), entry, walk)
+        val answer = chainAdmit(admission, by, carrier.toULong(), entry, walk)
         assertEquals(if (admission.refused == null) null else CodecError.ChainEntryRefused, answer)
         return admission.refused
     }
@@ -66,10 +77,35 @@ class AdmissionTest {
     fun theReservedValueIsRefusedFirstWhereTheSetRefusesIt() {
         val walk = ChainWalk()
         walk.place = 2
-        val refused = admit(set(unknownMandatory = true, reserved = true), 0x61, wire(0x61), walk)
+        val refused = admit(set(unknownMandatory = true, reserved = ReservedRule.Refuse), 0x61, wire(0x61), walk)
         assertEquals(RefusedEntry(site, 2, 0x01uL, false, Refusal.Reserved, null), refused)
         assertNull(admit(null, 0x61, wire(0x61), walk), "the document's rules read the reserved value")
         assertEquals(4, walk.place)
+    }
+
+    /// An entry of the reserved value refuses the frame under a set that leaves
+    /// the value to the chain where the chain's own document refuses it
+    /// (docs/adr/0199, D2), whatever the entry is, and is judged as any other
+    /// where the document says nothing; a set that reads it or refuses it does
+    /// so of both chains.
+    @Test
+    fun theReservedValueIsRefusedByTheDocumentsRulesWhereTheChainRefusesIt() {
+        val states = rulesOf(refuseReserved = true)
+        val reads = set(unknownMandatory = true)
+        val refuses = set(unknownMandatory = true, reserved = ReservedRule.Refuse)
+        // The known 0x01, 0x04, which the chain does not know, and 0x14, which
+        // it does not know and is marked mandatory, each of the reserved value.
+        for (carrier in listOf(0x61, 0x64, 0x74)) {
+            val otherwise = if (carrier and 0x10 != 0) Refusal.UnknownMandatory else null
+            for ((by, judge, expected) in listOf(
+                Triple(states, null, Refusal.Reserved),
+                Triple(rules, null, otherwise),
+                Triple(states, reads, otherwise),
+                Triple(rules, refuses, Refusal.Reserved),
+            )) {
+                assertEquals(expected, admit(judge, carrier, wire(carrier), ChainWalk(), by)?.why)
+            }
+        }
     }
 
     @Test

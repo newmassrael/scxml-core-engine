@@ -79,6 +79,25 @@ fn go_rules_a_chain_by_its_identities_reserved_value_and_bodies() {
     );
 }
 
+/// docs/adr/0199, D2, amendment of 2026-12-31: a chain whose own rule refuses the
+/// value it reserves says so of its rules, and one that says nothing of it
+/// prints what it printed.
+///
+/// Turns red where `rules_item` of `go_admission.rs` leaves the refusal out or
+/// prints it of every chain.
+#[test]
+fn go_says_of_a_chain_that_it_refuses_its_reserved_value() {
+    assert_says(
+        &flat_go("codec_admission_request"),
+        &["ReservedBits: 0x60, RefuseReserved: true, BodyAt: 1, }"],
+    );
+    let push = flat_go("codec_admission_push");
+    assert!(
+        !push.contains("RefuseReserved"),
+        "a chain that says nothing prints a refusal:\n{push}"
+    );
+}
+
 /// docs/adr/0199, D1 and its amendment of 2026-12-10: each set the document
 /// names is a value of the package, its rules as the document states them, and
 /// a set that reads a body by a codec of its own names it by the chain's site
@@ -93,11 +112,11 @@ fn go_prints_each_set_and_the_bodies_it_reads_by_codecs_of_their_own() {
         &code,
         &[
             "var admissionLenient = codec.AdmissionSet{ RefuseUnknownMandatory: false, \
-             RefuseReserved: false, RefuseUnreadBody: false, Bodies: nil, }",
+             Reserved: codec.ReservedRead, RefuseUnreadBody: false, Bodies: nil, }",
             "var admissionStrict = codec.AdmissionSet{ RefuseUnknownMandatory: true, \
-             RefuseReserved: true, RefuseUnreadBody: true, Bodies: nil, }",
+             Reserved: codec.ReservedRefuse, RefuseUnreadBody: true, Bodies: nil, }",
             "var admissionAudit = codec.AdmissionSet{ RefuseUnknownMandatory: true, \
-             RefuseReserved: false, RefuseUnreadBody: true, Bodies: []codec.SetBody{ \
+             Reserved: codec.ReservedRead, RefuseUnreadBody: true, Bodies: []codec.SetBody{ \
              {Site: codec.ChainSite{Codec: \"codec_admission_push\", Field: \"extensions\"}, \
              ID: 0x43, Codec: \"codec_admission_source_info_zid\", \
              Read: chainBodyExtensions43ByAudit}, }, }",

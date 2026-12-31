@@ -47,6 +47,11 @@ use crate::forge::shared_chain_bodies::{chain_body_reads, SetChainBodies};
 /// entry of it refuses the frame, and the build feature it is known under.
 type SharedKnown = (u64, bool, Option<String>);
 
+/// The value of its entries' carrier a shared admission reserves: the lowest
+/// bit, the width and the value of the range it is held in, and whether the
+/// chain's own rule refuses an entry of it.
+type SharedReserved = (u32, u32, u64, bool);
+
 /// The admission of a chain, whole, as its set compares it with another's: what
 /// the printed `ChainAdmit` and its `ChainRules` are made of, the numbers of
 /// the codecs its bodies are read by among them, and nothing of the chain's
@@ -61,9 +66,9 @@ pub(crate) struct SharedAdmission {
     id_mask: u64,
     /// The bit of the carrier that marks an entry mandatory.
     mandatory: u32,
-    /// The lowest bit, the width and the value of the range of the carrier the
-    /// chain reserves, where it reserves one (docs/adr/0199, D2).
-    reserved: Option<(u32, u32, u64)>,
+    /// The value of the carrier the chain reserves, where it reserves one, and
+    /// whether its own rule refuses an entry of it (docs/adr/0199, D2).
+    reserved: Option<SharedReserved>,
     /// The number of the codec the body of each rank is read by, of the bodies
     /// of the entry codec its set prints, the runtime's `NO_PLACE` for a rank
     /// no codec reads; none where the chain reads no body (docs/adr/0225, D7,
@@ -93,9 +98,14 @@ impl SharedAdmission {
             id_shift: spans.id_shift,
             id_mask: spans.id_mask,
             mandatory: spans.mandatory,
-            reserved: spans
-                .reserved
-                .map(|reserved| (reserved.bit, reserved.width, reserved.value)),
+            reserved: spans.reserved.map(|reserved| {
+                (
+                    reserved.bit,
+                    reserved.width,
+                    reserved.value,
+                    reserved.refuse,
+                )
+            }),
             bodies: Vec::new(),
             bodies_at: None,
             body_at: 0,
@@ -131,7 +141,12 @@ impl SharedAdmission {
             .collect();
         let reserved = self
             .reserved
-            .map(|(bit, width, value)| format!("{bit}:{width}:{value:#x}"))
+            // A chain whose own rule reads the value adds nothing, so its name
+            // is the one it was.
+            .map(|(bit, width, value, refuse)| {
+                let refuse = if refuse { ":refuse" } else { "" };
+                format!("{bit}:{width}:{value:#x}{refuse}")
+            })
             .unwrap_or_default();
         // The numbers of the codecs the bodies are read by, which an admission
         // that reads none holds none of, so its name is the one it was
@@ -516,11 +531,24 @@ mod tests {
             ..one.clone()
         };
         let reserving = SharedAdmission {
-            reserved: Some((5, 2, 0x3)),
+            reserved: Some((5, 2, 0x3, false)),
             ..one.clone()
         };
-        for other in [&refusing, &featured, &reserving, &admission(&[0x1])] {
+        let refusing_reserved = SharedAdmission {
+            reserved: Some((5, 2, 0x3, true)),
+            ..one.clone()
+        };
+        for other in [
+            &refusing,
+            &featured,
+            &reserving,
+            &refusing_reserved,
+            &admission(&[0x1]),
+        ] {
             assert_ne!(one.name(), other.name(), "{other:?}");
         }
+        // Two chains that reserve one value and differ in what their own rules
+        // do with it state two admissions (docs/adr/0199, D2).
+        assert_ne!(reserving.name(), refusing_reserved.name());
     }
 }

@@ -757,8 +757,8 @@ typedef enum {
     /* An identity the chain does not know, marked mandatory, where the set
      * refuses such an entry. */
     SCE_FORGE_REFUSAL_UNKNOWN_MANDATORY = 1,
-    /* The value the chain reserves of its carrier, where the set refuses it
-     * (D2). */
+    /* The value the chain reserves of its carrier, where the set refuses it,
+     * or leaves it to the chain and the chain does (D2). */
     SCE_FORGE_REFUSAL_RESERVED = 2,
     /* A second entry of a known identity whose repeat the chain refuses. */
     SCE_FORGE_REFUSAL_REPEATED = 3,
@@ -769,6 +769,20 @@ typedef enum {
      * them. */
     SCE_FORGE_REFUSAL_UNREAD_BODY = 5,
 } sce_forge_refusal_t;
+
+/* What a set says of an entry whose carrier holds the value its chain reserves
+ * (docs/adr/0199, D2). */
+typedef enum {
+    /* The entry is judged as if its chain reserved nothing. */
+    SCE_FORGE_RESERVED_READ = 0,
+    /* The entry refuses the frame. */
+    SCE_FORGE_RESERVED_REFUSE = 1,
+    /* The entry does what the chain's own document says of it: it refuses the
+     * frame where the chain states `reserved="refuse"`, and is judged as if
+     * nothing were reserved where it does not. The rule of the set of the
+     * document's own rules, and of no set a document names. */
+    SCE_FORGE_RESERVED_AS_STATED = 2,
+} sce_forge_reserved_rule_t;
 
 /* The read of a known identity's body from a cursor over the bytes of its
  * entry after the identifier carrier (D4): the status the body's codec
@@ -805,11 +819,13 @@ typedef struct {
  * table whose every identity a build leaves out (D3) is no empty array; the
  * range of the carrier an identity is read off, the bit that marks an entry
  * mandatory, the reserved value where the chain reserves one (`reserved_mask`
- * zero where it does not), and the byte a body starts at. The shift stands
- * beside the site, which leaves no gap before an address. */
+ * zero where it does not) and whether the chain's own document refuses it
+ * (`refuse_reserved`), and the byte a body starts at. The shift and that rule
+ * stand beside the site, which leaves no gap before an address. */
 typedef struct {
     sce_forge_chain_site_t site;
-    unsigned id_shift;
+    uint8_t id_shift;
+    bool refuse_reserved;
     const sce_forge_known_t *known;
     size_t known_len;
     uint64_t id_mask;
@@ -828,20 +844,21 @@ typedef struct {
     sce_forge_body_read_t read;
 } sce_forge_set_body_t;
 
-/* A set of rules a read judges the chains it reads by (D1). */
+/* A set of rules a read judges the chains it reads by (D1). `reserved` is a
+ * `sce_forge_reserved_rule_t`, held in a byte beside the two others. */
 typedef struct {
     bool refuse_unknown_mandatory;
-    bool refuse_reserved;
+    uint8_t reserved;
     bool refuse_unread_body;
     const sce_forge_set_body_t *bodies;
     size_t bodies_len;
 } sce_forge_admission_set_t;
 
 /* The rules every document states where it names no set: an unknown
- * mandatory entry refused, the reserved value read, a body's unread bytes
- * read past. */
+ * mandatory entry refused, the reserved value as each chain states it, a
+ * body's unread bytes read past. */
 static inline const sce_forge_admission_set_t *sce_forge_admission_document(void) {
-    static const sce_forge_admission_set_t document = {true, false, false, NULL, 0u};
+    static const sce_forge_admission_set_t document = {true, SCE_FORGE_RESERVED_AS_STATED, false, NULL, 0u};
     return &document;
 }
 
@@ -895,12 +912,31 @@ static inline bool sce_forge_chain_knows(const sce_forge_chain_rules_t *rules, u
     return false;
 }
 
+/* Whether `set` refuses the entry whose identifier carrier is `carrier` for the
+ * value the chain `rules` states reserves (docs/adr/0199, D2). */
+static inline bool sce_forge_chain_refuses_reserved(const sce_forge_admission_set_t *set,
+                                                    const sce_forge_chain_rules_t *rules, uint64_t carrier) {
+    bool refuses = false;
+    switch ((sce_forge_reserved_rule_t)set->reserved) {
+    case SCE_FORGE_RESERVED_READ:
+        break;
+    case SCE_FORGE_RESERVED_REFUSE:
+        refuses = true;
+        break;
+    case SCE_FORGE_RESERVED_AS_STATED:
+        refuses = rules->refuse_reserved;
+        break;
+    }
+    return refuses && rules->reserved_mask != 0u && (carrier & rules->reserved_mask) == rules->reserved_bits;
+}
+
 /* Judge the entry of the chain `rules` states whose identifier carrier is
  * `carrier`, which occupies the `len` bytes at `entry` and is the chain's
  * entry `place`, counted from zero, by the set of `admission`, `*seen`
  * holding the known identities the chain has read before it, which this
  * notes. The order is fixed (docs/adr/0199, D5): the
- * reserved value, where the set refuses it, whatever the entry's mark; then
+ * reserved value, where the set refuses it or leaves it to the chain and the
+ * chain does (`sce_forge_chain_refuses_reserved`), whatever the entry's mark; then
  * the identity, whole, a known one by its repeat and then its body, read by
  * the codec the set names for it, else the document's, an unknown one by its
  * mark where the set refuses such an entry. A body's codec that refuses for
@@ -924,8 +960,7 @@ static inline sce_forge_codec_status_t sce_forge_chain_admit(sce_forge_admission
             break;
         }
     }
-    if (set->refuse_reserved && rules->reserved_mask != 0u &&
-        (carrier & rules->reserved_mask) == rules->reserved_bits) {
+    if (sce_forge_chain_refuses_reserved(set, rules, carrier)) {
         why = SCE_FORGE_REFUSAL_RESERVED;
         refused = true;
     } else if (at == rules->known_len) {

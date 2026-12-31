@@ -68,13 +68,40 @@ fn c11_rules_a_chain_by_its_identities_reserved_value_and_bodies() {
             "{0x41u, false, codec_admission_push_extensions_body_41},",
             "{0x43u, true, codec_admission_push_extensions_body_43},",
             "{UINT64_MAX, false, NULL},",
-            "{ CODEC_ADMISSION_PUSH_EXTENSIONS_SITE, 0u, known, (sizeof known / sizeof known[0]) - 1u, \
+            "{ CODEC_ADMISSION_PUSH_EXTENSIONS_SITE, 0u, false, known, (sizeof known / sizeof known[0]) - 1u, \
              0x7fu, 0x10u, 0x60u, 0x60u, 1u, };",
             "static inline sce_forge_codec_status_t codec_admission_push_extensions_body_41(sce_forge_cursor_t *cursor) { \
              codec_zenoh_timestamp_ext_t _body; return codec_zenoh_timestamp_ext_decode(cursor, &_body); }",
             "#ifndef SCE_FEATURE_GATED_KNOWN #define SCE_FEATURE_GATED_KNOWN 1 #endif",
         ],
     );
+}
+
+/// docs/adr/0199, D2, amendment of 2026-12-31: a chain whose own rule refuses the
+/// value it reserves says so of its rules, and one that says nothing of it
+/// that its set may read it.
+///
+/// Turns red where `rules_item` of `c11_admission.rs` leaves the refusal out or
+/// prints it of every chain.
+#[test]
+fn c11_says_of_a_chain_that_it_refuses_its_reserved_value() {
+    for (codec, site, refuses) in [
+        (
+            "codec_admission_push",
+            "CODEC_ADMISSION_PUSH_EXTENSIONS_SITE",
+            false,
+        ),
+        (
+            "codec_admission_request",
+            "CODEC_ADMISSION_REQUEST_EXTENSIONS_SITE",
+            true,
+        ),
+    ] {
+        assert_says(
+            &flat_c11(codec),
+            &[&format!("{{ {site}, 0u, {refuses}, known,")],
+        );
+    }
 }
 
 /// docs/adr/0225, D7, sixteenth amendment: the site of the chain is a constant
@@ -126,12 +153,12 @@ fn c11_prints_each_set_and_the_bodies_it_reads_by_codecs_of_their_own() {
         &code,
         &[
             "static inline const sce_forge_admission_set_t *codec_admission_push_admission_lenient(void) { \
-             static const sce_forge_admission_set_t set = {false, false, false, NULL, 0u}; return &set; }",
+             static const sce_forge_admission_set_t set = {false, SCE_FORGE_RESERVED_READ, false, NULL, 0u}; return &set; }",
             "static inline const sce_forge_admission_set_t *codec_admission_push_admission_strict(void) { \
-             static const sce_forge_admission_set_t set = {true, true, true, NULL, 0u}; return &set; }",
+             static const sce_forge_admission_set_t set = {true, SCE_FORGE_RESERVED_REFUSE, true, NULL, 0u}; return &set; }",
             "{CODEC_ADMISSION_PUSH_EXTENSIONS_SITE, 0x43u, \"codec_admission_source_info_zid\", \
              codec_admission_push_extensions_body_43_by_audit},",
-            "static const sce_forge_admission_set_t set = {true, false, true, bodies, sizeof bodies / sizeof bodies[0]};",
+            "static const sce_forge_admission_set_t set = {true, SCE_FORGE_RESERVED_READ, true, bodies, sizeof bodies / sizeof bodies[0]};",
             "static inline sce_forge_codec_status_t codec_admission_push_extensions_body_43_by_audit(sce_forge_cursor_t *cursor) { \
              codec_admission_source_info_zid_t _body; return codec_admission_source_info_zid_decode(cursor, &_body); }",
         ],

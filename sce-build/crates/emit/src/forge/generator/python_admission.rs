@@ -128,6 +128,7 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
          \x20   reserved_mask={reserved_mask:#x},\n\
          \x20   reserved_bits={reserved_bits:#x},\n\
          \x20   body_at={body_at},\n\
+         {refuse_reserved}\
          )\n\
          \"\"\"The rules of the chain ``{field}`` (docs/adr/0199): the identities it knows,\n\
          whole and ascending, each the read of its body where a codec of the document\n\
@@ -138,6 +139,12 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
         carrier = plan.spans.carrier,
         site = site(codec, field),
         id_shift = plan.spans.id_shift,
+        // The default says the chain's own rule reads it.
+        refuse_reserved = if plan.refuses_reserved() {
+            "    refuse_reserved=True,\n"
+        } else {
+            ""
+        },
         id_mask = plan.spans.id_mask,
         mandatory_mask = plan.mandatory_mask(),
         body_at = plan.body_at(),
@@ -171,7 +178,7 @@ fn set_item(codec: &str, set: &SetPlan<'_, '_>) -> String {
     format!(
         "{item} = {RUNTIME}.AdmissionSet(\n\
          \x20   refuse_unknown_mandatory={},\n\
-         \x20   refuse_reserved={},\n\
+         \x20   reserved={RUNTIME}.ReservedRule.{},\n\
          \x20   refuse_unread_body={},\n\
          \x20   bodies={bodies},\n\
          )\n\
@@ -179,7 +186,7 @@ fn set_item(codec: &str, set: &SetPlan<'_, '_>) -> String {
          mandatory entry {unknown}, the reserved value {reserved}, the bytes a known body\n\
          leaves unread {unread}.\"\"\"\n",
         boolean(set.refuse_unknown_mandatory),
-        boolean(set.refuse_reserved),
+        rule(set.refuse_reserved, "REFUSE", "READ"),
         boolean(set.refuse_unread_body),
         name = set.name,
         item = set_const(set.name),

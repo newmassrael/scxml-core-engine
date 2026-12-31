@@ -505,7 +505,8 @@ enum class Refusal : std::uint8_t {
     /// An identity the chain does not know, marked mandatory, where the set
     /// refuses such an entry.
     UnknownMandatory = 1,
-    /// The value the chain reserves of its carrier, where the set refuses it (D2).
+    /// The value the chain reserves of its carrier, where the set refuses it,
+    /// or leaves it to the chain and the chain does (D2).
     Reserved = 2,
     /// A second entry of a known identity whose repeat the chain refuses.
     Repeated = 3,
@@ -515,6 +516,20 @@ enum class Refusal : std::uint8_t {
     /// The bytes a known identity's body leaves unread, where the set refuses
     /// them.
     UnreadBody = 5,
+};
+
+/// What a set says of an entry whose carrier holds the value its chain reserves
+/// (docs/adr/0199, D2). Mirrors `sce_forge_reserved_rule_t` of C.
+enum class ReservedRule : std::uint8_t {
+    /// The entry is judged as if its chain reserved nothing.
+    Read = 0,
+    /// The entry refuses the frame.
+    Refuse = 1,
+    /// The entry does what the chain's own document says of it: it refuses the
+    /// frame where the chain states `reserved="refuse"`, and is judged as if
+    /// nothing were reserved where it does not. The rule of the set of the
+    /// document's own rules, and of no set a document names.
+    AsStated = 2,
 };
 
 /// The read of a known identity's body from a cursor over the bytes of its
@@ -552,11 +567,13 @@ struct KnownIdentity {
 /// table whose every identity a build leaves out (D3) is no empty array; the
 /// range of the carrier an identity is read off, the bit that marks an entry
 /// mandatory, the reserved value where the chain reserves one (`reserved_mask`
-/// zero where it does not), and the byte a body starts at. The shift stands
-/// beside the site, which leaves no gap before an address.
+/// zero where it does not) and whether the chain's own document refuses it
+/// (`refuse_reserved`), and the byte a body starts at. The shift and that rule
+/// stand beside the site, which leaves no gap before an address.
 struct ChainRules {
     ChainSite site;
-    unsigned id_shift;
+    std::uint8_t id_shift;
+    bool refuse_reserved;
     const KnownIdentity *known;
     std::size_t known_len;
     std::uint64_t id_mask;
@@ -578,17 +595,17 @@ struct SetBody {
 /// A set of rules a read judges the chains it reads by (D1).
 struct AdmissionSet {
     bool refuse_unknown_mandatory;
-    bool refuse_reserved;
+    ReservedRule reserved;
     bool refuse_unread_body;
     const SetBody *bodies;
     std::size_t bodies_len;
 };
 
 /// The rules every document states where it names no set: an unknown
-/// mandatory entry refused, the reserved value read, a body's unread bytes
-/// read past.
+/// mandatory entry refused, the reserved value as each chain states it, a
+/// body's unread bytes read past.
 [[nodiscard]] inline const AdmissionSet &admission_document() noexcept {
-    static constexpr AdmissionSet document{true, false, false, nullptr, 0};
+    static constexpr AdmissionSet document{true, ReservedRule::AsStated, false, nullptr, 0};
     return document;
 }
 
@@ -631,12 +648,31 @@ struct Admission {
     return false;
 }
 
+/// Whether `set` refuses the entry whose identifier carrier is `carrier` for
+/// the value the chain `rules` states reserves (docs/adr/0199, D2).
+[[nodiscard]] inline bool chain_refuses_reserved(const AdmissionSet &set, const ChainRules &rules,
+                                                 std::uint64_t carrier) noexcept {
+    bool refuses = false;
+    switch (set.reserved) {
+    case ReservedRule::Read:
+        break;
+    case ReservedRule::Refuse:
+        refuses = true;
+        break;
+    case ReservedRule::AsStated:
+        refuses = rules.refuse_reserved;
+        break;
+    }
+    return refuses && rules.reserved_mask != 0u && (carrier & rules.reserved_mask) == rules.reserved_bits;
+}
+
 /// Judge the entry of the chain `rules` states whose identifier carrier is
 /// `carrier`, which occupies the `len` bytes at `entry` and is the chain's
 /// entry `place`, counted from zero, by the set of `admission`, `seen` holding
 /// the known identities the chain has read before it, which this notes. The
 /// order is fixed (docs/adr/0199, D5): the reserved value, where the set refuses
-/// it, whatever the entry's mark; then the identity, whole, a known one by its
+/// it or leaves it to the chain and the chain does (`chain_refuses_reserved`),
+/// whatever the entry's mark; then the identity, whole, a known one by its
 /// repeat and then its body, read by the codec the set names for it, else the
 /// document's, an unknown one by its mark where the set refuses such an entry. A
 /// body's codec that refuses for the capacity a deployment gives its value
@@ -659,7 +695,7 @@ struct Admission {
             break;
         }
     }
-    if (set.refuse_reserved && rules.reserved_mask != 0u && (carrier & rules.reserved_mask) == rules.reserved_bits) {
+    if (chain_refuses_reserved(set, rules, carrier)) {
         why = Refusal::Reserved;
         refused = true;
     } else if (at == rules.known_len) {

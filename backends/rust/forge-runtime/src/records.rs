@@ -125,9 +125,9 @@ impl From<EntryRefused> for CodecError {
 
 /// The rules a chain that states which entries it admits is judged by, as one
 /// read chooses them (docs/adr/0199, D1): what an entry of an identity the
-/// chain does not know and marked mandatory does, whether an entry whose
-/// carrier holds the chain's reserved value is refused, whether the bytes a
-/// known identity's body leaves unread are, and the codec the set reads a
+/// chain does not know and marked mandatory does, what one whose carrier
+/// holds the chain's reserved value does, whether the bytes a known
+/// identity's body leaves unread are refused, and the codec the set reads a
 /// known identity's body by where it reads one by a codec of its own
 /// (amendment of 2026-12-10). A document names its sets
 /// (`<sce:admission-set>`), each a `static` of the codec's module, and a
@@ -143,9 +143,9 @@ pub struct AdmissionSet {
     /// a reader that admits nothing it has no name for makes the set that does
     /// ([`AdmissionSet::refusing_unknown`]).
     pub refuse_unknown: bool,
-    /// An entry whose carrier holds the chain's reserved value refuses the
-    /// frame, whatever its mandatory flag says.
-    pub refuse_reserved: bool,
+    /// What an entry whose carrier holds the chain's reserved value does,
+    /// whatever its mandatory flag says ([`ReservedRule`]).
+    pub reserved: ReservedRule,
     /// The bytes a known identity's body leaves unread refuse the frame;
     /// otherwise they are read past.
     pub refuse_unread_body: bool,
@@ -157,15 +157,37 @@ pub struct AdmissionSet {
     pub bodies: &'static [SetBody],
 }
 
+/// What a set says of an entry whose carrier holds the value its chain
+/// reserves (docs/adr/0199, D2): it is read as any other entry is, it refuses
+/// the frame, or it does what the chain's document says of it, which
+/// [`crate::codec::ChainRules::refusing_reserved`] states and which reads it
+/// where the document says nothing.
+///
+/// Its numbers are the bits an admission holds the rules it refuses by in, so
+/// an entry is judged by one test of the two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ReservedRule {
+    /// The entry is judged as if its chain reserved nothing.
+    Read = 0,
+    /// The entry refuses the frame ([`Refusal::Reserved`]).
+    Refuse = 0b01,
+    /// The entry refuses the frame where the chain's document says so
+    /// (`reserved="refuse"` of the `<sce:tlv-chain>`), and is judged as if
+    /// nothing were reserved where it does not: the rule of
+    /// [`AdmissionSet::DOCUMENT`], and of no set a document names.
+    AsStated = 0b10,
+}
+
 impl AdmissionSet {
     /// The set a participant's read judges by where its reader names none: the
     /// rule of the document's admission as ADR 0173 decision 5 states it, an
-    /// unknown mandatory entry refused, the reserved value and a body's unread
-    /// bytes read.
+    /// unknown mandatory entry refused and a body's unread bytes read, and the
+    /// reserved value as each chain's document says of it.
     pub const DOCUMENT: Self = Self {
         refuse_unknown_mandatory: true,
         refuse_unknown: false,
-        refuse_reserved: false,
+        reserved: ReservedRule::AsStated,
         refuse_unread_body: false,
         bodies: &[],
     };
@@ -293,7 +315,8 @@ pub enum Refusal {
     /// ([`AdmissionSet::refuse_unknown`]).
     Unknown,
     /// The entry's carrier holds the chain's reserved value, and the set
-    /// refuses it.
+    /// refuses it, or leaves it to the chain's document and that does
+    /// ([`ReservedRule`]).
     Reserved,
     /// A second entry of a known identity whose repeat the chain refuses.
     Repeated,

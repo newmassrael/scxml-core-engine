@@ -24,8 +24,8 @@ enum class Refusal {
     /// refuses such an entry.
     UnknownMandatory,
 
-    /// The value the chain reserves of its carrier, where the set refuses it
-    /// (D2).
+    /// The value the chain reserves of its carrier, where the set refuses it,
+    /// or leaves it to the chain and the chain does (D2).
     Reserved,
 
     /// A second entry of a known identity whose repeat the chain refuses.
@@ -38,6 +38,22 @@ enum class Refusal {
     /// The bytes a known identity's body leaves unread, where the set refuses
     /// them.
     UnreadBody,
+}
+
+/// What a set says of an entry whose carrier holds the value its chain reserves
+/// (docs/adr/0199, D2). Mirrors `sce_forge_reserved_rule_t` of C.
+enum class ReservedRule {
+    /// The entry is judged as if its chain reserved nothing.
+    Read,
+
+    /// The entry refuses the frame.
+    Refuse,
+
+    /// The entry does what the chain's own document says of it: it refuses the
+    /// frame where the chain states `reserved="refuse"`, and is judged as if
+    /// nothing were reserved where it does not. The rule of the set of the
+    /// document's own rules, and of no set a document names.
+    AsStated,
 }
 
 /// The read of a known identity's body from a cursor over the bytes of its
@@ -59,7 +75,8 @@ class KnownIdentity(val id: ULong, val refuseRepeat: Boolean, val body: BodyRead
 /// The rules of one chain: the identities it knows, ascending; the range of
 /// the carrier an identity is read off, the bit that marks an entry mandatory,
 /// the reserved value where the chain reserves one ([reservedMask] zero where
-/// it does not), and the byte a body starts at.
+/// it does not) and whether the chain's own document refuses it
+/// ([refuseReserved]), and the byte a body starts at.
 class ChainRules(
     val site: ChainSite,
     val known: List<KnownIdentity>,
@@ -69,6 +86,7 @@ class ChainRules(
     val reservedMask: ULong,
     val reservedBits: ULong,
     val bodyAt: Int,
+    val refuseReserved: Boolean = false,
 )
 
 /// A known identity whose body an admission set reads by a codec of its own
@@ -78,17 +96,17 @@ class SetBody(val site: ChainSite, val id: ULong, val codec: String, val read: B
 /// A set of rules a read judges the chains it reads by (D1).
 class AdmissionSet(
     val refuseUnknownMandatory: Boolean,
-    val refuseReserved: Boolean,
+    val reserved: ReservedRule,
     val refuseUnreadBody: Boolean,
     val bodies: List<SetBody>,
 ) {
     companion object {
         /// The rules every document states where it names no set: an unknown
-        /// mandatory entry refused, the reserved value read, a body's unread
-        /// bytes read past.
+        /// mandatory entry refused, the reserved value as each chain states it,
+        /// a body's unread bytes read past.
         val DOCUMENT: AdmissionSet = AdmissionSet(
             refuseUnknownMandatory = true,
-            refuseReserved = false,
+            reserved = ReservedRule.AsStated,
             refuseUnreadBody = false,
             bodies = emptyList(),
         )
@@ -146,12 +164,25 @@ fun chainIdentity(rules: ChainRules, carrier: ULong): ULong =
 /// Whether the chain knows the identity `id` (D3).
 fun chainKnows(rules: ChainRules, id: ULong): Boolean = rules.known.any { it.id == id }
 
+/// Whether `set` refuses the entry whose identifier carrier is `carrier` for
+/// the value the chain `rules` states reserves (docs/adr/0199, D2).
+internal fun chainRefusesReserved(set: AdmissionSet, rules: ChainRules, carrier: ULong): Boolean {
+    val refuses = when (set.reserved) {
+        ReservedRule.Read -> false
+        ReservedRule.Refuse -> true
+        ReservedRule.AsStated -> rules.refuseReserved
+    }
+    return refuses && rules.reservedMask != 0uL &&
+        (carrier and rules.reservedMask) == rules.reservedBits
+}
+
 /// Judges the entry of the chain `rules` states whose identifier carrier is
 /// `carrier`, whose bytes are `entry` and which is the entry the walk `walk`
 /// reads next, by the set of `admission`, the walk holding the known
 /// identities the chain has read before it, which this notes, and moving to
 /// the next place. The order is fixed (docs/adr/0199, D5): the reserved value,
-/// where the set refuses it, whatever the entry's mark; then the identity,
+/// where the set refuses it or leaves it to the chain and the chain does,
+/// whatever the entry's mark; then the identity,
 /// whole, a known one by its repeat and then its body, read by the codec the
 /// set names for it, else the document's, an unknown one by its mark where the
 /// set refuses such an entry. A body's codec that refuses for the capacity a
@@ -172,9 +203,7 @@ fun chainAdmit(
     val at = rules.known.indexOfFirst { it.id == id }
     var why: Refusal? = null
     var bodyError: CodecError? = null
-    if (set.refuseReserved && rules.reservedMask != 0uL &&
-        (carrier and rules.reservedMask) == rules.reservedBits
-    ) {
+    if (chainRefusesReserved(set, rules, carrier)) {
         why = Refusal.Reserved
     } else if (at < 0) {
         if ((carrier and rules.mandatoryMask) != 0uL && set.refuseUnknownMandatory) {

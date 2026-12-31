@@ -71,7 +71,7 @@ fn cpp_rules_a_chain_by_its_identities_reserved_value_and_bodies() {
             "{0x41u, false, chain_body_extensions_41},",
             "{0x43u, true, chain_body_extensions_43},",
             "{UINT64_MAX, false, nullptr},",
-            "{ chain_site_of_extensions, 0u, known, (sizeof known / sizeof known[0]) - 1u, \
+            "{ chain_site_of_extensions, 0u, false, known, (sizeof known / sizeof known[0]) - 1u, \
              0x7fu, 0x10u, 0x60u, 0x60u, 1u, };",
             "static std::optional<::SCE::Forge::CodecError> chain_body_extensions_41(::SCE::Forge::SceCursor& cursor) { \
              const auto _body = ::SCE::Generated::CodecZenohTimestampExt::CodecZenohTimestampExt::decode(cursor); \
@@ -79,6 +79,27 @@ fn cpp_rules_a_chain_by_its_identities_reserved_value_and_bodies() {
             "#ifndef SCE_FEATURE_GATED_KNOWN #define SCE_FEATURE_GATED_KNOWN 1 #endif",
         ],
     );
+}
+
+/// docs/adr/0199, D2, amendment of 2026-12-31: a chain whose own rule refuses the
+/// value it reserves says so of its rules, and one that says nothing of it
+/// that its set may read it.
+///
+/// Turns red where `rules_item` of `cpp_admission.rs` leaves the refusal out or
+/// prints it of every chain.
+#[test]
+fn cpp_says_of_a_chain_that_it_refuses_its_reserved_value() {
+    for (codec, refuses) in [
+        ("codec_admission_push", false),
+        ("codec_admission_request", true),
+    ] {
+        assert_says(
+            &flat_cpp(codec),
+            &[&format!(
+                "{{ chain_site_of_extensions, 0u, {refuses}, known,"
+            )],
+        );
+    }
 }
 
 /// docs/adr/0225, D7, sixteenth amendment: the site of the chain is a constant
@@ -132,12 +153,12 @@ fn cpp_prints_each_set_and_the_bodies_it_reads_by_codecs_of_their_own() {
         &code,
         &[
             "static const ::SCE::Forge::AdmissionSet& admission_lenient() noexcept { \
-             static const ::SCE::Forge::AdmissionSet set{false, false, false, nullptr, 0u}; return set; }",
+             static const ::SCE::Forge::AdmissionSet set{false, ::SCE::Forge::ReservedRule::Read, false, nullptr, 0u}; return set; }",
             "static const ::SCE::Forge::AdmissionSet& admission_strict() noexcept { \
-             static const ::SCE::Forge::AdmissionSet set{true, true, true, nullptr, 0u}; return set; }",
+             static const ::SCE::Forge::AdmissionSet set{true, ::SCE::Forge::ReservedRule::Refuse, true, nullptr, 0u}; return set; }",
             "{chain_site_of_extensions, 0x43u, \"codec_admission_source_info_zid\", \
              chain_body_extensions_43_by_audit},",
-            "static const ::SCE::Forge::AdmissionSet set{true, false, true, bodies, sizeof bodies / sizeof bodies[0]};",
+            "static const ::SCE::Forge::AdmissionSet set{true, ::SCE::Forge::ReservedRule::Read, true, bodies, sizeof bodies / sizeof bodies[0]};",
             "static std::optional<::SCE::Forge::CodecError> chain_body_extensions_43_by_audit(::SCE::Forge::SceCursor& cursor) { \
              const auto _body = ::SCE::Generated::CodecAdmissionSourceInfoZid::CodecAdmissionSourceInfoZid::decode(cursor);",
         ],

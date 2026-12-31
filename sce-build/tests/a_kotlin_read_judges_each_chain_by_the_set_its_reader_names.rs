@@ -81,6 +81,25 @@ fn kotlin_rules_a_chain_by_its_identities_reserved_value_and_bodies() {
     );
 }
 
+/// docs/adr/0199, D2, amendment of 2026-12-31: a chain whose own rule refuses the
+/// value it reserves says so of its rules, and one that says nothing of it
+/// prints what it printed.
+///
+/// Turns red where `rules_item` of `kotlin_admission.rs` leaves the refusal out or
+/// prints it of every chain.
+#[test]
+fn kotlin_says_of_a_chain_that_it_refuses_its_reserved_value() {
+    assert_says(
+        &flat_kotlin("codec_admission_request"),
+        &["reservedBits = 0x60uL, bodyAt = 1, refuseReserved = true, )"],
+    );
+    let push = flat_kotlin("codec_admission_push");
+    assert!(
+        !push.contains("refuseReserved"),
+        "a chain that says nothing prints a refusal:\n{push}"
+    );
+}
+
 /// docs/adr/0199, D1 and its amendment of 2026-12-10: each set the document
 /// names is a value of the companion, its rules as the document states them,
 /// and a set that reads a body by a codec of its own names it by the chain's
@@ -96,13 +115,13 @@ fn kotlin_prints_each_set_and_the_bodies_it_reads_by_codecs_of_their_own() {
         &[
             "val admissionLenient: com.sce.forge.runtime.AdmissionSet = \
              com.sce.forge.runtime.AdmissionSet( refuseUnknownMandatory = false, \
-             refuseReserved = false, refuseUnreadBody = false, bodies = emptyList(), )",
+             reserved = com.sce.forge.runtime.ReservedRule.Read, refuseUnreadBody = false, bodies = emptyList(), )",
             "val admissionStrict: com.sce.forge.runtime.AdmissionSet = \
              com.sce.forge.runtime.AdmissionSet( refuseUnknownMandatory = true, \
-             refuseReserved = true, refuseUnreadBody = true, bodies = emptyList(), )",
+             reserved = com.sce.forge.runtime.ReservedRule.Refuse, refuseUnreadBody = true, bodies = emptyList(), )",
             "val admissionAudit: com.sce.forge.runtime.AdmissionSet = \
              com.sce.forge.runtime.AdmissionSet( refuseUnknownMandatory = true, \
-             refuseReserved = false, refuseUnreadBody = true, bodies = listOf( \
+             reserved = com.sce.forge.runtime.ReservedRule.Read, refuseUnreadBody = true, bodies = listOf( \
              com.sce.forge.runtime.SetBody(com.sce.forge.runtime.ChainSite(\"codec_admission_push\", \
              \"extensions\"), 0x43uL, \"codec_admission_source_info_zid\", \
              com.sce.forge.runtime.BodyRead { cursor -> \

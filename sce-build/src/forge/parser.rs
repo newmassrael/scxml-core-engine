@@ -12335,6 +12335,7 @@ fn parse_tlv_admission(
     let mandatory_flag = node.attribute("mandatory-flag");
     let reserved_flag = node.attribute("reserved-flag");
     let reserved_value = node.attribute("reserved-value");
+    let reserved_rule = node.attribute("reserved");
     // docs/adr/0199, D7: how the codec's parts hold the chain, `list` the
     // default.
     let place_by_identity = match node.attribute("place").map(str::trim) {
@@ -12410,6 +12411,12 @@ fn parse_tlv_admission(
                     "unknown-mandatory=\"refuse\"",
                 ));
             }
+            if let Some(rule) = reserved_rule {
+                return Err(incomplete(
+                    &format!("reserved=\"{rule}\""),
+                    "unknown-mandatory=\"refuse\"",
+                ));
+            }
             // docs/adr/0199, D7: the parts are placed by the identities the
             // admission knows.
             if place_by_identity {
@@ -12471,8 +12478,7 @@ fn parse_tlv_admission(
     let reserved = parse_tlv_reserved(
         node,
         doc_name,
-        reserved_flag,
-        reserved_value,
+        (reserved_flag, reserved_value, reserved_rule),
         &element,
         &incomplete,
     )?;
@@ -12756,18 +12762,23 @@ fn validate_tail_chain(
 
 /// The value a chain reserves of a flag of its carrier (`reserved-flag="<carrier>.<flag>"
 /// reserved-value="V"`, docs/adr/0199, D2), stated with both attributes or neither, or `None`
-/// where it states neither. Whether the flag is one of the carrier its `entry-id` reads, and the
+/// where it states neither, and what the chain's own rule does with an entry of it
+/// (`reserved="refuse|read"`, amendment of 2026-12-31), stated only with the value. Whether the flag is one of the carrier its `entry-id` reads, and the
 /// value within it, is judged once the entry codec is read (`resolve_chain_admission`).
 fn parse_tlv_reserved(
     node: &roxmltree::Node,
     doc_name: &str,
-    flag: Option<&str>,
-    value: Option<&str>,
+    (flag, value, rule): (Option<&str>, Option<&str>, Option<&str>),
     element: &str,
     incomplete: &dyn Fn(&str, &str) -> Located<ForgeError>,
 ) -> Result<Option<crate::forge::model::TlvReserved>, Located<ForgeError>> {
     let (flag, value) = match (flag, value) {
-        (None, None) => return Ok(None),
+        (None, None) => {
+            return match rule {
+                None => Ok(None),
+                Some(rule) => Err(incomplete(&format!("reserved=\"{rule}\""), "reserved-flag")),
+            };
+        }
         (Some(flag), None) => {
             return Err(incomplete(
                 &format!("reserved-flag=\"{flag}\""),
@@ -12816,11 +12827,28 @@ fn parse_tlv_reserved(
              of the reserved encoding holds",
         ));
     };
+    let refuse_entry = match rule.map(str::trim) {
+        None | Some("read") => false,
+        Some("refuse") => true,
+        Some(other) => {
+            return Err(located(
+                node,
+                doc_name,
+                ValidationError::InvalidAttribute {
+                    element: element.to_string(),
+                    attr: "reserved".into(),
+                    value: other.to_string(),
+                    allowed: vec!["refuse".into(), "read".into()],
+                },
+            ));
+        }
+    };
     Ok(Some(crate::forge::model::TlvReserved {
         carrier: carrier.to_string(),
         flag: flag_name.to_string(),
         value: reserved,
         value_text: value.trim().to_string(),
+        refuse: refuse_entry,
     }))
 }
 

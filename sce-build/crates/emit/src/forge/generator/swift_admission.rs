@@ -133,12 +133,18 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
          \x20       return ChainRules(\n\
          \x20           site: {site}, known: known, idShift: {id_shift}, idMask: {id_mask:#x},\n\
          \x20           mandatoryMask: {mandatory_mask:#x}, reservedMask: {reserved_mask:#x},\n\
-         \x20           reservedBits: {reserved_bits:#x}, bodyAt: {body_at})\n\
+         \x20           reservedBits: {reserved_bits:#x}, bodyAt: {body_at}{refuse_reserved})\n\
          \x20   }}()\n",
         name = rules_member(field),
         carrier = plan.spans.carrier,
         site = site(codec, field),
         id_shift = plan.spans.id_shift,
+        // The default says the chain's own rule reads it.
+        refuse_reserved = if plan.refuses_reserved() {
+            ", refuseReserved: true"
+        } else {
+            ""
+        },
         id_mask = plan.spans.id_mask,
         mandatory_mask = plan.mandatory_mask(),
         body_at = plan.body_at(),
@@ -180,10 +186,10 @@ fn set_item(codec: &str, set: &SetPlan<'_, '_>) -> String {
          \x20   /// unknown mandatory entry {unknown}, the reserved value {reserved}, the\n\
          \x20   /// bytes a known body leaves unread {unread}.\n\
          \x20   public static let {item} = AdmissionSet(\n\
-         \x20       refuseUnknownMandatory: {}, refuseReserved: {}, refuseUnreadBody: {},\n\
+         \x20       refuseUnknownMandatory: {}, reserved: .{}, refuseUnreadBody: {},\n\
          \x20       bodies: {bodies})\n",
         set.refuse_unknown_mandatory,
-        set.refuse_reserved,
+        rule(set.refuse_reserved, "refuse", "read"),
         set.refuse_unread_body,
         name = set.name,
         item = set_member(set.name),

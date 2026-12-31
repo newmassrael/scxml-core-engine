@@ -24,30 +24,40 @@ private let wholeCapacity: BodyRead = { (_: inout SceCursor) throws(CodecError) 
     throw .capacityExceeded
 }
 
-private let admissionRules = ChainRules(
-    site: site,
-    known: [
-        KnownIdentity(id: 0x01, refuseRepeat: false, body: nil),
-        KnownIdentity(id: 0x02, refuseRepeat: true, body: nil),
-        KnownIdentity(id: 0x03, refuseRepeat: false, body: oneByte),
-    ],
-    idShift: 0, idMask: 0x1f, mandatoryMask: 0x10, reservedMask: 0x60, reservedBits: 0x60, bodyAt: 1)
+/// The rules of the chain, whose own document refuses its reserved value where `refuseReserved`.
+private func rules(refuseReserved: Bool) -> ChainRules {
+    ChainRules(
+        site: site,
+        known: [
+            KnownIdentity(id: 0x01, refuseRepeat: false, body: nil),
+            KnownIdentity(id: 0x02, refuseRepeat: true, body: nil),
+            KnownIdentity(id: 0x03, refuseRepeat: false, body: oneByte),
+        ],
+        idShift: 0, idMask: 0x1f, mandatoryMask: 0x10, reservedMask: 0x60, reservedBits: 0x60, bodyAt: 1,
+        refuseReserved: refuseReserved)
+}
+
+private let admissionRules = rules(refuseReserved: false)
 
 private func admissionSet(
-    unknownMandatory: Bool = false, reserved: Bool = false, unread: Bool = false, bodies: [SetBody] = []
+    unknownMandatory: Bool = false, reserved: ReservedRule = .read, unread: Bool = false,
+    bodies: [SetBody] = []
 ) -> AdmissionSet {
     AdmissionSet(
-        refuseUnknownMandatory: unknownMandatory, refuseReserved: reserved, refuseUnreadBody: unread,
+        refuseUnknownMandatory: unknownMandatory, reserved: reserved, refuseUnreadBody: unread,
         bodies: bodies)
 }
 
 /// The entry the judge refuses of `entry` by `set`, `nil` where it admits it; the judge throws
 /// `chainEntryRefused` exactly where the admission records an entry.
-private func admit(_ set: AdmissionSet?, _ carrier: UInt64, _ entry: [UInt8], _ walk: inout ChainWalk) -> RefusedEntry? {
+private func admit(
+    _ set: AdmissionSet?, _ carrier: UInt64, _ entry: [UInt8], _ walk: inout ChainWalk,
+    by rules: ChainRules = admissionRules
+) -> RefusedEntry? {
     let admission = Admission(set)
     var thrown: CodecError? = nil
     do throws(CodecError) {
-        try chainAdmit(admission, admissionRules, carrier, entry, &walk)
+        try chainAdmit(admission, rules, carrier, entry, &walk)
     } catch {
         thrown = error
     }
@@ -58,12 +68,38 @@ private func admit(_ set: AdmissionSet?, _ carrier: UInt64, _ entry: [UInt8], _ 
 @Test func theReservedValueIsRefusedFirstWhereTheSetRefusesIt() {
     var walk = ChainWalk()
     walk.place = 2
-    let refused = admit(admissionSet(unknownMandatory: true, reserved: true), 0x61, [0x61], &walk)
+    let refused = admit(admissionSet(unknownMandatory: true, reserved: .refuse), 0x61, [0x61], &walk)
     #expect(
         refused
             == RefusedEntry(site: site, entry: 2, identity: 0x01, mandatory: false, why: .reserved, bodyError: nil))
     #expect(admit(nil, 0x61, [0x61], &walk) == nil, "the document's rules read the reserved value")
     #expect(walk.place == 4)
+}
+
+/// An entry of the reserved value refuses the frame under a set that leaves the value to the chain
+/// where the chain's own document refuses it (docs/adr/0199, D2), whatever the entry is, and is
+/// judged as any other where the document says nothing; a set that reads it or refuses it does so of
+/// both chains.
+@Test func theReservedValueIsRefusedByTheDocumentsRulesWhereTheChainRefusesIt() {
+    let states = rules(refuseReserved: true)
+    let reads = admissionSet(unknownMandatory: true)
+    let refuses = admissionSet(unknownMandatory: true, reserved: .refuse)
+    // The known 0x01, 0x04, which the chain does not know, and 0x14, which it does not know and is
+    // marked mandatory, each of the reserved value.
+    for carrier: UInt64 in [0x61, 0x64, 0x74] {
+        let entry = [UInt8(carrier)]
+        let otherwise: Refusal? = carrier & 0x10 != 0 ? .unknownMandatory : nil
+        let cases: [(ChainRules, AdmissionSet?, Refusal?)] = [
+            (states, nil, .reserved),
+            (admissionRules, nil, otherwise),
+            (states, reads, otherwise),
+            (admissionRules, refuses, .reserved),
+        ]
+        for (chain, set, expected) in cases {
+            var walk = ChainWalk()
+            #expect(admit(set, carrier, entry, &walk, by: chain)?.why == expected)
+        }
+    }
 }
 
 @Test func anUnknownMandatoryEntryIsRefusedOnlyWhereTheSetRefusesIt() {

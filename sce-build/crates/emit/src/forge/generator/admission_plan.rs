@@ -69,6 +69,12 @@ impl ChainPlan<'_, '_> {
         })
     }
 
+    /// Whether the chain's own rule refuses an entry of the value it reserves,
+    /// under a set that leaves it to the chain (docs/adr/0199, D2).
+    pub(crate) fn refuses_reserved(&self) -> bool {
+        self.spans.reserved.is_some_and(|reserved| reserved.refuse)
+    }
+
     /// The byte of an entry its body starts at: the bytes of the identifier
     /// carrier (docs/adr/0199, D4), zero where no body is read.
     pub(crate) fn body_at(&self) -> u32 {
@@ -81,6 +87,8 @@ pub(crate) struct SetPlan<'m, 'i> {
     /// The set's name.
     pub(crate) name: &'m str,
     pub(crate) refuse_unknown_mandatory: bool,
+    /// Whether it refuses an entry of the value a chain reserves, or reads it:
+    /// a set a document names never leaves it to the chain's own rule.
     pub(crate) refuse_reserved: bool,
     pub(crate) refuse_unread_body: bool,
     /// Each body it reads by a codec of its own (amendment of 2026-12-10).

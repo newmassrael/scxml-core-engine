@@ -44,12 +44,14 @@
 
 {#- What a chain adds to the identities it knows (docs/adr/0199, D2), from
     the `rules` of the same context: the value of its entries' carrier it
-    reserves. The bodies of its known identities are no part of it: the
-    admission holds where the numbers of the codecs they are read by start in
-    the table of its bodies (docs/adr/0225, D7, amendments of 2026-12-20). #}
+    reserves, and its own refusal of an entry of it. The bodies of its known
+    identities are no part of it: the admission holds where the numbers of the
+    codecs they are read by start in the table of its bodies (docs/adr/0225,
+    D7, amendments of 2026-12-20). #}
 {%- macro chain_rules_new(rules) -%}
 ::sce_forge_runtime::codec::ChainRules::new(){% if rules.reserved %}
-    .reserving(::sce_forge_runtime::codec::Span::range({{ rules.reserved.bit }}, {{ rules.reserved.width }}), {{ rules.reserved.value }}){% endif %}
+    .reserving(::sce_forge_runtime::codec::Span::range({{ rules.reserved.bit }}, {{ rules.reserved.width }}), {{ rules.reserved.value }}){% if rules.reserved.refuse %}
+    .refusing_reserved(){% endif %}{% endif %}
 {%- endmacro %}
 
 {#- How a chain is scanned (docs/adr/0173), from the same context: where it

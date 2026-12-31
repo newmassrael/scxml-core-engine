@@ -2252,12 +2252,12 @@ pub(super) fn admission_set_items(
                  pub static {item}: {RUNTIME_CODEC}::AdmissionSet = {RUNTIME_CODEC}::AdmissionSet {{\n    \
                      refuse_unknown_mandatory: {},\n    \
                      refuse_unknown: false,\n    \
-                     refuse_reserved: {},\n    \
+                     reserved: {RUNTIME_CODEC}::ReservedRule::{},\n    \
                      refuse_unread_body: {},\n    \
                      bodies: {bodies},\n\
                  }};\n",
                 set.refuse_unknown_mandatory,
-                set.refuse_reserved,
+                rule(set.refuse_reserved, "Refuse", "Read"),
                 set.refuse_unread_body,
                 name = set.name,
                 item = admission_set_name(&set.name),
@@ -4488,13 +4488,15 @@ mod tests {
     }
 
     /// docs/adr/0199, D2; docs/adr/0225, D7, amendment of 2026-12-20: what a
-    /// chain adds to the identities it knows is its reserved value alone, and
+    /// chain adds to the identities it knows is its reserved value and whether
+    /// its document's own rules refuse it, and
     /// a chain that reserves none has no rules, whatever bodies its document
     /// or a set reads: the bodies are read by a type of the codec's module,
     /// not by the chain's rules.
     ///
     /// Turns red where `ChainScanPlan::context` prints rules for a chain that
-    /// reserves nothing, or names a body's read or where it starts in them.
+    /// reserves nothing, names a body's read or where it starts in them, or
+    /// says the wrong of what the chain states of an entry of the value.
     #[test]
     fn a_chains_rules_are_the_value_it_reserves_and_no_read_of_a_body() {
         let chain = field_of("codec_chain_admit", "extensions");
@@ -4506,22 +4508,27 @@ mod tests {
         );
         assert!(context["admit"]["rules"].is_null(), "{context}");
 
-        let chain = field_of("codec_admission_push", "extensions");
-        let entry = codec("codec_zenoh_ext_entry");
-        let plan = chain_scan_plan(&chain, &entry.fields, entry.flag_inputs.len())
-            .expect("the chain is scanned");
-        let context = plan.context(
-            "CODEC_ADMISSION_PUSH_EXTENSIONS_SCAN",
-            ("codec_admission_push", "extensions"),
-        );
-        assert_eq!(
-            context["admit"]["rules"],
-            serde_json::json!({
-                "name": "CODEC_ADMISSION_PUSH_EXTENSIONS_RULES",
-                "at": "CODEC_ADMISSION_PUSH_EXTENSIONS_RULES",
-                "reserved": { "bit": 5, "width": 2, "value": "0x3" },
-            })
-        );
+        // A chain that says nothing of an entry of the value, and one that
+        // states `reserved="refuse"`.
+        for (name, refuse) in [
+            ("codec_admission_push", false),
+            ("codec_admission_request", true),
+        ] {
+            let chain = field_of(name, "extensions");
+            let entry = codec("codec_zenoh_ext_entry");
+            let plan = chain_scan_plan(&chain, &entry.fields, entry.flag_inputs.len())
+                .expect("the chain is scanned");
+            let at = format!("{}_EXTENSIONS", name.to_uppercase());
+            let context = plan.context(&format!("{at}_SCAN"), (name, "extensions"));
+            assert_eq!(
+                context["admit"]["rules"],
+                serde_json::json!({
+                    "name": format!("{at}_RULES"),
+                    "at": format!("{at}_RULES"),
+                    "reserved": { "bit": 5, "width": 2, "value": "0x3", "refuse": refuse },
+                })
+            );
+        }
     }
 
     /// The carriers an entry answers are its unsigned flags carriers, each by its

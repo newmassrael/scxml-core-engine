@@ -370,7 +370,8 @@ pub use crate::reader::SceReader;
 use crate::records::HeldRefusal;
 pub use crate::records::{
     chain_site_text, show_entry, AdmissionSet, BodyHook, ChainHook, ChainSite, ChainSiteNames,
-    EntryRefused, Record, RecordRead, RecordReadWith, Records, Refusal, RefusedEntry, SetBody,
+    EntryRefused, Record, RecordRead, RecordReadWith, Records, Refusal, RefusedEntry, ReservedRule,
+    SetBody,
 };
 // The one read of a chain into its list and the one scan of a chain a view
 // keeps as its bytes, which every generated chain calls (docs/adr/0136), the

@@ -160,7 +160,8 @@ fn rules_item(plan: &ChainPlan<'_, '_>) -> String {
          \x20   /// knows, whole and ascending, each the read of its body where a codec of\n\
          \x20   /// the document reads it, ended by an entry of no identity; the range of\n\
          \x20   /// the carrier `{carrier}` an identity is read off, the bit that marks an\n\
-         \x20   /// entry mandatory, the value it reserves and the byte a body starts at.\n\
+         \x20   /// entry mandatory, the value it reserves, whether its own document\n\
+         \x20   /// refuses that value, and the byte a body starts at.\n\
          \x20   static const ::SCE::Forge::ChainRules& {name}() noexcept {{\n\
          \x20       static const ::SCE::Forge::KnownIdentity known[] = {{\n\
          {known}            {{UINT64_MAX, false, nullptr}},\n\
@@ -168,6 +169,7 @@ fn rules_item(plan: &ChainPlan<'_, '_>) -> String {
          \x20       static const ::SCE::Forge::ChainRules rules{{\n\
          \x20           {site},\n\
          \x20           {id_shift}u,\n\
+         \x20           {refuse_reserved},\n\
          \x20           known,\n\
          \x20           (sizeof known / sizeof known[0]) - 1u,\n\
          \x20           {id_mask:#x}u,\n\
@@ -182,6 +184,7 @@ fn rules_item(plan: &ChainPlan<'_, '_>) -> String {
         name = rules_fn(field),
         site = site_const(field),
         id_shift = plan.spans.id_shift,
+        refuse_reserved = plan.refuses_reserved(),
         id_mask = plan.spans.id_mask,
         mandatory_mask = plan.mandatory_mask(),
         body_at = plan.body_at(),
@@ -238,7 +241,11 @@ fn set_item(set: &SetPlan<'_, '_>) -> String {
          \x20       return set;\n\
          \x20   }}\n",
         set.refuse_unknown_mandatory,
-        set.refuse_reserved,
+        rule(
+            set.refuse_reserved,
+            "::SCE::Forge::ReservedRule::Refuse",
+            "::SCE::Forge::ReservedRule::Read"
+        ),
         set.refuse_unread_body,
         name = set.name,
         item = set_fn(set.name),

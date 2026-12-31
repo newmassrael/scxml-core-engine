@@ -14848,7 +14848,12 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   defaults, the rule above.
 - `reserved-flag="<carrier>.<flag>" reserved-value="V"` on the chain, both or
   neither, reserves the value `V` of a flag of the carrier its `entry-id`
-  reads; a set that refuses it refuses such an entry first.
+  reads; a set that refuses it refuses such an entry first. `reserved` on the
+  chain, stated only beside the two, is what the document's own rules do with
+  such an entry: `refuse` refuses it, first, in a read judged by them, and
+  `read` (the default) judges it there as any other. A set the document names
+  answers for itself, whatever the chain says (ADR 0199, amendment of
+  2026-12-31).
 - `<sce:known feature="name">` knows the identity only in a build with that
   Cargo feature, spelled and read as `<sce:arm feature>` (ADR 0072).
 - `<sce:known body="alias">` reads the entry's bytes after its identifier
@@ -14996,8 +15001,8 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   law.
 - **Validation**: `codec/chain-admission-incomplete` (a part without the head,
   or the head without `mandatory-flag` or `entry-id`; a reserved value on a
-  chain that states no admission, or one of its two attributes without the
-  other; `place="by-identity"` without the head, or with a `<sce:known>` that
+  chain that states no admission, one of its two attributes without the
+  other, or `reserved` without them; `place="by-identity"` without the head, or with a `<sce:known>` that
   names no `keep`; `tail` without the head), `codec/chain-known-id-duplicate`,
   `codec/chain-mandatory-flag-not-carrier-bit` and
   `codec/chain-known-id-outside-identity` (an identity no entry has, or one

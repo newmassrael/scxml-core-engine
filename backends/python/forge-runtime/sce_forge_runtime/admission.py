@@ -34,8 +34,8 @@ class Refusal(enum.Enum):
     #: An identity the chain does not know, marked mandatory, where the set
     #: refuses such an entry.
     UNKNOWN_MANDATORY = "unknown-mandatory"
-    #: The value the chain reserves of its carrier, where the set refuses it
-    #: (D2).
+    #: The value the chain reserves of its carrier, where the set refuses it,
+    #: or leaves it to the chain and the chain does (D2).
     RESERVED = "reserved"
     #: A second entry of a known identity whose repeat the chain refuses.
     REPEATED = "repeated"
@@ -45,6 +45,22 @@ class Refusal(enum.Enum):
     #: The bytes a known identity's body leaves unread, where the set refuses
     #: them.
     UNREAD_BODY = "unread-body"
+
+
+class ReservedRule(enum.Enum):
+    """What a set says of an entry whose carrier holds the value its chain
+    reserves (docs/adr/0199, D2). Mirrors ``sce_forge_reserved_rule_t`` of
+    C."""
+
+    #: The entry is judged as if its chain reserved nothing.
+    READ = "read"
+    #: The entry refuses the frame.
+    REFUSE = "refuse"
+    #: The entry does what the chain's own document says of it: it refuses the
+    #: frame where the chain states ``reserved="refuse"``, and is judged as if
+    #: nothing were reserved where it does not. The rule of the set of the
+    #: document's own rules, and of no set a document names.
+    AS_STATED = "as-stated"
 
 
 #: The read of a known identity's body from a cursor over the bytes of its
@@ -78,7 +94,8 @@ class ChainRules:
     """The rules of one chain: the identities it knows, ascending; the range
     of the carrier an identity is read off, the bit that marks an entry
     mandatory, the reserved value where the chain reserves one
-    (``reserved_mask`` zero where it does not), and the byte a body starts
+    (``reserved_mask`` zero where it does not) and whether the chain's own
+    document refuses it (``refuse_reserved``), and the byte a body starts
     at."""
 
     site: ChainSite
@@ -89,6 +106,7 @@ class ChainRules:
     reserved_mask: int
     reserved_bits: int
     body_at: int
+    refuse_reserved: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,17 +125,17 @@ class AdmissionSet:
     """A set of rules a read judges the chains it reads by (D1)."""
 
     refuse_unknown_mandatory: bool
-    refuse_reserved: bool
+    reserved: ReservedRule
     refuse_unread_body: bool
     bodies: Tuple[SetBody, ...] = ()
 
 
 #: The rules every document states where it names no set: an unknown
-#: mandatory entry refused, the reserved value read, a body's unread bytes
-#: read past.
+#: mandatory entry refused, the reserved value as each chain states it, a body's
+#: unread bytes read past.
 DOCUMENT = AdmissionSet(
     refuse_unknown_mandatory=True,
-    refuse_reserved=False,
+    reserved=ReservedRule.AS_STATED,
     refuse_unread_body=False,
 )
 
@@ -162,6 +180,17 @@ def chain_knows(rules: ChainRules, identity: int) -> bool:
     return any(known.id == identity for known in rules.known)
 
 
+def chain_refuses_reserved(admission: AdmissionSet, rules: ChainRules, carrier: int) -> bool:
+    """Whether ``admission`` refuses the entry whose identifier carrier is
+    ``carrier`` for the value the chain ``rules`` states reserves
+    (docs/adr/0199, D2)."""
+    if admission.reserved is ReservedRule.AS_STATED:
+        refuses = rules.refuse_reserved
+    else:
+        refuses = admission.reserved is ReservedRule.REFUSE
+    return refuses and rules.reserved_mask != 0 and (carrier & rules.reserved_mask) == rules.reserved_bits
+
+
 def chain_admit(admission: AdmissionSet, rules: ChainRules, carrier: int, entry: bytes, walk: ChainWalk) -> None:
     """Judge the entry of the chain ``rules`` states whose identifier carrier
     is ``carrier``, whose bytes are ``entry`` and which is the entry the walk
@@ -170,7 +199,8 @@ def chain_admit(admission: AdmissionSet, rules: ChainRules, carrier: int, entry:
     the next place.
 
     The order is fixed (docs/adr/0199, D5): the reserved value, where the set
-    refuses it, whatever the entry's mark; then the identity, whole, a known
+    refuses it or leaves it to the chain and the chain does, whatever the
+    entry's mark; then the identity, whole, a known
     one by its repeat and then its body, read by the codec the set names for
     it, else the document's, an unknown one by its mark where the set refuses
     such an entry. A body's codec that refuses for the capacity a deployment
@@ -183,7 +213,7 @@ def chain_admit(admission: AdmissionSet, rules: ChainRules, carrier: int, entry:
     at = next((i for i, known in enumerate(rules.known) if known.id == identity), None)
     why: Optional[Refusal] = None
     body_error: Optional[CodecError] = None
-    if admission.refuse_reserved and rules.reserved_mask != 0 and (carrier & rules.reserved_mask) == rules.reserved_bits:
+    if chain_refuses_reserved(admission, rules, carrier):
         why = Refusal.RESERVED
     elif at is None:
         if (carrier & rules.mandatory_mask) != 0 and admission.refuse_unknown_mandatory:

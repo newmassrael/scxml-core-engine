@@ -19,7 +19,8 @@ import Synchronization
 public enum Refusal: Equatable, Hashable, Sendable {
     /// An identity the chain does not know, marked mandatory, where the set refuses such an entry.
     case unknownMandatory
-    /// The value the chain reserves of its carrier, where the set refuses it (D2).
+    /// The value the chain reserves of its carrier, where the set refuses it, or leaves it to the
+    /// chain and the chain does (D2).
     case reserved
     /// A second entry of a known identity whose repeat the chain refuses.
     case repeated
@@ -28,6 +29,19 @@ public enum Refusal: Equatable, Hashable, Sendable {
     case malformedBody
     /// The bytes a known identity's body leaves unread, where the set refuses them.
     case unreadBody
+}
+
+/// What a set says of an entry whose carrier holds the value its chain reserves (docs/adr/0199, D2).
+/// Mirrors `sce_forge_reserved_rule_t` of C.
+public enum ReservedRule: Equatable, Hashable, Sendable {
+    /// The entry is judged as if its chain reserved nothing.
+    case read
+    /// The entry refuses the frame.
+    case refuse
+    /// The entry does what the chain's own document says of it: it refuses the frame where the chain
+    /// states `reserved="refuse"`, and is judged as if nothing were reserved where it does not. The
+    /// rule of the set of the document's own rules, and of no set a document names.
+    case asStated
 }
 
 /// The read of a known identity's body from a cursor over the bytes of its entry after the
@@ -65,7 +79,8 @@ public struct KnownIdentity: Sendable {
 
 /// The rules of one chain: the identities it knows, ascending; the range of the carrier an
 /// identity is read off, the bit that marks an entry mandatory, the reserved value where the chain
-/// reserves one (`reservedMask` zero where it does not), and the byte a body starts at.
+/// reserves one (`reservedMask` zero where it does not) and whether the chain's own document refuses
+/// it (`refuseReserved`), and the byte a body starts at.
 public struct ChainRules: Sendable {
     public let site: ChainSite
     public let known: [KnownIdentity]
@@ -75,10 +90,11 @@ public struct ChainRules: Sendable {
     public let reservedMask: UInt64
     public let reservedBits: UInt64
     public let bodyAt: Int
+    public let refuseReserved: Bool
 
     public init(
         site: ChainSite, known: [KnownIdentity], idShift: Int, idMask: UInt64, mandatoryMask: UInt64,
-        reservedMask: UInt64, reservedBits: UInt64, bodyAt: Int
+        reservedMask: UInt64, reservedBits: UInt64, bodyAt: Int, refuseReserved: Bool = false
     ) {
         self.site = site
         self.known = known
@@ -88,6 +104,7 @@ public struct ChainRules: Sendable {
         self.reservedMask = reservedMask
         self.reservedBits = reservedBits
         self.bodyAt = bodyAt
+        self.refuseReserved = refuseReserved
     }
 }
 
@@ -111,21 +128,21 @@ public struct SetBody: Sendable {
 /// A set of rules a read judges the chains it reads by (D1).
 public struct AdmissionSet: Sendable {
     public let refuseUnknownMandatory: Bool
-    public let refuseReserved: Bool
+    public let reserved: ReservedRule
     public let refuseUnreadBody: Bool
     public let bodies: [SetBody]
 
-    public init(refuseUnknownMandatory: Bool, refuseReserved: Bool, refuseUnreadBody: Bool, bodies: [SetBody]) {
+    public init(refuseUnknownMandatory: Bool, reserved: ReservedRule, refuseUnreadBody: Bool, bodies: [SetBody]) {
         self.refuseUnknownMandatory = refuseUnknownMandatory
-        self.refuseReserved = refuseReserved
+        self.reserved = reserved
         self.refuseUnreadBody = refuseUnreadBody
         self.bodies = bodies
     }
 
     /// The rules every document states where it names no set: an unknown mandatory entry refused,
-    /// the reserved value read, a body's unread bytes read past.
+    /// the reserved value as each chain states it, a body's unread bytes read past.
     public static let document = AdmissionSet(
-        refuseUnknownMandatory: true, refuseReserved: false, refuseUnreadBody: false, bodies: [])
+        refuseUnknownMandatory: true, reserved: .asStated, refuseUnreadBody: false, bodies: [])
 }
 
 /// The entry an admission refused: its chain, its place among the chain's entries, counted from
@@ -182,15 +199,27 @@ public func chainKnows(_ rules: ChainRules, _ id: UInt64) -> Bool {
     rules.known.contains { $0.id == id }
 }
 
+/// Whether `set` refuses the entry whose identifier carrier is `carrier` for the value the chain
+/// `rules` states reserves (docs/adr/0199, D2).
+func chainRefusesReserved(_ set: AdmissionSet, _ rules: ChainRules, _ carrier: UInt64) -> Bool {
+    let refuses =
+        switch set.reserved {
+        case .read: false
+        case .refuse: true
+        case .asStated: rules.refuseReserved
+        }
+    return refuses && rules.reservedMask != 0 && (carrier & rules.reservedMask) == rules.reservedBits
+}
+
 /// Judges the entry of the chain `rules` states whose identifier carrier is `carrier`, whose bytes
 /// are `entry` and which is the entry the walk `walk` reads next, by the set of `admission`, the
 /// walk holding the known identities the chain has read before it, which this notes, and moving to
 /// the next place. The order is fixed (docs/adr/0199, D5): the reserved value, where the set refuses
-/// it, whatever the entry's mark; then the identity, whole, a known one by its repeat and then its
-/// body, read by the codec the set names for it, else the document's, an unknown one by its mark
-/// where the set refuses such an entry. A body's codec that refuses for the capacity a deployment
-/// gives its value (docs/adr/0077 §7) refuses no entry. Throws `CodecError.chainEntryRefused` with
-/// the entry recorded in the admission.
+/// it or leaves it to the chain and the chain does, whatever the entry's mark; then the identity,
+/// whole, a known one by its repeat and then its body, read by the codec the set names for it, else
+/// the document's, an unknown one by its mark where the set refuses such an entry. A body's codec
+/// that refuses for the capacity a deployment gives its value (docs/adr/0077 §7) refuses no entry.
+/// Throws `CodecError.chainEntryRefused` with the entry recorded in the admission.
 public func chainAdmit(
     _ admission: Admission, _ rules: ChainRules, _ carrier: UInt64, _ entry: [UInt8],
     _ walk: inout ChainWalk
@@ -201,7 +230,7 @@ public func chainAdmit(
     let id = chainIdentity(rules, carrier)
     var why: Refusal? = nil
     var bodyError: CodecError? = nil
-    if set.refuseReserved && rules.reservedMask != 0 && (carrier & rules.reservedMask) == rules.reservedBits {
+    if chainRefusesReserved(set, rules, carrier) {
         why = .reserved
     } else if let at = rules.known.firstIndex(where: { $0.id == id }) {
         let bit: UInt64 = 1 << UInt64(at)

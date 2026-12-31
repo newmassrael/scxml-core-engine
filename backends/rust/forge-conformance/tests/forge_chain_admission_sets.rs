@@ -86,7 +86,7 @@ use codecs::codec_zenoh_ext_entry::CodecZenohExtEntryView;
 use codecs::codec_zenoh_timestamp_ext::CodecZenohTimestampExtView;
 use sce_forge_runtime::codec::{
     AdmissionSet, BodyHook, ChainHook, ChainSite, CodecError, EntryRefused, Refusal, RefusedEntry,
-    SceCursor,
+    ReservedRule, SceCursor,
 };
 
 /// The flag of an entry's header that says another entry follows it.
@@ -434,7 +434,7 @@ fn each_set_is_a_static_of_the_codecs_module_and_each_site_a_constant() {
         AdmissionSet {
             refuse_unknown_mandatory: false,
             refuse_unknown: false,
-            refuse_reserved: false,
+            reserved: ReservedRule::Read,
             refuse_unread_body: false,
             bodies: &[],
         }
@@ -444,7 +444,7 @@ fn each_set_is_a_static_of_the_codecs_module_and_each_site_a_constant() {
         AdmissionSet {
             refuse_unknown_mandatory: true,
             refuse_unknown: false,
-            refuse_reserved: true,
+            reserved: ReservedRule::Refuse,
             refuse_unread_body: true,
             bodies: &[],
         }
@@ -452,10 +452,10 @@ fn each_set_is_a_static_of_the_codecs_module_and_each_site_a_constant() {
     assert_eq!(
         (
             push::ADMISSION_AUDIT.refuse_unknown_mandatory,
-            push::ADMISSION_AUDIT.refuse_reserved,
+            push::ADMISSION_AUDIT.reserved,
             push::ADMISSION_AUDIT.refuse_unread_body,
         ),
-        (true, false, true)
+        (true, ReservedRule::Read, true)
     );
     assert_eq!(request::ADMISSION_STRICT, push::ADMISSION_STRICT);
     // Each codec generated alone says the names of its own chain, and of no
@@ -641,6 +641,55 @@ fn every_chain_of_a_frame_is_judged_by_the_set_its_cursor_carries() {
         refusal_of(&both, &request::ADMISSION_LENIENT),
         (Ok(()), None)
     );
+}
+
+/// The set that says as its reader's document does leaves the reserved value to
+/// each chain it judges (docs/adr/0199, D2, amendment of 2026-12-31): the
+/// request's chain, whose own rule refuses it, refuses the frame, and the
+/// message's, which says nothing of it, reads the entry. The document's set in
+/// the type of the read answers what the one the cursor carries does.
+///
+/// Turns red where `chain_rules_new` of `forge_rust_table.jinja2` leaves the
+/// chain's refusal out or prints it of every chain, or where
+/// `ChainAdmit::refuses_reserved` of the runtime's `chain.rs` asks the set
+/// alone.
+#[test]
+fn the_documents_rules_refuse_the_reserved_value_of_the_chain_that_refuses_it() {
+    let refused = (
+        Err(CodecError::ChainEntryRefused),
+        Some((
+            REQUEST,
+            RefusedEntry {
+                identity: 0x61,
+                mandatory: false,
+                why: Refusal::Reserved,
+            },
+        )),
+    );
+    for (frame, expected) in [
+        (request_frame(&[RESERVED], &[TIMESTAMP]), &refused),
+        (request_frame(&[TARGET], &[RESERVED]), &(Ok(()), None)),
+    ] {
+        assert_eq!(
+            &refusal_of(&frame, &AdmissionSet::DOCUMENT),
+            expected,
+            "{frame:02x?}"
+        );
+        assert_eq!(
+            refusal_of(&frame, &request::ADMISSION_LENIENT),
+            (Ok(()), None),
+            "{frame:02x?}"
+        );
+        assert_eq!(
+            request_answers_by(&frame, ByDocument, &mut Shown::default()),
+            request_answers_by(
+                &frame,
+                BySet(&AdmissionSet::DOCUMENT),
+                &mut Shown::default()
+            ),
+            "{frame:02x?}"
+        );
+    }
 }
 
 /// A reader's own set, made of one its document names, refuses besides every

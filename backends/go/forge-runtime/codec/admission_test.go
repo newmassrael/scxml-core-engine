@@ -47,8 +47,14 @@ func readWholeCapacity(*SceCursor) error {
 
 func admit(t *testing.T, set *AdmissionSet, carrier uint64, entry []byte, seen *uint64) (RefusedEntry, bool) {
 	t.Helper()
+	return admitBy(t, testRules(), set, carrier, entry, seen)
+}
+
+// admitBy is admit of the chain rules states.
+func admitBy(t *testing.T, rules *ChainRules, set *AdmissionSet, carrier uint64, entry []byte, seen *uint64) (RefusedEntry, bool) {
+	t.Helper()
 	admission := NewAdmission(set)
-	err := ChainAdmit(admission, testRules(), carrier, entry, 2, seen)
+	err := ChainAdmit(admission, rules, carrier, entry, 2, seen)
 	refused, ok := admission.Refused()
 	if ok != (err != nil) {
 		t.Fatalf("the error (%v) and the refused entry (%v) disagree", err, ok)
@@ -61,13 +67,56 @@ func admit(t *testing.T, set *AdmissionSet, carrier uint64, entry []byte, seen *
 
 func TestTheReservedValueIsRefusedFirstWhereTheSetRefusesIt(t *testing.T) {
 	var seen uint64
-	strict := &AdmissionSet{RefuseUnknownMandatory: true, RefuseReserved: true}
+	strict := &AdmissionSet{RefuseUnknownMandatory: true, Reserved: ReservedRefuse}
 	refused, ok := admit(t, strict, 0x61, []byte{0x61}, &seen)
 	if !ok || refused.Why != RefusalReserved || refused.Identity != 0x01 || refused.Entry != 2 {
 		t.Fatalf("a known entry with the reserved value is refused as reserved: %+v", refused)
 	}
 	if _, ok := admit(t, nil, 0x61, []byte{0x61}, &seen); ok {
-		t.Fatal("the document's rules read the reserved value")
+		t.Fatal("the document's rules read the reserved value of a chain that does not refuse it")
+	}
+}
+
+// An entry of the reserved value refuses the frame under a set that leaves the
+// value to the chain where the chain's own document refuses it
+// (docs/adr/0199, D2), whatever the entry is, and is judged as any other where
+// the document says nothing; a set that reads it or refuses it does so of both
+// chains.
+func TestTheReservedValueIsRefusedByTheDocumentsRulesWhereTheChainRefusesIt(t *testing.T) {
+	states := testRules()
+	states.RefuseReserved = true
+	reads := &AdmissionSet{RefuseUnknownMandatory: true, Reserved: ReservedRead}
+	refuses := &AdmissionSet{RefuseUnknownMandatory: true, Reserved: ReservedRefuse}
+	// The known 0x01, 0x04, which the chain does not know, and 0x14, which it
+	// does not know and is marked mandatory, each of the reserved value.
+	for _, carrier := range []uint64{0x61, 0x64, 0x74} {
+		mandatory := carrier&0x10 != 0
+		for _, c := range []struct {
+			name     string
+			rules    *ChainRules
+			set      *AdmissionSet
+			reserved bool
+		}{
+			{"the document, a chain that refuses it", states, nil, true},
+			{"the document, a chain that says nothing", testRules(), nil, false},
+			{"a set that reads it, a chain that refuses it", states, reads, false},
+			{"a set that refuses it, a chain that says nothing", testRules(), refuses, true},
+		} {
+			var seen uint64
+			refused, ok := admitBy(t, c.rules, c.set, carrier, []byte{byte(carrier)}, &seen)
+			switch {
+			case c.reserved:
+				if !ok || refused.Why != RefusalReserved || refused.Mandatory != mandatory {
+					t.Fatalf("%s: %#x is refused as reserved: %+v", c.name, carrier, refused)
+				}
+			case mandatory:
+				if !ok || refused.Why != RefusalUnknownMandatory {
+					t.Fatalf("%s: %#x is refused for its mark: %+v", c.name, carrier, refused)
+				}
+			case ok:
+				t.Fatalf("%s: %#x is read: %+v", c.name, carrier, refused)
+			}
+		}
 	}
 }
 

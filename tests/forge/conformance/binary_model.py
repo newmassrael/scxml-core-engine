@@ -311,6 +311,7 @@ READ_ATTRIBUTES = {
         "mandatory-flag",
         "reserved-flag",
         "reserved-value",
+        "reserved",
         "place",
         f"{SCE}present-if",
     },
@@ -750,7 +751,9 @@ class Field:
     #: the place of a placed chain's entry; the codec the body of each that
     #: names one is read by (`body`, docs/adr/0199 D4), the entry's bytes after
     #: its identifier carrier; the flag of that carrier a value of which the
-    #: chain reserves, and the value (`reserved-flag`, `reserved-value`, D2);
+    #: chain reserves, and the value (`reserved-flag`, `reserved-value`, D2),
+    #: and whether the chain's own rule refuses an entry of it
+    #: (`reserved="refuse"`, D2, amendment of 2026-12-31);
     #: and whether its parts place its entries by identity
     #: (`place="by-identity"`, D7). An identity known only in a build with a
     #: feature (`feature`, D3) is known here: the corpus states what the
@@ -759,6 +762,7 @@ class Field:
     keeps: dict[tuple[int, bool], str] = field(default_factory=dict)
     bodies: dict[tuple[int, bool], Codec] = field(default_factory=dict)
     reserved: tuple[str, int] | None = None
+    refuse_reserved: bool = False
     placed: bool = False
     #: Of a field aligned to a DMA burst: the byte it starts at, up to which
     #: the encode writes zeros and which the decode skips to unread.
@@ -1932,6 +1936,12 @@ def read_held(
         if value >> child.flag(flag_carrier, flag_name).width:
             raise Refused(f"{stem}: `{id}` reserves {value_text}, past the flag {flag_text}")
         reserved = (flag_name, value)
+    # What the chain's own rule does with an entry of that value, which it states
+    # only of a value it reserves (docs/adr/0199, D2).
+    reserved_rule = node.get("reserved")
+    if reserved_rule is not None and (reserved is None or reserved_rule not in ("refuse", "read")):
+        raise Unread(f"{stem}: `{id}` states reserved={reserved_rule!r} and reserves "
+                     f"{'nothing' if reserved is None else 'a value'}")
     # A body is the bytes of an entry after its identifier carrier, the entry
     # codec's first field (docs/adr/0199, D4).
     if bodies and child.fields[0].id != entry_id.partition(".")[0]:
@@ -1969,6 +1979,7 @@ def read_held(
         keeps=keeps,
         bodies=bodies,
         reserved=reserved,
+        refuse_reserved=reserved_rule == "refuse",
         placed=placed,
     )
 
@@ -2083,7 +2094,8 @@ class AdmissionSet:
     """The rules a read judges each chain that states which entries it admits
     by (`<sce:admission-set>`, docs/adr/0199, D1): whether an entry of an
     identity the chain does not know and marked mandatory refuses the frame,
-    whether one whose carrier holds the chain's reserved value does (D2), and
+    whether one whose carrier holds the chain's reserved value does (D2),
+    `None` where the set leaves it to the chain's own rule, and
     whether the bytes a known identity's body leaves unread do (D4); and the
     codec the set reads a known identity's body by in place of the document's
     (`<sce:body>`, amendment of 2026-12-10), by the codec whose chain it is,
@@ -2093,15 +2105,17 @@ class AdmissionSet:
 
     name: str
     refuse_unknown_mandatory: bool = True
-    refuse_reserved: bool = False
+    refuse_reserved: bool | None = False
     refuse_unread_body: bool = False
     bodies: dict[tuple[str, str, tuple[int, bool]], Codec] = field(default_factory=dict)
 
 
 #: The set a read is judged by where its reader names none: the document's own
 #: rule (docs/adr/0173 decision 5), an unknown mandatory entry refused, the
-#: reserved value and the bytes a body leaves unread read.
-DOCUMENT_SET = AdmissionSet("document")
+#: reserved value refused where the chain's own rule refuses it
+#: (docs/adr/0199, D2, amendment of 2026-12-31) and the bytes a body leaves
+#: unread read.
+DOCUMENT_SET = AdmissionSet("document", refuse_reserved=None)
 
 #: Why a chain's admission refuses an entry (docs/adr/0199, D5), as the corpus
 #: names it.
@@ -2712,7 +2726,8 @@ def judge_chain(
 ) -> None:
     """Judge each entry of the chain `f` of `codec`, which states which entries it
     admits, by `rules`, in the order D5 of docs/adr/0199 fixes: the reserved
-    value where the set refuses it, whatever the entry's mark; then the
+    value where the set refuses it, or leaves it to the chain and the chain's
+    own rule does, whatever the entry's mark; then the
     identity, whole, a known one by its repeat and then its body, read by the
     codec the set names for it or else the document's, an unknown one by its
     mark where the set refuses such an entry. A known identity's body is the
@@ -2736,7 +2751,9 @@ def judge_chain(
             return AdmissionRefusal({"codec": codec.name, "chain": f.id, "entry": place,
                                      "identity": whole, "mandatory": identity[1], "why": why})
 
-        if rules.refuse_reserved and f.holds_reserved(entry):
+        refuses = (f.refuse_reserved if rules.refuse_reserved is None
+                   else rules.refuse_reserved)
+        if refuses and f.holds_reserved(entry):
             raise refused("reserved")
         repeat = f.known.get(identity)
         if repeat is None:
@@ -4906,7 +4923,16 @@ FIXTURES = {
             ({"id": 1, "extensions": [ext_zint(0x01, 4, False)],
               "push": {"kind": 1, "extensions": [ext_reserved(0x06, False)], "trailer": 9}},
              "the push holds an entry of the reserved encoding: the request's strict set "
-             "refuses it"),
+             "refuses it, and the document's rule, which is the push's own there, reads it"),
+            ({"id": 1, "extensions": [ext_reserved(0x06, True), ext_zint(0x14, 1, False)],
+              "push": PUSH_ADMITTED},
+             "the request's own chain holds an entry of the reserved encoding, unmarked: "
+             "refused by the document's rule, as the chain's own rule refuses it, and by the "
+             "strict set, and read past by the lenient set, which says it reads one"),
+            ({"id": 1, "extensions": [ext_reserved(0x16, False)], "push": PUSH_ADMITTED},
+             "the reserved encoding on an entry of the request's chain marked mandatory: "
+             "refused as reserved, which is judged first, by the document's rule and by the "
+             "strict set"),
             ({"id": 1, "extensions": [ext_unit(0x17, False)], "push": PUSH_ADMITTED},
              "the request's own chain holds a kind it does not know, marked mandatory: refused "
              "before the push is read, but by the lenient set"),

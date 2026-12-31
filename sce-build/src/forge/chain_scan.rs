@@ -313,7 +313,8 @@ impl ChainScanPlan {
                     .map(|known| (known.id, known.feature.as_deref())),
             );
             // What the chain adds to the identities it knows (docs/adr/0199,
-            // D2), where it adds anything: its reserved value.
+            // D2), where it adds anything: its reserved value, and whether the
+            // chain's own rule refuses an entry of it.
             let rules = spans.reserved.map(|reserved| {
                 let rules = format!("{}_RULES", name.trim_end_matches("_SCAN"));
                 serde_json::json!({
@@ -323,6 +324,7 @@ impl ChainScanPlan {
                         "bit": reserved.bit,
                         "width": reserved.width,
                         "value": format!("{:#x}", reserved.value),
+                        "refuse": reserved.refuse,
                     },
                 })
             });

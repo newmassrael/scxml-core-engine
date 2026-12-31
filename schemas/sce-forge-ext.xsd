@@ -3089,8 +3089,8 @@
            states `mandatory-flag` and `entry-id`, and `mandatory-flag` and
            `<sce:known>` state the head (`codec/chain-admission-incomplete`).
            A participant's read judges each entry so before its hook is shown
-           it; the eager decode reads what the peer sent. Only the Rust backend
-           prints it; every other refuses the document by name. -->
+           it; the eager decode reads what the peer sent. A backend that does not
+           lower it refuses the document by name. -->
       <xs:attribute name="unknown-mandatory" type="sce:tlvUnknownMandatoryType"/>
       <xs:attribute name="mandatory-flag" type="xs:string"/>
       <!-- docs/adr/0199, D2: a value of a flag of the same carrier that is
@@ -3098,9 +3098,22 @@
            `reserved-value` (decimal, 0x or 0b), both or neither and only with
            the head above (`codec/chain-admission-incomplete`). An entry whose
            carrier holds it is refused first under an admission set that
-           refuses it (`<sce:admission-set reserved="refuse">`). -->
+           refuses it (`<sce:admission-set reserved="refuse">`).
+           `reserved="refuse"` beside them (amendment of 2026-12-31) says the
+           document's own rules, which a read judges by where its reader names
+           no set, refuse such an entry too; `read`, the default, judges it
+           there as any other. A set of the document keeps its own answer.
+           `reserved` without the two is `codec/chain-admission-incomplete`. -->
       <xs:attribute name="reserved-flag" type="xs:string"/>
       <xs:attribute name="reserved-value" type="xs:string"/>
+      <xs:attribute name="reserved">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="refuse"/>
+            <xs:enumeration value="read"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
       <!-- docs/adr/0199, D7: `place="by-identity"` holds the chain in the
            codec's parts as one place per known identity, named by its
            `keep`, and the entries the sender forwards unread; `list`, the
@@ -3265,8 +3278,9 @@
        they admit, printed as a `static` of the codec's module named by the
        upper snake case of `name` (a build feature's grammar, distinct within
        the document). Each rule's default is the admission of docs/adr/0173
-       decision 5: an unknown mandatory entry refused, the reserved value read,
-       the bytes a body leaves unread read past. Its `<sce:body chain="C"
+       decision 5: an unknown mandatory entry refused, the reserved value read
+       whatever the chain's own `reserved` says of it, the bytes a body leaves
+       unread read past. Its `<sce:body chain="C"
        id="V" codec="A"/>` children (docs/adr/0199, amendment of 2026-12-10)
        each read the body of the identity the chain `C` of the document knows
        as `<sce:known id="V">` by the codec the import alias `A` names, in

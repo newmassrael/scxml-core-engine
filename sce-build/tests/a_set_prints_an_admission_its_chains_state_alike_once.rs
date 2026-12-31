@@ -716,14 +716,14 @@ fn a_set_of_another_generation_is_refused_and_not_read_by_its_number() {
         &dir.path().join("build"),
         &[("fewer", &fewer), ("more", &more)],
         r#"
-use ::sce_forge_runtime::codec::{AdmissionSet, ByDocument, BySet};
+use ::sce_forge_runtime::codec::{AdmissionSet, ByDocument, BySet, ReservedRule};
 
 const FRAME: [u8; 4] = [0x00, 0x01, 0x05, 0x07];
 
 static BY_HAND: AdmissionSet = AdmissionSet {
     refuse_unknown_mandatory: true,
     refuse_unknown: true,
-    refuse_reserved: true,
+    reserved: ReservedRule::Refuse,
     refuse_unread_body: true,
     bodies: &[],
 };

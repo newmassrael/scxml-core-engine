@@ -2795,8 +2795,9 @@ pub struct TlvAdmission {
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub known: Vec<TlvKnown>,
     /// The value of a flag of the carrier that is reserved (`reserved-flag="<carrier>.<flag>"
-    /// reserved-value="V"`, docs/adr/0199, D2), which a set that refuses it refuses first. Absent
-    /// from the serialized form when `None`, so a document that does not use it keeps its AST.
+    /// reserved-value="V"`, docs/adr/0199, D2), which a set that refuses it refuses first, and the
+    /// document's own rules where the chain refuses it ([`TlvReserved::refuse`]). Absent from the
+    /// serialized form when `None`, so a document that does not use it keeps its AST.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub reserved: Option<TlvReserved>,
     /// Whether the chain's parts are placed by identity (`place="by-identity"`, docs/adr/0199,
@@ -2885,6 +2886,12 @@ pub struct TlvReserved {
     /// source document is where it came from.
     #[serde(skip, default)]
     pub value_text: String,
+    /// Whether the chain's own rule refuses an entry of the value (`reserved="refuse"`,
+    /// docs/adr/0199, D2, amendment of 2026-12-31): a read judged by the document's own rules
+    /// refuses the frame with it. `false`, the default (`"read"`), judges the entry there as any
+    /// other, and is absent from the serialized form. A set a document names keeps its own answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refuse: bool,
 }
 
 /// A set of rules a read may judge the chains that state their admission by
@@ -2901,7 +2908,8 @@ pub struct AdmissionSetDecl {
     /// frame (`unknown-mandatory="refuse"`, the default) or is read past (`"read-past"`).
     pub refuse_unknown_mandatory: bool,
     /// Whether an entry whose carrier holds the chain's reserved value refuses the frame
-    /// (`reserved="refuse"`) or is judged as any other (`"read"`, the default).
+    /// (`reserved="refuse"`) or is judged as any other (`"read"`, the default), whatever the
+    /// chain's own rule says of it ([`TlvReserved::refuse`]).
     pub refuse_reserved: bool,
     /// Whether the bytes a known identity's body leaves unread refuse the frame
     /// (`unread-body="refuse"`) or are read past (`"read-past"`, the default).

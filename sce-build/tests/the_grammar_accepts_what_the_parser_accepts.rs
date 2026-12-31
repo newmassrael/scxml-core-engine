@@ -419,7 +419,7 @@ fn the_committed_machine_that_hands_algorithms_an_enum_parses_from_its_file() {
 }
 
 /// `<sce:admission-set>` with the bodies it reads by codecs of their own,
-/// `reserved-flag` and `reserved-value` on a chain, and `feature`, `body`
+/// `reserved-flag`, `reserved-value` and `reserved` on a chain, and `feature`, `body`
 /// and the required `mandatory` on a `<sce:known>` (docs/adr/0199 and its
 /// amendment of 2026-12-10): a codec that states them all reaches the parser
 /// through the grammar.
@@ -441,7 +441,8 @@ fn an_admission_set_and_the_rules_a_chain_adds_are_a_document_the_grammar_accept
                    terminate-on="entry-flag" entry-flag-name="Z"
                    entry-id="header" entry-id-except="header.Z"
                    unknown-mandatory="refuse" mandatory-flag="header.M"
-                   reserved-flag="header.ext_id" reserved-value="0b1111">
+                   reserved-flag="header.ext_id" reserved-value="0b1111"
+                   reserved="refuse">
       <sce:known id="0x1" body="zint_body" mandatory="true"/>
       <sce:known id="0x2" repeat="refuse" keep="second" feature="transport-shm" mandatory="false"/>
     </sce:tlv-chain>

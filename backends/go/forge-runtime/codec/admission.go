@@ -28,7 +28,7 @@ const (
 	// mandatory, where the set refuses such an entry.
 	RefusalUnknownMandatory Refusal = 1
 	// RefusalReserved is the value the chain reserves of its carrier, where
-	// the set refuses it (D2).
+	// the set refuses it, or leaves it to the chain and the chain does (D2).
 	RefusalReserved Refusal = 2
 	// RefusalRepeated is a second entry of a known identity whose repeat the
 	// chain refuses.
@@ -39,6 +39,22 @@ const (
 	// RefusalUnreadBody is the bytes a known identity's body leaves unread,
 	// where the set refuses them.
 	RefusalUnreadBody Refusal = 5
+)
+
+// ReservedRule is what a set says of an entry whose carrier holds the value its
+// chain reserves (docs/adr/0199, D2). Mirrors sce_forge_reserved_rule_t of C.
+type ReservedRule uint8
+
+const (
+	// ReservedRead judges the entry as if its chain reserved nothing.
+	ReservedRead ReservedRule = 0
+	// ReservedRefuse refuses the frame.
+	ReservedRefuse ReservedRule = 1
+	// ReservedAsStated does what the chain's own document says of the entry: it
+	// refuses the frame where the chain states reserved="refuse", and judges
+	// the entry as if nothing were reserved where it does not. The rule of the
+	// set of the document's own rules, and of no set a document names.
+	ReservedAsStated ReservedRule = 2
 )
 
 // BodyRead reads a known identity's body from a cursor over the bytes of its
@@ -66,16 +82,18 @@ type KnownIdentity struct {
 // ChainRules are the rules of one chain: the identities it knows, ascending;
 // the range of the carrier an identity is read off, the bit that marks an
 // entry mandatory, the reserved value where the chain reserves one
-// (ReservedMask zero where it does not), and the byte a body starts at.
+// (ReservedMask zero where it does not) and whether the chain's own document
+// refuses it (RefuseReserved), and the byte a body starts at.
 type ChainRules struct {
-	Site          ChainSite
-	Known         []KnownIdentity
-	IDShift       uint
-	IDMask        uint64
-	MandatoryMask uint64
-	ReservedMask  uint64
-	ReservedBits  uint64
-	BodyAt        int
+	Site           ChainSite
+	Known          []KnownIdentity
+	IDShift        uint
+	IDMask         uint64
+	MandatoryMask  uint64
+	ReservedMask   uint64
+	ReservedBits   uint64
+	RefuseReserved bool
+	BodyAt         int
 }
 
 // SetBody is a known identity whose body an admission set reads by a codec of
@@ -90,17 +108,17 @@ type SetBody struct {
 // AdmissionSet is a set of rules a read judges the chains it reads by (D1).
 type AdmissionSet struct {
 	RefuseUnknownMandatory bool
-	RefuseReserved         bool
+	Reserved               ReservedRule
 	RefuseUnreadBody       bool
 	Bodies                 []SetBody
 }
 
 // admissionDocument is the rules every document states where it names no set.
-var admissionDocument = AdmissionSet{RefuseUnknownMandatory: true}
+var admissionDocument = AdmissionSet{RefuseUnknownMandatory: true, Reserved: ReservedAsStated}
 
 // AdmissionDocument answers the rules every document states where it names no
-// set: an unknown mandatory entry refused, the reserved value read, a body's
-// unread bytes read past.
+// set: an unknown mandatory entry refused, the reserved value as each chain
+// states it, a body's unread bytes read past.
 func AdmissionDocument() *AdmissionSet {
 	return &admissionDocument
 }
@@ -159,12 +177,27 @@ func ChainKnows(rules *ChainRules, id uint64) bool {
 	return false
 }
 
+// chainRefusesReserved answers whether set refuses the entry whose identifier
+// carrier is carrier for the value the chain rules states reserves
+// (docs/adr/0199, D2).
+func chainRefusesReserved(set *AdmissionSet, rules *ChainRules, carrier uint64) bool {
+	refuses := false
+	switch set.Reserved {
+	case ReservedRead:
+	case ReservedRefuse:
+		refuses = true
+	case ReservedAsStated:
+		refuses = rules.RefuseReserved
+	}
+	return refuses && rules.ReservedMask != 0 && carrier&rules.ReservedMask == rules.ReservedBits
+}
+
 // ChainAdmit judges the entry of the chain rules states whose identifier
 // carrier is carrier, whose bytes are entry and which is the chain's entry
 // place, counted from zero, by the set of admission, *seen holding the known
 // identities the chain has read before it, which this notes. The order is
-// fixed (docs/adr/0199, D5): the reserved value, where the set refuses it,
-// whatever the entry's mark; then the identity, whole, a known one by its
+// fixed (docs/adr/0199, D5): the reserved value, where the set refuses it
+// or leaves it to the chain and the chain does, whatever the entry's mark; then the identity, whole, a known one by its
 // repeat and then its body, read by the codec the set names for it, else the
 // document's, an unknown one by its mark where the set refuses such an entry.
 // A body's codec that refuses for the capacity a deployment gives its value
@@ -184,7 +217,7 @@ func ChainAdmit(admission *Admission, rules *ChainRules, carrier uint64, entry [
 	var bodyError error
 	refused := false
 	switch {
-	case set.RefuseReserved && rules.ReservedMask != 0 && carrier&rules.ReservedMask == rules.ReservedBits:
+	case chainRefusesReserved(set, rules, carrier):
 		why = RefusalReserved
 		refused = true
 	case at < 0:

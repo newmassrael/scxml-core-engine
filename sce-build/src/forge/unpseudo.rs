@@ -4137,7 +4137,8 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                     line: None,
                 }));
             }
-            // The value the chain reserves (docs/adr/0199, D2).
+            // The value the chain reserves, and its own refusal of it
+            // (docs/adr/0199, D2).
             Some("admit-reserved") => {
                 let BitSize::TlvChain {
                     admission: Some(admission),
@@ -4150,15 +4151,24 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                             .to_string(),
                     });
                 };
-                let (Some((carrier, flag)), Some("value"), Some(value), None) = (
+                let (
+                    Some((carrier, flag)),
+                    Some("value"),
+                    Some(value),
+                    rule @ (None | Some("refuse")),
+                    None,
+                ) = (
                     kw.get(1).and_then(|spelled| spelled.split_once('.')),
                     kw.get(2).copied(),
                     kw.get(3).copied(),
-                    kw.get(4),
-                ) else {
+                    kw.get(4).copied(),
+                    kw.get(5),
+                )
+                else {
                     return Err(ParseError {
                         line: k.number,
-                        why: "`admit-reserved` needs `<carrier>.<flag> value <v>`".to_string(),
+                        why: "`admit-reserved` needs `<carrier>.<flag> value <v> [refuse]`"
+                            .to_string(),
                     });
                 };
                 let reserved =
@@ -4171,6 +4181,7 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                     flag: undo_word(flag, k.number)?,
                     value: reserved,
                     value_text: value.to_string(),
+                    refuse: rule.is_some(),
                 });
             }
             // The chain's parts placed by identity (docs/adr/0199, D7).

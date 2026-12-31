@@ -77,6 +77,25 @@ fn swift_rules_a_chain_by_its_identities_reserved_value_and_bodies() {
     );
 }
 
+/// docs/adr/0199, D2, amendment of 2026-12-31: a chain whose own rule refuses the
+/// value it reserves says so of its rules, and one that says nothing of it
+/// prints what it printed.
+///
+/// Turns red where `rules_item` of `swift_admission.rs` leaves the refusal out or
+/// prints it of every chain.
+#[test]
+fn swift_says_of_a_chain_that_it_refuses_its_reserved_value() {
+    assert_says(
+        &flat_swift("codec_admission_request"),
+        &["reservedBits: 0x60, bodyAt: 1, refuseReserved: true) }()"],
+    );
+    let push = flat_swift("codec_admission_push");
+    assert!(
+        !push.contains("refuseReserved"),
+        "a chain that says nothing prints a refusal:\n{push}"
+    );
+}
+
 /// docs/adr/0199, D1 and its amendment of 2026-12-10: each set the document
 /// names is a static member of the struct, its rules as the document states
 /// them, and a set that reads a body by a codec of its own names it by the
@@ -91,13 +110,13 @@ fn swift_prints_each_set_and_the_bodies_it_reads_by_codecs_of_their_own() {
         &code,
         &[
             "public static let admissionLenient = AdmissionSet( \
-             refuseUnknownMandatory: false, refuseReserved: false, refuseUnreadBody: false, \
+             refuseUnknownMandatory: false, reserved: .read, refuseUnreadBody: false, \
              bodies: [])",
             "public static let admissionStrict = AdmissionSet( \
-             refuseUnknownMandatory: true, refuseReserved: true, refuseUnreadBody: true, \
+             refuseUnknownMandatory: true, reserved: .refuse, refuseUnreadBody: true, \
              bodies: [])",
             "public static let admissionAudit = AdmissionSet( \
-             refuseUnknownMandatory: true, refuseReserved: false, refuseUnreadBody: true, \
+             refuseUnknownMandatory: true, reserved: .read, refuseUnreadBody: true, \
              bodies: [ SetBody( site: ChainSite(\"codec_admission_push\", \"extensions\"), \
              id: 0x43, codec: \"codec_admission_source_info_zid\", \
              read: { (cursor: inout SceCursor) throws(CodecError) in \

@@ -321,6 +321,29 @@ fn documents() -> Vec<(String, String)> {
     ]
 }
 
+/// [`documents`] where every chain says that its document's own rules refuse the
+/// value it reserves.
+fn refusing() -> Vec<(String, String)> {
+    const RESERVES: &str = r#"reserved-value="0b11""#;
+    let documents = documents();
+    let chains = documents
+        .iter()
+        .filter(|(_, text)| text.contains(RESERVES))
+        .count();
+    assert_eq!(
+        chains,
+        ARMS.len() + 2,
+        "the arms, the declaration and the closing codec"
+    );
+    documents
+        .into_iter()
+        .map(|(name, text)| {
+            let refuses = format!(r#"{RESERVES} reserved="refuse""#);
+            (name, text.replace(RESERVES, &refuses))
+        })
+        .collect()
+}
+
 /// The chain a build may name for its one last entry to be read in place
 /// (`--inline-chain`, docs/adr/0225, D7, fifteenth amendment).
 const NAMED: &str = "image_undecl_token.extensions";
@@ -333,6 +356,9 @@ struct Image {
     view: &'static str,
     /// Whether its build names [`NAMED`].
     named: bool,
+    /// Whether every chain of its set says that its document's own rules refuse
+    /// the value it reserves ([`refusing`]).
+    refuses: bool,
     /// The bytes of its code, measured.
     bytes: u64,
     /// The bytes of stack the function that reads the frame holds ([`frame`]),
@@ -341,7 +367,8 @@ struct Image {
     /// The bytes of its code before the arms of a shape were read by one body
     /// whatever identities they know, the entry of a named chain was read in
     /// place and a text was checked by words: what a downstream consumer's
-    /// image was held against.
+    /// image was held against. Of an image of [`REFUSING`], the measured bytes of
+    /// the image it differs from by its chains' refusal alone.
     before: u64,
 }
 
@@ -358,6 +385,7 @@ const EVERY_ARM: [Image; 2] = [
         what: "the declaration, its build naming a chain",
         view: "image_declare::ImageDeclareView",
         named: true,
+        refuses: false,
         bytes: 5855,
         frame: 448,
         before: 6427,
@@ -366,11 +394,50 @@ const EVERY_ARM: [Image; 2] = [
         what: "the declaration, its build naming none",
         view: "image_declare::ImageDeclareView",
         named: false,
+        refuses: false,
         bytes: 5391,
         frame: 384,
         before: 6078,
     },
 ];
+
+/// The declaration read whole where every chain says that its document's own
+/// rules refuse the value it reserves (`reserved="refuse"`, docs/adr/0199, D2,
+/// amendment of 2026-12-31): the walk the chains share asks it, and so does the
+/// read of a named chain's last entry in place where a build names one.
+const REFUSING: [Image; 2] = [
+    Image {
+        what: "the declaration whose chains refuse, its build naming a chain",
+        view: "image_declare::ImageDeclareView",
+        named: true,
+        refuses: true,
+        bytes: 5903,
+        frame: 448,
+        before: EVERY_ARM[0].bytes,
+    },
+    Image {
+        what: "the declaration whose chains refuse, its build naming none",
+        view: "image_declare::ImageDeclareView",
+        named: false,
+        refuses: true,
+        bytes: 5439,
+        frame: 384,
+        before: EVERY_ARM[1].bytes,
+    },
+];
+
+/// What the refusal may weigh in an image, in both of its walks together.
+const REFUSAL: u64 = 100;
+
+/// A chain that refuses its reserved value by its document's rules costs no more
+/// than [`REFUSAL`]: a figure raised past it does not compile.
+const _: () = {
+    let mut at = 0;
+    while at < REFUSING.len() {
+        assert!(REFUSING[at].bytes <= REFUSING[at].before + REFUSAL);
+        at += 1;
+    }
+};
 
 /// The images that read one arm alone reach one reader of its shape, so there is
 /// nothing to share: the shape's body is out of line all the same, and its call
@@ -381,6 +448,7 @@ const ONE_ARM: [Image; 2] = [
         what: "one declaration alone",
         view: "image_decl_reader::ImageDeclReaderView",
         named: true,
+        refuses: false,
         bytes: 2639,
         frame: 256,
         before: 2575,
@@ -389,6 +457,7 @@ const ONE_ARM: [Image; 2] = [
         what: "one undeclaration alone",
         view: "image_undecl_reader::ImageUndeclReaderView",
         named: true,
+        refuses: false,
         bytes: 2653,
         frame: 272,
         before: 2614,
@@ -662,7 +731,9 @@ fn functions(library: &Path) -> Vec<Function> {
 /// in an image whose build names a chain and in one whose build names none, and
 /// neither more than before the arms of a shape were read by one body; and the
 /// code that reads one arm alone weighs what it does, though it holds one body
-/// for one reader. And each is read in the frame it is measured at.
+/// for one reader. A chain that refuses its reserved value by its document's
+/// rules costs what it is measured at, and one that does not say so nothing.
+/// And each is read in the frame it is measured at.
 ///
 /// Turns red where a body the set reads by stands in an image twice, as the body
 /// of the entry a named chain reads in place did (`read_entry` of the runtime's
@@ -673,22 +744,24 @@ fn functions(library: &Path) -> Vec<Function> {
 #[test]
 fn the_code_that_reads_a_declaration_is_held_to_its_measure() {
     let dir = tempfile::tempdir().expect("a scratch folder");
-    let docs = dir.path().join("docs");
-    std::fs::create_dir_all(&docs).expect("a folder of documents");
-    for (name, text) in documents() {
-        std::fs::write(docs.join(format!("{name}.scxml")), text).expect("write a document");
-    }
-    let sets = [true, false].map(|named| {
-        let out = dir.path().join(format!("generated-{named}"));
-        (named, generated(&docs, &out, named))
+    let sets = [(false, true), (false, false), (true, true), (true, false)].map(|set| {
+        let (refuses, named) = set;
+        let docs = dir.path().join(format!("docs-{refuses}"));
+        std::fs::create_dir_all(&docs).expect("a folder of documents");
+        for (name, text) in if refuses { refusing() } else { documents() } {
+            std::fs::write(docs.join(format!("{name}.scxml")), text).expect("write a document");
+        }
+        let out = dir.path().join(format!("generated-{refuses}-{named}"));
+        (set, generated(&docs, &out, named))
     });
     let target = dir.path().join("target");
     let mut moved = String::new();
-    for (at, image) in EVERY_ARM.iter().chain(&ONE_ARM).enumerate() {
+    let images = EVERY_ARM.iter().chain(&ONE_ARM).chain(&REFUSING);
+    for (at, image) in images.enumerate() {
         let (_, modules) = sets
             .iter()
-            .find(|(named, _)| *named == image.named)
-            .expect("the set is generated by both builds");
+            .find(|(set, _)| *set == (image.refuses, image.named))
+            .expect("each set is generated by both builds");
         let library = library(
             &dir.path().join(format!("image{at}")),
             &target,

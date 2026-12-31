@@ -12,6 +12,8 @@
 - Amended: 2026-12-17, an identity a build leaves out keeps its rank and is noted (D3; ADR 0229, D8).
 - Amended: 2026-12-27, the refusal of a set as a type parameter of the read is withdrawn for the two kinds of
   admission a read names, and stands for a type of each set (ADR 0225, D7, ninth amendment; below).
+- Amended: 2026-12-31, a chain states what the document's own rules do with an entry of the value it reserves, and a
+  set leaves the value to its chain (D1, D2; below).
 - Amended by: ADR 0225, D7, sixteenth amendment (2026-12-26): the site is a number on the Rust backend, and a set in
   which two chains are one number is refused on every backend; what D6 says a site holds is withdrawn, its public
   constants stand.
@@ -484,3 +486,57 @@ that a kind can bound the count at two.
 
 So the reversal rests on the cost measured of the alternative it replaced and on a bound of two that the sealed trait
 holds, and not on a measurement of the type alone. The decision and its tests are in ADR 0225, D7, ninth amendment.
+
+## Amendment (2026-12-31): a chain states what the document's own rules do with the value it reserves
+
+Requested by a downstream consumer, 2026-12-28, whose reader refuses the reserved encoding whichever rules it reads
+by. A read that names no set judges by the document's own rules, and D2 gave those one answer for every chain: the
+reserved value is read. So the reader named a set whose one difference from the document's rules was that value, and
+paid for a set carried through the read where the document's rules are the straight read (ADR 0225, D7, ninth
+amendment).
+
+**Decision.** `<sce:tlv-chain reserved-flag reserved-value reserved="refuse|read">`: `reserved` is what the chain's own
+rule does with an entry of the value, stated only beside the two attributes that name it. `read` is the default and
+what every document says that does not write it. `refuse` refuses the entry where the read is judged by the document's
+own rules, first, as D5 orders it.
+
+A set's rule of the reserved value is one of three, and no longer a boolean: it reads it, it refuses it, or it leaves
+it to the chain. The set of the document's own rules leaves it; it judges chains of several codecs, its own answer
+could be right for one of them only, and each chain now has one. A set a document names never leaves it: its
+`reserved` stays `refuse` or `read` with `read` the default, so no document changes its meaning, and a reader who
+names a lenient set still reads what the chain's own rule would refuse.
+
+**What it is in each runtime.** The set's field is `reserved`, of an enum `ReservedRule` (C11:
+`sce_forge_reserved_rule_t`); the chain's rules hold whether the chain refuses. One function of each runtime answers
+whether an entry is refused for the value, by an exhaustive match of the three.
+
+- On Rust the chain's rule is a call in the constant of its admission (`ChainRules::refusing_reserved`), which panics,
+  at compile time, of a chain that reserves nothing. An admission holds, in a byte that was padding, the bits of the
+  rules it refuses by, so an entry is judged by one test of the set's rule against them. The straight read asks
+  whether any chain of the codec's table refuses (`ChainTables::REFUSES_RESERVED`, a constant), and where none does
+  its set is one that reads the value, so the test is no code.
+- The other runtimes hold it as a boolean of the chain's rules: beside the shift on C11 and C++, in what was padding,
+  and as a field the generated file writes only where it is true on Go, Kotlin, Python and Swift.
+
+A Rust codec none of whose chains states it is generated as it was, but that the sets its document names are written
+with the enum where they held the boolean.
+
+**What it weighs.** On x86_64, in the images `a_no_heap_image_reads_its_declarations_in_a_held_size.rs` holds, a
+declaration of nine arms, every chain of which states `refuse`, reads in 48 bytes of code more than the same
+declaration that does not (5,903 to 5,855 where the build names a chain, 5,439 to 5,391 where it names none), and in
+the same frame (448 and 384). The four images that do not state it weigh to the byte what they weighed. RAM is not
+measured by that test; a chain's rule is a constant and adds no `static`.
+
+**Alternatives refused.**
+
+- *A fourth word of the document for its sets, `reserved="as-stated"`.* A named set exists to say a rule whatever the
+  chain says; one that leaves it is the document's own.
+- *The document's own rules refuse every reserved value.* It would refuse frames that documents in use read.
+- *The reserved value as an unknown mandatory identity.* The reserved value is judged first and refuses an entry that
+  is not marked mandatory; an identity does neither.
+
+**Tests.** The runtime's `chain` tests hold every admission, set and entry to a verdict worked out apart, the four
+reads (the walker and the straight read, each through a cursor and in place) and an observer's, and refuse rules that
+refuse a value they do not reserve. `codec_admission_request` states `refuse` and `codec_admission_push`, whose
+chain it carries, states nothing: the corpus holds, on every backend, an entry of the value on each, marked mandatory
+and not, by the document's rules and by every set.
