@@ -631,7 +631,7 @@
       "file": "backends/rust/view-reference/src/page.rs",
       "compiled_by": "backends/rust/view-reference/src/lib.rs",
       "decision": "docs/adr/0194",
-      "verified": 50,
+      "verified": 51,
       "includes": [
         "backends/rust/formal-spec/view.rs"
       ],
