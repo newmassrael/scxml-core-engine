@@ -17,6 +17,8 @@ mod a_compiled_machine_is_printed_with_its_slots_and_its_in_answers;
 mod a_deployment_lets_a_view_be_read_by_pages;
 #[path = "../a_foreach_walks_a_list_variable.rs"]
 mod a_foreach_walks_a_list_variable;
+#[path = "../a_generated_rust_statechart_is_clean_under_the_index_and_arithmetic_lints.rs"]
+mod a_generated_rust_statechart_is_clean_under_the_index_and_arithmetic_lints;
 #[path = "../a_guard_reading_untyped_event_data_is_refused.rs"]
 mod a_guard_reading_untyped_event_data_is_refused;
 #[path = "../a_list_holds_a_record_that_holds_a_list.rs"]

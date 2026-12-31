@@ -294,11 +294,17 @@
     /// Appendix D's exitInterpreter exits them.
     fn sce_settle{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" if configured.top_finals is not none else "_sce_lend" }}: &mut L{% endif %}, {{ "sce_enter" if configured.top_finals is not none else "_sce_enter" }}: {{ configured_bits }}, sce_from: {{ configured_bits }}){{ lend_where }} {
         let sce_current = self.run.configuration_bits() & sce_from & {{ configured.atomic }};
-        self.run.enter(<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES[sce_current.trailing_zeros() as usize]);
+        // The bit found is the place of a state, so the table holds one there;
+        // were there none, the run would stay where it is.
+        if let ::core::option::Option::Some(&sce_state) = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES.get(sce_current.trailing_zeros() as usize) {
+            self.run.enter(sce_state);
+        }
 {% if configured.top_finals is not none %}
         let sce_ended = sce_enter & {{ configured.top_finals }};
         if sce_ended != 0 {
-            self.run.end_in(<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES[sce_ended.trailing_zeros() as usize]);
+            if let ::core::option::Option::Some(&sce_state) = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES.get(sce_ended.trailing_zeros() as usize) {
+                self.run.end_in(sce_state);
+            }
             let sce_all = self.run.configuration_bits();
             self.sce_exit_set({{ lend_first }}sce_all);
             self.run.exit();

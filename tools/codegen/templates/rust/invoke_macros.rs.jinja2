@@ -80,7 +80,9 @@ super::{{ stem }}_sm::{{ stem | to_machine_name }}Persist
             // the `<invoke>`'s, so it comes from the tree alone and is the same
             // text on every backend (W3C test 224 reads the state's id and a dot
             // in front of it).
-            self.invoke_starts_{{ invoke_info.field_suffix }} += 1;
+            // One start at a time: a count of 2^64 starts is never reached.
+            self.invoke_starts_{{ invoke_info.field_suffix }} =
+                self.invoke_starts_{{ invoke_info.field_suffix }}.wrapping_add(1);
             let generated_invoke_id = format!("{}.{}.{{ invoke_info.invoke_id }}",
                 "{{ state_id }}", self.invoke_starts_{{ invoke_info.field_suffix }});
 {{ store_invoke_idlocation(invoke_info, model, machine_name) -}}

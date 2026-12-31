@@ -200,7 +200,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
 {% endfor %}
 {% if configuration.current.width %}
         // The current state among the active ones.
-        let sce_before: {{ configured_bits }} = (1 << self.run.get_current_state() as u32) - 1;
+        let sce_before = {{ configured_bits }}::wrapping_shl(1, self.run.get_current_state() as u32).wrapping_sub(1);
         sce_held.put({{ configuration.current.width }}, (sce_active & {{ configured.atomic }} & sce_before).count_ones() as u64);
 {% endif %}
 {% for history in configuration.histories %}
@@ -274,7 +274,6 @@ impl{{ policy_slot_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
             }
         }
 {% endif %}
-        let sce_current = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES[sce_atomic.trailing_zeros() as usize];
 {% for history in configuration.histories %}
         // The history `{{ history.id }}`.
         let sce_recorded = sce_held.take(1) != 0;
@@ -296,7 +295,15 @@ impl{{ policy_slot_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
         sce_machine.run.set_history_record({{ history.number }}, sce_record_{{ history.number }});
 {% endfor %}
 {% endif %}
+{% if configuration.rows %}
         sce_machine.run.enter(sce_current);
+{% else %}
+        // The bit found is the place of a state, so the table holds one there;
+        // were there none, the run would stay where its start left it.
+        if let ::core::option::Option::Some(&sce_current) = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES.get(sce_atomic.trailing_zeros() as usize) {
+            sce_machine.run.enter(sce_current);
+        }
+{% endif %}
         sce_machine
     }
 }

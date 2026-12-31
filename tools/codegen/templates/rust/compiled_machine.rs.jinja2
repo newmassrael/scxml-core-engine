@@ -870,7 +870,7 @@ impl<A> {{ machine_name }}Compiled<A> {
             let sce_lent = match lend.take() {
                 ::core::option::Option::Some((0, sce_data)) => ::core::option::Option::Some(sce_data),
                 ::core::option::Option::Some((sce_ahead, sce_data)) => {
-                    lend = ::core::option::Option::Some((sce_ahead - 1, sce_data));
+                    lend = ::core::option::Option::Some((sce_ahead.wrapping_sub(1), sce_data));
                     ::core::option::Option::None
                 }
                 ::core::option::Option::None => ::core::option::Option::None,

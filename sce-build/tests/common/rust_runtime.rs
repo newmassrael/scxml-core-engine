@@ -47,7 +47,25 @@ pub fn rustc_flags(scratch: &Path) -> Vec<String> {
 /// `ticks` for a unit generated to count the ticks it spends (docs/adr/0169,
 /// D2 item 5).
 pub fn rustc_flags_with(scratch: &Path, features: &[&str]) -> Vec<String> {
+    built_flags(scratch, features, false)
+}
+
+/// [`rustc_flags`] for a generated statechart, which names the statechart
+/// runtime, in its default features, beside the forge runtime.
+pub fn statechart_rustc_flags(scratch: &Path) -> Vec<String> {
+    built_flags(scratch, &[], true)
+}
+
+fn built_flags(scratch: &Path, features: &[&str], statechart: bool) -> Vec<String> {
     let root = repo_root();
+    let statechart_dependency = if statechart {
+        format!(
+            "sce-rust-runtime = {{ path = {:?} }}\n",
+            root.join("backends/rust/runtime").to_string_lossy()
+        )
+    } else {
+        String::new()
+    };
     let features: Vec<String> = std::iter::once("alloc")
         .chain(features.iter().copied())
         .map(|feature| format!("{feature:?}"))
@@ -71,6 +89,7 @@ pub fn rustc_flags_with(scratch: &Path, features: &[&str]) -> Vec<String> {
              # conformance crate builds it with.\n\
              [dependencies]\n\
              sce-forge-runtime = {{ path = {forge:?}, default-features = false, features = [{features}] }}\n\
+             {statechart_dependency}\
              \n\
              [workspace]\n",
             forge = root.join("backends/rust/forge-runtime").to_string_lossy(),
@@ -98,10 +117,13 @@ pub fn rustc_flags_with(scratch: &Path, features: &[&str]) -> Vec<String> {
     let stdout = String::from_utf8_lossy(&built.output.stdout);
     // Each library cargo built, by the crate name `rustc` links it under, as
     // cargo's artifact messages name its files.
-    let rlibs: Vec<(String, PathBuf)> = stdout
+    let artifacts: Vec<serde_json::Value> = stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|message| message["reason"] == "compiler-artifact")
+        .collect();
+    let rlibs: Vec<(String, PathBuf)> = artifacts
+        .iter()
         .filter_map(|message| {
             let name = message["target"]["name"].as_str()?.replace('-', "_");
             let rlib = message["filenames"]
@@ -118,15 +140,33 @@ pub fn rustc_flags_with(scratch: &Path, features: &[&str]) -> Vec<String> {
     // assumed, since a target or a profile cargo is run under moves them.
     let mut flags = Vec::new();
     let mut searched: Vec<&Path> = Vec::new();
-    for (_, rlib) in &rlibs {
-        let dir = rlib.parent().expect("a built library lies in a directory");
+    let libraries = artifacts
+        .iter()
+        .filter_map(|message| message["filenames"].as_array())
+        .flatten()
+        .filter_map(|file| file.as_str())
+        .map(Path::new)
+        // A procedural macro is a dynamic library, which a dependency built
+        // on it is looked up through.
+        .filter(|file| {
+            file.extension()
+                .is_some_and(|x| x == "rlib" || x == "so" || x == "dylib" || x == "dll")
+        });
+    for library in libraries {
+        let dir = library
+            .parent()
+            .expect("a built library lies in a directory");
         if !searched.contains(&dir) {
             searched.push(dir);
             flags.push("-L".to_string());
             flags.push(format!("dependency={}", dir.display()));
         }
     }
-    for crate_name in CRATES {
+    let named = CRATES
+        .iter()
+        .copied()
+        .chain(statechart.then_some("sce_rust_runtime"));
+    for crate_name in named {
         let (_, rlib) = rlibs
             .iter()
             .find(|(name, _)| name == crate_name)
