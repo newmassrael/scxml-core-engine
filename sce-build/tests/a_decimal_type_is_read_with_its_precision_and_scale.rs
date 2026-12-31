@@ -374,6 +374,134 @@ fn a_decimal_a_machine_sends_is_refused_by_name() {
     }
 }
 
+/// An algorithm of the document `name` that takes a decimal and an optional one,
+/// each named by its parameter, and answers `answer` by `body`.
+fn of_an_amount(name: &str, params: &str, answer: &str, body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="{name}" version="1.0">
+  <sce:import kind="enum" src="sce:std/decimal/rounding.scxml" as="Rounding"/>
+  <sce:signature>
+    {params}
+    <sce:return type="{answer}" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    {body}
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// A decimal is one type on both sides of a call, handed over and taken back
+/// as it is, present or not, beside a value of an enum, which crosses by its
+/// name, and alone (docs/adr/0162). On a lane that holds no decimal the call is
+/// refused by the decimal its algorithm declares, in its signature or a local.
+#[test]
+fn a_statechart_calls_an_algorithm_of_a_decimal_on_rust_alone() {
+    let due = of_an_amount(
+        "due",
+        r#"<sce:param name="amount" type="decimal(9, 2)"/>
+    <sce:param name="share" type="optional&lt;decimal(9, 2)&gt;"/>
+    <sce:param name="mode" type="enum:Rounding"/>"#,
+        "decimal(9, 2)",
+        r#"<sce:return expr="roundingMul(share ?? amount, 1.025, 2, mode)"/>"#,
+    );
+    let left = of_an_amount(
+        "left",
+        r#"<sce:param name="amount" type="decimal(9, 2)"/>
+    <sce:param name="share" type="optional&lt;decimal(9, 2)&gt;"/>"#,
+        "optional&lt;decimal(9, 2)&gt;",
+        r#"<sce:if cond="share === null">
+      <sce:return expr="null"/>
+    </sce:if>
+    <sce:return expr="amount - (share ?? 0)"/>"#,
+    );
+    let tenths = of_an_amount(
+        "tenths",
+        r#"<sce:param name="count" type="uint16"/>"#,
+        "bool",
+        r#"<sce:var name="held" type="decimal(9, 1)" init="count"/>
+    <sce:return expr="held &gt; 1"/>"#,
+    );
+    let held = r#"<data id="amount" sce:type="decimal(9, 2)" expr="0"/>
+    <data id="share" sce:type="optional&lt;decimal(9, 2)&gt;" expr="null"/>"#;
+    let calling = |alias: &str, src: &str, variables: &str, assigned: &str| {
+        ledger(variables, assigned).replace(
+            "  <datamodel>",
+            &format!(
+                "  <sce:import kind=\"algorithm\" src=\"{src}\" as=\"{alias}\"/>\n  \
+                 <sce:import kind=\"enum\" src=\"sce:std/decimal/rounding.scxml\" as=\"Rounding\"/>\n  \
+                 <datamodel>"
+            ),
+        )
+    };
+    // A machine of its own calls each, and the last holds no decimal itself.
+    let cases = [
+        (
+            calling(
+                "Due",
+                "due.scxml",
+                held,
+                r#"<assign location="amount" expr="Due(amount, share, Rounding.ties_to_even)"/>"#,
+            ),
+            ("due.scxml", due),
+            None,
+        ),
+        (
+            calling(
+                "Left",
+                "left.scxml",
+                held,
+                r#"<assign location="share" expr="Left(amount, null)"/>"#,
+            ),
+            ("left.scxml", left),
+            None,
+        ),
+        (
+            calling(
+                "Tenths",
+                "tenths.scxml",
+                r#"<data id="past" sce:type="bool" expr="false"/>"#,
+                r#"<assign location="past" expr="Tenths(12)"/>"#,
+            ),
+            ("tenths.scxml", tenths),
+            Some("'held'"),
+        ),
+    ];
+    for (machine, (name, algorithm), refused) in &cases {
+        let documents = [
+            ("ledger.scxml", machine.as_str()),
+            (*name, algorithm.as_str()),
+        ];
+        for lang in Language::ALL {
+            let lane = lang.canonical_name();
+            let mut args = vec!["generate", "-l", lane];
+            // An import of a Go unit is written under the module it lives in.
+            if *lang == Language::Go {
+                args.extend(["--go-module-prefix", "example.test/generated"]);
+            }
+            let (ok, out) = run(&args, &documents, "ledger.scxml");
+            assert_eq!(ok, DECIMAL_BACKENDS.contains(lang), "{lane}, {name}: {out}");
+            if !ok {
+                assert!(
+                    out.contains("generate/unsupported-feature")
+                        && out.contains("the lanes that serve one are rust")
+                        && out.contains(refused.unwrap_or("decimal(9, 2)")),
+                    "{lane}, {name}: {out}"
+                );
+            }
+        }
+        let (ok, out) = run(&["lower"], &documents, "ledger.scxml");
+        assert!(!ok, "the Interpreter calls {name}:\n{out}");
+        assert!(
+            out.contains("docs/adr/0162") && out.contains(refused.unwrap_or("decimal(9, 2)")),
+            "{name}: {out}"
+        );
+    }
+}
+
 #[test]
 fn the_interpreter_refuses_a_decimal_by_name() {
     let statechart = ledger(

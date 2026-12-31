@@ -1547,6 +1547,10 @@ pub enum AdapterParam<'a> {
     /// in the same optional type on both sides, so the adapter hands it on as it
     /// is ([`AdapterSpec::optional_type`]).
     Optional(&'a SceType),
+    /// A decimal, present or not (docs/adr/0162): one type on both sides, handed
+    /// on as it is.
+    Decimal(crate::forge::value_type::DecimalType),
+    OptionalDecimal(crate::forge::value_type::DecimalType),
     /// A state argument, held as `code` ([`crate::forge::type_ctx::STATE_CODES`]).
     State {
         slot: &'a StaticSlot,
@@ -2056,6 +2060,8 @@ fn crossing_records(slot: &StaticSlot) -> Vec<&str> {
         | StaticSlot::ScalarList(_)
         | StaticSlot::TextList(_)
         | StaticSlot::Optional(_)
+        | StaticSlot::Decimal(_)
+        | StaticSlot::OptionalDecimal(_)
         | StaticSlot::Map(_) => Vec::new(),
     }
 }
@@ -8292,6 +8298,17 @@ impl StaticTarget for RustTarget<'_> {
                     declarations.push(format!("{name}: {}", spec.optional_type(self, ty)?));
                     arguments.push(name);
                 }
+                // The one type both sides hold a decimal in, which is `Copy`
+                // (docs/adr/0162).
+                AdapterParam::Decimal(ty) => {
+                    declarations.push(format!("{name}: {}", self.decimal_type(*ty)?));
+                    arguments.push(name);
+                }
+                AdapterParam::OptionalDecimal(ty) => {
+                    let held = self.optional_type(&self.decimal_type(*ty)?)?;
+                    declarations.push(format!("{name}: {held}"));
+                    arguments.push(name);
+                }
                 AdapterParam::State {
                     slot: StaticSlot::Record(alias),
                     code,
@@ -8389,7 +8406,11 @@ impl StaticTarget for RustTarget<'_> {
                 // A number, a truth value and a value that may be absent are no
                 // state a call lends: they are the scalar parameters above.
                 AdapterParam::State {
-                    slot: StaticSlot::Scalar(_) | StaticSlot::Optional(_),
+                    slot:
+                        StaticSlot::Scalar(_)
+                        | StaticSlot::Optional(_)
+                        | StaticSlot::Decimal(_)
+                        | StaticSlot::OptionalDecimal(_),
                     ..
                 } => return None,
                 // A map is lent whole and handed on as it is (docs/adr/0108, D6
@@ -8493,6 +8514,11 @@ impl StaticTarget for RustTarget<'_> {
             ),
             StaticSlot::Optional(SceType::Bytes) => return None,
             StaticSlot::Optional(ty) => (spec.optional_type(self, ty)?, "r".to_string()),
+            StaticSlot::Decimal(ty) => (self.decimal_type(*ty)?, "r".to_string()),
+            StaticSlot::OptionalDecimal(ty) => (
+                self.optional_type(&self.decimal_type(*ty)?)?,
+                "r".to_string(),
+            ),
             // The optional record the algorithm answers, its record copied into the
             // machine's where it is present (docs/adr/0055, step 9).
             StaticSlot::OptionalRecord(alias) => (
@@ -14126,6 +14152,20 @@ pub fn lower(
     // machine runs; it is refused here, where the document is read.
     for callee in &scope.callees {
         let kind = callee.kind.forge_kind();
+        // A callee that computes with a decimal is refused by it on a target that
+        // holds none, the Interpreter's ecmascript among them (docs/adr/0162, D12),
+        // before the backends that write its kind in part name it as a construct.
+        if let Some(site) = &callee.decimal {
+            if target.decimal_type(site.decimal).is_none() {
+                let lane = format!("the {} lowering", target.name());
+                let why =
+                    crate::forge::value_type::decimal_unserved(&site.decimal.to_string(), &lane);
+                return Err(GenerateError::unsupported(format!(
+                    "`{}(…)` calls an imported {kind}, and {} of it is a decimal: {why}",
+                    callee.alias, site.place
+                )));
+            }
+        }
         // A callee this backend writes in part and does not lower is refused for
         // the reason its own generation is.
         if let Some((_, why)) = callee
@@ -14285,7 +14325,9 @@ pub fn lower(
             v.params.iter().chain(v.ret.iter()).any(|slot| {
                 matches!(
                     slot,
-                    StaticSlot::Optional(_) | StaticSlot::OptionalRecord(_)
+                    StaticSlot::Optional(_)
+                        | StaticSlot::OptionalDecimal(_)
+                        | StaticSlot::OptionalRecord(_)
                 )
             })
         })
@@ -16242,6 +16284,8 @@ pub fn lower(
             .map(|slot| match slot {
                 StaticSlot::Scalar(ty) => AdapterParam::Scalar(ty),
                 StaticSlot::Optional(ty) => AdapterParam::Optional(ty),
+                StaticSlot::Decimal(ty) => AdapterParam::Decimal(*ty),
+                StaticSlot::OptionalDecimal(ty) => AdapterParam::OptionalDecimal(*ty),
                 state => AdapterParam::State {
                     slot: state,
                     code: *codes.next().expect("one code per state slot"),
@@ -16283,6 +16327,8 @@ pub fn lower(
                     StaticSlot::Scalar(_)
                     | StaticSlot::Record(_)
                     | StaticSlot::Optional(_)
+                    | StaticSlot::Decimal(_)
+                    | StaticSlot::OptionalDecimal(_)
                     | StaticSlot::OptionalRecord(_)
                     | StaticSlot::Union(_)
                     | StaticSlot::Map(_) => false,
@@ -21445,6 +21491,8 @@ impl StaticTarget for CppTarget<'_> {
                 // ([`lent_map_unlowered`]); and no algorithm returns a list of
                 // texts (docs/adr/0223, D6).
                 StaticSlot::Map(_) | StaticSlot::TextList(_) => return None,
+                // Nor a decimal, which this lane holds none of (docs/adr/0162, D12).
+                StaticSlot::Decimal(_) | StaticSlot::OptionalDecimal(_) => return None,
                 // The machine's own struct, built case by case from the one the
                 // union's unit declares, which the algorithm gave back
                 // (docs/adr/0092, section 6.1 item 7).

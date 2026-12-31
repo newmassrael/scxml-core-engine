@@ -3003,6 +3003,8 @@ impl<'a> Judge<'a> {
                         StaticSlot::Optional(t) => {
                             format!("a value of optional<{}>", t.as_attr())
                         }
+                        StaticSlot::Decimal(t) => format!("a {t}"),
+                        StaticSlot::OptionalDecimal(t) => format!("a value of optional<{t}>"),
                         StaticSlot::Union(union) => format!("a union of `{}`", union.alias),
                         StaticSlot::Map(map) => format!("a {}", map.ty.as_attr()),
                     },
@@ -9242,7 +9244,11 @@ impl<'a> Judge<'a> {
                     }
                     (StaticSlot::ScalarList(_) | StaticSlot::RecordList(_), None)
                     | (
-                        StaticSlot::Scalar(_) | StaticSlot::Optional(_) | StaticSlot::TextList(_),
+                        StaticSlot::Scalar(_)
+                        | StaticSlot::Optional(_)
+                        | StaticSlot::Decimal(_)
+                        | StaticSlot::OptionalDecimal(_)
+                        | StaticSlot::TextList(_),
                         _,
                     ) => return None,
                 };
@@ -10120,10 +10126,12 @@ fn slot_holds_key(
     match slot {
         StaticSlot::Scalar(taken) => key.scalar() == Some(taken),
         StaticSlot::Record(alias) => key.record_alias() == Some(alias.as_str()),
+        StaticSlot::Decimal(taken) => key.decimal() == Some(*taken),
         StaticSlot::ScalarList(_)
         | StaticSlot::RecordList(_)
         | StaticSlot::TextList(_)
         | StaticSlot::Optional(_)
+        | StaticSlot::OptionalDecimal(_)
         | StaticSlot::OptionalRecord(_)
         | StaticSlot::Union(_)
         | StaticSlot::Map(_) => false,

@@ -837,6 +837,8 @@ impl<'m> Reading<'m> {
                 }
                 StaticSlot::Scalar(_)
                 | StaticSlot::Optional(_)
+                | StaticSlot::Decimal(_)
+                | StaticSlot::OptionalDecimal(_)
                 | StaticSlot::ScalarList(_)
                 | StaticSlot::TextList(_)
                 | StaticSlot::Map(_) => 0,

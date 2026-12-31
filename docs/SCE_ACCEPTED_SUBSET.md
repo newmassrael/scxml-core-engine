@@ -6907,11 +6907,15 @@ operation whose result its place may not hold, and a division whose divisor may
 be zero, is checked where it runs and raises `error.execution`, and the variable
 keeps what it held (§3.4.1). A log, and a text it is joined to, write the
 canonical text, every digit the scale names (`2.50`), and so does the saved
-state, whose reader takes no other spelling and no JSON number. A list, a map or
-a record that holds a decimal, a payload's field, a `<param>` or a `<donedata>`
-of one, and a call of an algorithm that takes or returns one are refused by
-name until their steps of that record land.
-`a_statechart_holds_a_decimal_on_rust_alone` holds every lane to it, and
+state, whose reader takes no other spelling and no JSON number. A call of an
+algorithm hands it a decimal, present or absent, by any expression of one, and
+takes one back, as it is (State an algorithm takes and gives back, below); on a
+lane that holds no decimal the call of an algorithm that declares one, in its
+signature or a local, is refused by name. A list, a map or a record that holds a
+decimal, a payload's field, and a `<param>` or a `<donedata>` of one are refused
+by name until their steps of that record land.
+`a_statechart_holds_a_decimal_on_rust_alone` and
+`a_statechart_calls_an_algorithm_of_a_decimal_on_rust_alone` hold every lane to it, and
 `backends/rust/scenarios/tests/decimal.rs` runs a machine that computes with
 them.
 

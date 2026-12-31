@@ -54,14 +54,7 @@ pub fn first_in(doc: &ForgeDocument) -> Option<DecimalSite> {
                 entry.sce_type.decimal_inside(),
             )
         }),
-        ForgeDocument::Algorithm(algorithm) => algorithm.first_decimal().and_then(|(name, ty)| {
-            let place = if name == "return" {
-                "the return".to_string()
-            } else {
-                format!("'{name}'")
-            };
-            site(place, ty.decimal_inside())
-        }),
+        ForgeDocument::Algorithm(algorithm) => first_in_algorithm(algorithm),
         ForgeDocument::TestTemplate(template) => site(
             "the template's type".to_string(),
             template.template_type.decimal_inside(),
@@ -85,6 +78,20 @@ pub fn first_in(doc: &ForgeDocument) -> Option<DecimalSite> {
         // fields, none of which is a decimal.
         _ => None,
     }
+}
+
+/// The first decimal `algorithm` declares: a parameter's, a local's or its
+/// return's, in that order.
+pub fn first_in_algorithm(algorithm: &crate::forge::model::AlgorithmModel) -> Option<DecimalSite> {
+    let (name, ty) = algorithm.first_decimal()?;
+    Some(DecimalSite {
+        place: if name == "return" {
+            "the return".to_string()
+        } else {
+            format!("'{name}'")
+        },
+        decimal: ty.decimal_inside()?,
+    })
 }
 
 /// The first decimal a statechart's variables declare, the document's and then

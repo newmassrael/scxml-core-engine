@@ -1840,6 +1840,19 @@ pub fn judge(m: &AlgorithmModel, imports: &Imports) -> Result<(), ForgeError> {
     // docs/adr/0165, D7 and its amendment of 2026-12-22: a graph of the body,
     // or a statement over one, by its name, as a statechart's is here.
     crate::forge::graph::algorithm_unlowered(m, LOWERED_DATAMODEL)?;
+    // docs/adr/0162, D12: an ECMAScript number is binary, so a decimal is refused
+    // by name, as a statechart that holds one is.
+    if let Some(site) = crate::forge::decimal_lanes::first_in_algorithm(m) {
+        let why = crate::forge::value_type::decimal_unserved(
+            &site.decimal.to_string(),
+            &format!("the {LOWERED_DATAMODEL} lowering"),
+        );
+        return Err(GenerateError::unsupported(format!(
+            "the algorithm `{}`: {}: {why}",
+            m.name, site.place
+        ))
+        .into());
+    }
     Ok(())
 }
 

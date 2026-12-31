@@ -21,6 +21,7 @@ use crate::forge::quantity::{NumericBaseType, Quantity};
 use crate::forge::types::{
     CallCrossing, EnumScope, FuncSig, InferredType, RecordShape, SlotCrossing, TypeCtx,
 };
+use crate::forge::value_type::DecimalType;
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // Low-level helpers
@@ -214,6 +215,11 @@ pub struct StaticCallee {
     /// callee is refused for that backend by the same reason, rather than
     /// generated beside a callee whose own generation is refused.
     pub unlowered_by: Vec<(crate::language::Language, String)>,
+    /// The first decimal the callee declares, in its signature or a local
+    /// ([`crate::forge::decimal_lanes::first_in`]). A target that holds no
+    /// decimal refuses a statechart that calls it by this place, as the callee's
+    /// own generation is refused (docs/adr/0162, D12).
+    pub decimal: Option<crate::forge::decimal_lanes::DecimalSite>,
 }
 
 impl StaticCallee {
@@ -396,6 +402,11 @@ pub enum StaticSlot {
     /// `null`, or a value of `T`, lifted — and takes back into an optional
     /// variable. The same type on both sides, so it crosses as it is.
     Optional(SceType),
+    /// `decimal(P, S)` (docs/adr/0162): a value of the one type both sides hold
+    /// it in, passed by any expression of it and handed over as it is.
+    Decimal(DecimalType),
+    /// `optional<decimal(P, S)>`: handed over as it is, as [`Self::Optional`] is.
+    OptionalDecimal(DecimalType),
     /// `optional<record:<alias>>` (docs/adr/0055, step 9), named by the alias the
     /// STATECHART imports the schema under: a record the statechart holds in a
     /// variable of its own, passed by the name of that variable — an optional
@@ -479,7 +490,26 @@ impl StaticSlot {
     /// variable. A value that may be absent is a value, passed by any expression
     /// of its type.
     pub fn is_state(&self) -> bool {
-        !matches!(self, Self::Scalar(_) | Self::Optional(_))
+        !matches!(
+            self,
+            Self::Scalar(_) | Self::Optional(_) | Self::Decimal(_) | Self::OptionalDecimal(_)
+        )
+    }
+
+    /// The decimal the slot holds, present or not (docs/adr/0162).
+    pub fn decimal(&self) -> Option<DecimalType> {
+        match self {
+            Self::Decimal(ty) | Self::OptionalDecimal(ty) => Some(*ty),
+            Self::Scalar(_)
+            | Self::Record(_)
+            | Self::ScalarList(_)
+            | Self::RecordList(_)
+            | Self::TextList(_)
+            | Self::Optional(_)
+            | Self::OptionalRecord(_)
+            | Self::Union(_)
+            | Self::Map(_) => None,
+        }
     }
 
     /// The alias the statechart imports the enum under, for a slot that holds a
@@ -1551,12 +1581,19 @@ pub fn statement_sig(callee: &StaticCallee) -> Option<FuncSig> {
 fn value_sig(callee: &StaticCallee, nothing: Option<InferredType>) -> Option<FuncSig> {
     let value = callee.value.as_ref()?;
     let optional = |t: &SceType| InferredType::Optional(crate::forge::types::OptionalElem::of(t));
+    let optional_decimal = |t: &DecimalType| {
+        InferredType::Optional(crate::forge::types::OptionalElem::of_value(
+            &AlgorithmValueType::Decimal(*t),
+        ))
+    };
     let params = value
         .params
         .iter()
         .map(|slot| match slot {
             StaticSlot::Scalar(t) => InferredType::from_sce_type(t),
             StaticSlot::Optional(t) => optional(t),
+            StaticSlot::Decimal(t) => InferredType::Decimal(*t),
+            StaticSlot::OptionalDecimal(t) => optional_decimal(t),
             StaticSlot::Record(_)
             | StaticSlot::OptionalRecord(_)
             | StaticSlot::ScalarList(_)
@@ -1577,6 +1614,8 @@ fn value_sig(callee: &StaticCallee, nothing: Option<InferredType>) -> Option<Fun
     let ret = match returned {
         StaticSlot::Scalar(t) => InferredType::from_sce_type(t),
         StaticSlot::Optional(t) => optional(t),
+        StaticSlot::Decimal(t) => InferredType::Decimal(*t),
+        StaticSlot::OptionalDecimal(t) => optional_decimal(t),
         // A union is taken back whole into a union variable, as a record is,
         // and a map into a map variable (docs/adr/0108, D5).
         StaticSlot::Record(_) | StaticSlot::Union(_) | StaticSlot::Map(_) => InferredType::Unknown,
@@ -1957,7 +1996,9 @@ impl StaticScope {
             | StaticSlot::OptionalRecord(_)
             | StaticSlot::Union(_)
             | StaticSlot::Scalar(_)
-            | StaticSlot::Optional(_) => return Ok(()),
+            | StaticSlot::Optional(_)
+            | StaticSlot::Decimal(_)
+            | StaticSlot::OptionalDecimal(_) => return Ok(()),
         };
         let held = self
             .variables

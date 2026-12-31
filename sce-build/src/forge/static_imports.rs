@@ -938,7 +938,7 @@ struct OwnImports {
 /// The signature of `algorithm` as a statechart calls it, when it takes or returns a
 /// record, a list or a value of an enum: `Ok(None)` for one with only scalar slots
 /// that are no enum (the list of numbers a statechart takes whole, which has its own
-/// reading, is among them), and `Err` with the reason when a slot cannot be one a
+/// reading, is among them; a decimal is not, and has a slot here), and `Err` with the reason when a slot cannot be one a
 /// statechart passes or takes.
 ///
 /// A record slot is the statechart's own import of the same schema document; one
@@ -1075,7 +1075,9 @@ fn value_signature(
                 | AlgorithmValueType::JsonObject(_)
                 | AlgorithmValueType::Inductive { .. }) => Err(composed(other)),
             },
-            AlgorithmValueType::Decimal(_) => Err(composed(ty)),
+            // A decimal is one type on both sides, handed over and taken back as
+            // it is, present or not (docs/adr/0162).
+            AlgorithmValueType::Decimal(decimal) => Ok(StaticSlot::Decimal(*decimal)),
             AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::JsonObject(_)
@@ -1107,12 +1109,12 @@ fn value_signature(
                 AlgorithmValueType::Record { alias } => {
                     Ok(StaticSlot::OptionalRecord(record(alias)?))
                 }
+                AlgorithmValueType::Decimal(decimal) => Ok(StaticSlot::OptionalDecimal(*decimal)),
                 other @ (AlgorithmValueType::Optional { .. }
                 | AlgorithmValueType::Union { .. }
                 | AlgorithmValueType::List { .. }
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
-                | AlgorithmValueType::Decimal(_)
                 | AlgorithmValueType::Param { .. }
                 | AlgorithmValueType::JsonObject(_)
                 | AlgorithmValueType::Inductive { .. }) => Err(composed(other)),
@@ -1463,6 +1465,7 @@ pub(crate) fn resolve(
                 // The algorithms it calls in turn are read where it is.
                 &|imp| swift_imported_algorithm_unlowered(imp, callee_base, 1),
             ),
+            decimal: crate::forge::decimal_lanes::first_in(&parsed.document),
         });
     }
     Ok(callees)
@@ -1702,6 +1705,7 @@ fn function_callee(
             &|_| None,
             &|_| None,
         ),
+        decimal: crate::forge::decimal_lanes::first_in(document),
     })
 }
 
