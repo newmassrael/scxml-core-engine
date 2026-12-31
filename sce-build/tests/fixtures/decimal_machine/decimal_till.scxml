@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0162): a till that computes with decimals.
+  `amount` is what is charged, its hundredths first held in `cents`, `fee` two
+  and a half percent of it, rounded once, and `share` the amount in equal parts,
+  absent until it is asked. `total` counts tenths exactly, and `near` counts the
+  same tenths in a binary real, which holds no tenth.
+
+  A machine of the Rust lane alone, the lane that serves a decimal: it is
+  generated into the Rust tree by a generation of its own
+  (tools/codegen/trees/rust-static-datamodel.toml), and no scenario replays it.
+  backends/rust/scenarios/tests/decimal.rs drives it.
+
+  An event carries whole numbers. A hundredth of `cents` may pass what
+  `amount` holds, and `parts` may be zero: each then raises error.execution,
+  which `failures` counts, and the variable keeps what it held.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="decimal_till">
+  <sce:import kind="event-schema" src="decimal_till_charge.scxml" as="Charge"/>
+  <sce:import kind="event-schema" src="decimal_till_split.scxml" as="Split"/>
+  <sce:import kind="enum" src="sce:std/decimal/rounding.scxml" as="Rounding"/>
+  <datamodel>
+    <data id="cents" sce:type="decimal(10, 0)" expr="0"/>
+    <data id="amount" sce:type="decimal(9, 2)" expr="0"/>
+    <data id="fee" sce:type="decimal(9, 2)" expr="0"/>
+    <data id="share" sce:type="optional&lt;decimal(9, 2)&gt;" expr="null"/>
+    <data id="total" sce:type="decimal(9, 1)" expr="0"/>
+    <data id="near" sce:type="float64" expr="0"/>
+    <data id="met" sce:type="bool" expr="false"/>
+    <data id="nearMet" sce:type="bool" expr="false"/>
+    <data id="passed" sce:type="uint32" expr="0"/>
+    <data id="failures" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="open">
+    <transition event="charge.asked" type="internal">
+      <assign location="cents" expr="_event.data.cents"/>
+      <assign location="amount" expr="cents * 0.01"/>
+      <assign location="fee" expr="roundingMul(amount, 0.025, 2, Rounding.ties_to_even)"/>
+      <log label="fee" expr="fee"/>
+    </transition>
+    <transition event="split.asked" type="internal">
+      <assign location="share"
+              expr="roundingDiv(amount, _event.data.parts, 2, Rounding.ties_to_even)"/>
+    </transition>
+    <transition event="tenth.counted" type="internal">
+      <assign location="total" expr="total + 0.1"/>
+      <assign location="near" expr="near + 0.1"/>
+    </transition>
+    <transition event="target.judged" cond="total >= 95.0" type="internal">
+      <assign location="passed" expr="passed + 1"/>
+      <assign location="met" expr="total === 95.0"/>
+      <assign location="nearMet" expr="near >= 95.0"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="failures" expr="saturatingAdd(failures, 1)"/>
+    </transition>
+  </state>
+</scxml>

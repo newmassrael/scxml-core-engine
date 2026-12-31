@@ -30,18 +30,9 @@ use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState, StateRefusal};
 use sce_rust_runtime::{Engine, SceClock, StatePolicy};
 use serde_json::{json, Value};
 
-use crate::checks::Checks;
+use crate::checks::{ask, held, save, send, Checks, INCARNATION, SESSION_ID};
 use crate::integration::static_datamodel::router_nearest_sm::RouterNearestPolicy as Nearest;
 use crate::integration::static_datamodel::router_table_sm::RouterTablePolicy as Policy;
-
-/// The session id each machine is built under: `wasm32-unknown-unknown` has no
-/// source of randomness to draw one from, so its host gives it
-/// (docs/adr/0045).
-const SESSION_ID: &str = "router";
-
-/// The incarnation each machine is built under, given with its id for the same
-/// reason (docs/adr/0150, D6).
-const INCARNATION: sce_rust_runtime::helpers::session_id::Incarnation = [0x3c; 16];
 
 /// The policy written into `slot`, as a host builds it.
 fn built(slot: &mut MaybeUninit<Policy>) -> Result<&mut Policy, StateRefusal> {
@@ -65,18 +56,6 @@ fn built_nearest(slot: &mut MaybeUninit<Nearest>) -> Result<&mut Nearest, StateR
         Nearest::new_with_identity_in_place(slot, SESSION_ID, INCARNATION)
             .expect("the session id is an Nmtoken"),
     )
-}
-
-/// Hand the machine the event `event` with the data `data`, the empty text
-/// for an event that carries none, and run it to quiescence. A name no event
-/// of the machine matches fails the check: the engine drops one silently.
-fn send<P: StatePolicy>(engine: &mut Engine<P>, event: &str, data: &str) {
-    assert!(
-        P::resolve_event_by_name(event).is_some(),
-        "the machine's events do not match `{event}`"
-    );
-    engine.raise_external_by_name(event, data);
-    crate::settle(engine);
 }
 
 /// The router `id` joins.
@@ -105,23 +84,6 @@ fn adopt(engine: &mut Engine<Policy>, child: u32, parent: u32) {
         "child.adopted",
         &json!({ "child": child, "parent": parent }).to_string(),
     );
-}
-
-/// The event `event`, which carries no data.
-fn ask<P: StatePolicy>(engine: &mut Engine<P>, event: &str) {
-    send(engine, event, "");
-}
-
-/// The machine's whole state, at the wall clock's origin.
-fn save<P: PersistentPolicy>(engine: &Engine<P>) -> SavedState {
-    P::save_at(engine, 0).unwrap_or_else(|refusal| panic!("the machine saves: {refusal}"))
-}
-
-/// The machine's variables, each as its saved state writes it.
-fn held<P: PersistentPolicy>(engine: &Engine<P>) -> Value {
-    let mut saved: Value =
-        serde_json::from_str(&save(engine).to_json()).expect("a saved state is JSON");
-    saved["variables"].take()
 }
 
 /// The keys of the set, or of the entries of the map, `table` is saved as,

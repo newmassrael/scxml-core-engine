@@ -351,6 +351,35 @@ fn a_statechart_holds_a_decimal_on_rust_alone() {
     }
 }
 
+/// The machine `backends/rust/scenarios/src/decimal.rs` drives generates for
+/// Rust: a rounding by a named mode, a division whose divisor an event hands
+/// it, a comparison in a condition, and the saved text of each variable.
+#[test]
+fn the_till_of_the_scenarios_is_generated_for_rust() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/decimal_machine/decimal_till.scxml");
+    let out_dir = tempdir().expect("tempdir");
+    let out = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .args(["generate", "--with-imports", "-l", "rust"])
+        .arg(&fixture)
+        .arg("-o")
+        .arg(out_dir.path())
+        .output()
+        .expect("invoke sce-codegen");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let machine = std::fs::read_to_string(out_dir.path().join("decimal_till_sm.rs"))
+        .expect("the machine's unit");
+    for called in ["rounding_product", "rounding_quotient"] {
+        assert!(machine.contains(called), "{called}: {machine}");
+    }
+}
+
 /// A decimal in a `<param>` crosses as its canonical text, whose writer lands
 /// with the payload's (docs/adr/0162, "Order of work", step 5): until then it
 /// is refused by name, present or optional.
