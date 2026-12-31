@@ -1130,13 +1130,20 @@ pub enum Operation {
     /// A text or a byte string stored whole in a place: copied a byte a tick.
     TextStore,
     /// A list, a map, a set or a record stored whole in a place: each cell it
-    /// holds at its bound copied, a number, a byte or a value whose kind the
-    /// analysis does not read a tick each (docs/adr/0223, D5).
+    /// holds at its bound copied, a number or a byte a tick each, and a value whose
+    /// kind the analysis does not read a count with no bound (docs/adr/0223, D5,
+    /// as amended 2026-12-31). A statement whose tick is another operation's, a
+    /// put, a `<send>` or a return, writes the value at the same cells beside it.
     WholeStore,
-    /// A text or a byte string appended to a buffer, a byte a tick.
+    /// A value appended to a buffer or a list: a text or a byte string a byte a
+    /// tick, a number a tick, and a list, a record or a union each cell it holds at
+    /// its bound (docs/adr/0223, D5, as amended 2026-12-31).
     Append,
     /// `has(m, k)`, `m[k]`, a put or a remove of a map or a set: a search
-    /// of its entries, the worst case of a lane that keeps them in a list.
+    /// of its entries, the worst case of a lane that keeps them in a list or whose
+    /// index starts every key at one cell. The key is read once and compared with
+    /// each entry's, a tick and each cell of it (docs/adr/0169, R4 as amended
+    /// 2026-12-31).
     KeyedAccess,
     /// A clear of a map or a set: each slot it took let go, the cell of each
     /// entry's key emptied with it and no other cell read (docs/adr/0108, D8
@@ -1259,13 +1266,13 @@ pub const OPERATION_COSTS: &[OperationCost] = &[
         operation: Operation::Append,
         base: 1,
         per_unit: 1,
-        per: "byte or element appended",
+        per: "cell of the value appended at its bound",
     },
     OperationCost {
         operation: Operation::KeyedAccess,
         base: 1,
         per_unit: 1,
-        per: "entry of the map or the set",
+        per: "entry of the map or the set and cell of the keys read",
     },
     OperationCost {
         operation: Operation::KeyedClear,

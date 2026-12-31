@@ -11,7 +11,7 @@ the first time, and is then held to its budget: the default, 2^26 ticks, where i
 machine does and what is generated of it do not change.
 
 A deployment that serves `sce:std/scim/provider.scxml`: a request of it is judged for the first time. The document
-declares its budget as a term of its limits, 541537255680 ticks at the numbers it is written with, which holds at every
+declares its budget as a term of its limits, 684832284928 ticks at the numbers it is written with, which holds at every
 number a build gives them, up to a cost past 2^64 - 1, which no budget allows. Where the deployment declares a budget of
 a reaction for that machine, it is judged too.
 

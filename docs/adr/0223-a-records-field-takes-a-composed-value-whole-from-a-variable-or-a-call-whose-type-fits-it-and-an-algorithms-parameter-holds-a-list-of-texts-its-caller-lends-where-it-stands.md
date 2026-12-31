@@ -90,6 +90,8 @@ entry's key and value, a record each field's, beside the store's tick. The macro
 counts a copy into a field, a variable and a map alike, so a whole copy is never cheaper than writing its elements
 one by one. `a_list_or_a_map_stored_whole_costs_each_cell_it_holds_at_its_bound` holds it.
 
+As amended 2026-12-31 (below), every statement that writes a value whole into another place costs it so.
+
 ### D6. An algorithm's parameter holds a list of texts, lent where it stands
 
 `list<string[N]>[M]` is a type an algorithm's **parameter** holds (`WrittenType::parameter_view`), and nothing
@@ -119,6 +121,33 @@ gains the arm.
 - The formal model of a statechart is not changed: a construct it does not model is refused there by name, as
   before.
 
+## Amended 2026-12-31: a value written whole costs its cells whichever statement writes it
+
+D5 says that a copy into a field, a variable and a map is counted alike, and the analysis counted it for an `<assign>`,
+a variable's first value and a call's answer alone. A put of a text of 4096 bytes, an append of a record that holds one,
+a `<send>` that carries it and an algorithm that returns it cost a tick each: an algorithm that returns the record it is
+handed, 262144 bytes at its bound, cost 2.
+
+1. **The rule** (`cost_term::copied`). A statement that writes a value whole into another place costs each cell the
+   value holds at its bound, beside its own tick; a number is written in that tick. Besides those of D5 they are:
+   - a put, its key and its value, and into a set its key once; an append;
+   - a record or a union a body builds, each field from its expression; and one a call answers, which costs its store,
+     as a list one answers does;
+   - a `return`, the value written where the caller holds it. A caller that stores the answer writes it again and costs
+     its own store: a lane that hands the answer through a temporary place does both;
+   - a `<param>` of a `<send>` or of a `<donedata>`, a variable a `<send>`'s namelist names, and a `<content>`, since
+     the event holds a copy of what it carries;
+   - a loop whose body writes the list or the map it walks, which walks a copy of it as it was when the loop began
+     (docs/adr/0108, D6 item 3), once for the loop.
+2. **A value whose kind the analysis does not read has no bound**, where it cost a tick. A length no declaration bounds
+   is a count with no value at the build everywhere else in the analysis (docs/adr/0169, D2 item 5), and what a copy of
+   such a value costs is its length. So `<param expr="_event.origin"/>` leaves its macrostep with no value: it is not
+   judged by the default budget, and a budget the document declares over it is refused by name.
+3. **What is not a copy.** An argument is lent to what is called, and a loop's item is read where it stands
+   (docs/adr/0169, the fifth amendment of 2026-12-31, item 3). The texts that say where an event goes, what it is
+   called and when it comes due are read, and what the platform keeps of them is the platform's.
+4. **What costs more** is in the entry of docs/migration named by this rule. No default budget moves.
+
 ## Consequences
 
 - G1, G2 and G3 are met on every lane that holds the value: `static_whole_field` (a call's list and a list variable
@@ -147,4 +176,11 @@ gains the arm.
   name; a call or a variable whose bound exceeds the field's is refused, one of a smaller bound is taken; a list of
   texts of another element is refused; a local list of texts is still refused.
 - `sce-build/tests/a_macrostep_is_held_to_its_budget.rs`, D5.
+- The amendment of 2026-12-31: `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs`
+  (`a_value_written_into_another_place_costs_each_cell_it_holds`, `a_record_a_call_answers_costs_its_store`,
+  `a_text_key_costs_its_bytes_in_a_search_and_a_put_writes_its_entry`,
+  `a_walk_whose_body_writes_what_it_walks_costs_a_copy_of_it`) and
+  `sce-build/tests/a_macrostep_is_held_to_its_budget.rs` (`a_text_put_into_a_collection_costs_each_byte_it_holds`,
+  `a_foreach_whose_body_writes_its_list_costs_a_copy_of_it`, `a_send_costs_each_cell_of_the_values_its_event_carries`,
+  `a_value_that_is_not_read_has_no_bound_where_it_is_copied`).
 - The scenarios `static_whole_field.json` and `static_code_bits.json`, replayed by each lane's driver.

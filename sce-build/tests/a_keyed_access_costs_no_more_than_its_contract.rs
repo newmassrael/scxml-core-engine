@@ -4,7 +4,7 @@
 //! A keyed operation of the Rust runtime's map costs no more than the contract
 //! the build's cost terms read for it (docs/adr/0169, R4 and its amendments of
 //! 2026-12-09; `OPERATION_COSTS`): a lookup, a put and a remove of a map of
-//! `n` entries at most `base + per_unit * n` steps of `KeyedAccess`, a clear
+//! `n` entries whose keys are numbers at most `base + per_unit * n` steps of `KeyedAccess`, a clear
 //! at most those of `KeyedClear`, and a put into and a remove from a map
 //! whose type names its order (docs/adr/0207, D5) at most `KeyedAccess` and
 //! `KeyedOrder` together, a put besides one step for each call of the

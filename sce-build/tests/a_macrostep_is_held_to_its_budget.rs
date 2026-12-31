@@ -1007,7 +1007,8 @@ fn a_machine_of_activation_in_miniature_is_within_the_default_budget() {
 }
 
 /// A machine that copies a list and a map whole, and a number, so the stores'
-/// costs can be told apart from the reads of their values.
+/// costs can be told apart from the reads of their values; that appends and puts a
+/// text, and walks a list its body writes and one it does not.
 const WHOLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="a" datamodel="sce-static" name="whole">
@@ -1018,6 +1019,9 @@ const WHOLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <data id="kept" sce:type="list&lt;uint64&gt;[16]"/>
     <data id="slots" sce:type="map&lt;string[8],uint32&gt;[4]"/>
     <data id="saved" sce:type="map&lt;string[8],uint32&gt;[4]"/>
+    <data id="called" sce:type="string[8]" expr="''"/>
+    <data id="names" sce:type="list&lt;string[8]&gt;[4]"/>
+    <data id="known" sce:type="set&lt;string[8]&gt;[4]"/>
   </datamodel>
   <state id="a">
     <transition event="number" type="internal">
@@ -1028,6 +1032,25 @@ const WHOLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     </transition>
     <transition event="map" type="internal">
       <assign location="saved" expr="slots"/>
+    </transition>
+    <transition event="append" type="internal">
+      <sce:append target="names" expr="called"/>
+    </transition>
+    <transition event="put" type="internal">
+      <sce:put target="slots" key="called" expr="count"/>
+    </transition>
+    <transition event="put.set" type="internal">
+      <sce:put target="known" key="called"/>
+    </transition>
+    <transition event="walk" type="internal">
+      <foreach item="bit" array="bits">
+        <assign location="count" expr="other"/>
+      </foreach>
+    </transition>
+    <transition event="walk.written" type="internal">
+      <foreach item="bit" array="bits">
+        <sce:clear target="bits"/>
+      </foreach>
     </transition>
   </state>
 </scxml>
@@ -1040,32 +1063,60 @@ const WHOLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// number is the copy's cells.
 #[test]
 fn a_list_or_a_map_stored_whole_costs_each_cell_it_holds_at_its_bound() {
+    let at = whole_transitions();
+    let whole = |cells: u128| {
+        contract(Operation::WholeStore, &Term::constant(cells))
+            .at_build()
+            .expect("a store of a bounded value has a value")
+    };
+    let number = at[0];
+    assert_eq!(at[1], number - 1 + whole(16), "a list of sixteen numbers");
+    assert_eq!(
+        at[2],
+        number - 1 + whole(4 * (8 + 1)),
+        "a map of four entries"
+    );
+}
+
+/// The value at the build of each transition of [`WHOLE`], in document order.
+fn whole_transitions() -> Vec<u128> {
     let dir = tempfile::tempdir().expect("a scratch directory");
     let path = dir.path().join("whole.scxml");
     std::fs::write(&path, WHOLE).expect("write the machine");
     let model = sce_build::parser::SCXMLParser::new()
         .parse_file(path.to_str().expect("a utf-8 path"))
         .unwrap_or_else(|e| panic!("whole is read: {e:?}"));
-    let cost = MacrostepCost::of(&model, dir.path());
-    let at = |index: usize| {
-        cost.transitions
-            .iter()
-            .find(|transition| transition.state == "a" && transition.index == index)
-            .and_then(|transition| transition.term.at_build())
-            .unwrap_or_else(|| panic!("transition {index} has a value: {:?}", cost.transitions))
-    };
-    let whole = |cells: u128| {
-        contract(Operation::WholeStore, &Term::constant(cells))
-            .at_build()
-            .expect("a store of a bounded value has a value")
-    };
-    let number = at(0);
-    assert_eq!(at(1), number - 1 + whole(16), "a list of sixteen numbers");
-    assert_eq!(
-        at(2),
-        number - 1 + whole(4 * (8 + 1)),
-        "a map of four entries"
-    );
+    MacrostepCost::of(&model, dir.path())
+        .transitions
+        .iter()
+        .map(|transition| valued(&transition.term))
+        .collect()
+}
+
+/// A text appended to a list or put into a map or a set costs each of its bytes, as
+/// one stored in a variable does (docs/adr/0223, D5, as amended 2026-12-31): beside
+/// the test's tick, the statement's own and the reads of the key and the value, and
+/// a put's search, which reads its key and compares it with those of four entries.
+/// Red where a value put into a collection costs a number's tick.
+#[test]
+fn a_text_put_into_a_collection_costs_each_byte_it_holds() {
+    let at = whole_transitions();
+    assert_eq!(at[3], 1 + (1 + 8) + 1, "a text appended");
+    let searched = 1 + 4 * (1 + 8) + 8;
+    assert_eq!(at[4], 1 + searched + 8 + 2, "a number put under a text");
+    assert_eq!(at[5], 1 + searched + 8 + 1, "a text put into a set");
+}
+
+/// A `<foreach>` whose body writes the list it walks walks a copy of it, and one
+/// whose body does not walks the list where it stands: beside the test's tick, the
+/// loop's own, its source, its sixteen rounds, and a round's assignment (2) or its
+/// clear of sixteen elements. Red where the copy is not counted.
+#[test]
+fn a_foreach_whose_body_writes_its_list_costs_a_copy_of_it() {
+    let at = whole_transitions();
+    let own = 1 + (1 + 1 + 16);
+    assert_eq!(at[6], own + 16 * 2, "a list the body reads");
+    assert_eq!(at[7], own + 16 + 16 * (1 + 16), "a list the body clears");
 }
 
 /// An `<if>` costs its tests and the dearest of its blocks, whichever block
@@ -1367,6 +1418,51 @@ fn a_member_of_a_json_object_costs_the_walk_of_the_object() {
 fn a_text_the_platform_gives_an_event_has_no_length() {
     assert_eq!(
         shaped_transition("(_event.origin + count) === ''", ""),
+        None
+    );
+}
+
+/// An event holds a copy of each value it carries, so a `<send>` costs each cell of
+/// a `<param>`'s value, of a variable its namelist names and of its `<content>`
+/// (docs/adr/0223, D5, as amended 2026-12-31): the text of 4096 bytes over a
+/// number. Red where any of the three costs a tick.
+#[test]
+fn a_send_costs_each_cell_of_the_values_its_event_carries() {
+    let of = |send: &str| {
+        shaped_transition("count === 0", send).unwrap_or_else(|| panic!("{send}: no value"))
+    };
+    for (text, number) in [
+        (
+            r#"<send event="told"><param name="said" expr="given"/></send>"#,
+            r#"<send event="told"><param name="said" expr="count"/></send>"#,
+        ),
+        (
+            r#"<send event="told"><param name="said" location="given"/></send>"#,
+            r#"<send event="told"><param name="said" location="count"/></send>"#,
+        ),
+        (
+            r#"<send event="told" namelist="given"/>"#,
+            r#"<send event="told" namelist="count"/>"#,
+        ),
+        (
+            r#"<send event="told"><content expr="given"/></send>"#,
+            r#"<send event="told"><content expr="count"/></send>"#,
+        ),
+    ] {
+        assert_eq!(of(text), of(number) + 4096, "{text}");
+    }
+}
+
+/// What an event is known by is a text no declaration bounds, so an event that
+/// carries it on has no bound of what its `<send>` copies. Red where a value whose
+/// kind is not read is copied in a tick.
+#[test]
+fn a_value_that_is_not_read_has_no_bound_where_it_is_copied() {
+    assert_eq!(
+        shaped_transition(
+            "count === 0",
+            r#"      <send event="told"><param name="by" expr="_event.origin"/></send>"#
+        ),
         None
     );
 }

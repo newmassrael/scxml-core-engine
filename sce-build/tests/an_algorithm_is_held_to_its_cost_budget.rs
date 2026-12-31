@@ -265,13 +265,13 @@ fn a_loop_whose_bound_moves_or_whose_counter_may_stand_is_held_to_its_max_iter()
         )
     };
     let append = r#"      <sce:append target="out" expr="1"/>"#;
-    // `out` (1), `i = 0` (2), the return of `out` (2) and the loop's own 5:
-    // 10. The append is its contract over one element (2) and its expression
+    // `out` (1), `i = 0` (2), the return of `out` (2) and of its sixteen
+    // numbers, and the loop's own 5: 26. The append is its contract over one element (2) and its expression
     // (1).
     let moving = cost_of(&appending("", append));
-    assert_eq!(moving.term.to_string(), (10 + 40 * (4 + 3 + 4)).to_string());
+    assert_eq!(moving.term.to_string(), (26 + 40 * (4 + 3 + 4)).to_string());
     let fixed = cost_of(&appending(append, ""));
-    assert_eq!(fixed.term.to_string(), (10 + 3 + 16 * (4 + 4)).to_string());
+    assert_eq!(fixed.term.to_string(), (26 + 3 + 16 * (4 + 4)).to_string());
 
     let raised = |raise: &str| {
         format!(
@@ -631,6 +631,243 @@ fn keyed(map_type: &str, body: &str) -> String {
     )
 }
 
+/// The cells of a `sce:std/merge/mv_value.scxml`: six numbers and a text of the
+/// limit `merge_text`, 96 bytes.
+const VALUE: u128 = 6 + 96;
+
+/// An algorithm `probe` that takes a value `row` and a text `note` and answers a
+/// `returned` by `body`.
+fn placing(returned: &str, body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe" version="1.0">
+  <sce:import kind="event-schema" src="sce:std/merge/mv_value.scxml" as="Value"/>
+  <sce:signature>
+    <sce:param name="row" type="record:Value"/>
+    <sce:param name="note" type="string[64]"/>
+    <sce:return type="{returned}" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+{body}
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// A statement that writes a value into another place costs each cell the value
+/// holds at its bound, whichever statement it is (docs/adr/0223, D5, as amended
+/// 2026-12-31): a return, a field of a record and an append. Red where any of them
+/// costs what it costs for a number.
+#[test]
+fn a_value_written_into_another_place_costs_each_cell_it_holds() {
+    let answered = r#"    <sce:return expr="true"/>"#;
+    for (what, returned, body, ticks) in [
+        (
+            "a record returned",
+            "record:Value",
+            r#"    <sce:return expr="row"/>"#.to_string(),
+            1 + 1 + VALUE,
+        ),
+        (
+            "a text returned",
+            "string[64]",
+            r#"    <sce:return expr="note"/>"#.to_string(),
+            1 + 1 + 64,
+        ),
+        // Six numbers and a text read, and the answer.
+        (
+            "the text of a record's field",
+            "bool",
+            format!(
+                r#"    <sce:var name="made" type="record:Value">
+      <sce:set name="id" expr="1"/>
+      <sce:set name="field" expr="1"/>
+      <sce:set name="value" expr="1"/>
+      <sce:set name="text" expr="note"/>
+      <sce:set name="wallTime" expr="1"/>
+      <sce:set name="counter" expr="1"/>
+      <sce:set name="nodeId" expr="1"/>
+    </sce:var>
+{answered}"#
+            ),
+            1 + 7 + 64 + 2,
+        ),
+        // The list, the append and the return of the list at its bound.
+        (
+            "a record appended",
+            "list&lt;record:Value&gt;[4]",
+            r#"    <sce:var name="out" type="list&lt;record:Value&gt;[4]"/>
+    <sce:append target="out" expr="row"/>
+    <sce:return expr="out"/>"#
+                .to_string(),
+            1 + (1 + VALUE + 1) + (1 + 1 + 4 * VALUE),
+        ),
+    ] {
+        let cost = cost_of(&placing(returned, &body));
+        assert_eq!(cost.term.at_build(), Some(ticks), "{what}: {}", cost.term);
+    }
+}
+
+/// What an algorithm costs at the build that is lent `held`, a collection of the
+/// type `collection`, to write, and handed a `key` and a `value` of the types
+/// `key` and `value`, and runs `body`.
+fn lent(collection: &str, key: &str, value: &str, body: &str) -> u128 {
+    let cost = cost_of(&format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe" version="1.0">
+  <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="PutOutcome"/>
+  <sce:signature>
+    <sce:param name="held" type="{collection}" inout="true"/>
+    <sce:param name="key" type="{key}"/>
+    <sce:param name="value" type="{value}"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="stored" type="enum:PutOutcome" init="PutOutcome.inserted"/>
+{body}
+    <sce:return expr="true"/>
+  </sce:body>
+</scxml>
+"#
+    ));
+    cost.term
+        .at_build()
+        .unwrap_or_else(|| panic!("the term {} has a value", cost.term))
+}
+
+/// A search of a map or a set reads the key it is given once and compares it whole
+/// with the key of each of its four entries (docs/adr/0169, R4 as amended
+/// 2026-12-31), and a put writes its key and its value besides, a set's key once
+/// (docs/adr/0223, D5, as amended 2026-12-31): what a key of 8 bytes and a value of 64
+/// cost over numbers. Red where a search costs a tick an entry whatever its key, or
+/// a put writes a text for a number's tick.
+#[test]
+fn a_text_key_costs_its_bytes_in_a_search_and_a_put_writes_its_entry() {
+    let searched = 4 * 8 + 8;
+    for (what, body, ticks) in [
+        (
+            "a put",
+            r#"    <sce:put target="held" key="key" expr="value" outcome="stored"/>"#,
+            searched + 8 + 64,
+        ),
+        (
+            "a remove",
+            r#"    <sce:remove target="held" key="key"/>"#,
+            searched,
+        ),
+        (
+            "a test of a key",
+            r#"    <sce:if cond="has(held, key)">
+      <sce:clear target="held"/>
+    </sce:if>"#,
+            searched,
+        ),
+    ] {
+        assert_eq!(
+            lent(
+                "map&lt;string[8], string[64]&gt;[4]",
+                "string[8]",
+                "string[64]",
+                body
+            ) - lent("map&lt;uint32, uint32&gt;[4]", "uint32", "uint32", body),
+            ticks,
+            "{what}"
+        );
+    }
+    let read = r#"    <sce:if cond="(held[key] ?? 0) === value">
+      <sce:clear target="held"/>
+    </sce:if>"#;
+    assert_eq!(
+        lent(
+            "map&lt;string[8], uint32&gt;[4]",
+            "string[8]",
+            "uint32",
+            read
+        ) - lent("map&lt;uint32, uint32&gt;[4]", "uint32", "uint32", read),
+        searched,
+        "a read of an entry"
+    );
+    let put = r#"    <sce:put target="held" key="key" outcome="stored"/>"#;
+    assert_eq!(
+        lent("set&lt;string[8]&gt;[4]", "string[8]", "uint32", put)
+            - lent("set&lt;uint32&gt;[4]", "uint32", "uint32", put),
+        searched + 8,
+        "a put into a set"
+    );
+}
+
+/// A record a call answers is received whole, as a list one answers is: beside the
+/// callee, which writes it once, its store. Red where a record local a call fills
+/// costs a tick.
+#[test]
+fn a_record_a_call_answers_costs_its_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("made.scxml"),
+        placing("record:Value", r#"    <sce:return expr="row"/>"#)
+            .replace(r#"name="probe""#, r#"name="made""#),
+    )
+    .expect("write the callee");
+    let caller = placing(
+        "bool",
+        r#"    <sce:var name="got" type="record:Value" init="made(row, note)"/>
+    <sce:return expr="got.id === row.id"/>"#,
+    )
+    .replace(
+        "  <sce:signature>",
+        "  <sce:import kind=\"algorithm\" src=\"made.scxml\" as=\"made\"/>\n  <sce:signature>",
+    );
+    let parsed = parse(&caller);
+    let cost = match document_cost(&parsed.document, &parsed.imports, dir.path()) {
+        Some(ImportCost::Algorithm(cost)) => cost,
+        other => panic!("an algorithm has a cost: {other:?}"),
+    };
+    let callee = 1 + 1 + VALUE;
+    // The store, the call and its two arguments, and the return of a comparison
+    // of two fields.
+    assert_eq!(
+        cost.term.at_build(),
+        Some((1 + VALUE) + (1 + 2 + callee) + (1 + 5)),
+        "{}",
+        cost.term
+    );
+}
+
+/// A walk whose body writes the map it walks walks a copy of it, each entry's key
+/// and value (docs/adr/0108, D6 item 3); one whose body writes another place walks
+/// the map where it stands. Red where the copy is not counted.
+#[test]
+fn a_walk_whose_body_writes_what_it_walks_costs_a_copy_of_it() {
+    let walked = |inside: &str| {
+        let cost = cost_of(&keyed(
+            PUT_ORDER,
+            &format!(
+                r#"    <sce:var name="last" type="int32" init="0"/>
+    <sce:foreach item="held" key="at" in="ranked">
+{inside}
+    </sce:foreach>"#
+            ),
+        ));
+        cost.term
+            .at_build()
+            .unwrap_or_else(|| panic!("the term {} has a value", cost.term))
+    };
+    // `last` (2), the walk's own tick, its source and its rounds, and the answer (2).
+    let own = 2 + (1 + 1 + 64) + 2;
+    assert_eq!(
+        walked(r#"      <sce:assign target="last" expr="held"/>"#),
+        own + 64 * 2
+    );
+    assert_eq!(
+        walked(r#"      <sce:remove target="ranked" key="at"/>"#),
+        own + 64 * 2 + 64 * (1 + 64 + 1),
+        "the copy is 64 entries of a key and a value"
+    );
+}
+
 /// The map of the order of the puts, and the one walked by `After`.
 const PUT_ORDER: &str = "map&lt;uint32, int32&gt;[64]";
 const ID_ORDER: &str = "map&lt;uint32, int32, order:After&gt;[64]";
@@ -903,18 +1140,18 @@ fn the_acl_walks_are_held_to_the_bounds_their_parameters_state() {
     assert_eq!(granted.budget, None, "acl_granted declares no budget");
     assert_eq!(
         granted.term.at_build(),
-        Some(15_216_935),
+        Some(15_216_967),
         "acl_granted costs {}",
         granted.term
     );
     let membership = standard_cost("acl/acl_membership.scxml");
     assert_eq!(
         membership.term.at_build(),
-        Some(288_436_767),
+        Some(288_437_023),
         "acl_membership costs {}",
         membership.term
     );
-    assert_eq!(membership.budget, Some(288_436_767));
+    assert_eq!(membership.budget, Some(288_437_023));
 }
 
 /// The walk of `a_walk_costs_its_length_times_one_round` over a byte string

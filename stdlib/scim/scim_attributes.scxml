@@ -28,10 +28,12 @@
   <sce:import kind="event-schema" src="scim_attribute.scxml" as="ScimAttribute"/>
   <sce:signature>
     <sce:return type="list&lt;record:ScimAttribute&gt;[scim_attributes=96]" may-fail="true"/>
-    <!-- Some 90 names stored, each a byte a tick at its bound (docs/adr/0169,
-         D2 item 5). The budget is a term of `scim_name`, so it holds at every
-         number a build gives it. -->
-    <sce:budget ticks="128 * scim_name=64 + 4096"/>
+    <!-- Some 90 names stored and 80 attributes appended, and the list of them
+         returned, each text a byte a tick at its bound (docs/adr/0169, D2 item
+         5). The budget is a term of the limits it reads, so it holds at every
+         number a build gives them. -->
+    <sce:budget ticks="scim_attributes=96 * (scim_key=256 + 2 * scim_name=64 + 16)
+        + 96 * scim_key=256 + 256 * scim_name=64 + 2048"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;record:ScimAttribute&gt;[scim_attributes=96]"/>

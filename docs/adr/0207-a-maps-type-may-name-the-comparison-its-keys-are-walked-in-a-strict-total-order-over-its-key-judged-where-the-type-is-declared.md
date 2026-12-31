@@ -152,7 +152,8 @@ misplace an entry in the walk, and it can neither lose one, nor hold a key twice
 outside the storage.
 
 (Amended 2026-12-09.) **What the array costs is a contract of its own, exact at the bound.** ADR 0169's cost table
-(D2 item 5, `OPERATION_COSTS`) states a keyed operation's search as `KeyedAccess`, `1 + n`, and the array's work
+(D2 item 5, `OPERATION_COSTS`) states a keyed operation's search as `KeyedAccess`, `1 + n` for a key that is a
+number (a text key's bytes are in it since its fifth amendment of 2026-12-31), and the array's work
 does not fit in it: a put of an absent key into a map of `n - 1` entries moves up to `n - 1` positions after its
 search, and a remove scans up to `n` positions for its slot's and moves those after it. So the table states that
 work as `KeyedOrder`, `1 + n` steps, one for each position scanned or moved, and the cost analysis

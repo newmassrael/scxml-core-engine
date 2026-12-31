@@ -28,14 +28,14 @@
     <sce:param name="edges" type="list&lt;record:Edge&gt;[256]"/>
     <sce:param name="user" type="uint32"/>
     <sce:return type="list&lt;uint32&gt;[256]" may-fail="true"/>
-    <!-- A call costs at most 1126688*|edges| + 4639 ticks, 288436767 at the
+    <!-- A call costs at most 1126688*|edges| + 4895 ticks, 288437023 at the
          bounds its parameters state (docs/adr/0169, D2 item 5): 257 passes,
          one for the user and one for each group found, each over every
          membership and, for one that leads on, over the 256 groups found so
          far. No bound is narrower: the answer holds 256 groups, the `groups`
          acl_granted takes, and as many memberships are needed to reach them.
          So the budget is the cost itself. -->
-    <sce:budget ticks="288436767"/>
+    <sce:budget ticks="288437023"/>
   </sce:signature>
   <sce:body>
     <sce:var name="found" type="list&lt;uint32&gt;[256]"/>

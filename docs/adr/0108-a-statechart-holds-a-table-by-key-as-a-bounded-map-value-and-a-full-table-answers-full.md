@@ -395,8 +395,8 @@ The index first marked a removed key's cell as a tombstone, which a probe passed
 once the tombstones outnumbered the live entries. A probe then passed live and dead cells alike: with `B` live
 entries and `B - 1` tombstones a lookup of an absent key read up to `2B` cells, and the remove that set off a
 rebuild probed again for every entry, about `B^2 / 2` cells where the keys' hashes start at one cell. ADR 0169's cost
-of a keyed operation, `1 + B` (D2 item 5, `KeyedAccess`), bounds neither. A remove now deletes by Knuth's Algorithm
-R for linear probing (*The Art of Computer Programming*, vol. 3, section 6.4): it empties the key's cell `i` and walks
+of a keyed operation, `1 + B` (D2 item 5, `KeyedAccess`, of keys that are numbers), bounds neither. A remove now deletes by Knuth's
+Algorithm R for linear probing (*The Art of Computer Programming*, vol. 3, section 6.4): it empties the key's cell `i` and walks
 the cells after it to the next empty one; a cell `j` whose key's probe starts at `k` stays where `k` lies cyclically
 in `(i, j]`, since its probe reaches it without passing `i`, and is otherwise moved back into `i`, and `j` becomes
 the cell emptied in turn. What it keeps, and the bound:

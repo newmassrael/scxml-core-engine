@@ -1376,7 +1376,8 @@ bounds and asserts the measured operation count is at most the declared term. St
    one step a slot. C11 is changed alike, as a patch to its runtime header and its test.
 8. **Owed.** C11's count held to the table (its test holds ADR 0108 D8's bound and a clear's cells, not a count),
    each lane's list of the primitives it names (Rust's: a `Heap` index's zeroed allocation and its slots' growth,
-   and a key's hash and comparison, which grow with a text key's length), the operations other than the keyed ones,
+   and a key's hash and comparison, which grow with a text key's length and are in the contract since the fifth
+   amendment of 2026-12-31), the operations other than the keyed ones,
    and the build that measures on every other lane. C++, Kotlin, Go, Python and Swift hold no map yet (ADR 0108, D10
    and Order of work step 8): each keeps D8's index, its deletion by Algorithm R, its clear and these contracts when
    it lands, and its test of them lands with it.
@@ -1975,6 +1976,59 @@ work: the test of a text of 65536 bytes by a regular expression a run supplies c
    `a_test_by_a_simulated_literal_costs_its_states_a_byte`,
    `a_test_by_a_regexp_a_run_supplies_costs_the_states_it_may_have`) and
    `sce-build/tests/a_macrostep_is_held_to_its_budget.rs` (`a_member_of_a_json_object_costs_the_walk_of_the_object`).
+
+## Amended 2026-12-31, fifth: a search costs the bytes of the keys it compares, and the loops that copy are owed
+
+Item 4 of the amendment on R4 found that what hashing and comparing a key costs, which grows with a text key's length,
+is in no contract, and its item 8 owed it. `KeyedAccess` was a tick an entry: a lookup in a map of 8192 texts of 256
+bytes cost 8193 ticks for the comparison of up to 2 million bytes.
+
+1. **The rule** (`cost_term::searched`). A lookup, a put and a remove of a map or a set of at most `n` entries, whose
+   key is at most `k` cells, cost `1 + n * (1 + k) + k`: the key read once, where a lane hashes it, and compared whole
+   with each entry's. A key that is a number is read and compared in the entry's tick, `1 + n` as before.
+2. **Why this and not less.** It holds on every lane as it is, also one that keeps the entries in a list, and it assumes
+   nothing of the hashes. A search that compares a hash each entry keeps before it compares a key costs
+   `1 + n + 2 * k` where no two hashes are equal: a tighter contract, and the step after this one, once every lane keeps
+   the hash beside the key and compares it first. It would say then what it assumes, that the keyed hash of ADR 0108,
+   D8, gives two keys one value with a chance the record states.
+3. **A loop's item is read where it stands, and three lanes copy it.** The contract of a loop is the tick of its round,
+   and by the decision of 2026-12-09 ((c), above) a lane that copies what its body only reads has a defect, which is no
+   cost of the operation. Until each of these is mended, **the bound of a call or a macrostep does not hold on that
+   lane** for a loop over records or texts: what it leaves out is the cells of the item, once for each round.
+   - **C++, an algorithm's loop**: the item is a value and no reference
+     (`sce-build/crates/emit/src/forge/generator.rs:53212`).
+   - **C11, an algorithm's loop**: the item is copied out of a list the body builds and of one it is lent (`:53216` and
+     `:53221` there), out of a map (`:50397`) and out of a bounded collection (`:52992`). **C11, a statechart's
+     `<foreach>` over a list**: the list is copied, whether its body writes it or not, and each item again
+     (`sce-build/src/forge/static_lowering.rs:29619` and `:29625`).
+   - **Rust, a statechart's `<foreach>`**: each item of a list is cloned (`static_lowering.rs:10611`); a list that is a
+     field of a payload or of a record is cloned whole though the body does not write it (`:10560` and `:10566`); and
+     an entry of a map is cloned where the body may take the machine whole (`:10308`).
+
+   Go copies an item's struct in both loops, a word or two for each field whatever its texts hold, and Kotlin, Python,
+   Swift and the Interpreter bind a reference. No test measures a loop yet: the build that measures (R4) owes one with
+   each of the three.
+4. **A value whose kind is not read has no bound where it is stored** (docs/adr/0223, D5, the amendment of 2026-12-31).
+5. **What costs more**, of these rules and of item 1 of the amendment of ADR 0223 together. Of the 1243 documents of
+   this repository 164 cost more, and none that was within its budget is past it once the eight standard documents
+   below declare what they need. The provisioning endpoint is counted at 624902653770 ticks a macrostep, from
+   442631952927, most of the difference the search of each attribute of an answer among those the request asked for.
+
+   | Document | Cost, from | to | Budget, from | to |
+   |---|---|---|---|---|
+   | `sce:std/scim/provider.scxml` | 442631952927 | 624902653770 | 541537255680 | 684832284928 |
+   | `sce:std/scim/scim_attributes.scxml` | 6331 | 75602 | 12288 | 81408 |
+   | `sce:std/scim/scim_provider_config.scxml` | 77096 | 319210 | 142336 | 432640 |
+   | `sce:std/scim/scim_resource_types.scxml` | 61301 | 294449 | 142336 | 432640 |
+   | `sce:std/merge/mv_value_drop.scxml` | 17413 | 121349 | 65600 | 131136 |
+   | `sce:std/merge/mv_value_keep.scxml` | 18445 | 122482 | 65600 | 131232 |
+   | `sce:std/shared/register_values.scxml` | 28071955 | 54600723 | 33587232 | 58802208 |
+   | `sce:std/acl/acl_membership.scxml` | 288436767 | 288437023 | 288436767 | 288437023 |
+
+   Each budget is a term of the limits the document reads, but the last, whose bounds are numbers. No default budget
+   moves. The entry of docs/migration says what a consumer does.
+6. **Tests**: `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs`
+   (`a_text_key_costs_its_bytes_in_a_search_and_a_put_writes_its_entry`).
 
 ## Sources
 

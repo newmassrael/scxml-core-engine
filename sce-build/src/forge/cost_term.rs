@@ -95,15 +95,16 @@ const CALLEE_DEPTH: usize = 16;
 /// Each field of a record, by its name, with what it holds.
 pub type Fields = Vec<(String, Shape)>;
 
-/// The cells a value of `shape` holds at its bound: a number, a `bool`, a value
-/// of an enum or a value whose kind the analysis does not read one, a text or
-/// a byte string a cell a byte, a list each element's, a map each entry's key
-/// and value, a record each field's, a union its tag and the fields of the case
-/// that holds the most. What a store of the value whole copies
+/// The cells a value of `shape` holds at its bound: a number, a `bool` or a value
+/// of an enum one, a value whose kind the analysis does not read a count with no
+/// bound, a text or a byte string a cell a byte, a list each element's, a map each
+/// entry's key and value, a record each field's, a union its tag and the fields of
+/// the case that holds the most. What a store of the value whole copies
 /// (docs/adr/0223, D5).
-fn cells(shape: &Shape) -> Term {
+pub fn cells(shape: &Shape) -> Term {
     match shape {
-        Shape::Scalar | Shape::Unknown => Term::constant(1),
+        Shape::Scalar => Term::constant(1),
+        Shape::Unknown => Term::atom(Atom::unbounded("a value whose kind is not read")),
         Shape::Text(len) => len.clone(),
         Shape::Seq { len, elem } => len.times(&cells(elem)),
         Shape::Keyed {
@@ -118,6 +119,35 @@ fn cells(shape: &Shape) -> Term {
             .plus(&Term::constant(1)),
         Shape::Optional(held) => cells(held),
     }
+}
+
+/// What a statement that writes a value of `shape` into another place costs
+/// beside its own tick, where that tick is another operation's: each cell of the
+/// value at its bound (docs/adr/0223, D5, as amended 2026-12-31). A number is
+/// written in the statement's tick, as an assignment of one is
+/// ([`Analysis::stored`]).
+pub fn copied(shape: &Shape) -> Term {
+    match shape {
+        Shape::Scalar => Term::zero(),
+        Shape::Text(_)
+        | Shape::Seq { .. }
+        | Shape::Keyed { .. }
+        | Shape::Record(_)
+        | Shape::Union { .. }
+        | Shape::Optional(_)
+        | Shape::Unknown => cells(shape),
+    }
+}
+
+/// What a search of a map or a set of at most `entries` entries for a key costs, a
+/// lookup's, a put's or a remove's (`KeyedAccess`): the key read once, where a lane
+/// hashes it, and each entry's key compared with it, a tick and each cell of the key
+/// at its bound (docs/adr/0169, R4 as amended 2026-12-31). A number is hashed and
+/// compared in the tick.
+fn searched(entries: &Term, key: &Shape) -> Term {
+    let read = copied(key);
+    let each = Term::constant(1).plus(&read);
+    contract(Operation::KeyedAccess, &entries.times(&each).plus(&read))
 }
 
 /// The cells of each of `fields`.
@@ -616,6 +646,12 @@ impl<'a> ContentCost<'a> {
         self.analysis.expr(text)
     }
 
+    /// What the expression `text` costs where a statement writes its value into
+    /// another place, each cell of its value among it ([`copied`]).
+    pub fn given(&self, text: &str) -> Term {
+        self.analysis.given(text)
+    }
+
     /// What the value of the expression `text` is.
     pub fn shape(&self, text: &str) -> Shape {
         self.analysis.tree_shape(text)
@@ -632,11 +668,11 @@ impl<'a> ContentCost<'a> {
     }
 
     /// What a put into the map or the set `target` names costs, apart from
-    /// its key's and its value's expressions: its search, and for a map whose
-    /// type names its order the move of the order and the calls of its
-    /// comparison (docs/adr/0207, D5).
-    pub fn put(&self, target: &str) -> Term {
-        self.analysis.put(target)
+    /// its key's and its value's expressions: its search, the entry it writes, its
+    /// value where it is `valued`, and for a map whose type names its order the
+    /// move of the order and the calls of its comparison (docs/adr/0207, D5).
+    pub fn put(&self, target: &str, valued: bool) -> Term {
+        self.analysis.put(target, valued)
     }
 
     /// What a remove from the map or the set `target` names costs, apart
@@ -1354,29 +1390,36 @@ impl Analysis<'_> {
 
     /// What a put into the map or the set `target` names costs, apart from
     /// the expressions of its key and its value: the search of its entries
-    /// (`KeyedAccess`) and, where its type names its order (docs/adr/0207,
+    /// (`KeyedAccess`), the key an absent entry is written with and, of a put
+    /// that is `valued`, one into a map, the value, each cell of them at its
+    /// bound ([`copied`]), and, where its type names its order (docs/adr/0207,
     /// D5), the move of the order's positions (`KeyedOrder`) and the calls
     /// of the comparison that place an absent key, each its tick and the
     /// comparison's work over two keys.
-    fn put(&self, target: &str) -> Term {
-        let entries = self.entries(target);
-        let searched = contract(Operation::KeyedAccess, &entries);
-        match self.declared(target.trim()) {
-            Some(Shape::Keyed {
-                key,
-                order: Some(order),
-                ..
-            }) => {
-                let keys = [(**key).clone(), (**key).clone()];
-                let written = format!("a key of `{}`", target.trim());
-                let call =
-                    Term::constant(1).plus(&self.called(order, &keys, &[written.clone(), written]));
-                searched
-                    .plus(&contract(Operation::KeyedOrder, &entries))
-                    .plus(&placing_calls(&entries).times(&call))
-            }
-            _ => searched,
-        }
+    fn put(&self, target: &str, valued: bool) -> Term {
+        let Some(Shape::Keyed {
+            len,
+            key,
+            value,
+            order,
+        }) = self.declared(target.trim())
+        else {
+            return contract(Operation::KeyedAccess, &self.entries(target));
+        };
+        let entry = if valued {
+            copied(key).plus(&copied(value))
+        } else {
+            copied(key)
+        };
+        let put = searched(len, key).plus(&entry);
+        let Some(order) = order else {
+            return put;
+        };
+        let keys = [(**key).clone(), (**key).clone()];
+        let written = format!("a key of `{}`", target.trim());
+        let call = Term::constant(1).plus(&self.called(order, &keys, &[written.clone(), written]));
+        put.plus(&contract(Operation::KeyedOrder, len))
+            .plus(&placing_calls(len).times(&call))
     }
 
     /// What a remove from the map or the set `target` names costs, apart
@@ -1385,13 +1428,17 @@ impl Analysis<'_> {
     /// D5), the scan and the move of the order's positions (`KeyedOrder`).
     /// No remove calls the comparison (D4).
     fn remove(&self, target: &str) -> Term {
-        let entries = self.entries(target);
-        let searched = contract(Operation::KeyedAccess, &entries);
-        match self.declared(target.trim()) {
-            Some(Shape::Keyed { order: Some(_), .. }) => {
-                searched.plus(&contract(Operation::KeyedOrder, &entries))
-            }
-            _ => searched,
+        let Some(Shape::Keyed {
+            len, key, order, ..
+        }) = self.declared(target.trim())
+        else {
+            return contract(Operation::KeyedAccess, &self.entries(target));
+        };
+        let removed = searched(len, key);
+        if order.is_some() {
+            removed.plus(&contract(Operation::KeyedOrder, len))
+        } else {
+            removed
         }
     }
 
@@ -1406,8 +1453,9 @@ impl Analysis<'_> {
             | Shape::Keyed { .. }
             | Shape::Record(_)
             | Shape::Union { .. }
-            | Shape::Optional(_) => contract(Operation::WholeStore, &cells(shape)),
-            Shape::Scalar | Shape::Unknown => Term::constant(1),
+            | Shape::Optional(_)
+            | Shape::Unknown => contract(Operation::WholeStore, &cells(shape)),
+            Shape::Scalar => Term::constant(1),
         }
     }
 
@@ -1418,6 +1466,12 @@ impl Analysis<'_> {
             Ok(tree) => self.node(&tree, text),
             Err(_) => Term::atom(Atom::unbounded(text.trim())),
         }
+    }
+
+    /// What the expression `text` costs where a statement writes its value into
+    /// another place: the expression, and each cell of its value ([`copied`]).
+    fn given(&self, text: &str) -> Term {
+        self.expr(text).plus(&copied(&self.tree_shape(text)))
     }
 
     /// What the value of the expression `text` is.
@@ -1446,7 +1500,7 @@ impl Analysis<'_> {
                 .plus(&self.binary(op, left, right, src)),
             ExprKind::Index { object, index } => {
                 let own = match self.shape(object) {
-                    Shape::Keyed { len, .. } => contract(Operation::KeyedAccess, &len),
+                    Shape::Keyed { len, key, .. } => searched(&len, &key),
                     _ => Term::constant(1),
                 };
                 self.node(object, src)
@@ -1546,7 +1600,7 @@ impl Analysis<'_> {
     fn call(&self, callee: &TypedExpr, args: &[TypedExpr], src: &str) -> Term {
         match &callee.kind {
             ExprKind::Ident(name) if name == "has" => match args.first().map(|m| self.shape(m)) {
-                Some(Shape::Keyed { len, .. }) => contract(Operation::KeyedAccess, &len),
+                Some(Shape::Keyed { len, key, .. }) => searched(&len, &key),
                 _ => Term::constant(1),
             },
             ExprKind::Ident(name) => {
@@ -2121,26 +2175,34 @@ impl Analysis<'_> {
             AlgorithmStmt::RecordVar { fields, .. } | AlgorithmStmt::UnionVar { fields, .. } => {
                 fields
                     .iter()
-                    .fold(one, |sum, field| sum.plus(&self.expr(&field.expr)))
+                    .fold(one, |sum, field| sum.plus(&self.given(&field.expr)))
             }
-            AlgorithmStmt::RecordFromCall { init, .. }
-            | AlgorithmStmt::UnionCopied { init, .. } => one.plus(&self.expr(init)),
+            AlgorithmStmt::RecordFromCall { alias, init, .. }
+            | AlgorithmStmt::UnionCopied { alias, init, .. } => {
+                let taken = composite_of(self.imports, alias).unwrap_or(Shape::Unknown);
+                self.stored(&taken).plus(&self.expr(init))
+            }
             AlgorithmStmt::Assign { target, expr, .. } => {
                 self.stored(&self.tree_shape(target)).plus(&self.expr(expr))
             }
             AlgorithmStmt::Append { expr, .. } => {
-                let units = length(&self.tree_shape(expr))
-                    .cloned()
-                    .unwrap_or_else(|| Term::constant(1));
-                contract(Operation::Append, &units).plus(&self.expr(expr))
+                contract(Operation::Append, &cells(&self.tree_shape(expr))).plus(&self.expr(expr))
             }
             AlgorithmStmt::If { cond, .. } => one.plus(&self.expr(cond)),
             // The test that ends the loop, one more than its passes; each
             // pass's own test is the pass's ([`Self::pass`]).
             AlgorithmStmt::While { cond, .. } => one.plus(&self.expr(cond)),
-            AlgorithmStmt::Foreach { source, .. } => {
+            AlgorithmStmt::Foreach { source, body, .. } => {
                 let (rounds, _, _) = self.walked(source);
-                one.plus(&self.expr(source)).plus(&rounds)
+                let walked = one.plus(&self.expr(source)).plus(&rounds);
+                // A walk reads what it walks as it was when the walk began: a
+                // body that writes it leaves a copy of it to walk
+                // (docs/adr/0108, D6 item 3).
+                if Writes::of_block(body).touches(source) {
+                    walked.plus(&copied(&self.tree_shape(source)))
+                } else {
+                    walked
+                }
             }
             AlgorithmStmt::Put {
                 target, key, expr, ..
@@ -2149,14 +2211,16 @@ impl Analysis<'_> {
                     Some(expr) => self.expr(expr),
                     None => Term::zero(),
                 };
-                self.put(target).plus(&self.expr(key)).plus(&value)
+                self.put(target, expr.is_some())
+                    .plus(&self.expr(key))
+                    .plus(&value)
             }
             AlgorithmStmt::Remove { target, key, .. } => self.remove(target).plus(&self.expr(key)),
             AlgorithmStmt::Clear { target, .. } => {
                 contract(Operation::KeyedClear, &self.entries(target))
             }
             AlgorithmStmt::Return { expr, .. } => match expr {
-                Some(expr) => one.plus(&self.expr(expr)),
+                Some(expr) => one.plus(&self.given(expr)),
                 None => one,
             },
             AlgorithmStmt::Call { target, args, .. } => {
@@ -2268,18 +2332,25 @@ impl Analysis<'_> {
             .filter_map(|result| Some((ResultRole::of_attr(&result.name)?, result.variable.trim())))
             .fold(Term::zero(), |sum, (role, place)| {
                 sum.plus(&match role {
-                    ResultRole::Reached
-                    | ResultRole::Hops
+                    ResultRole::Reached => contract(Operation::KeyedClear, &self.entries(place))
+                        .plus(&vertices.times(&self.put(place, false))),
+                    ResultRole::Hops
                     | ResultRole::Distance
                     | ResultRole::Parent
                     | ResultRole::First
                     | ResultRole::Via
                     | ResultRole::Rank => contract(Operation::KeyedClear, &self.entries(place))
-                        .plus(&vertices.times(&self.put(place))),
+                        .plus(&vertices.times(&self.put(place, true))),
                     // The cycle is found by a scan of its own before it is
                     // appended, a vertex at a time.
-                    ResultRole::Cycle => contract(Operation::GraphSearch, &walked)
-                        .plus(&vertices.times(&contract(Operation::Append, &Term::constant(1)))),
+                    ResultRole::Cycle => {
+                        let vertex = match self.declared(decl.nodes.trim()) {
+                            Some(Shape::Keyed { key, .. }) => cells(key),
+                            _ => Term::constant(1),
+                        };
+                        contract(Operation::GraphSearch, &walked)
+                            .plus(&vertices.times(&contract(Operation::Append, &vertex)))
+                    }
                     ResultRole::Outcome | ResultRole::Removed => Term::constant(1),
                 })
             });

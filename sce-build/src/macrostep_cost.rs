@@ -52,13 +52,14 @@ use std::path::Path;
 
 use crate::bound_reading::takes;
 use crate::forge::cost_term::{
-    contract, held, imports_cost, length, over_budget, record_fields, record_of,
+    cells, contract, copied, held, imports_cost, length, over_budget, record_fields, record_of,
     unbounded_under_budget, Budget, ContentCost, ImportCost, Shape,
 };
 use crate::forge::error::ValidationError;
 use crate::forge::exemption;
 use crate::forge::expr::{SESSION_POSITION, TURN_INSTANT};
 use crate::forge::intrinsic_registry::Operation;
+use crate::forge::narrowing::walks_a_copy;
 use crate::forge::principal::{PRINCIPAL, QUOTED, SYSTEM_VARIABLE};
 use crate::forge::term::{Atom, Term};
 use crate::internal_queue_bound::{as_lowered, InternalEvents, MacrostepLength};
@@ -220,16 +221,14 @@ impl MacrostepCost {
         for (id, state) in &model.states {
             if let Some(done) = &state.donedata {
                 let content = match &done.content {
-                    DoneDataContent::Expression(expr) => walk.written(expr),
+                    DoneDataContent::Expression(expr) => walk.content.given(expr),
                     DoneDataContent::None | DoneDataContent::InlineText(_) => Term::zero(),
                 };
                 let said = done.params.iter().fold(content, |sum, param| {
-                    sum.plus(
-                        &param
-                            .expr
-                            .as_deref()
-                            .map_or(Term::constant(1), |expr| walk.written(expr)),
-                    )
+                    sum.plus(&walk.carried(
+                        param.expr.as_deref().unwrap_or_default(),
+                        param.location.as_deref().unwrap_or_default(),
+                    ))
                 });
                 blocks.enter(id, &said);
             }
@@ -731,12 +730,24 @@ impl Walk<'_> {
         }
     }
 
-    /// What a `<param>` costs: its expression, or the read of its location.
+    /// What a `<param>` costs: its expression, or the read of its location. What
+    /// takes the value reads it where it stands.
     fn param(&self, param: &Param) -> Term {
         if param.expr.trim().is_empty() {
             Term::constant(1)
         } else {
             self.content.expr(&param.expr)
+        }
+    }
+
+    /// What a value an event carries costs, from the expression or the location
+    /// that says it: its reading, and each cell of it, since the event holds a copy
+    /// (docs/adr/0223, D5, as amended 2026-12-31).
+    fn carried(&self, expr: &str, location: &str) -> Term {
+        if expr.trim().is_empty() {
+            Term::constant(1).plus(&copied(&self.content.shape(location)))
+        } else {
+            self.content.given(expr)
         }
     }
 
@@ -786,6 +797,14 @@ impl Walk<'_> {
             "foreach" => {
                 let (rounds, item, key) = self.content.walked(&action.array);
                 let own = one.plus(&self.content.expr(&action.array)).plus(&rounds);
+                // A loop walks the list or the map as it was when the loop
+                // began: a body that writes it leaves a copy of it to walk
+                // (docs/adr/0108, D6 item 3).
+                let own = if walks_a_copy(&action.actions, &action.array) {
+                    own.plus(&copied(&self.content.shape(&action.array)))
+                } else {
+                    own
+                };
                 let mark = self.content.mark();
                 self.content.declare(&action.item, item);
                 if !action.key.trim().is_empty() {
@@ -798,12 +817,8 @@ impl Walk<'_> {
                 self.content.release(mark);
                 own.plus(&rounds.times(&round))
             }
-            "sce_append" => {
-                let units = length(&self.content.shape(&action.expr))
-                    .cloned()
-                    .unwrap_or_else(|| Term::constant(1));
-                contract(Operation::Append, &units).plus(&self.content.expr(&action.expr))
-            }
+            "sce_append" => contract(Operation::Append, &cells(&self.content.shape(&action.expr)))
+                .plus(&self.content.expr(&action.expr)),
             "sce_clear" => match self.content.shape(&action.location) {
                 Shape::Seq { len, .. } | Shape::Keyed { len, .. } => {
                     contract(Operation::KeyedClear, &len)
@@ -812,7 +827,7 @@ impl Walk<'_> {
             },
             "sce_put" => self
                 .content
-                .put(&action.location)
+                .put(&action.location, !action.expr.trim().is_empty())
                 .plus(&self.content.expr(&action.key))
                 .plus(&self.written(&action.expr)),
             "sce_remove" => self
@@ -863,25 +878,35 @@ impl Walk<'_> {
     }
 
     /// What a `<send>` costs: its contract over the delayed sends pending, each
-    /// expression it reads, each name of its namelist and the store of its id.
+    /// expression it reads, the store of its id and each value its event carries, a
+    /// `<param>`'s, a name's of its namelist and its `<content>`'s, copied into it
+    /// ([`Self::carried`]). The texts that say where the event goes, what it is
+    /// called and when it comes due are read, and what the platform keeps of them is
+    /// the platform's.
     fn send(&self, action: &Action) -> Term {
         let read = [
             &action.eventexpr,
             &action.targetexpr,
             &action.typeexpr,
             &action.delayexpr,
-            &action.contentexpr,
             &action.answers,
             &action.observed_origin,
             &action.observed_version,
         ]
         .into_iter()
         .fold(Term::zero(), |sum, text| sum.plus(&self.written(text)));
-        let params = action
-            .params
-            .iter()
-            .fold(Term::zero(), |sum, param| sum.plus(&self.param(param)));
-        let names = Term::constant(action.namelist.split_whitespace().count() as u128);
+        let params = action.params.iter().fold(Term::zero(), |sum, param| {
+            sum.plus(&self.carried(&param.expr, &param.location))
+        });
+        let names = action
+            .namelist
+            .split_whitespace()
+            .fold(Term::zero(), |sum, name| sum.plus(&self.carried("", name)));
+        let content = if action.contentexpr.trim().is_empty() {
+            Term::zero()
+        } else {
+            self.content.given(&action.contentexpr)
+        };
         let id = if action.idlocation.trim().is_empty() {
             Term::zero()
         } else {
@@ -891,6 +916,7 @@ impl Walk<'_> {
             .plus(&read)
             .plus(&params)
             .plus(&names)
+            .plus(&content)
             .plus(&id)
     }
 }
