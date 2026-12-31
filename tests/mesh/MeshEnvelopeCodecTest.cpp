@@ -669,6 +669,46 @@ TEST(MeshEnvelopeCodecTest, AnInstancePastItsBoundIsNoEnvelope) {
     EXPECT_FALSE(SCE::Mesh::decodeEnvelope(past.data(), past.size(), refused));
 }
 
+// ── Whom the sender quotes (docs/adr/0194, the amendment of 2026-12-27) ──
+
+TEST(MeshEnvelopeCodecTest, AQuoteIsKeys23And24AsARustGateWritesIt) {
+    // The subject and its issuer after every other entry, as the Rust codec's
+    // test of the two keys writes them
+    // (backends/rust/forge-conformance/tests/forge_cbor_codec.rs,
+    // `a_quote_is_keys_23_and_24_of_the_mesh_envelope_and_absent_from_every_other`),
+    // and read back. Red if this core drops a half, or numbers a key otherwise.
+    MeshEnvelope env = phoneEnvelope();
+    env.quoted_subject = "7";
+    env.quoted_issuer = "https://id.example";
+    std::vector<uint8_t> expected = phoneBytes();
+    expected[0] = 0xA8;
+    for (const uint8_t byte :
+         {uint8_t{0x17}, uint8_t{0x61}, uint8_t{'7'}, uint8_t{0x18}, uint8_t{0x18}, uint8_t{0x72}}) {
+        expected.push_back(byte);
+    }
+    expected.insert(expected.end(), env.quoted_issuer->begin(), env.quoted_issuer->end());
+    EXPECT_EQ(SCE::Mesh::encodeEnvelope(env), expected);
+    MeshEnvelope decoded;
+    ASSERT_TRUE(SCE::Mesh::decodeEnvelope(expected.data(), expected.size(), decoded));
+    EXPECT_EQ(decoded.quoted_subject, env.quoted_subject);
+    EXPECT_EQ(decoded.quoted_issuer, env.quoted_issuer);
+    EXPECT_EQ(env, decoded);
+}
+
+TEST(MeshEnvelopeCodecTest, AQuotePastItsBoundIsNoEnvelope) {
+    // 256 bytes of a subject and 1024 of an issuer: an envelope that names a
+    // longer one is not written. Red if a bound is not held.
+    MeshEnvelope env = phoneEnvelope();
+    env.quoted_subject = std::string(256, 'x');
+    env.quoted_issuer = std::string(1024, 'x');
+    EXPECT_FALSE(SCE::Mesh::encodeEnvelope(env).empty());
+    env.quoted_subject = std::string(257, 'x');
+    EXPECT_TRUE(SCE::Mesh::encodeEnvelope(env).empty());
+    env.quoted_subject = "7";
+    env.quoted_issuer = std::string(1025, 'x');
+    EXPECT_TRUE(SCE::Mesh::encodeEnvelope(env).empty());
+}
+
 // ── A causal route's tag (SCE_MESH.md, section 10.12) ─────────────────
 
 namespace {

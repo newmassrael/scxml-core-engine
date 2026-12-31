@@ -19,6 +19,8 @@ import com.sce.generated.envelope.EnvelopeDataBytes
 import com.sce.generated.envelope.EnvelopeEventTypeText
 import com.sce.generated.envelope.EnvelopeIdBytes
 import com.sce.generated.envelope.EnvelopeInstanceText
+import com.sce.generated.envelope.EnvelopeQuotedIssuerText
+import com.sce.generated.envelope.EnvelopeQuotedSubjectText
 import com.sce.generated.envelope.EnvelopeSourceText
 import com.sce.generated.pattern_kind.PatternKind
 import com.sce.generated.payload_codec.PayloadCodec
@@ -220,6 +222,45 @@ class CborCodecTest {
         val past = bytes(0xA7) + plain.copyOfRange(1, plain.size) + bytes(0x15, 0x78, 65) +
             ByteArray(65) { 'x'.code.toByte() }
         assertTrue(Envelope.decode(SceCursor(past)) is Decoded.Refused)
+    }
+
+    /**
+     * docs/adr/0194, the amendment of 2026-12-27, A1: whom an envelope quotes is
+     * keys 23 and 24, the subject and its issuer, after every other entry, and
+     * absent from an envelope that quotes nobody. Red if a key or a bound moves,
+     * or an absent half is written.
+     */
+    @Test
+    fun aQuoteIsKeys23And24OfTheMeshEnvelopeAndAbsentFromEveryOther() {
+        val own = Envelope(
+            id = EnvelopeIdBytes.of(ByteArray(16))!!,
+            source = EnvelopeSourceText.of("gate")!!,
+            event_type = EnvelopeEventTypeText.of("evt")!!,
+            pattern = PatternKind.FIRE_FORGET,
+            datacontenttype = PayloadCodec.NONE,
+            data = EnvelopeDataBytes.of(ByteArray(0))!!,
+        )
+        val plain = assertNotNull(own.encodeToByteArray())
+        assertEquals(0xA6.toByte(), plain[0])
+        val alone = Envelope.decode(SceCursor(plain)).valueOr { fail("the envelope is refused as ${it.error}") }
+        assertNull(alone.quoted_subject)
+        assertNull(alone.quoted_issuer)
+
+        val quoting = own.copy(
+            quoted_subject = EnvelopeQuotedSubjectText.of("7")!!,
+            quoted_issuer = EnvelopeQuotedIssuerText.of("https://id.example")!!,
+        )
+        val golden = bytes(0xA8) + plain.copyOfRange(1, plain.size) + bytes(0x17, 0x61) + "7".encodeToByteArray() +
+            bytes(0x18, 0x18, 0x72) + "https://id.example".encodeToByteArray()
+        assertContentEquals(golden, quoting.encodeToByteArray())
+        val decoded = Envelope.decode(SceCursor(golden)).valueOr { fail("the envelope is refused as ${it.error}") }
+        assertEquals("7", decoded.quoted_subject?.text)
+        assertEquals("https://id.example", decoded.quoted_issuer?.text)
+
+        assertNotNull(EnvelopeQuotedSubjectText.of("x".repeat(256)))
+        assertNull(EnvelopeQuotedSubjectText.of("x".repeat(257)))
+        assertNotNull(EnvelopeQuotedIssuerText.of("x".repeat(1024)))
+        assertNull(EnvelopeQuotedIssuerText.of("x".repeat(1025)))
     }
 
     /**

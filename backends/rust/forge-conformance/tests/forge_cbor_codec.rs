@@ -270,6 +270,82 @@ fn an_instance_is_key_21_of_the_mesh_envelope_and_absent_from_every_other() {
     );
 }
 
+/// docs/adr/0194, the amendment of 2026-12-27, A1: whom an envelope quotes is keys 23 and 24, the
+/// subject and its issuer, after every other entry; one that quotes nobody writes the bytes it wrote
+/// before the keys were. Key 24 is the first past the one-byte head. Red if a key or a bound moves,
+/// or an absent half is written.
+#[test]
+fn a_quote_is_keys_23_and_24_of_the_mesh_envelope_and_absent_from_every_other() {
+    use mesh::envelope::Envelope;
+
+    let own = Envelope {
+        id: (&ID).into(),
+        source: Bounded::try_from("gate").expect("within the source's bound"),
+        event_type: Bounded::try_from("evt").expect("within the event type's bound"),
+        ..Envelope::default()
+    };
+    let plain = own.encode_to_vec();
+    assert_eq!(plain[0], 0xA6, "the six required entries alone");
+    let of = |entries: u8, tail: &[&[u8]]| {
+        let mut wire = plain.clone();
+        wire[0] = 0xA6 + entries;
+        for part in tail {
+            wire.extend_from_slice(part);
+        }
+        wire
+    };
+
+    let person = Envelope {
+        quoted_subject: Some(Bounded::try_from("7").expect("within the subject's bound")),
+        quoted_issuer: Some(
+            Bounded::try_from("https://id.example").expect("within the issuer's bound"),
+        ),
+        ..own.clone()
+    };
+    let nobody = Envelope {
+        quoted_subject: Some(Bounded::try_from("anonymous").expect("within the subject's bound")),
+        ..own.clone()
+    };
+    for (quoting, golden) in [
+        (
+            person,
+            of(
+                2,
+                &[
+                    &[0x17, 0x61],
+                    b"7",
+                    &[0x18, 0x18, 0x72],
+                    b"https://id.example",
+                ],
+            ),
+        ),
+        (nobody, of(1, &[&[0x17, 0x69], b"anonymous"])),
+    ] {
+        assert_eq!(quoting.encode_to_vec(), golden);
+        assert_eq!(Envelope::decode(&mut SceCursor::new(&golden)), Ok(quoting));
+    }
+
+    // At its bound each half is one, and past it no envelope.
+    for (head, bound) in [(&[0x17_u8][..], 256_u16), (&[0x18, 0x18][..], 1024)] {
+        for (length, reads) in [(bound, true), (bound + 1, false)] {
+            let text = vec![b'x'; usize::from(length)];
+            let wire = of(1, &[head, &[0x79], &length.to_be_bytes(), &text]);
+            assert_eq!(
+                Envelope::decode(&mut SceCursor::new(&wire)).is_ok(),
+                reads,
+                "{head:?} of {length}"
+            );
+        }
+    }
+
+    // Every other envelope is what it was.
+    assert_eq!(
+        Envelope::decode(&mut SceCursor::new(&plain)),
+        Ok(own),
+        "no quote"
+    );
+}
+
 /// A value that breaks its bound has no frame, so its type cannot hold it and
 /// no map of it can be made (docs/adr/0077 §3). At the bound it is one.
 #[test]

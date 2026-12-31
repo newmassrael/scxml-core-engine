@@ -173,7 +173,7 @@
         },
         {
           "name": "largest",
-          "note": "every entry but `instance` and `causal_partner` present at its longest: each text and byte string at its bound, each number at the 8-byte head, the causal vector full",
+          "note": "every entry but `instance`, `causal_partner` and the quote present at its longest: each text and byte string at its bound, each number at the 8-byte head, the causal vector full",
           "with": {
             "id": { "fill": "ff", "count": 16 },
             "source": { "fill": "a", "count": 262144 },
@@ -216,6 +216,8 @@
         { "name": "causal_vector-present", "base": "smallest", "with": { "causal_vector": [] } },
         { "name": "instance-present", "base": "smallest", "with": { "instance": "" } },
         { "name": "causal_partner-present", "base": "smallest", "with": { "causal_partner": { "fill": "00", "count": 16 } } },
+        { "name": "quoted_subject-present", "base": "smallest", "with": { "quoted_subject": "" } },
+        { "name": "quoted_issuer-present", "base": "smallest", "with": { "quoted_issuer": "" }, "note": "key 24, the first past the one-byte head" },
         {
           "name": "largest-of-an-instance",
           "base": "largest",
@@ -227,6 +229,12 @@
           "base": "largest",
           "with": { "causal_partner": { "fill": "ff", "count": 16 } },
           "note": "the largest causal vector, naming its repair partner (docs/adr/0085, section 3.4)"
+        },
+        {
+          "name": "largest-of-a-quote",
+          "base": "largest-of-an-instance",
+          "with": { "quoted_subject": { "fill": "a", "count": 256 }, "quoted_issuer": { "fill": "a", "count": 1024 } },
+          "note": "the largest envelope of an instance that quotes a principal at its bounds (docs/adr/0194, A1)"
         },
         {
           "name": "causal-route",

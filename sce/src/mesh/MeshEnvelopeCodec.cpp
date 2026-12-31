@@ -42,6 +42,9 @@ using Text = decltype(std::declval<const GenEnvelope &>().source());
 using Data = decltype(std::declval<const GenEnvelope &>().data());
 // An instance (key 21) is a text of a bound of its own, 64 bytes.
 using InstanceText = std::decay_t<decltype(*std::declval<const GenEnvelope &>().instance())>;
+// So are the two halves of a quote (keys 23 and 24), 256 and 1024 bytes.
+using QuotedSubjectText = std::decay_t<decltype(*std::declval<const GenEnvelope &>().quoted_subject())>;
+using QuotedIssuerText = std::decay_t<decltype(*std::declval<const GenEnvelope &>().quoted_issuer())>;
 
 // The runtime holds each entry in a type of its own; the generated value
 // holds it within the document's bound. An entry outside it is no value of the
@@ -56,6 +59,14 @@ std::optional<Text> boundedText(const std::string &v) {
 
 std::optional<InstanceText> boundedInstance(const std::string &v) {
     return InstanceText::make(v);
+}
+
+std::optional<QuotedSubjectText> boundedQuotedSubject(const std::string &v) {
+    return QuotedSubjectText::make(v);
+}
+
+std::optional<QuotedIssuerText> boundedQuotedIssuer(const std::string &v) {
+    return QuotedIssuerText::make(v);
 }
 
 // An optional entry within its bound: absent where the runtime holds none,
@@ -80,6 +91,14 @@ std::string text(const Text &v) {
 }
 
 std::string instanceText(const InstanceText &v) {
+    return std::string(v.inner());
+}
+
+std::string quotedSubjectText(const QuotedSubjectText &v) {
+    return std::string(v.inner());
+}
+
+std::string quotedIssuerText(const QuotedIssuerText &v) {
     return std::string(v.inner());
 }
 
@@ -167,6 +186,8 @@ std::optional<GenEnvelope> toGenerated(const MeshEnvelope &env) {
     std::optional<Text> subject, replyTo, rpcErrorMessage, parallelId, regionId, childSessionId;
     std::optional<Id> correlationId, invokeId, routingId, causalPartner;
     std::optional<InstanceText> instance;
+    std::optional<QuotedSubjectText> quotedSubject;
+    std::optional<QuotedIssuerText> quotedIssuer;
     if (!boundedOptional(env.subject, boundedText, subject) || !boundedOptional(env.reply_to, boundedText, replyTo) ||
         !boundedOptional(env.rpc_error_message, boundedText, rpcErrorMessage) ||
         !boundedOptional(env.parallel_id, boundedText, parallelId) ||
@@ -176,7 +197,9 @@ std::optional<GenEnvelope> toGenerated(const MeshEnvelope &env) {
         !boundedOptional(env.invoke_id, boundedId, invokeId) ||
         !boundedOptional(env.routing_id, boundedId, routingId) ||
         !boundedOptional(env.causal_partner, boundedId, causalPartner) ||
-        !boundedOptional(env.instance, boundedInstance, instance)) {
+        !boundedOptional(env.instance, boundedInstance, instance) ||
+        !boundedOptional(env.quoted_subject, boundedQuotedSubject, quotedSubject) ||
+        !boundedOptional(env.quoted_issuer, boundedQuotedIssuer, quotedIssuer)) {
         return std::nullopt;
     }
     // The vector's records in the generated payload type, held in the list
@@ -213,6 +236,8 @@ std::optional<GenEnvelope> toGenerated(const MeshEnvelope &env) {
         /*causal_vector=*/causalVector,
         /*instance=*/instance,
         /*causal_partner=*/causalPartner,
+        /*quoted_subject=*/quotedSubject,
+        /*quoted_issuer=*/quotedIssuer,
     };
 }
 
@@ -240,6 +265,8 @@ MeshEnvelope toRuntime(const GenEnvelope &g) {
     env.causal_vector = mapOptional(g.causal_vector(), causalToRuntime);
     env.causal_partner = mapOptional(g.causal_partner(), array16);
     env.instance = mapOptional(g.instance(), instanceText);
+    env.quoted_subject = mapOptional(g.quoted_subject(), quotedSubjectText);
+    env.quoted_issuer = mapOptional(g.quoted_issuer(), quotedIssuerText);
     return env;
 }
 

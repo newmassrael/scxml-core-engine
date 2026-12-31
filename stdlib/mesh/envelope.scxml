@@ -68,5 +68,14 @@
          sender alone. On a `causalVector` that names one, and on no other
          envelope. -->
     <data id="causal_partner" sce:type="optional&lt;bytes&gt;" sce:key="22" sce:length="16" sce:direction="out"/>
+    <!-- Whom the sender quotes (docs/adr/0194, the amendment of 2026-12-27,
+         A1): the principal a machine that judged a caller's credential itself
+         asks for, whom its receiver never met. The subject is the principal's
+         name as its issuer wrote it; with no issuer it is the name of a kind of
+         one principal, for whom nobody vouches. An issuer with no subject names
+         nobody. A receiver whose deployment takes a quote from no such sender
+         refuses an envelope that carries either. -->
+    <data id="quoted_subject" sce:type="optional&lt;string[256]&gt;" sce:key="23" sce:direction="out"/>
+    <data id="quoted_issuer" sce:type="optional&lt;string[1024]&gt;" sce:key="24" sce:direction="out"/>
   </datamodel>
 </scxml>

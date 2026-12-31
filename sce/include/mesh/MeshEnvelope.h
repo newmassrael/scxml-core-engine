@@ -118,6 +118,15 @@ struct MeshEnvelope {
     /// not open.
     std::optional<std::string> instance;
 
+    /// Whom the sender quotes (CBOR keys 23 and 24; docs/adr/0194, the
+    /// amendment of 2026-12-27, A1): the principal a machine that judged a
+    /// caller's credential itself asks for. The subject is the principal's
+    /// name as its issuer wrote it, at most 256 bytes on the wire, and the
+    /// issuer at most 1024; with no issuer the subject is the name of a kind
+    /// of one principal. Absent on an envelope that quotes nobody.
+    std::optional<std::string> quoted_subject;
+    std::optional<std::string> quoted_issuer;
+
     bool operator==(const MeshEnvelope &other) const noexcept {
         return id == other.id && source == other.source && type == other.type && pattern == other.pattern &&
                datacontenttype == other.datacontenttype && data == other.data && subject == other.subject &&
@@ -127,7 +136,8 @@ struct MeshEnvelope {
                routing_id == other.routing_id && parallel_id == other.parallel_id && region_id == other.region_id &&
                child_session_id == other.child_session_id && causal_epoch == other.causal_epoch &&
                causal_vector == other.causal_vector && causal_partner == other.causal_partner &&
-               instance == other.instance;
+               instance == other.instance && quoted_subject == other.quoted_subject &&
+               quoted_issuer == other.quoted_issuer;
     }
 };
 

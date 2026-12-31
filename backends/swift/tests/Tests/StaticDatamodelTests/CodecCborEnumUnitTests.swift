@@ -129,6 +129,27 @@ final class CodecCborEnumUnitTests: XCTestCase {
         XCTAssertThrowsError(try Envelope.decode(&past))
     }
 
+    /// docs/adr/0194, the amendment of 2026-12-27, A1: whom an envelope quotes is keys 23 and 24, the subject
+    /// and its issuer, after every other entry, and absent from an envelope that quotes nobody. Red if a key or
+    /// a bound moves, or an absent half is written.
+    func testAQuoteIsKeys23And24AndAbsentFromEveryOtherEnvelope() throws {
+        var value = sample()
+        value.quoted_subject = "7"
+        value.quoted_issuer = "https://id.example"
+        var quoting = BytesSink()
+        try value.encode(into: &quoting)
+        XCTAssertEqual(quoting.bytes, map(required() + [(23, text("7")), (24, text("https://id.example"))]))
+        var cursor = SceCursor(quoting.bytes)
+        XCTAssertEqual(try Envelope.decode(&cursor), value)
+
+        for (key, bound) in [(UInt64(23), 256), (UInt64(24), 1024)] {
+            var longest = SceCursor(map(required() + [(key, text(String(repeating: "x", count: bound)))]))
+            XCTAssertNoThrow(try Envelope.decode(&longest))
+            var past = SceCursor(map(required() + [(key, text(String(repeating: "x", count: bound + 1)))]))
+            XCTAssertThrowsError(try Envelope.decode(&past))
+        }
+    }
+
     func testADecodeTakesWhatAnEncodeWrote() throws {
         var value = sample()
         value.rpc_status = .unavailable

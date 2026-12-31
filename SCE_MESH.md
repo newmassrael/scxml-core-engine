@@ -2718,6 +2718,8 @@ CBOR map integer keys (wire-stable):
 | 20 | causal_vector | no | array of at most 64 maps `{hi, lo, seq}` — the sender's own entry first, then its delivered vector; §10.12 |
 | 21 | instance | no | string of 1 to 64 characters of `A-Z a-z 0-9 . _ -` — which instance of an open machine sends (`instances: open`, docs/adr/0113, D1); absent when the sending machine is not open |
 | 22 | causal_partner | no | 16 bytes — the replica a `causalVector` names as its repair partner, the one member that answers it; §10.12 |
+| 23 | quoted_subject | no | string of at most 256 bytes — whom the sender quotes, by the name their issuer gives them, or, with no key 24, the name of a kind of one principal; ADR 0194, A1 |
+| 24 | quoted_issuer | no | string of at most 1024 bytes — the issuer that vouches for the one key 23 names; never without key 23 |
 
 Unknown integer keys MUST be skipped by readers. New fields use unused integers; never reuse.
 
@@ -2728,6 +2730,8 @@ Pattern value 23 is `CausalVector`, the one control message of a causal route (�
 Pattern value 24 is `SendRefused` (added by ADR 0116, "Amendment of 2026-12-25"): on a store binding, the session an envelope was sent to tells the session that sent it that it refused it (§10.11, "On a store binding"). Key 7 (`correlation_id`) is the refused envelope's id, key 6 (`subject`) its send id when it carried one, key 2 (`type`) its event, key 10 (`rpc_status`) the class of the refusal and key 11 (`rpc_error_message`) why; `datacontenttype` is `None` and `data` empty. The receiving session raises row 21 of §16.7 for it and never the event it names. A core drops one that arrives on any other binding, of which it is no message.
 
 Key 21 is the second axis of a sender's identity on a binding to an open machine (docs/adr/0113, D1): `source` stays the machine's name and `instance` is the one of its copies that sends. `sce:std/mesh/envelope` declares it and every generated codec holds it to its bound. The Rust host core writes and reads it on both sides of the binding; the C++ `MeshEnvelope` holds it as `instance`, which the generated C++ router of an instance writes on every envelope it sends (amended by ADR 0181, decisions D1 and D8). Every other core writes none and skips one it reads, and its build refuses a deployment that declares an open machine (`mesh/codegen-open-instances-unsupported`).
+
+Keys 23 and 24 are a **quote** (added by ADR 0194, the amendment of 2026-12-27, A1; ADR 0116, decision D4): a machine that judged a caller's credential itself, a gate, asks for a principal its receiver never met. The quote stands beside `source` and `instance` and replaces neither: the request is the gate's, for the one it quotes. It is a part of the envelope, so under the `key` authenticator the signature of the sending instance covers it (§22.9). A receiver takes one only for what its deployment lets the sending machine quote for, and refuses any other envelope that carries either key. `sce:std/mesh/envelope` declares both, and every generated codec and the C++ `MeshEnvelope` hold them; the Rust host core is the one that writes and reads them.
 
 **The link frame.** On a link of version `framed` of the WebSocket and HTTPS bindings (§18.2, §22.2) an envelope travels inside a link frame, `sce:std/mesh/link_frame`, a CBOR map of its own that every host core generates from the one document, as it generates the envelope. Its keys are wire-stable as the envelope's are:
 
