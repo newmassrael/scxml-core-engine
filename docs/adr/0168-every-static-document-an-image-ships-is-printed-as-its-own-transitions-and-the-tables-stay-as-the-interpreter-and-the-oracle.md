@@ -8,7 +8,8 @@
 - Date: 2026-11-29
 - Amended by: ADR 0172 (D5 and D6, accepted 2026-12-21): decision 2 and "Order of the changes" step 6. Stage 2's
   compiled form reads a statechart's inputs and the turn's instant, `_x.now_ms`, from the sample the turn takes as it
-  opens, as the table form does, and keeps the table form's host interface for time.
+  opens, as the table form does, and keeps the table form's host interface for time. ADR 0252 (accepted 2026-12-31): a
+  Rust machine of the compiled class whose state at rest is made of small values is put down as `<Machine>Held`.
 - Supersedes: ADR 0159 (Rejected 2026-11-29). Its prototype (the effect plan, `CompiledRun`, the compiled template,
   both differential tests) is taken by cherry-pick, so each change keeps its `Change-Id`.
 - Amends: ADR 0064 decision 6 (as ADR 0159 proposed it: a document's class, a fact of the document, decides which

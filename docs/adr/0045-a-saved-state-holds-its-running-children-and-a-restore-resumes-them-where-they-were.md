@@ -3,6 +3,8 @@
 - Status: Accepted (2026-10-20); steps 1 and 2 done (two ids of step 2 land with steps 3 to 5,
   see its "Where it stands"), step 3 in progress (see its "Where it stands")
 - Date: 2026-10-20
+- Amended by: ADR 0252 (D2, accepted 2026-12-31): "Questions the owner answered" 2. A compiled Rust machine taken up
+  at rest has no session id, since no document of that class reads one
 - Scope: docs/SCE_ACCEPTED_SUBSET.md §2.15 ("Saving and restoring", "Running invocations",
   "Child sessions", the scenario format); `schemas/sce-saved-state.v1.schema.json` and a new
   `schemas/sce-saved-state.v2.schema.json`; SCE_WIRE_CONTRACTS.md (the saved-state row);
