@@ -176,6 +176,7 @@ parse_properties published_values_invariant_properties.scxml published_values_ex
 parse_properties open_shape_properties.scxml open_shape_exploration.scxml 0
 parse_properties open_shape_partial_properties.scxml open_shape_partial_exploration.scxml 0
 parse_properties view_pages_properties.scxml view_pages_exploration.scxml 0
+parse_properties kind_desk_properties.scxml kind_desk_exploration.scxml 0
 parse_properties listen_properties.scxml listen_exploration.scxml 0
 parse_properties listen_lost_properties.scxml listen_lost_exploration.scxml 0
 parse_properties listen_ended_properties.scxml listen_exploration.scxml 0

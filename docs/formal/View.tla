@@ -26,7 +26,10 @@
 (*                  right side keeps the joined rows after the join        *)
 (*   JoinOnViewers  a join meets one viewer's rows with that viewer's,     *)
 (*                  else with the rows of every viewer kept                *)
-(* Viewers is the set of the viewers kept, each an identity.               *)
+(* Viewers is the set of the viewers kept, each an integer: the identity   *)
+(* itself, or the number of a kind and an identity, which the operator     *)
+(* View_<id>_Who a model writes beside a view's plan gives the principal   *)
+(* of (docs/adr/0194, the amendment of 2026-12-27, A2).                    *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets
 
@@ -367,15 +370,19 @@ VwThrough(tuples, r, ot, rel, then) ==
     UNION {{<<t.oid, q[2]>> : q \in {q \in VwHeld(r, t.st, then) : q[1] = t.sid}}
            : t \in {t \in VwRange(tuples) : t.ot = ot /\ t.rel = rel /\ t.sr = VwEmptyText}}
 
-\* Whether the principal of the type vt and the identity v, or everyone, stands
-\* in the relation rel to the object of the type ot whose identity is object.
-VwStands(r, vt, v, ot, object, rel) ==
-    \/ <<object, <<vt, VwInt(v)>> >> \in VwHeld(r, ot, rel)
+\* Whether the principal who, a type and an identity, or everyone, stands in the
+\* relation rel to the object of the type ot whose identity is object.
+VwPrincipalStands(r, who, ot, object, rel) ==
+    \/ <<object, who>> \in VwHeld(r, ot, rel)
     \/ <<object, VwEveryone>> \in VwHeld(r, ot, rel)
 
-\* The objects of the type ot the principal of the type vt and the identity v,
-\* or everyone, stands in the relation rel to.
-VwStoodIn(r, vt, v, ot, rel) ==
-    {p[1] : p \in {p \in VwHeld(r, ot, rel) : p[2] \in {<<vt, VwInt(v)>>, VwEveryone}}}
+\* The objects of the type ot the principal who, or everyone, stands in the
+\* relation rel to.
+VwPrincipalStoodIn(r, who, ot, rel) ==
+    {p[1] : p \in {p \in VwHeld(r, ot, rel) : p[2] \in {who, VwEveryone}}}
+
+\* The two, of the principal of the type vt whose identity is the integer v.
+VwStands(r, vt, v, ot, object, rel) == VwPrincipalStands(r, <<vt, VwInt(v)>>, ot, object, rel)
+VwStoodIn(r, vt, v, ot, rel) == VwPrincipalStoodIn(r, <<vt, VwInt(v)>>, ot, rel)
 
 =============================================================================

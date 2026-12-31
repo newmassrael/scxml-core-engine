@@ -812,6 +812,9 @@ pub const NONINTERFERENCE_FORM: &str = "noninterference";
 /// keeps (docs/adr/0151, step 4 of its order).
 const PROP_VIEWERS: &str = "PropViewers";
 
+/// The operator that is the texts the viewers of a self-composition are named by.
+const PROP_VIEWER_TEXTS: &str = "PropViewerTexts";
+
 /// The self-composition a statement of two runs is judged on (docs/adr/0151,
 /// D7 and D10): the self-composed module of the machine, and the module that
 /// extends it with the properties' environment, which every such run checks.
@@ -1587,6 +1590,13 @@ impl PropertiesModule {
         text.push_str(&self.constants());
         for part in super::view_model::PARTS {
             text.push_str(&format!("    {part} = TRUE\n"));
+        }
+        let views = &self.machine.tables.views;
+        if views.iter().any(|(_, view)| view.names_texts()) {
+            text.push_str(&format!(
+                "    {} <- {PROP_VIEWER_TEXTS}\n",
+                super::view_model::VIEWER_TEXTS
+            ));
         }
         text.push_str(&format!(
             "    {} <- {PROP_VIEWERS}\nINVARIANTS\n    {invariant}\n    {}\nCHECK_DEADLOCK FALSE\n",
@@ -2379,7 +2389,7 @@ fn write_as(
             properties: &properties_label,
             outside: &outside_values(&exploration.outside, &machine.tables.outside),
             most: (!properties.arrives_settled).then_some(exploration.most.unwrap_or(0)),
-            viewers: &viewers(&exploration.payloads, &machine.tables.literals),
+            viewers: &Kept::of(&exploration.payloads, &machine.tables),
         });
         Composed {
             module: written,
@@ -2775,7 +2785,7 @@ struct ComposedEnvironment<'a> {
     outside: &'a [String],
     /// The most events that come from outside, where they are counted.
     most: Option<u32>,
-    viewers: &'a [i64],
+    viewers: &'a Kept,
 }
 
 /// The module that extends the self-composed module with the environment of
@@ -2783,7 +2793,21 @@ struct ComposedEnvironment<'a> {
 /// come from outside, the most that come where they are counted, and the
 /// viewers kept.
 fn composed_environment(parts: &ComposedEnvironment<'_>) -> String {
-    let viewers: Vec<String> = parts.viewers.iter().map(i64::to_string).collect();
+    let viewers: Vec<String> = parts.viewers.numbers.iter().map(i128::to_string).collect();
+    let texts = parts
+        .viewers
+        .texts
+        .as_ref()
+        .map(|texts| {
+            let points: Vec<String> = texts.iter().map(|t| static_terms::code_points(t)).collect();
+            format!(
+                "\\* The texts a viewer may be named by, every text the machine may hold: a\n\
+                 \\* viewer whose number tells no place here is named by one it never meets.\n\
+                 {PROP_VIEWER_TEXTS} == << {} >>\n",
+                points.join(", ")
+            )
+        })
+        .unwrap_or_default();
     let most = parts
         .most
         .map(|most| format!("PropMaxOutside == {most}\n"))
@@ -2798,6 +2822,7 @@ fn composed_environment(parts: &ComposedEnvironment<'_>) -> String {
          EXTENDS {composed}\n\n\
          PropOutside == {{{outside}}}\n\
          {most}\
+         {texts}\
          {PROP_VIEWERS} == {{{viewers}}}\n\
          ====\n",
         module = parts.module,
@@ -2808,54 +2833,96 @@ fn composed_environment(parts: &ComposedEnvironment<'_>) -> String {
     )
 }
 
-/// The viewers a self-composition keeps (docs/adr/0151, step 4 of its order):
-/// every integer the exploration names in the data of an event from outside
-/// and every integer literal of the machine (`literals`), since an identity
-/// enters the machine through the data its events carry or through a literal
-/// it writes, and the least integer from 0 named in neither, which stands for
-/// every identity the machine never meets: a run compares identities for
-/// equality alone, so one it never meets reads as any other it never meets.
-/// In ascending order.
-fn viewers(
-    payloads: &[crate::forge::model::ExploredValues],
-    literals: &BTreeSet<i128>,
-) -> Vec<i64> {
-    fn integers(value: &serde_json::Value, into: &mut BTreeSet<i64>) {
-        match value {
-            serde_json::Value::Number(number) => {
-                if let Some(number) = number.as_i64() {
-                    into.insert(number);
+/// The viewers a self-composition keeps (docs/adr/0151, step 4 of its order), as
+/// [`super::view_model::Numbered`] numbers them. An identity enters the machine
+/// through the data its events carry or through a literal it writes, so those
+/// kept are every integer, or every text, named in either, and one named in
+/// neither, which stands for every identity the machine never meets: a run
+/// compares identities for equality alone, so one it never meets reads as any
+/// other it never meets. Each is kept once for each kind of a view whose viewer
+/// is a principal of several. An identity the machine computes of others, by a
+/// sum or by a join of texts, is kept only where it is one of these.
+#[derive(Debug, PartialEq, Eq)]
+struct Kept {
+    /// The number of each viewer, in ascending order.
+    numbers: BTreeSet<i128>,
+    /// The texts a viewer is named by, in the order of their places; `None` where
+    /// no view names one by a text.
+    texts: Option<Vec<String>>,
+}
+
+impl Kept {
+    fn of(
+        payloads: &[crate::forge::model::ExploredValues],
+        tables: &document_model::ModelTables,
+    ) -> Self {
+        let mut integers = tables.literals.clone();
+        for explored in payloads {
+            for written in &explored.values {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(written) {
+                    integers_of(&value, &mut integers);
                 }
-            }
-            serde_json::Value::Array(items) => {
-                for item in items {
-                    integers(item, into);
-                }
-            }
-            serde_json::Value::Object(fields) => {
-                for field in fields.values() {
-                    integers(field, into);
-                }
-            }
-            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::String(_) => {
             }
         }
-    }
-    let mut named: BTreeSet<i64> = literals
-        .iter()
-        .filter_map(|literal| i64::try_from(*literal).ok())
-        .collect();
-    for explored in payloads {
-        for written in &explored.values {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(written) {
-                integers(&value, &mut named);
+        if let Some(unnamed) = (0..).find(|identity| !integers.contains(identity)) {
+            integers.insert(unnamed);
+        }
+        let mut forms: BTreeSet<super::view_model::Numbered> = tables
+            .views
+            .iter()
+            .filter_map(|(_, view)| view.numbered)
+            .collect();
+        if forms.is_empty() {
+            // A view that asks no relation of its viewer reads alike for each.
+            forms.insert(super::view_model::Numbered {
+                kinds: 1,
+                texts: false,
+            });
+        }
+        let texts = forms
+            .iter()
+            .any(|form| form.texts)
+            .then(|| tables.texts.iter().cloned().collect::<Vec<String>>());
+        let mut numbers = BTreeSet::new();
+        for form in forms {
+            let identities: Vec<i128> = match &texts {
+                // The places from 1, and 0, which is no place.
+                Some(texts) if form.texts => (0..).take(texts.len() + 1).collect(),
+                Some(_) | None => integers.iter().copied().collect(),
+            };
+            for kind in (0i128..).take(form.kinds) {
+                numbers.extend(
+                    identities
+                        .iter()
+                        .map(|identity| identity * form.kinds as i128 + kind),
+                );
             }
         }
+        Self { numbers, texts }
     }
-    if let Some(unnamed) = (0..).find(|identity| !named.contains(identity)) {
-        named.insert(unnamed);
+}
+
+/// Each integer of `value`, at any depth of it, added to `into`.
+fn integers_of(value: &serde_json::Value, into: &mut BTreeSet<i128>) {
+    match value {
+        serde_json::Value::Number(number) => into.extend(
+            number
+                .as_i64()
+                .map(i128::from)
+                .or_else(|| number.as_u64().map(i128::from)),
+        ),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                integers_of(item, into);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for field in fields.values() {
+                integers_of(field, into);
+            }
+        }
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::String(_) => {}
     }
-    named.into_iter().collect()
 }
 
 /// What the properties module owes the machine's delayed sends: `TimeGoesOn`,
@@ -7020,12 +7087,47 @@ mod tests {
         }
     }
 
+    /// docs/adr/0194, A2: a view whose viewer is a principal of two kinds, named by
+    /// a text, is judged for each text the machine may hold and one it never
+    /// meets, of each kind. Turns red if the run is not given the texts, if one
+    /// the machine holds is not among them, or if a viewer of a kind is left out.
+    #[test]
+    fn a_view_of_principals_is_judged_for_each_kind_of_each_text() {
+        let written = written_of("kind_desk_properties.scxml", "kind_desk_exploration.scxml");
+        let texts = &written.machine.tables.texts;
+        for held in ["7", "a", "b", "user", "license"] {
+            assert!(texts.contains(held), "{held} is not in {texts:?}");
+        }
+        let composed = written.composed.as_ref().expect("a self-composition");
+        let points: Vec<String> = texts
+            .iter()
+            .map(|text| static_terms::code_points(text))
+            .collect();
+        let viewers: Vec<String> = (0..2 * (texts.len() + 1)).map(|v| v.to_string()).collect();
+        for stated in [
+            format!("PropViewerTexts == << {} >>\n", points.join(", ")),
+            format!("PropViewers == {{{}}}\n", viewers.join(", ")),
+        ] {
+            assert!(
+                composed.text.contains(&stated),
+                "missing {stated:?} in\n{}",
+                composed.text
+            );
+        }
+        let run = written.composed_config("ViewNoninterference_desk");
+        assert!(
+            run.contains("    ViewerTexts <- PropViewerTexts\n    Viewers <- PropViewers\n"),
+            "{run}"
+        );
+    }
+
     /// docs/adr/0151, step 4 of its order: the viewers of a self-composition
     /// are every integer the exploration names in an event's data, at any
     /// depth of it, and every literal of the machine, with the least integer
     /// from 0 named in neither. Turns red if a nested integer, a literal or
-    /// the identity no one names is lost, or if a text or a boolean is read
-    /// as an identity.
+    /// the identity no one names is lost, if a text or a boolean is read as an
+    /// integer, if a viewer is kept for one kind of several, or if a view whose
+    /// viewers a text names is judged of none of the machine's texts.
     #[test]
     fn the_viewers_are_the_identities_named_and_one_never_met() {
         let payloads = [crate::forge::model::ExploredValues {
@@ -7035,11 +7137,52 @@ mod tests {
             ],
             line: None,
         }];
+        let tables = |literals: &[i128], forms: &[(usize, bool)]| document_model::ModelTables {
+            literals: literals.iter().copied().collect(),
+            texts: ["ann", "bo"].map(str::to_string).into(),
+            views: forms
+                .iter()
+                .map(|(kinds, texts)| {
+                    let translated = super::super::view_model::Translated {
+                        numbered: Some(super::super::view_model::Numbered {
+                            kinds: *kinds,
+                            texts: *texts,
+                        }),
+                        ..Default::default()
+                    };
+                    ("held".to_string(), translated)
+                })
+                .collect(),
+            ..document_model::ModelTables::default()
+        };
+        let kept = |numbers: &[i128], texts: Option<&[&str]>| Kept {
+            numbers: numbers.iter().copied().collect(),
+            texts: texts.map(|texts| texts.iter().map(|text| text.to_string()).collect()),
+        };
         assert_eq!(
-            viewers(&payloads, &BTreeSet::from([0, 1])),
-            [0, 1, 2, 3, 5, 7]
+            Kept::of(&payloads, &tables(&[0, 1], &[(1, false)])),
+            kept(&[0, 1, 2, 3, 5, 7], None)
         );
-        assert_eq!(viewers(&[], &BTreeSet::new()), [0]);
+        assert_eq!(
+            Kept::of(&[], &tables(&[], &[])),
+            kept(&[0], None),
+            "one viewer of a view that asks no relation"
+        );
+        // Each identity once for each kind: 1 and the unnamed 0, of two kinds.
+        assert_eq!(
+            Kept::of(&[], &tables(&[1], &[(2, false)])),
+            kept(&[0, 1, 2, 3], None)
+        );
+        // The place 0 is the text never met, whatever the texts are.
+        assert_eq!(
+            Kept::of(&payloads, &tables(&[0, 1], &[(1, true)])),
+            kept(&[0, 1, 2], Some(&["ann", "bo"]))
+        );
+        // Two views of two forms are judged for the viewers of both.
+        assert_eq!(
+            Kept::of(&[], &tables(&[40], &[(2, true), (1, false)])),
+            kept(&[0, 1, 2, 3, 4, 5, 40], Some(&["ann", "bo"]))
+        );
     }
 
     /// docs/adr/0214, D9: judged alone as a machine of a deployment, a

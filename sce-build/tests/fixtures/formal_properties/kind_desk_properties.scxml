@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, A2: what the desk promises of what each principal reads.
+     KINDS-1, the desk's value for a user or a license is the same whatever is in
+     the tables that principal may not read. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="kind_desk_properties">
+  <sce:machine src="kind_desk.scxml"/>
+  <sce:guarantee>
+    <sce:noninterference req="KINDS-1" view="Desk"/>
+  </sce:guarantee>
+</scxml>

@@ -737,6 +737,12 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     that brought no credential. The server's own word of who asks is a proof, a proof has an issuer, and none makes one
     of nobody, so the kind would never be read: a view that names it is listed for the gates that quote it. A person
     whose issuer is none of `kinds:` is answered `no-viewer`, as one who acts for nobody is.
+55. **A viewer of the model is a kind and an identity, told by one number.** The model asked every relation of the integer
+    a viewer was, so where a text names a viewer no tuple was ever of it, and the statement of two runs held of nothing a
+    viewer reads. A number is now a kind and an identity, a text by its place among those the machine may hold and one
+    it never meets, and a view of one kind whose identities are integers is judged as it was. The kinds and the texts
+    multiply the viewers a run goes through: `kind_desk` has two for each text its document writes. An identity a machine
+    computes, by a sum or by a join of texts, is judged only where it is one of those kept, as it was before.
 
 ## Measured
 

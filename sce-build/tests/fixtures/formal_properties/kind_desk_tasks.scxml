@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, A2: every task of the desk, each with the title of its
+     project where the viewer, a user or a license, may read the project, and
+     absent where it may not: view_desk_tasks for a principal of two kinds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="kind_desk_tasks">
+  <sce:import kind="event-schema" src="kind_desk_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="view_desk_project.scxml" as="Project"/>
+  <sce:import kind="event-schema" src="view_desk_row.scxml" as="Row"/>
+  <sce:import kind="view" src="kind_desk_access.scxml" as="Access"/>
+  <sce:viewer of="principal" kinds="user license"/>
+  <sce:table name="tasks" type="map&lt;uint8, record:Task&gt;[kinds_tasks=1]" public="true"/>
+  <sce:table name="projects" type="map&lt;string[4], record:Project&gt;[kinds_projects=2]">
+    <sce:visible relations="Access" relation="viewer" object="key"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:join table="projects" as="p" on="p.key === t.row.project" kind="left"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+      <sce:field name="project" expr="p.row.title"/>
+    </sce:select>
+    <sce:order by="task asc"/>
+  </sce:query>
+  <sce:result type="record:Row" key="task" bound="kinds_rows=1"/>
+</scxml>

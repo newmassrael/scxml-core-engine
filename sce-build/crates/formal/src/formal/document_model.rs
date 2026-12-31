@@ -1145,6 +1145,7 @@ pub(super) fn write_gathering(
     }
     if writer.refusals.is_empty() {
         let facts = Facts::of(&writer);
+        writer.values.texts.clone_from(&writer.texts);
         let mut gathered = std::mem::take(&mut writer.forms);
         gathered.texts.extend(std::mem::take(&mut writer.texts));
         gathered.joins |= writer.joins;
@@ -2513,6 +2514,11 @@ pub struct ModelTables {
     /// from these and from the exploration's values (docs/adr/0151, step 4 of
     /// its order).
     pub literals: BTreeSet<i128>,
+    /// Each text the machine may hold: the literals of its expressions and of the
+    /// algorithms it calls, the texts the exploration gives it, and what a normal
+    /// form answers of them. A self-composition of a view whose viewers a text
+    /// names draws them from these.
+    pub texts: BTreeSet<String>,
     /// Each member of a JSON object of no schema an expression of a
     /// `sce-static` document reads, and each such object the exploration gives
     /// the machine: a judgement says which shapes of a member read none of

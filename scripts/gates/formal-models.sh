@@ -544,6 +544,10 @@ if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
     # any project it names, is the same whatever it may not read.
     judge_properties view_pages_properties.scxml view_pages_exploration.scxml 0 \
         "every property holds as judged"
+    # docs/adr/0194, A2: what a user or a license reads is the same whatever that
+    # kind of principal may not read, though one of the other kind has its identity.
+    judge_properties kind_desk_properties.scxml kind_desk_exploration.scxml 0 \
+        "every property holds as judged"
     # docs/adr/0115, D16: invariants of the locker's own state, read of a
     # <data> it publishes to no one, judged apart from its guarantee.
     judge_properties published_values_invariant_properties.scxml published_values_exploration.scxml 0 \

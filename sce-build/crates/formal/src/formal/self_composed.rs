@@ -161,6 +161,12 @@ fn text(model: &DocumentModel, module: &str, document: &str) -> String {
         super::view_model::MODULE.0,
         second.join(", ")
     ));
+    if tables.views.iter().any(|(_, view)| view.names_texts()) {
+        text.push_str(&format!(
+            "CONSTANT\n    \\* the texts a viewer may be named by, each by its place\n    {}\n\n",
+            super::view_model::VIEWER_TEXTS
+        ));
+    }
     let substitutions: Vec<String> = FLAT_VARIABLES
         .iter()
         .zip(&second)
@@ -430,6 +436,126 @@ mod tests {
             "{}",
             composed.text
         );
+    }
+
+    /// The model of the fixture `kind_desk.scxml` with each text of `changes` in
+    /// it, and in the documents it reads, replaced by what stands beside it.
+    fn kinds_with(changes: &[(&str, &str)]) -> Result<DocumentModel, FormalError> {
+        let from = Path::new(crate::PACKAGE_DIR).join("tests/fixtures/formal_properties");
+        let dir = tempfile::tempdir().expect("a temp dir");
+        for name in [
+            "kind_desk",
+            "kind_desk_access",
+            "kind_desk_task",
+            "kind_desk_tasks",
+            "kind_desk_tuple",
+            "view_desk_project",
+            "view_desk_row",
+        ] {
+            let file = format!("{name}.scxml");
+            let mut text = std::fs::read_to_string(from.join(&file)).expect("a fixture");
+            for (written, instead) in changes {
+                text = text.replace(written, instead);
+            }
+            std::fs::write(dir.path().join(&file), text).expect("a copy");
+        }
+        let shown = dir.path().join("kind_desk.scxml");
+        let shown = shown.to_string_lossy();
+        let model = document_model::read_document(&shown, Reading::default())
+            .expect("the document is read with its imports");
+        document_model::write(
+            &model,
+            &shown,
+            Options {
+                events: &["setup".to_string()],
+                ..Options::default()
+            },
+        )
+    }
+
+    /// docs/adr/0194, A2: a viewer is told apart by its kind and its identity, so
+    /// the model asks a relation of both. A number is a kind and an identity, an
+    /// identity that is a text is a place in the texts the module is given, and a
+    /// view of one kind whose identities are integers has them for its numbers.
+    /// Turns red if a principal's kind is read as another's, if a text is compared
+    /// as the integer that numbers it, or if the texts are left undeclared.
+    #[test]
+    fn a_viewer_of_the_model_is_a_kind_and_an_identity() {
+        let declared = "CONSTANT\n    \\* the texts a viewer may be named by, each by its \
+                        place\n    ViewerTexts\n\n";
+        let (user, license) = (text_of("user"), text_of("license"));
+        let person = text_of("person");
+        let two = format!("(CASE v % 2 = 0 -> {license} [] v % 2 = 1 -> {user})");
+        let by_texts = |place: &str| {
+            format!(
+                "(IF {place} \\in DOMAIN ViewerTexts THEN VwText(ViewerTexts[{place}]) ELSE \
+                 VwAbsent)"
+            )
+        };
+        let integers = [
+            ("string[4]", "uint8"),
+            ("'7'", "7"),
+            ("'a'", "1"),
+            ("'b'", "2"),
+            ("optional&lt;uint8&gt;", "optional&lt;string[4]&gt;"),
+            (
+                "id=\"title\" sce:type=\"uint8\"",
+                "id=\"title\" sce:type=\"string[4]\"",
+            ),
+        ];
+        let of_a_person = ("of=\"principal\" kinds=\"user license\"", "of=\"person\"");
+        let whose = |changes: &[(&str, &str)]| {
+            let model = kinds_with(changes).expect("the desk's model");
+            let composed = write(&model, "kind_desk.scxml").expect("a self-composition");
+            let (_, view) = model.tables.views[0].clone();
+            (view, composed.text)
+        };
+        for (changes, who, numbered) in [
+            (
+                Vec::new(),
+                format!("<<{two}, {}>>", by_texts("(v \\div 2)")),
+                (2, true),
+            ),
+            (
+                integers.to_vec(),
+                format!("<<{two}, VwInt((v \\div 2))>>"),
+                (2, false),
+            ),
+            (
+                vec![of_a_person],
+                format!("<<{person}, {}>>", by_texts("v")),
+                (1, true),
+            ),
+        ] {
+            let (view, composed) = whose(&changes);
+            for written in [
+                format!("View_desk_Who(v) == {who}\n"),
+                "VwPrincipalStands(der, View_desk_Who(v), ".to_string(),
+                "VwPrincipalStoodIn(View_desk_Access_Derived(d), View_desk_Who(v), ".to_string(),
+            ] {
+                assert!(
+                    view.text.contains(&written),
+                    "missing {written:?} in\n{}",
+                    view.text
+                );
+            }
+            let (kinds, texts) = numbered;
+            assert_eq!(
+                view.numbered,
+                Some(super::super::view_model::Numbered { kinds, texts })
+            );
+            assert_eq!(composed.contains(declared), texts, "{composed}");
+        }
+        let mut one = integers.to_vec();
+        one.push(of_a_person);
+        let (view, composed) = whose(&one);
+        assert!(!view.text.contains("View_desk_Who"), "{}", view.text);
+        assert!(
+            view.text.contains(&format!("VwStands(der, {person}, v, ")),
+            "{}",
+            view.text
+        );
+        assert!(!composed.contains("ViewerTexts"), "{composed}");
     }
 
     /// A text as View.tla holds it.

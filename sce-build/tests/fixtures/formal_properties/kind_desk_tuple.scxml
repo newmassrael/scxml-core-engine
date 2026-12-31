@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A relation tuple of the desk of docs/adr/0194, A2, whose object and subject
+     are named by a text. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="kind_desk_tuple"
+       sce:event-name="kinds.tuple">
+  <datamodel>
+    <data id="object_type" sce:type="string[8]" sce:direction="in"/>
+    <data id="object_id" sce:type="string[4]" sce:direction="in"/>
+    <data id="relation" sce:type="string[8]" sce:direction="in"/>
+    <data id="subject_type" sce:type="string[8]" sce:direction="in"/>
+    <data id="subject_id" sce:type="string[4]" sce:direction="in"/>
+    <data id="subject_relation" sce:type="string[8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

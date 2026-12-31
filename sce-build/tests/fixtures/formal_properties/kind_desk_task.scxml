@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A task of the desk of docs/adr/0194, A2: the project it is of. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="kind_desk_task"
+       sce:event-name="kinds.task">
+  <datamodel>
+    <data id="project" sce:type="string[4]" sce:direction="in"/>
+  </datamodel>
+</scxml>
