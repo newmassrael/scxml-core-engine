@@ -56994,11 +56994,8 @@ fn render_algorithm(
             | Language::C11
             | Language::Swift,
         ) if declared_return.is_some_and(|ty| ty.decimal().is_some()) => declared_return
-            .and_then(|ty| {
-                Some(
-                    decimal_type_name(lang, ty)
-                        .ok_or_else(|| decimal_unspelled(lang, "return", ty)),
-                )
+            .map(|ty| {
+                decimal_type_name(lang, ty).ok_or_else(|| decimal_unspelled(lang, "return", ty))
             })
             .expect("guarded by the arm")?,
         // The text is written into the caller's `SceString<M>` (docs/adr/0184,

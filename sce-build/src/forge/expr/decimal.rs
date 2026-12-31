@@ -1004,7 +1004,7 @@ fn holds(place: DecimalType, coefficient: i128, ty: DecimalType) -> bool {
             .is_some_and(|aligned| aligned <= largest)
     } else {
         let dropped = ten_to(ty.scale() - place.scale());
-        magnitude % dropped == 0 && magnitude / dropped <= largest
+        magnitude.is_multiple_of(dropped) && magnitude / dropped <= largest
     }
 }
 
