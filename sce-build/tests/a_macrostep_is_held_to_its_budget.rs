@@ -793,6 +793,145 @@ fn a_dear_internal_microstep_is_counted_for_each_microstep_after_the_first() {
     }
 }
 
+/// A machine whose states are `states`, which keeps `frame`, 16 bytes long,
+/// and `repeated`, and calls `pairs_budgeted` as `Pairs`.
+fn moving(name: &str, initial: &str, states: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="{initial}" datamodel="sce-static" name="{name}">
+  <sce:import kind="algorithm" src="pairs_budgeted.scxml" as="Pairs"/>
+  <datamodel>
+    <data id="frame" sce:type="bytes[16]" expr="''"/>
+    <data id="repeated" sce:type="bool" expr="false"/>
+  </datamodel>
+{states}
+</scxml>
+"#
+    )
+}
+
+/// A state a macrostep passes through and does not come back to runs its entry
+/// and its exit once, however many microsteps the macrostep takes: both calls
+/// (1849 each) stand in `once`, and neither in what each later microstep costs.
+/// Red where a later microstep is charged the blocks of every state.
+#[test]
+fn a_state_that_does_not_come_back_is_counted_once_in_a_macrostep() {
+    let (_, cost) = beside_pairs(&moving(
+        "passing",
+        "a",
+        &format!(
+            r#"  <state id="a">
+    <transition event="go" target="b">
+{}
+    </transition>
+  </state>
+  <state id="b">
+    <transition target="c"/>
+  </state>
+  <state id="c">
+    <onentry>
+{CALL}
+    </onentry>
+    <onexit>
+{CALL}
+    </onexit>
+    <transition target="d"/>
+  </state>
+  <state id="d">
+    <transition event="tick" type="internal"/>
+  </state>"#,
+            raises(3)
+        ),
+    ));
+    let length = cost.length.clone().expect("a macrostep has a length");
+    assert!(length.microsteps() > 4, "{length:?}");
+    assert_eq!(valued(&cost.once), 2 * 1849);
+    assert!(valued(&cost.first) < 1849, "{}", cost.first);
+    // The selection of the two eventless transitions, and of the one on `tick`.
+    assert_eq!(valued(&cost.later), 3);
+    let term = cost.term().expect("a macrostep with a length has a term");
+    assert_eq!(
+        valued(&term),
+        valued(&cost.first) + 2 * 1849 + (length.microsteps() - 1) * 3
+    );
+    assert!(
+        cost.parts()
+            .contains(", what runs once after it at most 3698,"),
+        "{}",
+        cost.parts()
+    );
+}
+
+/// A state the internal events of one macrostep lead back to runs its entry each
+/// time, and is counted in each later microstep: `tick` moves the machine from
+/// `a` to `b` and back. Red where a state is counted once though a chain of
+/// microsteps enters it again.
+#[test]
+fn a_state_that_comes_back_is_counted_in_each_microstep() {
+    let (_, cost) = beside_pairs(&moving(
+        "returning",
+        "a",
+        &format!(
+            r#"  <state id="a">
+    <transition event="go" type="internal">
+{}
+    </transition>
+    <transition event="tick" target="b"/>
+  </state>
+  <state id="b">
+    <onentry>
+{CALL}
+    </onentry>
+    <transition event="tick" target="a"/>
+  </state>"#,
+            raises(3)
+        ),
+    ));
+    let length = cost.length.clone().expect("a macrostep has a length");
+    assert_eq!(length.microsteps(), 4, "{length:?}");
+    assert_eq!(valued(&cost.once), 0);
+    assert!(valued(&cost.later) >= 1849, "{}", cost.later);
+    let term = cost.term().expect("a macrostep with a length has a term");
+    assert!(valued(&term) >= 3 * 1849, "{term}");
+    assert!(!cost.parts().contains("once"), "{}", cost.parts());
+}
+
+/// A state comes back through a transition of a state beside it: `x` takes no
+/// event, and each `tick` the other region takes enters the `<parallel>` anew
+/// with `x` in it. Red where only what `x` itself leads to is followed.
+#[test]
+fn a_state_another_region_enters_again_is_counted_in_each_microstep() {
+    let (_, cost) = beside_pairs(&moving(
+        "beside",
+        "idle",
+        &format!(
+            r#"  <state id="idle">
+    <transition event="go" target="p">
+{}
+    </transition>
+  </state>
+  <parallel id="p">
+    <state id="r1" initial="x">
+      <state id="x">
+        <onentry>
+{CALL}
+        </onentry>
+      </state>
+    </state>
+    <state id="r2" initial="w">
+      <state id="w">
+        <transition event="tick" target="x"/>
+      </state>
+    </state>
+  </parallel>"#,
+            raises(2)
+        ),
+    ));
+    assert_eq!(valued(&cost.once), 0);
+    assert!(valued(&cost.later) >= 1849, "{}", cost.later);
+}
+
 /// The start of a machine stores its data, with no event: a frame of 4096
 /// bytes stored at its declaration is the dearest way a macrostep of a machine
 /// whose transitions do nothing starts, 4097 for the store and 1 for its

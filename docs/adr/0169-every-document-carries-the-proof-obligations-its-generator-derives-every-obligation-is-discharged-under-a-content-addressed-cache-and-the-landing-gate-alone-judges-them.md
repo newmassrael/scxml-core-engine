@@ -235,7 +235,8 @@ whatever it declares: level 0 of ADR 0115's levels.
      condition and body; a call the callee's term with the callee's bounds replaced by the arguments' (a summary per
      algorithm, composed, as cost relations compose); a recursion of ADR 0164 D8 at most its node bound of activations
      of its body; a macrostep the largest chain of microsteps the internal queue bound admits, each its exits, its
-     transitions' content and its entries.
+     transitions' content and its entries, the blocks of a state one macrostep does not come back to counted once (the
+     second amendment of 2026-12-31).
    - **The result is a polynomial** in the bounds with natural coefficients and `max`, monotone in every bound, so its
      value at a build's limits bounds every smaller input. It is an upper bound, not an estimate: worst case, never
      expected cost (an expected cost is a quantity of ADR 0119).
@@ -1843,6 +1844,54 @@ lower build, or a document that cannot be built at the higher limits.
    `sce-build/tests/a_macrostep_is_held_to_its_budget.rs` and
    `a_budget_no_build_of_these_limits_judges_is_listed_as_unjudged` in
    `sce-build/tests/a_document_lists_what_it_costs.rs`.
+
+## Amended 2026-12-31: a state's blocks are counted as often as one macrostep enters it
+
+Item 1 of the amendment of 2026-12-11 on the microsteps of a macrostep charges every microstep with `B`, every block of
+content of the machine but a transition's. A machine that answers a request by passing through a chain of states, each
+with its work in its `<onentry>`, is charged the work of all of them once for each microstep its longest macrostep could
+have, though a run enters each state once. `sce:std/scim/provider.scxml` has `L = 9 x 307 = 2763`, and its value was
+its whole work 2763 times over. Item 5 of that amendment names the slack: a later microstep is charged at the dearest,
+not the dearest the events of one macrostep can follow each other in.
+
+1. **The rule** (`sce-build/src/macrostep_cost.rs`). A macrostep costs at most `first + once + (L - 1) x later`.
+   - A microstep that takes a transition of a set `X` is charged `B(X)` in place of `B`: the entry blocks of each
+     state a transition of `X` can enter (`Tree::entered`) and the exit blocks of each state below its domain that can
+     be active with its source. The start of the machine is charged the entry blocks of its initial configuration. The
+     default transition of a `<history>` stays charged to every microstep.
+   - A state **comes back** where a chain of later microsteps can enter it once it is active
+     (`sce-build/src/macrostep_entries.rs`): from every state that can be active beside it, each eventless transition
+     and each transition that takes an event the internal queue can hold adds, where its source can be active, the
+     states it can enter, until none adds one; the state comes back where one of them can enter it.
+   - `later` charges the blocks of the states that come back, and `once` those of every other state a later microstep
+     can enter or exit, one time each.
+2. **Why it is sound.** The walk keeps every state a configuration can hold and takes none away, so what it does not
+   reach no run reaches. Let `s` not come back. Two later microsteps that enter `s` have `s` active after the first of
+   them, so the second is on a chain the walk follows from `s`: `s` would come back. Two that exit `s` have an entry of
+   `s` between them, after `s` was active: it would come back again. So the later microsteps run each entry block and
+   each exit block of `s` at most once between them. The first microstep is charged its own blocks apart, which holds an
+   entry it makes besides. A `<final>` child of the `<scxml>` element is exited as the machine ends, which is charged to
+   the microstep that enters it.
+3. **It is never above the rule it replaces**: `B(X)` is a part of `B`, and the blocks `once` and `later` charge are
+   disjoint parts of the `B` one later microstep was charged. So no document is refused that was not.
+4. **What stays coarse.** The content of a transition is charged to each later microstep that could take it, also where
+   it exits a state that does not come back: the contents of the branches of one choice summed can pass what the rule of
+   2026-12-11 charges, and the largest of them over the chains of one macrostep is a longest path this record does not
+   compute. `once` sums the states of every branch of a choice, of which a run enters one.
+5. **What it is in the literature.** The number of times a block runs is the count of the entries of its node in a graph
+   of control, bounded by one where the node lies on no cycle: the structural constraint of the implicit path
+   enumeration of a worst-case execution time (Li and Malik 1995).
+6. **The listing** has `later_once` beside `first_microstep` and `later_microstep`
+   (`schemas/sce-costs.v1.schema.json`, `pre-release`), and a refusal says it among the parts: "what runs once after it
+   at most ...".
+7. **Tests**, in `sce-build/tests/a_macrostep_is_held_to_its_budget.rs`:
+   `a_state_that_does_not_come_back_is_counted_once_in_a_macrostep`;
+   `a_state_that_comes_back_is_counted_in_each_microstep`; and
+   `a_state_another_region_enters_again_is_counted_in_each_microstep`, a state of one region of a `<parallel>` that
+   a transition of another enters anew.
+
+Source of this amendment: Li and Malik 1995 ("Performance analysis of embedded software using implicit path
+enumeration", Proceedings of the 32nd Design Automation Conference).
 
 ## Sources
 

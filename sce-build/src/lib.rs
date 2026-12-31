@@ -232,6 +232,9 @@ pub mod machine_unit;
 // What a macrostep of a statechart costs, held to the budget its document
 // declares and to its deployment's budget of a reaction (docs/adr/0169, D2).
 pub mod macrostep_cost;
+// Which states one macrostep can enter again, and what a microstep enters and
+// exits, by which the cost of a macrostep counts a state's blocks.
+mod macrostep_entries;
 // The one place a statechart's state, history and event names become
 // members of its generated code, and the refusal of a document in which two
 // of them would become the same member.

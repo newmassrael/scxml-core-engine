@@ -303,6 +303,7 @@ modules = [
     "inbox_history",
     "internal_queue_bound",
     "macrostep_cost",
+    "macrostep_entries",
     "microstep_bounds",
     "parent_send_analyzer",
     "reader_names",

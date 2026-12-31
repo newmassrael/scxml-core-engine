@@ -17,7 +17,7 @@
 //! loop says which microstep reads which transitions (docs/adr/0169, the
 //! amendment of 2026-12-11), so a macrostep costs at most
 //!
-//! `first + (L - 1) x later`
+//! `first + once + (L - 1) x later`
 //!
 //! where `later`, what each microstep after the first costs, is the larger of
 //! an eventless microstep, its selection of the eventless transitions and the
@@ -29,9 +29,12 @@
 //! ends it: an external event, its `<finalize>`, its selection of every
 //! transition that takes an event and the most `enabled` of them take; the
 //! start of the machine, its data and its first configuration; and an event a
-//! delayed `<send>` puts on the internal queue between macrosteps. Every
-//! microstep runs `blocks`, the sum of what every block of content but a
-//! transition's costs: an upper bound, never an estimate. A statement costs what the same statement of an algorithm does
+//! delayed `<send>` puts on the internal queue between macrosteps. A microstep
+//! runs besides the blocks of the states its transitions can enter and exit. A
+//! state that no chain of microsteps after the first enters again
+//! ([`crate::macrostep_entries`]) runs its blocks once among them all: `once`
+//! counts those, and `later` leaves them out. Each is an upper bound, never an
+//! estimate. A statement costs what the same statement of an algorithm does
 //! ([`crate::forge::cost_term`]), a call of an imported algorithm the
 //! callee's term read at its arguments; a `<send>` and a `<cancel>` what their
 //! contracts declare over the delayed sends pending at once, a `<log>` over the
@@ -44,6 +47,7 @@
 //! build's limits are all that leaves the macrostep with no length: it binds
 //! every build of lower ones ([`MacrostepCost::judged_at_lower_limits`]).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::bound_reading::takes;
@@ -58,6 +62,7 @@ use crate::forge::intrinsic_registry::Operation;
 use crate::forge::principal::{PRINCIPAL, QUOTED, SYSTEM_VARIABLE};
 use crate::forge::term::{Atom, Term};
 use crate::internal_queue_bound::{as_lowered, InternalEvents, MacrostepLength};
+use crate::macrostep_entries::{Entries, Touched};
 use crate::microstep_bounds::MicrostepBounds;
 use crate::model::{
     Action, BlockRole, ContentSite, DoneDataContent, Invoke, Param, SCXMLModel, Transition,
@@ -85,9 +90,13 @@ pub struct MacrostepCost {
     /// largest of the one an external event starts, the start of the machine,
     /// and one an event a delayed `<send>` puts on the internal queue starts.
     pub first: Term,
-    /// The most each microstep after the first costs: an eventless one, or one
-    /// an event the internal queue holds starts, with the selections before
-    /// it.
+    /// The most the microsteps after the first cost between them for what one
+    /// macrostep runs at most once after its first microstep: the blocks of each
+    /// state that does not come back ([`Entries`]).
+    pub once: Term,
+    /// The most each microstep after the first costs besides [`Self::once`]: an
+    /// eventless one, or one an event the internal queue holds starts, with the
+    /// selections before it.
     pub later: Term,
     /// How many microsteps a macrostep takes at most, or why that has no
     /// bound.
@@ -148,12 +157,12 @@ impl MacrostepCost {
             .declare(SYSTEM_VARIABLE, platform(model, &imports));
 
         let received = model.received_events();
-        let mut blocks = Term::zero();
+        let mut blocks = Blocks::default();
         let mut charged = Vec::new();
         let mut transitions = Vec::new();
         for block in model.content_blocks() {
             let Some(transition) = block.transition() else {
-                blocks = blocks.plus(&walk.block(block.actions()));
+                blocks.add(block.state, block.site, &walk.block(block.actions()));
                 continue;
             };
             // A transition's test and content read `_event.data` as the record
@@ -172,7 +181,7 @@ impl MacrostepCost {
             // where its state is entered, as an entry block does, and no
             // selection reads it.
             let ContentSite::Transition(index) = block.site else {
-                blocks = blocks.plus(&content);
+                blocks.add(block.state, block.site, &content);
                 continue;
             };
             transitions.push(TransitionCost {
@@ -182,6 +191,7 @@ impl MacrostepCost {
                 term: test.plus(&content),
             });
             charged.push(Charged {
+                state: block.state,
                 transition,
                 test,
                 content,
@@ -195,11 +205,11 @@ impl MacrostepCost {
         for variable in &model.variables {
             data = data.plus(&walk.initial(&variable.id, &variable.expr));
         }
-        for state in model.states.values() {
+        for (id, state) in &model.states {
             for variable in &state.datamodel {
                 let initial = walk.initial(&variable.id, &variable.expr);
                 if late {
-                    blocks = blocks.plus(&initial);
+                    blocks.enter(id, &initial);
                 } else {
                     data = data.plus(&initial);
                 }
@@ -213,22 +223,19 @@ impl MacrostepCost {
                     DoneDataContent::Expression(expr) => walk.written(expr),
                     DoneDataContent::None | DoneDataContent::InlineText(_) => Term::zero(),
                 };
-                blocks = done
-                    .params
-                    .iter()
-                    .fold(blocks.plus(&content), |sum, param| {
-                        sum.plus(
-                            &param
-                                .expr
-                                .as_deref()
-                                .map_or(Term::constant(1), |expr| walk.written(expr)),
-                        )
-                    });
+                let said = done.params.iter().fold(content, |sum, param| {
+                    sum.plus(
+                        &param
+                            .expr
+                            .as_deref()
+                            .map_or(Term::constant(1), |expr| walk.written(expr)),
+                    )
+                });
+                blocks.enter(id, &said);
             }
             for invoke in &state.invokes {
-                blocks = blocks.plus(&Term::atom(Atom::unbounded(&format!(
-                    "the start of an <invoke> of `{id}`"
-                ))));
+                let start = Atom::unbounded(&format!("the start of an <invoke> of `{id}`"));
+                blocks.enter(id, &Term::atom(start));
                 // An external event runs the <finalize> of the one invocation
                 // it came from, and is forwarded to each that asks for it.
                 if let Invoke::Scxml(info) = invoke {
@@ -242,13 +249,20 @@ impl MacrostepCost {
             }
         }
         let bounds = MicrostepBounds::of(model);
+        let events = length.as_ref().ok().map(|(_, events)| events);
+        let later: Vec<(&str, &Transition)> = charged
+            .iter()
+            .filter(|charged| is_later(charged.transition, events))
+            .map(|charged| (charged.state, charged.transition))
+            .collect();
         let microstep = Microstep {
             blocks,
+            entries: Entries::of(model, &later),
             enabled: Term::constant(bounds.enabled as u128),
             configuration: Term::constant(bounds.configuration as u128),
             charged: &charged,
         };
-        let events = length.as_ref().ok().map(|(_, events)| events);
+        let once = microstep.once(events);
         let later = microstep.later(events);
         let first = microstep
             .external(&finalize.plus(&forwards))
@@ -256,6 +270,7 @@ impl MacrostepCost {
             .max(&microstep.delayed(events));
         Self {
             first,
+            once,
             later,
             length: length.map(|(length, _)| length),
             past_by_limits,
@@ -263,16 +278,21 @@ impl MacrostepCost {
         }
     }
 
-    /// The most a macrostep costs, `first + (L - 1) x later`: `None` where
-    /// its microsteps have no bound.
+    /// The most a macrostep costs, `first + once + (L - 1) x later`, the first
+    /// alone where it takes one microstep: `None` where its microsteps have no
+    /// bound.
     pub fn term(&self) -> Option<Term> {
         let after = self.length.as_ref().ok()?.microsteps().saturating_sub(1);
-        Some(self.first.plus(&Term::constant(after).times(&self.later)))
+        if after == 0 {
+            return Some(self.first.clone());
+        }
+        let each = Term::constant(after).times(&self.later);
+        Some(self.first.plus(&self.once).plus(&each))
     }
 
     /// How the cost of a macrostep is made, as a refusal of it says it: the
-    /// microstep that starts it and each one after it, each at most what it
-    /// costs. Empty where a macrostep has no length.
+    /// microstep that starts it, what runs once after it where there is any, and
+    /// each one after it, each at most what it costs. Empty where a macrostep has no length.
     pub fn parts(&self) -> String {
         let Ok(length) = &self.length else {
             return String::new();
@@ -281,8 +301,13 @@ impl MacrostepCost {
         if after == 0 {
             return format!(" (one microstep, {})", at_most(&self.first));
         }
+        let once = if self.once == Term::zero() {
+            String::new()
+        } else {
+            format!(", what runs once after it {}", at_most(&self.once))
+        };
         format!(
-            " (the microstep that starts it {}, and each of the {after} after it {})",
+            " (the microstep that starts it {}{once}, and each of the {after} after it {})",
             at_most(&self.first),
             at_most(&self.later)
         )
@@ -299,7 +324,7 @@ impl MacrostepCost {
                 .budget
                 .as_ref()
                 .is_some_and(|budget| budget.term.is_some())
-            && [&self.first, &self.later]
+            && [&self.first, &self.once, &self.later]
                 .iter()
                 .all(|microstep| microstep.at_build().is_some())
     }
@@ -361,69 +386,153 @@ fn at_most(term: &Term) -> String {
 
 /// A transition, with what its test and its content cost.
 struct Charged<'m> {
+    /// The state it is written in.
+    state: &'m str,
     transition: &'m Transition,
     test: Term,
     content: Term,
 }
 
-/// What a microstep of one machine is made of: the blocks every microstep runs,
-/// the most transitions one selection enables, the most states a configuration
-/// holds and each transition, from which each microstep Appendix D's main event
-/// loop runs is costed by the transitions it reads.
+/// What the blocks of content a microstep runs besides the content of its
+/// transitions cost, by the state whose entry or exit runs them.
+#[derive(Default)]
+struct Blocks<'m> {
+    /// Each `<onentry>` of a state, the transition of its `<initial>`, its data
+    /// under late binding, its `<donedata>` and the start of its invocations.
+    entry: BTreeMap<&'m str, Term>,
+    /// Each `<onexit>` of a state.
+    exit: BTreeMap<&'m str, Term>,
+    /// The default transition of each `<history>`, which every microstep is
+    /// charged: a transition to one can run it with its parent not entered.
+    histories: Term,
+}
+
+impl<'m> Blocks<'m> {
+    /// Adds what the block of `state` at `site` costs, `cost`.
+    fn add(&mut self, state: &'m str, site: ContentSite<'_>, cost: &Term) {
+        match site {
+            ContentSite::Entry(_) | ContentSite::Initial => self.enter(state, cost),
+            ContentSite::Exit(_) => add_to(&mut self.exit, state, cost),
+            ContentSite::HistoryDefault(_) => self.histories = self.histories.plus(cost),
+            // Its content is charged to the microstep that takes it.
+            ContentSite::Transition(_) => {}
+        }
+    }
+
+    /// Adds `cost` to what an entry of `state` costs.
+    fn enter(&mut self, state: &'m str, cost: &Term) {
+        add_to(&mut self.entry, state, cost);
+    }
+
+    /// What the blocks of the states `touched` holds that `counted` admits cost,
+    /// each once.
+    fn of(&self, touched: &Touched<'_>, counted: impl Fn(&str) -> bool) -> Term {
+        let entered = touched.entered.iter().map(|state| (state, &self.entry));
+        let exited = touched.exited.iter().map(|state| (state, &self.exit));
+        entered
+            .chain(exited)
+            .filter(|(state, _)| counted(state))
+            .filter_map(|(state, held)| held.get(state))
+            .fold(Term::zero(), |sum, cost| sum.plus(cost))
+    }
+}
+
+/// Adds `cost` to what `held` holds for `state`.
+fn add_to<'m>(held: &mut BTreeMap<&'m str, Term>, state: &'m str, cost: &Term) {
+    let sum = held.entry(state).or_insert_with(Term::zero);
+    *sum = sum.plus(cost);
+}
+
+/// What a microstep of one machine is made of: the blocks of the states it
+/// enters and exits, which of them one macrostep enters again, the most
+/// transitions one selection enables, the most states a configuration holds and
+/// each transition, from which each microstep Appendix D's main event loop runs
+/// is costed by the transitions it reads.
 struct Microstep<'c, 'm> {
-    blocks: Term,
+    blocks: Blocks<'m>,
+    entries: Entries<'m>,
     enabled: Term,
     configuration: Term,
     charged: &'c [Charged<'m>],
 }
 
-impl Microstep<'_, '_> {
+impl<'m> Microstep<'_, 'm> {
     /// A selection of the transitions `reads` admits: each of their tests at
-    /// most once for each state of the configuration, and the most one of
-    /// them's content costs, which the microstep pays for each transition it
-    /// enables.
-    fn selection(&self, reads: impl Fn(&Transition) -> bool) -> (Term, Term) {
-        let mut tests = Term::zero();
-        let mut most = Term::zero();
-        for charged in self.charged.iter().filter(|c| reads(c.transition)) {
-            tests = tests.plus(&charged.test);
-            most = most.max(&charged.content);
-        }
-        (self.configuration.times(&tests), most)
+    /// most once for each state of the configuration.
+    fn selection(&self, reads: impl Fn(&Transition) -> bool) -> Term {
+        let tests = self
+            .reading(reads)
+            .fold(Term::zero(), |sum, charged| sum.plus(&charged.test));
+        self.configuration.times(&tests)
     }
 
-    /// The microstep the transitions `reads` admits take: their selection,
-    /// the blocks and the content of each transition it enables.
-    fn taking(&self, reads: impl Fn(&Transition) -> bool) -> Term {
-        let (tests, most) = self.selection(reads);
-        tests.plus(&self.blocks).plus(&self.enabled.times(&most))
+    /// The transitions `reads` admits.
+    fn reading<'s>(
+        &'s self,
+        reads: impl Fn(&Transition) -> bool + 's,
+    ) -> impl Iterator<Item = &'s Charged<'m>> + 's {
+        self.charged.iter().filter(move |c| reads(c.transition))
+    }
+
+    /// The microstep the transitions `reads` admits take: their selection, the
+    /// blocks of the states they enter and exit, and the most one of their
+    /// contents costs for each transition the microstep enables. With
+    /// `besides_once` it leaves out what [`Self::once`] counts.
+    fn taking(&self, reads: impl Fn(&Transition) -> bool, besides_once: bool) -> Term {
+        let touched = self
+            .entries
+            .touched(self.reading(&reads).map(|c| (c.state, c.transition)));
+        let blocks = self.blocks.of(&touched, |state| {
+            !besides_once || self.entries.comes_back(state)
+        });
+        let most = self
+            .reading(&reads)
+            .fold(Term::zero(), |most, charged| most.max(&charged.content));
+        self.selection(&reads)
+            .plus(&self.blocks.histories)
+            .plus(&blocks)
+            .plus(&self.enabled.times(&most))
     }
 
     /// The selection of the eventless transitions, which runs before each
     /// microstep after the first and once more to end the macrostep.
     fn eventless_selection(&self) -> Term {
-        self.selection(eventless).0
+        self.selection(eventless)
     }
 
-    /// What each microstep after the first costs at most: an eventless one, or
-    /// the microstep of an event `events` says the internal queue can hold,
-    /// after the selection of the eventless transitions that found none. Where
-    /// the events are not known, the microstep of any event.
+    /// What the microsteps after the first run at most once between them: the
+    /// blocks of each state they can enter or exit that does not come back.
+    fn once(&self, events: Option<&InternalEvents>) -> Term {
+        let later = |transition: &Transition| is_later(transition, events);
+        let touched = self
+            .entries
+            .touched(self.reading(later).map(|c| (c.state, c.transition)));
+        self.blocks
+            .of(&touched, |state| !self.entries.comes_back(state))
+    }
+
+    /// What each microstep after the first costs at most besides
+    /// [`Self::once`]: an eventless one, or the microstep of an event `events`
+    /// says the internal queue can hold, after the selection of the eventless
+    /// transitions that found none. Where the events are not known, the
+    /// microstep of any event.
     fn later(&self, events: Option<&InternalEvents>) -> Term {
-        let eventless = self.taking(eventless);
+        let eventless = self.taking(eventless, true);
         match events {
             Some(events) => events.held.iter().fold(eventless, |most, event| {
-                most.max(&self.internal(|t| takes(t, event)))
+                most.max(&self.internal(|t| takes(t, event), true))
             }),
-            None => eventless.max(&self.internal(evented)),
+            None => eventless.max(&self.internal(evented, true)),
         }
     }
 
     /// The microstep an event of the internal queue starts, `reads` the
     /// transitions that take it: the selection of the eventless transitions
-    /// that found none, and the microstep the event's transitions take.
-    fn internal(&self, reads: impl Fn(&Transition) -> bool) -> Term {
-        self.eventless_selection().plus(&self.taking(reads))
+    /// that found none, and the microstep the event's transitions take
+    /// ([`Self::taking`]).
+    fn internal(&self, reads: impl Fn(&Transition) -> bool, besides_once: bool) -> Term {
+        self.eventless_selection()
+            .plus(&self.taking(reads, besides_once))
     }
 
     /// The first microstep of a macrostep an external event starts:
@@ -433,7 +542,7 @@ impl Microstep<'_, '_> {
     /// macrostep.
     fn external(&self, finalize: &Term) -> Term {
         finalize
-            .plus(&self.taking(evented))
+            .plus(&self.taking(evented, false))
             .plus(&self.eventless_selection())
     }
 
@@ -441,7 +550,9 @@ impl Microstep<'_, '_> {
     /// first configuration's entry, and the selection of the eventless
     /// transitions that ends the macrostep.
     fn start(&self, data: &Term) -> Term {
-        data.plus(&self.blocks).plus(&self.eventless_selection())
+        data.plus(&self.blocks.histories)
+            .plus(&self.blocks.of(&self.entries.started(), |_| true))
+            .plus(&self.eventless_selection())
     }
 
     /// The first microstep of a macrostep an event a delayed `<send>` puts on
@@ -453,10 +564,10 @@ impl Microstep<'_, '_> {
         let starts = match events {
             Some(events) if !events.delayed_computed => {
                 events.delayed.iter().fold(Term::zero(), |most, event| {
-                    most.max(&self.internal(|t| takes(t, event)))
+                    most.max(&self.internal(|t| takes(t, event), false))
                 })
             }
-            _ => self.internal(evented),
+            _ => self.internal(evented, false),
         };
         starts.plus(&self.eventless_selection())
     }
@@ -471,6 +582,14 @@ fn eventless(transition: &Transition) -> bool {
 /// them.
 fn evented(transition: &Transition) -> bool {
     !transition.event.is_empty()
+}
+
+/// Whether a microstep after the first can take `transition`: an eventless one,
+/// or one that takes an event `events` says the internal queue can hold, any
+/// event where the events are not known.
+fn is_later(transition: &Transition, events: Option<&InternalEvents>) -> bool {
+    eventless(transition)
+        || events.is_none_or(|events| events.held.iter().any(|event| takes(transition, event)))
 }
 
 /// What the cost of a macrostep reads of the model as the static lowering

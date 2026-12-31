@@ -128,7 +128,10 @@ pub struct Macrostep {
     /// What the microstep that starts a macrostep costs at most, with the
     /// selection that ends it ([`MacrostepCost::first`]).
     pub first_microstep: String,
-    /// What each microstep after the first costs at most
+    /// What the microsteps after the first run at most once between them, and
+    /// cost for it ([`MacrostepCost::once`]).
+    pub later_once: String,
+    /// What each microstep after the first costs at most besides
     /// ([`MacrostepCost::later`]).
     pub later_microstep: String,
     /// What a macrostep costs; `None` where it has no length.
@@ -252,6 +255,7 @@ fn macrostep(cost: &MacrostepCost, model: &crate::model::SCXMLModel) -> Macroste
         internal_events,
         unbounded,
         first_microstep: cost.first.to_string(),
+        later_once: cost.once.to_string(),
         later_microstep: cost.later.to_string(),
         cost: cost.term().map(|term| held(&term, &budgets, exempt)),
         unjudged: cost.length.as_ref().err().map(|why| Unjudged {
@@ -366,8 +370,8 @@ pub fn listing(listing: &Listing) -> Vec<String> {
             match (&macrostep.microsteps, &macrostep.unbounded) {
                 (Some(microsteps), _) => lines.push(format!(
                     "  a macrostep takes at most {microsteps} microstep(s): the first at most {} \
-                     ticks, each after it at most {}",
-                    macrostep.first_microstep, macrostep.later_microstep
+                     ticks, what runs once after it at most {}, each after it at most {}",
+                    macrostep.first_microstep, macrostep.later_once, macrostep.later_microstep
                 )),
                 (None, Some(why)) => lines.push(format!("  a macrostep has no length: {why}")),
                 (None, None) => {}

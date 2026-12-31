@@ -171,6 +171,7 @@
         "internal_events",
         "unbounded",
         "first_microstep",
+        "later_once",
         "later_microstep",
         "cost",
         "unjudged",
@@ -179,7 +180,7 @@
       "additionalProperties": false,
       "properties": {
         "microsteps": {
-          "description": "L, the most microsteps a macrostep takes, (1 + D) x (1 + E); null where the macrostep has no length. A macrostep costs at most first_microstep + (L - 1) x later_microstep.",
+          "description": "L, the most microsteps a macrostep takes, (1 + D) x (1 + E); null where the macrostep has no length. A macrostep costs at most first_microstep + later_once + (L - 1) x later_microstep.",
           "$ref": "#/definitions/decimal"
         },
         "eventless_depth": {
@@ -207,8 +208,13 @@
           "type": "string",
           "minLength": 1
         },
+        "later_once": {
+          "description": "The term of what the microsteps after the first run at most once between them: the blocks of each state no chain of them enters again; 0 where there is none.",
+          "type": "string",
+          "minLength": 1
+        },
         "later_microstep": {
-          "description": "The term of what each microstep after the first costs at most: an eventless one, or one an event the internal queue can hold starts, with the selections before it.",
+          "description": "The term of what each microstep after the first costs at most besides what later_once counts: an eventless one, or one an event the internal queue can hold starts, with the selections before it.",
           "type": "string",
           "minLength": 1
         },
