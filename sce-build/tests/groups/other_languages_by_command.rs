@@ -6,6 +6,8 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+#[path = "../a_compiled_rust_machine_at_rest_links_in_an_image_with_no_allocator.rs"]
+mod a_compiled_rust_machine_at_rest_links_in_an_image_with_no_allocator;
 #[path = "../a_go_child_is_handed_a_value_of_its_variables_own_type.rs"]
 mod a_go_child_is_handed_a_value_of_its_variables_own_type;
 #[path = "../a_go_machine_reads_a_composed_payload_at_any_depth.rs"]
