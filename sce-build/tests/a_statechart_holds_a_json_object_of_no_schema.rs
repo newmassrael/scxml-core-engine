@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sce_build::forge::codegen_matrix::{language_wire_name, JSON_OBJECT_BACKENDS};
+use sce_build::formal::document_model;
 use sce_build::generator::Language;
 
 /// The type of the object an event carries here.
@@ -629,17 +630,31 @@ fn the_surface_of_a_page_refuses_an_object() {
     }
 }
 
-/// A5: no translation of a document writes a value of the type, so a document that
-/// holds one has no model, and the refusal says why.
+/// The formal model holds a variable of one, by its members, within the bytes and the
+/// members of its type (docs/adr/0163, "Amendment (2026-12-27)", V5), and an `<assign>`
+/// of an event's object to it is written. Red if the document is refused, or if a type of
+/// the model leaves out a bound of the object's.
 #[test]
-fn a_document_that_holds_an_object_has_no_model() {
-    refused(
-        "the model of a statechart",
-        &["model"],
-        &chart("sce-static", &kept(OBJECT), "", ""),
-        &[],
-        "formal/no-translation",
-        &["a JSON object of no schema, held as its canonical text"],
+fn a_document_that_holds_an_object_has_a_model() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (name, text) = item();
+    std::fs::write(dir.path().join(name), text).expect("write the schema");
+    let path = dir.path().join("probe.scxml");
+    std::fs::write(&path, chart("sce-static", &kept(OBJECT), TAKE, "")).expect("write the probe");
+    let model = document_model::read_document(
+        path.to_str().expect("a UTF-8 path"),
+        document_model::Reading::default(),
+    )
+    .unwrap_or_else(|e| panic!("the machine reads: {e:?}"));
+    let written = document_model::write(&model, "probe.scxml", Default::default())
+        .unwrap_or_else(|e| panic!("a machine that holds an object has a model: {e}"));
+    assert!(
+        written
+            .flat
+            .lines()
+            .any(|line| line.contains("IsJsonObject(") && line.contains(", 16, 3)")),
+        "the model holds the object to its bounds:\n{}",
+        written.flat
     );
 }
 
