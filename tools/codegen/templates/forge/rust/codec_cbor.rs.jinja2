@@ -127,18 +127,21 @@ impl{{ lifetime }} {{ struct_name }}{{ lifetime }} {
     pub fn decode(cursor: &mut SceCursor<{{ cursor_lifetime }}>) -> Result<Self, CodecError> {
         let mut c = *cursor;
         let count = cbor::read_map_len(&mut c)?;
+{# Each entry is read into a local of a name of its own, `held_` and the
+   entry's, which none of the names above is, so an entry called `count` or
+   `cursor` hides nothing this function reads. #}
 {% for e in entries %}
-        let mut {{ e.name }}: Option<{{ e.value_type }}> = None;
+        let mut held_{{ e.name }}: Option<{{ e.value_type }}> = None;
 {% endfor %}
         for _ in 0..count {
             match cbor::read_uint(&mut c)? {
 {% for e in entries_by_key %}
                 {{ e.key }} => {
                     // A key given twice is not one map entry.
-                    if {{ e.name }}.is_some() {
+                    if held_{{ e.name }}.is_some() {
                         return Err(CodecError::CborDuplicateKey);
                     }
-                    {{ e.name }} = Some({{ held_value(e) }});
+                    held_{{ e.name }} = Some({{ held_value(e) }});
                 }
 {% endfor %}
                 _ => cbor::skip(&mut c)?,
@@ -147,9 +150,9 @@ impl{{ lifetime }} {{ struct_name }}{{ lifetime }} {
         let value = Self {
 {% for e in entries %}
 {% if e.required %}
-            {{ e.name }}: {{ e.name }}.ok_or(CodecError::CborRequiredKeyMissing)?,
+            {{ e.name }}: held_{{ e.name }}.ok_or(CodecError::CborRequiredKeyMissing)?,
 {% else %}
-            {{ e.name }},
+            {{ e.name }}: held_{{ e.name }},
 {% endif %}
 {% endfor %}
         };

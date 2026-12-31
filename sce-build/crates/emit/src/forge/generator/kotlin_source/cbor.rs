@@ -473,7 +473,7 @@ pub(in super::super) fn render(
         let name = l.codec_field_id(&e.id);
         let (ty, default, class) = held(plan, l, imports, item, struct_name, &mut before);
         inline |= class.is_some();
-        // The decode read the entry into a local of its name, `null` where the
+        // The decode read the entry into the local `held_` and its name, `null` where the
         // map lacked it, which a required entry may not: the map is refused as
         // one that lacks a required key. A value its class does not hold is
         // refused with the kind a CBOR reader refuses it with (docs/adr/0099,
@@ -484,15 +484,15 @@ pub(in super::super) fn render(
             (true, Some(class)) => (
                 ty,
                 default,
-                format!("{class}.of({name} ?: {missing}) ?: {past}"),
+                format!("{class}.of(held_{name} ?: {missing}) ?: {past}"),
             ),
-            (true, None) => (ty, default, format!("{name} ?: {missing}")),
+            (true, None) => (ty, default, format!("held_{name} ?: {missing}")),
             (false, Some(class)) => (
                 format!("{ty}?"),
                 "null".to_string(),
-                format!("{name}?.let {{ {class}.of(it) ?: {past} }}"),
+                format!("held_{name}?.let {{ {class}.of(it) ?: {past} }}"),
             ),
-            (false, None) => (format!("{ty}?"), "null".to_string(), name.clone()),
+            (false, None) => (format!("{ty}?"), "null".to_string(), format!("held_{name}")),
         };
         interface.push_str(&format!("    val {name}: {ty}\n"));
         declared.insert(e.id.clone(), Declared { ty, default, made });

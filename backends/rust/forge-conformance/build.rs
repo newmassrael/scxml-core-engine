@@ -471,6 +471,16 @@ fn script() {
         &options,
     );
 
+    // A CBOR map whose entries are called what the decode calls its own locals,
+    // from the same fixtures, which `forge_cbor_names.rs` compiles and reads.
+    generate_stripped_fixtures(
+        &mut generations,
+        &["codec_cbor_generator_names"],
+        &record_list_fixtures,
+        &out_dir,
+        &options,
+    );
+
     // Step 7c': a CBOR map of an entry of every constructor of the language
     // (docs/adr/0101, Landing order step 4a, "Conformance" item 1). The codec and
     // the enums, records and union it reaches are the corpus's own documents,

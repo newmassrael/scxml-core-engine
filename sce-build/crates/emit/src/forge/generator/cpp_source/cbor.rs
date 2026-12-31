@@ -1080,12 +1080,20 @@ fn refusal_checks(plan: &CborPlan<'_>, entry: &Entry<'_>) -> Option<String> {
     ))
 }
 
+/// The local the decode reads the value of `entry` into: `held_` and the
+/// entry's name, as a record's read names a field's, which no name of the
+/// decode's own begins with. An entry called `count`, `c` or `key` hides
+/// nothing the decode reads by that name.
+fn held_local(entry: &Entry<'_>) -> String {
+    format!("held_{}", entry.name)
+}
+
 /// The statements that read the value of `entry` into its local, which the
 /// caller has checked is still empty: a text or a byte string as the view
 /// takes it, and any other value in its one form ([`read_stmts`]).
 fn read_value(entry: &Entry<'_>) -> String {
     let e = entry.item.entry;
-    let name = &entry.name;
+    let name = &held_local(entry);
     let limit = || {
         e.size_bound()
             .expect("a text or byte string entry states its bound")
@@ -1343,7 +1351,7 @@ fn value_class(entries: &[Entry<'_>], by_key: &[usize], struct_name: &str, total
         decode.push_str(&format!(
             "        std::optional<{}> {};\n",
             e.read_type(),
-            e.name
+            held_local(e)
         ));
     }
     decode.push_str(
@@ -1357,12 +1365,12 @@ fn value_class(entries: &[Entry<'_>], by_key: &[usize], struct_name: &str, total
         decode.push_str(&format!(
             "            case {key}: {{\n\
              \x20               // A key given twice is not one map entry.\n\
-             \x20               if ({name}.has_value()) return ::SCE::Forge::CodecError::CborDuplicateKey;\n\
+             \x20               if ({held}.has_value()) return ::SCE::Forge::CodecError::CborDuplicateKey;\n\
              {read}\
              \x20               break;\n\
              \x20           }}\n",
             key = e.item.entry.key,
-            name = e.name,
+            held = held_local(e),
             read = read_value(e)
         ));
     }
@@ -1378,22 +1386,23 @@ fn value_class(entries: &[Entry<'_>], by_key: &[usize], struct_name: &str, total
     for e in entries.iter().filter(|e| e.required()) {
         decode.push_str(&format!(
             "        if (!{}.has_value()) return ::SCE::Forge::CodecError::CborRequiredKeyMissing;\n",
-            e.name
+            held_local(e)
         ));
     }
     let mut args: Vec<String> = Vec::new();
     for e in entries {
+        let held = held_local(e);
         let Form::View { view, .. } = &e.form else {
             args.push(if e.required() {
-                format!("/*{name}=*/*{name}", name = e.name)
+                format!("/*{name}=*/*{held}", name = e.name)
             } else {
-                format!("/*{name}=*/{name}", name = e.name)
+                format!("/*{name}=*/{held}", name = e.name)
             });
             continue;
         };
         if e.required() {
             decode.push_str(&format!(
-                "        const auto _b_{name} = {view}::make(*{name});\n\
+                "        const auto _b_{name} = {view}::make(*{held});\n\
                  \x20       if (!_b_{name}) return ::SCE::Forge::CodecError::CborOutOfRange;\n",
                 name = e.name
             ));
@@ -1401,8 +1410,8 @@ fn value_class(entries: &[Entry<'_>], by_key: &[usize], struct_name: &str, total
         } else {
             decode.push_str(&format!(
                 "        std::optional<{view}> _b_{name};\n\
-                 \x20       if ({name}) {{\n\
-                 \x20           _b_{name} = {view}::make(*{name});\n\
+                 \x20       if ({held}) {{\n\
+                 \x20           _b_{name} = {view}::make(*{held});\n\
                  \x20           if (!_b_{name}) return ::SCE::Forge::CodecError::CborOutOfRange;\n\
                  \x20       }}\n",
                 name = e.name

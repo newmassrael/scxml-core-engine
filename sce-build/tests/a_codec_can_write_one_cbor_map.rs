@@ -11,7 +11,8 @@ use sce_build::forge::model::{CborEntry, CodecEncoding, CodecModel, ForgeDocumen
 use sce_build::forge::parser::parse_forge;
 use sce_build::forge::value_type::{Bound, ValueType};
 use sce_build::forge::{pseudo, unpseudo};
-use sce_build::DocumentLabel;
+use sce_build::generator::Language;
+use sce_build::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
 
 /// A CBOR codec in codec format 2 whose `<datamodel>` holds `entries` verbatim.
 fn document(root_attrs: &str, entries: &str) -> String {
@@ -215,4 +216,60 @@ fn a_bound_is_held_to_the_kind_it_bounds() {
         r#"    <data id="b" sce:type="bytes" sce:key="0" sce:length="4" sce:max-size="8" sce:direction="out"/>"#,
     ));
     assert!(why.contains("sce:max-size"), "{why}");
+}
+
+/// The decode reads each entry into a local of a name of its own, so an entry called
+/// `cursor`, `c`, `count` or `i` hides no name the function reads: Rust, Kotlin and C++ bind it
+/// under `held_`, which no name of theirs begins with. What the Rust module reads is held by
+/// `backends/rust/forge-conformance/tests/forge_cbor_names.rs`. Red if an entry is bound under
+/// its own name again: Rust would count the map's entries by the entry `count`.
+#[test]
+fn an_entry_hides_no_local_of_the_decode_that_reads_it() {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cbor_codec");
+    let name = "codec_cbor_generator_names";
+    let text = std::fs::read_to_string(fixtures.join(format!("{name}.scxml"))).expect("read");
+    // The end of the statement above the first binding, and the text on each side of a bound name.
+    for (lang, first, before, after) in [
+        (
+            Language::Rust,
+            "(&mut c)?;\n        ",
+            "let mut held_",
+            ": ",
+        ),
+        (
+            Language::Kotlin,
+            "return _refused }\n            ",
+            "var held_",
+            ": ",
+        ),
+        (
+            Language::Cpp,
+            "return count.error();\n        ",
+            "> held_",
+            ";\n",
+        ),
+    ] {
+        let output = compile_forge_with_imports(
+            &text,
+            DocumentLabel::symmetric(name),
+            lang,
+            &fixtures,
+            &ForgeCompileOptions::default(),
+        )
+        .unwrap_or_else(|e| panic!("{lang:?}: {}", e.error));
+        let code: String = output.files.into_iter().map(|(_, code)| code).collect();
+        for entry in ["cursor", "c", "count", "i", "value"] {
+            assert_eq!(
+                code.matches(&format!("{before}{entry}{after}")).count(),
+                1,
+                "{lang:?}: {entry}\n{code}"
+            );
+        }
+        let opening = match lang {
+            Language::Cpp => format!("{first}std::optional<"),
+            _ => format!("{first}{before}cursor{after}"),
+        };
+        assert!(code.contains(&opening), "{lang:?}: {opening}\n{code}");
+    }
 }

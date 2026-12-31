@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A CBOR map whose entries are called what a generated decode calls its own
+  locals: the cursor it is given, the copy it reads through, the number of
+  entries it has left to read and the index it counts them with. What an entry is
+  called decides nothing a decode reads.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="codec_cbor_generator_names"
+       version="1.0">
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="cursor" sce:type="uint8" sce:key="0" sce:direction="out"/>
+    <data id="c" sce:type="optional&lt;bool&gt;" sce:key="1" sce:direction="out"/>
+    <data id="count" sce:type="optional&lt;uint32&gt;" sce:key="2" sce:direction="out"/>
+    <data id="i" sce:type="optional&lt;uint64&gt;" sce:key="3" sce:direction="out"/>
+    <data id="value" sce:type="uint8" sce:key="4" sce:direction="out"/>
+  </datamodel>
+</scxml>

@@ -1372,10 +1372,10 @@ fn a_cbor_map_holds_each_entry_in_the_class_of_its_bound_and_writes_it_by_key() 
             // A required entry the map lacks is refused as a missing key, and
             // bytes of another length than the class holds as the reader
             // refuses them (docs/adr/0099, amendment of 2026-11-16).
-            "                    id = CodecCborMapIdBytes.of(id ?: return \
+            "                    id = CodecCborMapIdBytes.of(held_id ?: return \
              Decoded.Refused(CodecError.CborRequiredKeyMissing)) ?: return \
              Decoded.Refused(CodecError.CborWrongLength),\n",
-            "                    payload = CodecCborMapPayloadBytes.of(payload ?: return \
+            "                    payload = CodecCborMapPayloadBytes.of(held_payload ?: return \
              Decoded.Refused(CodecError.CborRequiredKeyMissing)) ?: return \
              Decoded.Refused(CodecError.CborOutOfRange),\n",
         ],
@@ -1383,7 +1383,7 @@ fn a_cbor_map_holds_each_entry_in_the_class_of_its_bound_and_writes_it_by_key() 
     // The template's checks are gone: the classes hold every bound, and the
     // map refuses nothing. Neither the source interface nor the data class
     // holds the byte string bare; the decode alone reads it bare, into the
-    // local its factory then judges (`id = CodecCborMapIdBytes.of(id ...)`).
+    // local its factory then judges (`id = CodecCborMapIdBytes.of(held_id ...)`).
     holds_none(
         "codec_cbor_map",
         &text,

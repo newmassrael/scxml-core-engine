@@ -130,8 +130,11 @@ data class {{ struct_name }}(
 
         private fun decodeAt(c: SceCursor): Decoded<{{ struct_name }}> {
             val count = Cbor.readMapLen(c).valueOr { _refused -> return _refused }
+{# Each entry is read into a local of a name of its own, `held_` and the
+   entry's, so an entry called `count` or `c` hides nothing this function
+   reads. #}
 {% for e in entries %}
-            var {{ e.name }}: {{ e.value_type }}? = null
+            var held_{{ e.name }}: {{ e.value_type }}? = null
 {% endfor %}
             var i = 0UL
             while (i < count) {
@@ -140,8 +143,8 @@ data class {{ struct_name }}(
 {% for e in entries_by_key %}
                     {{ e.key }}UL -> {
                         // A key given twice is not one map entry.
-                        if ({{ e.name }} != null) return Decoded.Refused(CodecError.CborDuplicateKey)
-                        {{ e.name }} = {{ decode_value(e) }}
+                        if (held_{{ e.name }} != null) return Decoded.Refused(CodecError.CborDuplicateKey)
+                        held_{{ e.name }} = {{ decode_value(e) }}
                     }
 {% endfor %}
                     else -> Cbor.skip(c).valueOr { _refused -> return _refused }
