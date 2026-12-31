@@ -411,6 +411,86 @@ fn a_call_costs_the_callees_term_read_at_its_argument() {
     assert_eq!(callee.term.to_string(), "5*|data| + 6");
 }
 
+/// A text of `who`, the 4096 bytes long parameter of the probes below, beside a
+/// number `n` and an optional text `maybe` of 64 bytes.
+const TEXTS: &str = r#"    <sce:param name="who" type="string[4096]"/>
+    <sce:param name="n" type="int64"/>
+    <sce:param name="maybe" type="optional&lt;string[64]&gt;"/>"#;
+
+/// The value at the build of a probe that tests `cond` over [`TEXTS`].
+fn tested(cond: &str) -> u128 {
+    let (term, value) = term_of(
+        TEXTS,
+        &format!(r#"    <sce:if cond="{cond}"><sce:assign target="s" expr="1"/></sce:if>"#),
+    );
+    value.unwrap_or_else(|| panic!("`{cond}` costs {term}, which has no value"))
+}
+
+/// A number joined to a text is joined as its decimal text, 20 bytes at most, on
+/// either side of it: the join writes the two, and what it makes is as long as
+/// the two are where it is joined on or compared. Red where a text joined to a
+/// number costs a number's tick, or its length is lost: 4096 bytes are then
+/// written, and written again, for a tick each.
+#[test]
+fn a_number_joined_to_a_text_costs_the_text_the_two_make() {
+    let digits = format!("'{}'", "0".repeat(20));
+    for joined in [
+        "(who + n) === 'x'",
+        "(n + who) === 'x'",
+        "(who + n + who) === who",
+        "(who + n) === who",
+    ] {
+        let as_a_text = joined.replace('n', &digits);
+        assert_eq!(tested(joined), tested(&as_a_text), "{joined}");
+    }
+    assert!(
+        tested("(who + n + who) === who") >= (4096 + 20) + (2 * 4096 + 20) + 4096,
+        "the first join writes 4116 bytes, the second 8212, and the comparison walks 4096"
+    );
+    // A sum of two numbers is a number.
+    assert_eq!(tested("n + 1 === 2"), tested("n + n === n"));
+}
+
+/// The value of `maybe ?? d` is the text `maybe` holds or `d`, so it is as long
+/// as the longer. Red where it is read as long as `d` alone.
+#[test]
+fn a_value_or_its_default_is_as_long_as_the_longer() {
+    let longer = format!("(maybe ?? '{}') === who", "x".repeat(64));
+    assert_eq!(tested("(maybe ?? '') === who"), tested(&longer));
+}
+
+/// What a function of the vocabulary answers is as long as the text it answers can be:
+/// a normal form as its operand's times the form's growth, and a regular
+/// expression as the text it is made of. Red where the answer of a call is a
+/// number's.
+#[test]
+fn a_text_the_vocabulary_answers_is_as_long_as_its_bound() {
+    for (answered, bytes) in [
+        ("nfc(who)", 3 * 4096),
+        ("nfkc(who)", 3 * 4096),
+        ("regexp(who)", 4096),
+    ] {
+        let joined = tested(&format!("({answered} + who) === ''"));
+        assert!(
+            joined >= bytes + 4096,
+            "{answered} is up to {bytes} bytes, and the join of it costs {joined}"
+        );
+    }
+}
+
+/// What a callable of another kind answers is not read, so a sum of it with a
+/// number may be the text the two make and has no length: its cost has no value,
+/// and is no number's tick.
+#[test]
+fn a_sum_with_a_value_that_is_not_read_has_no_value() {
+    let (term, value) = term_of(
+        TEXTS,
+        r#"    <sce:if cond="(Told(n) + n) === who"><sce:assign target="s" expr="1"/></sce:if>"#,
+    );
+    assert_eq!(value, None, "{term}");
+    assert!(term.contains("|Told(n)|"), "{term}");
+}
+
 /// An algorithm `probe` that is lent `ranked`, a map of the type `map_type`,
 /// to write, and the id and the amount it does `body` with; it imports the
 /// comparison `id_after` as `After`, which an ordered type names, and the

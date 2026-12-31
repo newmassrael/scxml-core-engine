@@ -900,10 +900,11 @@ const SHAPED_IMPORTS: [(&str, &str); 5] = [
     ),
 ];
 
-/// The value at the build of the term of a transition with the attributes and
-/// the content `written`, of a machine that keeps two optional records and two
-/// optional unions of [`SHAPED_IMPORTS`], reads a person as one, and names the
-/// limit `room`. `None` where the term reads a length no bound states.
+/// The value at the build of the term of a transition with the test `cond` and
+/// the content `content`, of a machine that keeps two optional records and two
+/// optional unions of [`SHAPED_IMPORTS`] and an optional JSON object of 256
+/// bytes, reads a person as one of those records, and names the limit `room`.
+/// `None` where the term reads a length no bound states.
 fn shaped_transition(cond: &str, content: &str) -> Option<u128> {
     let dir = tempfile::tempdir().expect("a scratch directory");
     for (name, text) in SHAPED_IMPORTS {
@@ -923,6 +924,7 @@ fn shaped_transition(cond: &str, content: &str) -> Option<u128> {
     <data id="roomy" sce:type="string[room=4]" expr="''"/>
     <data id="pick" sce:type="optional&lt;record:Card&gt;" expr="null"/>
     <data id="other" sce:type="optional&lt;record:Card&gt;" expr="null"/>
+    <data id="extra" sce:type="optional&lt;json_object[256, depth 4, members 8]&gt;" expr="null"/>
     <data id="one" sce:type="optional&lt;union:Said&gt;" expr="null"/>
     <data id="two" sce:type="optional&lt;union:Said&gt;" expr="null"/>
   </datamodel>
@@ -1037,5 +1039,35 @@ fn a_person_is_read_at_the_type_the_document_declares() {
     assert_eq!(
         shaped_transition("_x.now_ms + _x.now_ms &gt; count", ""),
         Some(1 + 2 + 2 + 1 + 1 + 1)
+    );
+}
+
+/// A member of a JSON object is a text as long as the object at most, so a text
+/// joined to it, its default an empty one, is logged a byte a tick. The test's
+/// tick and `count === 0` (3) besides, the join's own nodes and its bytes are
+/// more than the 256 again. Red where what `member` answers is a number, whose
+/// join is one tick and whose log has no length.
+#[test]
+fn a_member_of_a_json_object_is_as_long_as_the_object() {
+    let logged = shaped_transition(
+        "count === 0",
+        r#"      <if cond="extra !== null">
+        <log expr="'x' + (member(extra.value, 'a') ?? '')"/>
+      </if>"#,
+    );
+    assert!(
+        logged.is_some_and(|ticks| ticks >= 2 * (1 + 256)),
+        "{logged:?}"
+    );
+}
+
+/// What an event is known by, `_event.origin`, is a text no declaration bounds,
+/// so a text joined to it and to a number has no value: never the tick of a sum
+/// of two numbers. Red where a member of `_event` is read as an enum's variant.
+#[test]
+fn a_text_the_platform_gives_an_event_has_no_length() {
+    assert_eq!(
+        shaped_transition("(_event.origin + count) === ''", ""),
+        None
     );
 }

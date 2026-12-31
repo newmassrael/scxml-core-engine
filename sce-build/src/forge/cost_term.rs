@@ -54,21 +54,29 @@
 use crate::forge::import_context::ImportContext;
 use std::path::{Path, PathBuf};
 
+use crate::ecmascript::builtins::VALUE_GLOBALS;
 use crate::forge::bound_expr::BoundExpr;
 use crate::forge::budget::DeclaredBudget;
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::exemption::{self, Exemption};
-use crate::forge::expr::{build_limit_name, parse_to_ast, BinOp, ExprKind, TypedExpr};
-
+use crate::forge::expr::{
+    build_limit_name, parse_to_ast, vocabulary_names, BinOp, ExprKind, TypedExpr, MEMBER_READ,
+    REGEXP_MADE,
+};
 use crate::forge::import_source::Imported;
-use crate::forge::intrinsic_registry::{operation_cost, placing_comparisons, Operation};
+use crate::forge::intrinsic_registry::{
+    lookup_symbol, operation_cost, placing_comparisons, Operation,
+};
 use crate::forge::iteration_bound::IterationBound;
 use crate::forge::model::{
     AlgorithmConstType, AlgorithmModel, AlgorithmStmt, EventSchemaModel, ForgeDocument,
     ForgeImport, ForgeKind, SceType,
 };
 use crate::forge::narrowing::Writes;
+use crate::forge::normal_form::NormalForm;
 use crate::forge::term::{Atom, Term};
+use crate::forge::text_bound::integer_text_bound;
+use crate::forge::types::InferredType;
 use crate::forge::value_type::{Bound, TypeOf, WrittenType};
 
 /// The budget of a call of an algorithm that declares none: 2^24 ticks
@@ -148,6 +156,17 @@ pub enum Shape {
     /// document, a value of a type parameter, a record or a union whose document
     /// is not read.
     Unknown,
+}
+
+/// What `a + b` makes ([`Analysis::sum`]).
+enum Sum {
+    /// The sum of two numbers, one tick.
+    Number,
+    /// A text of at most this many bytes: the two joined.
+    Text(Term),
+    /// Either, since the shape of an operand is not read: a number, or a text
+    /// of at most this many bytes, a length with no value at the build.
+    Unread(Term),
 }
 
 /// What an import gives the cost of a body that imports it
@@ -1463,23 +1482,59 @@ impl Analysis<'_> {
                 ),
                 _ => Term::constant(1),
             },
-            BinOp::Add => match (self.shape(left), self.shape(right)) {
-                (Shape::Text(x), Shape::Text(y)) => contract(Operation::TextJoin, &x.plus(&y)),
-                (Shape::Text(x), Shape::Unknown) => contract(
-                    Operation::TextJoin,
-                    &x.plus(&Term::atom(Atom::unbounded(&operand(right, src)))),
-                ),
-                (Shape::Unknown, Shape::Text(y)) => contract(
-                    Operation::TextJoin,
-                    &Term::atom(Atom::unbounded(&operand(left, src))).plus(&y),
-                ),
-                (Shape::Unknown, Shape::Unknown) => contract(
-                    Operation::TextJoin,
-                    &Term::atom(Atom::unbounded(&operand(left, src))),
-                ),
-                _ => Term::constant(1),
+            BinOp::Add => match self.sum(left, right, Some(src)) {
+                Sum::Number => Term::constant(1),
+                Sum::Text(len) | Sum::Unread(len) => contract(Operation::TextJoin, &len),
             },
             _ => Term::constant(1),
+        }
+    }
+
+    /// What `left + right` makes: the one reading of a sum, which its cost and
+    /// the length of its value are both of. The lowering joins a text to a text
+    /// and to an integer, which adds the decimal text of the widest one at most
+    /// ([`integer_text_bound`]), and to nothing else
+    /// ([`crate::forge::expr::concat_operand`]), so an operand of any other
+    /// shape has a length nothing bounds. A length no bound states is named
+    /// after its operand as `src` writes it, where the caller has it.
+    fn sum(&self, left: &TypedExpr, right: &TypedExpr, src: Option<&str>) -> Sum {
+        let written = |e: &TypedExpr| match src {
+            Some(src) => operand(e, src),
+            None => "a text joined".to_string(),
+        };
+        let part = |e: &TypedExpr, shape: &Shape| match shape {
+            Shape::Text(len) => len.clone(),
+            Shape::Scalar => {
+                Term::constant(u128::from(integer_text_bound(InferredType::UntypedInt)))
+            }
+            Shape::Seq { .. }
+            | Shape::Keyed { .. }
+            | Shape::Record(_)
+            | Shape::Union { .. }
+            | Shape::Optional(_)
+            | Shape::Unknown => Term::atom(Atom::unbounded(&written(e))),
+        };
+        let (a, b) = (self.shape(left), self.shape(right));
+        let joined = || part(left, &a).plus(&part(right, &b));
+        match (&a, &b) {
+            (Shape::Scalar, Shape::Scalar) => Sum::Number,
+            (Shape::Text(_), _) | (_, Shape::Text(_)) => Sum::Text(joined()),
+            (
+                Shape::Scalar
+                | Shape::Seq { .. }
+                | Shape::Keyed { .. }
+                | Shape::Record(_)
+                | Shape::Union { .. }
+                | Shape::Optional(_)
+                | Shape::Unknown,
+                Shape::Scalar
+                | Shape::Seq { .. }
+                | Shape::Keyed { .. }
+                | Shape::Record(_)
+                | Shape::Union { .. }
+                | Shape::Optional(_)
+                | Shape::Unknown,
+            ) => Sum::Unread(joined()),
         }
     }
 
@@ -1552,15 +1607,13 @@ impl Analysis<'_> {
             | ExprKind::Checked { .. }
             | ExprKind::Total { .. } => Shape::Scalar,
             ExprKind::Binary { op, left, right } => match op {
-                BinOp::Add => match (self.shape(left), self.shape(right)) {
-                    (Shape::Text(x), Shape::Text(y)) => Shape::Text(x.plus(&y)),
-                    (Shape::Text(x), Shape::Unknown) | (Shape::Unknown, Shape::Text(x)) => {
-                        Shape::Text(x.plus(&Term::atom(Atom::unbounded("a text joined"))))
-                    }
-                    (Shape::Unknown, Shape::Unknown) => Shape::Unknown,
-                    _ => Shape::Scalar,
+                BinOp::Add => match self.sum(left, right, None) {
+                    Sum::Number => Shape::Scalar,
+                    Sum::Text(len) => Shape::Text(len),
+                    Sum::Unread(_) => Shape::Unknown,
                 },
-                BinOp::Coalesce => self.shape(right),
+                // The present value of the one, or the other.
+                BinOp::Coalesce => either(member(self.shape(left), "value"), self.shape(right)),
                 _ => Shape::Scalar,
             },
             ExprKind::Conditional {
@@ -1571,6 +1624,13 @@ impl Analysis<'_> {
             // `_x.limits.<name>`: a number the build gives the name.
             ExprKind::Member { .. } if build_limit_name(e).is_some() => Shape::Scalar,
             ExprKind::Member { object, property } => match &object.kind {
+                // What an event or a session is known by is a text no declaration
+                // bounds (`_event.origin`).
+                ExprKind::Ident(name)
+                    if self.declared(name).is_none() && VALUE_GLOBALS.contains(&name.as_str()) =>
+                {
+                    Shape::Unknown
+                }
                 // An enum's variant, or a constant of an import: a name no
                 // local declares.
                 ExprKind::Ident(name) if self.declared(name).is_none() => Shape::Scalar,
@@ -1586,17 +1646,43 @@ impl Analysis<'_> {
                 | Shape::Optional(_)
                 | Shape::Unknown => Shape::Unknown,
             },
-            ExprKind::Call { callee, .. } => match &callee.kind {
+            ExprKind::Call { callee, args, .. } => match &callee.kind {
                 ExprKind::Ident(name) => match self.import(name) {
                     Some(ImportCost::Algorithm(called)) => called.returns.clone(),
                     Some(ImportCost::Unread) => Shape::Unknown,
-                    // `len`, `has`, an extern: a number or a `bool`.
-                    Some(ImportCost::Record(_) | ImportCost::Union { .. }) | None => Shape::Scalar,
+                    Some(ImportCost::Record(_) | ImportCost::Union { .. }) | None => {
+                        self.built_in(name, args)
+                    }
                 },
                 _ => Shape::Unknown,
             },
             ExprKind::BytesView { source, .. } => self.shape(source),
             ExprKind::Raw(_) => Shape::Unknown,
+        }
+    }
+
+    /// What a call of `name`, no algorithm the document imports, with `args`
+    /// answers. A function of the vocabulary that answers a text answers one of
+    /// the bound [`crate::forge::text_bound`] gives it: a normal form its
+    /// operand's times the form's growth, a regular expression made of a text
+    /// that text, and a member of a JSON object at most the object. Every other
+    /// function of the vocabulary answers a number or a `bool`, and so does an
+    /// extern. What any other callable answers (a helper of the host, a
+    /// document of another kind) is not read.
+    fn built_in(&self, name: &str, args: &[TypedExpr]) -> Shape {
+        let answered = |growth: u64| match args.first().map(|arg| self.shape(arg)) {
+            Some(Shape::Text(len)) => Shape::Text(Term::constant(u128::from(growth)).times(&len)),
+            _ => Shape::Unknown,
+        };
+        if let Some(growth) = NormalForm::named(name).and_then(NormalForm::growth) {
+            return answered(growth);
+        }
+        match name {
+            REGEXP_MADE | MEMBER_READ => answered(1),
+            "has" => Shape::Scalar,
+            _ if vocabulary_names().any(|provided| provided == name) => Shape::Scalar,
+            _ if lookup_symbol(name).is_some() => Shape::Scalar,
+            _ => Shape::Unknown,
         }
     }
 
