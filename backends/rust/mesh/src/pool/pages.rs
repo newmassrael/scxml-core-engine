@@ -23,7 +23,10 @@
 //! * **It is the page of who asks**, where the view has a viewer: the person the asking instance's
 //!   incarnation acts for, or the instance, as the pool was told of it and never as the request
 //!   says ([`Asked::reader`]). Where the viewers are of several kinds, the person is of the kind
-//!   its issuer vouches for (docs/adr/0194, A2). The machine holds the viewer from its first read until its
+//!   its issuer vouches for (docs/adr/0194, A2). Where the deployment says `viewer: quoted`, it is
+//!   whom the asking machine quotes, one of those its `by:` lists (docs/adr/0194, A1;
+//!   [`crate::quote`]), and a quote is taken nowhere else: any other envelope that carries one is
+//!   refused as it arrives. The machine holds the viewer from its first read until its
 //!   `read_hold_ms` is past ([`SessionMachine::hold_reader`]). One nobody was told of is answered
 //!   `NotFound`, "no-viewer", and one past `max_viewers` `Unavailable`, "viewers-full", for whom no
 //!   viewer held is let go of.
@@ -48,7 +51,8 @@ use crate::endpoint::{Environment, Transport};
 use crate::generated::envelope::Envelope;
 use crate::generated::payload_codec::PayloadCodec;
 use crate::generated::rpc_status::RpcStatus;
-use crate::peers::{instance_of, ReadAs, Sessions};
+use crate::peers::{instance_of, QuotedAs, QuotedKind, ReadAs, Sessions, SINGLE_SUBJECT};
+use crate::quote::{quotes, Quoted};
 use crate::router::{names_link, payload_text, within, RouterError, Standing};
 
 /// The reason a request past `waiting_reads` is answered with.
@@ -74,7 +78,7 @@ enum Asker {
     /// The instance, by its link's name, where a viewer is one or the view's page is the same for
     /// everyone.
     Instance(String),
-    /// The person its incarnation acts for, by the subject.
+    /// The person its incarnation acts for, or whom it quotes, by the subject.
     Person(String),
     /// That person where the view's viewers are of several kinds: of the kind its issuer vouches
     /// for.
@@ -83,10 +87,18 @@ enum Asker {
 
 impl Asker {
     /// Who a request on `peer`'s link asks as, from an instance whose incarnation acts for
-    /// `acting`, of a view whose viewers are `of`; `None` for one the view has no viewer for: it acts
-    /// for nobody, or for one whose issuer vouches for none of the view's kinds.
-    fn of(of: Option<ReadAs>, peer: &str, acting: Option<&Principal>) -> Option<Self> {
+    /// `acting` and which quotes whom `envelope` says, of a view whose viewers are `of`; `None` for
+    /// one the view has no viewer for: it acts for nobody, or for one whose issuer vouches for none
+    /// of the view's kinds, or quotes where the view's viewers are told by who asks.
+    fn of(
+        of: Option<ReadAs>,
+        peer: &str,
+        acting: Option<&Principal>,
+        envelope: &Envelope<'_>,
+    ) -> Option<Self> {
         match of {
+            Some(ReadAs::Quoted(quoted)) => Self::quoted(quoted, Quoted::of(envelope)?),
+            _ if quotes(envelope) => None,
             None | Some(ReadAs::Instance) => Some(Self::Instance(peer.to_string())),
             Some(ReadAs::Person) => Some(Self::Person(acting?.subject.clone())),
             Some(ReadAs::Principal(kinds)) => {
@@ -95,6 +107,35 @@ impl Asker {
                 Some(Self::Principal {
                     kind: vouched.kind,
                     subject: acting.subject.clone(),
+                })
+            }
+        }
+    }
+
+    /// Whom a request that quotes `whom` asks for, of a view whose viewers are quoted as `of`;
+    /// `None` for one whose issuer vouches for none of them, or who is of no kind of one principal.
+    fn quoted(of: QuotedAs, whom: Quoted) -> Option<Self> {
+        match (of, whom) {
+            (
+                QuotedAs::Person { issuer },
+                Quoted::Principal {
+                    issuer: by,
+                    subject,
+                },
+            ) => (issuer == by).then_some(Self::Person(subject)),
+            (QuotedAs::Person { .. }, Quoted::Single { .. }) => None,
+            (QuotedAs::Principal(kinds), Quoted::Principal { issuer, subject }) => {
+                let vouched = kinds.iter().find(|kind| kind.issuer == Some(&issuer))?;
+                Some(Self::Principal {
+                    kind: vouched.kind,
+                    subject,
+                })
+            }
+            (QuotedAs::Principal(kinds), Quoted::Single { kind }) => {
+                let single = |of: &&QuotedKind| of.issuer.is_none() && of.kind == kind;
+                Some(Self::Principal {
+                    kind: kinds.iter().find(single)?.kind,
+                    subject: SINGLE_SUBJECT.to_string(),
                 })
             }
         }
@@ -108,6 +149,8 @@ pub(super) struct Asked {
     /// The request's data, which the machine reads.
     data: String,
     asker: Asker,
+    /// Whether the asker is whom the sender quotes.
+    quoted: bool,
     pub(super) receipt: Receipt,
     /// For an instance whose edge judged it, as an envelope's is
     /// ([`Input::Envelope`]).
@@ -131,6 +174,31 @@ impl Asked {
             instance: instance_of(&self.peer).map(|(_, instance)| instance),
         }
     }
+
+    /// Whose order it keeps ([`Passing`]).
+    fn asks_for(&self) -> AsksFor<'_> {
+        AsksFor {
+            peer: &self.peer,
+            quoted: self.quoted.then_some(&self.asker),
+        }
+    }
+}
+
+/// For whom a sender asks, whose inputs keep the order it sent them in: for itself, or for one it
+/// quotes. The requests of two whom one machine quotes are of two clients of it, neither of which
+/// knows of the other's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AsksFor<'q> {
+    /// The sender, by its link's name.
+    peer: &'q str,
+    quoted: Option<&'q Asker>,
+}
+
+impl<'q> AsksFor<'q> {
+    /// What `peer` sends for itself.
+    fn itself(peer: &'q str) -> Self {
+        Self { peer, quoted: None }
+    }
 }
 
 /// What an envelope says that asks for a page of a view.
@@ -138,13 +206,14 @@ pub(super) struct Asking {
     request: Request,
     data: String,
     asker: Asker,
+    quoted: bool,
 }
 
-/// Why an envelope that asks for a page is not put in an inbox.
+/// Why an envelope that asks for a page, or that quotes a principal, is not put in an inbox.
 pub(super) enum NotAsked {
-    /// It names a sender its link does not (SCE_MESH.md section 10.9, invariant 10), so it is
-    /// nobody's to answer.
-    NotItsLink(RouterError),
+    /// It is nobody's to answer: it names a sender its link does not (SCE_MESH.md section 10.9,
+    /// invariant 10), or it quotes a principal and is no request.
+    Dropped(RouterError),
     /// It is answered so.
     Refused(Request, Refusal),
 }
@@ -163,6 +232,7 @@ impl Asking {
             request: self.request,
             data: self.data,
             asker: self.asker,
+            quoted: self.quoted,
             receipt,
             judged,
             after,
@@ -171,25 +241,45 @@ impl Asking {
 
     /// What `envelope`, which arrived on `peer`'s link from an instance whose incarnation acts for
     /// `acting`, asks a page by, when `sessions` says its request is answered with one, or why it is
-    /// not to be answered with it; `None` for every other envelope.
+    /// not to be answered with it; `None` for every other envelope that quotes nobody. One that
+    /// quotes a principal and asks for no page is refused, whatever it is: a session that took it in
+    /// without its quote would take it for the sender's own (docs/adr/0194, A1).
     pub(super) fn read(
         sessions: &Sessions,
         peer: &str,
         acting: Option<&Principal>,
         envelope: &Envelope<'_>,
     ) -> Result<Option<Asking>, NotAsked> {
-        let Some(request) = request_of(envelope) else {
+        let quoted = quotes(envelope);
+        let request = request_of(envelope);
+        let readable = request
+            .as_ref()
+            .and_then(|request| sessions.readable(&request.event));
+        if !quoted && readable.is_none() {
             return Ok(None);
-        };
-        let Some(readable) = sessions.readable(&request.event) else {
-            return Ok(None);
-        };
+        }
         if !names_link(envelope, peer) {
-            return Err(NotAsked::NotItsLink(RouterError::SourceNotLink {
+            return Err(NotAsked::Dropped(RouterError::SourceNotLink {
                 peer: peer.to_string(),
                 source: envelope.source.to_string(),
             }));
         }
+        let Some(request) = request else {
+            return Err(NotAsked::Dropped(RouterError::QuoteNotTaken {
+                peer: peer.to_string(),
+                event: envelope.event_type.to_string(),
+            }));
+        };
+        let Some(readable) = readable else {
+            let refusal = Refusal::new(
+                RpcStatus::Unimplemented,
+                alloc::format!(
+                    "'{}' is no read, and a principal is quoted for a read alone",
+                    request.event
+                ),
+            );
+            return Err(NotAsked::Refused(request, refusal));
+        };
         let machine = instance_of(peer).map(|(machine, _)| machine);
         if !machine.is_some_and(|machine| readable.admits(machine)) {
             let refusal = Refusal::new(
@@ -200,7 +290,7 @@ impl Asking {
         }
         // One the view has no viewer for is no viewer in any session, so none is asked.
         let of = readable.viewers.map(|viewers| viewers.of);
-        let Some(asker) = Asker::of(of, peer, acting) else {
+        let Some(asker) = Asker::of(of, peer, acting, envelope) else {
             return Err(NotAsked::Refused(request, no_viewer()));
         };
         match payload_text(envelope) {
@@ -208,6 +298,7 @@ impl Asking {
                 request,
                 data,
                 asker,
+                quoted,
             })),
             Err(codec) => {
                 let refusal = Refusal::new(
@@ -231,7 +322,7 @@ impl Asking {
 /// envelope is a repeat. A request for a page waits while it does itself, or an envelope before it
 /// or another request of its sender waits, and what waits for it is what its sender sent after it
 /// alone: two inputs may change places where one of them changes nothing the other reads
-/// (docs/adr/0194, A7). An entry of a followed journal waits while the configuration does not take
+/// (docs/adr/0194, A7). A sender that quotes sends for each whom it quotes apart ([`AsksFor`]). An entry of a followed journal waits while the configuration does not take
 /// its journal, and each later entry of that journal behind it, so that its entries keep theirs.
 /// Every other input is taken past what waits.
 pub(super) struct Passing<'q> {
@@ -241,8 +332,8 @@ pub(super) struct Passing<'q> {
     waiting: bool,
     /// The sending machines of the queues an envelope of which waits.
     queues: Vec<&'q str>,
-    /// The senders of the requests for a page that wait.
-    askers: Vec<&'q str>,
+    /// Whose requests for a page wait.
+    askers: Vec<AsksFor<'q>>,
 }
 
 impl<'q> Passing<'q> {
@@ -261,10 +352,10 @@ impl<'q> Passing<'q> {
         match input {
             Input::Envelope { peer, .. } => {
                 self.waiting |= input.waits_on_reader(self.mark);
-                !self.waiting && !self.askers.contains(&peer.as_str())
+                !self.waiting && !self.askers.contains(&AsksFor::itself(peer))
             }
             Input::Page(asked) => {
-                let from = asked.peer.as_str();
+                let from = asked.asks_for();
                 if self.askers.contains(&from) {
                     return false;
                 }

@@ -34,6 +34,7 @@ use crate::addressed::{self, Addressee, Behind};
 use crate::causal::{CausalLayer, Dot, Refusal, Start};
 use crate::checkpoint::{Checkpoint, CheckpointError, Clocks, EndpointSection, RetryState};
 use crate::outbound::{AfterFailure, Attempts};
+use crate::quote::Quoted;
 use crate::router::{
     is_request, Effect, Invoked, Router, RouterError, Standing, StoredRefusal, ENDED_INCARNATION,
     ENDED_PERSON, UNBOUND,
@@ -388,6 +389,8 @@ pub struct Endpoint<T, E> {
     admission: Option<Box<dyn Admission>>,
     /// What the host writes into an event as it leaves ([`Self::set_sealer`]).
     sealer: Option<Box<dyn Sealer>>,
+    /// For whom each request the machine starts is asked ([`Self::set_quoter`]).
+    quoter: Option<Box<dyn Quoter>>,
     /// The verdicts of the causal layers on the changes the machine sent, in
     /// the order they were given ([`Self::take_verdicts`]).
     verdicts: Vec<CausalVerdict>,
@@ -443,6 +446,17 @@ pub trait Sealer: Send {
     fn seal(&mut self, target: &str, event: &str, data: &str) -> Result<Option<String>, String>;
 }
 
+/// For whom the host's machine asks, of each request it starts (docs/adr/0194, A1): a gate that
+/// judged the credential of a caller says so here, and the request leaves quoting them. A document
+/// cannot say it, nor an event it is told: who a caller is is the host's to judge.
+pub trait Quoter: Send {
+    /// `Ok(Some(quoted))` when `request` is asked for `quoted`; `Ok(None)` when it is the machine's
+    /// own; and `Err` with the reason when it must not leave, as one for a caller the host cannot
+    /// name must not: the machine is told that it could not start, and the host
+    /// [`RouterError::RequestNotQuoted`].
+    fn quote(&mut self, request: &HostInvokeRequest) -> Result<Option<Quoted>, String>;
+}
+
 impl<T: Transport, E: Environment> Endpoint<T, E> {
     pub fn new(router: Router, transport: T, environment: E) -> Self {
         Self {
@@ -455,6 +469,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             forbidden: std::collections::BTreeMap::new(),
             admission: None,
             sealer: None,
+            quoter: None,
             verdicts: Vec::new(),
             values: std::collections::BTreeMap::new(),
             observes: None,
@@ -544,6 +559,12 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     /// the data it answers with. Replaces the one set before.
     pub fn set_sealer(&mut self, sealer: Box<dyn Sealer>) {
         self.sealer = Some(sealer);
+    }
+
+    /// Put `quoter` behind the machine: every request the machine starts is shown to it, and quotes
+    /// whom it answers with ([`Router::invoke_quoting`]). Replaces the one set before.
+    pub fn set_quoter(&mut self, quoter: Box<dyn Quoter>) {
+        self.quoter = Some(quoter);
     }
 
     /// Put `admission` in front of the machine: every event that arrives and is not already
@@ -638,7 +659,20 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         let id = self.environment.envelope_id();
         let now = self.environment.now_ms();
         let now_unix = self.environment.now_unix_ms();
-        match self.router.invoke(request, wire_id, id, now, now_unix) {
+        let quoted = match self.quoter.as_mut().map(|quoter| quoter.quote(request)) {
+            None => Ok(None),
+            Some(asked) => asked.map_err(|reason| RouterError::RequestNotQuoted {
+                target: request.src.clone(),
+                reason,
+            }),
+        };
+        let invoked = quoted.and_then(|quoted| match quoted {
+            Some(quoted) => self
+                .router
+                .invoke_quoting(request, &quoted, wire_id, id, now, now_unix),
+            None => self.router.invoke(request, wire_id, id, now, now_unix),
+        });
+        match invoked {
             Ok(Invoked::Started(effects)) => {
                 self.apply(Ok(effects));
                 HostInvokeResponse::default()
@@ -2510,6 +2544,72 @@ mod tests {
         again.receive("ecu", go);
         assert_eq!(raised(&mut again).len(), 1);
         assert!(again.take_host_errors().is_empty());
+    }
+
+    /// docs/adr/0194, A1: the host says for whom each request the machine starts is asked, and it
+    /// leaves quoting them, or quoting nobody; one the host cannot name anybody for is not sent, the
+    /// machine is told so, and the host too. Red if the quote is left out, kept for the request after,
+    /// or if a request the host refused leaves without one.
+    #[test]
+    fn a_quoter_says_for_whom_each_request_is_asked() {
+        struct ByInvocation;
+        impl Quoter for ByInvocation {
+            fn quote(&mut self, request: &HostInvokeRequest) -> Result<Option<Quoted>, String> {
+                match request.invoke_id.as_str() {
+                    "for-alice" => Ok(Some(Quoted::Principal {
+                        issuer: "https://id.example".to_string(),
+                        subject: "alice".to_string(),
+                    })),
+                    "own" => Ok(None),
+                    other => Err(alloc::format!("nobody is known for '{other}'")),
+                }
+            }
+        }
+        let mut gate = endpoint("gate", "cloud", None);
+        gate.add_peer(
+            "cloud",
+            PeerConfig {
+                transport: "https",
+                buffer: None,
+                ..config("cloud", None)
+            },
+        );
+        gate.set_quoter(Box::new(ByInvocation));
+        let mut params = std::collections::HashMap::new();
+        params.insert(
+            crate::rpc::MESH_EVENT_PARAM.to_string(),
+            vec!["service.request.tasks".to_string()],
+        );
+        let ask = |id: &str| HostInvokeRequest {
+            processor_type: MESH_RPC_INVOKE_TYPE.to_string(),
+            invoke_id: id.to_string(),
+            src: "#cloud".to_string(),
+            params: params.clone(),
+            token: 1,
+            ..HostInvokeRequest::default()
+        };
+        for (id, whom) in [("for-alice", Some("alice")), ("own", None)] {
+            let started = gate.invoke(&ask(id));
+            assert!(started.refusal.is_none(), "{started:?}");
+            let (_, request) = gate.transport.sent.pop().unwrap();
+            let envelope = crate::generated::envelope::Envelope::decode(
+                &mut sce_forge_runtime::codec::SceCursor::new(&request),
+            )
+            .unwrap();
+            assert_eq!(
+                envelope.quoted_subject.map(|subject| subject.to_string()),
+                whom.map(str::to_string)
+            );
+        }
+        assert!(gate.invoke(&ask("stranger")).refusal.is_some());
+        assert!(gate.transport.sent.is_empty(), "it did not leave");
+        assert_eq!(
+            gate.take_host_errors(),
+            vec![RouterError::RequestNotQuoted {
+                target: "#cloud".to_string(),
+                reason: "nobody is known for 'stranger'".to_string(),
+            }]
+        );
     }
 
     /// What decides an event's admission is shown the link, the name and the data the sender

@@ -5133,6 +5133,65 @@ mod tests {
         );
     }
 
+    /// docs/adr/0194, A1: whom an envelope quotes is of what the sending instance signed, so an
+    /// exchange whose quote names another principal than the one signed is refused `401` and nothing
+    /// of it reaches the host, and the one signed does. Red if the quote is read outside what the
+    /// request's digest covers.
+    #[test]
+    fn a_quote_altered_after_it_was_signed_is_refused() {
+        use super::super::HttpsTransport;
+        use crate::generated::envelope::Envelope;
+        use crate::generated::pattern_kind::PatternKind;
+        use crate::router::within;
+
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&taken);
+        let Serving {
+            _runtime,
+            server: _,
+            address,
+            port,
+        } = serving_authenticated(
+            Authenticator::Key(KeyPins::first_use(Arc::new(MemoryCredentials::new()))),
+            move |events: Vec<LinkEvent>| {
+                for event in events {
+                    if let LinkEvent::Received(_, bytes) = event {
+                        kept.lock().expect("nothing panics holding it").push(bytes);
+                    }
+                }
+            },
+            Duration::from_secs(5),
+        );
+        let quoting = |subject: &str| {
+            Envelope {
+                source: within("phone").expect("within its bound"),
+                event_type: within("service.request.tasks").expect("within its bound"),
+                pattern: PatternKind::RpcRequest,
+                invoke_id: Some((&[9; 16]).into()),
+                quoted_subject: Some(within(subject).expect("within its bound")),
+                quoted_issuer: Some(within("https://id.example").expect("within its bound")),
+                ..Envelope::new()
+            }
+            .encode_to_vec()
+        };
+        let key = KeyPair::from_seed(&[1u8; 32]);
+        let signed = signed_request("phone", address, quoting("alice"), &key, unix_seconds());
+        let mut altered = signed.clone();
+        altered.body = quoting("carol");
+        assert_eq!(
+            altered.body.len(),
+            signed.body.len(),
+            "one name for another"
+        );
+        assert_eq!(port.exchange(altered).expect("a response").status, 401);
+        assert!(taken.lock().expect("nothing panics holding it").is_empty());
+        assert_eq!(port.exchange(signed).expect("a response").status, 200);
+        assert_eq!(
+            *taken.lock().expect("nothing panics holding it"),
+            [quoting("alice")]
+        );
+    }
+
     /// SCE_MESH.md section 22.9: under the `key` authenticator a request whose `created` lies
     /// further from the server's clock than `max_skew` is refused, whichever way; and a server
     /// that takes only registered keys refuses a name the host pinned to none and takes one it

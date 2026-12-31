@@ -81,6 +81,7 @@ pub mod pool;
 #[cfg(feature = "conformance")]
 pub mod pool_conformance;
 pub mod queues;
+pub mod quote;
 pub mod reconnect;
 pub mod relay;
 pub mod router;

@@ -57,6 +57,7 @@ pub use crate::inbound::Standing;
 use crate::key;
 use crate::outbound::{Admitted, Outbound, OutboundBuffer, RetryPolicy};
 use crate::peers::{instance_of, instance_peer, store_session, KeyFrom};
+use crate::quote::{quotes, Quoted, QUOTING_TRANSPORT};
 use crate::rpc::{self, Answer, Correlation, Pending, MESH_DEADLINE_PARAM, MESH_EVENT_PARAM};
 use crate::signal::{Binding, Signal};
 
@@ -1812,6 +1813,35 @@ impl Router {
         now_ms: i64,
         now_unix_ms: u64,
     ) -> Result<Invoked, RouterError> {
+        self.invoke_for(request, None, wire_id, id, now_ms, now_unix_ms)
+    }
+
+    /// [`Self::invoke`], asking for `quoted`, whom this machine judged itself (docs/adr/0194, A1;
+    /// [`crate::quote`]): the request carries the quote, and is this machine's still.
+    ///
+    /// Refused over any binding but `https`, the one whose requests the instance that sends them
+    /// signs; and for a subject or an issuer past its bound ([`RouterError::Encode`]).
+    pub fn invoke_quoting(
+        &mut self,
+        request: &HostInvokeRequest,
+        quoted: &Quoted,
+        wire_id: [u8; 16],
+        id: [u8; 16],
+        now_ms: i64,
+        now_unix_ms: u64,
+    ) -> Result<Invoked, RouterError> {
+        self.invoke_for(request, Some(quoted), wire_id, id, now_ms, now_unix_ms)
+    }
+
+    fn invoke_for(
+        &mut self,
+        request: &HostInvokeRequest,
+        quoted: Option<&Quoted>,
+        wire_id: [u8; 16],
+        id: [u8; 16],
+        now_ms: i64,
+        now_unix_ms: u64,
+    ) -> Result<Invoked, RouterError> {
         let Some(peer_name) = mesh_peer(&request.src) else {
             return Ok(Invoked::Refused(rpc::src_not_found_data(&alloc::format!(
                 "'{}' names no Mesh peer",
@@ -1832,6 +1862,14 @@ impl Router {
                 "no binding for '#{peer_name}'"
             ))));
         };
+        if quoted.is_some() && peer.config.transport != QUOTING_TRANSPORT {
+            return Ok(Invoked::Refused(rpc::src_not_found_data(&alloc::format!(
+                "the binding of '#{peer_name}' is {}, and a principal is quoted over \
+                 {QUOTING_TRANSPORT} alone, whose requests are signed",
+                peer.config.transport
+            ))));
+        }
+        let (quoted_subject, quoted_issuer) = quoted.map(Quoted::entries).unzip();
         let event =
             param(request, MESH_EVENT_PARAM).ok_or(RouterError::MissingParam(MESH_EVENT_PARAM))?;
         // §mesh-9.5 deadline precedence: the invoke's own param, else the
@@ -1854,6 +1892,8 @@ impl Router {
             data: within(request.event_data.as_bytes())?,
             invoke_id: Some((&wire_id).into()),
             deadline_unix_ms: deadline_ms.map(|ms| now_unix_ms.saturating_add(ms)),
+            quoted_subject: quoted_subject.map(within).transpose()?,
+            quoted_issuer: quoted_issuer.flatten().map(within).transpose()?,
             ..Envelope::new()
         };
         let responders = peer.config.responders;
@@ -2546,6 +2586,12 @@ impl Router {
                 source,
             });
         }
+        if let Some(event) = decoded.as_ref().and_then(quoted_event) {
+            return Err(RouterError::QuoteNotTaken {
+                peer: peer.to_string(),
+                event,
+            });
+        }
         let head = decoded.map(|envelope| (envelope.pattern, envelope.sequence_no));
         self.judge(peer, judged)?;
         let mut effects = match judged {
@@ -2761,6 +2807,12 @@ impl Router {
             }])
         };
         let (source, pattern, tag, partner) = match Envelope::decode(&mut SceCursor::new(&bytes)) {
+            Ok(envelope) if quotes(&envelope) => {
+                return Err(RouterError::QuoteNotTaken {
+                    peer: peer.to_string(),
+                    event: envelope.event_type.to_string(),
+                })
+            }
             Ok(envelope) => (
                 envelope.source.to_string(),
                 envelope.pattern,
@@ -3076,6 +3128,13 @@ pub enum RouterError {
     /// 10.9, invariant 10). Nothing the router keeps by sender saw it, and the machine was not
     /// told. Never raised on a causal route ([`PeerConfig::link_names_sender`]).
     SourceNotLink { peer: String, source: String },
+    /// An envelope of `peer` quoted a principal (docs/adr/0194, A1), and was dropped: a quote is
+    /// taken for a read a pool answers with a page, which this envelope is not, and one taken in
+    /// without its quote would be the sender's own.
+    QuoteNotTaken { peer: String, event: String },
+    /// A request the machine started was not sent: the host's [`crate::endpoint::Quoter`] said it
+    /// must not leave, and `reason` is its word for it.
+    RequestNotQuoted { target: String, reason: String },
     /// A standard rule refused its input: a sequence at the `u64` maximum,
     /// or a clock reading that cannot be subtracted.
     Rule(AlgorithmError),
@@ -3143,6 +3202,11 @@ pub enum RouterError {
 /// predicate, so the router and a generated send site's choice to reach it
 /// are one answer rather than two copies of it.
 pub use sce_rust_runtime::helpers::send::mesh_peer;
+/// The event of `envelope`, when it quotes a principal ([`crate::quote`]).
+fn quoted_event(envelope: &Envelope<'_>) -> Option<String> {
+    quotes(envelope).then(|| envelope.event_type.to_string())
+}
+
 /// Whether `envelope` names as its sender the one the link of `peer` names
 /// (SCE_MESH.md section 10.9, invariants 10 and 11): the machine `peer` and
 /// no instance, or, on the link of an instance of an open machine, that
@@ -4319,6 +4383,115 @@ mod tests {
             ecu.invoke(&ask("hmi", None), WIRE, [1; 16], 0, 0),
             Ok(Invoked::Refused(data)) if data.contains("names no Mesh peer")
         ));
+    }
+
+    /// docs/adr/0194, A1: a request asked for one the host judged itself quotes them, a principal by
+    /// its issuer and its subject and the one of a kind of one by the kind, over `https` alone; one
+    /// asked for nobody quotes nobody. Red if the quote is not on the envelope, if a request of the
+    /// machine's own carries one, or if one is put on a link whose requests nobody signs.
+    #[test]
+    fn a_request_quotes_whom_it_is_asked_for_over_https_alone() {
+        let mut gate = Router::new("gate", 8, 50).unwrap();
+        let https = PeerConfig {
+            transport: "https",
+            buffer: None,
+            ..UNORDERED
+        };
+        gate.add_peer("cloud", https);
+        gate.add_peer(
+            "hmi",
+            PeerConfig {
+                buffer: None,
+                ..UNORDERED
+            },
+        );
+        let alice = Quoted::Principal {
+            issuer: "https://id.example".to_string(),
+            subject: "alice".to_string(),
+        };
+        let nobody = Quoted::Single {
+            kind: "anonymous".to_string(),
+        };
+        let asked = ask("#cloud", None);
+        for (n, quoted, subject, issuer) in [
+            (1, Some(&alice), Some("alice"), Some("https://id.example")),
+            (2, Some(&nobody), Some("anonymous"), None),
+            (3, None, None, None),
+        ] {
+            let started = match quoted {
+                Some(quoted) => gate.invoke_quoting(&asked, quoted, [n; 16], [n; 16], 0, 0),
+                None => gate.invoke(&asked, [n; 16], [n; 16], 0, 0),
+            };
+            let Ok(Invoked::Started(effects)) = started else {
+                panic!("expected the request to start, got {started:?}");
+            };
+            let [Effect::Transmit { peer, bytes, .. }] = effects.as_slice() else {
+                panic!("expected one transmission, got {effects:?}");
+            };
+            assert_eq!(peer, "cloud");
+            let envelope = Envelope::decode(&mut SceCursor::new(bytes)).unwrap();
+            assert_eq!(envelope.source, "gate", "the request stays the gate's");
+            assert_eq!(
+                (
+                    envelope.quoted_subject.map(|subject| subject.to_string()),
+                    envelope.quoted_issuer.map(|issuer| issuer.to_string()),
+                ),
+                (subject.map(str::to_string), issuer.map(str::to_string))
+            );
+            assert_eq!(Quoted::of(&envelope).as_ref(), quoted);
+        }
+
+        assert!(matches!(
+            gate.invoke_quoting(&ask("#hmi", None), &alice, [4; 16], [4; 16], 0, 0),
+            Ok(Invoked::Refused(data)) if data.contains("quoted over https alone")
+        ));
+        let long = Quoted::Single {
+            kind: "k".repeat(257),
+        };
+        assert_eq!(
+            gate.invoke_quoting(&asked, &long, [5; 16], [5; 16], 0, 0),
+            Err(RouterError::Encode(CodecError::CborOutOfRange))
+        );
+    }
+
+    /// docs/adr/0194, A1: an envelope that quotes a principal is not taken in by a machine that
+    /// answers no read of it, whatever it is and over whichever route it arrives: read without its
+    /// quote it would be the sender's own. Either half is a quote. Red if the router delivers one.
+    #[test]
+    fn an_envelope_that_quotes_is_taken_in_by_no_router() {
+        let mut cloud = https_server();
+        let plain = force_request_by("alice");
+        let refused = |peer: &str| {
+            Err(RouterError::QuoteNotTaken {
+                peer: peer.to_string(),
+                event: "service.request.force".to_string(),
+            })
+        };
+        let quoting = |bytes: &[u8], subject: Option<&str>, issuer: Option<&str>| {
+            let mut envelope = Envelope::decode(&mut SceCursor::new(bytes)).unwrap();
+            envelope.quoted_subject = subject.map(|subject| within(subject).unwrap());
+            envelope.quoted_issuer = issuer.map(|issuer| within(issuer).unwrap());
+            envelope.encode_to_vec()
+        };
+        for (subject, issuer) in [
+            (Some("bob"), Some("https://id.example")),
+            (Some("anonymous"), None),
+            (None, Some("https://id.example")),
+        ] {
+            let quoted = quoting(&plain, subject, issuer);
+            assert_eq!(cloud.receive("alice", quoted, 0), refused("alice"));
+        }
+        assert_eq!(
+            cloud.receive("alice", plain, 0).unwrap().len(),
+            1,
+            "the one that quotes nobody, whose id no window held"
+        );
+
+        let (mut phone, mut laptop) = (copy(1), copy(2));
+        let asked = asked_of_the_group(&mut phone, 9);
+        let quoted = quoting(&asked, Some("bob"), Some("https://id.example"));
+        assert_eq!(laptop.receive("people", quoted, 0), refused("people"));
+        assert!(!laptop.receive("people", asked, 0).unwrap().is_empty());
     }
 
     // ── §mesh-10.7: the responder's half — the request in, its reply out ──

@@ -2178,7 +2178,7 @@ where
             Ok((key, _, Err(refused))) => {
                 let receipt = Receipt::pending(acknowledged);
                 match refused {
-                    NotAsked::NotItsLink(error) => {
+                    NotAsked::Dropped(error) => {
                         receipt.settle(Fate::Settled);
                         self.error(PoolError::Endpoint { key, error });
                     }

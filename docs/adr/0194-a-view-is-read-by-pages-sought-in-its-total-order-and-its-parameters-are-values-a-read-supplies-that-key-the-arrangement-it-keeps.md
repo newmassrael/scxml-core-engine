@@ -744,6 +744,29 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
     it never meets, and a view of one kind whose identities are integers is judged as it was. The kinds and the texts
     multiply the viewers a run goes through: `kind_desk` has two for each text its document writes. An identity a machine
     computes, by a sum or by a join of texts, is judged only where it is one of those kept, as it was before.
+56. **A quote is two entries of the envelope**, the subject (key 23) and the issuer that vouches for it (key 24), beside
+    `source` and `instance`, which stay the gate's. A subject with no issuer names a kind of one principal; an issuer
+    with no subject names nobody and is refused as every quote that is not taken. An entry of a CBOR codec has a key to
+    255 for it: the bound of 23 kept a head to one byte, and the envelope had one such key left.
+57. **The one principal of a kind written `single` is named `0`**, which is a text and the spelling of an unsigned
+    integer, so a tuple names it whatever its `subject_id` is of. The gate quotes the kind alone, and the server
+    supplies the name. A kind of several principals quoted with no issuer is no viewer.
+58. **A quote is taken where the deployment lists it and refused everywhere else**, where the envelope arrives and before
+    anything of it is taken in: a request of a pool that is no read is answered `Unimplemented`, a read whose view
+    has no viewer, or one who is not quoted, `no-viewer`, and an event, or anything a router that keeps no pool is
+    sent, is dropped and told to the host. Taken in without its quote, any of them would be done for the gate, whose
+    rights are others (the confused deputy, Hardy 1988). A binding of a gate is `https`, whose requests are signed,
+    so its router quotes over no other.
+59. **The host says whom a request is asked for**, one request at a time (`endpoint::Quoter`, `Router::invoke_quoting`):
+    the credential is judged by the host, so nothing a document writes or is told quotes anybody. A request the host
+    can name nobody for is not sent.
+60. **What waits behind a read of a gate is what it asked for the same principal** (A7): a gate asks for all its clients
+    from one instance, so to hold its later requests back by the instance would let one client's read hold back every
+    client's. What the gate sends for itself keeps an order of its own.
+61. **No audit row names a quote, since a read makes none**, where A1 says one does. A row is written by the run that
+    did what it records (ADR 0116, D7), and a read runs no macrostep and writes nothing (item 40). The pool's metrics
+    count a read as any request, and a gate that must answer for whom it asked logs it, as A6 leaves it. The principal
+    who acts in a quoted role is therefore not carried: nothing would write it down.
 
 ## Measured
 
@@ -1065,7 +1088,8 @@ weight-balanced trees", Journal of Functional Programming 21); Lampson, Abadi, B
 ("Authentication in Distributed Systems: Theory and Practice", ACM Transactions on Computer Systems 10); Bell and
 LaPadula 1973 ("Secure Computer Systems: Mathematical Foundations", MITRE MTR-2547); Sandhu, Coyne, Feinstein and
 Youman 1996 ("Role-Based Access Control Models", IEEE Computer 29); Saltzer and Schroeder 1975 ("The Protection of
-Information in Computer Systems", Proceedings of the IEEE 63).
+Information in Computer Systems", Proceedings of the IEEE 63); Hardy 1988 ("The Confused Deputy: (or why capabilities
+might have been invented)", ACM SIGOPS Operating Systems Review 22).
 They are cited from the texts as known and were not read again for this record; the passages D3, D4 and D5 rest on
 (the commutation of a selection with a join and a grouping, the seek method's statement of stability, the rank in an
 augmented tree) are to be checked against the texts in the step that builds each.

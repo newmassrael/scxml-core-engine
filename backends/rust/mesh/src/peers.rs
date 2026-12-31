@@ -452,7 +452,33 @@ pub enum ReadAs {
     /// The person its incarnation acts for, of the one of these kinds whose issuer proved it
     /// (docs/adr/0194, A2): one proved by no issuer of them is no viewer.
     Principal(&'static [IssuedKind]),
+    /// Whom the asking machine quotes, which judged their credential itself (`viewer: quoted`,
+    /// docs/adr/0194, A1): the machines that may are the entry's audience, its `by:`.
+    Quoted(QuotedAs),
 }
+
+/// Of whom a page is asked for by one that quotes them (docs/adr/0194, A1 and A2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuotedAs {
+    /// A person, whom this issuer vouches for.
+    Person { issuer: &'static str },
+    /// A principal of one of these kinds.
+    Principal(&'static [QuotedKind]),
+}
+
+/// A kind of principal a machine may quote, and who vouches for one of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuotedKind {
+    /// The kind, as the view and its relations name it.
+    pub kind: &'static str,
+    /// The issuer that vouches for a principal of it; `None` for a kind of one principal, which
+    /// deploy.yaml writes `single` and the machine that quotes states.
+    pub issuer: Option<&'static str>,
+}
+
+/// The subject of the one principal of a kind that has one (`single`), as a relation tuple names
+/// it: the one text that is an identity of every type a subject is of.
+pub const SINGLE_SUBJECT: &str = "0";
 
 /// A kind of principal and the one issuer that vouches for one of it (deploy.yaml's `kinds:` of a
 /// `readable:` entry, docs/adr/0194, A2).

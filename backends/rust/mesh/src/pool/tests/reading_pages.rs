@@ -15,50 +15,82 @@ use super::reading::{
     MINE_VIEWERS, OURS,
 };
 use super::*;
-use crate::peers::{IssuedKind, ReadAs, ReadViewers, Readable};
+use crate::peers::{IssuedKind, QuotedAs, QuotedKind, ReadAs, ReadViewers, Readable};
 
-/// The deciders, bound to the instances of `phone`, two reads of one of which may wait at once.
-/// One instance of it is all a session binds, and one session is all the pool holds in memory.
-fn read_deciders() -> Machine {
+/// The request `event` as the instances of `phone` may make it, two reads of one asker waiting at
+/// once, of a view whose viewers are `of`.
+const fn asked_as(event: &'static str, of: Option<ReadAs>) -> Readable {
+    Readable {
+        event,
+        audience: &["phone"],
+        waiting_reads: Some(2),
+        viewers: match of {
+            Some(of) => Some(ReadViewers {
+                of,
+                max_viewers: MINE_VIEWERS as u32,
+            }),
+            None => None,
+        },
+    }
+}
+
+/// The issuers of the deciders' viewers.
+const PEOPLE: &str = "https://id.example";
+const LICENSES: &str = "https://licenses.example";
+
+/// The deciders' requests, a viewer of which is who the asking instance acts for.
+const BY_WHO_ASKS: &[Readable] = &[
+    asked_as(COUNT, None),
+    asked_as(MINE, Some(ReadAs::Person)),
+    asked_as(
+        OURS,
+        Some(ReadAs::Principal(&[
+            IssuedKind {
+                kind: "user",
+                issuer: PEOPLE,
+            },
+            IssuedKind {
+                kind: "license",
+                issuer: LICENSES,
+            },
+        ])),
+    ),
+];
+
+/// The deciders' requests, a viewer of which is whom the asking instance quotes: the instances of
+/// `phone` are of a gate (docs/adr/0194, A1).
+const BY_WHOM_IT_QUOTES: &[Readable] = &[
+    asked_as(
+        MINE,
+        Some(ReadAs::Quoted(QuotedAs::Person { issuer: PEOPLE })),
+    ),
+    asked_as(
+        OURS,
+        Some(ReadAs::Quoted(QuotedAs::Principal(&[
+            QuotedKind {
+                kind: "user",
+                issuer: Some(PEOPLE),
+            },
+            QuotedKind {
+                kind: "license",
+                issuer: Some(LICENSES),
+            },
+            QuotedKind {
+                kind: "anonymous",
+                issuer: None,
+            },
+        ]))),
+    ),
+];
+
+/// The deciders, bound to the instances of `phone`, who may ask what `readable` says. One instance
+/// of it is all a session binds, and one session is all the pool holds in memory.
+fn read_deciders(readable: &'static [Readable]) -> Machine {
     let deciders = deciders_machine(Some("after"), 16);
     Machine {
         open_peers: TRANSPORT_ROOMS.open_peers,
         sessions: deciders.sessions.map(|sessions| Sessions {
-            readable: &[
-                Readable {
-                    event: COUNT,
-                    audience: &["phone"],
-                    waiting_reads: Some(2),
-                    viewers: None,
-                },
-                Readable {
-                    event: MINE,
-                    audience: &["phone"],
-                    waiting_reads: Some(2),
-                    viewers: Some(ReadViewers {
-                        of: ReadAs::Person,
-                        max_viewers: MINE_VIEWERS as u32,
-                    }),
-                },
-                Readable {
-                    event: OURS,
-                    audience: &["phone"],
-                    waiting_reads: Some(2),
-                    viewers: Some(ReadViewers {
-                        of: ReadAs::Principal(&[
-                            IssuedKind {
-                                kind: "user",
-                                issuer: "https://id.example",
-                            },
-                            IssuedKind {
-                                kind: "license",
-                                issuer: "https://licenses.example",
-                            },
-                        ]),
-                        max_viewers: MINE_VIEWERS as u32,
-                    }),
-                },
-            ],
+            readable,
             max_live: 1,
             ..sessions
         }),
@@ -81,6 +113,11 @@ impl Reads {
     /// The deciders following a journal that holds two facts of the room r1, at 1 and 2, none of
     /// which they read yet.
     fn new() -> Self {
+        Self::of(BY_WHO_ASKS)
+    }
+
+    /// [`Self::new`], where `readable` says who may ask what.
+    fn of(readable: &'static [Readable]) -> Self {
         let (shared, clock) = (MemoryStore::new(), Clock::new());
         say(&shared, &clock, 1, &[("r1", "a"), ("r1", "b")]);
         let store = Arc::new(HalfDown {
@@ -89,7 +126,7 @@ impl Reads {
         });
         let (wire, recording) = (Wire::default(), Arc::new(Recording::new()));
         let pool = Pool::new(
-            read_deciders(),
+            read_deciders(readable),
             PoolConfig {
                 owner: "p1".to_string(),
                 lease_ttl_ms: LEASE_TTL_MS,
@@ -180,6 +217,20 @@ impl Reads {
         receipt
     }
 
+    /// The `n`th envelope of the instance `instance`, which acts for no person: the request `event`
+    /// with `data`, quoting `subject` of `issuer`.
+    fn quoted(
+        &self,
+        instance: &str,
+        (issuer, subject): (Option<&str>, Option<&str>),
+        event: &str,
+        data: &str,
+        n: u32,
+    ) -> Receipt {
+        let asked = sent_by(instance, event, data, n, true);
+        self.hand(instance, 1, 1, quoting(&asked, issuer, subject))
+    }
+
     /// [`Self::post`], and run the session named.
     fn hand(&self, instance: &str, made_under: u64, current: u64, bytes: Vec<u8>) -> Receipt {
         let (key, receipt) = self.post(instance, made_under, current, bytes);
@@ -207,8 +258,8 @@ impl Reads {
             .into_iter()
             .map(|sent| {
                 assert_eq!(sent.pattern, PatternKind::RpcReply);
-                let answers =
-                    ["count", "mine", "ours"].map(|of| alloc::format!("service.response.{of}"));
+                let answers = ["count", "mine", "ours", "other"]
+                    .map(|of| alloc::format!("service.response.{of}"));
                 assert!(answers.contains(&sent.event));
                 let number = sent.wire_id.and_then(|id| id.last_chunk::<4>().copied());
                 (
@@ -245,6 +296,14 @@ impl Reads {
         let kept = self.shared.of_machine("deciders").get("r1");
         kept.expect("read").expect("a decider saved").version
     }
+}
+
+/// The envelope `bytes`, quoting `subject` of `issuer`.
+fn quoting(bytes: &[u8], issuer: Option<&str>, subject: Option<&str>) -> Vec<u8> {
+    let mut envelope = Envelope::decode(&mut SceCursor::new(bytes)).expect("an envelope");
+    envelope.quoted_issuer = issuer.map(|issuer| within(issuer).expect("within its bound"));
+    envelope.quoted_subject = subject.map(|subject| within(subject).expect("within its bound"));
+    envelope.encode_to_vec()
 }
 
 /// What the instance `instance` is told for its request `n` of a key nobody began a session of.
@@ -636,6 +695,151 @@ fn a_page_is_that_of_the_kind_the_issuer_vouches_for() {
             refused("a3", 3, RpcStatus::NotFound, "no-viewer"),
             refused("a4", 4, RpcStatus::NotFound, "no-viewer"),
         ]
+    );
+}
+
+/// A1: of a view whose viewers are quoted, a page is that of whom the request quotes, as one of the
+/// deployment's issuers names them, whomever the instance acts for and whatever the request says; the
+/// one principal of a kind of one is named by the kind alone, and one that quotes nobody, whom no
+/// issuer of the view's vouches for, or names an issuer and no subject, is no viewer. Red if the pool
+/// hands the machine the person the instance acts for, a subject of another issuer, or one of several
+/// that nobody vouches for.
+#[test]
+fn a_page_is_that_of_whom_the_asking_machine_quotes() {
+    let reads = Reads::of(BY_WHOM_IT_QUOTES);
+    follow_all(&reads.pool);
+    let data = r#"{"room":"r1","of":"bob","person":"bob"}"#;
+    // The gate's own person is not whom it asks for.
+    let acting = reads.read_mine("a1", Some("mallory"), data, 1);
+    let asked = [
+        acting,
+        reads.quoted("a1", (Some(PEOPLE), Some("alice")), MINE, data, 2),
+        reads.quoted("a1", (Some(LICENSES), Some("alice")), MINE, data, 3),
+        reads.quoted("a1", (Some(PEOPLE), None), MINE, data, 4),
+        reads.quoted("a1", (None, Some("alice")), MINE, data, 5),
+    ];
+    let no_viewer = |n| refused("a1", n, RpcStatus::NotFound, "no-viewer");
+    assert_eq!(
+        reads.told(&asked),
+        [
+            no_viewer(1),
+            mine("a1", "alice", 2, 2),
+            no_viewer(3),
+            no_viewer(4),
+            no_viewer(5),
+        ]
+    );
+
+    let reads = Reads::of(BY_WHOM_IT_QUOTES);
+    follow_all(&reads.pool);
+    let ours = |issuer, subject, n| reads.quoted("a1", (issuer, Some(subject)), OURS, data, n);
+    let kinds = [ours(Some(PEOPLE), "7", 1), ours(Some(LICENSES), "7", 2)];
+    assert_eq!(
+        reads.told(&kinds),
+        [mine("a1", "user:7", 1, 2), mine("a1", "license:7", 2, 2)]
+    );
+    reads.clock.advance(MINE_HOLD_MS);
+    let alone = [
+        ours(None, "anonymous", 3),
+        ours(None, "user", 4),
+        ours(Some("https://other.example"), "7", 5),
+        ours(Some(PEOPLE), "anonymous", 6),
+    ];
+    assert_eq!(
+        reads.told(&alone),
+        [
+            mine("a1", "anonymous:0", 3, 2),
+            no_viewer(4),
+            no_viewer(5),
+            mine("a1", "user:anonymous", 6, 2),
+        ]
+    );
+    assert!(reads.pool.take_errors().is_empty());
+}
+
+/// A1: a quote is taken for a read whose viewers the deployment says are quoted, from the machines it
+/// lists, and nowhere else: a read whose viewer is who asks has none for it, any other request is
+/// answered that a principal is quoted for a read alone, and an event is dropped. Red if the pool
+/// answers a page of the gate's own, or if the session is told what a quote asked for as the gate's.
+#[test]
+fn a_quote_is_taken_where_the_deployment_says_and_nowhere_else() {
+    let reads = Reads::new();
+    follow_all(&reads.pool);
+    let data = r#"{"room":"r1"}"#;
+    let alice = (Some(PEOPLE), Some("alice"));
+    for (n, event) in [(1, COUNT), (2, MINE), (3, OURS)] {
+        let receipt = reads.quoted("a1", alice, event, data, n);
+        assert_eq!(
+            reads.told(&[receipt]),
+            [refused("a1", n, RpcStatus::NotFound, "no-viewer")],
+            "{event}"
+        );
+    }
+
+    let reads = Reads::of(BY_WHOM_IT_QUOTES);
+    follow_all(&reads.pool);
+    let request = reads.quoted("a1", alice, "service.request.other", data, 1);
+    let [(peer, 1, RpcStatus::Unimplemented, reason)] = &reads.told(&[request])[..] else {
+        panic!("a request that is no read is answered");
+    };
+    assert_eq!(peer, "phone/a1");
+    assert!(reason.contains("for a read alone"), "{reason}");
+
+    let client = from_client(MINE, data, 2, true);
+    let (_, receipt) = reads
+        .pool
+        .receive_with_receipt("client", quoting(&client, alice.0, alice.1));
+    assert!(matches!(
+        &reads.told(&[receipt])[..],
+        [(peer, 2, RpcStatus::Unimplemented, _)] if peer == "client"
+    ));
+    assert!(reads.pool.take_errors().is_empty());
+
+    let said = sent_by("a1", "ask", data, 3, false);
+    for (issuer, subject) in [alice, (None, Some("alice")), (Some(PEOPLE), None)] {
+        let event = reads.hand("a1", 1, 1, quoting(&said, issuer, subject));
+        assert_eq!(event.fate(), Fate::Settled);
+        let errors = reads.pool.take_errors();
+        assert!(
+            matches!(
+                errors.as_slice(),
+                [PoolError::Endpoint { error: RouterError::QuoteNotTaken { peer, event }, .. }]
+                    if peer == "phone/a1" && event == "ask"
+            ),
+            "{errors:?}"
+        );
+    }
+    assert!(decided(&reads.shared, "r1").is_empty(), "nobody was asked");
+}
+
+/// A7 for one that quotes: each whom it quotes is a client of its own, so what waits behind a read is
+/// what the same instance quoting the same principal sent after it, and its reads that wait are
+/// counted apart. Red if one client's read holds back another's of the same gate, or an event of the
+/// gate's own; or if a client's second read passes its first.
+#[test]
+fn a_read_that_waits_holds_back_whom_it_is_asked_for_alone() {
+    let reads = Reads::of(BY_WHOM_IT_QUOTES);
+    reads.begin();
+    let (later, now) = (r#"{"room":"r1","after":2}"#, r#"{"room":"r1"}"#);
+    let mine_of =
+        |subject, data, n| reads.quoted("a1", (Some(PEOPLE), Some(subject)), MINE, data, n);
+    let waits = [mine_of("alice", later, 1), mine_of("alice", now, 2)];
+    assert_eq!(waits.each_ref().map(Receipt::fate), [Fate::Pending; 2]);
+    assert_eq!(mine_of("alice", now, 3).fate(), Fate::Lost, "her third");
+    let bob = mine_of("bob", now, 4);
+    assert_eq!(reads.told(&[bob]), [mine("a1", "bob", 4, 0)]);
+    let own = reads.hand("a1", 1, 1, sent_by("a1", "ask", now, 5, false));
+    assert_ne!(own.fate(), Fate::Pending);
+    assert_eq!(
+        decided(&reads.shared, "r1"),
+        [0, 0],
+        "the gate's own passes"
+    );
+
+    follow_all(&reads.pool);
+    assert_eq!(
+        reads.told(&waits),
+        [mine("a1", "alice", 1, 2), mine("a1", "alice", 2, 2)]
     );
 }
 
