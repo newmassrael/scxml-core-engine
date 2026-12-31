@@ -3,7 +3,8 @@
 
 //! Two texts are compared by standard documents generic over the bound of what
 //! they take (docs/adr/0166): `sce:std/text/ascii_lower` gives the text whose
-//! equality is equality without regard to the case of ASCII letters, and
+//! equality is equality without regard to the case of ASCII letters,
+//! `sce:std/text/ascii_lower_is` says whether a text at hand is that one, and
 //! `sce:std/text/text_before` says which of two texts comes first by their UTF-8
 //! bytes, the order a map or a set of texts is walked in (docs/adr/0207).
 //!
@@ -14,7 +15,8 @@
 //!   bytes, so a letter is folded where it follows a longer character and a
 //!   character is never cut.
 //! * A text past the bound of `ascii_lower` is refused and not cut.
-//! * The order asks for no failure: every index it reads is proved.
+//! * The order and the comparison ask for no failure: every index they read is
+//!   proved.
 
 use crate::common;
 
@@ -181,16 +183,42 @@ fn order_calls(bound: usize, module: &str, function: &str, random: &mut Random) 
         .collect()
 }
 
-/// The order declares no failure: its indices are proved below the lengths of both
-/// texts.
+/// Each text asked against itself, against itself folded, against another of its
+/// length folded, and against itself folded and one letter longer.
+fn lowered_calls(bound: usize, module: &str, function: &str, random: &mut Random) -> Vec<Call> {
+    let mut calls = Vec::new();
+    for text in texts(bound, random) {
+        let folded = text.to_ascii_lowercase();
+        let other = random.text(text.len()).to_ascii_lowercase();
+        let mut longer = folded.clone();
+        longer.push('m');
+        let asked = [text.clone(), folded.clone(), other, longer];
+        for lowered in asked.iter().filter(|lowered| lowered.len() <= bound) {
+            calls.push(Call {
+                expression: format!(
+                    "{module}::{function}({}, {})",
+                    literal(&text),
+                    literal(lowered)
+                ),
+                expected: (folded == *lowered).to_string(),
+            });
+        }
+    }
+    calls
+}
+
+/// The order and the comparison declare no failure: their indices are proved below
+/// the lengths of both texts.
 #[test]
-fn the_order_of_two_texts_declares_no_failure() {
-    for bound in BOUNDS {
-        let (_, unit) = instance("text_before", bound);
-        assert!(
-            !unit.contains("AlgorithmError"),
-            "text_before at {bound} declares a failure:\n{unit}"
-        );
+fn the_order_and_the_comparison_of_two_texts_declare_no_failure() {
+    for document in ["text_before", "ascii_lower_is"] {
+        for bound in BOUNDS {
+            let (_, unit) = instance(document, bound);
+            assert!(
+                !unit.contains("AlgorithmError"),
+                "{document} at {bound} declares a failure:\n{unit}"
+            );
+        }
     }
 }
 
@@ -206,12 +234,13 @@ fn every_instance_folds_and_orders_as_the_standard_library_does() {
     let mut modules = String::new();
     let mut calls = Vec::new();
     for bound in BOUNDS {
-        for document in ["ascii_lower", "text_before"] {
+        for document in ["ascii_lower", "ascii_lower_is", "text_before"] {
             let (function, unit) = instance(document, bound);
             let module = format!("{document}_at_{bound}");
             writeln!(modules, "mod {module} {{\n{unit}\n}}").expect("write a module");
             calls.extend(match document {
                 "ascii_lower" => lower_calls(bound, &module, &function, &mut random),
+                "ascii_lower_is" => lowered_calls(bound, &module, &function, &mut random),
                 _ => order_calls(bound, &module, &function, &mut random),
             });
         }

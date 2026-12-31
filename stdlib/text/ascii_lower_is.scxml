@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/text/ascii_lower_is.scxml: whether a text of at most N bytes is
+  `lowered` once each of its letters A-Z is in lower case, so whether
+  sce:std/text/ascii_lower.scxml gives `lowered` for it. No text is written: a
+  walk that looks for a name without regard to the case of its ASCII letters
+  folds the name it looks for once, and asks this of each text it meets.
+
+  A letter A-Z is one byte and no byte of a longer character is one, so the bytes
+  are compared one by one, and two texts of other lengths differ at once. Generic
+  over the bound N of both (docs/adr/0166, docs/adr/0192). Every index is proved
+  inside its text, so the document declares no failure.
+
+  "userName" is "username" once lowered, "username" is, and "userName" is not
+  "userName".
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="ascii_lower_is" version="1.0">
+  <sce:bound-param name="N"/>
+  <sce:signature>
+    <sce:param name="text" type="string[$N]"/>
+    <sce:param name="lowered" type="string[$N]"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="len(text) !== len(lowered)">
+      <sce:return expr="false"/>
+    </sce:if>
+    <sce:var name="i" type="uint32" init="0"/>
+    <!-- A pass for each byte: at most N (docs/adr/0169, D2). -->
+    <sce:while cond="i &lt; len(text) &amp;&amp; i &lt; len(lowered)" max-iter="$N">
+      <sce:var name="b" type="uint32" init="text[i]"/>
+      <sce:if cond="(b &gt;= 65 &amp;&amp; b &lt;= 90 ? b + 32 : b) !== lowered[i]">
+        <sce:return expr="false"/>
+      </sce:if>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="true"/>
+  </sce:body>
+</scxml>
