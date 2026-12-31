@@ -216,6 +216,25 @@
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="copy" datamodel="sce-static" name="record_list">
+  <!-- What one macrostep may cost (docs/adr/0169, D2 item 5): how many microsteps the
+       events it raises can make, at most 1024 times the square of the lists those events
+       are raised from, times what one microstep does: it reads every live value and its
+       text, compares the entries, the values taken out and the staged operations with each
+       other, and reads the provisional changes and the roster. A build whose queue cannot
+       hold what one macrostep raises has no count of its microsteps, and is judged by none. -->
+  <sce:budget ticks="1024
+      * (shared_moved=64 * merge_values=512 + shared_parts=64 + shared_provisional=8
+         + shared_undo=512 + merge_entries=1024)
+      * (shared_moved=64 * merge_values=512 + shared_parts=64 + shared_provisional=8
+         + shared_undo=512 + merge_entries=1024)
+      * (merge_values=512 * (merge_text=96 + 256)
+           * (shared_moved=64 * merge_values=512 + shared_parts=64 + shared_provisional=8
+              + shared_undo=512 + merge_entries=1024 + shared_staged=32 + shared_roster=64
+              + merge_values=512)
+         + 64 * (merge_entries=1024 + shared_undo=512 + shared_staged=32)
+              * (merge_entries=1024 + shared_staged=32 + 4)
+         + 32 * (shared_provisional=8 + shared_roster=64)
+         + 512)"/>
   <!-- Every import names its document by its library name, sibling or not: the list is
        read from the library as `sce:std/shared/record_list.scxml`, and also from a file
        a build stands beside other documents, where a relative name would resolve against

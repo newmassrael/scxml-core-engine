@@ -1846,6 +1846,12 @@ lower build, or a document that cannot be built at the higher limits.
    `sce-build/tests/a_macrostep_is_held_to_its_budget.rs` and
    `a_budget_no_build_of_these_limits_judges_is_listed_as_unjudged` in
    `sce-build/tests/a_document_lists_what_it_costs.rs`.
+6. **The shared list declares such a budget.** The number of microsteps of one macrostep of it, where the queue counts,
+   is at most 1024 times the square of the lists its events are raised from, times what one microstep does. No standard
+   statechart is refused for its cost at any number a build gives its limits, but for a cost past 2^64 - 1, which is past
+   every budget:
+   `every_standard_statechart_is_within_its_budget_at_every_limit` in
+   `sce-build/tests/a_standard_document_is_imported_by_name.rs`.
 
 ## Amended 2026-12-31: a state's blocks are counted as often as one macrostep enters it
 

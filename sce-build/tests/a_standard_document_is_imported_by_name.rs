@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 use sce_build::forge::codegen_matrix::{emitting, ALGORITHM_TEXT_BYTE_READ_BACKENDS};
 use sce_build::forge::cost_term::{document_cost, AlgorithmCost, ImportCost, DEFAULT_CALL_BUDGET};
 use sce_build::forge::diagnostic::DiagnosticCode;
+use sce_build::forge::error::ValidationError;
 use sce_build::forge::model::ForgeKind;
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::standard_host::HostLane;
 use sce_build::generator::Language;
 use sce_build::limits::Limits;
+use sce_build::macrostep_cost::MacrostepCost;
 use sce_build::{
     check_forge_files, compile_scxml_with_imports, DocumentLabel, ForgeCompileOptions,
     ForgeFileCheck,
@@ -740,6 +742,106 @@ fn every_standard_algorithm_is_within_its_budget_at_every_limit() {
     }
     // Eighteen algorithms read a limit, each judged at three sets or more.
     assert!(judged >= 54, "the walk judged {judged} costs");
+    assert!(past.is_empty(), "{}", past.join("\n"));
+}
+
+/// What a macrostep of a standard statechart costs at the limits of one build.
+struct Judged {
+    cost: MacrostepCost,
+    /// The refusal of a build at those limits, where its cost is refused.
+    refusal: Option<ValidationError>,
+    /// The limits the document's bounds are read of.
+    limits: Vec<String>,
+}
+
+/// What a macrostep of the statechart at `path` costs under `limits`; or why the
+/// document is not read there, which is a refusal of its own: a text it holds is
+/// longer than the limit.
+fn macrostep_under(path: &Path, limits: &Limits) -> Result<Judged, String> {
+    let _scope = sce_build::limits::scope(limits);
+    let model = sce_build::parser::SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .map_err(|e| format!("{e:?}"))?;
+    let beside = path.parent().expect("a standard document has a directory");
+    let cost = MacrostepCost::of(&model, beside);
+    let refusal = cost.refusal(&model);
+    Ok(Judged {
+        cost,
+        refusal,
+        limits: sce_build::limits::declared(),
+    })
+}
+
+/// A macrostep of a standard statechart is refused for its cost at no numbers a
+/// build gives the limits it reads (docs/adr/0169, D4), as a call of a standard
+/// algorithm is not: as it is written, all of them at one number, and each moved
+/// alone, from what is written and from builds so small that the internal queue of
+/// the shared list counts. A cost past 2^64 - 1 is left out: it is past every
+/// budget a document can declare, and is refused. Red if a standard statechart
+/// whose cost reads a limit declares no budget, a number, or a term that leaves a
+/// limit out.
+#[test]
+fn every_standard_statechart_is_within_its_budget_at_every_limit() {
+    let root = repo_root().join("stdlib");
+    let (mut past, mut judged) = (Vec::new(), 0);
+    for (name, content) in sce_build::forge::stdlib::documents() {
+        if !is_statechart(content) {
+            continue;
+        }
+        let path = root.join(name.trim_start_matches("sce:std/"));
+        let written = macrostep_under(&path, &Limits::none())
+            .unwrap_or_else(|why| panic!("{name} is not read as it is written: {why}"));
+        // The limits of a grammar and of a regular expression say how large a
+        // one the generator reads, and no bound of the document.
+        let bounds: Vec<&String> = written
+            .limits
+            .iter()
+            .filter(|limit| !limit.starts_with("regexp_") && !limit.starts_with("grammar_"))
+            .collect();
+        // Each limit at `rest`, or as it is written, and `moved` at its own number:
+        // a build gives a limit one number.
+        let build = |rest: Option<u32>, moved: Option<(&str, u32)>| {
+            bounds.iter().fold(Limits::none(), |limits, limit| {
+                let number = match moved {
+                    Some((name, number)) if name == limit.as_str() => Some(number),
+                    _ => rest,
+                };
+                match number {
+                    Some(number) => limits.with(limit, number).expect("a limit"),
+                    None => limits,
+                }
+            })
+        };
+        let mut builds = vec![Limits::none()];
+        for number in [1, 2, 3, 4, 8, 16, 64, 256, 1024, 4096, 1 << 16] {
+            builds.push(build(Some(number), None));
+        }
+        for limit in &bounds {
+            for number in [1, 1 << 20] {
+                builds.push(build(None, Some((limit.as_str(), number))));
+            }
+            for small in [1, 2] {
+                for number in [4, 8, 16, 64, 1 << 20] {
+                    builds.push(build(Some(small), Some((limit.as_str(), number))));
+                }
+            }
+        }
+        for limits in builds {
+            let Ok(at) = macrostep_under(&path, &limits) else {
+                continue;
+            };
+            let value = at.cost.term().and_then(|term| term.at_build());
+            if value.is_some_and(|ticks| ticks > u128::from(u64::MAX)) {
+                continue;
+            }
+            judged += usize::from(value.is_some());
+            if let Some(refusal) = at.refusal {
+                past.push(format!("{name} at [{}]: {refusal}", limits.canonical()));
+            }
+        }
+    }
+    // The shared list alone has a cost at more than fifty of the builds above.
+    assert!(judged >= 50, "the walk judged {judged} costs");
     assert!(past.is_empty(), "{}", past.join("\n"));
 }
 
