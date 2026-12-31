@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A page of notes, which answers the request for one (docs/adr/0194, D7). A page sought by members
+     has no total (the amendment of 2026-12-31, B2). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="note_page"
+       sce:event-name="service.response.list.notes">
+  <sce:import kind="event-schema" src="note_line.scxml" as="Line"/>
+  <sce:import kind="event-schema" src="note_after.scxml" as="After"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:Line&gt;[note_rows=2]" sce:direction="in"/>
+    <data id="next" sce:type="optional&lt;record:After&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

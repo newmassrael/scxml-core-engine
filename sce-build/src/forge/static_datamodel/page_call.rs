@@ -126,7 +126,8 @@ impl Judge<'_> {
                 )
             })?;
             let (argument, spelling) = read.argument(at);
-            self.page_argument(ctx, argument, spelling.as_ref(), &ty)?;
+            self.page_argument(ctx, argument, spelling.as_ref(), &ty)?
+                .map_err(|why| refused(Some(at.clone()), why))?;
         }
         let [after, limit] = rest else {
             unreachable!("the arguments were counted");
@@ -145,28 +146,41 @@ impl Judge<'_> {
     }
 
     /// The value `written` gives a parameter the machine holds in `ty`
-    /// ([`argument_type`]), judged as one assigned to a variable of the type.
+    /// ([`argument_type`]), judged as one assigned to a variable of the type. The
+    /// inner `Err` says why it is none though it is of the type: a JSON object of
+    /// no schema is copied where the call is made, so it is read through no index.
     fn page_argument(
         &self,
         ctx: &TypeCtx<'_>,
         written: &str,
         spelling: Option<&AttributeSpelling>,
         ty: &ValueType,
-    ) -> Result<(), Located<ForgeError>> {
+    ) -> Result<Result<(), String>, Located<ForgeError>> {
         let (elem, optional) = match ty {
             ValueType::Optional { elem } => (&**elem, true),
             present => (present, false),
         };
         let scalar = match elem {
             ValueType::Scalar(SceType::Enum(reference)) if optional => {
-                return self.expr_of_optional_enum(ctx, written, spelling, &reference.alias);
+                return self
+                    .expr_of_optional_enum(ctx, written, spelling, &reference.alias)
+                    .map(Ok);
             }
             ValueType::Scalar(SceType::Enum(reference)) => {
-                return self.expr_of_enum(ctx, written, spelling, &reference.alias);
+                return self
+                    .expr_of_enum(ctx, written, spelling, &reference.alias)
+                    .map(Ok);
             }
             ValueType::Scalar(scalar) => scalar.clone(),
             ValueType::Text { .. } => SceType::String,
             ValueType::Bytes { .. } => SceType::Bytes,
+            ValueType::JsonObject(_) => {
+                self.json_object_into(ctx, &Place::of(ty.clone()), written, spelling)?;
+                return Ok(match self.taken_through_an_index(written) {
+                    None => Ok(()),
+                    Some(why) => Err(why),
+                });
+            }
             ValueType::Regexp { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -176,7 +190,6 @@ impl Judge<'_> {
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. }
-            | ValueType::JsonObject(_)
             | ValueType::Inductive { .. } => {
                 unreachable!("no parameter's value is held in `{ty}`")
             }
@@ -187,7 +200,7 @@ impl Judge<'_> {
             InferredType::from_sce_type(&scalar)
         };
         self.expr(ctx, written, spelling, Expected::Slot(slot))
-            .map(|_| ())
+            .map(|_| Ok(()))
     }
 
     /// The seek key `written` names a page is read after: `null`, for the first

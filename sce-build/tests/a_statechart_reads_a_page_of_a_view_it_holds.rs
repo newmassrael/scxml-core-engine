@@ -8,7 +8,8 @@
 // page, is refused by name where it is written (`view/read-mismatch`).
 //
 // The machine is `sce-build/tests/fixtures/readable_view/paging_tasks.scxml`; each
-// case below is that document, or one of `view_machine/`, with one thing changed.
+// case below is that document, one of `view_machine/` or the one of
+// `readable_by_members/`, with one thing changed.
 // What the generated machine reads is backends/rust/scenarios/src/pages.rs's to say.
 
 use std::path::{Path, PathBuf};
@@ -182,6 +183,66 @@ fn an_argument_is_held_to_its_parameters_type() {
         assert!(
             !ok && said.contains(code),
             "`{read}` is refused as {code}:\n{said}"
+        );
+    }
+}
+
+/// The machine whose view is searched by the members of a JSON object of no schema, which reads
+/// its pages by one (docs/adr/0194, the amendment of 2026-12-31).
+const LABELLED: &str = "readable_by_members/labelled_notes.scxml";
+
+/// The page it reads by the object a variable keeps, which each case below writes another way.
+const KEPT: &str = "labelled.page(board, asked.value, page.next, 2)";
+
+/// A parameter that is a JSON object of no schema is given the one a place holds, whose bounds are
+/// no larger, since nothing in a document writes one (docs/adr/0163, "Amendment (2026-12-25)", A1):
+/// no text, none that may be absent unless a test proves it there, none of larger bounds, and none
+/// read through an index, which the call would copy though the read may fail. Red if one the judge
+/// takes is no value of the parameter.
+#[test]
+fn a_page_is_sought_by_the_object_a_place_holds() {
+    for (from, to) in [
+        (KEPT, "labelled.page(1, asked.value, null, looks)"),
+        (
+            r#"key="_event.data.id" expr="_event.data"/>"#,
+            r#"key="_event.data.id" expr="_event.data"/>
+      <assign location="page" expr="labelled.page(1, _event.data.labels, null, 1)"/>"#,
+        ),
+    ] {
+        let (ok, said) = checked(LABELLED, from, to);
+        assert!(ok, "`{to}` is accepted:\n{said}");
+    }
+    let mismatch = "expression/type-mismatch";
+    for (from, to, code, why) in [
+        (
+            KEPT,
+            "labelled.page(board, '{}', page.next, 2)",
+            mismatch,
+            "json_object[128, depth 3, members 8]",
+        ),
+        (
+            KEPT,
+            "labelled.page(board, asked, page.next, 2)",
+            mismatch,
+            "optional<json_object[64, depth 2, members 4]>",
+        ),
+        (
+            r#"id="asked" sce:type="optional&lt;json_object[64,"#,
+            r#"id="asked" sce:type="optional&lt;json_object[129,"#,
+            mismatch,
+            "json_object[129, depth 2, members 4]",
+        ),
+        (
+            KEPT,
+            "labelled.page(board, page.rows[0].labels, page.next, 2)",
+            "view/read-mismatch",
+            "read through an index",
+        ),
+    ] {
+        let (ok, said) = checked(LABELLED, from, to);
+        assert!(
+            !ok && said.contains(code) && said.contains(why),
+            "`{to}` is refused as {code}, naming `{why}`:\n{said}"
         );
     }
 }

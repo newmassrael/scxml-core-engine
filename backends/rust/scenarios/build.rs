@@ -33,8 +33,9 @@ const MOUNTED: &str = "backends/rust/scenarios/src/integration";
 
 /// The modules the replay names, each a directory the tree places in
 /// [`MOUNTED`].
-const MODULES: [&str; 6] = [
+const MODULES: [&str; 7] = [
     "readable_by_kind",
+    "readable_by_members",
     "readable_by_person",
     "readable_view",
     "static_datamodel",

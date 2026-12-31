@@ -19,6 +19,8 @@ forge runtime. The formal model refuses such a view by name.
   and declare the page's record with `rows` and `next` and no `total`.
 - Read until `next` is absent. A page may show fewer rows than were asked for, or none, and still have a `next`: the read
   looked at as many rows as it may, and the walk goes on after them.
+- A statechart asks by an object a place holds, `events.page(_event.data.labels, null, 20)`, whose bounds are no larger
+  than the parameter's; a request of a `readable:` view declares the parameter as a field of the same type.
 - Ask by the first level alone. A row has a member by its name and its whole value, however a number or a text is
   spelled; `null` is a value, and not the lack of the member; and `{}` asks for nothing, so every row is shown.
 - A tool that reads the AST: the page of a view has `examines`, a bound, where the document states it.

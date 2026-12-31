@@ -31,6 +31,7 @@ roots = [
     "backends/rust/scenarios/src/integration/readable_view",
     "backends/rust/scenarios/src/integration/readable_by_person",
     "backends/rust/scenarios/src/integration/readable_by_kind",
+    "backends/rust/scenarios/src/integration/readable_by_members",
 ]
 committed = false
 
@@ -191,6 +192,17 @@ arguments = [
 ]
 place = "backends/rust/scenarios/src/integration/readable_view"
 keep = ["readable_tasks_sm.rs", "list_tasks.rs", "task*.rs"]
+
+# docs/adr/0194, the amendment of 2026-12-31: a machine whose view a read
+# searches by the members of a JSON object, read both ways a page is: its
+# deployment lists the view `readable:` (D7) and its transitions take pages (D6).
+[[generation]]
+arguments = [
+    "orchestrate", "--scxml", "sce-build/tests/fixtures/readable_by_members/labelled_notes.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/readable_by_members/deploy.yaml", "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/scenarios/src/integration/readable_by_members"
+keep = ["labelled_notes_sm.rs", "list_notes.rs", "note*.rs"]
 
 # docs/adr/0194, D6: a machine whose transitions read the pages of its views
 # themselves, which no deployment lists. It shares its records and one of its

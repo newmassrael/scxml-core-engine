@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0194, the amendment of 2026-12-31): a machine that holds a
+  view whose rows a read finds by members of their labels, and reads its pages both ways a page
+  is read. deploy.yaml lists the view `readable:`, so its host answers the request
+  service.request.list.notes (D7); and its own transitions take pages (D6) into `page`.
+
+  `note.put` puts a note at its key. `notes.look` reads the notes that have the labels the event
+  names and keeps those labels in `asked`; `notes.next` reads the page after the one last read by
+  the labels kept. A look at a full page of no rows is one all the same: `looks` counts them.
+
+  A machine of the Rust lane alone, the lane that prints a view's circuit.
+  backends/rust/scenarios/src/pages.rs asks it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="running" datamodel="sce-static" name="labelled_notes">
+  <sce:import kind="event-schema" src="note.scxml" as="Note"/>
+  <sce:import kind="event-schema" src="note_line.scxml" as="NoteLine"/>
+  <sce:import kind="event-schema" src="note_after.scxml" as="NoteAfter"/>
+  <sce:import kind="event-schema" src="note_page.scxml" as="NotePage"/>
+  <sce:import kind="event-schema" src="list_notes.scxml" as="ListNotes"/>
+  <sce:import kind="event-schema" src="notes_look.scxml" as="Look"/>
+  <sce:import kind="view" src="notes_labelled.scxml" as="NotesLabelled"/>
+  <datamodel>
+    <data id="notes" sce:type="map&lt;uint32, record:Note&gt;[notes_max=16]"/>
+    <data id="asked" sce:type="optional&lt;json_object[64, depth 2, members 4]&gt;" expr="null"/>
+    <data id="board" sce:type="uint8" expr="0"/>
+    <data id="page" sce:type="record:NotePage"/>
+    <data id="looks" sce:type="uint32" expr="0"/>
+    <data id="labelled" sce:view="NotesLabelled">
+      <sce:bind table="notes" expr="notes"/>
+    </data>
+  </datamodel>
+  <state id="running">
+    <transition event="note.put" type="internal">
+      <sce:put target="notes" key="_event.data.id" expr="_event.data"/>
+    </transition>
+    <transition event="notes.look" type="internal">
+      <assign location="asked" expr="_event.data.labels"/>
+      <assign location="board" expr="_event.data.board"/>
+      <assign location="page"
+              expr="labelled.page(_event.data.board, _event.data.labels, _event.data.after, 2)"/>
+      <assign location="looks" expr="looks + 1"/>
+    </transition>
+    <transition event="notes.next" type="internal">
+      <if cond="asked !== null">
+        <assign location="page" expr="labelled.page(board, asked.value, page.next, 2)"/>
+        <assign location="looks" expr="looks + 1"/>
+      </if>
+    </transition>
+  </state>
+</scxml>

@@ -962,7 +962,8 @@ the record the view's `<sce:page>` names:
 `<assign location="page" expr="events.page(_event.data.resource, _event.data.after, _event.data.limit)"/>`,
 where `events` is the variable that holds the view. The values of its parameters come in
 the order the view declares them, each held to its parameter's type and bound as one
-assigned to a variable of the type is, then `null` or a place that holds the record of the
+assigned to a variable of the type is (a `json_object` from a place that holds one of no
+larger bounds, read through no index, since no expression makes one), then `null` or a place that holds the record of the
 view's seek key, or one that may be absent, and the most rows, a `uint32`. The page is of
 the tables as the statement finds them, the puts before it in its block seen. A page read
 anywhere else, of a view that declares none or has a viewer, or into another variable, is

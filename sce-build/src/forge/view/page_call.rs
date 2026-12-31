@@ -195,7 +195,10 @@ pub fn argument_type(
                     )
                 })
         }
-        ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => Ok(ty.clone()),
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::JsonObject(_) => Ok(ty.clone()),
         ValueType::Optional { elem } => match &**elem {
             ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {
                 Ok(ValueType::Optional {
@@ -222,7 +225,6 @@ pub fn argument_type(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
-        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => Err(unpassed(ty)),
     }
 }
@@ -231,6 +233,7 @@ pub fn argument_type(
 fn unpassed(ty: &ValueType) -> String {
     format!(
         "it is a value of `{ty}`, and a document gives a parameter a number, a truth value, a \
-         text, a byte string or a value of an enum, or one that may be absent"
+         text, a byte string or a value of an enum, or one that may be absent, or a JSON object \
+         of no schema"
     )
 }

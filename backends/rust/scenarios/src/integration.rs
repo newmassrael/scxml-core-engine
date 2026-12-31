@@ -45,6 +45,6 @@
 // its records' bounds moved, docs/adr/0109, D17, and the machine that holds a
 // view with a viewer, built with its `max_viewers`, docs/adr/0151, D8), and of
 // the machines that answer the requests for the pages of a view
-// (`readable_view`, `readable_by_person` and `readable_by_kind`,
-// docs/adr/0194, D7), each read from its `mod.rs` there.
+// (`readable_view`, `readable_by_person`, `readable_by_kind` and
+// `readable_by_members`, docs/adr/0194, D7), each read from its `mod.rs` there.
 include!(concat!(env!("OUT_DIR"), "/static_datamodel.rs"));

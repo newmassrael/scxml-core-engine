@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The machine whose instances ask labelled_notes for a page of its notes (docs/adr/0194, D7):
+     deploy.yaml names it as their audience. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="note_console" initial="idle">
+  <state id="idle">
+    <transition event="look" target="looking">
+      <send target="#labelled_notes" event="service.request.list.notes"/>
+    </transition>
+  </state>
+  <state id="looking">
+    <transition event="service.response.list.notes" target="idle"/>
+    <transition event="error.communication" target="idle"/>
+  </state>
+</scxml>

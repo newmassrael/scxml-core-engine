@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What labelled_notes reads a page of the view notes_labelled by (docs/adr/0194, D6): an object of
+     smaller bounds than the parameter's, which holds every value of it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="notes_look"
+       sce:event-name="notes.look">
+  <sce:import kind="event-schema" src="note_after.scxml" as="After"/>
+  <datamodel>
+    <data id="board" sce:type="uint8" sce:direction="in"/>
+    <data id="labels" sce:type="json_object[64, depth 2, members 4]" sce:direction="in"/>
+    <data id="after" sce:type="optional&lt;record:After&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

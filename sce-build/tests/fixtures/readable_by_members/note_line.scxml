@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A row of a page of notes, its labels carried whole. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="note_line"
+       sce:event-name="note.line">
+  <datamodel>
+    <data id="note" sce:type="uint32" sce:direction="in"/>
+    <data id="at" sce:type="uint32" sce:direction="in"/>
+    <data id="labels" sce:type="json_object[128, depth 3, members 6]" sce:direction="in"/>
+  </datamodel>
+</scxml>

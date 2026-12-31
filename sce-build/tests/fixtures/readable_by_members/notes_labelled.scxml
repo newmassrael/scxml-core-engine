@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, the amendment of 2026-12-31, B1: the notes of the board a read names that have every
+     label it asks for, the newest first, read by pages of two. A read looks at no more than three. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="notes_labelled">
+  <sce:import kind="event-schema" src="note.scxml" as="Note"/>
+  <sce:import kind="event-schema" src="note_line.scxml" as="Line"/>
+  <sce:import kind="event-schema" src="note_after.scxml" as="After"/>
+  <sce:import kind="event-schema" src="note_page.scxml" as="Page"/>
+  <sce:param name="board" type="uint8"/>
+  <sce:param name="labels" type="json_object[128, depth 3, members 8]"/>
+  <sce:table name="notes" type="map&lt;uint32, record:Note&gt;[notes_max=16]" public="true"/>
+  <sce:query>
+    <sce:from table="notes" as="n"/>
+    <sce:where cond="n.row.board === $board &amp;&amp; contains(n.row.labels, $labels)"/>
+    <sce:select>
+      <sce:field name="note" expr="n.key"/>
+      <sce:field name="at" expr="n.row.at"/>
+      <sce:field name="labels" expr="n.row.labels"/>
+    </sce:select>
+    <sce:order by="at desc"/>
+  </sce:query>
+  <sce:result type="record:Line" key="note" bound="note_rows=2"/>
+  <sce:page type="record:Page" after="record:After" examines="notes_examined=3"/>
+</scxml>

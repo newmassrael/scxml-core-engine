@@ -282,6 +282,9 @@ fn held_argument(
         ValueType::Bytes { max } => {
             Ok(HeldValue::Bytes { capacity: max.max }.hold(target, bounded(InferredType::Bytes)?))
         }
+        ValueType::JsonObject(_) => {
+            held_object(written, ty, ctx, renames, rewrites).map_err(unlowered)
+        }
         ValueType::Optional { elem } => {
             let (elem, bound) = match &**elem {
                 ValueType::Scalar(scalar) => (scalar.clone(), None),
@@ -310,7 +313,41 @@ fn held_argument(
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }
-        | ValueType::JsonObject(_)
         | ValueType::Inductive { .. } => Err(unlowered(format!("it is a `{ty}`"))),
     }
+}
+
+/// The JSON object of no schema the place `written` names, copied into the type
+/// `ty` the machine holds a parameter's in, whose bounds the judge proved are at
+/// least its own, so the copy cannot fail (docs/adr/0163, "Amendment
+/// (2026-12-25)", A1). `Err` says why there is none.
+fn held_object(
+    written: &str,
+    ty: &ValueType,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    rewrites: &Rewrites<'_>,
+) -> Result<Receiving, String> {
+    let target = rewrites.target();
+    let (Some(names), Some(spelling)) = (
+        rewrites.composed.as_ref(),
+        target.composed_spelling(rewrites.machine),
+    ) else {
+        return Err(format!("{} spells none", target.name()));
+    };
+    let (path, place) = crate::forge::expr::written_place(written)
+        .and_then(|path| ctx.value_of(&path).map(|place| (path, place)))
+        .ok_or_else(|| "it names no place this build typed".to_string())?;
+    let held = composed::held_place(&place, &names.records)?;
+    let copy = composed::copier(
+        &held.ty,
+        held.within.as_deref(),
+        ty,
+        None,
+        &names.records,
+        &names.enums,
+        &*spelling,
+        &place_text(&path, ctx, renames, target, &*spelling)?,
+    )?;
+    Ok(Receiving::cannot_fail(copy))
 }

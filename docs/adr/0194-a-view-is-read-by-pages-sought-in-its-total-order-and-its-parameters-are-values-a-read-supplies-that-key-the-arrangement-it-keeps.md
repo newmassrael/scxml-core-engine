@@ -1110,7 +1110,7 @@ change of part; and the count of rows held, which a new anonymous viewer does no
   work of a read that may leave a page short of rows. What the text decides beside that is which list a read takes
   (B2), that the author states the bound (`examines`), and what is kept (B3). Steps 1 to 3 of B7 are
   built: the document is read and planned, T4 is proved of its walks, and the reference evaluator, the generated cases
-  and the Rust circuit answer its pages. The model refuses such a view by name until its step.
+  and the Rust circuit answer its pages, which a machine reads by a statement and answers its clients with. The model refuses such a view by name until its step.
 - Amends: D2 (a third form of conjunct), D4 (what the page record declares, and what `next` says), D5 (what is kept,
   what a change costs and what a read promises), D9 (the reference, T4 and the model) and D11 (what the codes name
   beside). ADR 0163's amendment of 2026-12-25 made the value (`json_object[B, depth D, members K]`) and
@@ -1152,6 +1152,9 @@ A conjunct `contains(col, $p)`, where `col` is a column of a relation in scope w
 - **It stands before no group.** The operators after the conjunct carry the column from one row to one row: a join, a
   selection, a projection and the order. A `<sce:group>` or a nest after it makes one row of several, whose object is
   of none of them, and is refused (`view/parameter-not-keyed`). An object is no key of a group already.
+- **A statement of a statechart gives `$p` the object a place holds** (D6): a field of its event or a variable, of
+  bounds no larger than the parameter's and read through no index, since nothing in a document writes one (ADR 0163, A1
+  of the amendment). A request of a `readable:` view declares `$p` as a field of its type (D7).
 - **One in a view.** A second `contains` is refused by the same code. Two objects of a row searched at once is one
   search over the members of both, and nobody asked for it.
 

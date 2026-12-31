@@ -9,7 +9,7 @@
 //! `answer_read`), so what a host does with the answer is told apart from it
 //! (crate `sce-rust-mesh`, `pool::tests::reading_pages`).
 //!
-//! Three machines, each in the module its deployment is generated into:
+//! Four machines, each in the module its deployment is generated into:
 //!
 //! * [`listed`]: `readable_tasks` of `sce-build/tests/fixtures/readable_view/`,
 //!   whose view everyone reads alike.
@@ -18,6 +18,9 @@
 //!   what its host was told, never what the request says.
 //! * [`of_a_kind`]: `kind_tasks` of the same directory, whose viewers are of two
 //!   kinds (the amendment of 2026-12-27, A2), of whom it keeps two.
+//! * [`by_members`]: `labelled_notes` of `readable_by_members/`, whose view a read
+//!   searches by the members of a JSON object (the amendment of 2026-12-31). Its
+//!   transitions read the pages as well (D6).
 //!
 //! Beside them [`by_a_statement`], `paging_tasks` of the first directory: a
 //! machine no deployment lists, whose transitions read the pages (D6).
@@ -29,8 +32,8 @@
 use std::mem::MaybeUninit;
 
 use sce_rust_runtime::helpers::session_id::{Incarnation, SessionIdRefusal};
-use sce_rust_runtime::saved_state::{PersistentPolicy, ReadRefused, Reader};
-use sce_rust_runtime::Engine;
+use sce_rust_runtime::saved_state::{PersistentPolicy, ReadRefused, Reader, SavedState};
+use sce_rust_runtime::{Engine, SceClock};
 use serde_json::{json, Value};
 
 use crate::checks::Checks;
@@ -40,6 +43,26 @@ use crate::checks::Checks;
 /// host gives them (docs/adr/0045; docs/adr/0150, D6).
 const SESSION_ID: &str = "pages";
 const INCARNATION: Incarnation = [0x5a; 16];
+
+/// The machine of `saved`, a machine's saved state, read back from its text.
+fn restored<P: PersistentPolicy>(
+    built: impl FnOnce(&mut MaybeUninit<P>) -> Result<&mut P, SessionIdRefusal>,
+    saved: &str,
+) -> Box<Engine<P>> {
+    let state = SavedState::from_json(saved).expect("the text of a saved state");
+    P::restore_boxed(
+        |slot| {
+            Ok(
+                built(slot)
+                    .unwrap_or_else(|_| panic!("`{SESSION_ID}` is an id a session may have")),
+            )
+        },
+        &state,
+        SceClock::Manual(0),
+        0,
+    )
+    .unwrap_or_else(|refusal| panic!("the machine restores: {refusal}"))
+}
 
 /// The request for a page of the view the one who asks is the viewer of.
 const LIST_MINE: &str = "service.request.list.mine";
@@ -351,6 +374,143 @@ mod by_a_statement {
     }
 }
 
+/// A view whose rows a read finds by the members of their labels (docs/adr/0194, the amendment of
+/// 2026-12-31): a page shows at most two rows and a read looks at no more than three.
+mod by_members {
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::integration::readable_by_members::labelled_notes_sm::LabelledNotesPolicy as Policy;
+
+    const LIST: &str = "service.request.list.notes";
+
+    fn built(slot: &mut MaybeUninit<Policy>) -> Result<&mut Policy, SessionIdRefusal> {
+        Policy::new_with_identity_in_place(slot, SESSION_ID, INCARNATION)
+    }
+
+    fn put(engine: &mut Engine<Policy>, id: u32, board: u8, at: u32, labels: Value) {
+        let note = json!({"id": id, "board": board, "at": at, "labels": labels});
+        told(engine, "note.put", &note);
+    }
+
+    /// The machine with eight notes of board 1, five of which have `"app":"a"` and five
+    /// `"tier":"web"`, and one of board 2.
+    fn machine() -> Box<Engine<Policy>> {
+        let mut engine = started(built);
+        for (id, board, at, labels) in [
+            (1, 1, 10, json!({"app": "a", "tier": "web"})),
+            (2, 1, 20, json!({"app": "a", "tier": "db"})),
+            (3, 1, 30, json!({"app": "b", "tier": "web"})),
+            (4, 1, 40, json!({"app": "a", "tier": "web", "n": 1})),
+            (5, 1, 50, json!({"app": "a", "of": {"tier": "web"}})),
+            (6, 1, 60, json!({"app": "a", "tier": "db"})),
+            (7, 2, 70, json!({"app": "a", "tier": "web"})),
+            (8, 1, 35, json!({"app": "c", "tier": "web"})),
+            (9, 1, 32, json!({"app": "c", "tier": "web"})),
+        ] {
+            put(&mut engine, id, board, at, labels);
+        }
+        engine
+    }
+
+    /// What a page says: its notes, and when the note the next one is read after was put.
+    fn said(page: &Value) -> (Vec<u64>, Value) {
+        let rows = page["rows"].as_array().expect("rows");
+        let notes = rows.iter().map(|row| row["note"].as_u64().expect("a key"));
+        assert!(page["total"].is_null(), "a search counts nothing: {page}");
+        (notes.collect(), page["next"]["at"].clone())
+    }
+
+    fn page(engine: &mut Engine<Policy>, labels: Value, after: &Value) -> Value {
+        let data = json!({"board": 1, "labels": labels, "after": after, "limit": 2});
+        asked(engine, LIST, &Reader::default(), &data, 0)
+            .unwrap_or_else(|refused| panic!("{data}: {refused}"))
+    }
+
+    /// The page the machine's last statement took.
+    fn taken(engine: &Engine<Policy>) -> Value {
+        let state: Value = serde_json::from_str(&saved(engine)).expect("a saved state is JSON");
+        state["variables"]["page"].clone()
+    }
+
+    /// Every note asked for has each label, whatever others it has, the newest first: of the two
+    /// labels five notes have, the walk reads the one named first, and a page ends after the three
+    /// rows it may look at, short of the two it may show. Red if a note without a label is shown, a
+    /// label is matched below the first level, or a walk leaves one out.
+    pub fn a_page_of_the_notes_with_every_label_is_walked_to_its_end() {
+        let mut engine = machine();
+        let both = || json!({"tier": "web", "app": "a"});
+        let one = page(&mut engine, both(), &Value::Null);
+        assert_eq!(
+            one,
+            json!({
+                "rows": [
+                    {"note": 4, "at": 40, "labels": {"app": "a", "n": 1, "tier": "web"}},
+                ],
+                "next": {"at": 40, "note": 4},
+            })
+        );
+        let two = page(&mut engine, both(), &one["next"]);
+        assert_eq!(said(&two), (vec![1], Value::Null));
+        for (labels, notes, next) in [
+            (json!({}), vec![6, 5], json!(50)),
+            (json!({"n": 1.0}), vec![4], Value::Null),
+            (json!({"of": {"tier": "web"}}), vec![5], Value::Null),
+            (json!({"of": {}}), vec![], Value::Null),
+            (json!({"n": null}), vec![], Value::Null),
+        ] {
+            let read = page(&mut engine, labels.clone(), &Value::Null);
+            assert_eq!(said(&read), (notes, next), "{labels}");
+        }
+    }
+
+    /// A note put again under other labels is found by those and no longer by the old, and the
+    /// machine restored finds what the one saved found. Red if a list keeps a row that left it, or a
+    /// restored machine keeps none.
+    pub fn a_note_put_again_is_found_by_the_labels_it_has_now() {
+        let mut engine = machine();
+        put(&mut engine, 4, 1, 40, json!({"app": "b"}));
+        let of_b =
+            |engine: &mut Engine<Policy>| said(&page(engine, json!({"app": "b"}), &Value::Null));
+        assert_eq!(of_b(&mut engine), (vec![4, 3], Value::Null));
+        let both = json!({"app": "a", "tier": "web"});
+        let short = page(&mut engine, both.clone(), &Value::Null);
+        assert_eq!(said(&short), (vec![], json!(20)), "no row, and a next");
+        let rest = page(&mut engine, both, &short["next"]);
+        assert_eq!(said(&rest), (vec![1], Value::Null));
+        let mut again = restored(built, &saved(&engine));
+        assert_eq!(of_b(&mut again), (vec![4, 3], Value::Null));
+    }
+
+    /// A statement asks by the labels of its event, whose bounds are smaller than the parameter's,
+    /// and by those a variable keeps. Red if either is not the object it names.
+    pub fn a_statement_reads_a_page_of_the_notes_with_the_labels_it_holds() {
+        let mut engine = machine();
+        let look = json!({"board": 1, "labels": {"tier": "web", "app": "a"}, "after": null});
+        told(&mut engine, "notes.look", &look);
+        assert_eq!(said(&taken(&engine)), (vec![4], json!(40)));
+        told(&mut engine, "notes.next", &Value::Null);
+        assert_eq!(said(&taken(&engine)), (vec![1], Value::Null));
+    }
+
+    /// A value that is no object, and one of more members than the parameter's type holds, are
+    /// refused with the field. Red if either is asked as another.
+    pub fn a_request_whose_labels_are_no_value_of_the_parameter_is_refused() {
+        let mut engine = machine();
+        let nine: serde_json::Map<String, Value> =
+            (0..9).map(|at| (format!("k{at}"), json!(at))).collect();
+        for labels in [json!("app"), Value::Object(nine)] {
+            let data = json!({"board": 1, "labels": labels, "after": null, "limit": 2});
+            match asked(&mut engine, LIST, &Reader::default(), &data, 0) {
+                Err(ReadRefused::Payload(refusal)) => {
+                    assert_eq!(refusal.pointer(), "/labels", "{data}: {}", refusal.reason());
+                }
+                other => panic!("{data} is no value of the schema: {other:?}"),
+            }
+        }
+    }
+}
+
 /// A view whose viewers are persons.
 mod mine {
     use serde_json::{json, Value};
@@ -589,6 +749,22 @@ pub const CHECKS: Checks = Checks::new(
         (
             "a_text_past_the_parameters_bound_reads_no_page",
             by_a_statement::a_text_past_the_parameters_bound_reads_no_page as fn(),
+        ),
+        (
+            "a_page_of_the_notes_with_every_label_is_walked_to_its_end",
+            by_members::a_page_of_the_notes_with_every_label_is_walked_to_its_end as fn(),
+        ),
+        (
+            "a_note_put_again_is_found_by_the_labels_it_has_now",
+            by_members::a_note_put_again_is_found_by_the_labels_it_has_now as fn(),
+        ),
+        (
+            "a_statement_reads_a_page_of_the_notes_with_the_labels_it_holds",
+            by_members::a_statement_reads_a_page_of_the_notes_with_the_labels_it_holds as fn(),
+        ),
+        (
+            "a_request_whose_labels_are_no_value_of_the_parameter_is_refused",
+            by_members::a_request_whose_labels_are_no_value_of_the_parameter_is_refused as fn(),
         ),
         (
             "each_person_walks_the_rows_that_person_may_read",

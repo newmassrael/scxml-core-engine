@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The seek key of a row of a page of notes: when it was put, then its key (docs/adr/0194, D4). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="note_after"
+       sce:event-name="note.after">
+  <datamodel>
+    <data id="at" sce:type="uint32" sce:direction="in"/>
+    <data id="note" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -908,6 +908,12 @@ its position from. The document takes no transition on it: the host answers it b
 journal, no checkpoint and no trace of the machine. A client writes `after` as `null` for the first page and as the
 `next` of the page before for each that follows.
 
+A view searched by the members of a JSON object (`contains(col, $p)`; ADR 0194, the amendment of 2026-12-31) is asked with
+that object as a field of the request, `{"labels": {"app": "a"}, "after": null, "limit": 20}`, and `{}` asks for every
+row. Its answer has no `total`, and a read looks at no more rows than the view's `examines`: a page may hold fewer rows
+than `limit`, or none, and still have a `next`, so a client that fills a screen reads until it has enough or until
+`next` is `null`. One that asks for two labels many rows have and few have both makes many short reads.
+
 **Who is shown what.** A view with no viewer shows every instance of its audience one page. For a view with a viewer the
 request never says who asks: a field that did would be a claim of the client's. The server takes the viewer from what it
 already knows of the instance, by the view's own declaration:

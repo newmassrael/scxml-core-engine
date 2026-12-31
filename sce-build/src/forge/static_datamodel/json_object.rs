@@ -127,7 +127,7 @@ impl Judge<'_> {
     /// `written` put into the place `to`, which holds a JSON object of no
     /// schema: the value another place holds, whose type fits `to`'s (A1,
     /// "Assigning"), and nothing else, since no expression makes one.
-    fn json_object_into(
+    pub(super) fn json_object_into(
         &self,
         ctx: &TypeCtx<'_>,
         to: &Place,
