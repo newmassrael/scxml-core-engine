@@ -1720,6 +1720,7 @@ pub(crate) fn non_overlap_class(code: DiagnosticCode) -> NonOverlapClass {
         | ViewBackendUnsupported
         | ViewBindingMismatch
         | ViewAssigned
+        | ViewReadMismatch
         | ViewFilteredTableFlowsOut
         // docs/adr/0169, D3: the property is the author's to declare.
         | ObligationPropertyUndeclared

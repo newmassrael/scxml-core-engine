@@ -367,6 +367,7 @@
         "view/backend-unsupported",
         "view/binding-mismatch",
         "view/assigned",
+        "view/read-mismatch",
         "view/filtered-table-flows-out",
         "obligation/property-undeclared",
         "graph/table-not-map",

@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0194, D6): a machine whose transitions read pages of the
+  views it holds, each taken whole into `page`, a variable of the views' page record.
+  `listed` is the view tasks_in over the map `tasks` and `titled` the view tasks_titled
+  over the same map, whose parameter `title` a text of the event past its bound is no
+  value of.
+
+  `task.put` puts a task at its key and reads the first task of its project in its state,
+  the put before it seen. `paging.read` reads a page by the values the event names, its key
+  one that may be absent, `paging.next` the page after the one last read, `paging.after`
+  the page after the row it names, and `paging.titled` the tasks of a title. `reads` counts
+  the pages read, and `failed` says that a read's text was past the bound, which writes
+  nothing and ends its block. It is no count: a count's own overflow would raise the error
+  it counts.
+
+  A machine of the Rust lane alone, the lane that prints a view's circuit.
+  backends/rust/scenarios/src/pages.rs asks it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="running" datamodel="sce-static" name="paging_tasks">
+  <sce:import kind="enum" src="task_state.scxml" as="TaskState"/>
+  <sce:import kind="event-schema" src="task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="task_after.scxml" as="After"/>
+  <sce:import kind="event-schema" src="task_line.scxml" as="TaskLine"/>
+  <sce:import kind="event-schema" src="task_page.scxml" as="TaskPage"/>
+  <sce:import kind="event-schema" src="task_put.scxml" as="TaskPut"/>
+  <sce:import kind="event-schema" src="paging_read.scxml" as="Read"/>
+  <sce:import kind="event-schema" src="paging_after.scxml" as="ReadAfter"/>
+  <sce:import kind="event-schema" src="paging_titled.scxml" as="ReadTitled"/>
+  <sce:import kind="view" src="tasks_in.scxml" as="TasksIn"/>
+  <sce:import kind="view" src="tasks_titled.scxml" as="TasksTitled"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint64, record:Task&gt;[tasks_max=16]"/>
+    <data id="draft" sce:type="record:Task">
+      <sce:set name="project" expr="0"/>
+      <sce:set name="state" expr="TaskState.open"/>
+      <sce:set name="due" expr="0"/>
+      <sce:set name="title" expr="''"/>
+    </data>
+    <data id="mark" sce:type="record:After">
+      <sce:set name="due" expr="0"/>
+      <sce:set name="task" expr="0"/>
+    </data>
+    <data id="page" sce:type="record:TaskPage">
+      <sce:set name="total" expr="0"/>
+    </data>
+    <data id="reads" sce:type="uint32" expr="0"/>
+    <data id="failed" sce:type="bool" expr="false"/>
+    <data id="listed" sce:view="TasksIn">
+      <sce:bind table="tasks" expr="tasks"/>
+    </data>
+    <data id="titled" sce:view="TasksTitled">
+      <sce:bind table="tasks" expr="tasks"/>
+    </data>
+  </datamodel>
+  <state id="running">
+    <transition event="task.put" type="internal">
+      <assign location="draft.project" expr="_event.data.project"/>
+      <assign location="draft.state" expr="_event.data.state"/>
+      <assign location="draft.due" expr="_event.data.due"/>
+      <assign location="draft.title" expr="_event.data.title"/>
+      <sce:put target="tasks" key="_event.data.key" expr="draft"/>
+      <assign location="page" expr="listed.page(_event.data.project, _event.data.state, null, 1)"/>
+    </transition>
+    <transition event="paging.read" type="internal">
+      <assign location="page"
+              expr="listed.page(_event.data.project, _event.data.state, _event.data.after, _event.data.limit)"/>
+      <assign location="reads" expr="reads + 1"/>
+    </transition>
+    <transition event="paging.next" type="internal">
+      <assign location="page" expr="listed.page(1, TaskState.open, page.next, 2)"/>
+      <assign location="reads" expr="reads + 1"/>
+    </transition>
+    <transition event="paging.after" type="internal">
+      <assign location="mark.due" expr="_event.data.due"/>
+      <assign location="mark.task" expr="_event.data.task"/>
+      <assign location="page" expr="listed.page(1, TaskState.open, mark, 2)"/>
+      <assign location="reads" expr="reads + 1"/>
+    </transition>
+    <transition event="paging.titled" type="internal">
+      <assign location="page" expr="titled.page(_event.data.title, null, 2)"/>
+      <assign location="reads" expr="reads + 1"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="failed" expr="true"/>
+    </transition>
+  </state>
+</scxml>

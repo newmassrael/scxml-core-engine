@@ -29,6 +29,9 @@
 //! record of its value, the variables bound to its tables, and the refusals of
 //! a binding, of a write of the value, and of a lane that keeps no circuit.
 //!
+//! [`mod@page_call`] reads a page of a view a machine holds where the machine's
+//! own document reads one (docs/adr/0194, D6).
+//!
 //! [`mod@readable`] holds a request for a page of a view a machine holds, and the
 //! answer to it, to the view's own documents (docs/adr/0194, D7).
 //!
@@ -38,6 +41,7 @@
 pub mod flows;
 pub mod held;
 pub mod identity;
+pub mod page_call;
 pub mod plan;
 pub mod readable;
 pub mod reference;

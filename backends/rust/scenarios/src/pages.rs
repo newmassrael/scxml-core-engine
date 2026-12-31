@@ -19,6 +19,9 @@
 //! * [`of_a_kind`]: `kind_tasks` of the same directory, whose viewers are of two
 //!   kinds (the amendment of 2026-12-27, A2), of whom it keeps two.
 //!
+//! Beside them [`by_a_statement`], `paging_tasks` of the first directory: a
+//! machine no deployment lists, whose transitions read the pages (D6).
+//!
 //! No other backend prints a view's circuit, so no scenario replays them:
 //! `tests/view.rs` runs each of [`CHECKS`] natively, and the wasm32 module runs
 //! each under its hosts ([`crate::checks`]).
@@ -232,6 +235,119 @@ mod listed {
             &json!({"project": 1, "state": "open", "after": null, "limit": 2}),
         );
         assert_eq!(saved(&engine), before);
+    }
+}
+
+/// A machine whose transitions read the pages themselves (docs/adr/0194, D6): what each read
+/// takes is in the variable `page`, which the machine saves.
+mod by_a_statement {
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::integration::readable_view::paging_tasks_sm::PagingTasksPolicy as Policy;
+
+    /// The machine with four open tasks of project 1, one done, and one of project 2.
+    fn machine() -> Box<Engine<Policy>> {
+        let mut engine =
+            started(|slot| Policy::new_with_identity_in_place(slot, SESSION_ID, INCARNATION));
+        for (key, project, state, due) in [
+            (10, 1, "open", 50),
+            (11, 1, "open", 20),
+            (12, 1, "done", 10),
+            (13, 1, "open", 20),
+            (14, 1, "open", 30),
+            (20, 2, "open", 25),
+        ] {
+            let task = json!({
+                "key": key, "project": project, "state": state, "due": due,
+                "title": format!("t{}", key % 2)
+            });
+            told(&mut engine, "task.put", &task);
+        }
+        engine
+    }
+
+    /// The variable `name` as the machine saves it.
+    fn variable(engine: &Engine<Policy>, name: &str) -> Value {
+        let saved: Value = serde_json::from_str(&saved(engine)).expect("a saved state is JSON");
+        let held = &saved["variables"][name];
+        assert!(!held.is_null(), "the machine saves no `{name}`: {saved}");
+        held.clone()
+    }
+
+    /// What the last statement read: the keys of its rows, the count of every row, and the key of
+    /// the row the next page is read after.
+    fn read(engine: &Engine<Policy>) -> (Vec<String>, Value, Value) {
+        let page = variable(engine, "page");
+        (
+            keys(&page).into_iter().map(str::to_string).collect(),
+            page["total"].clone(),
+            page["next"]["task"].clone(),
+        )
+    }
+
+    fn rows(keys: &[&str]) -> Vec<String> {
+        keys.iter().map(|key| key.to_string()).collect()
+    }
+
+    /// Each argument selects, the enumeration, the key that may be absent and the limit among them;
+    /// the page after the last one is read by the key it gave, out of the variable the next page
+    /// takes the place of. Red if an argument is not the one its place names.
+    pub fn a_statement_reads_a_page_and_the_one_after_it() {
+        let mut engine = machine();
+        let ask = |project: u8, state: &str, after: Value, limit: u16| json!({"project": project, "state": state, "after": after, "limit": limit});
+        told(&mut engine, "paging.read", &ask(1, "open", Value::Null, 2));
+        assert_eq!(read(&engine), (rows(&["11", "13"]), json!(4), json!("13")));
+        told(&mut engine, "paging.next", &Value::Null);
+        assert_eq!(read(&engine), (rows(&["14", "10"]), json!(4), Value::Null));
+        let after = json!({"due": 20, "task": "11"});
+        told(&mut engine, "paging.read", &ask(1, "open", after, 1));
+        assert_eq!(read(&engine), (rows(&["13"]), json!(4), json!("13")));
+        told(
+            &mut engine,
+            "paging.read",
+            &ask(1, "done", Value::Null, 60000),
+        );
+        assert_eq!(read(&engine), (rows(&["12"]), json!(1), Value::Null));
+        told(
+            &mut engine,
+            "paging.after",
+            &json!({"due": 30, "task": "14"}),
+        );
+        assert_eq!(read(&engine), (rows(&["10"]), json!(4), Value::Null));
+        assert_eq!(variable(&engine, "reads"), json!(5));
+    }
+
+    /// A page is read of the tables as they are where the statement stands: each put of the machine
+    /// is followed by a read of the first task of its project and state, itself among them. Red if
+    /// the page is one of the tables as the macrostep found them.
+    pub fn a_statement_reads_the_put_before_it() {
+        let mut engine = machine();
+        assert_eq!(
+            read(&engine),
+            (rows(&["20"]), json!(1), Value::Null),
+            "the one task of project 2, the last one put"
+        );
+        let task = json!({"key": 15, "project": 1, "state": "open", "due": 1, "title": "t"});
+        told(&mut engine, "task.put", &task);
+        assert_eq!(read(&engine), (rows(&["15"]), json!(5), json!("15")));
+    }
+
+    /// A text past its parameter's bound is no value of it: the statement writes nothing, the
+    /// machine is told `error.execution` and the statements after it do not run. Red if the text is
+    /// cut, or the page of another title is taken.
+    pub fn a_text_past_the_parameters_bound_reads_no_page() {
+        let mut engine = machine();
+        let titled = |title: &str| json!({ "title": title });
+        told(&mut engine, "paging.titled", &titled("t1"));
+        let of_title = (rows(&["11", "13"]), json!(2), Value::Null);
+        assert_eq!(read(&engine), of_title);
+        told(&mut engine, "paging.titled", &titled("a title of 17 b.."));
+        assert_eq!(read(&engine), of_title, "nothing was written");
+        assert_eq!(variable(&engine, "reads"), json!(1));
+        assert_eq!(variable(&engine, "failed"), json!(true));
+        told(&mut engine, "paging.titled", &titled("no such title"));
+        assert_eq!(read(&engine), (rows(&[]), json!(0), Value::Null));
     }
 }
 
@@ -461,6 +577,18 @@ pub const CHECKS: Checks = Checks::new(
         (
             "a_read_leaves_the_machine_as_it_was",
             listed::a_read_leaves_the_machine_as_it_was as fn(),
+        ),
+        (
+            "a_statement_reads_a_page_and_the_one_after_it",
+            by_a_statement::a_statement_reads_a_page_and_the_one_after_it as fn(),
+        ),
+        (
+            "a_statement_reads_the_put_before_it",
+            by_a_statement::a_statement_reads_the_put_before_it as fn(),
+        ),
+        (
+            "a_text_past_the_parameters_bound_reads_no_page",
+            by_a_statement::a_text_past_the_parameters_bound_reads_no_page as fn(),
         ),
         (
             "each_person_walks_the_rows_that_person_may_read",

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What paging_tasks reads a page of the view tasks_in by (docs/adr/0194, D6). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="paging_read"
+       sce:event-name="paging.read">
+  <sce:import kind="enum" src="task_state.scxml" as="TaskState"/>
+  <sce:import kind="event-schema" src="task_after.scxml" as="After"/>
+  <datamodel>
+    <data id="project" sce:type="uint8" sce:direction="in"/>
+    <data id="state" sce:type="enum:TaskState" sce:direction="in"/>
+    <data id="after" sce:type="optional&lt;record:After&gt;" sce:direction="in"/>
+    <data id="limit" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>

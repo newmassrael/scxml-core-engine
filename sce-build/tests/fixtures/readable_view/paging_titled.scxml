@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The title paging_tasks reads the tasks of, longer than a title may be (docs/adr/0194, D6). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="paging_titled"
+       sce:event-name="paging.titled">
+  <datamodel>
+    <data id="title" sce:type="string[32]" sce:direction="in"/>
+  </datamodel>
+</scxml>

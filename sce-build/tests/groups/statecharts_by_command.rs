@@ -63,6 +63,8 @@ mod a_statechart_crosses_an_optional_enum_slot_of_a_call;
 mod a_statechart_holds_a_json_object_of_no_schema;
 #[path = "../a_statechart_prints_a_value_of_a_schema_as_json.rs"]
 mod a_statechart_prints_a_value_of_a_schema_as_json;
+#[path = "../a_statechart_reads_a_page_of_a_view_it_holds.rs"]
+mod a_statechart_reads_a_page_of_a_view_it_holds;
 #[path = "../a_statechart_reads_its_inputs_and_the_turns_instant.rs"]
 mod a_statechart_reads_its_inputs_and_the_turns_instant;
 #[path = "../a_statechart_sends_a_composed_value_by_its_name.rs"]

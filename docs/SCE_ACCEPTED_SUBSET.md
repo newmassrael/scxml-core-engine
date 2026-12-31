@@ -934,8 +934,7 @@ of a bound variable and built again after any other write of one, where the mach
 built, after its parameters and after a restore; every other backend and the
 Interpreter refuse the variable by name (`view/backend-unsupported`). The value of a
 view with a viewer is one per viewer and no variable of the machine: no expression reads
-it (`generate/unsupported-feature`, naming where it flows), and neither the snapshot nor
-a saved state holds it. A Rust host holds a viewer through the machine's observer,
+it (`view/read-mismatch`), and neither the snapshot nor a saved state holds it. A Rust host holds a viewer through the machine's observer,
 `hold_<name>(&viewer)`, reads its value by `view_<name>(&hold)` and lets it go by
 `release_<name>(hold)`, each refusing as `ForeignHold` a hold another machine gave, or
 this machine before a restore; at most `max_viewers` viewers are kept, a bound the build gives
@@ -946,8 +945,17 @@ after the hold where it has a viewer (`view_<name>(&hold, &params, after, limit)
 without `params` where it declares no parameter; the read changes nothing the machine
 holds. The value of a view with parameters is one per binding of them, so, as with a
 viewer, it is no variable of the machine and an expression that reads it is refused
-(`generate/unsupported-feature`); one read by pages with neither is its first page in the
-variable. A view with a
+(`view/read-mismatch`); one read by pages with neither is its first page in the
+variable. A statement takes a page of a view without a viewer whole, into a variable of
+the record the view's `<sce:page>` names:
+`<assign location="page" expr="events.page(_event.data.resource, _event.data.after, _event.data.limit)"/>`,
+where `events` is the variable that holds the view. The values of its parameters come in
+the order the view declares them, each held to its parameter's type and bound as one
+assigned to a variable of the type is, then `null` or a place that holds the record of the
+view's seek key, or one that may be absent, and the most rows, a `uint32`. The page is of
+the tables as the statement finds them, the puts before it in its block seen. A page read
+anywhere else, of a view that declares none or has a viewer, or into another variable, is
+refused as `view/read-mismatch`. A view with a
 viewer has rows with an audience, and its construct requires its property
 (docs/adr/0169, D3): `sce-codegen formal obligations` refuses a statechart that holds
 one where no `properties` document of the statechart among the documents it is given
@@ -16246,6 +16254,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `view/backend-unsupported` | Generate |
 | `view/binding-mismatch` | Validation |
 | `view/assigned` | Validation |
+| `view/read-mismatch` | Validation |
 | `view/filtered-table-flows-out` | Validation |
 | `obligation/property-undeclared` | Validation |
 | `graph/table-not-map` | Validation |

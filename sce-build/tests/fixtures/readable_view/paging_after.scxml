@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The row paging_tasks reads the page after (docs/adr/0194, D6). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="paging_after"
+       sce:event-name="paging.after">
+  <datamodel>
+    <data id="due" sce:type="uint32" sce:direction="in"/>
+    <data id="task" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+</scxml>

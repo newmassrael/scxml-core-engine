@@ -192,6 +192,19 @@ arguments = [
 place = "backends/rust/scenarios/src/integration/readable_view"
 keep = ["readable_tasks_sm.rs", "list_tasks.rs", "task*.rs"]
 
+# docs/adr/0194, D6: a machine whose transitions read the pages of its views
+# themselves, which no deployment lists. It shares its records and one of its
+# views with the machine above, whose generation places those units, and places
+# what it alone imports beside them. backends/rust/scenarios/src/pages.rs asks it.
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/readable_view/paging_tasks.scxml",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/scenarios/src/integration/readable_view"
+keep = ["paging_*.rs", "tasks_titled.rs"]
+
 [[generation]]
 arguments = [
     "orchestrate", "--scxml", "sce-build/tests/fixtures/readable_by_person/seen_tasks.scxml", "--with-imports",

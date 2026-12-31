@@ -1,9 +1,9 @@
 # ADR 0194 — A view is read by pages sought in its total order, and its parameters are values a read supplies that key the arrangement it keeps
 
 - Status: Accepted (2026-12-05), under the owner's standing order to decide: the most long-term correct, textbook
-  structure, cost ignored, decided rather than asked. Steps 2 to 5 of "Order of work" are built, and of step 6
-  `view_<name>` and `readable:`, with `viewer: principal` and `viewer: quoted`; a page read by an expression (`.page`)
-  is not. "Decided while building" records what they decided.
+  structure, cost ignored, decided rather than asked. Steps 2 to 6 of "Order of work" are built: of step 6
+  `view_<name>`, `readable:` with `viewer: principal` and `viewer: quoted`, and a page read by a statechart (`.page`).
+  "Decided while building" records what they decided.
 - Date: 2026-12-05
 - Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust; the contract is
   general; what is special to one application stays in the application. The request came from a downstream consumer
@@ -447,7 +447,7 @@ Each step lands with a test that fails without it.
    `ViewWork` of one read equal with 10 000 and with 20 000 rows of other bindings) and
    `a_maintained_page_equals_its_reference_after_every_change`.
 6. The machine, after ADR 0151 step 6: `.page`, `view_<name>` with its arguments, `readable:`, `read_hold_ms`, and
-   the reads in the session's order: `backends/rust/scenarios/tests/view.rs`
+   the reads in the session's order (where each test stands: item 66): `backends/rust/scenarios/tests/view.rs`
    (`a_request_is_answered_with_a_page_and_the_key_the_next_starts_after`,
    `a_read_under_position_from_waits_until_the_session_has_followed_that_far`,
    `a_read_for_a_viewer_past_max_viewers_is_refused_and_no_kept_viewer_is_evicted`), native and on
@@ -602,7 +602,7 @@ Step 6, on Rust, the host's read (2026-12-27):
 
 22. **A view with parameters is no variable of the machine**, as one with a viewer is not (ADR 0151 D9): it has a value
     per binding, so neither the snapshot nor a saved state holds one, and an expression that reads the variable is
-    refused by name until D6's `.page` is built. The machine keeps the circuit and builds it again after a restore.
+    refused by name. The machine keeps the circuit and builds it again after a restore. (Item 67 reads its pages.)
 23. **The machine names a page's types through the circuit.** The view's unit implements `PagedView` of the runtime for
     its circuit, whose three types are the struct of the parameters' values, the `after` record and the page record, and
     the observer's method is written over it: the machine asks nothing of how a record of another document is spelled.
@@ -780,6 +780,20 @@ Step 6, on Rust, everyone (A3 of the amendment below, 2026-12-27):
 65. **A gate's binding needs no `receipt: durable`**: a read leaves nothing to receive twice. Where it is durable, for
     what else the gate sends, the server is proved the persons its instances act for as well (ADR 0116, D10), and asks
     `members.person` of a gate that acts for none. A deployment has no word yet for an open machine of nobody.
+
+Step 6, the reads in the session's order and a document's read (2026-12-31):
+
+66. **The tests of step 6 stand in two places.** What a machine answers is the library's to say
+    (`backends/rust/scenarios/src/pages.rs`), a test each of `backends/rust/scenarios/tests/view.rs` natively and run by
+    name on wasm32. The read that waits is native alone, in
+    `backends/rust/tests/tests/a_read_waits_until_its_session_has_followed_that_far.rs`: the waiting is the pool's and not
+    the machine's, and the pool commits by the host's clock, which wasm32 has none of.
+67. **A document's read is a statement.** A page is a composed value, which no expression makes: it is taken whole, as the
+    record an algorithm returns is, so `events.page(...)` is the whole `expr` of an `<assign>` to a variable of the page
+    record, and anywhere else it is `view/read-mismatch`. `after` is `null` or a place that holds the record, for the same
+    reason. The read is total, as D6 says; what may fail is the value of an argument, a text past its parameter's bound,
+    which writes nothing and raises `error.execution`, as its store into a variable would. The certification (ADR 0151,
+    D10) reads the page out of the view's tables.
 
 ## Measured
 

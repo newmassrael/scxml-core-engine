@@ -29,6 +29,7 @@ use crate::scxml_semantic::ScxmlSemanticError;
 mod graph;
 mod json_object;
 mod origin_stores;
+mod page_call;
 
 pub use origin_stores::{origin_stores, OriginStore};
 
@@ -409,6 +410,7 @@ fn judged(
         payload_declared: Default::default(),
         diag_label,
         document: &model.name,
+        views: &model.views,
         read: Default::default(),
         whole_state_call_ok: Default::default(),
         whole_text_call_ok: Default::default(),
@@ -1799,6 +1801,9 @@ struct Judge<'a> {
     diag_label: &'a str,
     /// The statechart's name, which a refusal of a send held to a schema says.
     document: &'a str,
+    /// The views its variables hold: what tells the read of a page of one, and a
+    /// read no document makes, from any other (docs/adr/0194, D6).
+    views: &'a [crate::model::HeldView],
     /// Every name an expression of the document reads or calls, so an
     /// imported algorithm nothing calls is found.
     read: std::cell::RefCell<std::collections::BTreeSet<String>>,
@@ -2167,6 +2172,9 @@ impl<'a> Judge<'a> {
             )
         };
         self.record_reads(expr);
+        // A read of a view that has no one value, and of a page of one but where
+        // an `<assign>` takes it whole (docs/adr/0194, D6).
+        self.view_misread(expr, spelling)?;
         // A call of the decode or the encode of an imported codec, which no
         // backend lowers in a statechart yet, is refused by name before the
         // scope, which names no codec, is asked (docs/adr/0205, D7).
@@ -8167,6 +8175,11 @@ impl<'a> Judge<'a> {
                             ),
                         self.diag_label,
                     ));
+                }
+                // A page of a view is taken whole into a variable of the view's
+                // page record (docs/adr/0194, D6).
+                if let Some(judged) = self.page_assign(ctx, action) {
+                    return judged;
                 }
                 // A map is written by its statements, and taken whole only from
                 // another map (docs/adr/0108, D2 and D3).

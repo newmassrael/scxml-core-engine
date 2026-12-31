@@ -436,9 +436,9 @@ fn a_view_held_whose_rows_a_parameter_selects_is_read_by_a_host_alone() {
     let paged = paged_first_due(true);
     let (ok, out, _) = run_beside(&["check", "-l", "rust"], false, &board(), &paged);
     assert!(
-        !ok && out.contains("generate/unsupported-feature")
+        !ok && out.contains("view/read-mismatch")
             && out.contains("the view declares parameters")
-            && out.contains("'seen'"),
+            && out.contains("board.page("),
         "the expression that reads the variable is refused by name:\n{out}"
     );
 

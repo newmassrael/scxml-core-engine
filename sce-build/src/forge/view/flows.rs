@@ -58,6 +58,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use super::held::{site_named, Shown};
+use super::page_call;
 use crate::event_descriptor::{attribute_matches, EventDescriptor};
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
 use crate::forge::expr::{ExprKind, TypedExpr, WrittenStep};
@@ -98,36 +99,28 @@ pub fn certify(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<Forge
     flows.views();
     flows.content();
     flows.control();
-    // D9: the value of a view with a viewer is one per viewer kept, read
-    // through a hold, and that of a view with parameters one per binding of
-    // them, a page a host reads (docs/adr/0194, D6); nothing of the machine
-    // reads either, so its point is the source of no flow.
+    // The value of a view with a viewer is one per viewer kept, read through a
+    // hold (D9), and that of a view with parameters one per binding of them,
+    // read as pages (docs/adr/0194, D6), so its point is the source of no flow:
+    // a page the machine reads flows out of the view's tables. The judge refuses
+    // the expressions that read one where they stand, and this any flow out of
+    // one that no expression it judged gives.
     for held in viewed {
         let point = flows.var(&held.id);
-        if let Some(edge) = flows.out[point].first() {
+        let read = flows.out[point].first();
+        if let Some((edge, why)) = read.and_then(|edge| Some((edge, page_call::valueless(held)?))) {
             let at = held.source_location.as_ref();
-            let why = if held
-                .resolved
-                .as_ref()
-                .is_some_and(|view| view.viewer.is_some())
-            {
-                "the view has a viewer, whose value is one per viewer kept and read through a \
-                 hold, so no expression of the machine reads it (docs/adr/0151, D9)"
-            } else {
-                "the view declares parameters, whose value is one per binding of them and read \
-                 by a host as pages, so no expression of the machine reads it (docs/adr/0194, D6)"
-            };
             return Err(Located::new(
-                GenerateError::unsupported_at(
-                    format!(
-                        "<data id=\"{}\" sce:view=\"{}\">: {why}; it flows into {} ({})",
-                        held.id,
-                        held.view,
+                ValidationError::ViewReadMismatch {
+                    variable: held.id.clone(),
+                    view: held.view.clone(),
+                    read: held.id.clone(),
+                    reason: format!(
+                        "{why}; it flows into {} ({})",
                         flows.describe(edge.to),
                         edge.how
                     ),
-                    at.cloned(),
-                )
+                }
                 .into(),
                 diag_label,
                 at.and_then(|at| at.line),
@@ -402,6 +395,16 @@ impl<'m> Flows<'m> {
             return;
         }
         if let ExprKind::Call { callee, args, .. } = &node.kind {
+            // A page of a view is computed of the tables the view reads.
+            if let Some(held) = page_call::page_of(callee, &self.model.views) {
+                for table in held.resolved.iter().flat_map(|view| &view.tables) {
+                    out.push(self.var(&table.variable));
+                }
+                for arg in args {
+                    self.read(arg, events, out);
+                }
+                return;
+            }
             match &callee.kind {
                 ExprKind::Ident(name) if name == "In" => match args.first().map(|arg| &arg.kind) {
                     Some(ExprKind::StringLit { value }) if args.len() == 1 => {

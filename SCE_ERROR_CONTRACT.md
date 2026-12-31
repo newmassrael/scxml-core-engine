@@ -1299,6 +1299,7 @@ references against a real document and drift silently.
 | `view/parameter-type-mismatch` | `validation` | no | ADR 0194 D2 |
 | `view/parameter-unused` | `validation` | no | ADR 0194 D1 |
 | `view/parameterized-view-read` | `validation` | no | ADR 0194 D10 |
+| `view/read-mismatch` | `validation` | no | ADR 0194 D6 |
 | `view/relation-cycle-through-exclusion` | `validation` | no | ADR 0151 D5 |
 | `view/result-key-not-unique` | `validation` | no | ADR 0151 D2 |
 | `view/table-without-visibility` | `validation` | no | ADR 0151 D6 |

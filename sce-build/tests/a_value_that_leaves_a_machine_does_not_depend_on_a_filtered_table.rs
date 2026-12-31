@@ -161,29 +161,31 @@ fn a_machine_whose_filtered_tables_are_read_only_by_its_views_is_certified() {
     );
 }
 
-/// D9: an expression that reads the value of a view with a viewer is refused,
-/// on every lane and before the lane says whether it keeps the view, naming
-/// the view's variable and where its value flows. Red if the certification reads no
-/// flow out of a view with a viewer.
+/// D9 (docs/adr/0194, D6): an expression that reads the value of a view with a
+/// viewer is refused where it stands, and so is a name a `<send>` lists, on every
+/// lane and before the lane says whether it keeps the view. Red if the judge gives
+/// the value a type.
 #[test]
 fn a_read_of_the_value_of_a_view_with_a_viewer_is_refused() {
-    let doc = with_transitions(
-        r#"    <transition event="peek" type="internal">
-      <assign location="seen" expr="desk.total"/>
-    </transition>
-"#,
-    );
-    for args in [
-        &["check", "-l", "rust", "--limit", "max_viewers=4"][..],
-        &["lower"][..],
-    ] {
-        let (ok, out) = run(args, &doc);
-        assert!(
-            !ok && out.contains("<data id=\\\"desk\\\" sce:view=\\\"Desk\\\">")
-                && out.contains("read through a hold")
-                && out.contains("it flows into 'seen'"),
-            "{args:?}: refused as a read of the view with a viewer:\n{out}"
-        );
+    let read = r#"      <assign location="seen" expr="desk.total"/>"#;
+    let listed = r#"      <send event="told" namelist="desk"/>"#;
+    for (statement, at) in [(read, "\"col\":37"), (listed, "\"col\":36")] {
+        let doc = with_transitions(&format!(
+            "    <transition event=\"peek\" type=\"internal\">\n{statement}\n    </transition>\n"
+        ));
+        for args in [
+            &["check", "-l", "rust", "--limit", "max_viewers=4"][..],
+            &["lower"][..],
+        ] {
+            let (ok, out) = run(args, &doc);
+            assert!(
+                !ok && out.contains("\"code\":\"view/read-mismatch\"")
+                    && out.contains("reads 'desk', which holds the view 'Desk'")
+                    && out.contains("read through a hold")
+                    && out.contains(at),
+                "{args:?}, {statement}: refused as a read of the view with a viewer:\n{out}"
+            );
+        }
     }
 }
 

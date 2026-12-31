@@ -2292,6 +2292,11 @@ pub enum DiagnosticCode {
     /// D9). `actual` is the place as written.
     #[serde(rename = "view/assigned")]
     ViewAssigned,
+    /// A read of a variable that holds a view with a viewer or with
+    /// parameters, or of a page of one, that a document cannot make
+    /// (docs/adr/0194, D6). `actual` is the read as written.
+    #[serde(rename = "view/read-mismatch")]
+    ViewReadMismatch,
     /// A value that leaves a machine depends on a row of a filtered table
     /// (docs/adr/0151, D10). `actual` is absent: the refusal names a chain of
     /// flows, no one token.
@@ -5586,6 +5591,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ViewBackendUnsupported,
         ViewBindingMismatch,
         ViewAssigned,
+        ViewReadMismatch,
         ViewFilteredTableFlowsOut,
         ObligationPropertyUndeclared,
         GraphTableNotMap,
@@ -6312,6 +6318,7 @@ impl DiagnosticCode {
             ViewParameterNotKeyed | ViewParameterTypeMismatch => Some("ADR 0194 D2"),
             ViewPageMismatch => Some("ADR 0194 D4"),
             ViewParameterizedViewRead | ViewParameterizedViewSubscribed => Some("ADR 0194 D10"),
+            ViewReadMismatch => Some("ADR 0194 D6"),
             ViewReadableMismatch => Some("ADR 0194 D7"),
             InductiveMemberNotRecursive | InductiveUninhabited | InductiveMemberNameTaken => {
                 Some("ADR 0164 D2")
@@ -8282,6 +8289,7 @@ impl DiagnosticCode {
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
+            | ViewReadMismatch
             | ViewFilteredTableFlowsOut
             // docs/adr/0169, D3: the property is the author's to declare.
             | ObligationPropertyUndeclared
@@ -8837,6 +8845,7 @@ impl DiagnosticCode {
             ViewBackendUnsupported => "view/backend-unsupported",
             ViewBindingMismatch => "view/binding-mismatch",
             ViewAssigned => "view/assigned",
+            ViewReadMismatch => "view/read-mismatch",
             ViewFilteredTableFlowsOut => "view/filtered-table-flows-out",
             ObligationPropertyUndeclared => "obligation/property-undeclared",
             GraphTableNotMap => "graph/table-not-map",
@@ -11622,6 +11631,20 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 value.clone(),
                 site.clone(),
             ],
+        },
+        // docs/adr/0194, D6: the read as written is `actual`.
+        ValidationError::ViewReadMismatch {
+            variable,
+            view,
+            read,
+            reason: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ViewReadMismatch,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(read.clone()),
+            fix: None,
+            key_fragments: vec![variable.clone(), view.clone(), read.clone()],
         },
         // docs/adr/0151, D10: the refusal names a chain of flows, no one
         // token, so neither `expected` nor `actual`.
@@ -23095,6 +23118,21 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:6006866522573204","code":"view/assigned","stage":"validation","spec":"ADR 0151 D9","message":"<assign> location=\"board.total\" in the <onentry> of state 's': writes 'board', a variable that holds a view, whose value is the query of the tables it binds wherever it is read (docs/adr/0151, D9): write the tables","actual":"board.total"}"#,
             ),
             (
+                // A page of a view that is not the whole value of an
+                // <assign> (docs/adr/0194, D6): the read is `actual`.
+                "forge/view-read-mismatch",
+                ValidationError::ViewReadMismatch {
+                    variable: "events".into(),
+                    view: "ResourceEvents".into(),
+                    read: "events.page('b1', null, 8)".into(),
+                    reason: "a page is taken whole, as the `expr` of an <assign> to a variable of \
+                             the view's page record"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:69b0ee77e819473b","code":"view/read-mismatch","stage":"validation","spec":"ADR 0194 D6","message":"`events.page('b1', null, 8)` reads 'events', which holds the view 'ResourceEvents': a page is taken whole, as the `expr` of an <assign> to a variable of the view's page record (docs/adr/0194, D6)","actual":"events.page('b1', null, 8)"}"#,
+            ),
+            (
                 // A published variable counted over a filtered table
                 // (docs/adr/0151, D10): the chain is in the message, and no
                 // token is `actual`.
@@ -27251,6 +27289,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
+            | ViewReadMismatch
             | ViewFilteredTableFlowsOut
             // docs/adr/0169, D3: the property is the author's to declare.
             | ObligationPropertyUndeclared

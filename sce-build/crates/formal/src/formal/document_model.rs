@@ -9127,6 +9127,18 @@ impl<'m> Writer<'m> {
             );
             return None;
         }
+        // docs/adr/0194, D6: a page of a view, a value the tables' query gives.
+        if let Some(read) =
+            crate::forge::view::page_call::whole_call(&action.expr, &self.model.views)
+        {
+            let why = format!(
+                "reads a page of the view `{}`, which the model computes for no statement \
+                 (docs/adr/0194, D9)",
+                read.held.id
+            );
+            self.refuse(place, expression_refusal(&action.expr, why));
+            return None;
+        }
         let (steps, held) = match self.place_below(root, &whole, location) {
             Ok(found) => found,
             Err(why) => {

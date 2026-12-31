@@ -2324,6 +2324,28 @@ pub enum ValidationError {
         site: String,
     },
 
+    /// docs/adr/0194, D6: a read of a variable that holds a view with a viewer or
+    /// with parameters, which has no one value to be read, and a read of a page
+    /// of one, `v.page(<the parameters>, after, limit)`, where a document takes
+    /// none: a view with a viewer, whose pages a host reads for who asks, a view
+    /// that declares no page, a call that is not the whole `expr` of an
+    /// `<assign>` to a variable of the page's record, and an argument of
+    /// another type than the view's. `variable` is the variable, `view` the
+    /// alias it holds, `read` the read as written (the record's `actual`), and
+    /// `reason` which of these it is. No fix: what the document reads instead
+    /// is the author's.
+    ///
+    /// Wire code: `view/read-mismatch`.
+    #[error(
+        "`{read}` reads '{variable}', which holds the view '{view}': {reason} (docs/adr/0194, D6)"
+    )]
+    ViewReadMismatch {
+        variable: String,
+        view: String,
+        read: String,
+        reason: String,
+    },
+
     /// docs/adr/0151, D10: a value that leaves a machine depends on a row of a
     /// filtered table, a variable bound to a table a view with a viewer reads
     /// through `<sce:visible>`, explicitly or through a guard, a branch, a

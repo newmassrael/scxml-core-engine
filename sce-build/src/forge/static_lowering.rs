@@ -48,6 +48,7 @@ use crate::test_component::snapshot::{SnapshotBranch, TemplateRef};
 use crate::test_component::TestStatement;
 
 pub mod json_object;
+pub mod page_call;
 pub mod page_read;
 
 /// The most states the automaton of `var`'s regular expression has
@@ -4957,6 +4958,14 @@ pub trait StaticTarget {
     fn page_read(&self, _read: &page_read::PageRead<'_>) -> Option<page_read::SpelledRead> {
         None
     }
+    /// The value of a page a statement reads of a view the machine holds
+    /// (docs/adr/0194, D6), as the machine holds its record: each argument
+    /// bound to its local, the page read out of the view's circuit after the
+    /// seek key and bound to [`page_call::PAGE`], and the record made of it.
+    /// `None` for a target that keeps no circuit.
+    fn page_call(&self, _page: &page_call::CalledPage<'_>) -> Option<String> {
+        None
+    }
     /// How the machine of `crossing` holds the view `view` in its variable
     /// `id` (docs/adr/0151, D9, [`StaticView`]): each row of the circuit's
     /// value crosses into the machine's record of the result as `row` says, an
@@ -7656,6 +7665,31 @@ fn rust_text(text: &str) -> String {
     format!("\"{}\"", literal_escape::escape_rust(text.to_string()))
 }
 
+/// The value of the record of parameters the unit `unit` of a view declares
+/// (docs/adr/0194, D1), each parameter with the value it takes, in the order
+/// `values` names them; `None` for a view that declares none.
+fn rust_view_params<'v>(
+    unit: &crate::forge::import_identity::ImportIdentity,
+    values: impl Iterator<Item = (&'v str, &'v str)>,
+) -> Option<String> {
+    let fields: Vec<String> = values
+        .map(|(name, value)| {
+            format!(
+                "{}: {value}",
+                crate::forge::local_spelling::event_schema_field_ident(name, Language::Rust)
+            )
+        })
+        .collect();
+    (!fields.is_empty()).then(|| {
+        format!(
+            "{}::{}Params {{ {} }}",
+            unit.module,
+            unit.type_name,
+            fields.join(", ")
+        )
+    })
+}
+
 /// The module of the Rust unit of the test template named `unit`, as the
 /// machine's import of it brings it into scope ([`StaticTarget::test_template_import`]):
 /// where its own generation put its `Value`, `matches` and `value`
@@ -10209,28 +10243,12 @@ impl StaticTarget for RustTarget<'_> {
                 places = json_object::rust_places(read.json_places),
             )
         };
-        let unit = self.unit_identity(read.view, true);
-        let params = (!read.params.is_empty()).then(|| {
-            let fields: Vec<String> = read
-                .params
+        let params = rust_view_params(
+            &self.unit_identity(read.view, true),
+            read.params
                 .iter()
-                .map(|(name, value)| {
-                    format!(
-                        "{}: {value}",
-                        crate::forge::local_spelling::event_schema_field_ident(
-                            name,
-                            Language::Rust
-                        )
-                    )
-                })
-                .collect();
-            format!(
-                "{}::{}Params {{ {} }}",
-                unit.module,
-                unit.type_name,
-                fields.join(", ")
-            )
-        });
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
         let (ty, at) = read.limit;
         let limit = match ty {
             SceType::Uint8 | SceType::Uint16 => format!("u32::from({at})"),
@@ -10252,6 +10270,47 @@ impl StaticTarget for RustTarget<'_> {
             params,
             limit,
         })
+    }
+    // The circuit is one with the tables wherever a statement stands: each put and
+    // remove told it, and any other write built it again.
+    fn page_call(&self, page: &page_call::CalledPage<'_>) -> Option<String> {
+        let mut lines: Vec<String> = page
+            .arguments
+            .iter()
+            .map(|held| format!("let {}: {} = {};", held.local, held.ty, held.value))
+            .collect();
+        let params = rust_view_params(
+            &self.unit_identity(page.view, true),
+            page.arguments
+                .iter()
+                .map(|held| (held.parameter, held.crossed.as_str())),
+        );
+        let mut given = String::new();
+        if let Some(params) = params {
+            lines.push(format!("let sce_params = {params};"));
+            given.push_str("&sce_params, ");
+        }
+        given.push_str(match &page.after {
+            page_call::After::None => "None",
+            page_call::After::Present(key) => {
+                lines.push(format!("let sce_after = {key};"));
+                "Some(&sce_after)"
+            }
+            page_call::After::Optional(key) => {
+                lines.push(format!("let sce_after = {key};"));
+                "sce_after.as_ref()"
+            }
+        });
+        lines.push(format!(
+            "let {} = self.{}.page::<{}>({given}, {}, \
+             &mut ::sce_forge_runtime::view_maintenance::ViewWork::default());",
+            page_call::PAGE,
+            page.circuit,
+            crate::forge::composed_lowering::RUST_STORAGE,
+            page.limit,
+        ));
+        lines.push(page.page.clone());
+        Some(format!("{{ {} }}", lines.join(" ")))
     }
     fn row_crossing_def(&self, name: &str, ty: &str, unit: &str, value: &str) -> Option<String> {
         Some(format!(
@@ -14274,6 +14333,7 @@ pub fn lower(
     let mut views: Vec<StaticView> = Vec::new();
     let mut view_feeds: BTreeMap<String, Vec<ViewFeed>> = BTreeMap::new();
     let mut view_rebuilds: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut view_circuits: BTreeMap<String, String> = BTreeMap::new();
     for held in &model.views {
         let unkept = |why: String| {
             GenerateError::unsupported(format!(
@@ -14351,6 +14411,7 @@ pub fn lower(
                 rebuilds.push(view.rebuild.clone());
             }
         }
+        view_circuits.insert(held.id.clone(), view.circuit_field.clone());
         views.push(view);
     }
     let rewrites = Rewrites {
@@ -14423,6 +14484,8 @@ pub fn lower(
         parent_data: std::cell::Cell::new(0),
         deadline_text: std::cell::Cell::new(None),
         view_feeds,
+        held_views: &model.views,
+        view_circuits,
         view_rebuilds,
         host_handles: model
             .host_handle_variables()
@@ -19575,6 +19638,11 @@ struct Rewrites<'m> {
     /// set variable, by the variable's id (docs/adr/0151, D9): what a put or
     /// a remove of the variable itself gives the change ([`MapWrite::feeds`]).
     view_feeds: BTreeMap<String, Vec<ViewFeed>>,
+    /// The views the machine holds, and the field that holds the circuit of
+    /// each, by its variable's id ([`StaticView::circuit_field`]): what a page a
+    /// statement reads of one is read out of ([`page_call`]).
+    held_views: &'m [crate::model::HeldView],
+    view_circuits: BTreeMap<String, String>,
     /// The functions that build each view the machine holds again from its
     /// tables ([`StaticView::rebuild`]), by the id of each variable bound to
     /// a table of it: what every other statement that writes the variable is
@@ -35918,6 +35986,11 @@ fn lower_action(
         // ([`payload_record_value`]).
         "assign" => {
             reads_payload = reads(&action.expr);
+            // A page of a view the machine holds is read out of its circuit
+            // (docs/adr/0194, D6).
+            if page_call::lower(action, ctx, renames, rewrites)? {
+                return Ok(reads_payload);
+            }
             // A place of an optional value takes its whole value by the rule of
             // one (docs/adr/0055).
             if let Some(place) = rewrites.optionals.get(action.location.trim()) {
