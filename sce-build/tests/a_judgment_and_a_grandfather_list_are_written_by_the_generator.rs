@@ -170,6 +170,48 @@ impl Scratch {
         )
     }
 
+    /// How many obligations are of the manifest's first candidate, which
+    /// stand first in it: one in the initial states and one in each action
+    /// of the model, so every form of run the discharger makes is among
+    /// them. The tests that run the pinned Apalache discharge these. Every
+    /// candidate in every action is some 250 runs of it, one after another,
+    /// which is over an hour and says no more of how a judgment is written.
+    fn of_the_first_candidate(&self) -> usize {
+        let model = &self.manifest["documents"][0]["model"];
+        let candidate = model["invariant"][0].as_str().expect("a candidate");
+        let cases = 1 + model["actions"].as_array().map_or(0, Vec::len);
+        for at in 0..self.count() {
+            let (name, _) = self.obligation(at);
+            assert_eq!(
+                name.contains(&format!(":/scxml:{candidate}:")),
+                at < cases,
+                "{name} is obligation {at}, and {candidate} has {cases}"
+            );
+        }
+        cases
+    }
+
+    /// `formal discharge` of the lamp's first `count` obligations, each by
+    /// its name, its judgments signed and kept in the store.
+    fn discharge(&self, env: &[(&str, &Path)], count: usize) -> Ran {
+        let names: Vec<String> = (0..count).map(|at| self.obligation(at).0).collect();
+        let mut args = vec![
+            "formal",
+            "discharge",
+            shown(&self.lamp),
+            "--executor",
+            EXECUTOR,
+            "--store",
+            shown(&self.store),
+            "--signing-key",
+            shown(&self.key),
+        ];
+        for name in &names {
+            args.extend(["--obligation", name.as_str()]);
+        }
+        codegen(self.dir.path(), env, &args)
+    }
+
     /// An attested judgment of obligation `at`, kept in the store: that it
     /// holds, or that it is refuted.
     fn judged(&self, at: usize, outcome: Outcome) {
@@ -402,6 +444,23 @@ fn a_discharge_of_no_obligation_derived_is_refused() {
     assert!(message.contains("NoSuchCandidate"), "{message}");
 }
 
+/// Turns red if the manifest no longer lists the obligations of one candidate
+/// together, its initial states first, or if `formal discharge` refuses one of
+/// their names: with no tool to run, a discharge of names it knows ends in
+/// "could not run".
+#[test]
+fn the_first_candidates_obligations_are_one_in_each_case_and_are_run_by_name() {
+    let scratch = Scratch::new();
+    let of_one = scratch.of_the_first_candidate();
+    assert!(of_one > 1 && of_one < scratch.count(), "{of_one}");
+    assert!(scratch.obligation(0).0.ends_with(":initial"));
+    let home = scratch.path("no-tools");
+    std::fs::create_dir_all(&home).expect("a home");
+    let ran = scratch.discharge(&[("HOME", &home)], of_one);
+    assert_eq!(ran.status, Some(15), "{:?}", ran.records);
+    assert_eq!(codes(&ran), ["formal/tool-unavailable"]);
+}
+
 /// Turns red if a signing key file that holds no seed is read as one, or a
 /// discharge whose tool is not there is read as anything but "could not
 /// run".
@@ -449,31 +508,19 @@ fn a_discharge_with_no_key_or_no_tool_writes_nothing() {
     assert!(!scratch.store.exists(), "no record is kept");
 }
 
-/// The lamp's obligations discharged by the pinned Apalache: every judgment
-/// written is the schema's and is kept signed under its obligation's key,
-/// the judge reads each, and the list written from them makes the judge
-/// accept the candidate. Turns red if `formal discharge` writes a judgment
-/// the schema refuses, keeps a record the judge does not admit, or names
-/// another obligation than the one it ran.
+/// The obligations of the lamp's first candidate discharged by the pinned
+/// Apalache: every judgment written is the schema's and is kept signed under
+/// its obligation's key, the judge reads each beside the records of the other
+/// candidates, and the list written from them makes the judge accept the
+/// candidate list. Turns red if `formal discharge` writes a judgment the
+/// schema refuses, keeps a record the judge does not admit, or names another
+/// obligation than the one it ran.
 #[test]
 #[ignore = "needs the pinned Java and Apalache: sce-codegen formal install"]
 fn the_lamps_obligations_are_discharged_and_judged_by_their_records() {
     let scratch = Scratch::new();
-    let ran = codegen(
-        scratch.dir.path(),
-        &[],
-        &[
-            "formal",
-            "discharge",
-            shown(&scratch.lamp),
-            "--executor",
-            EXECUTOR,
-            "--store",
-            shown(&scratch.store),
-            "--signing-key",
-            shown(&scratch.key),
-        ],
-    );
+    let of_one = scratch.of_the_first_candidate();
+    let ran = scratch.discharge(&[], of_one);
     assert_eq!(ran.status, Some(0), "{:?}", ran.records);
     let schema = validator(include_str!(
         "../../schemas/sce-discharge-judgment.v1.schema.json"
@@ -483,7 +530,7 @@ fn the_lamps_obligations_are_discharged_and_judged_by_their_records() {
         .lines()
         .map(|line| serde_json::from_str(line).expect("a judgment is JSON"))
         .collect();
-    assert_eq!(judgments.len(), scratch.count(), "{}", ran.stdout);
+    assert_eq!(judgments.len(), of_one, "{}", ran.stdout);
     for (at, judgment) in judgments.iter().enumerate() {
         assert_valid(&schema, judgment);
         let (name, key) = scratch.obligation(at);
@@ -491,6 +538,9 @@ fn the_lamps_obligations_are_discharged_and_judged_by_their_records() {
         assert_eq!(judgment["key"], key.as_str());
         assert_eq!(judgment["sequence"], at as u64);
         assert_eq!(judgment["executor"], EXECUTOR);
+    }
+    for at in of_one..scratch.count() {
+        scratch.judged(at, Outcome::Holds);
     }
     let base = scratch.base_with_none();
     let list = scratch.path("grandfathered.json");
@@ -554,37 +604,24 @@ fn every_record_of_a_tool_not_judged_is_recomputed_in_the_manifest_order() {
     assert_eq!(again.stdout, ran.stdout, "one seed recomputes alike");
 }
 
-/// The lamp's obligations discharged by the pinned Apalache, one record then
-/// replaced by a signed judgment of the other verdict: a recomputation of
-/// every record agrees with each the discharger wrote and voids the one
-/// replaced, by name. Turns red if a disagreement is not voided, or an
-/// agreement is.
+/// The obligations of the lamp's first candidate discharged by the pinned
+/// Apalache, one record then replaced by a signed judgment of the other
+/// verdict: a recomputation of every record agrees with each the discharger
+/// wrote and voids the one replaced, by name. Turns red if a disagreement is
+/// not voided, or an agreement is.
 #[test]
 #[ignore = "needs the pinned Java and Apalache: sce-codegen formal install"]
 fn a_recomputation_voids_the_record_whose_verdict_it_does_not_reach() {
     let scratch = Scratch::new();
-    let ran = codegen(
-        scratch.dir.path(),
-        &[],
-        &[
-            "formal",
-            "discharge",
-            shown(&scratch.lamp),
-            "--executor",
-            EXECUTOR,
-            "--store",
-            shown(&scratch.store),
-            "--signing-key",
-            shown(&scratch.key),
-        ],
-    );
+    let of_one = scratch.of_the_first_candidate();
+    let ran = scratch.discharge(&[], of_one);
     assert_eq!(ran.status, Some(0), "{:?}", ran.records);
     let judgments: Vec<Judgment> = ran
         .stdout
         .lines()
         .map(|line| serde_json::from_str(line).expect("a judgment"))
         .collect();
-    assert_eq!(judgments.len(), scratch.count(), "{}", ran.stdout);
+    assert_eq!(judgments.len(), of_one, "{}", ran.stdout);
     let flipped = match judgments[0].verdict {
         attestation::Verdict::Holds => Outcome::Refuted,
         attestation::Verdict::Refuted => Outcome::Holds,
@@ -621,7 +658,7 @@ fn a_recomputation_voids_the_record_whose_verdict_it_does_not_reach() {
         .lines()
         .map(|line| serde_json::from_str(line).expect("a recomputation is JSON"))
         .collect();
-    assert_eq!(lines.len(), scratch.count(), "{}", ran.stdout);
+    assert_eq!(lines.len(), of_one, "{}", ran.stdout);
     for (at, line) in lines.iter().enumerate() {
         assert_eq!(line["agrees"], at != 0, "{line}");
     }

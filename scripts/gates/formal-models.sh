@@ -1038,8 +1038,8 @@ fi
 # written by --record (docs/adr/0220), a unit of the consumer fixture named
 # with --unit judged alone (docs/adr/0226), a judgement of properties asked
 # again with --stored, which reads each run whose key did not move, of the
-# turnstile and of the members of a deployment (docs/adr/0230), and the lamp's
-# obligations discharged
+# turnstile and of the members of a deployment (docs/adr/0230), and the
+# obligations of the lamp's first candidate discharged
 # under Apalache, their judgments written, judged and recomputed
 # (docs/adr/0169, D6 and D9). The fixture of event runs is formal-traces' (its test is run there).
 if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
