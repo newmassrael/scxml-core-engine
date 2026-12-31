@@ -2650,10 +2650,9 @@ pub fn build_resolved_targets(
         merge_partial_into(&mut partials, p);
     }
 
-    // docs/adr/0182, D3, and docs/adr/0238, step 8: a store binding and an HTTP
-    // API's are read whether or not the document sends over them, so each
-    // contributes after the senders and merges into what they produced for the
-    // same key.
+    // The bindings over a link a host core reads are read whether or not the
+    // document sends over them, so they contribute after the senders and merge
+    // into what they produced for the same key.
     for p in contribute_read_partials(bindings) {
         merge_partial_into(&mut partials, p);
     }
@@ -3055,25 +3054,26 @@ pub(crate) fn contribute_targetexpr_partials(
     partials
 }
 
-/// docs/adr/0182, D3: every binding of the machine on `transport: store`,
-/// whether or not the document sends over it. The machine reads the queue its
-/// peer's binding back appends to (`deploy::validate_store_bindings` holds
-/// that both ends declare the binding), so the peer is in its table even where
-/// the machine sends it nothing. So is every binding on `transport: http_api`
-/// (docs/adr/0238, step 8), whose client asks first: a document that answers it
-/// only through a `targetexpr` still serves it. A binding the document does send
-/// over merges into the partial its sends made, which carries the same binding
-/// fields.
+/// Every binding of the machine over a link a host core reads, whether or not
+/// the document sends over it: a router takes in what comes from the peers of
+/// its table and from nobody else, and the link carries what the peer sends as
+/// well as what the machine does. So a machine that only takes a client's events
+/// in, or whose host answers its requests (`readable:`, docs/adr/0194, D7), has
+/// that client in its table, and a client that is only told things has its
+/// server. A store binding is the queue the peer's binding back appends to
+/// (docs/adr/0182, D3; `deploy::validate_store_bindings` holds that both ends
+/// declare it), and an HTTP API's client asks first (docs/adr/0238, step 8). The
+/// links of the generated C++ router alone are not here: an inbound end of
+/// those is declared by the binding of the machine that sends, or by `server:`.
+/// A binding the document does send over merges into the partial its sends made,
+/// which carries the same binding fields.
 fn contribute_read_partials(
     bindings: &std::collections::HashMap<TargetId, BindingConfig>,
 ) -> Vec<PartialTarget> {
     sorted_target_keys(bindings)
         .into_iter()
         .filter(|target| {
-            matches!(
-                bindings[target].transport.as_str(),
-                "store" | super::http_api::TRANSPORT
-            )
+            !super::transport::host_core_languages(&bindings[target].transport).is_empty()
         })
         .map(|target| {
             let binding = &bindings[&target];
@@ -9069,6 +9069,41 @@ topology:
             resolved[0].state,
             TransportState::Store { window: 8 }
         ));
+    }
+
+    /// A machine whose document sends its peer nothing has the peer in its table over every link
+    /// that carries both ways, on the side that accepts and on the one that dials: its router takes
+    /// in what comes from a peer it lists, and its host opens the links it lists. Red if a client a
+    /// machine only hears, or one whose reads its host answers, is left out.
+    #[test]
+    fn a_peer_the_document_sends_nothing_is_resolved_over_a_link_that_carries_both_ways() {
+        let external = super::super::external::ExternalResolution::default();
+        for binding in [
+            "transport: https, listen: \"127.0.0.1:9443\", authenticator: bearer",
+            "transport: https, url: \"https://motor.example\", authenticator: bearer",
+            "transport: wss",
+            "transport: zenoh_inbox",
+        ] {
+            let yaml = format!(
+                "version: \"1.0\"\ntopology:\n  ecu1:\n    machines:\n      brake:\n        \
+                 source: brake.scxml\n        bindings:\n          \"#motor\": {{ {binding} }}\n      \
+                 motor: {{ source: motor.scxml }}\n"
+            );
+            let resolved = build_resolved_targets(
+                &TargetContributions {
+                    send_summary: &summary_for(&parse_model(SENDS_NOTHING, "brake")),
+                    subscriptions: &[],
+                },
+                &parse_deploy_str(&yaml).unwrap_or_else(|error| panic!("{binding}: {error}")),
+                "brake",
+                &external,
+            )
+            .unwrap_or_else(|error| panic!("{binding}: {error}"))
+            .targets;
+            let named: Vec<&str> = resolved.iter().map(|peer| peer.target.as_str()).collect();
+            assert_eq!(named, ["#motor"], "{binding}");
+            assert!(resolved[0].events.is_empty(), "{binding}");
+        }
     }
 
     /// docs/adr/0182, D6: a window of 0, or one past a u32, is refused as an invalid binding
