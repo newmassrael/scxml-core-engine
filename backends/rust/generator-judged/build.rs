@@ -5,8 +5,8 @@
 //
 //   - the views of `sce-build/tests/fixtures/view/` and every record they read and write
 //     (docs/adr/0151, steps 5 and 8 of its order of work), which `forge_view`,
-//     `forge_view_everyone`, `forge_view_json_object`, `forge_view_named_viewer` and
-//     `forge_view_pages` hold to the reference evaluator;
+//     `forge_view_everyone`, `forge_view_json_object`, `forge_view_members`,
+//     `forge_view_named_viewer` and `forge_view_pages` hold to the reference evaluator;
 //   - `asset_desk` of the same directory, a machine that keeps JSON objects of no schema in the
 //     records of a map and holds a view of it (docs/adr/0163, "Amendment (2026-12-27)"), which
 //     `forge_view_json_object` runs;
@@ -90,6 +90,12 @@ const VIEWS: &[&str] = &[
     "named_tasks",
     "principal_access",
     "principal_tasks",
+    "entry",
+    "entry_line",
+    "entry_after",
+    "entry_page",
+    "labelled_entries",
+    "seen_entries",
 ];
 
 /// The machine that holds a view, among the views it names.

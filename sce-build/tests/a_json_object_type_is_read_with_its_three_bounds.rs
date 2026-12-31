@@ -532,47 +532,49 @@ fn a_row_and_a_parameter_of_a_view_hold_an_object() {
         "note.scxml",
         schema("note", &[], &[("id", "uint32", ""), ("extra", OBJECT, "")]),
     );
-    let page = (
-        "page.scxml",
-        schema(
-            "page",
-            &[("Plain", "plain.scxml")],
-            &[
-                ("rows", "list<record:Plain>[rows=10]", ""),
-                ("total", "uint32", ""),
-                ("next", "optional<record:Plain>", ""),
-            ],
-        ),
+    let (rows, total, next) = (
+        ("rows", "list<record:Plain>[rows=10]", ""),
+        ("total", "uint32", ""),
+        ("next", "optional<record:Plain>", ""),
     );
+    let of_rows = [("Plain", "plain.scxml")];
+    let page = ("page.scxml", schema("page", &of_rows, &[rows, total, next]));
+    // A page of a search counts no total.
+    let found = ("found.scxml", schema("found", &of_rows, &[rows, next]));
     let imported = imports(&[
+        ("Found", "found.scxml"),
         ("Item", "item.scxml"),
         ("Note", "note.scxml"),
         ("Page", "page.scxml"),
         ("Plain", "plain.scxml"),
     ]);
-    let view = |param: &str, row: &str, page: &str| {
+    let view = |param: &str, row: &str, cond: &str, page: &str| {
         document(
             "sce:kind=\"view\" name=\"probe\"",
             &format!(
                 "{imported}{param}  <sce:table name=\"rows\" \
                  type=\"map&lt;uint32, record:{row}&gt;[10]\" public=\"true\"/>\n  <sce:query>\n    \
-                 <sce:from table=\"rows\" as=\"r\"/>\n    <sce:select>\n      \
+                 <sce:from table=\"rows\" as=\"r\"/>\n{cond}    <sce:select>\n      \
                  <sce:field name=\"id\" expr=\"r.key\"/>\n    </sce:select>\n    \
                  <sce:order by=\"id asc\"/>\n  </sce:query>\n  \
                  <sce:result type=\"record:Plain\" key=\"id\" bound=\"rows=10\"/>\n{page}"
             ),
         )
     };
-    let siblings = [item(), note, page, plain];
+    let siblings = [found, item(), note, page, plain];
     for row in ["Item", "Plain"] {
-        let (ok, out) = run(&SERVED, &view("", row, ""), &siblings, &[]);
+        let (ok, out) = run(&SERVED, &view("", row, "", ""), &siblings, &[]);
         assert!(ok, "a table of record:{row}:\n{out}");
     }
     let param = format!("  <sce:param name=\"given\" type=\"{OBJECT}\"/>\n");
+    let sought = "    <sce:where cond=\"contains(r.row.extra, $given)\"/>\n";
+    let read = "  <sce:page type=\"record:Found\" after=\"record:Plain\" examines=\"4\"/>\n";
+    let (ok, out) = run(&SERVED, &view(&param, "Note", sought, read), &siblings, &[]);
+    assert!(ok, "a parameter whose members are asked for:\n{out}");
     let unread = "  <sce:page type=\"record:Page\" after=\"record:Plain\"/>\n";
     refused(
         "a parameter nothing reads",
-        &view(&param, "Note", unread),
+        &view(&param, "Note", "", unread),
         &siblings,
         "view/parameter-unused",
         &["given"],

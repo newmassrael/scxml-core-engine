@@ -1295,7 +1295,20 @@ struct PageRead {
     /// The record a page is, and the one of the seek key it is read after.
     record: String,
     after: String,
+    /// The most rows a read looks at, of a view searched by the members of an object.
+    examines: Option<u32>,
     lines: Vec<String>,
+}
+
+/// The search of a view by the members of a JSON object (docs/adr/0194, the
+/// amendment of 2026-12-31).
+struct Search<'a> {
+    /// The object whose members are asked for.
+    parameter: &'a PlanParameter,
+    /// The column of the result's rows that carries the object searched.
+    carried: &'a str,
+    /// The most rows a read looks at.
+    examines: u32,
 }
 
 /// A parameter of a view, as a field.
@@ -1428,18 +1441,6 @@ impl<'a> Circuit<'a> {
         options: &'a crate::compile_options::ForgeCompileOptions,
     ) -> Result<Self, String> {
         let query = query_of(plan)?;
-        if let Some(search) = query
-            .parameters
-            .iter()
-            .find(|parameter| matches!(parameter.role, ParameterRole::Contains { .. }))
-        {
-            return Err(format!(
-                "the parameter '{}' searches the members of a JSON object by `contains`, of \
-                 which no circuit keeps an index yet (docs/adr/0194, the amendment of \
-                 2026-12-31, B7)",
-                search.name
-            ));
-        }
         let mut reads: Vec<ReadCircuit<'a>> = Vec::new();
         // Each view a table reads, and each document of relations a filter
         // reads, once, in the order of the tables, then each a parameter's
@@ -1538,12 +1539,70 @@ impl<'a> Circuit<'a> {
             .ok_or_else(|| format!("the parameter '{}' is not typed", parameter.name))
     }
 
+    /// The type of the column `name` that a parameter has the rows carry after a
+    /// projection, where it is one: a lookup's its parameter's own (docs/adr/0194,
+    /// D3), and a search's that of the object searched, which holds more than the
+    /// object that names its members (the amendment of 2026-12-31).
+    fn carried_type(&self, name: &str) -> Result<Option<Typed<'a>>, String> {
+        if let Some(parameter) = self.carried_by(name) {
+            let ty = self.param_type(parameter)?;
+            return Ok(Some(Typed::Value(ty, &self.typing.types)));
+        }
+        let searched = self.query.parameters.iter().find(
+            |parameter| matches!(&parameter.role, ParameterRole::Contains { carried } if carried == name),
+        );
+        let Some(parameter) = searched else {
+            return Ok(None);
+        };
+        let Expr::Name { path } = &parameter.column.tree else {
+            return Err(format!(
+                "the parameter '{}' searches `{}`, which names no column",
+                parameter.name, parameter.column.text
+            ));
+        };
+        let (_, ty) = self
+            .shape(&self.query.operators[parameter.at])?
+            .resolve(path)?;
+        Ok(Some(ty))
+    }
+
     /// The parameter whose lookup's column the column `name` carries
     /// (docs/adr/0194, D3).
     fn carried_by(&self, name: &str) -> Option<&'a PlanParameter> {
         self.query.parameters.iter().find(
             |parameter| matches!(&parameter.role, ParameterRole::Lookup { carried } if carried == name),
         )
+    }
+
+    /// The search of the view by the members of a JSON object, where it has one
+    /// (docs/adr/0194, the amendment of 2026-12-31).
+    fn search(&self) -> Result<Option<Search<'a>>, String> {
+        let query: &'a QueryPlan = self.query;
+        let search = query.parameters.iter().find_map(|parameter| {
+            let ParameterRole::Contains { carried } = &parameter.role else {
+                return None;
+            };
+            Some((parameter, carried.as_str()))
+        });
+        let Some((parameter, carried)) = search else {
+            return Ok(None);
+        };
+        let examines = query
+            .page
+            .as_ref()
+            .and_then(|page| page.examines.as_ref())
+            .ok_or_else(|| {
+                format!(
+                    "the parameter '{}' searches the members of a JSON object, and the page of \
+                     the view '{}' states no bound of the rows a read looks at",
+                    parameter.name, self.plan.view
+                )
+            })?;
+        Ok(Some(Search {
+            parameter,
+            carried,
+            examines: examines.max,
+        }))
     }
 
     /// Whether the plan is lifted over its viewers (D6).
@@ -1690,9 +1749,8 @@ impl<'a> Circuit<'a> {
             let columns = own
                 .iter()
                 .map(|column| {
-                    if let Some(parameter) = self.carried_by(&column.name) {
-                        let ty = self.param_type(parameter)?;
-                        return Ok((column.name.clone(), Typed::Value(ty, &self.typing.types)));
+                    if let Some(ty) = self.carried_type(&column.name)? {
+                        return Ok((column.name.clone(), ty));
                     }
                     result
                         .fields
@@ -2595,22 +2653,26 @@ impl<'a> Circuit<'a> {
     /// The keys of the order `by` an arrangement keeps its rows in, each the
     /// column of a row that holds it (docs/adr/0194, D5).
     fn order_keys(&self, node: &PlanNode, by: &[PlanOrderKey]) -> Result<String, String> {
-        let shape = self.shape(node)?;
         let mut keys = Vec::with_capacity(by.len());
         for key in by {
-            let column = column_of(key)?;
-            let (at, _) = shape.resolve(&[column.to_string()])?;
-            let [at] = at[..] else {
-                return Err(format!(
-                    "the key '{column}' of an order reads a part of a column"
-                ));
-            };
+            let at = self.place_of(node, column_of(key)?)?;
             keys.push(format!(
                 "vm::OrderKey {{ column: {at}, descending: {}, absent_first: {} }}",
                 key.descending, key.absent_first
             ));
         }
         Ok(format!("&[{}]", keys.join(", ")))
+    }
+
+    /// The place of the column `column` in a row `node` gives.
+    fn place_of(&self, node: &PlanNode, column: &str) -> Result<usize, String> {
+        let (at, _) = self.shape(node)?.resolve(&[column.to_string()])?;
+        let [at] = at[..] else {
+            return Err(format!(
+                "the column '{column}' of an arrangement is a part of a column"
+            ));
+        };
+        Ok(at)
     }
 
     /// The line that gives the change `input` to the operator `at`, which keeps
@@ -2622,6 +2684,11 @@ impl<'a> Circuit<'a> {
         by: &[PlanOrderKey],
         input: &str,
     ) -> Result<String, String> {
+        if self.arranged(at) && self.search()?.is_some() {
+            return Ok(format!(
+                "let d{at} = self.op{at}.apply({input}, &mut self.work);"
+            ));
+        }
         if self.arranged(at) {
             return Ok(format!(
                 "let d{at} = self.op{at}.apply({input}, {}, &mut self.work);",
@@ -2684,6 +2751,15 @@ impl<'a> Circuit<'a> {
                 // (docs/adr/0194, D4).
                 Operator::Order { by, .. } if self.arranged(at) => {
                     let keys = self.order_keys(node, by)?;
+                    if let Some(search) = self.search()? {
+                        let object = self.place_of(node, search.carried)?;
+                        fields.push(Field {
+                            name: format!("op{at}"),
+                            ty: "vm::Searched".to_string(),
+                            init: format!("vm::Searched::new({keys}, {object})"),
+                        });
+                        continue;
+                    }
                     let fixed = self.query.page.as_ref().map_or(0, |page| page.fixed);
                     let first = if self.query.parameters.is_empty() && !self.shares_everyones() {
                         self.query.result.bound.max.to_string()
@@ -2745,15 +2821,20 @@ impl<'a> Circuit<'a> {
 
     /// The page of the arrangement the expression `asked` asks: where everyone's rows
     /// are kept once, of those and the viewer's, and of neither to a viewer that is
-    /// not kept.
-    fn shown(&self, asked: &str) -> String {
+    /// not kept. Of a view searched by the members of an object, those that have the
+    /// ones of `members`.
+    fn shown(&self, asked: &str, search: Option<&Search<'_>>) -> String {
         let output = self.query.output;
+        let (of_members, none) = match search {
+            Some(search) => (format!(", &members, {}", search.examines), "Found"),
+            None => (String::new(), "Shown"),
+        };
         if self.shares_everyones() {
             format!(
-                "if self.viewers.contains(viewer) {{ self.op{output}.read(&{asked}.and_everyones()) }} else {{ vm::Shown::none() }}"
+                "if self.viewers.contains(viewer) {{ self.op{output}.read(&{asked}.and_everyones(){of_members}) }} else {{ vm::{none}::none() }}"
             )
         } else {
-            format!("self.op{output}.read(&{asked})")
+            format!("self.op{output}.read(&{asked}{of_members})")
         }
     }
 
@@ -2905,7 +2986,17 @@ impl<'a> Circuit<'a> {
         ));
         lines.push("    None => asked,".to_string());
         lines.push("};".to_string());
-        lines.push(format!("let shown = {};", self.shown("asked")));
+        let search = self.search()?;
+        if let Some(search) = &search {
+            lines.push(format!(
+                "let members = {};",
+                self.param_atom(search.parameter, converters)?
+            ));
+        }
+        lines.push(format!(
+            "let shown = {};",
+            self.shown("asked", search.as_ref())
+        ));
         let mut printer = Printer::new(shape);
         let parts = after
             .fields
@@ -2922,8 +3013,13 @@ impl<'a> Circuit<'a> {
             converters.of_atom(after)?,
             record_of(&parts)
         ));
+        let rest = if search.is_some() {
+            format!("next: shown.next.map({next})")
+        } else {
+            format!("total: vm::count(shown.total), next: shown.next().map({next})")
+        };
         lines.push(format!(
-            "let page = {} {{ rows: vm::list_in(shown.rows.iter().copied(), |row| {row_converter}(&Self::record_of_row(row))), total: vm::count(shown.total), next: shown.next().map({next}) }};",
+            "let page = {} {{ rows: vm::list_in(shown.rows.iter().copied(), |row| {row_converter}(&Self::record_of_row(row))), {rest} }};",
             rust_payload_path(record, self.options)
         ));
         lines.push("*work = work.plus(shown.work);".to_string());
@@ -2959,6 +3055,7 @@ impl<'a> Circuit<'a> {
             generic,
             record: rust_record_type(record, self.options),
             after: rust_record_type(after, self.options),
+            examines: search.map(|search| search.examines),
             lines,
         })
     }
@@ -3112,8 +3209,10 @@ impl<'a> Circuit<'a> {
             }
             _ => serde_json::Value::Null,
         };
-        // Where the value is read: the cut of its viewer, or the first page.
-        let read = match (&self.query.page, &kept.op, self.lifted()) {
+        // Where the value is read, of a view that has one: the cut of its viewer, or
+        // the first page.
+        let has_value = self.query.parameters.is_empty();
+        let read = has_value.then(|| match (&self.query.page, &kept.op, self.lifted()) {
             (Some(_), Operator::Order { by, .. }, lifted) => {
                 let binding = by.first().filter(|_| lifted);
                 let binding: Vec<String> = binding
@@ -3122,7 +3221,7 @@ impl<'a> Circuit<'a> {
                     .collect();
                 let asked = format!("vm::Asked::first([{}], {})", binding.join(", "), bound.max);
                 ValueRead {
-                    first_page: Some(self.shown(&asked)),
+                    first_page: Some(self.shown(&asked, None)),
                     rows: "shown.rows.iter().copied()".to_string(),
                     total: "shown.total".to_string(),
                 }
@@ -3135,9 +3234,9 @@ impl<'a> Circuit<'a> {
                     total: format!("self.op{output}.total({viewer})"),
                 }
             }
-        };
+        });
         ctx.insert("page".into(), page);
-        ctx.insert("has_value".into(), self.query.parameters.is_empty().into());
+        ctx.insert("has_value".into(), has_value.into());
         ctx.insert("read".into(), json(serde_json::to_value(read))?);
         ctx.insert("result_of_atom".into(), result_of_atom.into());
         ctx.insert(

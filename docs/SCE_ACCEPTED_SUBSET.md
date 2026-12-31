@@ -896,9 +896,8 @@ keeps every row. `$p` is a `json_object` of at most 8 members and no deeper than
 column's, a view has one such conjunct, and no `<sce:group>` follows it. The page of such
 a view states `examines="N"` (or `name=N`), the most rows a read looks at, and its record
 declares `rows` and `next` and no `total`: a page may be short of rows, or hold none, and
-still have a `next`, and an absent `next` alone ends a walk (B2). Such a view is read,
-planned and answered by `sce-codegen view eval`, and its circuit is refused by name on
-Rust until its index of members is built (B7). The build takes each
+still have a `next`, and an absent `next` alone ends a walk (B2). On Rust its circuit
+keeps, for each member some row has, a list of the rows that have it (B3). The build takes each
 conjunct that names a parameter out of its where, carries a lookup's column through
 every operator after it as the column `_param_<name>` (a group holding it in its `by`),
 begins the order and the result's key with those columns after the viewer, and ends the

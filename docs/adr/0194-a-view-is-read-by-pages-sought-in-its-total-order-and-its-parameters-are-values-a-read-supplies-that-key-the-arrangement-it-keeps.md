@@ -1108,9 +1108,9 @@ change of part; and the count of rows held, which a new anonymous viewer does no
 - Status: the facility is approved by the owner as a consumer's request, and its shape was agreed with the consumer
   before this text: the first level alone, at most 8 members a read, `{}` for every row, no `total`, and a bound on the
   work of a read that may leave a page short of rows. What the text decides beside that is which list a read takes
-  (B2), that the author states the bound (`examines`), and what is kept (B3). Steps 1 and 2 of B7 are
-  built but for T4's proof: the document is read and planned, and the reference evaluator and the generated cases answer
-  its pages. The Rust circuit and the model refuse such a view by name until their steps.
+  (B2), that the author states the bound (`examines`), and what is kept (B3). Steps 1 to 3 of B7 are
+  built but for T4's proof: the document is read and planned, and the reference evaluator, the generated cases and the
+  Rust circuit answer its pages. The model refuses such a view by name until its step.
 - Amends: D2 (a third form of conjunct), D4 (what the page record declares, and what `next` says), D5 (what is kept,
   what a change costs and what a read promises), D9 (the reference, T4 and the model) and D11 (what the codes name
   beside). ADR 0163's amendment of 2026-12-25 made the value (`json_object[B, depth D, members K]`) and
@@ -1199,11 +1199,14 @@ A conjunct `contains(col, $p)`, where `col` is a column of a relation in scope w
 
 ### B4. What it costs
 
-- **A change** costs, beside what D5 says, one descent for each member the row loses and each it gains; a row that
-  moves in the order leaves and enters the list of each of its members. So at most `2 K` descents, whatever the tables
-  hold.
+- **A change** costs, beside what D5 says, one descent for each member the row loses and each it gains, and one for
+  each it keeps, in whose list the row as it is now takes the place of the row as it was; a row that moves in the order
+  leaves and enters the list of each of its members. So at most `2 K` descents, whatever the tables hold.
 - **A read** costs at most three descents for each member asked for in each of the two runs, 48 for 8 members of a
-  viewer beside everyone, and at most `examines` rows looked at. **This is weaker than the promise D5 makes of a page of
+  viewer beside everyone, and at most `examines` rows looked at. (Three where the view has at most one seek bound at
+  each end; one more for each bound beside those.) It makes the descents of every list, also where one of them has no
+  row, so its cost says no more of the lists than its page does. Beside everyone's rows it reads, in each part of the
+  list it takes, at most as many rows again, as a page of any view does (A3). **This is weaker than the promise D5 makes of a page of
   any other view**: the rows looked at are not the rows shown. A read of one member looks at the rows it shows. A read
   of several looks as well at rows that have the rarest of them and not the others.
 - **The worst case is a walk, not a read**: two members that many rows have and few have both. The walk looks at every

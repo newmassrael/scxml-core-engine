@@ -125,10 +125,19 @@ impl {{ struct_name }} {
 
     /// The page of the rows{% if page.params %} the values `params` select{% endif %}{% if lifted %} `viewer` may read{% endif %}, after the row whose
     /// seek key is `after`, or the first page: at most `limit` rows and never more
+{% if page.examines %}
+    /// than {{ bound }}, and the seek key the next page is read after. It looks at no
+    /// more than {{ page.examines }} rows of those that have the rarest member asked
+    /// for, so it may show fewer rows than were asked for, or none, and still have a
+    /// next: a walk ends where there is none (docs/adr/0194, the amendment of
+    /// 2026-12-31, B2). It adds its work to `work` and changes nothing the circuit
+    /// holds.
+{% else %}
     /// than {{ bound }}, the count of every row, and the seek key the next page is
     /// read after where a row follows (docs/adr/0194, D4). It is found by descents
     /// in the order, so its work, which it adds to `work`, is of its own rows and
     /// not of the tables. It changes nothing the circuit holds.
+{% endif %}
     pub fn page<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&self, {% if lifted %}viewer: &Atom, {% endif %}{% if page.params %}params: &{{ struct_name }}Params{% if page.generic %}<SceStorage>{% endif %}, {% endif %}after: Option<&{{ page.after }}>, limit: u32, work: &mut vm::ViewWork) -> {{ page.record }} {
 {% for line in page.lines %}
         {{ line }}

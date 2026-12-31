@@ -142,7 +142,7 @@ fn project_payload(title: &str) -> ProjectPayload<Heap> {
 
 /// A relation tuple: `object#relation@subject`, of a set where `set` is not empty.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Grant {
+pub(crate) struct Grant {
     object: (&'static str, u64),
     relation: &'static str,
     subject: (&'static str, u64),
@@ -150,7 +150,7 @@ struct Grant {
 }
 
 impl Grant {
-    fn payload(&self) -> TuplePayload<Heap> {
+    pub(crate) fn payload(&self) -> TuplePayload<Heap> {
         TuplePayload {
             object_type: text(self.object.0),
             object_id: self.object.1,
@@ -161,7 +161,7 @@ impl Grant {
         }
     }
 
-    fn value(&self) -> Value {
+    pub(crate) fn value(&self) -> Value {
         let said = |text: &str| Value::Text(text.to_string());
         record(vec![(
             "key",
@@ -197,14 +197,14 @@ fn own(project: u64, relation: &'static str, person: u64) -> Grant {
     }
 }
 
-const PEOPLE: [u64; 4] = [1, 2, 3, 4];
-const PROJECTS: u64 = 4;
+pub(crate) const PEOPLE: [u64; 4] = [1, 2, 3, 4];
+pub(crate) const PROJECTS: u64 = 4;
 const GROUPS: u64 = 2;
 
 /// A tuple of every kind `open_access` reads, one of everyone in three, and some
 /// that say everyone where no term admits it or by an identity that is not the
 /// blank one, which derive nothing.
-fn random_grant(draw: &mut Draw) -> Grant {
+pub(crate) fn random_grant(draw: &mut Draw) -> Grant {
     let project = draw.below(PROJECTS);
     let person = *draw.pick(&PEOPLE);
     let group = 10 + draw.below(GROUPS);

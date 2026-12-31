@@ -31,6 +31,9 @@
 //!   its parameters, uncut, in one ordered index each node of which counts its
 //!   subtree ([`Ranked`]), where a page is found by descents and never by a
 //!   count of rows to skip (docs/adr/0194, D5).
+//! - [`Searched`]: the rows of a view searched by the members of a JSON object
+//!   (docs/adr/0194, the amendment of 2026-12-31), kept as an arrangement and, for
+//!   each member, in a list of the rows that have it.
 //! - [`Filter`]: the filter of a plan lifted over its viewers (D6, D9), the
 //!   semi-join of a table's rows with the viewers kept that may read them,
 //!   each row after it carrying its viewer first.
@@ -59,6 +62,7 @@ mod join;
 mod ranked;
 mod readers;
 mod relations;
+mod searched;
 mod viewers;
 mod work;
 
@@ -76,5 +80,6 @@ pub use relations::{
     Rewrite, RewriteTerm, Tuple, ViewerKinds, ViewerOf,
 };
 pub use sce_portable_bytes::exact_sum::Format;
+pub use searched::{Found, Searched};
 pub use viewers::{ForeignHold, KeptViewers, ViewHold, Viewers, ViewersFull};
 pub use work::ViewWork;

@@ -1177,7 +1177,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  public=\"true\"",
                 "before its tables, one <sce:param name type> per value a read supplies, each \
                  with at most one <sce:visible relations relation>, and after its result, \
-                 where it is read by pages, one <sce:page type after>",
+                 where it is read by pages, one <sce:page type after examines>",
                 "one <sce:query>: <sce:from table as>, then <sce:join table as on kind> and \
                  <sce:where cond> in order, then one <sce:group by> (field, count, sum, min, \
                  max, nest name row order bound) or <sce:select>, then at most one \

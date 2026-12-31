@@ -788,6 +788,21 @@ fn in_order(spans: &mut [Span], bytes: &[u8], first: usize) -> Option<usize> {
 /// them: the text of its name, with its quotation marks and escapes as they stand there, and its
 /// canonical text.
 pub fn members(object: &str) -> impl Iterator<Item = (&str, &str)> {
+    placed(object)
+        .filter_map(|(at, colon, end)| object.get(at..colon).zip(object.get(colon + 1..end)))
+}
+
+/// The text of each member of the first level of `object`, the canonical text of a value, in the
+/// order it holds them: its name, the colon and its value, as they stand there. The text of a value
+/// is one, so two objects have one member exactly when they have one of the same text, and
+/// [`contains`] is that each of the one is among those of the other.
+pub fn member_texts(object: &str) -> impl Iterator<Item = &str> {
+    placed(object).filter_map(|(at, _, end)| object.get(at..end))
+}
+
+/// Where each member of the first level of `object` stands: where its name starts, its colon, and
+/// where its value ends.
+fn placed(object: &str) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
     let bytes = object.as_bytes();
     // Past the opening bracket, and then past the comma after each member.
     let mut at = 1;
@@ -795,11 +810,11 @@ pub fn members(object: &str) -> impl Iterator<Item = (&str, &str)> {
         if bytes.get(at) != Some(&b'"') {
             return None;
         }
-        let colon = past_text(bytes, at + 1);
+        let from = at;
+        let colon = past_text(bytes, from + 1);
         let end = past_value(bytes, colon + 1);
-        let found = object.get(at..colon).zip(object.get(colon + 1..end));
         at = end + 1;
-        found
+        Some((from, colon, end))
     })
 }
 

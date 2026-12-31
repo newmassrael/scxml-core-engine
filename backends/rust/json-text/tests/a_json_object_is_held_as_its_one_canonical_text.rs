@@ -6,7 +6,9 @@
 //! tests/json_text/json_object.json, written by hand, read here by the reader alone, in a room
 //! of the case's own bounds; a delivery and a lift read the same table in the runtime's tests.
 
-use sce_json_text::object::{contains, member, members, Frame, Refusal, Room, Span, Workspace};
+use sce_json_text::object::{
+    contains, member, member_texts, members, Frame, Refusal, Room, Span, Workspace,
+};
 use sce_json_text::SliceSink;
 
 const TABLE: &str = include_str!("../../../../tests/json_text/json_object.json");
@@ -250,5 +252,7 @@ fn a_value_holds_the_members_the_table_says() {
             })
             .collect();
         assert_eq!(format!("{{{}}}", walked.join(",")), object, "{name}");
+        // The text of each member is its name, the colon and its value, as the value holds it.
+        assert_eq!(member_texts(&object).collect::<Vec<_>>(), walked, "{name}");
     }
 }

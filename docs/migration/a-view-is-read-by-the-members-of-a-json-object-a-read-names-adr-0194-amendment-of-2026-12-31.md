@@ -6,8 +6,9 @@ whoever put it, where no document can name them.
 ## Who it concerns
 
 An author of a view read by pages, and a tool that reads the forge AST or runs `sce-codegen view eval`. No document
-accepted before is refused or generated otherwise. The Rust lane, the one that prints a view, refuses such a view by
-name, since no circuit keeps the index of members yet.
+accepted before is refused or generated otherwise. The Rust lane, the one that prints a view, prints such a view as the
+circuit that keeps, beside its rows, a list of them for each member some row has: `view_maintenance::Searched` of the
+forge runtime. The formal model refuses such a view by name.
 
 ## What to do
 

@@ -57,7 +57,7 @@ impl OrderKey {
 }
 
 /// How the row `a` stands to the row `b` by `keys`, the first key first.
-fn by_keys(keys: &[OrderKey], a: &Atom, b: &Atom) -> Ordering {
+pub(super) fn by_keys(keys: &[OrderKey], a: &Atom, b: &Atom) -> Ordering {
     list(keys.len(), keys.len(), |at| {
         keys[at].stands(a, b.part(keys[at].column))
     })
@@ -187,6 +187,15 @@ impl Asked {
         self.withheld |= !named;
         self
     }
+
+    /// How many rows the read may show.
+    pub(super) fn limit(&self) -> usize {
+        if self.withheld {
+            0
+        } else {
+            self.limit
+        }
+    }
 }
 
 /// What a read of a view by pages takes and gives (docs/adr/0194, D4), the types of
@@ -240,129 +249,130 @@ struct Run {
     end: usize,
 }
 
-/// The first `limit` rows of `own` and `others` in the one order `keys`, each of the
-/// two in it already and no row in both.
-fn merged<'a>(
-    keys: &[OrderKey],
-    own: Vec<&'a Atom>,
-    others: Vec<&'a Atom>,
-    limit: usize,
-) -> Vec<&'a Atom> {
-    let mut rows = Vec::with_capacity(limit.min(own.len() + others.len()));
-    let (mut own, mut others) = (own.into_iter().peekable(), others.into_iter().peekable());
-    while rows.len() < limit {
-        let next = match (own.peek(), others.peek()) {
-            (Some(mine), Some(theirs)) => {
-                if by_keys(keys, mine, theirs) == Ordering::Greater {
-                    others.next()
-                } else {
-                    own.next()
-                }
-            }
-            (Some(_), None) => own.next(),
-            (None, _) => others.next(),
-        };
-        let Some(next) = next else { break };
-        rows.push(next);
-    }
-    rows
+/// The rows a read is of: those of its viewer and, where it asks them, everyone's.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Runs {
+    own: Run,
+    others: Run,
 }
 
-/// The rows of every binding of a view read by pages, in the view's order.
+impl Runs {
+    /// The count of the rows of the binding within the seek bounds.
+    fn within(&self) -> usize {
+        (self.own.end - self.own.start) + (self.others.end - self.others.start)
+    }
+
+    /// The count of those not taken yet that stand after the seek key.
+    pub(super) fn left(&self) -> usize {
+        (self.own.end - self.own.from) + (self.others.end - self.others.from)
+    }
+}
+
+/// A row as an index holds it: its columns, or what the indexes of one view share.
+pub(super) trait HeldRow {
+    /// The columns of the row, a record of them.
+    fn columns(&self) -> &Atom;
+}
+
+impl HeldRow for Atom {
+    fn columns(&self) -> &Atom {
+        self
+    }
+}
+
+/// The first `limit` rows of `own` and `others` in the one order `keys`, each of the
+/// two in it already and no row in both, and how many of them are of `own`.
+fn merged<'a, R: HeldRow>(
+    keys: &[OrderKey],
+    own: Vec<&'a R>,
+    others: Vec<&'a R>,
+    limit: usize,
+) -> (Vec<&'a R>, usize) {
+    let mut rows = Vec::with_capacity(limit.min(own.len() + others.len()));
+    let mut of_own = 0;
+    let (mut own, mut others) = (own.into_iter().peekable(), others.into_iter().peekable());
+    while rows.len() < limit {
+        let mine_first = match (own.peek(), others.peek()) {
+            (Some(mine), Some(theirs)) => {
+                by_keys(keys, mine.columns(), theirs.columns()) != Ordering::Greater
+            }
+            (mine, _) => mine.is_some(),
+        };
+        let next = if mine_first {
+            own.next()
+        } else {
+            others.next()
+        };
+        let Some(next) = next else { break };
+        of_own += usize::from(mine_first);
+        rows.push(next);
+    }
+    (rows, of_own)
+}
+
+/// Rows of every binding in one order, each found by descents: the index an
+/// arrangement keeps its rows in.
 #[derive(Debug, Clone)]
-pub struct Arrangement {
+pub(super) struct Ordered<R> {
     /// The keys of the order. The build completes them by the key of the rows
     /// (docs/adr/0151, D2), so no two rows are equal by them all.
     keys: &'static [OrderKey],
-    /// How many keys of the order a binding fixes.
-    fixed: usize,
-    /// How many rows of a binding its value holds, the first page: the change
-    /// an arrangement gives is of them.
-    first: usize,
-    rows: Ranked<Atom>,
+    rows: Ranked<R>,
 }
 
-impl Arrangement {
-    /// No row, of the order `keys`, whose first `fixed` a binding fixes, giving the
-    /// change of the `first` rows of each binding, or of every row for
-    /// `usize::MAX`.
-    pub const fn new(keys: &'static [OrderKey], fixed: usize, first: usize) -> Self {
+impl<R: HeldRow> Ordered<R> {
+    /// No row, of the order `keys`.
+    pub(super) const fn new(keys: &'static [OrderKey]) -> Self {
         Self {
             keys,
-            fixed,
-            first,
             rows: Ranked::new(),
         }
     }
 
-    /// Take in the changes `input`, `key` giving the key of a row, and give the
-    /// change of the first rows of each binding.
-    pub fn apply(
-        &mut self,
-        input: Vec<Update>,
-        key: impl Fn(&Atom) -> Atom,
-        work: &mut ViewWork,
-    ) -> Vec<Update> {
-        let mut changes = Changes::new();
-        // Every row that leaves its place leaves it before one comes, since a
-        // step may give the place of one row to another.
-        let mut coming = Vec::new();
-        for update in input {
-            match (update.old, update.new) {
-                (Some(old), Some(new)) if by_keys(self.keys, &old, &new) == Ordering::Equal => {
-                    self.replace(new, &key, &mut changes, work);
-                }
-                (old, new) => {
-                    if let Some(old) = old {
-                        self.take_out(&old, &key, &mut changes, work);
-                    }
-                    coming.extend(new);
-                }
-            }
-        }
-        for new in coming {
-            self.put(new, &key, &mut changes, work);
-        }
-        changes.into_updates(work)
+    /// The count of the rows of every binding.
+    pub(super) fn len(&self) -> usize {
+        self.rows.len()
     }
 
-    /// The page `asked`, found by a descent to each end of its rows and, where
-    /// it is read after a seek key, by one more; of everyone's rows as well where it
-    /// asks them, by as many again and at most as many rows read as it shows.
-    pub fn read(&self, asked: &Asked) -> Shown<'_> {
-        let mut work = ViewWork::default();
-        let limit = if asked.withheld { 0 } else { asked.limit };
+    /// Whether no binding has a row.
+    pub(super) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// The rows `asked`, found by a descent to each end of them and, where they are
+    /// read after a seek key, by one more; of everyone's rows as well where it asks
+    /// them, by as many again.
+    pub(super) fn runs_of(&self, asked: &Asked, work: &mut ViewWork) -> Runs {
         let binding: Vec<&Term> = asked.binding.iter().collect();
-        let own = self.run_of(asked, binding.clone(), &mut work);
+        let own = self.run_of(asked, binding.clone(), work);
         let others = match binding.split_first().filter(|_| asked.everyone) {
             None => Run::default(),
             Some((viewer, lookups)) => {
                 let everyone = viewer.holding(Atom::Absent);
                 let binding = [&everyone].into_iter().chain(lookups.iter().copied());
-                self.run_of(asked, binding.collect(), &mut work)
+                self.run_of(asked, binding.collect(), work)
             }
         };
+        Runs { own, others }
+    }
+
+    /// The first `count` rows of `runs` not taken yet, taken from them. Where they
+    /// are of two viewers, at most as many are read again as are taken.
+    pub(super) fn take_next(&self, runs: &mut Runs, count: usize, work: &mut ViewWork) -> Vec<&R> {
         let mut first = |run: &Run| {
             let rows = self
                 .rows
-                .run(run.from, run.from + limit.min(run.end - run.from));
+                .run(run.from, run.from + count.min(run.end - run.from));
             work.count_read(rows.len() as u64);
             rows
         };
+        let (own, others) = (first(&runs.own), first(&runs.others));
         // Two rows of one binding whose viewers, the first key, are read past.
         let behind = self.keys.get(1..).unwrap_or_default();
-        let rows = merged(behind, first(&own), first(&others), limit);
-        let after = (own.end - own.from) + (others.end - others.from);
-        Shown {
-            total: if asked.withheld {
-                0
-            } else {
-                (own.end - own.start) + (others.end - others.start)
-            },
-            more: !rows.is_empty() && rows.len() < after,
-            rows,
-            work,
-        }
+        let (rows, of_own) = merged(behind, own, others, count);
+        runs.own.from += of_own;
+        runs.others.from += rows.len() - of_own;
+        rows
     }
 
     /// The run of the rows `asked` whose first keys are `binding`, within its seek
@@ -402,23 +412,13 @@ impl Arrangement {
         Run { start, from, end }
     }
 
-    /// The count of the rows of every binding.
-    pub fn len(&self) -> usize {
-        self.rows.len()
-    }
-
-    /// Whether no binding has a row.
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
-    }
-
     /// The count of the rows before those whose first keys are `values`, and of
     /// those as well where `reach` is past them.
     fn descend(&self, values: &[&Term], reach: Reach) -> usize {
         let keys = &self.keys[..values.len().min(self.keys.len())];
         self.rows.partition_point(|row| {
             let stands = list(keys.len(), values.len(), |at| {
-                keys[at].stands(row, values[at].value())
+                keys[at].stands(row.columns(), values[at].value())
             });
             match stands {
                 Ordering::Less => true,
@@ -432,12 +432,122 @@ impl Arrangement {
     fn rank(&self, row: &Atom, work: &mut ViewWork) -> usize {
         work.count_read(1);
         self.rows
-            .partition_point(|held| by_keys(self.keys, held, row) == Ordering::Less)
+            .partition_point(|held| by_keys(self.keys, held.columns(), row) == Ordering::Less)
+    }
+
+    /// The row at `rank` where it stands in the place of `row`.
+    fn in_place_of(&self, rank: usize, row: &Atom) -> Option<&R> {
+        self.rows
+            .get(rank)
+            .filter(|held| by_keys(self.keys, held.columns(), row) == Ordering::Equal)
+    }
+
+    /// `row` comes at its place, found by one descent.
+    pub(super) fn put(&mut self, row: R, work: &mut ViewWork) {
+        let rank = self.rank(row.columns(), work);
+        self.rows.put(rank, row);
+    }
+
+    /// The row in the place of `row` leaves, found by one descent.
+    pub(super) fn take(&mut self, row: &Atom, work: &mut ViewWork) -> Option<R> {
+        let rank = self.rank(row, work);
+        self.in_place_of(rank, row)?;
+        self.rows.take(rank)
+    }
+
+    /// The row in the place of `row` gives it to `row`, found by one descent: a
+    /// change of columns the order does not hold.
+    pub(super) fn replace(&mut self, row: R, work: &mut ViewWork) -> Option<R> {
+        let rank = self.rank(row.columns(), work);
+        self.in_place_of(rank, row.columns())?;
+        self.rows.replace(rank, row)
+    }
+}
+
+/// The rows of every binding of a view read by pages, in the view's order.
+#[derive(Debug, Clone)]
+pub struct Arrangement {
+    index: Ordered<Atom>,
+    /// How many keys of the order a binding fixes.
+    fixed: usize,
+    /// How many rows of a binding its value holds, the first page: the change
+    /// an arrangement gives is of them.
+    first: usize,
+}
+
+impl Arrangement {
+    /// No row, of the order `keys`, whose first `fixed` a binding fixes, giving the
+    /// change of the `first` rows of each binding, or of every row for
+    /// `usize::MAX`.
+    pub const fn new(keys: &'static [OrderKey], fixed: usize, first: usize) -> Self {
+        Self {
+            index: Ordered::new(keys),
+            fixed,
+            first,
+        }
+    }
+
+    /// Take in the changes `input`, `key` giving the key of a row, and give the
+    /// change of the first rows of each binding.
+    pub fn apply(
+        &mut self,
+        input: Vec<Update>,
+        key: impl Fn(&Atom) -> Atom,
+        work: &mut ViewWork,
+    ) -> Vec<Update> {
+        let mut changes = Changes::new();
+        // Every row that leaves its place leaves it before one comes, since a
+        // step may give the place of one row to another.
+        let mut coming = Vec::new();
+        for update in input {
+            match (update.old, update.new) {
+                (Some(old), Some(new))
+                    if by_keys(self.index.keys, &old, &new) == Ordering::Equal =>
+                {
+                    self.replace(new, &key, &mut changes, work);
+                }
+                (old, new) => {
+                    if let Some(old) = old {
+                        self.take_out(&old, &key, &mut changes, work);
+                    }
+                    coming.extend(new);
+                }
+            }
+        }
+        for new in coming {
+            self.put(new, &key, &mut changes, work);
+        }
+        changes.into_updates(work)
+    }
+
+    /// The page `asked`, found by a descent to each end of its rows and, where
+    /// it is read after a seek key, by one more; of everyone's rows as well where it
+    /// asks them, by as many again and at most as many rows read as it shows.
+    pub fn read(&self, asked: &Asked) -> Shown<'_> {
+        let mut work = ViewWork::default();
+        let mut runs = self.index.runs_of(asked, &mut work);
+        let rows = self.index.take_next(&mut runs, asked.limit(), &mut work);
+        Shown {
+            total: if asked.withheld { 0 } else { runs.within() },
+            more: !rows.is_empty() && runs.left() > 0,
+            rows,
+            work,
+        }
+    }
+
+    /// The count of the rows of every binding.
+    pub fn len(&self) -> usize {
+        self.index.len()
+    }
+
+    /// Whether no binding has a row.
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
     }
 
     /// The keys a binding fixes.
     fn binding(&self) -> &'static [OrderKey] {
-        &self.keys[..self.fixed.min(self.keys.len())]
+        &self.index.keys[..self.fixed.min(self.index.keys.len())]
     }
 
     /// Whether `row`, at `rank`, is among the first rows of its binding, and the
@@ -452,7 +562,8 @@ impl Arrangement {
         } else {
             work.count_read(1);
             let binding = self.binding();
-            self.rows
+            self.index
+                .rows
                 .partition_point(|held| by_keys(binding, held, row) == Ordering::Less)
         };
         (rank - start < self.first).then(|| start.saturating_add(self.first))
@@ -460,16 +571,10 @@ impl Arrangement {
 
     /// The row at `rank` where it is of the binding of `row`.
     fn of_binding(&self, rank: usize, row: &Atom) -> Option<&Atom> {
-        self.rows
+        self.index
+            .rows
             .get(rank)
             .filter(|held| by_keys(self.binding(), held, row) == Ordering::Equal)
-    }
-
-    /// The row at `rank` where it stands in the place of `row`.
-    fn in_place_of(&self, rank: usize, row: &Atom) -> Option<&Atom> {
-        self.rows
-            .get(rank)
-            .filter(|held| by_keys(self.keys, held, row) == Ordering::Equal)
     }
 
     /// The row in the place of `old` leaves; where it was among the first rows,
@@ -481,12 +586,12 @@ impl Arrangement {
         changes: &mut Changes,
         work: &mut ViewWork,
     ) {
-        let rank = self.rank(old, work);
-        if self.in_place_of(rank, old).is_none() {
+        let rank = self.index.rank(old, work);
+        if self.index.in_place_of(rank, old).is_none() {
             return;
         }
         let past = self.among_first(rank, old, work);
-        let Some(left) = self.rows.take(rank) else {
+        let Some(left) = self.index.rows.take(rank) else {
             return;
         };
         let Some(past) = past else { return };
@@ -508,7 +613,7 @@ impl Arrangement {
         changes: &mut Changes,
         work: &mut ViewWork,
     ) {
-        let rank = self.rank(&new, work);
+        let rank = self.index.rank(&new, work);
         let past = self.among_first(rank, &new, work);
         if let Some(past) = past {
             changes.insert(key(&new), new.clone());
@@ -520,7 +625,7 @@ impl Arrangement {
                 }
             }
         }
-        self.rows.put(rank, new);
+        self.index.rows.put(rank, new);
     }
 
     /// The row at the place of `new` gives it to `new`: a change of columns the
@@ -532,13 +637,13 @@ impl Arrangement {
         changes: &mut Changes,
         work: &mut ViewWork,
     ) {
-        let rank = self.rank(&new, work);
-        if self.in_place_of(rank, &new).is_none() {
+        let rank = self.index.rank(&new, work);
+        if self.index.in_place_of(rank, &new).is_none() {
             return;
         }
         let shown = self.among_first(rank, &new, work).is_some();
         let row = shown.then(|| new.clone());
-        if let (Some(left), Some(row)) = (self.rows.replace(rank, new), row) {
+        if let (Some(left), Some(row)) = (self.index.rows.replace(rank, new), row) {
             changes.remove(key(&left), left);
             changes.insert(key(&row), row);
         }

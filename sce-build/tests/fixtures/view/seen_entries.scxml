@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, the amendment of 2026-12-31, B2 and B3: the entries of every environment a person, or everyone, may view that have every label asked for, up to a time, newest first, read by pages. What everyone may view is kept once, so a read takes the shortest list of the person's entries and everyone's together. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="seen_entries">
+  <sce:import kind="event-schema" src="entry.scxml" as="Entry"/>
+  <sce:import kind="event-schema" src="entry_line.scxml" as="EntryLine"/>
+  <sce:import kind="event-schema" src="entry_after.scxml" as="EntryAfter"/>
+  <sce:import kind="event-schema" src="entry_page.scxml" as="EntryPage"/>
+  <sce:import kind="view" src="open_access.scxml" as="Access"/>
+  <sce:viewer of="person"/>
+  <sce:param name="until" type="uint64"/>
+  <sce:param name="labels" type="json_object[128, depth 3, members 8]"/>
+  <sce:table name="entries" type="map&lt;uint64, record:Entry&gt;[entries_max=10000]">
+    <sce:visible relations="Access" relation="viewer" object="row.environment"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="entries" as="e"/>
+    <sce:where cond="e.row.at &lt;= $until &amp;&amp; contains(e.row.labels, $labels)"/>
+    <sce:select>
+      <sce:field name="id" expr="e.key"/>
+      <sce:field name="at" expr="e.row.at"/>
+      <sce:field name="labels" expr="e.row.labels"/>
+    </sce:select>
+    <sce:order by="at desc"/>
+  </sce:query>
+  <sce:result type="record:EntryLine" key="id" bound="entry_page=3"/>
+  <sce:page type="record:EntryPage" after="record:EntryAfter" examines="entries_seen=5"/>
+</scxml>
