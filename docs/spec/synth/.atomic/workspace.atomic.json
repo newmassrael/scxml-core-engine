@@ -3795,11 +3795,6 @@
           "kind": "references"
         },
         {
-          "file": "sce-build/src/forge/model.rs",
-          "symbol": "elem_or_scalar",
-          "kind": "implements"
-        },
-        {
           "file": "sce-build/src/forge/payload_fields.rs",
           "symbol": "algorithm_param_type",
           "kind": "implements"
@@ -3850,6 +3845,11 @@
         {
           "file": "sce-forge-goldens/tests/forge_goldens.rs",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/crates/emit/src/forge/generator.rs",
+          "symbol": "lower_algorithm_const",
+          "kind": "implements"
         }
       ]
     },
@@ -11000,6 +11000,12 @@
       "target_kind": "section",
       "target_id": "synth-5-S",
       "reason": "The test moved into the package sce-rust-generator-judged (docs/adr/0245)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-J-5",
+      "reason": "the function was removed with decimal constants; lower_algorithm_const renders each constant's type per language"
     }
   ],
   "frames": {},
