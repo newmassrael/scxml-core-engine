@@ -617,7 +617,7 @@ impl<'a> CodecZenohDeclSubscriberView<'a> {
     /// No read of this view reaches a chain, so no hook is shown an entry
     /// (docs/adr/0195).
     pub fn read_into(cursor: &mut SceReader<'a>, _out: &mut Self, n: u8) {
-        super::shared_bodies::ShapedViewAB5770506EF17862::read_into(cursor, n, &mut _out.id, &mut _out.wireexpr);
+        super::shared_bodies::ShapedView68A57D5C79F41533::read_into(cursor, n, &mut _out.id, &mut _out.wireexpr);
     }
 
     /// [`Self::read_into`], under the name every view reads into its place

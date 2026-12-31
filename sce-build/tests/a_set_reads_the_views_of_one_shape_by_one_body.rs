@@ -148,7 +148,8 @@ fn declared_types(module: &str) -> Vec<String> {
 /// `SetViewReads::count` groups a codec alone, where `rust_shared_view` of
 /// `generator.rs` prints the body under a name another view of the shape does
 /// not print it under or in a view's own module, or where `codec.rs.jinja2`
-/// hands the body the rule of another view's site.
+/// hands the body the rule of another view's site, and where it forbids the
+/// compiler to hold the body in a view's read (`#[inline(never)]`).
 #[test]
 fn the_views_of_one_shape_are_read_by_one_body() {
     let dir = tempfile::tempdir().expect("a scratch folder");
@@ -178,6 +179,11 @@ fn the_views_of_one_shape_are_read_by_one_body() {
     assert!(
         !module.contains("codec_decl") && !module.contains("CodecDecl"),
         "the module's read names a codec that calls it:\n{module}"
+    );
+    assert!(
+        module.contains("#[inline] ") && !module.contains("#[inline(never)]"),
+        "sharing the source of a read must leave the compiler to decide whether a view's read \
+         calls it:\n{module}"
     );
     for (name, site) in [
         ("codec_decl_a", "CODEC_DECL_A_EXTENSIONS_SITE"),

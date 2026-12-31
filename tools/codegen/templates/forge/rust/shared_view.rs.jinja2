@@ -30,8 +30,10 @@ impl{{ view_lifetime }} {{ view_shape.type }} {
 {% if view_body_hooked %}
     /// The read of every view of the shape: each chain walked through `_hook`
     /// by the rule of its site the calling view hands it, so the hook is shown
-    /// each entry at the codec it read it for. Out of line, as a body read from two
-    /// sites or more is (docs/adr/0137).
+    /// each entry at the codec it read it for. One body in the source; whether a
+    /// view's read holds it in place or calls it is the compiler's to decide at
+    /// the build's optimization level (docs/adr/0225, D4, amendment of
+    /// 2027-01-01).
 {% if view_shape_keeps_handed %}
     /// What the views keep of a chain is each one's own: a view makes the keep
     /// of that walk over the places it keeps in, and hands it beside the rule
@@ -40,7 +42,7 @@ impl{{ view_lifetime }} {{ view_shape.type }} {
     /// Each field is stored in the place the calling view hands, and a body the
     /// views embed read into its own by the inputs the view says
     /// (docs/adr/0225, D4, amendment of 2026-12-28).
-    #[inline(never)]
+    #[inline]
 {% for attr in view_shape.attrs %}
     {{ attr }}
 {% endfor %}
@@ -52,12 +54,14 @@ impl{{ view_lifetime }} {{ view_shape.type }} {
 {% else %}
     /// The read of every view of the shape. No read of these views reaches a
     /// chain, so no hook is shown anything and no site is handed: each body
-    /// the views hold is read with `()` (docs/adr/0195). Out of line, as a
-    /// body read from two sites or more is (docs/adr/0137).
+    /// the views hold is read with `()` (docs/adr/0195). One body in the
+    /// source; whether a view's read holds it in place or calls it is the
+    /// compiler's to decide at the build's optimization level (docs/adr/0225,
+    /// D4, amendment of 2027-01-01).
     /// Each field is stored in the place the calling view hands, and a body the
     /// views embed read into its own by the inputs the view says
     /// (docs/adr/0225, D4, amendment of 2026-12-28).
-    #[inline(never)]
+    #[inline]
 {% for attr in view_shape.attrs %}
     {{ attr }}
 {% endfor %}

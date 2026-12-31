@@ -680,7 +680,7 @@ impl<'a> CodecWalksOneAView<'a> {
     /// On a refusal `_out` holds what the reads made of the frame and is not
     /// to be read.
     pub fn read_into_with<H: CodecWalksOneAHook<'a>>(cursor: &mut SceReader<'a>, _out: &mut Self, _hook: &mut H) {
-        super::shared_bodies::ShapedView47C38E595EB18C3C::read_into_with(cursor, CODEC_WALKS_ONE_A_EXTENSIONS_SITE_RULE, &mut _out.kind, &mut _out.extensions, &mut _out.trailer, _hook);
+        super::shared_bodies::ShapedView096097A100B992AF::read_into_with(cursor, CODEC_WALKS_ONE_A_EXTENSIONS_SITE_RULE, &mut _out.kind, &mut _out.extensions, &mut _out.trailer, _hook);
     }
 
     /// [`Self::decode_into`] with each chain entry shown to `hook`

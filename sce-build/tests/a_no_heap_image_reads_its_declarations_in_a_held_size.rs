@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! docs/adr/0225, D4, amendment of 2026-12-27: what the code that reads a set's
-//! declarations weighs in an image with no heap.
+//! docs/adr/0225, D4, amendments of 2026-12-27 and 2027-01-01: what the code
+//! that reads a set's declarations weighs in an image with no heap, and that no
+//! read of it is a call of a body the views share.
 //!
 //! The set the test writes is a declaration of nine arms, each with a chain of
 //! extensions: three declarations of one shape, four undeclarations of another,
@@ -377,16 +378,17 @@ struct Image {
 /// few instructions moves.
 const TOLERANCE: u64 = 32;
 
-/// The images that read the declaration whole reach every arm, so each body a
-/// shape shares stands in them once in place of three or four: neither weighs
-/// more than it did before.
+/// The images that read the declaration whole reach every arm. The views of a
+/// shape are read by one body in the source, and the compiler holds it in place
+/// in each arm's read, so neither image holds one copy of it; neither weighs
+/// more than it did before the arms were read by one body.
 const EVERY_ARM: [Image; 2] = [
     Image {
         what: "the declaration, its build naming a chain",
         view: "image_declare::ImageDeclareView",
         named: true,
         refuses: false,
-        bytes: 5855,
+        bytes: 6161,
         frame: 448,
         before: 6427,
     },
@@ -395,8 +397,8 @@ const EVERY_ARM: [Image; 2] = [
         view: "image_declare::ImageDeclareView",
         named: false,
         refuses: false,
-        bytes: 5391,
-        frame: 384,
+        bytes: 5969,
+        frame: 416,
         before: 6078,
     },
 ];
@@ -411,7 +413,7 @@ const REFUSING: [Image; 2] = [
         view: "image_declare::ImageDeclareView",
         named: true,
         refuses: true,
-        bytes: 5903,
+        bytes: 6209,
         frame: 448,
         before: EVERY_ARM[0].bytes,
     },
@@ -420,8 +422,8 @@ const REFUSING: [Image; 2] = [
         view: "image_declare::ImageDeclareView",
         named: false,
         refuses: true,
-        bytes: 5439,
-        frame: 384,
+        bytes: 6017,
+        frame: 416,
         before: EVERY_ARM[1].bytes,
     },
 ];
@@ -440,17 +442,17 @@ const _: () = {
 };
 
 /// The images that read one arm alone reach one reader of its shape, so there is
-/// nothing to share: the shape's body is out of line all the same, and its call
-/// and the value it answers by are bytes the arm's own read did not have. They
-/// are held where they are, so that a change that makes them larger is seen.
+/// nothing to share, and the compiler holds the shape's body in that reader.
+/// They are held where they are, so that a change that makes them larger is
+/// seen.
 const ONE_ARM: [Image; 2] = [
     Image {
         what: "one declaration alone",
         view: "image_decl_reader::ImageDeclReaderView",
         named: true,
         refuses: false,
-        bytes: 2639,
-        frame: 256,
+        bytes: 2589,
+        frame: 272,
         before: 2575,
     },
     Image {
@@ -458,8 +460,8 @@ const ONE_ARM: [Image; 2] = [
         view: "image_undecl_reader::ImageUndeclReaderView",
         named: true,
         refuses: false,
-        bytes: 2653,
-        frame: 272,
+        bytes: 2595,
+        frame: 288,
         before: 2614,
     },
 ];
@@ -733,10 +735,12 @@ fn functions(library: &Path) -> Vec<Function> {
 /// code that reads one arm alone weighs what it does, though it holds one body
 /// for one reader. A chain that refuses its reserved value by its document's
 /// rules costs what it is measured at, and one that does not say so nothing.
-/// And each is read in the frame it is measured at.
+/// And each is read in the frame it is measured at, by no call of a body the
+/// views of a shape share.
 ///
-/// Turns red where a body the set reads by stands in an image twice, as the body
-/// of the entry a named chain reads in place did (`read_entry` of the runtime's
+/// Turns red where `shared_view.rs.jinja2` keeps the one read of a shape out of
+/// line, so that a view's read is a call of it, where the body
+/// of the entry a named chain reads in place stands twice, as it did (`read_entry` of the runtime's
 /// `chain.rs`), where the runtime checks a text by a second routine beside
 /// core's (`table/utf8.rs`), where an arm its shape reads whole is made of a
 /// default first (`CodecModel::view_is_read_by_value`), and where any of them
@@ -756,6 +760,7 @@ fn the_code_that_reads_a_declaration_is_held_to_its_measure() {
     });
     let target = dir.path().join("target");
     let mut moved = String::new();
+    let mut called = String::new();
     let images = EVERY_ARM.iter().chain(&ONE_ARM).chain(&REFUSING);
     for (at, image) in images.enumerate() {
         let (_, modules) = sets
@@ -775,6 +780,12 @@ fn the_code_that_reads_a_declaration_is_held_to_its_measure() {
             .find(|function| function.name == READER)
             .expect("the image holds the function that reads")
             .frame;
+        for function in functions
+            .iter()
+            .filter(|function| function.name.contains("ShapedView"))
+        {
+            writeln!(called, "{}: {}", image.what, function.name).expect("write to a text");
+        }
         println!(
             "{}: {bytes} bytes ({} measured, {} before), read in a frame of {held} ({} measured)",
             image.what, image.bytes, image.before, image.frame
@@ -794,6 +805,11 @@ fn the_code_that_reads_a_declaration_is_held_to_its_measure() {
             writeln!(moved, "  {size:6}  {frame:5}  {name}").expect("write to a text");
         }
     }
+    assert!(
+        called.is_empty(),
+        "a view's read calls a body the views of its shape share, where the compiler holds it in \
+         place when the generator lets it (docs/adr/0225, D4, amendment of 2027-01-01):\n{called}"
+    );
     assert!(
         moved.is_empty(),
         "the code of an image moved. Find what moved it in the functions below, and where that is \

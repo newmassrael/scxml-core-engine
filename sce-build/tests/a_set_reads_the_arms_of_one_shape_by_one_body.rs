@@ -381,8 +381,8 @@ fn the_arms_of_the_declaration_of_one_shape_are_read_by_one_body() {
 /// The tree's declaration set compiles, every warning denied, with its arms
 /// read by the bodies of their shapes.
 ///
-/// Turns red where `shared_view.rs.jinja2` prints a read that reaches no chain
-/// with a name it does not carry, or where `codec.rs.jinja2` hands the one
+/// Turns red where `shared_view.rs.jinja2` keeps a read out of line, prints a
+/// read that reaches no chain with a name it does not carry, or where `codec.rs.jinja2` hands the one
 /// body a place of another type than the one it stores.
 #[test]
 fn the_declaration_set_compiles_with_its_arms_read_by_one_body() {
@@ -397,6 +397,11 @@ fn the_declaration_set_compiles_with_its_arms_read_by_one_body() {
         ..ForgeCompileOptions::default()
     });
     assert!(!set.shared.is_empty(), "the set shares a read");
+    assert!(
+        !set.shared.contains("#[inline(never)]"),
+        "a read of the set's views is out of line by the generator's word:\n{}",
+        set.shared
+    );
     if let Err(refusal) = compile_alone(&dir.path().join("build"), &set, &DECLARATION_SET) {
         panic!("the declaration set does not compile:\n{refusal}");
     }
@@ -580,7 +585,8 @@ fn holds_its_chains_loop(code: &str) -> bool {
 /// a codec the build lists as a table whose forms no table states (`own.table`
 /// in place of the form it is read by), where it holds the loop of a chain
 /// at a hot site, or where `SetViewReads::hands_the_keep_of` answers for no
-/// chain, so the body makes the keep of an arm's own entry.
+/// chain, so the body makes the keep of an arm's own entry, and where the one
+/// body forbids the compiler to hold it in an arm's read (`#[inline(never)]`).
 #[test]
 fn the_arms_of_one_shape_share_one_body_in_every_build() {
     for (build, options) in builds() {
@@ -599,6 +605,11 @@ fn the_arms_of_one_shape_share_one_body_in_every_build() {
             "the arms read by a body the module does not hold ({build})"
         );
         let module = flat(&set.shared);
+        assert!(
+            module.contains("#[inline] ") && !module.contains("#[inline(never)]"),
+            "sharing the source of a read must leave the compiler to decide whether a view's \
+             read calls it ({build}):\n{module}"
+        );
         assert!(
             module.contains(
                 "ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _,"

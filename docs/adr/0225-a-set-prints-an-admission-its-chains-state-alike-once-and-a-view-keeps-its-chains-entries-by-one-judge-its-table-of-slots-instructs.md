@@ -75,6 +75,9 @@
   none, at a downstream consumer's request for one read of its undeclarations alike). Amended 2026-12-27: what the
   shared bodies weigh in an image with no heap, the three causes for which such an image had grown, and the test that
   holds its size.
+- Amended: 2027-01-01 (D4: the one read of a shape is `#[inline]`, not `#[inline(never)]`: sharing a read's source
+  does not decide whether a view's read holds it, at a downstream consumer's refusal of a pin that added a call to
+  each declaration it received).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -498,6 +501,37 @@ read where it stands and made of no value (docs/adr/0227, amendment of 2026-12-2
 
 What a read answers does not move: the values, the first refusal and its place among the others, and the entries a hook
 is shown, in their order.
+
+Amendment of 2027-01-01: the same consumer measured a regression and would not move its pin. Its rule is that speed,
+size and instruction count do not get worse, and the request this decision answered said so of a declaration's read:
+no more instructions than it took. The one body of a shape was `#[inline(never)]`, so an arm whose read the compiler
+had held in place in its one caller, as this decision noted it could, gained a call: 66 instructions more on each
+declaration received in the consumer's count, in which two bodies of shapes stood as functions of their own.
+
+**Sharing the source of a read does not decide whether it is inlined.** The one body is `#[inline]`, and the compiler
+says, at the build's optimization level and with the callers it sees, whether a view's read holds it or calls it. The
+merge stays: one text, one type, one place a field is read. What it no longer does is say what the image holds.
+ADR 0137's rule, out of line where two sites read a body, is for a body a document declares; here the second site is
+made by the generator, and is not a reason it may act on.
+
+- **What the compiler did**, on the images of the amendment of 2026-12-27, fat LTO, one codegen unit: at
+  `opt-level = 3` and at `"s"` alike it held the body in every reader, and no image holds a function of a shape. The
+  test holds that for `opt-level = 3`.
+- **What it costs**, code and frame in bytes, before and after. An image that reaches every arm holds the body once
+  for each arm again, and one that reaches one arm no longer pays a call for a body nothing else reads:
+
+  | what the image reads | 3, code | 3, frame | "s", code | "s", frame |
+  |---|---:|---:|---:|---:|
+  | the declaration, its build naming a chain | 5,855 to 6,161 | 448 to 448 | 5,598 to 5,932 | 448 to 448 |
+  | the declaration, its build naming none | 5,391 to 5,969 | 384 to 416 | 5,185 to 5,619 | 384 to 416 |
+  | one declaration alone | 2,639 to 2,589 | 256 to 272 | 2,409 to 2,357 | 272 to 288 |
+  | one undeclaration alone | 2,653 to 2,595 | 272 to 288 | 2,673 to 2,583 | 288 to 288 |
+
+  Each figure that reaches every arm is still under what it weighed before the arms were read by one body, 6,427 and
+  6,078 at `opt-level = 3`. The `"s"` figures were measured once, and no test holds them.
+- **What it does not do.** A build that wants the one copy and will pay the call has no word for it. None has asked:
+  the two requests this decision has served are one consumer's, and the second is the constraint the first stated.
+  A heads write two codecs share (D5) is out of line as before; the consumer's writes did not move.
 
 ### D5. The heads of a set written alike are written by one body
 

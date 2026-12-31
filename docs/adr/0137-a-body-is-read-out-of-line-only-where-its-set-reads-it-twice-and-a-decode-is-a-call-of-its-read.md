@@ -19,7 +19,8 @@
 - Amended by ADR 0225, D4 (2026-12-13): the views a set reads alike are read by one body out of line, each view's
   `read_with` a call of it inlined where it is read; a fact of the set counted beside the sites. By its amendment of
   2026-12-28 two codecs whose views are of one shape are two sites of one read, a shape being the fields of a view in
-  their order, each by its type and its gate, and whatever else tells two of them apart being handed to the read.
+  their order, each by its type and its gate, and whatever else tells two of them apart being handed to the read. By
+  its amendment of 2027-01-01 that one body is `#[inline]`: whether a view's read holds it is the compiler's to decide.
 - Amended 2026-12-13 (section "Amendment of 2026-12-13" below): a codec whose document states that it is exchanged per
   link (`sce:frequency="per-link"`) has each Rust entry point that reads a whole frame of it cold and out of line.
 - Amended by ADR 0227, amendment of 2026-12-13: a view is read by one body, so the sites of a view count the callers of

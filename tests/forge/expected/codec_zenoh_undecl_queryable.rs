@@ -625,7 +625,7 @@ impl<'a> CodecZenohUndeclQueryableView<'a> {
     /// No read of this view reaches a chain, so no hook is shown an entry
     /// (docs/adr/0195).
     pub fn read_into(cursor: &mut SceReader<'a>, _out: &mut Self, z: u8) {
-        super::shared_bodies::ShapedView60BCD6FBBF19A7F3::read_into(cursor, z, &mut _out.id, &mut _out.ext_keyexpr);
+        super::shared_bodies::ShapedViewC043D55B142D078E::read_into(cursor, z, &mut _out.id, &mut _out.ext_keyexpr);
     }
 
     /// [`Self::read_into`], under the name every view reads into its place
