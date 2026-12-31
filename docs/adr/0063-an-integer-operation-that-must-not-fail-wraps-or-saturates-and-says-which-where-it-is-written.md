@@ -9,6 +9,9 @@
   name, which section 4's rule reserves as it does the others (`validation/duplicate-id` for an import alias or an
   `<sce:helper>` spelled so). It reads one member of a JSON object of no schema, a value only a `sce-static`
   statechart holds, so no other expression has an operand for it.
+- Amended by: ADR 0162 (D4 and D7), built on Rust: the vocabulary gains `quantize`, `roundingMul`, `roundingDiv`,
+  `toDecimal`, `toFloat64` and `toFloat32`, each reserved by section 4's rule as the others are. Each has an operand
+  only where a document holds a decimal or, for `toDecimal`, writes one.
 - Scope: the forge expression language (`sce-build/src/forge/expr.rs`: a new node, its parse, typing and refusals);
   the interval analysis (`forge::int_ranges`); the build-time fold (`forge::const_fold`); the lowering on the seven
   generated backends and the Interpreter's ECMAScript; a row per backend in each forge runtime

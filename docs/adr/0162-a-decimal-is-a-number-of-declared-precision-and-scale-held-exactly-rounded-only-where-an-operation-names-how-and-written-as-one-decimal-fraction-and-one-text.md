@@ -2,9 +2,10 @@
 
 - Status: Accepted (2026-11-29) under the owner's standing rule, by the main session the owner delegated the decision
   to, after an independent review; amended on acceptance as listed in "Amended on acceptance".
-- Built: steps 2 and 3 of "Order of work" (the type in the grammar, its sizes, the forge AST export, every match
+- Built: steps 2 to 4 of "Order of work" (the type in the grammar, its sizes, the forge AST export, every match
   over the type and every lane's refusal by name; the crate `sce-decimal` with its Verus proof, the build's rule of
-  result types and its exhaustive test); steps 4 to 11 are not. No model of it has been run.
+  result types and its exhaustive test; the expressions, and a Rust algorithm and statechart that hold decimals and
+  hand them to each other); steps 5 to 11 are not. No model of it has been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -1002,6 +1003,30 @@ Each a reading of the record where it left the form open; none changes what a de
    `float(Fraction(...))` is a binary64 and rounding it again to binary32 would round twice; each `toDecimal` case is
    also asked of Python's `decimal` module, which must agree. The cases are
    `backends/rust/decimal/tests/binary_cases.txt`, and `gen_binary_cases.py --check` holds the file to the generator.
+
+## Decided while building step 4
+
+Each a reading of the record where it left the form open; none changes what a decimal is or what an operation returns.
+
+1. **An enum names the rounding modes by what it holds**: the closed enum `rounding` of a `uint8` that declares
+   exactly the five names of D4 with their numbers, in their order, whichever file it came from and whatever the
+   document that imports it calls it (`expr::decimal::names_roundings`). What a run reads of a mode is its number, so
+   the declaration decides, and no path is compared. Any other enum is refused where a mode is asked.
+2. **A decimal of a statechart, an algorithm's parameter and its return are one Rust type**, so a call hands it over
+   and takes it back as it is, present or absent (`StaticSlot::Decimal` and `OptionalDecimal`), as an optional number
+   crosses under ADR 0055. A statechart that calls an algorithm of a decimal is refused, on a lane that serves none, by
+   the first decimal the algorithm declares, in its signature or a local, since the algorithm's own unit is refused there.
+3. **The saved state writes a decimal in this step**, as its canonical text read back by the strict reader (D9): a
+   statechart's variable is saved whole, so a machine that holds a decimal and could not save it would have no landing
+   of its own. Step 5 keeps the snapshot, the payload, `<param>` and `<donedata>`, each refused by name until then.
+4. **`sce:retain`, `sce:initial` and `sce:default` of a decimal field wait for step 5**, though its literal is read:
+   the field is a payload's, and has no reader before it.
+5. **Three fixtures of the kit, not one**: `decimal_arith` holds the operations, and the conversions of D7 are
+   `decimal_from_real` and `decimal_to_real`, since a fixture answers one type and the second answers a binary real.
+   The first two answer the canonical text, so the scale of a result is part of what is compared.
+6. **A decimal inside another type is refused by name in a slot**, a list, a map and a set of an algorithm or a
+   statechart among them, and so are a `<sce:test-vector>` of a decimal and an algorithm evaluated at build that holds
+   one: each names this record.
 
 ## Sources
 

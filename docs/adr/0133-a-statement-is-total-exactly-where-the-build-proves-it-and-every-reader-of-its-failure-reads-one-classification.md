@@ -3,6 +3,9 @@
 - Status: Accepted (2026-11-25), under the owner's rule for this work: the most long-term correct, textbook
   structure, cost not weighed; no workaround, no placeholder.
 - Date: 2026-11-25
+- Amended by: ADR 0162 (D3 and D5), built on Rust: an operation, a conversion and a store of a decimal are classified by
+  the same proof, over the coefficients of its operands, and each operation of a decimal is computed at its result
+  type, not at its operands'.
 - Scope: `sce-build/src/forge/int_ranges.rs` (`proven_operations`), `sce-build/src/forge/expr.rs`
   (`discharge_proven_arithmetic`, `lower_at`), `sce-build/src/forge/types.rs` and `type_ctx.rs`
   (`TypeCtx::proves_operations`), `sce-build/src/forge/static_lowering.rs` (`Rewrites::held_to_bound`,
