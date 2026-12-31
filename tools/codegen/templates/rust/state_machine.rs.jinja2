@@ -2709,7 +2709,7 @@ fn {{ site.waiting.body }}<S: {{ machine_name }}Seams>(
 {% endfor %}
 {% endif %}
 {# §scxml-6.4.1: a variable a parent may hand a value to — a bool, a string, an
-   integer or a real, or an optional value of one of them (docs/adr/0055). A
+   integer, a decimal or a real, or an optional value of one (docs/adr/0055). A
    list, a record, an enum and bytes are not seeded; the static judge refuses a
    value handed to one. The slot of an optional variable is its own optional
    type, so a slot left `None` is a value not handed. #}

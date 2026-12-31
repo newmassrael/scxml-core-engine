@@ -6539,7 +6539,7 @@ child's own code sets, so a value is accepted only where the child gives it a
 field to arrive in: the child is a `sce-static` document (written inline, beside
 this document under `src`, or a standard statechart under its library name, below),
 declares the name as a top-level `<data>`, and declares
-it as a bool, a string, an integer or a real. The value is held to that variable's
+it as a bool, a string, an integer, a decimal (on Rust) or a real. The value is held to that variable's
 type as an `<assign>` to it would be, read from the invoking machine's fields when
 the invoke executes — at the end of the macrostep that entered its state, after
 the entry actions, not when the state was entered — and lowered to native code, so
@@ -6783,7 +6783,7 @@ one `static_channel_invoked_begin`, so four from one state is the whole of the
 default `SCE_MAX_INVOKES`.
 
 **A child's optional variable** (docs/adr/0055, step 10). A child's top-level
-`<data>` of `optional<T>` over a bool, a number or a text is handed the whole
+`<data>` of `optional<T>` over a bool, a number, a decimal or a text is handed the whole
 optional value its `<param>` (or `namelist` name) computes: a value of `T` is
 present, `null` is absent, and an optional variable of the invoking machine is
 handed as it is; a text is held to the `sce:capacity` the child declares, and a
@@ -6959,8 +6959,9 @@ variable, which a lift writes whole. A list or a map of decimals, and a
 name. `a_statechart_holds_a_decimal_on_rust_alone` and
 `a_statechart_calls_an_algorithm_of_a_decimal_on_rust_alone` hold every lane to it,
 `backends/rust/scenarios/tests/decimal.rs` runs a machine that computes with
-them, and `backends/rust/scenarios/tests/decimal_order.rs` one whose events
-carry them.
+them, `backends/rust/scenarios/tests/decimal_order.rs` one whose events carry
+them, and `backends/rust/scenarios/tests/decimal_split.rs` one that hands them to
+the child it starts.
 
 **Optional variables** (docs/adr/0055). `sce:type="optional<T>"` (in XML
 `optional&lt;T&gt;`) declares a variable that is either absent or a value of `T`:

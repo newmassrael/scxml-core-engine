@@ -1283,26 +1283,26 @@ pub(crate) fn argument_written(
 /// The type a value handed to the child's variable `var` is held to
 /// (§scxml-6.4.1), or `None` for a variable no value can be handed to — a
 /// list, a record, an enum or bytes, and an optional value of an enum, bytes or
-/// a record. A variable of `optional<T>` over a bool, a number or a text is
-/// handed an `optional<T>` (docs/adr/0055, step 10): a value of `T` is present,
+/// a record. A variable of `optional<T>` over a bool, a number, a decimal or a
+/// text is handed an `optional<T>` (docs/adr/0055, step 10): a value of `T` is present,
 /// `null` is absent, and an optional value of the invoking machine is handed as
 /// it is. The one rule the judge and the lowering of a child's arguments share.
 pub(crate) fn seed_slot(var: &Variable) -> Option<InferredType> {
     let value_type = var.value_type.as_ref()?;
     let optional = value_type.optional_elem();
-    let held = match optional {
-        Some(elem) => elem.scalar()?,
-        None => value_type.scalar()?,
+    let present = optional.unwrap_or(value_type);
+    let held = match present.decimal() {
+        Some(decimal) => InferredType::Decimal(decimal),
+        None => match present.scalar()? {
+            crate::forge::model::SceType::Bytes | crate::forge::model::SceType::Enum(_) => {
+                return None
+            }
+            scalar => InferredType::from_sce_type(scalar),
+        },
     };
-    if matches!(
-        held,
-        crate::forge::model::SceType::Bytes | crate::forge::model::SceType::Enum(_)
-    ) {
-        return None;
-    }
     Some(match optional {
         Some(elem) => InferredType::Optional(crate::forge::types::OptionalElem::of_value(elem)),
-        None => InferredType::from_sce_type(held),
+        None => held,
     })
 }
 
@@ -1317,9 +1317,9 @@ fn unseedable_variable(var: &Variable, whose: &str) -> String {
         .unwrap_or_default();
     format!(
         "{whose} `{}` is {declared}, and a value is handed only to a bool, a string, an \
-         integer or a real, or to an optional value of one of them: a decimal, a list, a \
-         record, a union, an enum, bytes and an optional value of a decimal, an enum, bytes, \
-         a record or a union are not seeded",
+         integer, a decimal or a real, or to an optional value of one of them: a list, a \
+         record, a union, an enum, bytes and an optional value of an enum, bytes, a record or \
+         a union are not seeded",
         var.id
     )
 }
@@ -9551,7 +9551,7 @@ impl<'a> Judge<'a> {
     /// would get. A name the child does not declare would be dropped, as would
     /// a value handed to a list, a record, an enum or bytes, so each is refused
     /// where it is written rather than accepted and never delivered. A variable
-    /// of `optional<T>` over a bool, a number or a text is handed an optional
+    /// of `optional<T>` over a bool, a number, a decimal or a text is handed an optional
     /// value ([`seed_slot`]); one that starts at a value takes no value that may
     /// be absent ([`absent_handed_to_a_present_start`]).
     fn child_arguments(
@@ -10443,8 +10443,8 @@ mod tests {
         }
     }
 
-    /// A value is handed to a bool, a number or a text, and to an optional value of
-    /// one of them, which takes the optional value (docs/adr/0055, step 10); a byte
+    /// A value is handed to a bool, a number, a decimal or a text, and to an optional
+    /// value of one, which takes the optional value (docs/adr/0055, step 10); a byte
     /// string, an enum, a record and a list take none, nor does an optional one of
     /// the first three.
     #[test]
@@ -10469,6 +10469,15 @@ mod tests {
         assert_eq!(
             slot(scalar(SceType::String)),
             Some(InferredType::from_sce_type(&SceType::String))
+        );
+        let amount = AlgorithmValueType::read("decimal(9, 2)").expect("a type");
+        assert_eq!(
+            slot(amount.clone()),
+            amount.decimal().map(InferredType::Decimal)
+        );
+        assert_eq!(
+            slot(optional(amount.clone())),
+            Some(InferredType::Optional(OptionalElem::of_value(&amount)))
         );
         assert_eq!(slot(optional(scalar(SceType::Bytes))), None);
         assert_eq!(

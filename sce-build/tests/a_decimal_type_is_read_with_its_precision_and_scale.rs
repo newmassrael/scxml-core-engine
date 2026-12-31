@@ -496,8 +496,8 @@ fn a_statechart_holds_a_decimal_on_rust_alone() {
 /// with a rounding by a named mode, a division whose divisor an event hands
 /// it, a comparison in a condition and the saved text of each variable; and the
 /// order, which reads decimals from its payloads and a lifted text and writes
-/// them in what it sends and ends with; and the quote, whose host hands a record
-/// of them in.
+/// them in what it sends and ends with; the quote, whose host hands a record of
+/// them in; and the split, which hands them to its child.
 #[test]
 fn the_machines_of_the_scenarios_are_generated_for_rust() {
     for (machine, called) in [
@@ -510,6 +510,7 @@ fn the_machines_of_the_scenarios_are_generated_for_rust() {
             "decimal_quote",
             ["pub struct DecimalQuoteQuoteResult", "pub amount: "].as_slice(),
         ),
+        ("decimal_split", ["seed.whole = ", "seed.tip = "].as_slice()),
     ] {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/decimal_machine")
@@ -536,6 +537,61 @@ fn the_machines_of_the_scenarios_are_generated_for_rust() {
             assert!(unit.contains(called), "{called}: {unit}");
         }
     }
+}
+
+/// A place whose lowering holds no decimal yet refuses it on the lane that
+/// serves one too, and by its type: a list, a map and a set of a variable, and
+/// the record of an algorithm's parameter (docs/adr/0162, "Decided while
+/// building step 5", item 6).
+#[test]
+fn a_place_that_holds_no_decimal_yet_refuses_it_by_name() {
+    let nothing = r#"<assign location="count" expr="count"/>"#;
+    let count = r#"<data id="count" sce:type="uint32" expr="0"/>"#;
+    let holding = |variable: &str| ledger(&format!("{count}\n    {variable}"), nothing);
+    let row = schema_with("decimal(9, 2)", "");
+    let mut unnamed = Vec::new();
+    let taking = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="taking" version="1.0">
+  <sce:import kind="event-schema" src="row.scxml" as="Row"/>
+  <sce:signature>
+    <sce:param name="row" type="record:Row"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="true"/>
+  </sce:body>
+</scxml>
+"#;
+    for (place, document) in [
+        (
+            "a list",
+            holding(r#"<data id="kept" sce:type="list&lt;decimal(9, 2)&gt;[2]"/>"#),
+        ),
+        (
+            "a map's value",
+            holding(r#"<data id="kept" sce:type="map&lt;uint32, decimal(9, 2)&gt;[2]"/>"#),
+        ),
+        (
+            "a map's key",
+            holding(r#"<data id="kept" sce:type="map&lt;decimal(9, 2), uint32&gt;[2]"/>"#),
+        ),
+        (
+            "a set",
+            holding(r#"<data id="kept" sce:type="set&lt;decimal(9, 2)&gt;[2]"/>"#),
+        ),
+        ("an algorithm's record", taking.to_string()),
+    ] {
+        let documents = [
+            ("one.scxml", document.as_str()),
+            ("row.scxml", row.as_str()),
+        ];
+        let (ok, out) = run(&["generate", "-l", "rust"], &documents, "one.scxml");
+        if ok || !(out.contains("`decimal(9, 2)`") && out.contains("docs/adr/")) {
+            unnamed.push(format!("{place}, generated {ok}: {out}"));
+        }
+    }
+    assert!(unnamed.is_empty(), "{}", unnamed.join("\n"));
 }
 
 /// A machine of the data model `datamodel` that hands `<invoke id="pay">` to its

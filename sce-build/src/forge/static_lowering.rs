@@ -132,8 +132,8 @@ pub struct StaticField {
     /// for every other type, a text among them.
     pub regexp_states: Option<u32>,
     /// A parent's `<param>` or `namelist` may hand this variable a value
-    /// (§scxml-6.4.1): a bool, a number or a text, and an optional value of one
-    /// of them. A list, a record, an enum and bytes are not seeded, nor is an
+    /// (§scxml-6.4.1): a bool, a number, a decimal or a text, and an optional
+    /// value of one of them. A list, a record, an enum and bytes are not seeded, nor is an
     /// optional value of an enum, bytes or a record; the static judge refuses a
     /// value handed to one (the statechart judge's `seed_slot` is the one rule
     /// the judge and the lowering share). The child's `InvokeParams` carries one
@@ -15380,7 +15380,7 @@ pub fn lower(
                     reader: None,
                     holds_bytes: false,
                     regexp_states: None,
-                    seeded: false,
+                    seeded: crate::forge::static_datamodel::seed_slot(var).is_some(),
                     module_parameter: false,
                     starts_empty: false,
                     starts_maps: None,
@@ -41813,20 +41813,15 @@ fn lower_child_argument(
     let optional = variable
         .filter(|v| crate::forge::static_datamodel::seed_slot(v).is_some())
         .and_then(|v| {
-            let elem = v.value_type.as_ref()?.optional_elem()?.scalar()?;
-            Some((elem, v.capacity()))
+            let elem = PresentElem::of(v.value_type.as_ref()?.optional_elem()?)?;
+            Some(optional_place(target, rewrites.machine, elem, v.capacity()))
         });
-    if let Some((elem, capacity)) = optional {
-        let bound = matches!(elem, SceType::String)
-            .then_some(capacity)
-            .flatten();
-        let place = OptionalPlace {
-            elem: PresentElem::Scalar(elem.clone()),
-            present: bound
-                .and_then(|_| target.seed_type(&param.name))
-                .unwrap_or_else(|| optional_present(target, rewrites.machine, elem, bound)),
-            bound,
-        };
+    if let Some(mut place) = optional {
+        // A text is seeded in the type the child declares for its slot, where
+        // the target names one.
+        if let Some(seed) = place.bound.and_then(|_| target.seed_type(&param.name)) {
+            place.present = seed;
+        }
         let construct = format!("<param name=\"{}\"> `{written}`", param.name);
         let value = optional_whole_value(&written, &place, ctx, renames, rewrites, &construct)?;
         rewrites.note(&written, spelling.as_ref(), &value.text);
@@ -41842,7 +41837,7 @@ fn lower_child_argument(
         variable.and_then(crate::forge::static_datamodel::seed_slot),
         variable
             .and_then(|v| v.value_type.as_ref())
-            .and_then(|t| t.scalar()),
+            .and_then(PresentElem::of),
     ) else {
         return Err(refused(
             "the child declares no variable it can be handed to".into(),
@@ -41857,8 +41852,8 @@ fn lower_child_argument(
     // declared for it, whatever the value came from, as an `<assign>` to it
     // would be (§scxml-4.9): past it the value fails as any other does, is
     // left out, and the child starts with the one its `<data>` gave it.
-    let (seed, fails) = match (held, variable.and_then(|v| v.capacity())) {
-        (SceType::String, Some(capacity)) => (
+    let (seed, fails) = match (held.scalar(), variable.and_then(|v| v.capacity())) {
+        (Some(SceType::String), Some(capacity)) => (
             match target.seed_type(&param.name) {
                 Some(ty) => target.bounded_string_in(&ty, &value.text, capacity),
                 None => target.bounded_string(&value.text, capacity),
@@ -41871,7 +41866,14 @@ fn lower_child_argument(
     // expression: the seed, which carries the bound a string is held to.
     rewrites.note(&written, spelling.as_ref(), &seed);
     param.native_seed = seed;
-    param.native_seed_type = target.scalar_type(held);
+    param.native_seed_type = match &held {
+        PresentElem::Scalar(scalar) => target.scalar_type(scalar),
+        PresentElem::Decimal(decimal) => target.decimal_type(*decimal).ok_or_else(|| {
+            refused(crate::forge::value_type::decimal_unlowered(
+                &decimal.to_string(),
+            ))
+        })?,
+    };
     param.native_fails = fails;
     Ok(())
 }

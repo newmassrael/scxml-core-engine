@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0162, D10; W3C SCXML 6.4.1): a machine that
+  hands decimals to the child it starts, and is sent decimals back.
+
+  `bill.split` carries an amount and a tip that may be absent. The child is
+  handed `whole`, twice the amount, held to the type of the child's variable as
+  an <assign> to it is: past it the value is left out, error.execution is raised,
+  and the child keeps the 1 its <data> gave it. It is handed the tip as the
+  optional value it is, and `rate` as a literal. It multiplies the two and sends
+  `split.done` to this machine, which keeps what arrived in `part` and `tip`.
+
+  A machine of the Rust lane alone, the lane that serves a decimal:
+  tools/codegen/trees/rust-static-datamodel.toml generates it and
+  backends/rust/scenarios/tests/decimal_split.rs drives it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="decimal_split">
+  <sce:import kind="event-schema" src="decimal_split_bill.scxml" as="Bill"/>
+  <sce:import kind="event-schema" src="decimal_split_done.scxml" as="Done"/>
+  <datamodel>
+    <data id="amount" sce:type="decimal(9, 2)" expr="0"/>
+    <data id="handed" sce:type="optional&lt;decimal(5, 2)&gt;" expr="null"/>
+    <data id="part" sce:type="decimal(12, 4)" expr="0"/>
+    <data id="tip" sce:type="optional&lt;decimal(5, 2)&gt;" expr="0.01"/>
+    <data id="answered" sce:type="uint32" expr="0"/>
+    <data id="errors" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="open">
+    <transition event="bill.split" target="splitting">
+      <assign location="amount" expr="_event.data.amount"/>
+      <assign location="handed" expr="_event.data.tip"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+  <state id="splitting">
+    <invoke type="scxml" id="share">
+      <param name="whole" expr="amount + amount"/>
+      <param name="tip" expr="handed"/>
+      <param name="rate" expr="0.25"/>
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="waiting" datamodel="sce-static">
+          <datamodel>
+            <data id="whole" sce:type="decimal(9, 2)" expr="1"/>
+            <data id="tip" sce:type="optional&lt;decimal(5, 2)&gt;" expr="null"/>
+            <data id="rate" sce:type="decimal(3, 2)" expr="1"/>
+          </datamodel>
+          <state id="waiting">
+            <onentry>
+              <send event="split.done" target="#_parent">
+                <param name="part" expr="whole * rate"/>
+                <param name="tip" expr="tip"/>
+              </send>
+            </onentry>
+          </state>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="split.done" target="open">
+      <assign location="part" expr="_event.data.part"/>
+      <assign location="tip" expr="_event.data.tip"/>
+      <assign location="answered" expr="saturatingAdd(answered, 1)"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+</scxml>

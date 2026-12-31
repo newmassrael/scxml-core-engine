@@ -6,8 +6,9 @@
   over the type and every lane's refusal by name; the crate `sce-decimal` with its Verus proof, the build's rule of
   result types and its exhaustive test; the expressions, and a Rust algorithm and statechart that hold decimals and
   hand them to each other), and of step 5 the payload schema and its GBNF form, the payload, `<param>` and
-  `<donedata>`, the page surface, a host's completion record and a field's default and retained initial value; the
-  rest of step 5 and steps 6 to 11 are not. No model of it has been run.
+  `<donedata>`, the page surface, a host's completion record and a field's default and retained initial value, which
+  are its text whole; what no lowering holds yet is item 6 of "Decided while building step 5". Steps 6 to 11 are
+  not. No model of it has been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -1066,6 +1067,11 @@ Each a reading of the record where it left the form open; none changes what a de
    the field holds when present; `null` spells no default, and an optional field that declares none reads absent.
    A default is held to its type by the reader the generated code calls (`sce_decimal::coefficient_of`), so the build
    and the machine cannot disagree on what it says.
+6. **What the order of work names no step for stays refused by name**, each at the place it is written: a decimal inside
+   a list, a map or a set of a variable or of an algorithm, a record that holds one taken or answered by an algorithm,
+   and a `<param>` of an invocation a host runs (item 4). A child machine is handed a decimal as any other number:
+   the `<param>` is held to the type of the child's variable as an `<assign>` to it is, a value past it is left out,
+   and one that may be absent crosses as the optional value it is.
 
 ## Sources
 
