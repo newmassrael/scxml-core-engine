@@ -60,28 +60,75 @@ void reportAllocations(const std::string &scenario, const std::string &step) {
 
 #if defined(SCE_COUNT_ALLOCATIONS)
 
-// The array and the non-throwing forms are the library's, and each calls one of these.
+// Every form a program may replace, each by what it takes and gives back here. The library's
+// array and non-throwing forms call the two plain ones, but AddressSanitizer brings forms of
+// its own: what one of them allocated, the plain `operator delete` below would give back to
+// `free`, a mismatch it ends the program for, and no such allocation would be counted.
 
-void *operator new(std::size_t size) {
+namespace {
+
+/// `size` bytes at any boundary a type of the standard alignment asks, or null.
+void *taken(std::size_t size) noexcept {
     ::SCE::Tests::StaticScenario::countAllocation();
-    if (void *held = std::malloc(size == 0 ? 1 : size)) {
-        return held;
-    }
-    throw std::bad_alloc();
+    return std::malloc(size == 0 ? 1 : size);
 }
 
-void *operator new(std::size_t size, std::align_val_t alignment) {
+/// `size` bytes at a boundary of `alignment`, or null.
+void *takenAt(std::size_t size, std::align_val_t alignment) noexcept {
     ::SCE::Tests::StaticScenario::countAllocation();
     const auto boundary = static_cast<std::size_t>(alignment);
     // `std::aligned_alloc` takes a whole number of its boundaries.
     const std::size_t whole = size == 0 ? boundary : (size + boundary - 1) / boundary * boundary;
-    if (void *held = std::aligned_alloc(boundary, whole)) {
-        return held;
+    return std::aligned_alloc(boundary, whole);
+}
+
+/// `held`, which a form that throws answers only where it is not null.
+void *orThrow(void *held) {
+    if (held == nullptr) {
+        throw std::bad_alloc();
     }
-    throw std::bad_alloc();
+    return held;
+}
+
+}  // namespace
+
+void *operator new(std::size_t size) {
+    return orThrow(taken(size));
+}
+
+void *operator new[](std::size_t size) {
+    return orThrow(taken(size));
+}
+
+void *operator new(std::size_t size, const std::nothrow_t &) noexcept {
+    return taken(size);
+}
+
+void *operator new[](std::size_t size, const std::nothrow_t &) noexcept {
+    return taken(size);
+}
+
+void *operator new(std::size_t size, std::align_val_t alignment) {
+    return orThrow(takenAt(size, alignment));
+}
+
+void *operator new[](std::size_t size, std::align_val_t alignment) {
+    return orThrow(takenAt(size, alignment));
+}
+
+void *operator new(std::size_t size, std::align_val_t alignment, const std::nothrow_t &) noexcept {
+    return takenAt(size, alignment);
+}
+
+void *operator new[](std::size_t size, std::align_val_t alignment, const std::nothrow_t &) noexcept {
+    return takenAt(size, alignment);
 }
 
 void operator delete(void *held) noexcept {
+    std::free(held);
+}
+
+void operator delete[](void *held) noexcept {
     std::free(held);
 }
 
@@ -89,11 +136,39 @@ void operator delete(void *held, std::size_t) noexcept {
     std::free(held);
 }
 
+void operator delete[](void *held, std::size_t) noexcept {
+    std::free(held);
+}
+
+void operator delete(void *held, const std::nothrow_t &) noexcept {
+    std::free(held);
+}
+
+void operator delete[](void *held, const std::nothrow_t &) noexcept {
+    std::free(held);
+}
+
 void operator delete(void *held, std::align_val_t) noexcept {
     std::free(held);
 }
 
+void operator delete[](void *held, std::align_val_t) noexcept {
+    std::free(held);
+}
+
 void operator delete(void *held, std::size_t, std::align_val_t) noexcept {
+    std::free(held);
+}
+
+void operator delete[](void *held, std::size_t, std::align_val_t) noexcept {
+    std::free(held);
+}
+
+void operator delete(void *held, std::align_val_t, const std::nothrow_t &) noexcept {
+    std::free(held);
+}
+
+void operator delete[](void *held, std::align_val_t, const std::nothrow_t &) noexcept {
     std::free(held);
 }
 
