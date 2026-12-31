@@ -980,6 +980,61 @@ fn a_push_runs_a_bounded_number_of_jobs_and_names_what_it_left_out() {
     }
 }
 
+/// The lane says that its rounds judged nothing in a job that says nothing else, for every event:
+/// a round that could not run is as red as one that found a mutant living.
+///
+/// Turns red if the step reads another count than the selection's or leaves a part out.
+#[test]
+fn a_job_of_its_own_says_that_the_rounds_judged_nothing() {
+    let workflow = fs::read_to_string(repo_root().join(".github/workflows/mutation-rounds.yml"))
+        .expect("read the mutation-rounds workflow");
+    assert_eq!(
+        step_env(&workflow, "Count the verdicts")["ASKED"],
+        "${{ needs.select.outputs.count }}"
+    );
+    let job = workflow
+        .split("\n  answered:\n")
+        .nth(1)
+        .expect("the job that counts the verdicts");
+    let (job, _) = job.split_once("\n    steps:\n").expect("its steps");
+    assert!(job.contains("needs: [select, rounds]"), "{job}");
+    assert!(
+        job.contains("!cancelled()") && !job.contains("github.event_name"),
+        "⚠ the job is skipped where a round is red, or for some event:\n{job}"
+    );
+
+    let dir = gate_fixture();
+    let root = dir.path();
+    let script = run_body_named(&workflow, "Count the verdicts");
+    fs::write(root.join("step.sh"), &script).expect("write the step script");
+    let counted = |verdicts: [&str; 2]| {
+        for (job, verdict) in verdicts.iter().enumerate() {
+            let part = root.join(format!("tmp/parts/mutation-rounds-part-{job}"));
+            fs::create_dir_all(&part).expect("create a job's part");
+            let row = format!(
+                "casefile\tverdict\tat\trun\tcommit\tminutes\tcases\topened\tshard\n\
+                 {job}.cases\t{verdict}\t2026-12-28T00:00:00Z\t7\tc\t9\t1\tyes\t1/1\n"
+            );
+            fs::write(part.join("a.tsv"), row).expect("write a job's verdict");
+        }
+        let out = gate_shell()
+            .args(["-e", "step.sh"])
+            .current_dir(root)
+            .env("ASKED", "2")
+            .output()
+            .expect("run the step");
+        let said =
+            [&out.stdout, &out.stderr].map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+        (out.status.code(), said.concat())
+    };
+    let (code, said) = counted(["red", "red"]);
+    assert_eq!(code, Some(0), "both were judged:\n{said}");
+    assert!(said.contains("2 of the 2 casefile(s)"), "{said}");
+    let (code, said) = counted(["none", "none"]);
+    assert_eq!(code, Some(1), "⚠ no round judged:\n{said}");
+    assert!(said.contains("judged nothing::0 of the 2"), "{said}");
+}
+
 /// A casefile a night found red is asked about over the paths since it was green, by the gate's
 /// own selection (docs/adr/0251, D5).
 ///

@@ -96,6 +96,30 @@ fn a_missing_tool_ends_the_gate_itself() {
     );
 }
 
+/// A gate that could not run says why where a hosted run is read without its logs,
+/// in the one line an annotation holds; its job is as red as one that judged.
+/// Anywhere else it says so in its own words alone.
+#[test]
+fn a_hosted_gate_that_could_not_run_says_so_on_the_page_of_its_run() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let body = "sce_gate_cannot_run $'no tool for 50% of it\\nand how to install it'\n";
+    for (hosted, annotated) in [("true", true), ("", false)] {
+        let (code, stderr) = run_probe_gate(dir.path(), body, &[("GITHUB_ACTIONS", hosted)]);
+        assert_eq!(code, Some(3), "{stderr}");
+        assert!(
+            stderr.contains("cannot run — no tool for 50% of it\nand how to install it\n"),
+            "{stderr}"
+        );
+        assert_eq!(
+            stderr
+                .lines()
+                .any(|line| line == "::error title=probe judged nothing::no tool for 50%25 of it"),
+            annotated,
+            "GITHUB_ACTIONS={hosted:?}:\n{stderr}"
+        );
+    }
+}
+
 /// What the tree answers ends a gate 0, said, in a landing as anywhere.
 #[test]
 fn what_the_tree_answers_is_a_pass_in_a_landing_too() {

@@ -107,6 +107,10 @@ As built (2026-12-28, `scripts/lib/mutation_page.py`):
   0.18, and by the model alone a night took two thirds of what it planned.
 - A casefile longer than a night is in none, is named, and makes the page red. The longest is 1270 minutes (25 ctest
   cases), priced so.
+- Every run has a job that counts the verdicts of its rounds (`answered`), red where fewer than half of the casefiles
+  asked for have one, and red for nothing else. A round that could not run is as red as one that found a mutant living:
+  from 2026-12-28 to 30 the pinned validator could not be installed, five runs judged nothing in 437 red jobs, and each
+  was read as a bad day of the corpus.
 - Any run of main leaves rows, a push and a dispatch by name too, and only a night joins them. A night lays the rows of
   each run it has not read over the page in the order the runs were started.
 

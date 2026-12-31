@@ -97,6 +97,18 @@ edit("scripts/lib/mutation_page.py",
      """GREEN if said == {GREEN} else NONE""")
 PY
 
+mutation_case "a round that could not run counts as one that judged" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """    found = {row.casefile for row in rows if row.verdict in (GREEN, RED)}""",
+     """    found = {row.casefile for row in rows}""")
+PY
+
+mutation_case "a run in which no round judged ends green" <<'PY'
+edit("scripts/lib/mutation_page.py",
+     """    if 2 * len(found) >= args.asked:""",
+     """    if True:""")
+PY
+
 mutation_case "a run the page has read is laid over it again" <<'PY'
 edit("scripts/lib/mutation_page.py",
      """        if run in read:

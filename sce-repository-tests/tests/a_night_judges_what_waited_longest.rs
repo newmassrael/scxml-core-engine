@@ -11,7 +11,8 @@
 //!   * a casefile no night holds is named and makes the page red, and so is one that turned red
 //!     where no push could have found it;
 //!   * the page is what each run said, laid over in the order the runs were started, whichever
-//!     ended first, and only runs of main say anything.
+//!     ended first, and only runs of main say anything;
+//!   * a run whose rounds could not judge is told from one that found every casefile red.
 //!
 //! What the lane's own step does with a night is `mutation_rounds_selection`'s.
 #![cfg(unix)]
@@ -669,6 +670,48 @@ fn a_red_no_push_could_have_found_is_a_defect_of_the_selection() {
     lane.write("unasked", "c1\towed\n");
     let (code, said) = lane.tool(9, missed);
     assert_eq!(code, Some(0), "{said}");
+}
+
+/// A round that could not run is as red a job as one that found a mutant living, so what says that
+/// the rounds judged is the count of verdicts, whatever they are: from 2026-12-28 to 30 five runs of
+/// main had none, and were taken for bad days of the corpus.
+#[test]
+fn a_run_that_judged_nothing_is_told_from_one_that_found_every_casefile_red() {
+    let lane = Lane::new();
+    let row = |name: &str, verdict: &str, shard: &str| {
+        format!("{name}\t{verdict}\t{}\t7\tc7\t9\t1\tyes\t{shard}\n", day(7))
+    };
+    let asked: String = ["a", "b", "c", "d"]
+        .map(|name| row(name, "none", "-"))
+        .concat();
+    // A push says of what it reached that the verdict before is void, which is none.
+    let asked = asked + &row("e", "void", "-");
+    lane.write("parts/selected/selected.tsv", &format!("{HEADER}{asked}"));
+    let ended = |judged: &[String]| {
+        lane.write("parts/0/0.tsv", &format!("{HEADER}{}", judged.concat()));
+        lane.tool(7, "answered --asked 4 parts/selected parts/0 parts/cut")
+    };
+
+    let red = |name: &str| row(name, "red", "1/1");
+    let (code, said) = ended(&["a", "b", "c", "d"].map(red));
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("4 of the 4 casefile(s)"), "{said}");
+    let (code, said) = ended(&[red("a"), row("b", "green", "1/1"), row("c", "none", "1/1")]);
+    assert_eq!(code, Some(0), "half of them have a verdict: {said}");
+
+    // Two slices are one casefile's.
+    let (code, said) = ended(&[row("a", "green", "1/2"), row("a", "red", "2/2")]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("::error title=The mutation rounds judged almost nothing::1 of the 4 "),
+        "{said}"
+    );
+    let (code, said) = ended(&["a", "b", "c", "d"].map(|name| row(name, "none", "1/1")));
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("::error title=The mutation rounds judged nothing::0 of the 4 "),
+        "{said}"
+    );
 }
 
 /// The page read is the newest one a run of main left, with what every run it had not read said

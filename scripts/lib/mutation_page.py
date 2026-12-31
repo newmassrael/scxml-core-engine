@@ -13,6 +13,7 @@
 #   mutation_page.py join --from DIR --corpus FILE [--minutes N] --into DIR \
 #                         --unasked FILE SOURCE...
 #   mutation_page.py missed --unasked FILE --selected DIR
+#   mutation_page.py answered --asked N SOURCE...
 #
 # A ROW says one thing of one casefile, and the page is made of rows as every
 # part of a run leaves them: the selection for what it chose, a round for what it
@@ -516,6 +517,23 @@ def missed(args: argparse.Namespace) -> int:
     return 1 if of_selection else 0
 
 
+def answered(args: argparse.Namespace) -> int:
+    """Whether the rounds of a run judged what they were asked to, whatever they found.
+    A round that could not run turns its job red as a mutant that lives does, so a run
+    in which none could reads like a bad day of the corpus: from 2026-12-28 to 30 five
+    runs of main did, 436 of their 437 red jobs, and each was taken for that."""
+    rows = [row for source in args.sources for path in sorted(Path(source).glob("*.tsv"))
+            for row in rows_in(path)]
+    found = {row.casefile for row in rows if row.verdict in (GREEN, RED)}
+    says = f"{len(found)} of the {args.asked} casefile(s) asked for have a verdict"
+    if 2 * len(found) >= args.asked:
+        print(says)
+        return 0
+    print(f"::error title=The mutation rounds judged {'almost ' if found else ''}nothing::{says}. "
+          "What is broken is the lane and no casefile: any job of a round says why it could not run.")
+    return 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="which casefiles a mutation round judges")
     verbs = parser.add_subparsers(dest="verb", required=True)
@@ -554,9 +572,13 @@ def main() -> int:
     verb.add_argument("--unasked", required=True)
     verb.add_argument("--selected", required=True)
 
+    verb = verbs.add_parser("answered")
+    verb.add_argument("--asked", type=int, required=True)
+    verb.add_argument("sources", nargs="*")
+
     args = parser.parse_args()
     return {"jobs": jobs, "verdict": verdict, "fetch": fetch, "join": join,
-            "missed": missed}[args.verb](args)
+            "missed": missed, "answered": answered}[args.verb](args)
 
 
 if __name__ == "__main__":

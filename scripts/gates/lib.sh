@@ -134,7 +134,14 @@ sce_gate_error() {
 # first and named the constant `EXIT_CANNOT_RUN`; the value is 3 here so the
 # two halves of one gate agree.
 sce_gate_cannot_run() {
+    local why="${1%%$'\n'*}"
     printf '\nERROR gate[%s]: cannot run — %s\n' "$SCE_GATE_SLUG" "$1" >&2
+    # And where a hosted run is read without its logs, for its job is as red as one
+    # that judged. From 2026-12-28 to 30 two lanes of main judged nothing at all, and
+    # their reds were taken for verdicts.
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        printf '::error title=%s judged nothing::%s\n' "$SCE_GATE_SLUG" "${why//%/%25}" >&2
+    fi
     exit 3
 }
 

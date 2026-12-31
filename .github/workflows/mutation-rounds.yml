@@ -754,6 +754,35 @@ jobs:
         if-no-files-found: warn
         overwrite: true
 
+  # Whether the rounds of this run judged what they were asked to. A round that
+  # could not run is as red as one that found something, so this is a job of its
+  # own: red here means that the lane is broken, and nothing of any casefile.
+  answered:
+    name: Did the rounds judge what they were asked
+    needs: [select, rounds]
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.count != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Download what was asked for and what was judged
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-rounds-part-*
+          path: tmp/parts
+
+      - name: Count the verdicts
+        env:
+          ASKED: ${{ needs.select.outputs.count }}
+        run: |
+          set -euo pipefail
+          python3 scripts/lib/mutation_page.py answered --asked "$ASKED" tmp/parts/*/
+
   # The page of the night (docs/adr/0251, D3). A push leaves it the rows of its
   # rounds and no page: the next night reads them.
   page:
