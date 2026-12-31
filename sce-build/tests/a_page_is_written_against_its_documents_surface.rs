@@ -180,6 +180,45 @@ fn the_declaration_types_what_the_machine_publishes_and_nothing_it_keeps() {
     );
 }
 
+/// A decimal is a text to a page (docs/adr/0162, D12): the declaration types it
+/// `string` in an event's payload, in a list and in what the machine publishes,
+/// and the module holds it to the pattern of its canonical text.
+#[test]
+fn a_decimal_is_a_text_to_a_page() {
+    let dir = scratch("decimal");
+    let out = Command::new(sce_codegen_bin())
+        .arg("surface")
+        .arg(repo_root().join("sce-build/tests/fixtures/decimal_machine/decimal_order.scxml"))
+        .arg("--out-dir")
+        .arg(&dir)
+        .output()
+        .expect("run sce-codegen surface");
+    let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap_or_default();
+    let (module, declaration) = (read("decimal_order.mjs"), read("decimal_order.d.mts"));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for member in [
+        "readonly \"unit\": string;",
+        "readonly \"off\": string | null;",
+        "readonly \"extras\": readonly (string)[];",
+        "readonly \"total\": string;",
+        "readonly \"rate\": string;",
+    ] {
+        assert!(
+            declaration.contains(member),
+            "no {member} in the declaration:\n{declaration}"
+        );
+    }
+    assert!(
+        module.contains(r"-?[1-9][0-9]{0,4}\\.[0-9]{2})$"),
+        "the module holds `unit` to no pattern:\n{module}"
+    );
+}
+
 /// Both files carry the header every generated source carries, so
 /// `sce-codegen verify` can say whether they were written from the document as
 /// it stands.

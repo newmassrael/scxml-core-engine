@@ -19,4 +19,5 @@ checks! {
     a_total_past_its_type_is_not_sent,
     a_lifted_record_holds_its_decimals,
     the_data_a_machine_ends_with_holds_canonical_texts,
+    a_published_decimal_is_told_as_its_canonical_text,
 }

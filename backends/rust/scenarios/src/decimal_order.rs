@@ -176,6 +176,37 @@ pub fn the_data_a_machine_ends_with_holds_canonical_texts() {
     );
 }
 
+/// What the machine publishes is told in the form of its saved state, a
+/// canonical text and `null` where a value is absent: what a page reads
+/// (docs/adr/0117, D11), and its host reads each in its own type.
+pub fn a_published_decimal_is_told_as_its_canonical_text() {
+    use crate::integration::static_datamodel::decimal_order_sm::DecimalOrderObserve;
+    use sce_rust_runtime::json::Value as Told;
+    let mut engine = started();
+    let told = |engine: &Engine<Policy>| <Policy as PersistentPolicy>::published(engine);
+    let text = |text: &str| Told::Text(text.to_string());
+    assert_eq!(
+        told(&engine),
+        [
+            ("off".to_string(), Told::Null),
+            ("total".to_string(), text("0.00")),
+            ("rate".to_string(), text("0.000")),
+        ]
+    );
+    place(&mut engine, &an_order());
+    assert_eq!(
+        told(&engine),
+        [
+            ("off".to_string(), text("0.25")),
+            ("total".to_string(), text("7.25")),
+            ("rate".to_string(), text("0.025")),
+        ]
+    );
+    let data = engine.snapshot().data;
+    assert_eq!(data.total.to_string(), "7.25");
+    assert_eq!(data.off.map(|off| off.to_string()).as_deref(), Some("0.25"));
+}
+
 /// The checks, each by its name.
 pub const CHECKS: Checks = Checks::new(
     "the machine whose events carry decimals",
@@ -199,6 +230,10 @@ pub const CHECKS: Checks = Checks::new(
         (
             "the_data_a_machine_ends_with_holds_canonical_texts",
             the_data_a_machine_ends_with_holds_canonical_texts as fn(),
+        ),
+        (
+            "a_published_decimal_is_told_as_its_canonical_text",
+            a_published_decimal_is_told_as_its_canonical_text as fn(),
         ),
     ],
 );

@@ -10,7 +10,7 @@
   computed and sent to this machine with `order.priced`, which holds what
   arrived in `said`, `saidOff` and `rate`. `order.read` reads a text as such
   an answer into `last`, or keeps in `why` where it is none. The machine ends
-  with its total, its reduction and its rate as its data.
+  with its total, its reduction and its rate as its data, and publishes the three.
 
   A delivery whose decimal is spelled any other way than its canonical text is
   refused whole where it is read: none of the content runs, and `errors` counts
@@ -19,7 +19,8 @@
 
   A machine of the Rust lane alone, the lane that serves a decimal:
   tools/codegen/trees/rust-static-datamodel.toml generates it and
-  backends/rust/scenarios/tests/decimal_order.rs drives it.
+  backends/rust/scenarios/tests/decimal_order.rs drives it. A page written
+  against its surface is held to it by backends/rust/browser-node/surface.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="open" datamodel="sce-static" name="decimal_order">
@@ -29,12 +30,12 @@
   <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="LiftRefusal"/>
   <datamodel>
     <data id="unit" sce:type="decimal(7, 2)" expr="0"/>
-    <data id="off" sce:type="optional&lt;decimal(9, 2)&gt;" expr="null"/>
+    <data id="off" sce:type="optional&lt;decimal(9, 2)&gt;" expr="null" sce:direction="out"/>
     <data id="extras" sce:type="uint32" expr="0"/>
-    <data id="total" sce:type="decimal(9, 2)" expr="0"/>
+    <data id="total" sce:type="decimal(9, 2)" expr="0" sce:direction="out"/>
     <data id="said" sce:type="optional&lt;decimal(10, 2)&gt;" expr="null"/>
     <data id="saidOff" sce:type="optional&lt;decimal(9, 2)&gt;" expr="null"/>
-    <data id="rate" sce:type="decimal(5, 3)" expr="0"/>
+    <data id="rate" sce:type="decimal(5, 3)" expr="0" sce:direction="out"/>
     <data id="last" sce:type="optional&lt;record:Priced&gt;" expr="null"/>
     <data id="why" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null"/>
     <data id="errors" sce:type="uint32" expr="0"/>

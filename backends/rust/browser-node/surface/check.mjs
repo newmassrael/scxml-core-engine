@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-// The page surface (docs/adr/0117, D7) held to what it promises, on the surface
-// `sce-codegen surface` wrote for `static_optional`
-// (sce-build/tests/fixtures/static_datamodel/static_optional.scxml):
+// The page surface (docs/adr/0117, D7) held to what it promises, on the surfaces
+// `sce-codegen surface` wrote, in one directory, for `static_optional`
+// (sce-build/tests/fixtures/static_datamodel/static_optional.scxml) and for
+// `decimal_order` (sce-build/tests/fixtures/decimal_machine/decimal_order.scxml),
+// whose decimals a page holds as their canonical texts (docs/adr/0162, D12):
 //
-//   - TypeScript compiles a page that uses it right (`pages/right.mts`) and refuses
-//     one whose every wrong use must not compile (`pages/wrong.mts`): each line
-//     marked `// wrong:` is an error, and nothing else is;
-//   - its module, run under Node, hands the port exactly the JSON text of the
+//   - TypeScript compiles a page that uses them right (`pages/right.mts`) and
+//     refuses one whose every wrong use must not compile (`pages/wrong.mts`): each
+//     line marked `// wrong:` is an error, and nothing else is;
+//   - each module, run under Node, hands the port exactly the JSON text of the
 //     payload of each event it admits, its keys in the order the schema declares
 //     them, and refuses every event a page in JavaScript can hand it wrong, naming
 //     where, before anything reaches the port;
@@ -26,7 +28,6 @@ import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const MACHINE = "static_optional";
 const PAGES = ["right.mts", "wrong.mts"];
 const WRONG = "// wrong:";
 
@@ -44,7 +45,7 @@ function check(holds, what) {
 
 // ── The declaration, by TypeScript ─────────────────────────────────────────────────────────────
 
-/** Each page, compiled beside the declaration: the right one clean, the wrong one wrong only where it says. */
+/** Each page, compiled beside the declarations: the right one clean, the wrong one wrong only where it says. */
 function typeCheck() {
   const ts = createRequire(import.meta.url)(join(typescriptDir, "lib", "typescript.js"));
   const pages = PAGES.map((page) => {
@@ -166,10 +167,54 @@ const REFUSED = [
   ["a value of the enum by its number", { name: "due.set", data: { ...DUE, status: 2 } }, "/data/status"],
 ];
 
-async function runtime() {
-  const surface = await import(pathToFileURL(join(surfaceDir, MACHINE + ".mjs")).href);
-  check(surface.MACHINE === MACHINE, "the module names the machine " + surface.MACHINE);
-  const events = ["due.clear", "due.fallback", "due.read", "due.sent", "due.set", "finish", "relay"];
+const ORDER = { unit: "2.50", quantity: 3, off: null, extras: [] };
+
+/** What the page of each machine may raise, what its module must refuse and what it is told. */
+const SURFACES = [
+  {
+    machine: "static_optional",
+    events: ["due.clear", "due.fallback", "due.read", "due.sent", "due.set", "finish", "relay"],
+    admitted: ADMITTED,
+    refused: REFUSED,
+    snapshot: {
+      configuration: ["tracking"],
+      variables: { due: null, title: "soon", item: { id: 7, due: "3", title: null, status: "open" }, items: [] },
+      truncated: false,
+    },
+    parts: (variables) => [variables.item, variables.items],
+  },
+  {
+    machine: "decimal_order",
+    events: ["order.closed", "order.placed", "order.priced", "order.read"],
+    admitted: [
+      [
+        "a decimal, one that may be absent and a list of them, each its canonical text",
+        { name: "order.placed", data: { extras: ["1.00", "-999.99"], off: "0.25", quantity: 3, unit: "-99999.99" } },
+        ["order.placed", '{"unit":"-99999.99","quantity":3,"off":"0.25","extras":["1.00","-999.99"]}'],
+      ],
+      [
+        "a decimal below one, and one that is absent",
+        { name: "order.placed", data: { ...ORDER, unit: "-0.05" } },
+        ["order.placed", '{"unit":"-0.05","quantity":3,"off":null,"extras":[]}'],
+      ],
+    ],
+    refused: [
+      ["a decimal as a number", { name: "order.placed", data: { ...ORDER, unit: 2.5 } }, "/data/unit"],
+      ["a decimal with a digit left out", { name: "order.placed", data: { ...ORDER, unit: "2.5" } }, "/data/unit"],
+      ["a decimal with one too many", { name: "order.placed", data: { ...ORDER, unit: "2.500" } }, "/data/unit"],
+      ["a zero below zero", { name: "order.placed", data: { ...ORDER, unit: "-0.00" } }, "/data/unit"],
+      ["a decimal past its digits", { name: "order.placed", data: { ...ORDER, unit: "100000.00" } }, "/data/unit"],
+      ["a decimal of a list, short", { name: "order.placed", data: { ...ORDER, extras: ["1.0"] } }, "/data/extras/0"],
+      ["an absent decimal as a text", { name: "order.placed", data: { ...ORDER, off: "" } }, "/data/off"],
+    ],
+    snapshot: { configuration: ["open"], variables: { off: null, total: "7.50", rate: "0.025" }, truncated: false },
+    parts: () => [],
+  },
+];
+
+async function runtime({ machine, events, admitted, refused, snapshot, parts }) {
+  const surface = await import(pathToFileURL(join(surfaceDir, machine + ".mjs")).href);
+  check(surface.MACHINE === machine, "the module names the machine " + surface.MACHINE);
   check(
     JSON.stringify(surface.EVENTS) === JSON.stringify(events),
     "the module takes " + JSON.stringify(surface.EVENTS) + ", not the events the machine takes",
@@ -187,7 +232,7 @@ async function runtime() {
 
   const port = recordingPort();
   const page = surface.bind(port);
-  for (const [what, event, want] of ADMITTED) {
+  for (const [what, event, want] of admitted) {
     const before = port.handed.length;
     let answered;
     try {
@@ -203,7 +248,7 @@ async function runtime() {
       what + ": the port was handed " + JSON.stringify(got) + ", not " + JSON.stringify([want]),
     );
   }
-  for (const [what, event, path] of REFUSED) {
+  for (const [what, event, path] of refused) {
     const before = port.handed.length;
     let raised = false;
     try {
@@ -226,11 +271,6 @@ async function runtime() {
   const seen = [];
   const stop = page.subscribe((snapshot) => seen.push(snapshot));
   check(port.listeners.size === 1, "the subscription of the page is not the port's");
-  const snapshot = {
-    configuration: ["tracking"],
-    variables: { due: null, title: "soon", item: { id: 7, due: "3", title: null, status: "open" }, items: [] },
-    truncated: false,
-  };
   for (const listener of port.listeners) listener(JSON.stringify(snapshot));
   check(seen.length === 1, "the page was told " + seen.length + " snapshots of one");
   check(
@@ -241,8 +281,7 @@ async function runtime() {
     seen.length === 1 &&
       Object.isFrozen(seen[0]) &&
       Object.isFrozen(seen[0].variables) &&
-      Object.isFrozen(seen[0].variables.item) &&
-      Object.isFrozen(seen[0].variables.items),
+      parts(seen[0].variables).every(Object.isFrozen),
     "a page can change the snapshot it was told",
   );
   for (const listener of port.listeners) listener(null);
@@ -252,9 +291,12 @@ async function runtime() {
 }
 
 typeCheck();
-await runtime();
+for (const surface of SURFACES) await runtime(surface);
 for (const failure of failures) console.log("FAIL " + failure);
 console.log(
-  "page surface of " + MACHINE + ": " + (failures.length === 0 ? "every check holds" : failures.length + " failed"),
+  "page surface of " +
+    SURFACES.map(({ machine }) => machine).join(" and ") +
+    ": " +
+    (failures.length === 0 ? "every check holds" : failures.length + " failed"),
 );
 process.exit(failures.length === 0 ? 0 : 1);

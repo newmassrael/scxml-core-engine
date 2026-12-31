@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-// A page that uses the surface of `static_optional` wrong (docs/adr/0117, D7): it must not
-// compile. Each line marked as wrong is one use a page could get wrong, and TypeScript must
+// A page that uses the surface of `static_optional` wrong (docs/adr/0117, D7), and that of
+// `decimal_order` (docs/adr/0162, D12): it must not compile. Each line marked as wrong is one use a page could get wrong, and TypeScript must
 // report an error on it and on no other line, so a declaration that let one through, or that
 // refused this page for another reason, fails the check (`../check.mjs`). Each wrong line
 // differs from a line of `right.mts` in the one place it names.
 
 import { bind, type MachinePort, type StateId } from "./static_optional.mjs";
+import { bind as bindOrder } from "./decimal_order.mjs";
 
 declare const port: MachinePort;
 const surface = bind(port);
@@ -25,5 +26,9 @@ void surface.raise({ name: "due.sent", data: { id: 1, due: null, title: null, st
 surface.subscribe((snapshot) => { if (snapshot) { const days: number = snapshot.variables.days; void days; } }); // wrong: a 64-bit integer read as a number
 surface.subscribe((snapshot) => { if (snapshot) void snapshot.variables.huge; }); // wrong: a variable the machine keeps to itself
 surface.subscribe((snapshot) => { void snapshot.truncated; }); // wrong: a machine that may be over, read as one that runs
+const orders = bindOrder({ raise: () => {}, subscribe: () => () => {} });
+void orders.raise({ name: "order.placed", data: { unit: 2.5, quantity: 3, off: null, extras: [] } }); // wrong: a decimal as a number, not its canonical text
+void orders.raise({ name: "order.placed", data: { unit: "2.50", quantity: 3, off: null, extras: [1] } }); // wrong: a decimal of a list as a number
+orders.subscribe((snapshot) => { if (snapshot) { const total: number = snapshot.variables.total; void total; } }); // wrong: a decimal read as a number
 const waiting: StateId = "waiting"; // wrong: a state the machine does not have
 void waiting;

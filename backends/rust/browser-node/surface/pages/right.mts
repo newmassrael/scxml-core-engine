@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-// A page that uses the surface of `static_optional` right (docs/adr/0117, D7): it must
-// compile, with every check TypeScript makes under `strict`. Its twin, `wrong.mts`, must not.
+// A page that uses the surface of `static_optional` right (docs/adr/0117, D7), and that of
+// `decimal_order`, whose decimals are texts to it (docs/adr/0162, D12): it must compile, with
+// every check TypeScript makes under `strict`. Its twin, `wrong.mts`, must not.
 
 import {
   bind,
@@ -15,6 +16,7 @@ import {
   type Snapshot,
   type StateId,
 } from "./static_optional.mjs";
+import { bind as bindOrder, type Payloads, type Snapshot as OrderSnapshot } from "./decimal_order.mjs";
 
 const port: MachinePort = {
   raise: (name: EventName, data: string | null) => {
@@ -69,4 +71,14 @@ try {
   }
 }
 
-void [raised, names, machine];
+const order: Payloads["order.placed"] = { unit: "2.50", quantity: 3, off: null, extras: ["1.00", "0.05"] };
+const orders = bindOrder({ raise: () => {}, subscribe: () => () => {} });
+const placed: Promise<void> = orders.raise({ name: "order.placed", data: order });
+orders.subscribe((snapshot: OrderSnapshot | null) => {
+  if (snapshot === null) return;
+  const total: string = snapshot.variables.total;
+  const off: string | null = snapshot.variables.off;
+  void [total, off];
+});
+
+void [raised, names, machine, placed];

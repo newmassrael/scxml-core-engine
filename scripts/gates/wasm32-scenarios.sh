@@ -306,6 +306,7 @@ part_surface() {
     surface_dir="$(mktemp -d)"
     sce_gate_on_exit "rm -rf '$surface_dir'"
     page_surface "$SURFACE_DOCUMENT" "$surface_dir" "whose surface a page is written against"
+    page_surface "sce-build/tests/fixtures/decimal_machine/decimal_order.scxml" "$surface_dir" "whose decimals a page holds as texts"
     node "$SURFACE_RUNNER" "$surface_dir" "$typescript_package" \
         || sce_gate_fail "the page surface failed: a page that uses it right did not compile, a wrong use compiled, or its module admitted or refused what it must not (each is printed above)"
 }
