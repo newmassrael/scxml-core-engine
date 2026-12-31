@@ -5,7 +5,7 @@
 //! replays one, which every backend would have to replay, so what it answers is
 //! written in this crate, each check a function that panics with what differed,
 //! as a replay does. A table names them ([`Checks`]): a test target runs each as
-//! a test of its name ([`checks!`](crate::checks!)), and the wasm32 module runs
+//! a test of its name (`tests/checks/mod.rs`), and the wasm32 module runs
 //! each by its name under the hosts that replay the scenarios (`wasm/run.mjs`,
 //! `wasm/page.html`), in an instance of its own.
 
@@ -63,25 +63,4 @@ pub fn run(name: &str) {
         .find_map(|table| table.check(name))
         .unwrap_or_else(|| panic!("`{name}` is not a check of any table"));
     check();
-}
-
-/// A test of each check of the table `$table`, by its name, and one that the
-/// table names every check that is a test here, and no other.
-#[macro_export]
-macro_rules! checks {
-    ($table:expr; $($name:ident),* $(,)?) => {
-        $(
-            #[test]
-            fn $name() {
-                $table.run(stringify!($name));
-            }
-        )*
-
-        /// The wasm32 module runs a check by its name in the library's table:
-        /// the table names every check that is a test here, and no other.
-        #[test]
-        fn the_table_names_every_check() {
-            assert_eq!($table.names(), [$(stringify!($name)),*]);
-        }
-    };
 }

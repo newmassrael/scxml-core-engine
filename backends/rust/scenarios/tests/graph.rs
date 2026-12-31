@@ -30,7 +30,10 @@
 //   search writes (docs/adr/0151, D9), built again once the statement has
 //   written them.
 
-use sce_rust_scenarios::{checks, graph};
+#[macro_use]
+mod checks;
+
+use sce_rust_scenarios::graph;
 
 checks! {
     graph::CHECKS;

@@ -45,6 +45,9 @@
 // (`sce_rust_scenarios::pages`), so that the wasm32 module holds it to the same; here
 // each check is a test of its name, in the module `by_requests`.
 
+#[macro_use]
+mod checks;
+
 use std::mem::MaybeUninit;
 
 use sce_rust_runtime::json::Value;
@@ -662,7 +665,7 @@ mod by_pages {
 
 /// docs/adr/0194, D7: the machines that answer the requests for the pages of a view.
 mod by_requests {
-    use sce_rust_scenarios::{checks, pages};
+    use sce_rust_scenarios::pages;
 
     checks! {
         pages::CHECKS;
