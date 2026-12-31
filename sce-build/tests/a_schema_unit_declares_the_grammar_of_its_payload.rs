@@ -281,6 +281,45 @@ fn payload_schema_prints_the_grammar_no_unit_declares() {
     assert!(gbnf.is_ascii() && !gbnf.contains("source-hash"), "{gbnf}");
 }
 
+/// A decimal is a text of its digits (docs/adr/0162, D9): its unit, which Rust
+/// alone writes, declares the pattern `payload-schema` prints, holds each
+/// field in the decimal its type names, present, absent or in a list, and
+/// states the longest payload of them; the grammar has one rule for the type.
+#[test]
+fn a_schema_of_a_decimal_declares_the_pattern_of_its_text() {
+    let document =
+        repo_root().join("sce-build/tests/fixtures/decimal_machine/decimal_order_placed.scxml");
+    let json_schema = printed(&[], &document, &[]);
+    assert!(
+        json_schema.contains(concat!(
+            r#""off":{"anyOf":[{"type":"string","pattern":"#,
+            r#""^(0\\.00|-?0\\.(0[1-9]|[1-9][0-9])|-?[1-9][0-9]{0,6}\\.[0-9]{2})$"},"#,
+            r#"{"type":"null"}]}"#,
+        )),
+        "{json_schema}"
+    );
+    let unit = generated(&document, "rust");
+    assert_eq!(
+        literal_after(&unit, "pub const JSON_SCHEMA: &str = \""),
+        json_schema
+    );
+    // `{"unit":"-99999.99","quantity":255,"off":"-9999999.99","extras":[…]}`:
+    // 8 + 11, 12 + 3, 7 + 13 and 10 + 4 + 3 * 9 bytes, and the brace that ends it.
+    assert!(unit.contains("pub const DATA_MAX_LEN: u64 = 96;"), "{unit}");
+    let held: String = unit.split_whitespace().collect();
+    for field in [
+        "pubunit:::sce_forge_runtime::portable::decimal::Decimal32<7,2>",
+        "Decimal32<9,2>>",
+        "Decimal32<5,2>,3",
+    ] {
+        assert!(held.contains(field), "{field}: {unit}");
+    }
+    let gbnf = printed(&[], &document, &["--format", "gbnf"]);
+    for rule in ["decimal-7-2 ::= ", "decimal-9-2 ::= ", "decimal-5-2 ::= "] {
+        assert!(gbnf.contains(rule), "{rule}: {gbnf}");
+    }
+}
+
 /// A bound a build moves (`--limit`) moves in both texts, as it moves the
 /// unit's buffers: `record_edit`'s `text` is `shared_typed_text`, 32 bytes as
 /// written.

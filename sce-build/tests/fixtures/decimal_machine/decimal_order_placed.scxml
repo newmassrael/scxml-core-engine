@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- What decimal_order is asked the price of: a decimal, one that may be absent and a
+     list of them. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="decimal_order_placed"
+       sce:event-name="order.placed">
+  <datamodel>
+    <data id="unit" sce:type="decimal(7, 2)" sce:direction="in"/>
+    <data id="quantity" sce:type="uint8" sce:direction="in"/>
+    <data id="off" sce:type="optional&lt;decimal(9, 2)>" sce:direction="in"/>
+    <data id="extras" sce:type="list&lt;decimal(5, 2)>[3]" sce:direction="in"/>
+  </datamodel>
+</scxml>

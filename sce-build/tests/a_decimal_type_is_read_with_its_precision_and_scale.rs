@@ -21,9 +21,12 @@
 //!   serves it place by place, a place not lowered yet is refused by name
 //!   naming the order of work. The Interpreter and the TTCN-3 export refuse it
 //!   by name.
-//! * A variable of a statechart is one of the places Rust serves: it is held
-//!   in the type its parameters name, and an absent one beside it. What the
-//!   machine sends of one is not served yet.
+//! * A variable of a statechart and a field of an event schema are places Rust
+//!   serves: each is held in the type its parameters name, and an absent one
+//!   beside it.
+//! * What a machine sends in a decimal field is held to the field's type where
+//!   the document is read: no text, no value of a type that would be rounded or
+//!   that has more integer digits.
 //! * `sce:scale` and `sce:offset` on a decimal are refused, and
 //!   `sce:quantity` is read.
 
@@ -247,36 +250,58 @@ fn every_lane_but_rust_refuses_a_decimal_by_name() {
     let schema = schema_with("decimal(9, 2)", "");
     for lang in Language::ALL {
         let name = lang.canonical_name();
-        let (ok, out) = run(
-            &["generate", "-l", name],
-            &[("payment.scxml", &schema)],
-            "payment.scxml",
-        );
-        assert!(!ok, "{name} generated a decimal:\n{out}");
-        assert!(
-            out.contains("generate/unsupported-feature"),
-            "{name}: {out}"
-        );
-        assert!(
-            out.contains("the field 'amount'") && out.contains("decimal(9, 2)"),
-            "{name}: {out}"
-        );
-        if DECIMAL_BACKENDS.contains(lang) {
-            // Rust serves a decimal place by place, and lowers none yet.
+        for (document, place) in [
+            (schema.as_str(), "the field 'amount'"),
+            (LEDGER_CODEC, "the entry 'amount'"),
+        ] {
+            let (ok, out) = run(
+                &["generate", "-l", name],
+                &[("payment.scxml", document)],
+                "payment.scxml",
+            );
+            let serves = DECIMAL_BACKENDS.contains(lang);
+            if serves && document == schema {
+                assert!(ok, "{name} serves a decimal field: {out}");
+                continue;
+            }
+            assert!(!ok, "{name} generated a decimal:\n{out}");
             assert!(
-                out.contains("docs/adr/0162, Order of work"),
+                out.contains("generate/unsupported-feature"),
                 "{name}: {out}"
             );
-        } else {
             assert!(
-                out.contains(&format!("the {name} backend does not serve one"))
-                    && out.contains("the lanes that serve one are rust")
-                    && out.contains("docs/adr/0162, D12"),
+                out.contains(place) && out.contains("decimal(9, 2)"),
                 "{name}: {out}"
             );
+            if serves {
+                // Rust serves a decimal place by place, and a codec's entry waits
+                // for its step.
+                assert!(
+                    out.contains("docs/adr/0162, Order of work"),
+                    "{name}: {out}"
+                );
+            } else {
+                assert!(
+                    out.contains(&format!("the {name} backend does not serve one"))
+                        && out.contains("the lanes that serve one are rust")
+                        && out.contains("docs/adr/0162, D12"),
+                    "{name}: {out}"
+                );
+            }
         }
     }
 }
+
+/// A CBOR codec whose one entry holds a decimal.
+const LEDGER_CODEC: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="payment" version="1.0">
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="amount" sce:type="decimal(9, 2)" sce:key="0" sce:direction="out"/>
+  </datamodel>
+</scxml>
+"#;
 
 /// A `datamodel="sce-static"` machine `ledger` that declares `variables` and
 /// runs `block` where the event `counted` is taken.
@@ -351,55 +376,133 @@ fn a_statechart_holds_a_decimal_on_rust_alone() {
     }
 }
 
-/// The machine `backends/rust/scenarios/src/decimal.rs` drives generates for
-/// Rust: a rounding by a named mode, a division whose divisor an event hands
-/// it, a comparison in a condition, and the saved text of each variable.
+/// The machines `backends/rust/scenarios` drives generate for Rust: the till,
+/// with a rounding by a named mode, a division whose divisor an event hands
+/// it, a comparison in a condition and the saved text of each variable; and the
+/// order, which reads decimals from its payloads and a lifted text and writes
+/// them in what it sends and ends with.
 #[test]
-fn the_till_of_the_scenarios_is_generated_for_rust() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/decimal_machine/decimal_till.scxml");
+fn the_machines_of_the_scenarios_are_generated_for_rust() {
+    for (machine, called) in [
+        (
+            "decimal_till",
+            ["rounding_product", "rounding_quotient"].as_slice(),
+        ),
+        ("decimal_order", [".decimal::<", ".to_string())"].as_slice()),
+    ] {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/decimal_machine")
+            .join(format!("{machine}.scxml"));
+        let out_dir = tempdir().expect("tempdir");
+        let out = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+            .arg("--workspace-root")
+            .arg(repo_root())
+            .args(["generate", "--with-imports", "-l", "rust"])
+            .arg(&fixture)
+            .arg("-o")
+            .arg(out_dir.path())
+            .output()
+            .expect("invoke sce-codegen");
+        assert!(
+            out.status.success(),
+            "{machine}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let unit = std::fs::read_to_string(out_dir.path().join(format!("{machine}_sm.rs")))
+            .expect("the machine's unit");
+        for called in called {
+            assert!(unit.contains(called), "{called}: {unit}");
+        }
+    }
+}
+
+/// The Rust of a machine that sends `expr` as the field `amount` of the event
+/// `payment.made`, whose schema types it `field`, beside variables of three
+/// decimals, none of them `decimal(9, 2)`, of an integer and of a real; or what
+/// refused it.
+fn sent(field: &str, expr: &str) -> Result<String, String> {
+    let machine = ledger(
+        r#"<data id="small" sce:type="decimal(5, 2)" expr="0"/>
+    <data id="fine" sce:type="decimal(9, 3)" expr="0"/>
+    <data id="share" sce:type="optional&lt;decimal(8, 2)&gt;" expr="null"/>
+    <data id="count" sce:type="uint8" expr="0"/>
+    <data id="near" sce:type="float64" expr="0"/>"#,
+        &format!(
+            r##"<send event="payment.made" target="#_internal"><param name="amount" expr="{expr}"/></send>"##
+        ),
+    )
+    .replace(
+        "  <datamodel>",
+        "  <sce:import kind=\"event-schema\" src=\"payment.scxml\" as=\"Payment\"/>\n  <datamodel>",
+    );
+    let schema = schema_with(field, "");
+    let dir = tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("ledger.scxml"), machine).expect("write a document");
+    std::fs::write(dir.path().join("payment.scxml"), schema).expect("write a document");
     let out_dir = tempdir().expect("tempdir");
     let out = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
         .arg("--workspace-root")
         .arg(repo_root())
-        .args(["generate", "--with-imports", "-l", "rust"])
-        .arg(&fixture)
+        .args(["--error-format=json", "generate", "-l", "rust"])
+        .arg(dir.path().join("ledger.scxml"))
         .arg("-o")
         .arg(out_dir.path())
         .output()
         .expect("invoke sce-codegen");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let machine = std::fs::read_to_string(out_dir.path().join("decimal_till_sm.rs"))
-        .expect("the machine's unit");
-    for called in ["rounding_product", "rounding_quotient"] {
-        assert!(machine.contains(called), "{called}: {machine}");
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+    }
+    Ok(std::fs::read_to_string(out_dir.path().join("ledger_sm.rs")).expect("the machine's unit"))
+}
+
+/// What a machine sends in a field of a decimal is brought to the field's type
+/// and written as a text (docs/adr/0162, D9): a decimal of fewer digits, an
+/// integer, a literal read from its text and an optional value in an optional
+/// field.
+#[test]
+fn a_decimal_a_machine_sends_is_written_in_the_type_of_its_field() {
+    let optional = "optional&lt;decimal(9, 2)&gt;";
+    for (field, expr) in [
+        ("decimal(9, 2)", "small"),
+        ("decimal(9, 2)", "count"),
+        ("decimal(9, 2)", "2.5"),
+        ("decimal(9, 2)", "share ?? 0"),
+        (optional, "share"),
+        (optional, "small"),
+        (optional, "2.5"),
+    ] {
+        let machine =
+            sent(field, expr).unwrap_or_else(|said| panic!("`{expr}` in `{field}`: {said}"));
+        let machine: String = machine.split_whitespace().collect();
+        assert!(
+            machine.contains("Decimal32<9,2>") && machine.contains(").to_string())"),
+            "`{expr}` in `{field}`: {machine}"
+        );
     }
 }
 
-/// A decimal in a `<param>` crosses as its canonical text, whose writer lands
-/// with the payload's (docs/adr/0162, "Order of work", step 5): until then it
-/// is refused by name, present or optional.
+/// What the field of a decimal cannot hold is refused where the document is
+/// read: a text, a real, a value of more fraction digits, one of more integer
+/// digits, and one that may be absent where the field may not be.
 #[test]
-fn a_decimal_a_machine_sends_is_refused_by_name() {
-    for ty in ["decimal(9, 2)", "optional&lt;decimal(9, 2)&gt;"] {
-        let document = ledger(
-            &format!(r#"<data id="amount" sce:type="{ty}" expr="0"/>"#),
-            r##"<send event="told" target="#_internal"><param name="amount" expr="amount"/></send>"##,
-        );
-        let (ok, out) = run(
-            &["generate", "-l", "rust"],
-            &[("ledger.scxml", &document)],
-            "ledger.scxml",
-        );
-        assert!(!ok, "a decimal is sent:\n{out}");
-        assert!(
-            out.contains("decimal(9, 2)") && out.contains("docs/adr/0162, Order of work"),
-            "{ty}: {out}"
-        );
+fn a_value_the_field_of_a_decimal_cannot_hold_is_refused() {
+    for (field, expr, says) in [
+        ("decimal(9, 2)", "'2.50'", "decimal(9, 2)"),
+        (
+            "decimal(9, 2)",
+            "near",
+            "a real where decimal(9, 2) is declared would be rounded",
+        ),
+        ("decimal(9, 2)", "2.505", "2.505"),
+        ("decimal(9, 2)", "fine", "decimal(9, 3)"),
+        ("decimal(4, 2)", "small", "more digits before the point"),
+        ("decimal(4, 2)", "count", "more digits before the point"),
+        ("decimal(9, 2)", "share", "optional"),
+    ] {
+        match sent(field, expr) {
+            Ok(machine) => panic!("`{expr}` is sent in `{field}`:\n{machine}"),
+            Err(said) => assert!(said.contains(says), "`{expr}` in `{field}`: {said}"),
+        }
     }
 }
 

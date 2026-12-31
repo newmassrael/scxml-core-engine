@@ -266,16 +266,25 @@ arguments = [
 place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
-# docs/adr/0162, D12: a machine that computes with decimals, a lane only Rust
-# serves (every other lane refuses the type by name), so a generation of its
-# own apart from the static_datamodel fixtures every backend generates;
-# backends/rust/scenarios/src/decimal.rs holds what it answers, which
-# backends/rust/scenarios/tests/decimal.rs runs natively and the wasm32 module
-# runs under its hosts.
+# docs/adr/0162, D12: a machine that computes with decimals and one whose events
+# carry them, a lane only Rust serves (every other lane refuses the type by
+# name), so a generation of each apart from the static_datamodel fixtures every
+# backend generates; backends/rust/scenarios/src/decimal.rs and decimal_order.rs
+# hold what they answer, which backends/rust/scenarios/tests/decimal.rs and
+# decimal_order.rs run natively and the wasm32 module runs under its hosts.
 [[generation]]
 arguments = [
     "generate", "--with-imports",
     "sce-build/tests/fixtures/decimal_machine/decimal_till.scxml",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/scenarios/src/integration/static_datamodel"
+keep = ["*.rs"]
+
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/decimal_machine/decimal_order.scxml",
     "-l", "rust", "-o", "{out}",
 ]
 place = "backends/rust/scenarios/src/integration/static_datamodel"

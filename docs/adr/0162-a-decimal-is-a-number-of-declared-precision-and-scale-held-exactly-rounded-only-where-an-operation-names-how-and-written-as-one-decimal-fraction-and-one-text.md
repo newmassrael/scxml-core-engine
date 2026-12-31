@@ -5,7 +5,8 @@
 - Built: steps 2 to 4 of "Order of work" (the type in the grammar, its sizes, the forge AST export, every match
   over the type and every lane's refusal by name; the crate `sce-decimal` with its Verus proof, the build's rule of
   result types and its exhaustive test; the expressions, and a Rust algorithm and statechart that hold decimals and
-  hand them to each other); steps 5 to 11 are not. No model of it has been run.
+  hand them to each other), and of step 5 the payload schema and its GBNF form, the payload, `<param>` and
+  `<donedata>`; the rest of step 5 and steps 6 to 11 are not. No model of it has been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -1042,6 +1043,15 @@ Each a reading of the record where it left the form open; none changes what a de
    another number has nothing to cut there. A fraction whose integer part is zero is one alternative for each position
    of its first digit that is not zero, which is what leaves `-0.00` out with no lookaround. In a GBNF grammar the text
    is one rule for each type, `decimal-P-S`.
+2. **A value a machine sends is held to the field's type where the document is read** (D10), by the rule of a store into
+   a variable of that type (D5) but for its run-time check: a `<param>` has no failure of its own beyond its
+   expression's, so a value whose type has more integer digits than the field is refused, and the repair the refusal
+   names, a variable of the field's type, is where the check runs. A literal is read from its text, a text is no
+   decimal, and the text that crosses is written at the field's scale. A pair no schema types, a `<donedata>`'s among
+   them, crosses in its value's own type.
+3. **A `record:R` variable built where it is declared gives no decimal**: a `<sce:set>` writes a field of one entry,
+   and a decimal is no entry (an entry is what the lanes with no decimal hold). `optional<record:R>` holds such a
+   record, written whole by a lift, and its decimals are read as any field is.
 
 ## Sources
 

@@ -932,16 +932,21 @@ impl InferredType {
     /// document two values. A byte string is carried exactly too, as its
     /// byte-exact Latin-1 text (docs/adr/0005, decision 2), each backend spelling
     /// the text its own way ([`StaticTarget::wire_bytes`]) and refusing by name
-    /// until it does. A list and a record have no such spelling yet. A literal no
+    /// until it does. A decimal is its canonical text, a JSON string as a wide
+    /// integer's digits are (docs/adr/0162, D9), on a backend that holds one. A
+    /// list and a record have no such spelling yet. A literal no
     /// context typed is the narrowest it can be (`int32`, `float64`) rather than
     /// the widest ([`Self::to_sce_type`]'s choice).
     ///
     /// [`StaticTarget::wire_bytes`]: crate::forge::static_lowering::StaticTarget::wire_bytes
     pub fn wire_param_slot(self) -> Option<InferredType> {
         match self {
-            Self::Bool | Self::Str | Self::Bytes | Self::Float { .. } | Self::Int { .. } => {
-                Some(self)
-            }
+            Self::Bool
+            | Self::Str
+            | Self::Bytes
+            | Self::Float { .. }
+            | Self::Int { .. }
+            | Self::Decimal(_) => Some(self),
             Self::UntypedInt => Some(Self::Int {
                 signed: true,
                 bits: 32,

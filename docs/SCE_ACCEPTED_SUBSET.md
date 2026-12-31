@@ -3256,7 +3256,8 @@ and held to its place by its value: `2.505` where `decimal(9, 2)` is declared is
 `expression/literal-out-of-range`, and one with an exponent is a real. Rust
 lowers these in the body of an algorithm that is not evaluated at build and in
 the expressions of a `sce-static` statechart that holds one (§2.15, "A decimal
-variable"); every other place, and every other lane, refuses a decimal by name.
+variable"), and holds one in the payload of an event schema; every other place,
+and every other lane, refuses a decimal by name.
 
 A `<sce:const>` of an algorithm may be a decimal, its `init=` an expression over
 literals and the rounding modes. The build folds it by the arithmetic the runtime
@@ -6327,7 +6328,8 @@ crosses twice, as the text a form or a
 host's `params` carries and as a JSON value in `_event.data`, and both are
 rendered from one typed value: a bool is `true` / `false` and a JSON boolean, a
 string is itself and a JSON string, an integer is its decimal digits and a JSON
-number (a 64-bit one a JSON string of them, below), a real is its decimal spelling
+number (a 64-bit one a JSON string of them, below), a decimal is its canonical
+text and a JSON string of it (below), a real is its decimal spelling
 and a JSON number. ⚠ The text of a real
 is the backend's own spelling, and the two differ where one writes an exponent
 (Kotlin `1.0E-5`, Rust `0.00001`): the wire helpers every `<param>` already
@@ -6359,7 +6361,24 @@ the machine as it was sent. The Interpreter's data model holds an
 integer only where a Number holds it exactly, so a value past 2^53 - 1 is a value
 inside the expressions that compute with it there (a remainder, a comparison) and
 not one a variable keeps; `scenarios/static_wire_wide.json` holds the rest on every
-engine. An enum value is admitted as the name
+engine.
+
+**A decimal.** A `decimal(P, S)` crosses as its canonical text, a JSON string
+(`"2.50"` of a `decimal(9, 2)`), on Rust, the lane that holds one (docs/adr/0162,
+D9): a minus sign for a value below zero, the integer digits with no leading
+zero, and every one of the `S` digits after the point. A payload's field, present,
+optional or an element of a list, is read from that text alone: another spelling
+of the number (`"2.5"`, `"+2.50"`, `"-0.00"`), a JSON number and a value past the
+type refuse the delivery, as a field of another type does. A `<param>` whose
+schema the document imports is held to the field's type where the document is
+read: a value of more fraction digits is refused as a store of it is
+(`expression/decimal-rounding-undeclared`), one whose type has more integer digits
+than the field is refused (assign it to a variable of the field's type first,
+where one past it raises `error.execution`), a literal is read from its text, and
+what crosses is the text at the field's scale. Without a schema the text is the
+value's own type's.
+
+An enum value is admitted as the name
 its enum document declares for it, a string and as a saved state holds one — a
 variable declared `enum:<alias>`, a field of a record variable, an
 `<alias>.<variant>`, or a conditional of two of them — written through the
@@ -6917,13 +6936,16 @@ state, whose reader takes no other spelling and no JSON number. A call of an
 algorithm hands it a decimal, present or absent, by any expression of one, and
 takes one back, as it is (State an algorithm takes and gives back, below); on a
 lane that holds no decimal the call of an algorithm that declares one, in its
-signature or a local, is refused by name. A list, a map or a record that holds a
-decimal, a payload's field, and a `<param>` or a `<donedata>` of one are refused
-by name until their steps of that record land.
-`a_statechart_holds_a_decimal_on_rust_alone` and
-`a_statechart_calls_an_algorithm_of_a_decimal_on_rust_alone` hold every lane to it, and
+signature or a local, is refused by name. A decimal crosses in a payload, a
+`<param>` and a `<donedata>` as its canonical text ("A decimal", under
+"Params", below), and a record that holds one is held by an `optional<record:R>`
+variable, which a lift writes whole. A list or a map of decimals, and a
+`record:R` built where it is declared of an `R` that holds one, are refused by
+name. `a_statechart_holds_a_decimal_on_rust_alone` and
+`a_statechart_calls_an_algorithm_of_a_decimal_on_rust_alone` hold every lane to it,
 `backends/rust/scenarios/tests/decimal.rs` runs a machine that computes with
-them.
+them, and `backends/rust/scenarios/tests/decimal_order.rs` one whose events
+carry them.
 
 **Optional variables** (docs/adr/0055). `sce:type="optional<T>"` (in XML
 `optional&lt;T&gt;`) declares a variable that is either absent or a value of `T`:

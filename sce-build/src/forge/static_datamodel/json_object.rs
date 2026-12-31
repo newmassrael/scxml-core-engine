@@ -19,7 +19,7 @@ use crate::forge::error::{ExprError, ForgeError, GenerateError, Located};
 use crate::forge::expr::Expected;
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::types::{InferredType, TypeCtx};
-use crate::forge::value_path::{scope_at, variable_place, walk, Place, Step};
+use crate::forge::value_path::{scope_at, variable_place, Place};
 use crate::forge::value_type::{fits, json_object_places, JsonObjectType, ValueType, JSON_OBJECT};
 use crate::model::{Action, Variable};
 
@@ -154,11 +154,11 @@ impl Judge<'_> {
             }
             None => ty.describe(),
         };
-        Err(self.json_object_misfit(&to.ty, got, written, spelling))
+        Err(self.misfit(&to.ty, got, written, spelling))
     }
 
     /// The refusal of `written`, a value of `got`, where `expected` is.
-    fn json_object_misfit(
+    pub(super) fn misfit(
         &self,
         expected: &ValueType,
         got: String,
@@ -240,26 +240,12 @@ impl Judge<'_> {
         if action.event.is_empty() || param.name.is_empty() || param.written.trim().is_empty() {
             return Ok(false);
         }
-        let Some(field) = self
-            .lift_schemas
-            .iter()
-            .find(|(_, schema)| schema.event_name == action.event)
-            .and_then(|(alias, _)| {
-                let root = Place::of(ValueType::Record {
-                    alias: alias.clone(),
-                });
-                walk(
-                    Some(&self.scope.type_scope),
-                    &root,
-                    &[Step::Field(param.name)],
-                )
-            })
-        else {
+        let Some((_, field)) = self.declared_field(&action.event, param.name) else {
             return Ok(false);
         };
         if param.is_static_literal {
             return match field.ty.json_object() {
-                Some(_) => Err(self.json_object_misfit(
+                Some(_) => Err(self.misfit(
                     &field.ty,
                     InferredType::Str.describe(),
                     param.written,

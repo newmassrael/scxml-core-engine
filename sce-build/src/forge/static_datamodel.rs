@@ -26,6 +26,7 @@ use crate::forge::types::{InferredType, TypeCtx};
 use crate::model::{Action, Datamodel, DoneDataParam, Invoke, Param, SCXMLModel, Variable};
 use crate::scxml_semantic::ScxmlSemanticError;
 
+mod decimal;
 mod graph;
 mod json_object;
 mod origin_stores;
@@ -6935,26 +6936,6 @@ impl<'a> Judge<'a> {
                 ))
             }
         }
-        // A decimal, present or not, crosses as its canonical text, whose writer
-        // and reader land with the payload's (docs/adr/0162, "Order of work",
-        // step 5).
-        let decimal = match ty {
-            InferredType::Decimal(decimal)
-            | InferredType::Optional(crate::forge::types::OptionalElem::Number(
-                crate::forge::quantity::NumericBaseType::Decimal(decimal),
-            )) => Some(decimal),
-            _ => None,
-        };
-        if let Some(decimal) = decimal {
-            return Err(self.rule_at(
-                construct,
-                &crate::forge::value_type::decimal_unlowered(&decimal.to_string()),
-                line,
-                col,
-                state,
-                written,
-            ));
-        }
         // An optional value crosses as JSON, `null` when absent and its value
         // when present; a carrier that is text alone has no spelling for an
         // absent one (docs/adr/0055, section 4).
@@ -7000,9 +6981,10 @@ impl<'a> Judge<'a> {
                     "{what} crosses as text and as a JSON value, which every \
                      backend spells alike for a bool, a string, a byte string (as its \
                      Latin-1 text), an integer (a 64-bit one as the text of its digits), a \
-                     real, and an enum value held by a variable or by a field of a record \
-                     variable (as the name its enum declares); a list, a record and an enum \
-                     value of a loop's item have no such spelling yet"
+                     decimal (as its canonical text), a real, and an enum value held by a \
+                     variable or by a field of a record variable (as the name its enum \
+                     declares); a list, a record and an enum value of a loop's item have no \
+                     such spelling yet"
                 ),
                 line,
                 col,
@@ -7273,6 +7255,33 @@ impl<'a> Judge<'a> {
         Ok(())
     }
 
+    /// The field `name` of the schema this document imports for `event`, as the
+    /// schema declares it and typed in the scope of the schema's own document,
+    /// with that schema. `None` for an event no imported schema declares, and
+    /// for a name its schema has no field of.
+    fn declared_field(
+        &self,
+        event: &str,
+        name: &str,
+    ) -> Option<(
+        &crate::forge::model::EventSchemaModel,
+        crate::forge::value_path::Place,
+    )> {
+        use crate::forge::value_path::{walk, Place, Step};
+        if event.is_empty() || name.is_empty() {
+            return None;
+        }
+        let (alias, schema) = self
+            .lift_schemas
+            .iter()
+            .find(|(_, schema)| schema.event_name == event)?;
+        let whole = Place::of(crate::forge::value_type::ValueType::Record {
+            alias: alias.clone(),
+        });
+        let field = walk(Some(&self.scope.type_scope), &whole, &[Step::Field(name)])?;
+        Some((schema, field))
+    }
+
     /// A `<param>` of a `<send>` that gives a field of a composed type, a list,
     /// a record or a union or an optional one, of the schema this document
     /// imports for the event (docs/adr/0086, section 5.2): it names a place
@@ -7296,7 +7305,7 @@ impl<'a> Judge<'a> {
         param: &WireParam<'_>,
         state: &str,
     ) -> Result<bool, Located<ForgeError>> {
-        use crate::forge::value_path::{scope_at, walk, Place, Step};
+        use crate::forge::value_path::scope_at;
         let written = param.written;
         if action.event.is_empty()
             || param.is_static_literal
@@ -7306,18 +7315,8 @@ impl<'a> Judge<'a> {
             return Ok(false);
         }
         let base = &self.scope.type_scope;
-        // The field as the schema declares it, typed in the scope of the
-        // schema's own document.
         let Some((schema, field)) = self
-            .lift_schemas
-            .iter()
-            .find(|(_, schema)| schema.event_name == action.event)
-            .and_then(|(alias, schema)| {
-                let root = Place::of(crate::forge::value_type::ValueType::Record {
-                    alias: alias.clone(),
-                });
-                walk(Some(base), &root, &[Step::Field(param.name)]).map(|field| (schema, field))
-            })
+            .declared_field(&action.event, param.name)
             .filter(|(_, field)| field.is_composed())
         else {
             return Ok(false);
@@ -7433,7 +7432,7 @@ impl<'a> Judge<'a> {
         param: &WireParam<'_>,
         state: &str,
     ) -> Result<(), Located<ForgeError>> {
-        use crate::forge::value_path::{scope_at, walk, Place, Step};
+        use crate::forge::value_path::scope_at;
         use crate::forge::value_type::ValueType;
         let written = param.written;
         if action.event.is_empty() || param.name.is_empty() || written.trim().is_empty() {
@@ -7450,15 +7449,7 @@ impl<'a> Judge<'a> {
             _ => None,
         };
         let Some((schema, field, max)) = self
-            .lift_schemas
-            .iter()
-            .find(|(_, schema)| schema.event_name == action.event)
-            .and_then(|(alias, schema)| {
-                let root = Place::of(ValueType::Record {
-                    alias: alias.clone(),
-                });
-                walk(Some(base), &root, &[Step::Field(param.name)]).map(|field| (schema, field))
-            })
+            .declared_field(&action.event, param.name)
             .and_then(|(schema, field)| bound(&field.ty).map(|max| (schema, field, max)))
         else {
             return Ok(());
@@ -8505,8 +8496,10 @@ impl<'a> Judge<'a> {
                     let wire = WireParam::of_param(pair);
                     self.regexp_param(ctx, action, pair, &wire, state)?;
                     self.json_object_crosses(ctx, &wire, "<send>", carrier)?;
-                    if self.json_object_param(ctx, action, &wire)?
-                        || self.composed_param(ctx, action, &wire, state)?
+                    let decimal = self.decimal_param(ctx, action, &wire, state)?;
+                    if !decimal
+                        && (self.json_object_param(ctx, action, &wire)?
+                            || self.composed_param(ctx, action, &wire, state)?)
                     {
                         let construct =
                             || wire.construct(&format!("<send event=\"{}\">", action.event));
@@ -8514,7 +8507,9 @@ impl<'a> Judge<'a> {
                         continue;
                     }
                     self.wire_param(ctx, &wire, "<send>", carrier, state)?;
-                    self.received(ctx, action, &wire, state)?;
+                    if !decimal {
+                        self.received(ctx, action, &wire, state)?;
+                    }
                 }
                 if !action.eventexpr.is_empty() {
                     self.event_expr(ctx, action, state)?;

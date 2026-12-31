@@ -450,7 +450,7 @@ fn integer_digits(signed: bool, bits: u8) -> u8 {
 }
 
 /// The decimal every value of an integer type is one of, at scale 0.
-pub(super) fn decimal_of_integer(signed: bool, bits: u8) -> Option<DecimalType> {
+pub(crate) fn decimal_of_integer(signed: bool, bits: u8) -> Option<DecimalType> {
     DecimalType::new(integer_digits(signed, bits), 0)
 }
 

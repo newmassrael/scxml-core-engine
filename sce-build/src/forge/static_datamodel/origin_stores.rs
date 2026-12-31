@@ -26,7 +26,7 @@ use super::{judged, Judge, WireParam};
 use crate::forge::text_bound::present_bound_of;
 use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling};
 use crate::forge::types::TypeCtx;
-use crate::forge::value_path::{walk, Place, Step};
+use crate::forge::value_path::Place;
 use crate::forge::value_type::{Bound, ValueType};
 use crate::model::{Action, SCXMLModel};
 
@@ -127,7 +127,8 @@ impl Judge<'_> {
                     }
                     store(
                         wire.construct(&format!("<send event=\"{}\">", action.event)),
-                        self.sent_field(action, wire.name),
+                        self.declared_field(&action.event, wire.name)
+                            .map(|(_, field)| field),
                         wire.written,
                     );
                 }
@@ -171,19 +172,6 @@ impl Judge<'_> {
             holds,
             needs,
         });
-    }
-
-    /// The field `name` of the schema this document declares the event of the send
-    /// `action` by.
-    fn sent_field(&self, action: &Action, name: &str) -> Option<Place> {
-        let (alias, _) = self
-            .lift_schemas
-            .iter()
-            .find(|(_, schema)| !action.event.is_empty() && schema.event_name == action.event)?;
-        let root = Place::of(ValueType::Record {
-            alias: alias.clone(),
-        });
-        walk(Some(&self.scope.type_scope), &root, &[Step::Field(name)])
     }
 }
 

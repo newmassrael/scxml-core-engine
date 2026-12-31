@@ -10915,7 +10915,8 @@ impl StaticTarget for RustTarget<'_> {
         match ty {
             InferredType::Bool => format!("::sce_rust_runtime::ScriptValue::Bool({value})"),
             InferredType::Str => format!("::sce_rust_runtime::ScriptValue::String({value})"),
-            InferredType::Int { bits: 64, .. } => {
+            // A decimal's `Display` is its canonical text (docs/adr/0162, D9).
+            InferredType::Int { bits: 64, .. } | InferredType::Decimal(_) => {
                 format!("::sce_rust_runtime::ScriptValue::String(({value}).to_string())")
             }
             InferredType::Int { .. } => {
@@ -40888,6 +40889,27 @@ fn scalar_json(
     }
 }
 
+/// The most bytes of the JSON a value of `decimal`, or one that may be absent
+/// where `optional`, is written as: its canonical text at the type it crosses in
+/// (docs/adr/0162, D9), whatever type the place it was read from declares.
+fn decimal_json(
+    decimal: crate::forge::value_type::DecimalType,
+    optional: bool,
+    scope: &crate::forge::value_type::TypeScope,
+    written: &str,
+) -> TextBound {
+    use crate::forge::value_type::{json_max_len, ValueType};
+    let present = ValueType::Decimal(decimal);
+    let ty = if optional {
+        ValueType::Optional {
+            elem: Box::new(present),
+        }
+    } else {
+        present
+    };
+    json_max_len(&ty, scope).map_or_else(|why| unbounded_value(written, why), TextBound::Bounded)
+}
+
 /// The most bytes of the JSON a `<param>` [`lower_wire_value`] has nothing to
 /// lower of is written as: a static literal as the JSON string it is, and a
 /// param with no expression as nothing, since its pair is left out with an
@@ -40920,6 +40942,8 @@ fn lower_wire_value(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<Option<WireValue>, GenerateError> {
+    use crate::forge::quantity::NumericBaseType;
+    use crate::forge::types::OptionalElem;
     let sent_as = landing.and_then(Landing::event);
     let written = param.written;
     if param.is_static_literal || written.trim().is_empty() {
@@ -40973,6 +40997,16 @@ fn lower_wire_value(
         var_alias: &held_by_a_variable,
         calls: &|name| rewrites.scope.call_enums(name),
     };
+    // A value that lands in a field of a decimal crosses as a text of the
+    // field's type, so it is brought to that type first, which the judge proved
+    // holds it (docs/adr/0162, D5 and D9).
+    let landing_decimal = landing_decimal(param.name, landing, rewrites);
+    let ty = match (ty, landing_decimal) {
+        (InferredType::Optional(_), Some(decimal)) => {
+            InferredType::Optional(OptionalElem::Number(NumericBaseType::Decimal(decimal)))
+        }
+        (ty, _) => ty,
+    };
     // An optional value crosses as JSON: `null` where it is absent, and the
     // wire value of its present value where it is present (docs/adr/0055,
     // section 4). The judge refused it on a carrier that is text alone. Which
@@ -40991,7 +41025,15 @@ fn lower_wire_value(
             }
             (_, Some(scalar)) => (target.scalar_type(&scalar), None),
             (_, None) => {
-                return Err(refused(format!("{} has no wire spelling", ty.describe())));
+                let present = match elem {
+                    OptionalElem::Number(NumericBaseType::Decimal(decimal)) => {
+                        target.decimal_type(decimal)
+                    }
+                    _ => None,
+                };
+                let present = present
+                    .ok_or_else(|| refused(format!("{} has no wire spelling", ty.describe())))?;
+                (present, None)
             }
         };
         // The wire value of a present value named `v`, as a present value of
@@ -41043,13 +41085,18 @@ fn lower_wire_value(
         return Ok(Some(WireValue {
             text: wired,
             fails: value.can_fail,
-            json: place_measure.unwrap_or_else(|| {
-                unbounded_value(
-                    written,
-                    "is an optional value an expression computes, whose JSON no place's type \
-                     bounds",
-                )
-            }),
+            json: match elem {
+                OptionalElem::Number(NumericBaseType::Decimal(decimal)) => {
+                    decimal_json(decimal, true, &rewrites.type_scope, written)
+                }
+                _ => place_measure.unwrap_or_else(|| {
+                    unbounded_value(
+                        written,
+                        "is an optional value an expression computes, whose JSON no place's type \
+                         bounds",
+                    )
+                }),
+            },
             writes: false,
             send_least: None,
             send_held: None,
@@ -41081,6 +41128,9 @@ fn lower_wire_value(
     // the field's type and is held to its range, as the judge held it. Any other
     // value crosses in its own type, which the judge held to the field.
     let landed = match (ty, landing_field_type(param.name, landing, rewrites)) {
+        // The judge held the value to a decimal's field as a store into a
+        // variable of its type is held.
+        (_, _) if landing_decimal.is_some() => landing_decimal.map(InferredType::Decimal),
         (
             InferredType::UntypedInt,
             Some(want @ (InferredType::Int { .. } | InferredType::Float { .. })),
@@ -41154,8 +41204,13 @@ fn lower_wire_value(
     Ok(Some(WireValue {
         text: wired,
         fails: value.can_fail,
-        json: place_measure
-            .unwrap_or_else(|| scalar_json(slot, &lowered, ctx, &rewrites.type_scope)),
+        json: match slot {
+            InferredType::Decimal(decimal) => {
+                decimal_json(decimal, false, &rewrites.type_scope, written)
+            }
+            _ => place_measure
+                .unwrap_or_else(|| scalar_json(slot, &lowered, ctx, &rewrites.type_scope)),
+        },
         writes: false,
         send_least: None,
         send_held: None,
@@ -41380,6 +41435,18 @@ fn landing_holds_bytes(name: &str, landing: Option<Landing<'_>>, rewrites: &Rewr
         Some(ValueType::Optional { elem }) => matches!(*elem, ValueType::Bytes { .. }),
         _ => false,
     }
+}
+
+/// The decimal the field `name` of the record `landing` names holds, present or
+/// one that may be absent; `None` where no record reads the value and where the
+/// field holds a value of another type.
+fn landing_decimal(
+    name: &str,
+    landing: Option<Landing<'_>>,
+    rewrites: &Rewrites<'_>,
+) -> Option<crate::forge::value_type::DecimalType> {
+    let field = landing_field(name, landing, rewrites)?;
+    field.optional_elem().unwrap_or(&field).decimal()
 }
 
 /// The type of the field `name` of the record `landing` names, as an
