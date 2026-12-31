@@ -1,0 +1,302 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#
+    What a compiled machine at rest is put down as, and the two doors between
+    the value and the machine (docs/adr/0252), included by
+    rust/compiled_machine.rs.jinja2 for a document that has one.
+
+    `compiled.held` is the layout (`sce_build::effect_plan::held::HeldPlan`,
+    spelled by `rust_held` in generator.rs): the configuration, as the number of
+    the atomic state (`rows`) or as a choice for each region, the current state
+    and each `<history>`; then the variables in declaration order. Each part is
+    written here and read here, or in the policy's `sce_taken_up`, in that one
+    order, and a published variable is read from the bit it begins at as well.
+    This template prints the plan and derives nothing of its own.
+#}
+{% set held = compiled.held %}
+{% set held_ident = machine_name ~ "Held" %}
+{% set configuration = held.configuration %}
+{#
+    One value written to `sce_held`: `expr` is of the variable's own type, or of
+    the value within it for an optional one.
+#}
+{% macro held_number(variable, expr) -%}
+{% if variable.kind == "bool" %}{{ expr }} as u64
+{%- elif variable.kind == "integer" %}{{ expr }}{% if variable.of != "u64" %} as u64{% endif %}
+{%- elif variable.kind == "float" %}{{ variable.of }}::to_bits({{ expr }}){% if variable.width != 64 %} as u64{% endif %}
+{%- else %}match {{ expr }} { {% for variant in variable.variants %}{{ variable.of }}::{{ variant }} => {{ loop.index0 }}, {% endfor %}}
+{%- endif %}
+{%- endmacro %}
+{% macro held_write(variable, expr) %}
+{% if variable.optional %}
+        match {{ expr }} {
+            ::core::option::Option::Some(sce_value) => {
+                sce_held.put(1, 1);
+                sce_held.put({{ variable.width }}, {{ held_number(variable, "sce_value") }});
+            }
+            ::core::option::Option::None => {
+                sce_held.put(1, 0);
+                sce_held.put({{ variable.width }}, 0);
+            }
+        }
+{% else %}
+        sce_held.put({{ variable.width }}, {{ held_number(variable, expr) }});
+{% endif %}
+{% endmacro %}
+{# The number of the case the set `set` is in, the last where it is in none. #}
+{% macro region_number(region, set) -%}
+{% for case in region.cases %}{% if not loop.last %}if {{ set }} & {{ case.known_by }} != 0 { {{ loop.index0 }} } else {% elif loop.first %}0{% else %}{ {{ loop.index0 }} }{% endif %}{% endfor %}
+{%- endmacro %}
+{% macro region_name(region) -%}
+{% if region.state is none %}the document{% else %}`{{ region.state }}`{% endif %}
+{%- endmacro %}
+{# The states a region's case makes active, added to `set`. #}
+{% macro region_read(region, set) %}
+        // The region {{ region_name(region) }}.
+{% set active -%}
+{% if region.cases | length == 1 %}{{ region.cases[0].active }}
+{%- else %}match sce_held.take({{ region.width }}) { {% for case in region.cases %}{% if loop.last %}_{% else %}{{ loop.index0 }}{% endif %} => {{ case.active }}, {% endfor %}}
+{%- endif %}
+{%- endset %}
+{% if region.within is none %}
+        {{ set }} |= {{ active }};
+{% else %}
+        // Read whether or not the region is active, and kept where it is.
+        let sce_case: {{ configured_bits }} = {{ active }};
+        if {{ set }} & {{ region.within }} != 0 {
+            {{ set }} |= sce_case;
+        }
+{% endif %}
+{% endmacro %}
+
+/// How many bytes [`{{ held_ident }}`] is.
+pub const {{ held_bytes_ident }}: usize = {{ held.bytes }};
+
+/// The machine at rest, put down as a small value (docs/adr/0252): what its
+/// next event is taken against and nothing else, its configuration{% if configuration.histories %}, what each
+/// `<history>` recorded{% endif %} and its variables, in packed bits.
+///
+/// [`{{ machine_name }}Compiled::held`] puts a machine down between two events
+/// and [`{{ machine_name }}Compiled::from_held`] takes it up again, so a host
+/// that keeps many machines keeps this for each and holds one machine for the
+/// length of one event. Two machines at rest alike are put down as equal
+/// values.
+///
+/// What a machine only reports is not kept: the events it discarded, never
+/// looked at or left unhandled and the last of each{% if macrostep %}, the macrosteps stopped at
+/// their budget{% endif %}{% if done_data %}, the done data of a run that ended{% endif %}, and the transition observer. A host
+/// that wants them reads them before it lets the machine go.
+///
+/// It is no saved state: its layout is private to this build of this document
+/// and is checked by nothing, so it is given in no form to store or send. A
+/// machine that crosses a process or a version is saved by `Engine`
+/// (docs/adr/0045).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct {{ held_ident }}([u8; {{ held_bytes_ident }}]);
+{% if configuration.rows %}
+
+impl {{ held_ident }} {
+    /// The atomic states a run that goes on rests in, each at the number it is
+    /// put down as.
+    const RESTS_IN: [{{ machine_name }}State; {{ configuration.rows.states | length }}] = [
+{% for state in configuration.rows.states %}
+        // {{ state }}
+        {{ machine_name }}State::{{ state | to_state_variant }},
+{% endfor %}
+    ];
+}
+{% endif %}
+{% if held.initial %}
+
+impl {{ held_ident }} {
+    /// What `initialize` leaves, for a machine that has taken no event: the
+    /// document's first entry runs no content, raises nothing and enables no
+    /// eventless transition, so a machine taken up from this has skipped
+    /// nothing.
+    pub const INITIAL: Self = {
+        let mut sce_held = ::sce_rust_runtime::compiled::HeldWriter::new();
+{% if configuration.rows %}
+{% if configuration.rows.width %}
+        // The atomic state.
+        sce_held.put({{ configuration.rows.width }}, {{ configuration.rows.initial }});
+{% endif %}
+{% else %}
+{% for region in configuration.regions if region.width %}
+        // The region {{ region_name(region) }}.
+        sce_held.put({{ region.width }}, {{ region.initial }});
+{% endfor %}
+{% if configuration.current.width %}
+        // The current state among the active ones.
+        sce_held.put({{ configuration.current.width }}, {{ configuration.current.initial }});
+{% endif %}
+{% for history in configuration.histories %}
+        // The history `{{ history.id }}`, which has recorded nothing.
+        sce_held.put(1, 0);
+{% for region in history.regions if region.width %}
+        // The region {{ region_name(region) }} of the history `{{ history.id }}`.
+        sce_held.put({{ region.width }}, {{ region.initial }});
+{% endfor %}
+{% endfor %}
+{% endif %}
+{% for variable in held.variables %}
+        // The variable `{{ variable.id }}`.
+        let {{ variable.name }}: {{ variable.ty }} = {{ variable.init }};
+{{ held_write(variable, variable.name) }}
+{% endfor %}
+        Self(sce_held.done())
+    };
+}
+{% endif %}
+{% if held.variables | selectattr("reader") | list %}
+
+/// What the document publishes, read from the value alone (docs/adr/0252, D9):
+/// each answers what the policy's reader of the same name answers on the
+/// machine taken up from it, and builds no machine.
+impl {{ held_ident }} {
+{% for variable in held.variables if variable.reader %}
+{% set read = held_read(variable) %}
+{% if not loop.first %}
+
+{% endif %}
+    /// What the published `{{ variable.id }}` datamodel variable holds.
+    #[inline]
+    pub const fn {{ variable.reader }}(&self) -> {{ variable.ty }} {
+{% if "sce_held" in read %}
+        let mut sce_held = ::sce_rust_runtime::compiled::HeldReader::at(&self.0, {{ variable.at }});
+{% endif %}
+        {{ read }}
+    }
+{% endfor %}
+}
+{% endif %}
+
+impl{{ policy_slot_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
+    /// The machine put down as a small value (docs/adr/0252), which
+    /// [`from_held`](Self::from_held) takes up again. The machine is left as it
+    /// is, so its host{% if has_native_actions %} reads `actions` first and{% endif %} lets it go after.
+    ///
+    /// # Errors
+    ///
+    /// A machine that is not between two events of its run says why
+    /// ([`::sce_rust_runtime::NotAtRest`]): it was not started or was stopped,
+    /// its run ended, or its last macrostep was stopped at its budget with work
+    /// left over.
+    ///
+    /// An action cannot put down the machine that runs it, which every call
+    /// borrows whole.
+    pub fn held(&self) -> ::core::result::Result<{{ held_ident }}, ::sce_rust_runtime::NotAtRest> {
+        self.run.at_rest()?;
+        let mut sce_held = ::sce_rust_runtime::compiled::HeldWriter::new();
+{% if configuration.rows %}
+{% if configuration.rows.width %}
+        // The atomic state.
+        sce_held.put({{ configuration.rows.width }}, ::sce_rust_runtime::compiled::number_of(&{{ held_ident }}::RESTS_IN, self.run.get_current_state()));
+{% endif %}
+{% else %}
+        let sce_active = self.run.configuration_bits();
+{% for region in configuration.regions if region.width %}
+        // The region {{ region_name(region) }}.
+        sce_held.put({{ region.width }}, {{ region_number(region, "sce_active") }});
+{% endfor %}
+{% if configuration.current.width %}
+        // The current state among the active ones.
+        let sce_before: {{ configured_bits }} = (1 << self.run.get_current_state() as u32) - 1;
+        sce_held.put({{ configuration.current.width }}, (sce_active & {{ configured.atomic }} & sce_before).count_ones() as u64);
+{% endif %}
+{% for history in configuration.histories %}
+        // The history `{{ history.id }}`.
+        let sce_record = self.run.history_record({{ history.number }});
+        sce_held.put(1, (sce_record != 0) as u64);
+{% for region in history.regions if region.width %}
+        // The region {{ region_name(region) }} of the history `{{ history.id }}`.
+        sce_held.put({{ region.width }}, {{ region_number(region, "sce_record") }});
+{% endfor %}
+{% endfor %}
+{% endif %}
+{% for variable in held.variables %}
+        // The variable `{{ variable.id }}`.
+{{ held_write(variable, "self.policy." ~ variable.name) }}
+{% endfor %}
+        ::core::result::Result::Ok({{ held_ident }}(sce_held.done()))
+    }
+
+    /// The machine `held` was put down from, taken up again (docs/adr/0252):
+    /// running, in the same configuration and with the same variables, its
+    /// reports at nothing. This starts no run and runs no content.
+{% if timed %}
+    ///
+    /// `clock` is the host's: each turn reads it and samples what the turn
+    /// opens with, as on a machine that was never put down.
+{% endif %}
+    ///
+    /// It has no session id, since the row `held` lies in is what names it and
+    /// nothing of its document reads one: its policy's `own_session_id` answers
+    /// the empty text.
+{% if has_native_duties %}
+    ///
+    /// A host whose `REALIZATION` is `Simulates` does not compile here
+    /// (docs/adr/0038): [`from_held_simulated`](Self::from_held_simulated)
+    /// takes one.
+{% endif %}
+    pub fn from_held(held: {{ held_ident }}{% if timed %}, clock: ::sce_rust_runtime::SceClock{% endif %}{% if has_native_actions %}, actions: A{% endif %}) -> Self {
+{% if has_native_duties %}
+        let () = {{ machine_name }}Policy::<A>::HOST_PERFORMS_DUTIES;
+{% endif %}
+        Self::sce_from_held(held{% if timed %}, clock{% endif %}{% if has_native_actions %}, actions{% endif %})
+    }
+{% if has_native_duties %}
+
+    /// [`from_held`](Self::from_held) with a host that only simulates the
+    /// duties the machine states (docs/adr/0038).
+    pub fn from_held_simulated(held: {{ held_ident }}{% if timed %}, clock: ::sce_rust_runtime::SceClock{% endif %}, actions: A) -> Self {
+        Self::sce_from_held(held{% if timed %}, clock{% endif %}, actions)
+    }
+{% endif %}
+
+    fn sce_from_held(held: {{ held_ident }}{% if timed %}, clock: ::sce_rust_runtime::SceClock{% endif %}{% if has_native_actions %}, actions: A{% endif %}) -> Self {
+        let mut sce_held = ::sce_rust_runtime::compiled::HeldReader::new(&held.0);
+{% if configuration.rows %}
+        // The atomic state.
+        let sce_current = ::sce_rust_runtime::compiled::case_at(&{{ held_ident }}::RESTS_IN, sce_held.take({{ configuration.rows.width }}));
+{% else %}
+        let mut sce_active: {{ configured_bits }} = 0;
+{% for region in configuration.regions %}
+{{ region_read(region, "sce_active") }}
+{% endfor %}
+        // The current state among the active ones: as many of them are before
+        // it as its number says, the last where there are fewer.
+        let mut sce_atomic = sce_active & {{ configured.atomic }};
+{% if configuration.current.width %}
+        for _ in 0..sce_held.take({{ configuration.current.width }}) {
+            let sce_after = sce_atomic & sce_atomic.wrapping_sub(1);
+            if sce_after != 0 {
+                sce_atomic = sce_after;
+            }
+        }
+{% endif %}
+        let sce_current = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES[sce_atomic.trailing_zeros() as usize];
+{% for history in configuration.histories %}
+        // The history `{{ history.id }}`.
+        let sce_recorded = sce_held.take(1) != 0;
+        let mut sce_record_{{ history.number }}: {{ configured_bits }} = 0;
+{% for region in history.regions %}
+{{ region_read(region, "sce_record_" ~ history.number) }}
+{% endfor %}
+        sce_record_{{ history.number }} = if sce_recorded { sce_record_{{ history.number }} & {{ history.records }} } else { 0 };
+{% endfor %}
+{% endif %}
+        let mut sce_machine = Self::new({{ machine_name }}Policy::sce_taken_up(&mut sce_held{% if has_native_actions %}, actions{% endif %}));
+{% if timed %}
+        sce_machine.run.set_clock(clock);
+{% endif %}
+        sce_machine.run.start();
+{% if configured %}
+        sce_machine.run.set_configuration_bits(sce_active);
+{% for history in configuration.histories %}
+        sce_machine.run.set_history_record({{ history.number }}, sce_record_{{ history.number }});
+{% endfor %}
+{% endif %}
+        sce_machine.run.enter(sce_current);
+        sce_machine
+    }
+}

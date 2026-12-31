@@ -122,6 +122,12 @@
     the run answers `is_active` and `is_state_in_final_state`, which the
     `<final>` entry body asks of the `<parallel>` it may complete.
 
+    A document whose machine at rest is a small value (`compiled.held`,
+    `sce_build::effect_plan::held::HeldPlan`, docs/adr/0252) has that value and
+    the doors to and from it printed after the machine
+    (rust/compiled_held.rs.jinja2); one that has none says why
+    (`compiled.no_held`).
+
     A host names the machine by the alias, whichever form it is, and the
     constant beside it says which.
 #}
@@ -472,6 +478,15 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 /// Its host is a slot (docs/adr/0235): over a host, `A`, it owns the host, and
 /// over `LentHost` it is the machine's run, [`{{ machine_name }}Run`], which
 /// holds no host and is lent one by each call.
+{% endif %}
+{% if compiled.held %}
+///
+/// Between two events it is put down as [`{{ machine_name }}Held`], a value of
+/// {{ held_bytes_ident }} bytes, and taken up again (docs/adr/0252).
+{% else %}
+///
+/// It is not put down as a small value between two events (docs/adr/0252):
+/// {{ compiled.no_held }}.
 {% endif %}
 pub struct {{ machine_name }}Compiled{{ policy_slot_decl }} {
     policy: {{ machine_name }}Policy{{ policy_generics_use }},
@@ -1463,6 +1478,9 @@ impl{{ policy_slot_decl }} ::core::ops::DerefMut for {{ machine_name }}Compiled{
 }
 {% if configured %}
 {% include 'compiled_configuration_impls.rs.jinja2' %}
+{% endif %}
+{% if compiled.held %}
+{% include 'compiled_held.rs.jinja2' %}
 {% endif %}
 {% else %}
 /// The form the machine a host names is printed in: `Engine` over the

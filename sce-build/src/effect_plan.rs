@@ -53,6 +53,7 @@ use crate::model::{
 
 pub mod configured;
 pub mod due_slots;
+pub mod held;
 pub mod in_predicate;
 pub mod shells;
 

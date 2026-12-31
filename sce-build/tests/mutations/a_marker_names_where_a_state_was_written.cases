@@ -38,9 +38,9 @@ mutation_case "the Rust backend renders the expanded text's rows" <<'PY'
 # backends'. It was the move and the context after it until the platform
 # class the machine is generated for was read between them.
 edit("sce-build/crates/emit/src/generator.rs",
-     r'''    let compiled = rust_compiled_machine(model, &model_lowered);
+     r'''    let compiled = rust_compiled_machine(model, &model_lowered, &static_lowering, fits_stack);
     model_lowered.into_artifact_coordinates();''',
-     r'''    let compiled = rust_compiled_machine(model, &model_lowered);''')
+     r'''    let compiled = rust_compiled_machine(model, &model_lowered, &static_lowering, fits_stack);''')
 PY
 
 mutation_case "a transition keeps the expanded text's row" <<'PY'

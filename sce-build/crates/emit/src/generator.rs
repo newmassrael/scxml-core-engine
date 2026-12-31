@@ -2498,11 +2498,20 @@ fn engine_tables(
 /// configuration ([`Plan::Configured`](crate::effect_plan::Plan::Configured))
 /// and spelled by [`rust_configured_machine`] (docs/adr/0168, stage 3); one
 /// with neither is planned as before it and spelled by [`rows_machine`].
-fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<serde_json::Value> {
+/// Beside either stands what the machine at rest is put down as (`held`), or
+/// why it has no such value (`no_held`, docs/adr/0252), from `lowering`, the
+/// document's lowered data model, and `fits_stack`, whether a frame may hold
+/// the machine.
+fn rust_compiled_machine(
+    model: &SCXMLModel,
+    lowered: &SCXMLModel,
+    lowering: &crate::forge::static_lowering::StaticLowering,
+    fits_stack: bool,
+) -> Option<serde_json::Value> {
     use crate::effect_plan::Plan;
 
     let compiled = CompiledPlan::of(model, lowered)?;
-    match &compiled.plan {
+    let mut machine = match &compiled.plan {
         Plan::Rows(plan) => rows_machine(
             lowered,
             &compiled.tables,
@@ -2517,7 +2526,132 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
             &compiled.events,
             compiled.null_event,
         ),
-    }
+    }?;
+    let held = crate::effect_plan::held::HeldPlan::of(
+        lowered,
+        &compiled.tables,
+        &compiled.plan,
+        compiled.null_event,
+        lowering,
+        fits_stack,
+    );
+    let (key, value) = match &held {
+        Ok(held) => ("held", rust_held(held, &compiled.tables)),
+        Err(reason) => ("no_held", serde_json::Value::String(reason.to_string())),
+    };
+    machine.as_object_mut()?.insert(key.to_string(), value);
+    Some(machine)
+}
+
+/// What a machine at rest is put down as (docs/adr/0252), spelled for the
+/// template by the ids and names it declares: each choice with the bits of its
+/// number (`width`) and its cases, each set as a mask, and each variable with
+/// the form its value is written in.
+fn rust_held(
+    held: &crate::effect_plan::held::HeldPlan,
+    tables: &crate::document_tables::DocumentTables,
+) -> serde_json::Value {
+    use crate::effect_plan::held::{
+        bits_of, HeldConfiguration, HeldInitial, HeldRegion, HeldValue,
+    };
+    use serde_json::json;
+
+    let id = |state: u16| tables.states[usize::from(state)].id.as_str();
+    let mask = |set: u128| format!("{set:#x}");
+    let regions_json = |regions: &[HeldRegion], numbers: &dyn Fn(usize, &HeldRegion) -> usize| {
+        regions
+            .iter()
+            .enumerate()
+            .map(|(at, region)| {
+                json!({
+                    "state": region.state.map(id),
+                    "within": region.within.map(|state| mask(1 << state)),
+                    "width": bits_of(region.cases.len()),
+                    "cases": region
+                        .cases
+                        .iter()
+                        .map(|case| json!({
+                            "state": id(case.state),
+                            "known_by": mask(case.known_by),
+                            "active": mask(case.active),
+                        }))
+                        .collect::<Vec<_>>(),
+                    "initial": numbers(at, region),
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let configuration = match &held.configuration {
+        HeldConfiguration::Rows { states } => json!({
+            "rows": {
+                "width": bits_of(states.len()),
+                "states": states.iter().map(|&state| id(state)).collect::<Vec<_>>(),
+                "initial": match &held.initial {
+                    Some(HeldInitial::Rows(number)) => Some(number),
+                    Some(HeldInitial::Regions { .. }) | None => None,
+                },
+            },
+        }),
+        HeldConfiguration::Regions {
+            regions,
+            together,
+            histories,
+        } => {
+            let (numbers, current) = match &held.initial {
+                Some(HeldInitial::Regions { regions, current }) => (regions.as_slice(), *current),
+                Some(HeldInitial::Rows(_)) | None => (&[][..], 0),
+            };
+            json!({
+                "regions": regions_json(regions, &|at, _| numbers.get(at).copied().unwrap_or(0)),
+                "current": { "width": bits_of(*together), "initial": current },
+                "histories": histories
+                    .iter()
+                    .map(|history| json!({
+                        "number": history.history,
+                        "id": tables.histories[usize::from(history.history)].id,
+                        "records": mask(history.records),
+                        "regions": regions_json(&history.regions, &|_, region| region.number(0)),
+                    }))
+                    .collect::<Vec<_>>(),
+            })
+        }
+    };
+    // Where each variable begins, which its reader reads it from.
+    let mut next = held.configuration.bits();
+    let variables: Vec<serde_json::Value> = held
+        .variables
+        .iter()
+        .map(|variable| {
+            let at = next;
+            next += variable.bits();
+            let (kind, ty, variants) = match &variable.value {
+                HeldValue::Bool => ("bool", "bool", &[][..]),
+                HeldValue::Integer { ty, .. } => ("integer", *ty, &[][..]),
+                HeldValue::Float { ty, .. } => ("float", *ty, &[][..]),
+                HeldValue::Enum { ty, variants } => ("enum", ty.as_str(), variants.as_slice()),
+            };
+            json!({
+                "id": variable.id,
+                "name": variable.name,
+                "ty": variable.ty,
+                "reader": variable.reader,
+                "at": at,
+                "init": variable.init,
+                "optional": variable.optional,
+                "kind": kind,
+                "of": ty,
+                "variants": variants,
+                "width": variable.value.bits(),
+            })
+        })
+        .collect();
+    json!({
+        "bits": held.bits(),
+        "bytes": held.bytes(),
+        "configuration": configuration,
+        "variables": variables,
+        "initial": held.initial.is_some(),
+    })
 }
 
 /// The plan of a document's machine as every backend that prints it as its
@@ -4970,7 +5104,8 @@ fn render_rust(
     // docs/adr/0159: a document of the compiled class is printed as its own
     // transition body beside `Engine<P>`, from the plan of its effects; any
     // other is printed over its tables alone.
-    let compiled = rust_compiled_machine(model, &model_lowered);
+    let fits_stack = crate::forge::inline_size::machine_fits_stack(model, keeps_inline);
+    let compiled = rust_compiled_machine(model, &model_lowered, &static_lowering, fits_stack);
     model_lowered.into_artifact_coordinates();
     // docs/adr/0235: a compiled machine whose host has an empty host (no child's
     // host, seam or duty) is printed with its run apart from its host as well,
@@ -4992,7 +5127,7 @@ fn render_rust(
         // docs/adr/0086, section 16.11: a machine past the stack as a value is
         // written with no constructor that returns it by value, so no frame
         // holds it whole; it is built only where it lives (docs/adr/0175).
-        built_only_in_place => !crate::forge::inline_size::machine_fits_stack(model, keeps_inline),
+        built_only_in_place => !fits_stack,
         max_configuration => microstep_bounds.configuration,
         tables => minijinja::Value::from_serialize(&tables),
         compiled => minijinja::Value::from_serialize(&compiled),
@@ -12280,7 +12415,7 @@ mod tests {
 </scxml>"#
             ));
             crate::analyzer::analyze(&mut model, "");
-            rust_compiled_machine(&model, &model).expect("of the class")
+            rust_compiled_machine(&model, &model, &Default::default(), true).expect("of the class")
         };
         // The effect of the first candidate of a state's cell for an event,
         // and the names of the chain and the path it calls.
@@ -12377,7 +12512,8 @@ mod tests {
 </scxml>"#,
         );
         crate::analyzer::analyze(&mut model, "");
-        let compiled = rust_compiled_machine(&model, &model).expect("of the class");
+        let compiled =
+            rust_compiled_machine(&model, &model, &Default::default(), true).expect("of the class");
         let effect_of = |state: &str, event: &str| {
             let cell = compiled["states"]
                 .as_array()

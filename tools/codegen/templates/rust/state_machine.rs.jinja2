@@ -2969,14 +2969,16 @@ pub struct {{ machine_name }}Policy{{ policy_slot_decl }} {
 {% endif %}
 {% if no_std %}
     // W3C SCXML 5.10: the session's id, bound when the machine is built and
-    // never empty (docs/adr/0045). SCE Protocol-Synthesis RFC §synth-5-J-2:
+    // never empty (docs/adr/0045), but on a machine taken up at rest, which has
+    // none and reads none (docs/adr/0252, D2). SCE Protocol-Synthesis RFC §synth-5-J-2:
     // under `--no-std` it is the text the host gave, held rather than copied,
     // so it costs the policy a pointer and a length and no allocator.
     pub session_id: &'static str,
 {% else %}
     // W3C SCXML 5.10: the session's id (script engine, invoke tracking, the
     // saved state), bound when the machine is built and never empty
-    // (docs/adr/0045): drawn, given by the host, or given by the parent.
+    // (docs/adr/0045): drawn, given by the host, or given by the parent; none
+    // on a machine taken up at rest, which reads none (docs/adr/0252, D2).
     pub session_id: Option<String>,
     // docs/adr/0150, D6: the incarnation of the session's root, drawn with its
     // id or given with it, its parent's for a child, and the one a restore
@@ -3292,7 +3294,8 @@ Default::default()
 {% endmacro %}
 {#
     docs/adr/0175, D1: one field of the policy and the value it starts at, as
-    `form` renders it: `literal`, a field of a struct literal; `place`, a write
+    `form` renders it: `literal`, a field of a struct literal; `held`, the same
+    for a policy taken up at rest (docs/adr/0252); `place`, a write
     through the field's own address (`place::put`, in a frame of its own); and
     `names`, the field in the destructuring that checks the list names every
     field once.
@@ -3401,9 +3404,11 @@ Default::default()
 {% if static_seeds_algorithms %}
 {{ policy_field(form, "sce_algorithm_seed", "sce_map_seeds.draw()") }}
 {% endif %}
-{{ policy_field(form, "session_id", "session_id" if no_std else "Some(session_id)") }}
+{# docs/adr/0252, D2: a policy taken up holds no id, which nothing of its class
+   reads. #}
+{{ policy_field(form, "session_id", (('""' if no_std else "None") if form == "held" else ("session_id" if no_std else "Some(session_id)"))) }}
 {% if not no_std %}
-{{ policy_field(form, "incarnation", "incarnation") }}
+{{ policy_field(form, "incarnation", ("None" if form == "held" else "incarnation")) }}
 {% endif %}
 {% if model.needs_script_engine %}
 {{ policy_field(form, "script_engine_initialized", "false") }}
@@ -3444,6 +3449,25 @@ Default::default()
 {{ policy_field(form, "test_context", "None") }}
 {% endif %}
 {% endmacro %}
+{#
+    docs/adr/0252: a variable read from what a machine at rest was put down as,
+    `sce_held`, by the form its value is written in (`held_write` of
+    rust/compiled_held.rs.jinja2 writes it). An absent value's bits are read past.
+#}
+{% macro held_read(variable) -%}
+{% set value -%}
+{% if variable.kind == "bool" %}sce_held.take(1) != 0
+{%- elif variable.kind == "integer" %}sce_held.take({{ variable.width }}){% if variable.of != "u64" %} as {{ variable.of }}{% endif %}
+{%- elif variable.kind == "float" %}{{ variable.of }}::from_bits(sce_held.take({{ variable.width }}){% if variable.width != 64 %} as u32{% endif %})
+{%- elif variable.variants | length == 1 %}{{ variable.of }}::{{ variable.variants[0] }}
+{%- else %}match sce_held.take({{ variable.width }}) { {% for variant in variable.variants %}{% if loop.last %}_{% else %}{{ loop.index0 }}{% endif %} => {{ variable.of }}::{{ variant }}, {% endfor %}}
+{%- endif %}
+{%- endset -%}
+{% if variable.optional %}if sce_held.take(1) != 0 { ::core::option::Option::Some({{ value }}) } else { let _ = sce_held.take({{ variable.width }}); ::core::option::Option::None }
+{%- else %}{{ value }}
+{%- endif %}
+{%- endmacro %}
+{% set held_bytes_ident = (machine_name | to_snake_case | upper) ~ "_HELD_BYTES" %}
 impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% if model.needs_script_engine %}
 {# Looked up rather than spelled as a ternary chain: a chain's last arm is a
@@ -3498,6 +3522,24 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     const fn build(session_id: {{ session_id_param_type }}{{ ctor_rest_params }}) -> Self {
         Self {
 {{ policy_fields("literal") }}
+        }
+    }
+
+{% endif %}
+{% if compiled and compiled.held %}
+{% set taken_up_body %}
+{% for variable in compiled.held.variables %}
+        // The variable `{{ variable.id }}`.
+        let {{ variable.name }}: {{ variable.ty }} = {{ held_read(variable) }};
+{% endfor %}
+{% endset %}
+    /// The policy of a machine taken up at rest (docs/adr/0252): its variables
+    /// read from what the machine was put down as, in declaration order, and
+    /// everything else as a policy is built with it, but for the session id,
+    /// which it has none of.
+    fn sce_taken_up({{ "sce_held" | named_if_read(taken_up_body) }}: &mut ::sce_rust_runtime::compiled::HeldReader<'_, {{ held_bytes_ident }}>{% if has_native_actions %}, actions: A{% endif %}) -> Self {
+{{ taken_up_body }}        Self {
+{{ policy_fields("held") }}
         }
     }
 
