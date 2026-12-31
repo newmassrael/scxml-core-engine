@@ -1033,6 +1033,16 @@ Each a reading of the record where it left the form open; none changes what a de
    construction; a step that fails is `algorithm/const-integer-failure`, the code of every value a constant cannot
    hold. A `<sce:fold>` and a constant of another type compute with no decimal, and refuse one.
 
+## Decided while building step 5
+
+Each a reading of the record where it left the form open; none changes what a decimal is or what an operation returns.
+
+1. **The two forms of the text state its integer digits as one run**, `[1-9][0-9]{0,p-s-1}`, since a type holds every
+   number of its digits and its largest value is all nines: the decomposition ADR 0087 writes for a range whose end is
+   another number has nothing to cut there. A fraction whose integer part is zero is one alternative for each position
+   of its first digit that is not zero, which is what leaves `-0.00` out with no lookaround. In a GBNF grammar the text
+   is one rule for each type, `decimal-P-S`.
+
 ## Sources
 
 ISO/IEC 9075-2, SQL Part 2: Foundation (`<exact numeric type>`, `<numeric value expression>` and its Syntax Rules on

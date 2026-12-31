@@ -16,8 +16,8 @@ use sce_build::forge::payload_schema::{
     gbnf, json_schema, text_of_event_schema, text_of_union, PayloadFormat, PayloadSchema,
 };
 use sce_build::forge::value_type::{
-    GrammarError, ScopedCase, ScopedEnum, ScopedRecord, ScopedUnion, ScopedVariant, TypeEnv,
-    TypeScope, ValueType, WrittenType,
+    DecimalType, GrammarError, ScopedCase, ScopedEnum, ScopedRecord, ScopedUnion, ScopedVariant,
+    TypeEnv, TypeScope, ValueType, WrittenType,
 };
 use sce_rust_runtime::json::{number_text, parse, write, Value};
 
@@ -1034,10 +1034,10 @@ fn largest(ty: &ValueType, env: &dyn TypeEnv, fill: Fill) -> Value {
             case_value(union, case, members)
         }
         ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
-        ValueType::Decimal(_) => unreachable!(
-            "a decimal's grammar lands with its reader ({})",
-            sce_build::forge::value_type::DECIMAL_LANDING
-        ),
+        // The least value, whose text is the longest.
+        ValueType::Decimal(decimal) => {
+            Value::Text(decimal_text(*decimal, decimal.largest_coefficient(), true))
+        }
         ValueType::JsonObject(_) => unreachable!("{NO_OPEN_OBJECT_GRAMMAR}"),
         ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
         ValueType::Param { .. } => {
@@ -1047,6 +1047,20 @@ fn largest(ty: &ValueType, env: &dyn TypeEnv, fill: Fill) -> Value {
             )
         }
     }
+}
+
+/// The canonical text of the number of magnitude `coefficient` at the scale of
+/// `decimal`, below zero where `negative` (docs/adr/0162, D9).
+fn decimal_text(decimal: DecimalType, coefficient: u128, negative: bool) -> String {
+    let scale = usize::from(decimal.scale());
+    let mut text = format!("{coefficient:0>width$}", width = scale + 1);
+    if scale > 0 {
+        text.insert(text.len() - scale, '.');
+    }
+    if negative {
+        text.insert(0, '-');
+    }
+    text
 }
 
 /// Why the walks of a value below meet no map: a map has no wire form
@@ -1100,10 +1114,7 @@ fn smallest(ty: &ValueType, env: &dyn TypeEnv) -> Value {
             case_value(union, case, members)
         }
         ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
-        ValueType::Decimal(_) => unreachable!(
-            "a decimal's grammar lands with its reader ({})",
-            sce_build::forge::value_type::DECIMAL_LANDING
-        ),
+        ValueType::Decimal(decimal) => Value::Text(decimal_text(*decimal, 0, false)),
         ValueType::JsonObject(_) => unreachable!("{NO_OPEN_OBJECT_GRAMMAR}"),
         ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
         ValueType::Param { .. } => {
@@ -1188,10 +1199,20 @@ fn past_each_bound(ty: &ValueType, env: &dyn TypeEnv) -> Vec<(Value, JsonSchemaS
             out
         }
         ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
-        ValueType::Decimal(_) => unreachable!(
-            "a decimal's grammar lands with its reader ({})",
-            sce_build::forge::value_type::DECIMAL_LANDING
-        ),
+        // The first number past the type at its scale.
+        ValueType::Decimal(decimal) => {
+            let past = decimal.largest_coefficient() + 1;
+            vec![
+                (
+                    Value::Text(decimal_text(*decimal, past, false)),
+                    JsonSchemaSees::Refused,
+                ),
+                (
+                    Value::Text(decimal_text(*decimal, past, true)),
+                    JsonSchemaSees::Refused,
+                ),
+            ]
+        }
         ValueType::JsonObject(_) => unreachable!("{NO_OPEN_OBJECT_GRAMMAR}"),
         ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
         ValueType::Param { .. } => {
@@ -1453,6 +1474,100 @@ fn an_integer_rule_holds_its_ends_and_refuses_one_past() {
             assert!(
                 !grammar.admits(&text(value)),
                 "{t}: the grammar refuses {value}"
+            );
+        }
+    }
+}
+
+/// A decimal is a string of its canonical text in both forms (docs/adr/0162,
+/// D9): its ends and the values about zero are admitted, and every other
+/// spelling of a number it holds, a JSON number and a number past it are
+/// refused by both.
+#[test]
+fn a_decimal_is_held_to_its_canonical_text_by_both_forms() {
+    for (t, admitted, refused) in [
+        (
+            "decimal(9, 2)",
+            &[
+                "0.00",
+                "2.50",
+                "-2.50",
+                "0.05",
+                "-0.05",
+                "0.50",
+                "10.00",
+                "9999999.99",
+                "-9999999.99",
+            ][..],
+            &[
+                "2.5",
+                "2.500",
+                "+2.50",
+                "02.50",
+                "-0.00",
+                ".50",
+                "2.",
+                "2",
+                "2.5e0",
+                "2,50",
+                " 2.50",
+                "2.50 ",
+                "",
+                "-",
+                "10000000.00",
+                "-10000000.00",
+            ][..],
+        ),
+        (
+            "decimal(5, 0)",
+            &["0", "7", "-7", "99999", "-99999"][..],
+            &["-0", "07", "7.", "7.0", "100000", "1e3"][..],
+        ),
+        (
+            "decimal(38, 38)",
+            &[
+                "0.00000000000000000000000000000000000000",
+                "-0.00000000000000000000000000000000000001",
+                "0.99999999999999999999999999999999999999",
+            ][..],
+            &["1.00000000000000000000000000000000000000", "0.0"][..],
+        ),
+    ] {
+        let (grammar, json) = one_field(t);
+        for (texts, held) in [(admitted, true), (refused, false)] {
+            for value in texts {
+                let text = format!("{{\"x\":\"{value}\"}}");
+                assert_eq!(grammar.admits(&text), held, "{t}: the grammar: {text}");
+                assert_eq!(json_admits(&json, &text), held, "{t}: the schema: {text}");
+            }
+        }
+        for number in ["{\"x\":0}", "{\"x\":2.5}", "{\"x\":null}"] {
+            assert!(!grammar.admits(number), "{t}: the grammar: {number}");
+            assert!(!json_admits(&json, number), "{t}: the schema: {number}");
+        }
+    }
+    // Every text of at most four characters a number is spelled with: the
+    // grammar admits exactly the texts the type's values are written as.
+    let (grammar, _) = one_field("decimal(2, 1)");
+    let decimal = DecimalType::new(2, 1).expect("a type");
+    let mut canonical = std::collections::HashSet::new();
+    for coefficient in 0..=99 {
+        canonical.insert(decimal_text(decimal, coefficient, false));
+        if coefficient > 0 {
+            canonical.insert(decimal_text(decimal, coefficient, true));
+        }
+    }
+    let mut longest = vec![String::new()];
+    for _ in 0..4 {
+        longest = longest
+            .iter()
+            .flat_map(|text| "-+.019e".chars().map(move |c| format!("{text}{c}")))
+            .collect();
+        for text in &longest {
+            assert_eq!(
+                grammar.admits(&format!("{{\"x\":\"{text}\"}}")),
+                canonical.contains(text),
+                "{text:?}"
             );
         }
     }

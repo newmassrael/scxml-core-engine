@@ -6042,10 +6042,6 @@ pub enum GrammarError {
     /// A map or a set, spelled `place`, which has no wire form yet
     /// (docs/adr/0108, D7), and so no grammar.
     NoWireForm { place: String },
-    /// A decimal, spelled `place`: its JSON spelling is its canonical text
-    /// (docs/adr/0162, D9), whose grammar lands with its reader and writer, a
-    /// step of that record's order of work, and is refused by name until then.
-    DecimalText { place: String },
     /// A type parameter of a generic document, spelled `place`: its grammar
     /// is each instance's, at its argument (docs/adr/0166, D5).
     Parameter { place: String },
@@ -6092,12 +6088,6 @@ impl fmt::Display for GrammarError {
                  schema's `$defs` would name alike"
             ),
             Self::NoWireForm { place } => f.write_str(&no_wire_form(place)),
-            Self::DecimalText { place } => write!(
-                f,
-                "`{place}` is a decimal, whose JSON spelling is its canonical text \
-                 (docs/adr/0162, D9), and whose grammar is written with the reader of that text, \
-                 which no lane has yet ({DECIMAL_LANDING})"
-            ),
             // A size states it the same way.
             Self::Parameter { place } => fmt::Display::fmt(
                 &SizeError::Parameter {
@@ -6410,6 +6400,73 @@ fn gbnf_range(lo: i128, hi: i128) -> String {
     }
 }
 
+/// The digits before the point of every value of `decimal` whose magnitude is
+/// one or more, with no leading zero: one digit run, since they are as many as
+/// the type has. `None` where it has none.
+fn decimal_whole(decimal: DecimalType) -> Option<DigitRun> {
+    let digits = usize::from(decimal.precision() - decimal.scale());
+    Some(DigitRun {
+        prefix: String::new(),
+        first: 1,
+        last: 9,
+        free: (0, digits.checked_sub(1)?),
+    })
+}
+
+/// The `scale` digits after the point of every value but zero whose integer
+/// part is zero, one digit run for each position of the first digit that is not
+/// zero, the last position first (docs/adr/0162, D9).
+fn decimal_fractions(scale: usize) -> impl Iterator<Item = DigitRun> {
+    (0..scale).map(move |after| DigitRun {
+        prefix: "0".repeat(scale - 1 - after),
+        first: 1,
+        last: 9,
+        free: (after, after),
+    })
+}
+
+/// The GBNF alternatives of exactly the canonical texts of `decimal`
+/// (docs/adr/0162, D9): zero at its one spelling, which has no sign, then,
+/// each after an optional `-`, the values below one and the values of one or
+/// more.
+fn gbnf_decimal(decimal: DecimalType) -> String {
+    let scale = usize::from(decimal.scale());
+    let whole = decimal_whole(decimal).map(|run| format!("\"-\"? {}", gbnf_run(&run)));
+    let mut alternatives = Vec::new();
+    if scale == 0 {
+        alternatives.push("\"0\"".to_string());
+        alternatives.extend(whole);
+    } else {
+        let fractions: Vec<String> = decimal_fractions(scale).map(|run| gbnf_run(&run)).collect();
+        alternatives.push(format!("\"0.{}\"", "0".repeat(scale)));
+        alternatives.push(format!("\"-\"? \"0.\" ( {} )", fractions.join(" | ")));
+        let fraction = free_digits((scale, scale)).unwrap_or_default();
+        alternatives.extend(whole.map(|whole| format!("{whole} \".\" {fraction}")));
+    }
+    alternatives.join(" | ")
+}
+
+/// The regular expression (ECMA-262, anchored) of exactly the canonical texts
+/// of `decimal`, by the same decomposition as [`gbnf_decimal`].
+fn regex_decimal(decimal: DecimalType) -> String {
+    let scale = usize::from(decimal.scale());
+    let whole = decimal_whole(decimal).map(|run| format!("-?{}", regex_run(&run)));
+    let mut alternatives = Vec::new();
+    if scale == 0 {
+        alternatives.push("0".to_string());
+        alternatives.extend(whole);
+    } else {
+        let fractions: Vec<String> = decimal_fractions(scale)
+            .map(|run| regex_run(&run))
+            .collect();
+        alternatives.push(format!("0\\.{}", "0".repeat(scale)));
+        alternatives.push(format!("-?0\\.({})", fractions.join("|")));
+        let fraction = free_digits((scale, scale)).unwrap_or_default();
+        alternatives.extend(whole.map(|whole| format!("{whole}\\.{fraction}")));
+    }
+    format!("^({})$", alternatives.join("|"))
+}
+
 /// The regular expression (ECMA-262, anchored) of exactly the integers
 /// `lo..=hi`, by the same decomposition as [`gbnf_range`].
 fn regex_range(lo: i128, hi: i128) -> String {
@@ -6694,6 +6751,8 @@ fn pointer_token(name: &str) -> String {
 /// - a number of at most 32 bits is an `integer` between its type's ends; a
 ///   64-bit one a `string` whose `pattern` is exactly its type's range;
 /// - a real is a `number`, a `float32` between its largest finite values;
+/// - a decimal is a `string` whose `pattern` is exactly its canonical texts
+///   (docs/adr/0162, D9);
 /// - a closed enum is the `enum` of its names; an open one has none;
 /// - a text's `maxLength` counts characters and admits every text of its
 ///   bound in bytes, which `x-sce-max-bytes` states;
@@ -6889,11 +6948,8 @@ fn json_schema(
                 place: ty.to_string(),
             })
         }
-        ValueType::Decimal(_) => {
-            return Err(GrammarError::DecimalText {
-                place: ty.to_string(),
-            })
-        }
+        ValueType::Decimal(decimal) => SchemaObject::typed("string")
+            .with(Keyword::Pattern, SchemaNode::value(regex_decimal(*decimal))),
         // docs/adr/0164, D4: a `$ref` to the member's definition, and the use's
         // bounds beside it, which a reader enforces and a validator of JSON
         // Schema does not, as it does not a text's `x-sce-max-bytes`.
@@ -7143,14 +7199,16 @@ fn is_rule_name(expression: &str) -> bool {
 
 /// The rules a GBNF grammar of a type gathers as its fold walks it
 /// ([`gbnf_of`]): a rule for each record, each union and each list element,
-/// the rule of each integer type and of a number, and the chains that count a
-/// text's bytes, a byte string's bytes and a list's elements.
+/// the rule of each integer type, of each decimal type and of a number, and the
+/// chains that count a text's bytes, a byte string's bytes and a list's
+/// elements.
 ///
 /// Every bound is a chain of rules, never a repetition `{0,N}`: llama.cpp's
 /// parser makes a repetition past 2000 unbounded (`MAX_REPETITION_THRESHOLD`,
 /// `src/llama-grammar.cpp:655` at acecd56032dd), so a chain is how a bound
 /// holds there at any size, and it is the rules that parser writes for a
-/// repetition. A repetition stands only in an integer's digits, at most 19.
+/// repetition. A repetition stands only in an integer's or a decimal's digits,
+/// at most 37.
 ///
 /// A rule's name is a word of lowercase letters, digits and `-`, the one
 /// alphabet the parser reads in a name (`is_word_char`): a record's rule, a
@@ -7171,8 +7229,9 @@ pub struct GbnfRules {
     /// The most elements after the first a list of each element rule must hold:
     /// its lower count less one, the longest (docs/adr/0086, section 15.10).
     leasts: std::collections::BTreeMap<String, u32>,
-    /// The rule of each integer type the grammar holds, by its name.
-    integers: std::collections::BTreeMap<String, String>,
+    /// The rule of each type the grammar holds whose values are spelled by
+    /// their digits alone, an integer or a decimal, by the rule's name.
+    digits: std::collections::BTreeMap<String, String>,
     /// Whether the grammar holds a real.
     number: bool,
     /// The largest bound of a text the grammar holds.
@@ -7246,8 +7305,8 @@ impl GbnfRules {
 
     /// The grammar whose `root` rule is `root`, one rule a line: `root`, each
     /// rule the walk named in the order it named it, the chain of each list's
-    /// element, each integer's rule, a number's, then the characters and the
-    /// chain of the byte strings and of the texts.
+    /// element, each integer's and decimal's rule, a number's, then the characters
+    /// and the chain of the byte strings and of the texts.
     ///
     /// A text of at most `k` bytes is `tk ::= "" | c1 t(k-1) | c2 t(k-2) | c3
     /// t(k-3) | c4 t(k-4)`, the terms of a negative index left out: one chain,
@@ -7286,7 +7345,7 @@ impl GbnfRules {
                 );
             }
         }
-        for (name, body) in &self.integers {
+        for (name, body) in &self.digits {
             push_rule(&mut out, name, body);
         }
         if self.number {
@@ -7495,10 +7554,14 @@ fn gbnf(
                 place: ty.to_string(),
             })
         }
-        ValueType::Decimal(_) => {
-            return Err(GrammarError::DecimalText {
-                place: ty.to_string(),
-            })
+        // The quoted canonical text (docs/adr/0162, D9), one rule for each
+        // type, as an integer's is.
+        ValueType::Decimal(decimal) => {
+            let name = format!("decimal-{}-{}", decimal.precision(), decimal.scale());
+            rules.digits.entry(name.clone()).or_insert_with(|| {
+                format!("{GBNF_QUOTE} ( {} ) {GBNF_QUOTE}", gbnf_decimal(*decimal))
+            });
+            name
         }
         ValueType::Inductive { .. } => {
             return Err(GrammarError::NoExactGrammar {
@@ -7534,7 +7597,7 @@ fn gbnf_scalar(
             let name = t.as_attr();
             let (lo, hi) = integer_bounds(t);
             rules
-                .integers
+                .digits
                 .entry(name.clone())
                 .or_insert_with(|| gbnf_range(lo, hi));
             name
@@ -7544,7 +7607,7 @@ fn gbnf_scalar(
             let name = t.as_attr();
             let (lo, hi) = integer_bounds(t);
             rules
-                .integers
+                .digits
                 .entry(name.clone())
                 .or_insert_with(|| format!("{GBNF_QUOTE} ( {} ) {GBNF_QUOTE}", gbnf_range(lo, hi)));
             name
@@ -10421,6 +10484,126 @@ mod tests {
             for n in lo - 1000..=hi + 1000 {
                 assert_eq!(pattern.is_match(&n.to_string()), (lo..=hi).contains(&n));
             }
+        }
+    }
+
+    /// docs/adr/0162, D9: the two forms of a decimal's text, the pattern as the
+    /// record writes it, and the types whose text has no integer digit but the
+    /// zero, one digit and no point.
+    #[test]
+    fn a_decimals_forms_are_its_canonical_texts() {
+        for (text, pattern, rule) in [
+            (
+                "decimal(9, 2)",
+                r"^(0\.00|-?0\.(0[1-9]|[1-9][0-9])|-?[1-9][0-9]{0,6}\.[0-9]{2})$",
+                r#"decimal-9-2 ::= "\"" ( "0.00" | "-"? "0." ( "0" [1-9] | [1-9] [0-9] ) | "-"? [1-9] [0-9]{0,6} "." [0-9]{2} ) "\"""#,
+            ),
+            (
+                "decimal(2, 2)",
+                r"^(0\.00|-?0\.(0[1-9]|[1-9][0-9]))$",
+                r#"decimal-2-2 ::= "\"" ( "0.00" | "-"? "0." ( "0" [1-9] | [1-9] [0-9] ) ) "\"""#,
+            ),
+            (
+                "decimal(2, 1)",
+                r"^(0\.0|-?0\.([1-9])|-?[1-9]\.[0-9])$",
+                r#"decimal-2-1 ::= "\"" ( "0.0" | "-"? "0." ( [1-9] ) | "-"? [1-9] "." [0-9] ) "\"""#,
+            ),
+            (
+                "decimal(3, 0)",
+                r"^(0|-?[1-9][0-9]{0,2})$",
+                r#"decimal-3-0 ::= "\"" ( "0" | "-"? [1-9] [0-9]{0,2} ) "\"""#,
+            ),
+        ] {
+            assert_eq!(
+                json_of(text),
+                serde_json::json!({"type": "string", "pattern": pattern}),
+                "{text}"
+            );
+            let name = rule.split_once(' ').expect("a rule has a name").0;
+            assert_eq!(
+                gbnf_text(text),
+                format!("root ::= {name}\n{rule}\n"),
+                "{text}"
+            );
+        }
+    }
+
+    /// The pattern admits exactly the canonical texts of the type, checked by a
+    /// regular-expression engine that is not the generator: on every coefficient
+    /// of a small type and some past each end, at the powers of ten and the ends
+    /// of every type, and on every text of at most five characters a number is
+    /// spelled with.
+    #[test]
+    fn a_decimals_pattern_admits_exactly_its_canonical_texts() {
+        let pattern = |decimal: DecimalType| {
+            regex::Regex::new(&regex_decimal(decimal)).expect("a regular expression")
+        };
+        let written = |coefficient: i128, scale: u8| {
+            crate::forge::expr::decimal::number_text(coefficient, u32::from(scale))
+        };
+        for (precision, scale) in [(1, 0), (1, 1), (3, 0), (3, 1), (3, 2), (3, 3)] {
+            let decimal = DecimalType::new(precision, scale).expect("a type");
+            let admits = pattern(decimal);
+            let largest = i128::try_from(decimal.largest_coefficient()).expect("38 digits");
+            for coefficient in -largest - 20..=largest + 20 {
+                assert_eq!(
+                    admits.is_match(&written(coefficient, scale)),
+                    coefficient.abs() <= largest,
+                    "{decimal} and {coefficient}"
+                );
+            }
+        }
+        for precision in 1..=DecimalType::MAX_PRECISION {
+            for scale in 0..=precision {
+                let decimal = DecimalType::new(precision, scale).expect("a type");
+                let admits = pattern(decimal);
+                let largest = i128::try_from(decimal.largest_coefficient()).expect("38 digits");
+                let mut power = 1;
+                while power <= largest {
+                    for coefficient in [power - 1, power, -power] {
+                        assert!(
+                            admits.is_match(&written(coefficient, scale)),
+                            "{decimal} and {coefficient}"
+                        );
+                    }
+                    power *= 10;
+                }
+                for (coefficient, held) in [
+                    (largest, true),
+                    (-largest, true),
+                    (largest + 1, false),
+                    (-largest - 1, false),
+                ] {
+                    assert_eq!(
+                        admits.is_match(&written(coefficient, scale)),
+                        held,
+                        "{decimal} and {coefficient}"
+                    );
+                }
+            }
+        }
+        // Every text of at most five of these characters, against the texts the
+        // type's values are written as: no other spelling is admitted.
+        let decimal = DecimalType::new(3, 2).expect("a type");
+        let admits = pattern(decimal);
+        let canonical: std::collections::BTreeSet<String> = (-999..=999)
+            .map(|coefficient| written(coefficient, 2))
+            .collect();
+        let mut texts = vec![String::new()];
+        let mut longest = texts.clone();
+        for _ in 0..5 {
+            longest = longest
+                .iter()
+                .flat_map(|text| "-+.0159e ".chars().map(move |c| format!("{text}{c}")))
+                .collect();
+            texts.extend(longest.iter().cloned());
+        }
+        for text in texts {
+            assert_eq!(
+                admits.is_match(&text),
+                canonical.contains(&text),
+                "{text:?}"
+            );
         }
     }
 

@@ -60,6 +60,8 @@
   and 2.5 and the fifth consequence are to be read with it.
 - Amended by: ADR 0246 (2026-12-25): the amendment's "What is not bounded here" is bounded at the same 64, an
   author's `JSON.parse` (D1) and a value that leaves its script engine (D2).
+- Amended by: ADR 0162 (2026-11-29), D9: section 1.1's table gains the row of `decimal(P, S)`, whose text is its one
+  canonical spelling; the lift of such a field accepts exactly what the two forms state.
 - Amends:
   - ADR 0086 section 4.2: a refused delivery keeps its sentence, whose path that section calls a JSON Pointer; it is
     RFC 6901's reference tokens joined by `/` without the leading `/` the RFC requires. The sentence keeps that
@@ -269,6 +271,7 @@ where `examples/ai_loop/ai_loop.scxml` already stands:
    |---|---|---|
    | `uint8` ... `int32` | `{"type":"integer","minimum":lo,"maximum":hi}` | the decimal spelling of exactly `lo..hi`, by the standard decomposition of a range into digit-prefix alternatives (`uint16`: `"0" \| [1-9][0-9]{0,3} \| [1-5][0-9]{4} \| "6" [0-4][0-9]{3} \| "65" [0-4][0-9]{2} \| "655" [0-2][0-9] \| "6553" [0-5]`) |
    | `uint64`, `int64` | `{"type":"string","pattern":P}`, `P` the same decomposition of the type's range as a regular expression | `"\""` the same decomposition `"\""` (the wire's quoted digits, ADR 0086 section 3.1) |
+   | `decimal(P, S)` (ADR 0162 D9) | `{"type":"string","pattern":P}`, `P` its canonical texts: zero at its one spelling, then, each with an optional minus, one alternative for each position of the first digit that is not zero after `0.`, and the values of one or more (`decimal(9, 2)`: `^(0\.00\|-?0\.(0[1-9]\|[1-9][0-9])\|-?[1-9][0-9]{0,6}\.[0-9]{2})$`) | `"\""` the same alternatives `"\""` |
    | `float32`, `float64` | `{"type":"number"}`, and for `float32` `minimum` and `maximum` its largest finite value | RFC 8259 section 6's number; a `float32`'s magnitude is the one bound the grammar does not hold, and the lift does (`outOfRange`, section 2.3) |
    | `bool` | `{"type":"boolean"}` | `"true" \| "false"` |
    | `enum:E` (closed) | `{"enum":[names]}` | one alternative per declared name, quoted |
