@@ -60,8 +60,8 @@ use crate::forge::budget::DeclaredBudget;
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::exemption::{self, Exemption};
 use crate::forge::expr::{
-    build_limit_name, parse_to_ast, vocabulary_names, BinOp, ExprKind, TypedExpr, MEMBER_READ,
-    REGEXP_MADE,
+    build_limit_name, parse_to_ast, tested_literal, vocabulary_names, BinOp, BuiltIn, ExprKind,
+    TypedExpr,
 };
 use crate::forge::import_source::Imported;
 use crate::forge::intrinsic_registry::{
@@ -73,11 +73,12 @@ use crate::forge::model::{
     ForgeImport, ForgeKind, SceType,
 };
 use crate::forge::narrowing::Writes;
-use crate::forge::normal_form::NormalForm;
+use crate::forge::regexp_literal::{self, Walk};
 use crate::forge::term::{Atom, Term};
 use crate::forge::text_bound::integer_text_bound;
 use crate::forge::types::InferredType;
 use crate::forge::value_type::{Bound, TypeOf, WrittenType};
+use sce_rust_regexp::Test;
 
 /// The budget of a call of an algorithm that declares none: 2^24 ticks
 /// (docs/adr/0169, the review's settlement of Open question 1).
@@ -1032,16 +1033,18 @@ pub fn contract(operation: Operation, units: &Term) -> Term {
 
 /// How many calls of its comparison a put of an absent key makes into a map
 /// or a set whose type names its order and which holds at most `entries`
-/// (docs/adr/0207, D5): [`placing_comparisons`] of the length's value at the
-/// build, and, where it has none there, the length itself, which is never
-/// fewer.
+/// (docs/adr/0207, D5): one for each halving of them ([`halvings`]).
 fn placing_calls(entries: &Term) -> Term {
-    match entries
-        .at_build()
-        .and_then(|value| u64::try_from(value).ok())
-    {
+    halvings(entries)
+}
+
+/// How many times `units` things are halved until none is left, the binary
+/// digits of their count ([`placing_comparisons`]) at its value at the build, and,
+/// where it has none there, the count itself, which is never fewer.
+fn halvings(units: &Term) -> Term {
+    match units.at_build().and_then(|value| u64::try_from(value).ok()) {
         Some(value) => Term::constant(u128::from(placing_comparisons(value))),
-        None => entries.clone(),
+        None => units.clone(),
     }
 }
 
@@ -1547,6 +1550,9 @@ impl Analysis<'_> {
                 _ => Term::constant(1),
             },
             ExprKind::Ident(name) => {
+                if let Some(built) = BuiltIn::named(name) {
+                    return self.built_in_work(built, args, src);
+                }
                 let arguments: Vec<Shape> = args.iter().map(|arg| self.shape(arg)).collect();
                 let written: Vec<String> = args.iter().map(|arg| operand(arg, src)).collect();
                 Term::constant(1).plus(&self.called(name, &arguments, &written))
@@ -1569,6 +1575,87 @@ impl Analysis<'_> {
                 _ => Term::constant(1),
             },
             _ => Term::constant(1),
+        }
+    }
+
+    /// What a call of the vocabulary's `built` with `args`, written in `src`, costs,
+    /// its own tick among it, its arguments apart: the reading of what it is
+    /// handed, by the contract of its operation. A length is a tick, since a text
+    /// is held with its length, and so is a rounding. A call of another number of
+    /// arguments than the function takes is refused where it is lowered.
+    fn built_in_work(&self, built: BuiltIn, args: &[TypedExpr], src: &str) -> Term {
+        let read = |operation: Operation| match args {
+            [text, ..] => contract(operation, &self.bytes(text, src)),
+            [] => Term::constant(1),
+        };
+        match built {
+            BuiltIn::Len | BuiltIn::Round | BuiltIn::Floor => Term::constant(1),
+            BuiltIn::Eq => match args {
+                [left, right] => self.binary(&BinOp::StrictEq, left, right, src),
+                _ => Term::constant(1),
+            },
+            BuiltIn::Test(test) => match args {
+                [text, regexp] => self.text_test(test, text, regexp, src),
+                _ => Term::constant(1),
+            },
+            BuiltIn::Form(form) => match (args, form.decomposes()) {
+                ([text, ..], Some(growth)) => {
+                    let decomposed =
+                        Term::constant(u128::from(growth)).times(&self.bytes(text, src));
+                    // Each byte is read once, and moved once by each halving of
+                    // the sort that puts the marks in order.
+                    let passes = Term::constant(1).plus(&halvings(&decomposed));
+                    contract(Operation::Normalise, &decomposed.times(&passes))
+                }
+                (_, None) | ([], _) => read(Operation::Normalise),
+            },
+            BuiltIn::RegexpMade => read(Operation::RegexpRead),
+            BuiltIn::Member => read(Operation::MemberRead),
+        }
+    }
+
+    /// What a test of `text` by `regexp`, both written in `src`, costs, its own
+    /// tick among it (docs/adr/0149, D7). By a literal, the walk of the automaton
+    /// the build prints of it: a step for each byte of a table, and for one
+    /// simulated a step for each of its states at each byte and once more where it
+    /// starts. By a value, the automaton the run builds of it first, of at most the
+    /// build's `regexp_nfa_states` states, and then its simulation. A literal the
+    /// build refuses has no bound: it is refused where it is lowered.
+    fn text_test(&self, test: Test, text: &TypedExpr, regexp: &TypedExpr, src: &str) -> Term {
+        let bytes = self.bytes(text, src);
+        let simulated = |states: &Term| states.times(&bytes.plus(&Term::constant(1)));
+        if let Some(literal) = tested_literal(regexp) {
+            return match regexp_literal::walk(literal, test) {
+                Ok(Walk::Table) => contract(Operation::TextTest, &bytes),
+                Ok(Walk::Simulated { states }) => contract(
+                    Operation::TextTest,
+                    &simulated(&Term::constant(states as u128)),
+                ),
+                Err(_) => Term::atom(Atom::unbounded(&operand(regexp, src))),
+            };
+        }
+        let states = Term::bound(
+            Some(regexp_literal::NFA_STATES.0),
+            u64::from(regexp_literal::nfa_state_bound()),
+        );
+        let written = self.bytes(regexp, src);
+        let built = written.times(&states.plus(&halvings(&written)));
+        contract(Operation::RegexpBuild, &built)
+            .plus(&contract(Operation::TextTest, &simulated(&states)))
+    }
+
+    /// The bytes the text or the byte string `e` holds at most, a length with no
+    /// value named after it as `src` writes it where its shape is not read.
+    fn bytes(&self, e: &TypedExpr, src: &str) -> Term {
+        match self.shape(e) {
+            Shape::Text(len) => len,
+            Shape::Scalar
+            | Shape::Seq { .. }
+            | Shape::Keyed { .. }
+            | Shape::Record(_)
+            | Shape::Union { .. }
+            | Shape::Optional(_)
+            | Shape::Unknown => Term::atom(Atom::unbounded(&operand(e, src))),
         }
     }
 
@@ -1674,11 +1761,16 @@ impl Analysis<'_> {
             Some(Shape::Text(len)) => Shape::Text(Term::constant(u128::from(growth)).times(&len)),
             _ => Shape::Unknown,
         };
-        if let Some(growth) = NormalForm::named(name).and_then(NormalForm::growth) {
-            return answered(growth);
+        if let Some(built) = BuiltIn::named(name) {
+            return match built {
+                BuiltIn::Form(form) => form.growth().map_or(Shape::Scalar, answered),
+                BuiltIn::RegexpMade | BuiltIn::Member => answered(1),
+                BuiltIn::Len | BuiltIn::Eq | BuiltIn::Round | BuiltIn::Floor | BuiltIn::Test(_) => {
+                    Shape::Scalar
+                }
+            };
         }
         match name {
-            REGEXP_MADE | MEMBER_READ => answered(1),
             "has" => Shape::Scalar,
             _ if vocabulary_names().any(|provided| provided == name) => Shape::Scalar,
             _ if lookup_symbol(name).is_some() => Shape::Scalar,

@@ -478,6 +478,120 @@ fn a_text_the_vocabulary_answers_is_as_long_as_its_bound() {
     }
 }
 
+/// The texts and the byte strings the tests of the vocabulary's own work read:
+/// a text `who` of 4096 bytes, two byte strings of 4096 and of 64, and a
+/// regular expression `rule` of 64.
+const READ_BY_THE_VOCABULARY: &str = r#"    <sce:param name="who" type="string[4096]"/>
+    <sce:param name="frame" type="bytes[4096]"/>
+    <sce:param name="tag" type="bytes[64]"/>
+    <sce:param name="rule" type="regexp[64]"/>"#;
+
+/// What the condition `cond` costs over [`READ_BY_THE_VOCABULARY`]: a probe that
+/// tests it, less the probe's frame, the test's own tick and its one assignment.
+fn condition(cond: &str) -> u128 {
+    let (term, value) = term_of(
+        READ_BY_THE_VOCABULARY,
+        &format!(r#"    <sce:if cond="{cond}"><sce:assign target="s" expr="1"/></sce:if>"#),
+    );
+    value.unwrap_or_else(|| panic!("`{cond}` costs {term}, which has no value")) - (FRAME + 3)
+}
+
+/// How many binary digits `n` has: how many times a sort of `n` halves them.
+fn binary_digits(n: u128) -> u128 {
+    u128::from(u128::BITS - n.leading_zeros())
+}
+
+/// A function of the vocabulary that reads a text costs the reading of it, and not
+/// the tick of its call alone. `eq` walks the shorter of its two operands, as
+/// `===` of two texts does; a test by a literal takes a step of its table for each
+/// byte (docs/adr/0149, D2, item 4); a normal form and the test of one decompose
+/// the text, each byte into three or eleven at most, and put the marks in order by
+/// a sort that halves them (docs/adr/0188, D1); `is_stabilized` reads each byte
+/// once, and `regexp` the text it makes a regular expression of. Red where a call
+/// of any one is a tick whatever it is handed, as each was.
+#[test]
+fn a_function_of_the_vocabulary_costs_the_text_it_reads() {
+    let formed = |growth: u128| {
+        let decomposed = growth * 4096;
+        1 + 1 + decomposed * (1 + binary_digits(decomposed))
+    };
+    for (call, ticks) in [
+        // Two operands, and the walk of the shorter.
+        ("eq(frame, tag)", 2 + 1 + 64),
+        ("matches(who, 'ab*')", 2 + 1 + 4096),
+        ("search(who, 'ab*')", 2 + 1 + 4096),
+        ("matches(who, regexp('ab*'))", 2 + 1 + 3 + 1 + 4096),
+        ("is_nfc(who)", formed(3)),
+        ("is_nfkc(who)", formed(11)),
+        ("is_stabilized(who)", 1 + 1 + 4096),
+        // The call, the comparison of what it answers, and the literal.
+        ("nfc(who) === ''", formed(3) + 1 + 1),
+        ("nfkc(who) === ''", formed(11) + 1 + 1),
+        ("regexp(who) === ''", 1 + 1 + 4096 + 1 + 1),
+    ] {
+        assert_eq!(condition(call), ticks, "{call}");
+    }
+}
+
+/// A length and a rounding are one tick, whatever they read.
+#[test]
+fn a_length_of_a_text_costs_one_tick() {
+    assert_eq!(condition("len(who) === 0"), 1 + 1 + 1 + 1);
+}
+
+/// A test by a literal whose table would have more states than the build's
+/// `regexp_states` runs Thompson's automaton, whose states are entered once at
+/// most for each code point and once more where it starts (docs/adr/0149, D2 and
+/// D7), so it costs its states for each byte and one more. Red where every literal
+/// is read as a table's.
+#[test]
+fn a_test_by_a_simulated_literal_costs_its_states_a_byte() {
+    let limits = Limits::parse(["regexp_states=4"]).expect("a limit");
+    let _scope = sce_build::limits::scope(&limits);
+    let regexp = "(a|b)*a(a|b){3}";
+    let states = sce_build::forge::regexp_literal::compiled(regexp)
+        .expect("an I-Regexp")
+        .states() as u128;
+    for test in ["matches", "search"] {
+        assert_eq!(
+            condition(&format!("{test}(who, '{regexp}')")),
+            2 + 1 + states * (4096 + 1),
+            "{test}"
+        );
+    }
+}
+
+/// A test by a value of `regexp[N]` builds the automaton of the value and then runs
+/// it, whatever the value says (docs/adr/0149, D3): each of its bytes may end a
+/// quantifier, which writes as many states as the build's `regexp_nfa_states`
+/// admits, and its ranges are sorted, before the text takes that many states for each
+/// of its bytes and once more. The term names the limit, so it moves with it. Red
+/// where the test is a tick, or reads the text as a table does.
+#[test]
+fn a_test_by_a_regexp_a_run_supplies_costs_the_states_it_may_have() {
+    for (limits, states) in [
+        (Limits::none(), 1024),
+        (
+            Limits::parse(["regexp_nfa_states=64"]).expect("a limit"),
+            64,
+        ),
+    ] {
+        let _scope = sce_build::limits::scope(&limits);
+        for test in ["matches", "search"] {
+            assert_eq!(
+                condition(&format!("{test}(who, rule)")),
+                2 + (1 + 64 * (states + binary_digits(64))) + (1 + states * (4096 + 1)),
+                "{test} at {states} states"
+            );
+        }
+    }
+    let (term, _) = term_of(
+        READ_BY_THE_VOCABULARY,
+        r#"    <sce:if cond="matches(who, rule)"><sce:assign target="s" expr="1"/></sce:if>"#,
+    );
+    assert!(term.contains("regexp_nfa_states"), "{term}");
+}
+
 /// What a callable of another kind answers is not read, so a sum of it with a
 /// number may be the text the two make and has no length: its cost has no value,
 /// and is no number's tick.

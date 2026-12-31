@@ -258,8 +258,9 @@ pub fn check(regexp: &str, bound: usize, frames: &mut [Frame]) -> Result<Measure
 }
 
 /// Reads `regexp` by RFC 9485's grammar and builds its automaton into `storage`, ready to test
-/// texts. The bound of states is the length of `storage.states`; the build takes time linear in
-/// that bound and in the text.
+/// texts. The bound of states is the length of `storage.states`; the build takes time at
+/// most that bound for each byte of the text: a quantifier copies the states of its atom, and one
+/// whose count is 0 lets go of what it was written over, so the next writes them again.
 pub fn compile<'s>(regexp: &str, storage: Storage<'s>) -> Result<Regexp<'s>, Error> {
     let Storage {
         states,

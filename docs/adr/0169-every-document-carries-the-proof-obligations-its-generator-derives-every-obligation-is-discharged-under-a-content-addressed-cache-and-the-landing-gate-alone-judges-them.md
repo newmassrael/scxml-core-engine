@@ -1920,6 +1920,62 @@ limits is far below what the term allows, and where the macrostep has no length 
    `a_term_a_builds_limits_take_past_64_bits_is_held_at_the_largest_number`,
    `a_generic_budget_a_limit_takes_past_64_bits_is_refused` and `a_term_that_is_no_budget_is_refused`.
 
+## Amended 2026-12-31, fourth: a function of the vocabulary costs the text it reads
+
+A call of a function the expression language provides (`matches`, `nfkc`, `member` and the rest,
+docs/SCE_ACCEPTED_SUBSET.md, section 3.4.1) cost one tick, whatever it was handed, while `===` of two texts cost a tick
+for each byte. So the term of a call or of a macrostep that tests, normalises or searches a text was no bound of its
+work: the test of a text of 65536 bytes by a regular expression a run supplies counted a tick for work of up to
+67 million steps.
+
+1. **The rule** (`sce-build/src/forge/cost_term.rs`, `built_in_work`). Each function of the vocabulary is a case of one
+   enum (`BuiltIn`, `sce-build/src/forge/expr.rs`), and its cost is one exhaustive match over it, so a new function has
+   a cost before it compiles. With `n` the bound of the text it reads and `d(x)` the binary digits of `x`:
+
+   | Function | Contract | Ticks beside its base |
+   |---|---|---|
+   | `eq(a, b)` | `TextComparison` | the bytes of the shorter operand, as `===` of two texts |
+   | `matches(t, 'r')`, `search(t, 'r')`, printed as a table | `TextTest` | `n` |
+   | the same, past `regexp_states` and simulated, of `m` states | `TextTest` | `m * (n + 1)` |
+   | the same, of a value `r` of at most `k` bytes | `RegexpBuild`, `TextTest` | `k * (M + d(k))`, `M * (n + 1)` |
+   | `regexp(t)` | `RegexpRead` | `n` |
+   | `nfc(t)`, `is_nfc(t)` | `Normalise` | `3n * (1 + d(3n))` |
+   | `nfkc(t)`, `is_nfkc(t)` | `Normalise` | `11n * (1 + d(11n))` |
+   | `is_stabilized(t)` | `Normalise` | `n` |
+   | `member(o, 'name')` | `MemberRead` | `n`, the bound of the object |
+   | `len(x)`, `round(x)`, `floor(x)` | the call's tick | none |
+
+   `M` is the limit `regexp_nfa_states`, which the term names.
+
+2. **Why each is a bound.** A table is read once for each byte and a simulation enters each state at most once for each
+   code point and once more where it starts, which `no_input_makes_matching_super_linear` counts step by step (ADR 0149,
+   D7). The automaton of a value is built before it is walked: each byte of the value ends at most one quantifier, which
+   writes at most the states the build admits, and one whose count is 0 lets go of what it wrote, so `(a{1000}){0}`
+   written again and again writes them again, where the comment of `compile` said the time is linear in the bound. A
+   normal form reads the decomposition of its text, at most 3 or 11 bytes for each byte (ADR 0188, D1, held over every
+   code point by the tests of `sce-rust-regexp`), and sorts the marks after each starter: that sort is the standard
+   library's stable one, a primitive of the platform (item 2 of the amendment on R4), named here with the bound its
+   documentation states, `O(n log n)` in the worst case. A member is found by one walk of the object's canonical text.
+3. **The constant of a step is not counted.** A step of a simulation tests a code point against a state by a binary
+   search of the ranges its class writes and one read of the Unicode data, a tick as every operator is, whatever the
+   platform spends on it.
+4. **What costs more.** No body, guard or block of a document of the standard library calls one of these functions
+   (`sce:std/auth/password.scxml` names a `matches` of its own in a postcondition, which nothing runs), so no
+   standard document moves and none is refused. No default budget moves. Of a consumer's document, a call that tests a
+   text by a supplied regular expression passes the default of a call, 2^24, at the library's `regexp_nfa_states` of
+   1024, where the text and the expression are more than about 16000 bytes together; `nfkc` where its text is more than
+   about 72000 bytes; and a macrostep passes its default, 2^26, where its microsteps together do. Each is refused with
+   its term, and is met by a lower bound of the text, a lower `regexp_nfa_states` or a budget the document declares.
+5. **Found, and not changed.** The contract of `len` is a tick, since a text is held with its length, and three lanes do
+   not meet it: Kotlin, Python and the Interpreter measure a text by encoding or walking it at each `len`
+   (`kotlin_length`, `python_utf8` and `utf8Length`, `sce-build/src/forge/expr.rs`). By the decision of 2026-12-09
+   ((c), above) that is a defect of the lanes and not the cost of the operation; it is owed with R4 on them.
+6. **Tests**: `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs`
+   (`a_function_of_the_vocabulary_costs_the_text_it_reads`, `a_length_of_a_text_costs_one_tick`,
+   `a_test_by_a_simulated_literal_costs_its_states_a_byte`,
+   `a_test_by_a_regexp_a_run_supplies_costs_the_states_it_may_have`) and
+   `sce-build/tests/a_macrostep_is_held_to_its_budget.rs` (`a_member_of_a_json_object_costs_the_walk_of_the_object`).
+
 ## Sources
 
 Anderson 1972 (*Computer Security Technology Planning Study*, ESD-TR-73-51); Saltzer and Schroeder 1975 ("The

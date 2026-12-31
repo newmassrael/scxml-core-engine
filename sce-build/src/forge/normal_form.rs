@@ -62,10 +62,23 @@ impl NormalForm {
     /// which the Stability Policy keeps, and NFKC's at the pin (docs/adr/0188, D1). `None` for a
     /// test, which answers a `bool`.
     pub(crate) fn growth(self) -> Option<u64> {
+        match self {
+            NormalForm::Nfc | NormalForm::Nfkc => self.decomposes(),
+            NormalForm::IsNfc | NormalForm::IsNfkc | NormalForm::IsStabilized => None,
+        }
+    }
+
+    /// The most bytes it decomposes a byte of its text into, for one that decomposes it: a normal
+    /// form and the test of whether a text is in one, which makes the form and compares it. A
+    /// composition never lengthens what it composes, so the growth of a form is the growth of its
+    /// decomposition, which the tests of `sce-rust-regexp` hold to these numbers over every code
+    /// point. `None` for the test of a stabilised text, which reads the category of each code point
+    /// and decomposes nothing.
+    pub(crate) fn decomposes(self) -> Option<u64> {
         let growth = match self {
-            NormalForm::Nfc => sce_rust_regexp::NFC_GROWTH,
-            NormalForm::Nfkc => sce_rust_regexp::NFKC_GROWTH,
-            NormalForm::IsNfc | NormalForm::IsNfkc | NormalForm::IsStabilized => return None,
+            NormalForm::Nfc | NormalForm::IsNfc => sce_rust_regexp::NFC_GROWTH,
+            NormalForm::Nfkc | NormalForm::IsNfkc => sce_rust_regexp::NFKC_GROWTH,
+            NormalForm::IsStabilized => return None,
         };
         u64::try_from(growth).ok()
     }

@@ -1149,6 +1149,30 @@ pub enum Operation {
     /// place an absent key are the comparison's own work, one call for each
     /// halving of the entries ([`placing_comparisons`]).
     KeyedOrder,
+    /// `matches(t, r)` or `search(t, r)` (docs/adr/0149, D1): the steps of the
+    /// automaton of `r` over `t`. A table takes one for each byte. Thompson's
+    /// automaton, which a literal past the build's `regexp_states` and every
+    /// value is simulated by, enters each of its states once at most for each
+    /// code point and once more where it starts (D7).
+    TextTest,
+    /// `regexp(t)` (docs/adr/0149, D3): its text read once by the grammar, a
+    /// byte a tick, and its states counted without being written.
+    RegexpRead,
+    /// The automaton a test by a value of `regexp[N]` builds before it walks
+    /// (docs/adr/0149, D3): each byte of the value may end a quantifier, which
+    /// writes as many states as the build admits at most (a state it writes is
+    /// written again where a count of 0 lets it go), and the ranges its classes
+    /// write are sorted.
+    RegexpBuild,
+    /// A normal form of a text, or a test of one (docs/adr/0149, D5;
+    /// docs/adr/0188, D1 and D2): each byte the text decomposes into read, and
+    /// moved by the sort that puts the combining marks after one starter in
+    /// canonical order, once for each halving of them. The test of a stabilised
+    /// text decomposes and sorts nothing.
+    Normalise,
+    /// `member(object, 'name')` (docs/adr/0163, "Amendment (2026-12-25)", A3):
+    /// the canonical text of the object walked from its start, each byte once.
+    MemberRead,
     /// A codec's decode or encode called from a body: its frame read or
     /// written a byte a tick.
     CodecCall,
@@ -1254,6 +1278,36 @@ pub const OPERATION_COSTS: &[OperationCost] = &[
         base: 1,
         per_unit: 1,
         per: "position of the order of the map or the set",
+    },
+    OperationCost {
+        operation: Operation::TextTest,
+        base: 1,
+        per_unit: 1,
+        per: "step of the automaton over the text",
+    },
+    OperationCost {
+        operation: Operation::RegexpRead,
+        base: 1,
+        per_unit: 1,
+        per: "byte of the regular expression",
+    },
+    OperationCost {
+        operation: Operation::RegexpBuild,
+        base: 1,
+        per_unit: 1,
+        per: "state written and range moved for a byte of the regular expression",
+    },
+    OperationCost {
+        operation: Operation::Normalise,
+        base: 1,
+        per_unit: 1,
+        per: "byte decomposed and moved by the sort of its marks",
+    },
+    OperationCost {
+        operation: Operation::MemberRead,
+        base: 1,
+        per_unit: 1,
+        per: "byte of the object",
     },
     OperationCost {
         operation: Operation::CodecCall,
@@ -1452,7 +1506,7 @@ mod tests {
             operations, sorted,
             "one contract each, in declaration order"
         );
-        assert_eq!(operations.len(), 18, "a contract for every operation");
+        assert_eq!(operations.len(), 23, "a contract for every operation");
         for cost in OPERATION_COSTS {
             assert!(
                 cost.base >= 1,

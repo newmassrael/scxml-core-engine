@@ -19,6 +19,9 @@
 //! language the build prints and the one a run reads rest on one reader and one expansion of
 //! classes (D4).
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 use sce_rust_regexp::{Compiled, Expanded, Printed, Reason, Refused, Step, Test};
 
 use crate::forge::expr::rust_tree::{RustExpr, RustStmt};
@@ -87,6 +90,53 @@ pub fn automaton(regexp: &str, test: Test) -> Result<Automaton, Refused> {
         Ok(dfa) => Automaton::Table(Box::new(dfa.minimal().print())),
         Err(_) => Automaton::Thompson(compiled.expanded()),
     })
+}
+
+/// How a machine reads a text by the automaton of a literal: what its time is a term of
+/// (docs/adr/0149, D7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Walk {
+    /// The printed table: one step for each byte.
+    Table,
+    /// Thompson's automaton of this many states, simulated: each entered once at most for each
+    /// code point, and once more where the walk starts.
+    Simulated {
+        /// The states of the automaton, its accepting state among them.
+        states: usize,
+    },
+}
+
+/// What a walk is remembered by: the regular expression, whether the test searches, and the two
+/// bounds the build of its automaton reads.
+type WalkOf = (String, bool, u32, u32);
+
+thread_local! {
+    /// The walks [`walk`] answered on the thread: the cost of a document asks for the walk of one
+    /// literal as often as it reads the expression it stands in, and a subset construction is made
+    /// once for all of them.
+    static WALKS: RefCell<BTreeMap<WalkOf, Walk>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// How a machine reads a text by `regexp` tested by `test`, by the automaton the build prints of
+/// it ([`automaton`]).
+pub fn walk(regexp: &str, test: Test) -> Result<Walk, Refused> {
+    let of = (
+        regexp.to_string(),
+        test == Test::Search,
+        nfa_state_bound(),
+        crate::limits::resolve(STATES.0, STATES.1),
+    );
+    if let Some(known) = WALKS.with(|walks| walks.borrow().get(&of).copied()) {
+        return Ok(known);
+    }
+    let read = match automaton(regexp, test)? {
+        Automaton::Table(_) => Walk::Table,
+        Automaton::Thompson(expanded) => Walk::Simulated {
+            states: expanded.states(),
+        },
+    };
+    WALKS.with(|walks| walks.borrow_mut().insert(of, read));
+    Ok(read)
 }
 
 /// What RFC 9485's grammar found where it stops, as a refusal says it.

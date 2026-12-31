@@ -1346,6 +1346,20 @@ fn a_member_of_a_json_object_is_as_long_as_the_object() {
     );
 }
 
+/// A read of a member walks the object, each of its bytes at most once
+/// (docs/adr/0163, "Amendment (2026-12-25)", A3): beside a comparison of the object
+/// itself, the read adds its walk, the name it reads and the read of the present
+/// value. Red where the read is a tick whatever the object holds.
+#[test]
+fn a_member_of_a_json_object_costs_the_walk_of_the_object() {
+    let of = |cond: &str| shaped_transition(cond, "").unwrap_or_else(|| panic!("{cond}: no value"));
+    assert_eq!(
+        of("extra !== null &amp;&amp; member(extra.value, 'a') === null")
+            - of("extra !== null &amp;&amp; extra === null"),
+        1 + 1 + (1 + 256)
+    );
+}
+
 /// What an event is known by, `_event.origin`, is a text no declaration bounds,
 /// so a text joined to it and to a number has no value: never the tick of a sum
 /// of two numbers. Red where a member of `_event` is read as an enum's variant.

@@ -9679,7 +9679,8 @@ fn rename_identifiers(ast: &mut TypedExpr, renames: &HashMap<&str, &str>) {
             // rename of one reaches it: an author's local `len`, which a backend may
             // spell otherwise (C11's destination `(*len)`, docs/adr/0082), leaves
             // `len(len)` the length of that local.
-            let builtin = matches!(&callee.kind, ExprKind::Ident(name) if EXPR_BUILTINS.contains(&name.as_str()));
+            let builtin =
+                matches!(&callee.kind, ExprKind::Ident(name) if BuiltIn::named(name).is_some());
             if !builtin {
                 rename_identifiers(callee, renames);
             }
@@ -12390,7 +12391,7 @@ fn real_to_int_builtin(callee: &TypedExpr, args: &[TypedExpr]) -> Option<RealToI
     }
 }
 
-/// Names a forge expression may call without the context registering them.
+/// A name a forge expression may call without the context registering it.
 ///
 /// `len` is the length builtin (`is_len_builtin` types it) and `eq` the
 /// bytes-comparison builtin; both lower to each backend's native idiom.
@@ -12408,21 +12409,67 @@ fn real_to_int_builtin(callee: &TypedExpr, args: &[TypedExpr]) -> Option<RealToI
 /// method — so `ctx.funcs` is the rest of the vocabulary. The eight wrapping
 /// and saturating operations (docs/adr/0063) and `max` and `min` are the
 /// vocabulary too, but are never calls past the parser ([`total_operation`]).
-const EXPR_BUILTINS: [&str; 13] = [
-    "len",
-    "eq",
-    "round",
-    "floor",
-    "matches",
-    "search",
-    "nfc",
-    "is_nfc",
-    "nfkc",
-    "is_nfkc",
-    "is_stabilized",
-    REGEXP_MADE,
-    MEMBER_READ,
-];
+///
+/// Each is a case, so whoever says something of every one (what a call of it costs,
+/// [`crate::forge::cost_term`]) says it in one exhaustive match, which a new one
+/// does not compile without.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BuiltIn {
+    /// `len(x)`.
+    Len,
+    /// `eq(a, b)`.
+    Eq,
+    /// `round(x)`.
+    Round,
+    /// `floor(x)`.
+    Floor,
+    /// `matches(t, r)` or `search(t, r)`.
+    Test(Test),
+    /// `nfc(t)`, `nfkc(t)`, or a test of a text ([`NormalForm`]).
+    Form(NormalForm),
+    /// `regexp(t)`.
+    RegexpMade,
+    /// `member(object, 'name')`.
+    Member,
+}
+
+impl BuiltIn {
+    /// Every one, in the order a refusal and a page list them.
+    const ALL: [BuiltIn; 13] = [
+        BuiltIn::Len,
+        BuiltIn::Eq,
+        BuiltIn::Round,
+        BuiltIn::Floor,
+        BuiltIn::Test(Test::Matches),
+        BuiltIn::Test(Test::Search),
+        BuiltIn::Form(NormalForm::Nfc),
+        BuiltIn::Form(NormalForm::IsNfc),
+        BuiltIn::Form(NormalForm::Nfkc),
+        BuiltIn::Form(NormalForm::IsNfkc),
+        BuiltIn::Form(NormalForm::IsStabilized),
+        BuiltIn::RegexpMade,
+        BuiltIn::Member,
+    ];
+
+    /// The name a document calls it by.
+    fn name(self) -> &'static str {
+        match self {
+            BuiltIn::Len => "len",
+            BuiltIn::Eq => "eq",
+            BuiltIn::Round => "round",
+            BuiltIn::Floor => "floor",
+            BuiltIn::Test(test) => regexp_literal::test_name(test),
+            BuiltIn::Form(form) => form.name(),
+            BuiltIn::RegexpMade => REGEXP_MADE,
+            BuiltIn::Member => MEMBER_READ,
+        }
+    }
+
+    /// The one a document calls `name`.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|built| built.name() == name)
+    }
+}
 
 /// Every name the forge expression vocabulary provides without the document
 /// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the thirteen builtins, the
@@ -12431,8 +12478,9 @@ const EXPR_BUILTINS: [&str; 13] = [
 /// callable the document declares under one of these names could never be
 /// called, and is refused where it is declared ([`crate::forge::namespace`]).
 pub(crate) fn vocabulary_names() -> impl Iterator<Item = &'static str> {
-    EXPR_BUILTINS
+    BuiltIn::ALL
         .into_iter()
+        .map(BuiltIn::name)
         .chain(ring_ops::VOCABULARY.iter().map(|(name, ..)| *name))
 }
 
@@ -12511,7 +12559,7 @@ fn reject_unknown_callees(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Ref
             // without registering it.
             let known = is_enum_conversion(callee, ctx)
                 || ctx.lookup_func(&name).is_some()
-                || EXPR_BUILTINS.contains(&name.as_str())
+                || BuiltIn::named(&name).is_some()
                 || is_len_builtin(callee, args)
                 || keyed_builtin(callee, args, ctx).is_some();
             // `has` asks a map or a set (docs/adr/0108, D3): asked of anything
@@ -12530,7 +12578,7 @@ fn reject_unknown_callees(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Ref
             if !known {
                 let mut available: Vec<String> =
                     ctx.funcs.keys().map(|k| (*k).to_string()).collect();
-                available.extend(EXPR_BUILTINS.iter().map(|b| (*b).to_string()));
+                available.extend(BuiltIn::ALL.iter().map(|b| b.name().to_string()));
                 // The parser has already turned a call of these into the
                 // operation it names, so only a misspelling reaches here.
                 available.extend(
@@ -12545,7 +12593,7 @@ fn reject_unknown_callees(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Ref
                     name,
                     // ⚠ NOT the ECMAScript datamodel. A `sce:kind` document's
                     // `expr=` is evaluated by this layer, whose vocabulary is
-                    // `EXPR_BUILTINS` plus the document's own imported
+                    // [`BuiltIn`] plus the document's own imported
                     // functions — two names, not the seventeen of `Math`.
                     vocabulary: "SCE's forge expression layer".to_string(),
                     available,
