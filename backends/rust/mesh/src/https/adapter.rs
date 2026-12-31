@@ -50,7 +50,8 @@ pub enum ProxyPolicy {
     System,
     /// This proxy (`http://<host>:<port>`, with `user:password@` for basic credentials) for every
     /// server, whatever the platform says: for a test, or a host that takes its proxy from a
-    /// configuration of its own.
+    /// configuration of its own. A text that names no proxy is refused when the adapter is built
+    /// ([`AdapterError::Proxy`]).
     Through(String),
     /// No proxy.
     Direct,
@@ -76,6 +77,10 @@ pub enum AdapterError {
     /// The TLS configuration was refused: an authority or an identity that does not parse, or a
     /// verifier the platform could not give.
     Tls(rustls::Error),
+    /// [`ProxyPolicy::Through`] names no proxy: its text is empty, or is no URL of one. An adapter
+    /// built on it would reach every server directly, past the proxy its host asked for. The text
+    /// is not repeated here, since it may hold a password.
+    Proxy,
     /// The adapter's runtime could not be started.
     Runtime(std::io::Error),
 }
@@ -114,7 +119,7 @@ impl HyperTransport {
         let tls = client_tls(&settings, provider).map_err(AdapterError::Tls)?;
         let proxies = match &settings.proxy {
             ProxyPolicy::System => Some(Matcher::from_system()),
-            ProxyPolicy::Through(proxy) => Some(Matcher::builder().https(proxy.as_str()).build()),
+            ProxyPolicy::Through(proxy) => Some(only_through(proxy)?),
             ProxyPolicy::Direct => None,
         };
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -282,6 +287,18 @@ impl HyperTransport {
             Ok(Sender::One(sender))
         }
     }
+}
+
+/// The matcher that sends every `https://` server through `proxy`, or [`AdapterError::Proxy`] where
+/// it names none. An empty text is refused here, since the matcher reads it as no setting.
+fn only_through(proxy: &str) -> Result<Matcher, AdapterError> {
+    if proxy.is_empty() {
+        return Err(AdapterError::Proxy);
+    }
+    Matcher::builder()
+        .https(proxy)
+        .build_strict()
+        .map_err(|_| AdapterError::Proxy)
 }
 
 const KEPT: &str = "the kept connections are never left mid-update";
@@ -622,6 +639,30 @@ mod tests {
             sce_rust_tls::default_provider(),
         );
         assert!(matches!(refused, Err(AdapterError::Tls(_))));
+    }
+
+    /// Red if an adapter is built on a proxy text that names no proxy, which would leave every
+    /// server reached directly, or if one that names a proxy is refused.
+    #[test]
+    fn a_text_that_names_no_proxy_is_refused_at_construction() {
+        let through = |proxy: &str| {
+            HyperTransport::new(
+                AdapterSettings {
+                    proxy: ProxyPolicy::Through(proxy.to_string()),
+                    ..AdapterSettings::default()
+                },
+                sce_rust_tls::default_provider(),
+            )
+        };
+        for text in ["", "ftp://proxy.example", "/no-authority", "http://a proxy"] {
+            assert!(
+                matches!(through(text), Err(AdapterError::Proxy)),
+                "{text:?} was taken for a proxy"
+            );
+        }
+        for proxy in ["http://proxy.example:3128", "http://user:word@127.0.0.1:1"] {
+            assert!(through(proxy).is_ok(), "{proxy:?} was refused");
+        }
     }
 
     /// The adapter's TLS runs on the provider its caller passes, here the default narrowed to one

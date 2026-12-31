@@ -174,9 +174,10 @@ zenoh = { version = "=1.10.1", optional = true, default-features = false, featur
 # The `https` feature. hyper 1 on tokio at both ends; the client end opens its own connections (and
 # its own CONNECT tunnels) on hyper's connection API, and takes its proxy from hyper-util's matcher,
 # which reads `HTTPS_PROXY`, `https_proxy` and `NO_PROXY` and, where the operating system keeps
-# them, its own proxy settings.
+# them, its own proxy settings. From 0.1.23 its matcher refuses a proxy it cannot read
+# (`build_strict`); before, it left such a proxy out.
 hyper = { version = "1", optional = true, default-features = false, features = ["client", "server", "http1", "http2"] }
-hyper-util = { version = "0.1", optional = true, default-features = false, features = ["tokio", "server-auto", "client-proxy", "client-proxy-system"] }
+hyper-util = { version = "0.1.23", optional = true, default-features = false, features = ["tokio", "server-auto", "client-proxy", "client-proxy-system"] }
 http-body-util = { version = "0.1", optional = true }
 bytes = { version = "1", optional = true }
 # The TLS streams of both ends, on the configurations `tls` and `https` make: no provider of its own.
