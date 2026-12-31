@@ -13,7 +13,13 @@
 //! document as written. A budget takes no `max`: it is a polynomial, which the
 //! cost of a generic is compared with coefficient by coefficient. Its value at
 //! the build is computed where the document is read, as every named bound is,
-//! and is a positive number that fits 64 bits.
+//! and is a positive number that fits 64 bits. A term of limits alone whose
+//! value the build's limits take past 2^64 - 1 is held at 2^64 - 1, which is
+//! less than what is written and so never allows more: a document is not
+//! refused, for the size of a number, at limits it is not judged at or whose
+//! cost may be far below the budget. One whose value passes 2^64 - 1 with each
+//! limit at 1 does so by the numbers written in it, at every build, and is no
+//! budget, as a number past 2^64 - 1 is none.
 //!
 //! A parameter is a bound parameter of the generic algorithm whose signature
 //! declares the budget (docs/adr/0166, D1), written as a bound of it is
@@ -46,9 +52,10 @@ pub struct DeclaredBudget {
 impl DeclaredBudget {
     /// The rule a `ticks` that is no budget is refused under.
     pub const RULE: &'static str = "a positive integer that fits in 64 bits, or a term of named \
-                                    limits (name=N) joined by + and *, whose value at the \
-                                    build's limits is one; in a generic, a term of its bound \
-                                    parameters ($N) as well";
+                                    limits (name=N) joined by + and *, whose value with \
+                                    each limit at 1 is one; in a generic, a term of its bound \
+                                    parameters ($N) as well, whose value at the build's limits \
+                                    is one";
 
     /// A budget written as the number `ticks`.
     pub fn of(ticks: u64) -> Self {
@@ -177,30 +184,44 @@ impl Read {
     /// a parameter admitted where `parameters` holds; `None` where it is no
     /// term, it takes the largest of terms, which no polynomial a generic's
     /// cost is compared with coefficient by coefficient writes, or a value in
-    /// it passes 2^64 - 1.
+    /// it passes 2^64 - 1 and not for the build's limits alone
+    /// ([`past_by_limits`]), where it is held at that.
     fn of(text: &str, parameters: bool) -> Option<Self> {
         let read = crate::forge::limit_term::read(text, parameters).ok()?;
+        let at_build = |name: &str, written: u32| crate::limits::resolve(name, written);
+        let form = polynomial(&read.written, &at_build)
+            .or_else(|| past_by_limits(&read.written).then(|| BoundExpr::natural(u64::MAX)))?;
         Some(Self {
-            form: polynomial(&read.written)?,
+            form,
             limits: read.limits,
         })
     }
 }
 
-/// The polynomial `written` writes, each limit at its number at this build:
-/// `None` for a `max`, or where a value passes 2^64 - 1.
-fn polynomial(written: &Written) -> Option<BoundExpr> {
+/// Whether the limits of the build are all that takes the value of `written`,
+/// a term that has none at the build, past 2^64 - 1: it names no parameter, and
+/// has a value with each limit at 1. A term only grows with a limit, so at some
+/// limits it has a value and at higher ones it is more than 2^64 - 1.
+fn past_by_limits(written: &Written) -> bool {
+    polynomial(written, &|_, _| 1).is_some_and(|form| form.constant_value().is_some())
+}
+
+/// The polynomial `written` writes, each limit at the number `limit` gives its
+/// name and the number written for it: `None` for a `max`, or where a value
+/// passes 2^64 - 1.
+fn polynomial(written: &Written, limit: &dyn Fn(&str, u32) -> u32) -> Option<BoundExpr> {
     let joined = |parts: &[Written], join: fn(&BoundExpr, &BoundExpr) -> Option<BoundExpr>| {
         let (first, rest) = parts.split_first()?;
-        rest.iter().try_fold(polynomial(first)?, |sofar, part| {
-            join(&sofar, &polynomial(part)?)
-        })
+        rest.iter()
+            .try_fold(polynomial(first, limit)?, |sofar, part| {
+                join(&sofar, &polynomial(part, limit)?)
+            })
     };
     match written {
         Written::Natural(value) => Some(BoundExpr::natural(*value)),
-        Written::Limit { name, written } => Some(BoundExpr::natural(u64::from(
-            crate::limits::resolve(name, *written),
-        ))),
+        Written::Limit { name, written } => {
+            Some(BoundExpr::natural(u64::from(limit(name, *written))))
+        }
         Written::Parameter(name) => Some(BoundExpr::parameter(name)),
         Written::Sum(parts) => joined(parts, BoundExpr::plus),
         Written::Product(parts) => joined(parts, BoundExpr::times),
@@ -249,8 +270,11 @@ mod tests {
     fn a_term_that_is_no_budget_is_refused() {
         let _scope = limits::scope(&Limits::none());
         for refused in [
-            // A number in a term is held to 64 bits, and so is the term.
+            // A number in a term is held to 64 bits, and so is the term where
+            // no lower limit gives it a value.
             "2 * frame_max=64 * 18446744073709551615",
+            "frame_max=64 * 18446744073709551616",
+            "frame_max=64 + 18446744073709551615",
             // One name, two numbers.
             "frame_max=64 + frame_max=32",
             // A limit is written with its number, a positive one of 32 bits.
@@ -268,6 +292,48 @@ mod tests {
         ] {
             assert_eq!(DeclaredBudget::read(refused), None, "{refused}");
         }
+    }
+
+    /// A term of limits whose value the build's limits take past 2^64 - 1 is held
+    /// at 2^64 - 1, at the same term, and is its value again at lower ones; a
+    /// number written past it is no budget at any.
+    #[test]
+    fn a_term_a_builds_limits_take_past_64_bits_is_held_at_the_largest_number() {
+        let term = "frame_max=64 * frame_max=64 * kept=8 + 1";
+        let ticks = |limits: &[&str]| {
+            let _scope = limits::scope(&Limits::parse(limits.iter().copied()).expect("limits"));
+            let read = DeclaredBudget::read(term).expect("a term of limits is a budget");
+            assert_eq!(read.written(), term);
+            assert_eq!(read.form().constant_value(), Some(read.ticks));
+            assert!(!read.over_parameters());
+            read.ticks
+        };
+        assert_eq!(ticks(&[]), 64 * 64 * 8 + 1);
+        // 3 * 2^62 + 1 fits 64 bits, and 4 * 2^62 + 1 does not.
+        assert_eq!(
+            ticks(&["frame_max=2147483648", "kept=3"]),
+            3 * (1 << 62) + 1
+        );
+        assert_eq!(ticks(&["frame_max=2147483648", "kept=4"]), u64::MAX);
+        assert_eq!(
+            ticks(&["frame_max=4294967295", "kept=4294967295"]),
+            u64::MAX
+        );
+        let _scope = limits::scope(&Limits::none());
+        assert_eq!(DeclaredBudget::read("18446744073709551616"), None);
+    }
+
+    /// A budget of a bound parameter is compared coefficient by coefficient, so
+    /// one of its coefficients past 2^64 - 1 is refused and not held there.
+    #[test]
+    fn a_generic_budget_a_limit_takes_past_64_bits_is_refused() {
+        let term = "$N * frame_max=64 * frame_max=64 * kept=8";
+        let read = |limits: &[&str]| {
+            let _scope = limits::scope(&Limits::parse(limits.iter().copied()).expect("limits"));
+            DeclaredBudget::read_admitting_parameters(term)
+        };
+        assert!(read(&[]).is_some());
+        assert_eq!(read(&["frame_max=2147483648", "kept=4"]), None);
     }
 
     #[test]

@@ -3629,8 +3629,9 @@
        a term of named limits (name=N) joined by + and *, with parentheses,
        and in a generic algorithm's signature of its bound parameters ($N)
        too. The pattern admits the characters of any of them; the parser reads
-       the term, holds its value at the build's limits to 64 bits and refuses
-       a spelling of none, and a parameter in a document that declares none
+       the term, holds the value of a term of limits at the build's limits at
+       2^64 - 1 where it passes that, and refuses a number past it, a spelling
+       of none, and a parameter in a document that declares none
        (sce-build/src/forge/budget.rs). -->
   <xs:element name="budget">
     <xs:complexType>

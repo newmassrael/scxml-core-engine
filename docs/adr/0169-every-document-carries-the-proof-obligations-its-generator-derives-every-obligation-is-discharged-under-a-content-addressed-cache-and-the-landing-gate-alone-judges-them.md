@@ -241,7 +241,8 @@ whatever it declares: level 0 of ADR 0115's levels.
      value at a build's limits bounds every smaller input. It is an upper bound, not an estimate: worst case, never
      expected cost (an expected cost is a quantity of ADR 0119).
    - **The budget** is what the document declares (`<sce:budget ticks="..."/>` on an algorithm's signature or a
-     statechart's root, a number or a term of named limits), or else its kind's default: Open question 1 proposes 2^24
+     statechart's root, a number or a term of named limits, held at 2^64 - 1 where the build's limits take it past that:
+     the third amendment of 2026-12-31), or else its kind's default: Open question 1 proposes 2^24
      ticks for an algorithm call and 2^26 for a macrostep. A deployment may declare a budget per reaction, the
      deadline of the synchronous hypothesis (Berry and Gonthier 1992), which every machine's macrostep in it must
      hold.
@@ -1096,7 +1097,8 @@ reaction by. What each built, and what stays owed:
    D2.5 are `sce-build/src/forge/cost_term.rs`; a call reads the callee's term at the lengths of its arguments, the
    callee read through the documents it imports. A length no bound states is an atom with no value at the build, so
    its term is not judged: that the length is bounded is D2.4's obligation, refused on its own. The budget is
-   `<sce:budget ticks="N"/>` in a signature, a positive number that fits 64 bits, or a term of named limits: each
+   `<sce:budget ticks="N"/>` in a signature, a positive number that fits 64 bits, or a term of named limits (whose
+   value is held at 2^64 - 1 since the third amendment of 2026-12-31): each
    limit written as a type's bracket writes a named bound, `name=N`, joined by `+` and `*` with parentheses, one
    number for a name wherever the term names it, and read at the build's limits as the bounds that name it are
    (`sce-build/src/forge/budget.rs`). The model keeps the value and the term as written, and the page writes the
@@ -1892,6 +1894,25 @@ not the dearest the events of one macrostep can follow each other in.
 
 Source of this amendment: Li and Malik 1995 ("Performance analysis of embedded software using implicit path
 enumeration", Proceedings of the 32nd Design Automation Conference).
+
+## Amended 2026-12-31, third: a budget of limits past 64 bits is held at the largest number
+
+The amendment of 2026-12-09 holds the value of a budget to 64 bits, and refuses a term whose value is more as no budget.
+A term is a product of limits as often as the work it is for is, so at limits a build may give, a budget a document is
+right to declare has a value past 2^64 - 1, and the document is refused where it is read: also where its cost at those
+limits is far below what the term allows, and where the macrostep has no length there and nothing would be judged.
+
+1. **The rule** (`sce-build/src/forge/budget.rs`). The value of a term of limits that passes 2^64 - 1 at the build's
+   limits is 2^64 - 1.
+2. **It is never looser.** The number held is less than the number written, so a cost within it is within the budget
+   the document declares, and a cost past it is refused, which the budget as written may have allowed. A refusal names
+   the term.
+3. **What stays refused.** A number past 2^64 - 1, a term or no; a term whose value passes it with each limit at 1,
+   which is so by the numbers in it at every build; and a term that names a bound parameter of a generic, whose
+   coefficients the cost is compared with one by one.
+4. **Tests**, in `sce-build/src/forge/budget.rs`:
+   `a_term_a_builds_limits_take_past_64_bits_is_held_at_the_largest_number`,
+   `a_generic_budget_a_limit_takes_past_64_bits_is_refused` and `a_term_that_is_no_budget_is_refused`.
 
 ## Sources
 
