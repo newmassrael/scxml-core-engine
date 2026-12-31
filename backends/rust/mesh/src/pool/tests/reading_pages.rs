@@ -6,8 +6,7 @@
 //! waits for a position holds back what its own sender sent after it alone (docs/adr/0194, A7). One
 //! of a key nobody began a session of begins none (docs/adr/0194, item 46).
 //! The machine is the decider of module `reading`, whose page is how many facts it took in; the
-//! page a generated machine reads is held by `a_request_is_answered_with_a_page_of_a_view` of the
-//! Rust tests' package.
+//! page a generated machine reads is held by the module `pages` of `sce-rust-scenarios`.
 
 use super::failing::HalfDown;
 use super::reading::{

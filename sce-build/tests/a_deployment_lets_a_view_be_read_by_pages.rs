@@ -13,8 +13,7 @@
 // `readable_by_person` beside it for a view with a viewer; each case that is refused is
 // those with one thing changed. What the deployment alone decides is tested where it is
 // read (crate `sce-gen-emit`, `mesh::readable`), and
-// backends/rust/tests/tests/a_request_is_answered_with_a_page_of_a_view.rs and
-// a_page_is_answered_for_the_person_who_asks.rs beside it ask the generated machines.
+// backends/rust/scenarios/src/pages.rs asks the generated machines.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

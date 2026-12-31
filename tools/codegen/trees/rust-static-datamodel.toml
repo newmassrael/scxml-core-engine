@@ -28,6 +28,9 @@ roots = [
     "backends/rust/scenarios/src/integration/static_datamodel",
     "backends/rust/scenarios/src/integration/static_datamodel_ap",
     "backends/rust/scenarios/src/integration/static_datamodel_large",
+    "backends/rust/scenarios/src/integration/readable_view",
+    "backends/rust/scenarios/src/integration/readable_by_person",
+    "backends/rust/scenarios/src/integration/readable_by_kind",
 ]
 committed = false
 
@@ -173,6 +176,37 @@ arguments = [
 ]
 place = "backends/rust/scenarios/src/integration/static_datamodel_large"
 keep = ["*.rs"]
+
+# docs/adr/0194, D7: the machines whose deployment lists a view of theirs
+# `readable:`, so that each answers the requests for its pages itself: one view
+# everyone reads alike, one whose viewers are persons and one whose viewers are
+# of two kinds, each in a module of its own, since they share the names of their
+# records. backends/rust/scenarios/src/pages.rs asks each with no host between,
+# which backends/rust/scenarios/tests/view.rs runs natively and the wasm32
+# module runs under its hosts; so the peer table of each is left out.
+[[generation]]
+arguments = [
+    "orchestrate", "--scxml", "sce-build/tests/fixtures/readable_view/readable_tasks.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/readable_view/deploy.yaml", "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/scenarios/src/integration/readable_view"
+keep = ["readable_tasks_sm.rs", "list_tasks.rs", "task*.rs"]
+
+[[generation]]
+arguments = [
+    "orchestrate", "--scxml", "sce-build/tests/fixtures/readable_by_person/seen_tasks.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/readable_by_person/deploy.yaml", "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/scenarios/src/integration/readable_by_person"
+keep = ["seen_tasks_sm.rs", "mine_*.rs"]
+
+[[generation]]
+arguments = [
+    "orchestrate", "--scxml", "sce-build/tests/fixtures/readable_by_person/kind_tasks.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/readable_by_person/kind_deploy.yaml", "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/scenarios/src/integration/readable_by_kind"
+keep = ["kind_tasks_sm.rs", "kind_view.rs", "kind_granted.rs", "mine_*.rs"]
 
 # docs/adr/0165, D1 to D3: a machine that keeps a router's table and declares
 # graphs over it, each statement over one lowered to the library of the forge
@@ -358,6 +392,12 @@ entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
 
 [[index]]
 directories = "backends/rust/scenarios/src/integration/static_datamodel_large"
+file = "mod.rs"
+header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-static-datamodel)\n\n"
+entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
+
+[[index]]
+directories = "backends/rust/scenarios/src/integration/readable_*"
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-static-datamodel)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]

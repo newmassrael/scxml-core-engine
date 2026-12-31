@@ -13,11 +13,9 @@
 //! Each machine is a fixture of the Rust lane alone, the lane that lowers a
 //! graph: it is generated into the Rust tree by a generation of its own and
 //! replayed by no engine-neutral scenario, which every backend would have to
-//! replay. So what it is held to is written here, each check a function that
-//! panics with what differed, as a replay does: `tests/graph.rs` runs each as
-//! a test of its name, and the wasm32 module runs each by its name
-//! ([`names`], [`run`]) under the hosts that replay the scenarios
-//! (`wasm/run.mjs`, `wasm/page.html`).
+//! replay. So what it is held to is written here ([`CHECKS`]), which
+//! `tests/graph.rs` runs natively and the wasm32 module runs under its hosts
+//! ([`crate::checks`]).
 //!
 //! A result is read from the machine's saved state, where a set is the array
 //! of its keys, a map the array of its entries, each `[key, value]`, and a
@@ -32,6 +30,7 @@ use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState, StateRefusal};
 use sce_rust_runtime::{Engine, SceClock, StatePolicy};
 use serde_json::{json, Value};
 
+use crate::checks::Checks;
 use crate::integration::static_datamodel::router_nearest_sm::RouterNearestPolicy as Nearest;
 use crate::integration::static_datamodel::router_table_sm::RouterTablePolicy as Policy;
 
@@ -703,58 +702,44 @@ pub fn a_view_over_a_graph_result_equals_its_recomputation_after_the_statement()
 }
 
 /// The checks, each by its name, in the order docs/adr/0165 lists them.
-const CHECKS: &[(&str, fn())] = &[
-    (
-        "a_machine_prunes_what_its_roots_no_longer_reach",
-        a_machine_prunes_what_its_roots_no_longer_reach as fn(),
-    ),
-    (
-        "a_prune_from_no_root_empties_both_tables",
-        a_prune_from_no_root_empties_both_tables as fn(),
-    ),
-    (
-        "a_map_of_parents_is_pruned_by_its_keys",
-        a_map_of_parents_is_pruned_by_its_keys as fn(),
-    ),
-    (
-        "an_undirected_link_is_read_both_ways",
-        an_undirected_link_is_read_both_ways as fn(),
-    ),
-    (
-        "equal_cost_paths_are_chosen_by_the_least_key",
-        equal_cost_paths_are_chosen_by_the_least_key as fn(),
-    ),
-    (
-        "a_graph_statement_reads_the_puts_before_it_in_its_macrostep",
-        a_graph_statement_reads_the_puts_before_it_in_its_macrostep as fn(),
-    ),
-    (
-        "a_tree_per_root_is_written_in_a_foreach_over_the_roots",
-        a_tree_per_root_is_written_in_a_foreach_over_the_roots as fn(),
-    ),
-    (
-        "a_restored_machine_answers_as_it_did_before_it_was_saved",
-        a_restored_machine_answers_as_it_did_before_it_was_saved as fn(),
-    ),
-    (
-        "a_view_over_a_graph_result_equals_its_recomputation_after_the_statement",
-        a_view_over_a_graph_result_equals_its_recomputation_after_the_statement as fn(),
-    ),
-];
-
-/// The names of the checks, in the table's order: what a host that runs each
-/// in an instance of its own asks for them by.
-pub fn names() -> Vec<&'static str> {
-    CHECKS.iter().map(|(name, _)| *name).collect()
-}
-
-/// Run the check `name`. Panics, with what differed, where the machine does
-/// not answer what the check holds it to; and for a name that is no check of
-/// this table.
-pub fn run(name: &str) {
-    let (_, check) = CHECKS
-        .iter()
-        .find(|(known, _)| *known == name)
-        .unwrap_or_else(|| panic!("`{name}` is not a check of the router's table"));
-    check();
-}
+pub const CHECKS: Checks = Checks::new(
+    "the router's table",
+    &[
+        (
+            "a_machine_prunes_what_its_roots_no_longer_reach",
+            a_machine_prunes_what_its_roots_no_longer_reach as fn(),
+        ),
+        (
+            "a_prune_from_no_root_empties_both_tables",
+            a_prune_from_no_root_empties_both_tables as fn(),
+        ),
+        (
+            "a_map_of_parents_is_pruned_by_its_keys",
+            a_map_of_parents_is_pruned_by_its_keys as fn(),
+        ),
+        (
+            "an_undirected_link_is_read_both_ways",
+            an_undirected_link_is_read_both_ways as fn(),
+        ),
+        (
+            "equal_cost_paths_are_chosen_by_the_least_key",
+            equal_cost_paths_are_chosen_by_the_least_key as fn(),
+        ),
+        (
+            "a_graph_statement_reads_the_puts_before_it_in_its_macrostep",
+            a_graph_statement_reads_the_puts_before_it_in_its_macrostep as fn(),
+        ),
+        (
+            "a_tree_per_root_is_written_in_a_foreach_over_the_roots",
+            a_tree_per_root_is_written_in_a_foreach_over_the_roots as fn(),
+        ),
+        (
+            "a_restored_machine_answers_as_it_did_before_it_was_saved",
+            a_restored_machine_answers_as_it_did_before_it_was_saved as fn(),
+        ),
+        (
+            "a_view_over_a_graph_result_equals_its_recomputation_after_the_statement",
+            a_view_over_a_graph_result_equals_its_recomputation_after_the_statement as fn(),
+        ),
+    ],
+);

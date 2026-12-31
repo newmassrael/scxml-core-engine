@@ -6,7 +6,7 @@
   gives each kind the issuer that vouches for it.
 
   A machine of the Rust lane alone, the lane that prints a view's circuit.
-  backends/rust/tests/tests/a_page_is_answered_for_the_kind_of_who_asks.rs asks it.
+  backends/rust/scenarios/src/pages.rs asks it.
 
   `mine.task_put` puts a task at its key, and `kind.granted` makes a principal a reader of a
   project.

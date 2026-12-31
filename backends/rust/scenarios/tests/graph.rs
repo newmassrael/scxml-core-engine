@@ -30,27 +30,10 @@
 //   search writes (docs/adr/0151, D9), built again once the statement has
 //   written them.
 
-use sce_rust_scenarios::graph;
-
-macro_rules! checks {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[test]
-            fn $name() {
-                graph::$name();
-            }
-        )*
-
-        /// The wasm32 module runs a check by its name in the library's table:
-        /// the table names every check that is a test here, and no other.
-        #[test]
-        fn the_table_names_every_check() {
-            assert_eq!(graph::names(), [$(stringify!($name)),*]);
-        }
-    };
-}
+use sce_rust_scenarios::{checks, graph};
 
 checks! {
+    graph::CHECKS;
     a_machine_prunes_what_its_roots_no_longer_reach,
     a_prune_from_no_root_empties_both_tables,
     a_map_of_parents_is_pruned_by_its_keys,
@@ -67,5 +50,5 @@ checks! {
 #[test]
 #[should_panic(expected = "is not a check of the router's table")]
 fn a_name_that_is_no_check_fails_the_run() {
-    graph::run("a_check_no_table_names");
+    graph::CHECKS.run("a_check_no_table_names");
 }

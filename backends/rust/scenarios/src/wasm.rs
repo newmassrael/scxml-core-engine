@@ -9,10 +9,10 @@
 //!
 //! A machine of the Rust lane alone is replayed by no scenario, which every
 //! backend would have to replay: what it is held to is a check of this crate
-//! ([`crate::graph`]), which a host learns and runs the same way, each in an
+//! ([`crate::checks`]), which a host learns and runs the same way, each in an
 //! instance of its own.
 
-use crate::{graph, machines};
+use crate::{checks, machines};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -53,11 +53,11 @@ pub fn run_scenario(name: &str) {
     machines::run(name);
 }
 
-/// The checks of the machines no scenario replays ([`graph::names`]),
+/// The checks of the machines no scenario replays ([`checks::names`]),
 /// separated by commas.
 #[wasm_bindgen]
 pub fn machine_check_names() -> String {
-    graph::names().join(",")
+    checks::names().join(",")
 }
 
 /// Run the check `name`. Panics, with what differed, where the machine does
@@ -65,5 +65,5 @@ pub fn machine_check_names() -> String {
 #[wasm_bindgen]
 pub fn run_machine_check(name: &str) {
     report_panics();
-    graph::run(name);
+    checks::run(name);
 }

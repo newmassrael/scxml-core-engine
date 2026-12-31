@@ -43,6 +43,8 @@
 // machines generated for `platform.class: ap`, docs/adr/0086, section 16.3)
 // and of `static_datamodel_large` (the signing and sealing machine built with
 // its records' bounds moved, docs/adr/0109, D17, and the machine that holds a
-// view with a viewer, built with its `max_viewers`, docs/adr/0151, D8), each
-// read from its `mod.rs` there.
+// view with a viewer, built with its `max_viewers`, docs/adr/0151, D8), and of
+// the machines that answer the requests for the pages of a view
+// (`readable_view`, `readable_by_person` and `readable_by_kind`,
+// docs/adr/0194, D7), each read from its `mod.rs` there.
 include!(concat!(env!("OUT_DIR"), "/static_datamodel.rs"));

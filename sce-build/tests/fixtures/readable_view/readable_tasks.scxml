@@ -7,7 +7,7 @@
   is generated with the answer. `task.put` puts a task at its key.
 
   A machine of the Rust lane alone, the lane that prints a view's circuit.
-  backends/rust/tests/tests/a_request_is_answered_with_a_page_of_a_view.rs asks it.
+  backends/rust/scenarios/src/pages.rs asks it.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="running" datamodel="sce-static" name="readable_tasks">

@@ -39,6 +39,11 @@
 // - `a_page_tells_a_viewer_of_its_own_rows_alone`: two viewers of two projects read and
 //   count no task of the other's, with the other's key given as the one to read after.
 // - `a_restored_machine_answers_the_page_it_answered`: the circuits are never saved.
+//
+// The machines whose deployment lists a view `readable:` answer the requests for its
+// pages themselves (docs/adr/0194, D7). What each answers is the library's to say
+// (`sce_rust_scenarios::pages`), so that the wasm32 module holds it to the same; here
+// each check is a test of its name, in the module `by_requests`.
 
 use std::mem::MaybeUninit;
 
@@ -652,5 +657,23 @@ mod by_pages {
         restored
             .release_own(two)
             .unwrap_or_else(|foreign| panic!("the machine gave the hold: {foreign}"));
+    }
+}
+
+/// docs/adr/0194, D7: the machines that answer the requests for the pages of a view.
+mod by_requests {
+    use sce_rust_scenarios::{checks, pages};
+
+    checks! {
+        pages::CHECKS;
+        a_request_is_answered_with_a_page_and_the_key_the_next_starts_after,
+        a_request_that_is_no_value_of_its_schema_is_refused_with_the_place,
+        a_read_leaves_the_machine_as_it_was,
+        each_person_walks_the_rows_that_person_may_read,
+        nobody_is_answered_as_another,
+        a_read_for_a_viewer_past_max_viewers_is_refused_and_no_kept_viewer_is_evicted,
+        a_viewer_held_is_not_saved,
+        one_subject_of_two_kinds_is_two_viewers,
+        who_is_of_no_kind_of_the_view_is_no_viewer,
     }
 }

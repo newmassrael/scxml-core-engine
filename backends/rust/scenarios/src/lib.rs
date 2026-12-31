@@ -25,13 +25,16 @@
 //! `deployment`, the JSON a configuration file holds, through the reader its build
 //! wrote ([`deployment_of`]).
 
+// What the machines of the Rust lane alone, which no scenario replays, are held
+// to: the one that keeps a router's table (`graph`, docs/adr/0165) and those
+// that answer the requests for the pages of a view (`pages`, docs/adr/0194).
+pub mod checks;
 pub mod child_mesh;
-// docs/adr/0165: the checks of the machine that keeps a router's table, a
-// machine of the Rust lane alone that no scenario replays.
 pub mod graph;
 pub mod hosts;
 pub mod integration;
 pub mod machines;
+pub mod pages;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 

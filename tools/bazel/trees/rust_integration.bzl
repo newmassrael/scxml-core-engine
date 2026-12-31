@@ -19,8 +19,6 @@ RUST_INTEGRATION = json.decode(r"""
         "sce-build/tests/fixtures/event_schema/**",
         "sce-build/tests/fixtures/formal_properties/**",
         "sce-build/tests/fixtures/host_processor/**",
-        "sce-build/tests/fixtures/readable_by_person/**",
-        "sce-build/tests/fixtures/readable_view/**",
         "sce-build/tests/fixtures/static_datamodel/**",
         "sce-build/tests/fixtures/tables_by_rows/**",
         "sce-build/tests/fixtures/view_machine/**",

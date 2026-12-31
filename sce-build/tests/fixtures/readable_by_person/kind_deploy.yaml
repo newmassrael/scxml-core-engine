@@ -3,9 +3,9 @@
 #
 # A machine whose host answers each user and each license the page of a view it may read
 # (docs/adr/0194, D7 and A2), each kind vouched for by an issuer of its own, and the open machine
-# whose instances ask, each proved to act for one (docs/adr/0116, D10). The tree `rust-integration`
-# generates the first from here, and
-# backends/rust/tests/tests/a_page_is_answered_for_the_kind_of_who_asks.rs asks it.
+# whose instances ask, each proved to act for one (docs/adr/0116, D10). The tree
+# `rust-static-datamodel` generates the first from here, and
+# backends/rust/scenarios/src/pages.rs asks it.
 version: "1.0"
 topology:
   cloud:

@@ -492,38 +492,6 @@ arguments = [
 place = "backends/rust/tests/src/integration/reader_by_rows"
 keep = ["directory_reader_sm.rs", "member_*.rs", "membership_key.rs"]
 
-# The machine whose host answers requests for pages of a view it holds (docs/adr/0194, D7), as its
-# deployment lists the view: tests/a_request_is_answered_with_a_page_of_a_view.rs asks it, with no
-# host between. Its peer table is left out, as above.
-[[generation]]
-arguments = [
-    "orchestrate", "--scxml", "sce-build/tests/fixtures/readable_view/readable_tasks.scxml", "--with-imports",
-    "--deploy", "sce-build/tests/fixtures/readable_view/deploy.yaml", "-l", "rust", "-o", "{out}",
-]
-place = "backends/rust/tests/src/integration/readable_view"
-keep = ["readable_tasks_sm.rs", "list_tasks.rs", "task*.rs"]
-
-# The machine whose host answers each person the page of a view with a viewer (docs/adr/0194, D7), as
-# its deployment lists the view: tests/a_page_is_answered_for_the_person_who_asks.rs asks it, with no
-# host between. Its peer table is left out, as above.
-[[generation]]
-arguments = [
-    "orchestrate", "--scxml", "sce-build/tests/fixtures/readable_by_person/seen_tasks.scxml", "--with-imports",
-    "--deploy", "sce-build/tests/fixtures/readable_by_person/deploy.yaml", "-l", "rust", "-o", "{out}",
-]
-place = "backends/rust/tests/src/integration/readable_by_person"
-keep = ["seen_tasks_sm.rs", "mine_*.rs"]
-
-# The one whose viewers are of two kinds (docs/adr/0194, A2):
-# tests/a_page_is_answered_for_the_kind_of_who_asks.rs asks it.
-[[generation]]
-arguments = [
-    "orchestrate", "--scxml", "sce-build/tests/fixtures/readable_by_person/kind_tasks.scxml", "--with-imports",
-    "--deploy", "sce-build/tests/fixtures/readable_by_person/kind_deploy.yaml", "-l", "rust", "-o", "{out}",
-]
-place = "backends/rust/tests/src/integration/readable_by_kind"
-keep = ["kind_tasks_sm.rs", "kind_view.rs", "kind_granted.rs", "mine_*.rs"]
-
 # Each directory's module index: a machine is a private module re-exported
 # whole, a transition function a public module of its own.
 [[index]]
@@ -536,9 +504,6 @@ except = [
     "backends/rust/tests/src/integration/tables_by_rows",
     "backends/rust/tests/src/integration/directory_by_rows",
     "backends/rust/tests/src/integration/reader_by_rows",
-    "backends/rust/tests/src/integration/readable_view",
-    "backends/rust/tests/src/integration/readable_by_person",
-    "backends/rust/tests/src/integration/readable_by_kind",
 ]
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
@@ -551,14 +516,6 @@ entries = [
 # the static datamodel names them, since the machines share the records and algorithms beside them.
 [[index]]
 directories = "backends/rust/tests/src/integration/*_by_rows"
-file = "mod.rs"
-header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
-entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
-
-# The index of the machines a client reads by pages: a public module each, since a machine and its
-# view share the records beside them.
-[[index]]
-directories = "backends/rust/tests/src/integration/readable_*"
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]

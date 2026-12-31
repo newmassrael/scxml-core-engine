@@ -26,12 +26,17 @@ use sce_gen_commands::action::build_script::{
 /// `static_datamodel_large`, the signing and sealing machine built with its
 /// records' bounds moved (docs/adr/0109, D17), and the machine that holds a
 /// view with a viewer, built with the `max_viewers` it keeps (docs/adr/0151,
-/// D8).
+/// D8). Beside them the machines that answer the requests for the pages of a
+/// view (docs/adr/0194, D7), each in a module of its own, since they share the
+/// names of their records.
 const MOUNTED: &str = "backends/rust/scenarios/src/integration";
 
 /// The modules the replay names, each a directory the tree places in
 /// [`MOUNTED`].
-const MODULES: [&str; 3] = [
+const MODULES: [&str; 6] = [
+    "readable_by_kind",
+    "readable_by_person",
+    "readable_view",
     "static_datamodel",
     "static_datamodel_ap",
     "static_datamodel_large",
