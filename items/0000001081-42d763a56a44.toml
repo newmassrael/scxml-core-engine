@@ -6,3 +6,15 @@ commit = "c446312be966d8b0bf8823bb9f877beadc7211c2"
 base = "e35bc534d4fdb7755aed206c68ac42a1031b47d9"
 machine = "mf977c53d872e"
 at = 1798748615
+
+[return]
+reason = "violated"
+detail = "item 1081 breaks the checks on top of e35bc534d4fd: repository-checks: | thread 'every_ledger_binding_names_what_its_file_holds' (3305801) panicked at sce-repository-tests/tests/every_ledger_binding_names_what_its_file_holds.rs:294:5:: the ..."
+report = "mb2af4e1c456c:0000001081-42d763a56a44/attempt-1.log"
+at = 1798750024
+
+[[return.actions]]
+name = "repository-checks"
+state = "fail"
+exit = 1
+tail = ["==> reproduce gate[repository-checks]", "1 command(s), each the smallest that reproduces one failure, from the root of a clean checkout:", "# every_ledger_binding_names_what_its_file_holds (sce-repository-tests test target every_ledger_binding_names_what_its_file_holds)", "# builds first: sce-repository-tests test target every_ledger_binding_names_what_its_file_holds and what it depends on", "SCE_REQUIRE_TOOLS=1 cargo test --target-dir target/repository-checks -p sce-repository-tests --test every_ledger_binding_names_what_its_file_holds -- every_ledger_binding_names_what_its_file_holds --exact", "the whole gate: scripts/gate repository-checks"]
