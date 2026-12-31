@@ -118,7 +118,8 @@ A view may declare, after its imports and its viewer and before its tables, any 
 
 ### D2. A parameter stands only where the arrangement can answer it
 
-A parameter stands in a top-level conjunct of a `<sce:where>`, in one of two forms, and nowhere else:
+A parameter stands in a top-level conjunct of a `<sce:where>`, in one of two forms, and nowhere else (a third,
+`contains(col, $p)`, is the amendment of 2026-12-31's, B1):
 
 - **A lookup:** `col === $p` or `$p === col`, where `col` is a column of a relation in scope: a key, a row's field
   at any depth of records, or a field of the right side of a `left` join, which is of an optional type.
@@ -247,6 +248,8 @@ declares `at` and `id`; `EventPage` declares `rows`, `total` and `next`.
   is read after, and the rows it returns: logarithmic in the arrangement's rows, and linear in the page. A binding with
   no rows answers an empty page with `total` 0, at the cost of its descents, as a viewer with no relations is answered
   (ADR 0151, open question 4). The runtime counts the work of a read in `ViewWork` as it counts a change's.
+  Amended 2026-12-31: of a view searched by the members of a JSON value the promise is another. A read looks at no
+  more rows than the view states, may show fewer than it was asked for, and gives no `total` (B2, B4).
 - **The promise is of counts, and a test holds it.** The rows a page reads and the rows a change reads and writes are
   the same whatever the arrangement holds: a page of 100 rows after a key reads 103, at 10 000 rows as at 1 000 000.
   A test compares the counts and never a time; what the counts cost was measured once ("Measured", below).
@@ -1100,6 +1103,155 @@ is answered. Over the circuit they hold A3: random tuples of `everyone` put and 
 page equal to the reference's, which reads a table whole for each viewer and keeps no part; a walk across a row's
 change of part; and the count of rows held, which a new anonymous viewer does not move.
 
+## Amendment of 2026-12-31: a page of the rows whose JSON value has the members a read names
+
+- Status: the facility is approved by the owner as a consumer's request, and its shape was agreed with the consumer
+  before this text: the first level alone, at most 8 members a read, `{}` for every row, no `total`, and a bound on the
+  work of a read that may leave a page short of rows. What the text decides beside that is which list a read takes
+  (B2), that the author states the bound (`examines`), and what is kept (B3). Nothing of it is built: until B7's step 2
+  a `contains` of a parameter is a conjunct of neither form of D2, refused by `view/parameter-not-keyed`.
+- Amends: D2 (a third form of conjunct), D4 (what the page record declares, and what `next` says), D5 (what is kept,
+  what a change costs and what a read promises), D9 (the reference, T4 and the model) and D11 (what the codes name
+  beside). ADR 0163's amendment of 2026-12-25 made the value (`json_object[B, depth D, members K]`) and
+  `docs/formal/Values.tla` the operator (`JsonContains`).
+
+A row may hold an object whose shape no schema states: the labels of a thing, chosen by whoever put it. A reader asks
+for the rows that have some of them. That is neither a lookup nor a seek of a column, since the names asked for are
+the reader's and there are as many columns as names. It is answered by the index of the other kind the field knows,
+the inverted one: from each member to the rows that have it (Zobel and Moffat 2006).
+
+### B1. The form
+
+A conjunct `contains(col, $p)`, where `col` is a column of a relation in scope whose type is a `json_object` and
+`$p` a parameter whose type is one too:
+
+```xml
+<sce:param name="environment" type="uint64"/>
+<sce:param name="labels" type="json_object[1024, depth 1, members 8]"/>
+<sce:table name="entries" type="map&lt;uint64, record:Entry&gt;[entries_max=100000]"/>
+<sce:query>
+  <sce:from table="entries" as="e"/>
+  <sce:where cond="e.row.environment === $environment &amp;&amp; contains(e.row.labels, $labels)"/>
+  ...
+</sce:query>
+<sce:result type="record:EntryLine" key="id" bound="entry_page=100"/>
+<sce:page type="record:EntryPage" after="record:EntryAfter" examines="entries_examined=1000"/>
+```
+
+- **What it means.** A row is kept where its object has each member of `$p`, by name and with the same canonical text
+  (ADR 0163, A2 of the amendment). So `{}` keeps every row; the order of members and the spelling of a number or a
+  text do not matter; a member that is `null` is a member and not the lack of one; and a member that is an object or
+  a list is compared whole. Nothing is matched below the first level: `{"a":{"b":1}}` contains neither `{"b":1}` nor
+  `{"a":{}}`. It is `JsonContains` of the model, and `member()` of the language says the same of one name.
+- **`$p` has at most 8 members**, the `K` of its type (`view/parameter-type-mismatch` past it), and a depth no greater
+  than its column's, since a deeper member is one of no row. Its bytes are what its author gives it.
+- **The column is there.** An `optional` one, the right side of a `left` join among them, is refused
+  (`view/parameter-not-keyed`): whether a row without an object has every member of `{}` is a question with two
+  answers, and no document needs either.
+- **It stands before no group.** The operators after the conjunct carry the column from one row to one row: a join, a
+  selection, a projection and the order. A `<sce:group>` or a nest after it makes one row of several, whose object is
+  of none of them, and is refused (`view/parameter-not-keyed`). An object is no key of a group already.
+- **One in a view.** A second `contains` is refused by the same code. Two objects of a row searched at once is one
+  search over the members of both, and nobody asked for it.
+
+### B2. The page
+
+- **The record declares `rows` and `next`, and no `total`** (`view/page-mismatch` where it does). The count of the rows
+  that have several members is the size of an intersection, which no index of single members knows without reading it.
+  A count of the rows with one member is known; a record whose `total` is there or not by what was asked would say
+  two things by one field.
+- **`examines` states the most rows a read looks at**, a bound by name like any other, with no default. It is written
+  exactly where the view has a `contains` (`view/page-mismatch` otherwise).
+- **What a read answers.** Let `Q[a]` be D3's, the `contains` in place, and `Q'[a]` the same without the `contains`. For
+  each member `m` of `$p`, let `L(m)` be the rows of `Q'[a]` after `after` that have it, in the order; for `{}` there
+  is one list, all the rows of `Q'[a]` after `after`. The read takes the shortest list, of two as short the one whose
+  member's name is first by its bytes, and looks at its rows from the first on. It shows those that are of `Q[a]`, and
+  stops when it has shown `min(limit, bound)`, when it has looked at `examines` rows, or at the end of the list.
+  `next` is the seek key of the last row it looked at, where the list has a row after it, and absent otherwise.
+- **So a page may show fewer rows than were asked for, or none, and still have a `next`.** Only an absent `next` ends a
+  walk. A client that shows a screen of 20 reads until it has 20 or until `next` is absent.
+- **Every row not after `next` is decided**: a row of `Q[a]` that stands after `after` and is not shown stands after
+  `next`, since a row of `Q[a]` is in every list, the one that was read among them. This is D4's rule of a walk, and T4
+  holds of it word for word: the lists of two reads may be of two members, and each read decides the rows up to its
+  own `next`.
+- **A `limit` of 0** shows nothing and has no `next`, as D4 says. Without a `total` it asks nothing.
+- **What `next` tells.** It may be the seek key of a row that is not shown. The row is of `Q'[a]` of the same viewer,
+  one that reader is shown by asking `{}`, so `next` tells a viewer of no row it may not read, which is what D8 asks.
+  Which list was the shortest is a function of the viewer's own rows as well.
+
+### B3. What is kept
+
+- **For each member that some row has, the rows that have it, in the order of the view.** Each such list is an ordered,
+  counted index of the arrangement's own kind and by the same keys (viewer, lookups, seek key). So the rows of one
+  member in one binding are one run of its list, found by the same descents, and their count is the difference of two
+  ranks: which list is the shortest is known before a row of it is read.
+- **A row is held once** and the lists hold a reference to it. The text of a member is held once for all the rows that
+  have it. Beside its columns a row keeps which members it has, so whether it has the others that were asked for is
+  read from the row itself. The object is not kept for the search: where the result shows it, it is a column like
+  another, and where it does not, the row is without it.
+- **The index of the order without the members stays**, and is the list of `{}`.
+- **Its bound** is a term of the plan (ADR 0151 D8): the arrangement's rows times `K` references, and at most as many
+  members. The report of the build says it, with `max_viewers` where the view has a viewer.
+- **The rows of everyone** (A3) stand in the lists as they stand in the arrangement: a list is read as the merge of two
+  runs, and its count is the sum of theirs.
+- It is derived and not saved, as the arrangement is.
+
+### B4. What it costs
+
+- **A change** costs, beside what D5 says, one descent for each member the row loses and each it gains; a row that
+  moves in the order leaves and enters the list of each of its members. So at most `2 K` descents, whatever the tables
+  hold.
+- **A read** costs at most three descents for each member asked for in each of the two runs, 48 for 8 members of a
+  viewer beside everyone, and at most `examines` rows looked at. **This is weaker than the promise D5 makes of a page of
+  any other view**: the rows looked at are not the rows shown. A read of one member looks at the rows it shows. A read
+  of several looks as well at rows that have the rarest of them and not the others.
+- **The worst case is a walk, not a read**: two members that many rows have and few have both. The walk looks at every
+  row of the shorter list, in reads of `examines` rows each. A deployment that asks such a pair often declares one of
+  the two as a column and looks it up.
+
+### B5. The reference, the proof and the model
+
+- The reference evaluator computes B2's sentences by filters over `Q'[a]`, and keeps no list.
+- T4 is proved again for B2's page. Its two facts become: the rows of a list are in the order, which is total; and a
+  read whose `limit` and `examines` are at least 1 decides a row while its list has one, so a walk over unchanged
+  tables ends.
+- The model's `Page` gains the member lists, by `JsonMember`. The objects asked for are those an exploration names
+  (ADR 0163, V5): an object is drawn from no finite set by itself.
+- The cases of the kit draw objects of few names and values, so that lists meet, and hold `{}`, `null`, nested members
+  and a number spelled two ways.
+
+### B6. Alternatives rejected
+
+- **Read the rows of the binding and keep those that match.** It keeps nothing beside the arrangement and stops at the
+  same bound. A rare member of a large binding then costs as many reads as the binding has portions of `examines`
+  rows, all but one of them empty: the case the reader asks most.
+- **Read all the lists together, each sought to where the others stand** (Demaine, López-Ortiz and Munro 2000; the
+  leapfrog join of Veldhuizen 2014). It is the better algorithm for lists that seldom meet, and is worst-case optimal.
+  Which rows it looked at, and so `next` and where a page is cut, would be a property of its steps, which the
+  reference, the proof and the model would each have to repeat. The shortest list says it in one sentence, and the
+  bound holds a read either way. If a measurement shows that walks of several common members are what a consumer
+  waits for, this is the change to make.
+- **A table of the members, joined.** A document can write it today, a row for each member, and look one member up.
+  Eight would be eight joins with eight parameters, of a number fixed by the document, and the author would keep the
+  table.
+- **A column for each name, declared.** That is a lookup (D2), and is right where the names are known.
+- **Containment at every depth**, as a database's operator of this name has it. Each level would multiply the members
+  kept, and nobody asked for it.
+
+### B7. Order of work
+
+1. This record.
+2. The reader and the plan: the form of B1, `examines`, the page record without `total`, and the refusals; the reference
+   evaluator, the command's arguments and the generated cases; T4.
+3. The Rust lane: the lists (B3), the read, and the counts of B4 held by a test. The `ViewWork` of a read of one member
+   is the same with 10 000 and with 20 000 rows that lack it; a read of two members never looks past `examines` rows;
+   and a change makes as many descents as the members it moves.
+4. The machine: a page read by an expression and by `readable:` with an object among its values, natively and on
+   `wasm32-unknown-unknown`; and the measurement of what a member costs in bytes and a change in time.
+5. The model's page.
+6. `SCE_FORGE.md` §4.13, `docs/SCE_ACCEPTED_SUBSET.md` §2.15, `docs/SCE_SERVER_DEPLOY.md` and the migration entry, each
+   with the step that moves it.
+
 ## Sources
 
 ISO/IEC 9075-2:2016 (SQL Part 2: Foundation; dynamic parameters); McSherry, Lattuada, Schwarzkopf and Roscoe 2020
@@ -1116,7 +1268,9 @@ weight-balanced trees", Journal of Functional Programming 21); Lampson, Abadi, B
 LaPadula 1973 ("Secure Computer Systems: Mathematical Foundations", MITRE MTR-2547); Sandhu, Coyne, Feinstein and
 Youman 1996 ("Role-Based Access Control Models", IEEE Computer 29); Saltzer and Schroeder 1975 ("The Protection of
 Information in Computer Systems", Proceedings of the IEEE 63); Hardy 1988 ("The Confused Deputy: (or why capabilities
-might have been invented)", ACM SIGOPS Operating Systems Review 22).
+might have been invented)", ACM SIGOPS Operating Systems Review 22); Zobel and Moffat 2006 ("Inverted files for text
+search engines", ACM Computing Surveys 38); Demaine, López-Ortiz and Munro 2000 ("Adaptive set intersections, unions,
+and differences", SODA); Veldhuizen 2014 ("Leapfrog Triejoin: a simple, worst-case optimal join algorithm", ICDT).
 They are cited from the texts as known and were not read again for this record; the passages D3, D4 and D5 rest on
 (the commutation of a selection with a join and a grouping, the seek method's statement of stability, the rank in an
 augmented tree) are to be checked against the texts in the step that builds each.
