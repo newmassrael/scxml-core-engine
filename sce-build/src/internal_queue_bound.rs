@@ -82,9 +82,9 @@
 //! with its source; and the `<onentry>`, `<initial>` and `<history>`
 //! default content, the `done.state` events and the `<donedata>` errors only
 //! of the states it can enter (`Tree::entered`: its targets and the states
-//! up to the domain, what lies below a target, which a default entry or a
-//! history's record can enter, and every region of a `<parallel>` among
-//! them). A state below the domain that the microstep only exits runs none of
+//! up to the domain, what the `<initial>` transitions below a target lead
+//! to, every state a history's record can hold, and every region of a
+//! `<parallel>` among them). A state below the domain that the microstep only exits runs none of
 //! its entry content. Both sets hold Appendix D's exit and entry sets, so the
 //! count can only overcount.
 //!
@@ -3017,6 +3017,17 @@ mod tests {
             self
         }
 
+        /// `id` is entered by default through `targets`, as its `<initial>`
+        /// transition names them.
+        fn initial_to(mut self, id: &str, targets: &[&str]) -> Self {
+            self.model
+                .states
+                .get_mut(id)
+                .expect("the state is added first")
+                .initial_targets = targets.iter().map(|target| target.to_string()).collect();
+            self
+        }
+
         fn transition(mut self, id: &str, transition: Transition) -> Self {
             self.model
                 .states
@@ -4269,9 +4280,9 @@ mod tests {
     }
 
     /// What a transition enters: the states from its target up to its domain,
-    /// every state below the target, and every region of a `<parallel>` among
-    /// them; a `<history>` target stands for its parent's subtree. What it
-    /// only exits is not among them.
+    /// what lies below the target, every state where no `<initial>` is known,
+    /// and every region of a `<parallel>` among them; a `<history>` target
+    /// stands for its parent's subtree. What it only exits is not among them.
     #[test]
     fn a_microstep_enters_its_targets_path_and_what_lies_below_it() {
         let mut doc = Doc::new()
@@ -4303,6 +4314,274 @@ mod tests {
             tree.entered(None, &["h".to_string()]),
             ["h_child", "h_parent"]
         );
+    }
+
+    /// Below a target, only what its default entry leads to is entered: the
+    /// child its `<initial>` transition names and not the one beside it, a state
+    /// deeper down with those between, and of a `<parallel>` every region. A
+    /// region that holds a target is entered through it, not by default.
+    #[test]
+    fn a_default_entry_enters_what_the_initial_transitions_name() {
+        let doc = Doc::new()
+            .state("c", None)
+            .state("first", Some("c"))
+            .state("other", Some("c"))
+            .state("deep", Some("first"))
+            .state("beside", Some("first"))
+            .initial_to("c", &["deep"])
+            .initial_to("first", &["beside"])
+            .parallel("p", None)
+            .state("r1", Some("p"))
+            .state("r1a", Some("r1"))
+            .state("r1b", Some("r1"))
+            .initial_to("r1", &["r1a"])
+            .state("r2", Some("p"))
+            .state("r2a", Some("r2"))
+            .state("r2b", Some("r2"))
+            .initial_to("r2", &["r2a"]);
+        let tree = Tree::of(&doc.model);
+        let entered = |target: &str| tree.entered(None, &[target.to_string()]);
+        assert_eq!(entered("c"), ["c", "deep", "first"]);
+        assert_eq!(entered("first"), ["beside", "c", "first"]);
+        assert_eq!(entered("p"), ["p", "r1", "r1a", "r2", "r2a"]);
+        assert_eq!(entered("r1b"), ["p", "r1", "r1b", "r2", "r2a"]);
+        assert_eq!(
+            tree.entered(None, &["r1b".to_string(), "r2b".to_string()]),
+            ["p", "r1", "r1b", "r2", "r2b"]
+        );
+    }
+
+    /// Where the document does not fix a default entry, every state below is
+    /// read as entered: an `<initial>` that takes a `<history>`, whose record can
+    /// hold any of them, one that names no state below its own, and one whose
+    /// target some build leaves out, which enters its first child then
+    /// (docs/adr/0057).
+    #[test]
+    fn a_default_entry_the_document_does_not_fix_enters_every_state_below() {
+        let nested = || {
+            Doc::new()
+                .state("c", None)
+                .state("a", Some("c"))
+                .state("b", Some("c"))
+                .state("out", None)
+        };
+        let entered = |doc: &Doc| {
+            let tree = Tree::of(&doc.model);
+            let entered = tree.entered(None, &["c".to_string()]);
+            entered.join(" ")
+        };
+        assert_eq!(entered(&nested().initial_to("c", &["a"])), "a c");
+        let through_history = nested()
+            .history("h", "c", "shallow", "a", Vec::new())
+            .initial_to("c", &["h"]);
+        assert_eq!(entered(&through_history), "a b c");
+        assert_eq!(entered(&nested()), "a b c");
+        assert_eq!(entered(&nested().initial_to("c", &["out"])), "a b c");
+        let features = [crate::feature_model::FeatureDeclaration {
+            name: "extra".to_string(),
+            requires: Vec::new(),
+        }];
+        let features = crate::feature_model::FeatureModel::new(&features).expect("a model");
+        let written = crate::presence_condition::parse("extra").expect("a condition");
+        let resolved = crate::presence_condition::PresenceCondition::resolve(&written, &features);
+        let mut gated = nested().initial_to("c", &["a"]);
+        let child = gated.model.states.get_mut("a").expect("a state");
+        child.presence = crate::presence_condition::CanonicalCondition::of(
+            &resolved.expect("the feature is declared"),
+            &features,
+        );
+        assert!(child.presence.is_some());
+        assert_eq!(entered(&gated), "a b c");
+    }
+
+    /// The machine starts in the default entry of the `<scxml>` element's
+    /// `initial`, and in any state where the document fixes none.
+    #[test]
+    fn a_machine_starts_in_what_its_initial_leads_to() {
+        let mut doc = Doc::new()
+            .state("c", None)
+            .state("a", Some("c"))
+            .state("b", Some("c"))
+            .initial_to("c", &["b"])
+            .state("out", None);
+        assert_eq!(Tree::of(&doc.model).started(), ["a", "b", "c", "out"]);
+        doc.model.initial_targets = vec!["c".to_string()];
+        assert_eq!(Tree::of(&doc.model).started(), ["b", "c"]);
+    }
+
+    /// Appendix D's `computeEntrySet` as it is written, of a transition whose
+    /// domain is `domain`, with what each `<history>` recorded.
+    struct EntryProcedure<'m> {
+        model: &'m SCXMLModel,
+        recorded: BTreeMap<&'m str, Vec<&'m str>>,
+        states_to_enter: BTreeSet<&'m str>,
+    }
+
+    impl<'m> EntryProcedure<'m> {
+        fn children(&self, state: &str) -> Vec<&'m str> {
+            let states = self.model.states.iter();
+            states
+                .filter(|(_, row)| row.parent.as_deref() == Some(state))
+                .map(|(id, _)| id.as_str())
+                .collect()
+        }
+
+        fn regions(&mut self, parallel: &str) {
+            for child in self.children(parallel) {
+                let entered = self
+                    .states_to_enter
+                    .iter()
+                    .any(|state| *state != child && line_of(self.model, state).contains(&child));
+                if !entered {
+                    self.add_descendants(child);
+                }
+            }
+        }
+
+        fn add_descendants(&mut self, state: &'m str) {
+            let model = self.model;
+            if let Some(history) = model.history_states.get(state) {
+                let named: Vec<&'m str> = match self.recorded.get(state) {
+                    Some(recorded) => recorded.clone(),
+                    None => history.default_targets.iter().map(String::as_str).collect(),
+                };
+                self.add_each(&named, Some(&history.parent));
+                return;
+            }
+            self.states_to_enter.insert(state);
+            if model.states[state].is_parallel {
+                self.regions(state);
+            } else {
+                let initial = &model.states[state].initial_targets;
+                let initial: Vec<&'m str> = initial.iter().map(String::as_str).collect();
+                self.add_each(&initial, Some(state));
+            }
+        }
+
+        fn add_each(&mut self, targets: &[&'m str], stop: Option<&str>) {
+            for target in targets {
+                self.add_descendants(target);
+            }
+            for target in targets {
+                // The states a `<history>` holds have it for no ancestor: its
+                // parent is the lowest state above it that is entered for it.
+                let mut above = match self.model.history_states.get(*target) {
+                    Some(history) => Some(history.parent.as_str()),
+                    None => self.model.states[*target].parent.as_deref(),
+                };
+                while let Some(state) = above.filter(|state| Some(*state) != stop) {
+                    self.states_to_enter.insert(state);
+                    if self.model.states[state].is_parallel {
+                        self.regions(state);
+                    }
+                    above = self.model.states[state].parent.as_deref();
+                }
+            }
+        }
+    }
+
+    /// What a microstep enters is among what [`Tree::entered`] answers, and is
+    /// all of it where no `<history>` is on the way: over many small documents
+    /// with `<initial>` transitions to a state or a `<history>` at any depth, each
+    /// transition's entry set is computed as Appendix D writes it, with nothing
+    /// recorded and with records drawn at random.
+    #[test]
+    fn an_entry_set_is_never_more_than_what_the_bounds_read() {
+        let mut numbers = Numbers(248);
+        let mut exact = 0usize;
+        let mut less_than_every_state_below = 0usize;
+        let documents = 600;
+        for document in 0..documents {
+            let size = 4 + numbers.below(8);
+            let ids: Vec<String> = (0..size).map(|index| format!("s{index}")).collect();
+            let mut doc = Doc::new();
+            for (index, id) in ids.iter().enumerate() {
+                let parent =
+                    (index > 0 && numbers.below(6) > 0).then(|| ids[numbers.below(index)].as_str());
+                doc = doc.state(id, parent);
+            }
+            let below: BTreeMap<String, Vec<String>> = {
+                let tree = Tree::of(&doc.model);
+                let below = |id: &str| tree.below(Some(id)).iter().map(|s| s.to_string()).collect();
+                ids.iter().map(|id| (id.clone(), below(id))).collect()
+            };
+            for (id, below) in below.iter().filter(|(_, below)| !below.is_empty()) {
+                let drawn = below[numbers.below(below.len())].clone();
+                if numbers.below(3) == 0 {
+                    let default = below[numbers.below(below.len())].as_str();
+                    doc = doc.history(&format!("h{id}"), id, "deep", default, Vec::new());
+                }
+                if numbers.below(3) == 0 {
+                    doc.model.states.get_mut(id).expect("a state").is_parallel = true;
+                } else if doc.model.history_states.contains_key(&format!("h{id}"))
+                    && numbers.below(2) == 0
+                {
+                    doc = doc.initial_to(id, &[&format!("h{id}")]);
+                } else {
+                    doc = doc.initial_to(id, &[&drawn]);
+                }
+            }
+            let model = &doc.model;
+            let tree = Tree::of(model);
+            let mut targets: Vec<&str> = ids.iter().map(String::as_str).collect();
+            targets.extend(model.history_states.keys().map(String::as_str));
+            for source in &ids {
+                let target = targets[numbers.below(targets.len())];
+                let named = [target.to_string()];
+                let domain = tree.transition_domain(source, &named);
+                let read: BTreeSet<&str> = tree.entered(domain, &named).into_iter().collect();
+                for recorded in 0..3 {
+                    let mut procedure = EntryProcedure {
+                        model,
+                        recorded: BTreeMap::new(),
+                        states_to_enter: BTreeSet::new(),
+                    };
+                    for (id, history) in model.history_states.iter().filter(|_| recorded > 0) {
+                        let held = &below[&history.parent];
+                        let one = held[numbers.below(held.len())].as_str();
+                        procedure.recorded.insert(id.as_str(), vec![one]);
+                    }
+                    procedure.add_each(&[target], domain);
+                    let entered = procedure.states_to_enter;
+                    assert!(
+                        entered.is_subset(&read),
+                        "document {document}: {source} to {target} enters {entered:?}, and \
+                         {read:?} is read: {:?} {:?}",
+                        model.states,
+                        model.history_states
+                    );
+                    if model.history_states.is_empty() {
+                        assert_eq!(entered, read, "document {document}: {source} to {target}");
+                        exact += 1;
+                    }
+                }
+                let every_below = tree.below(Some(target)).len();
+                less_than_every_state_below += usize::from(read.len() < every_below);
+            }
+        }
+        assert!(exact > documents, "{exact} entry sets are exact");
+        assert!(
+            less_than_every_state_below > 0,
+            "no entry set leaves out a state below its target"
+        );
+    }
+
+    /// A state its parent does not enter by default is not entered with it: the
+    /// four `<raise>`s of the entry of `other` are in no microstep that `go`
+    /// starts, so `go` leads to no event.
+    #[test]
+    fn a_state_beside_the_default_child_raises_nothing_when_the_parent_is_entered() {
+        let raising = |names: [&str; 4]| names.iter().map(|name| raise(name)).collect();
+        let doc = Doc::new()
+            .state("start", None)
+            .transition("start", on("go", "c", Vec::new()))
+            .state("c", None)
+            .state("first", Some("c"))
+            .state("other", Some("c"))
+            .entry("other", raising(["w", "x", "y", "z"]))
+            .transition("start", on("kick", "", vec![raise("go")]));
+        assert_eq!(doc.bound(), cascade(4, 4, 1));
+        assert_eq!(doc.initial_to("c", &["first"]).bound(), chain(4, 0));
     }
 
     /// A transition from a state to an ancestor of it exits and enters that

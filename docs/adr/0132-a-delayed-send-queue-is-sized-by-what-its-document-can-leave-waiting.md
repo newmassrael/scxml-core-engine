@@ -67,7 +67,10 @@ Its entries are bounded when, between two runs of its block, something takes eve
    parent) and every region of a `<parallel>` among them, so a state is entered again only where some transition
    enters it. (Amended 2026-12-03: this rule first read any state that can be active with a target after the
    transition, an ancestor above the domain or a state of another region of a `<parallel>` above it among them; it
-   now reads the entry set ADR 0076's bound reads, `Tree::entered`.)
+   now reads the entry set ADR 0076's bound reads, `Tree::entered`. Amended 2026-12-31: of the states below a
+   target, that set holds those the `<initial>` transitions lead to, and all of them only below a `<history>` or
+   where the document does not fix the default entry, so a state beside its parent's default child is not entered
+   again with its parent.)
 
 A `<cancel>` counts only where it surely runs: it names the id as written (`sendid`, equal to the `<send id>`, or
 to the id the parser names a send without one by), it is present in every build its send is present in (ADR 0057:

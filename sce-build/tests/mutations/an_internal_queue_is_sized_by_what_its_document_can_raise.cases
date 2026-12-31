@@ -400,8 +400,38 @@ PY
 # default descendants and what a `<history>`'s record holds raise nothing.
 mutation_case "what lies below a target is not entered" <<'PY'
 edit("sce-build/src/bound_reading.rs",
-     r'''            subtrees.push(id.as_str());''',
-     r'''            let _ = id;''')
+     r'''                self.enter_by_default(id, entry);''',
+     r'''                let _ = id;''')
+PY
+
+# What a `<history>` target holds is not entered: a record of a state that
+# raises raises nothing.
+mutation_case "what a history holds is not entered" <<'PY'
+edit("sce-build/src/bound_reading.rs",
+     r'''                entry.states.extend(self.below(Some(id)));''',
+     r'''                let _ = id;''')
+PY
+
+# Every state below a compound state is read as entered with it, though its
+# `<initial>` names one.
+mutation_case "a default entry enters every state below" <<'PY'
+edit("sce-build/src/bound_reading.rs",
+     r'''            Some(targets) => self.enter(Some(state), targets, entry),''',
+     r'''            Some(_) => entry.states.extend(self.below(Some(state))),''')
+PY
+
+# A default child some build leaves out is read as the one every build enters.
+mutation_case "a default child of some builds is taken for every build's" <<'PY'
+edit("sce-build/src/bound_reading.rs",
+     r'''            target_presence == presence && state''',
+     r'''            (true || target_presence == presence) && state''')
+PY
+
+# A region a target lies in is entered by default besides.
+mutation_case "a region that holds a target is entered by default" <<'PY'
+edit("sce-build/src/bound_reading.rs",
+     r'''                        if !targets.iter().any(|target| self.holds(region, target)) {''',
+     r'''                        if true || !targets.iter().any(|target| self.holds(region, target)) {''')
 PY
 
 # The default content of a `<history>` a microstep can enter is not counted.
@@ -419,8 +449,8 @@ PY
 # a `<final>` among them raises nothing.
 mutation_case "a parallel's other regions are not entered" <<'PY'
 edit("sce-build/src/bound_reading.rs",
-     r'''                if row.is_some_and(|row| row.is_parallel) {''',
-     r'''                if row.is_some_and(|row| row.is_parallel) && false {''')
+     r'''                if self.configurations.is_parallel(Some(state)) {''',
+     r'''                if self.configurations.is_parallel(Some(state)) && false {''')
 PY
 
 # An eventless transition that raises, which can follow the microstep of an

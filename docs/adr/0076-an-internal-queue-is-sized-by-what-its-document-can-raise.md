@@ -119,6 +119,9 @@
   `done.state` event of every `<parallel>`, one that can never complete among them. What replaces it and why it is
   never less than what a run holds is the section "Amended 2026-12-31" below
   (`sce-build/src/internal_queue_bound.rs`, `Analysis::most_in_one_microstep`).
+- Amended (2026-12-31, second): what a microstep enters below a target is what the `<initial>` transitions lead to, and
+  no longer every state below it, except below a `<history>` and where the document does not fix the default entry
+  (the section "Amended 2026-12-31, second" below, `sce-build/src/bound_reading.rs`, `Tree::entered`).
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no
@@ -356,3 +359,36 @@ a macrostep, and for none is either larger. Where events lead to one another the
 the fan-outs of the chains fall with `R`: 12960 to 8 (`resources/404/test404.scxml`), 153 to 27
 (`stdlib/scim/provider.scxml`), 135 to 65 (`todo_peer`), 84 to 9 (`sheet_peer`). The two peers declare the budget of a
 macrostep by the microsteps it takes, and declare it anew.
+
+## Amended 2026-12-31, second: a default entry is what the `<initial>` transitions name
+
+The amendment of 2026-12-03 read every state below a target as one the microstep can enter, "a default entry, or what a
+`<history>`'s record holds". For a `<history>` that is what the document says: the record can hold any of them. For a
+default entry it is not: `computeEntrySet` enters the targets of the `<initial>` transition of each compound state it
+comes to, and those are written in the document. A transition to a compound state of thirty children was read as
+running the entry content of the heaviest of them, where it runs that of one.
+
+`Tree::entered` is now `computeEntrySet` read of the document:
+
+- a target that is a state is entered by default: the state, and below it what its `<initial>` transition targets with
+  the states between, each entered by default in turn, and every region of a `<parallel>`;
+- each state from the target up to the domain is entered, and of a `<parallel>` among them each region that holds no
+  target, by default;
+- a target that is a `<history>`, of a transition or of an `<initial>`, stands for every state below its parent, as
+  before;
+- every state below a compound state is read as entered, as before, where the document does not fix its default entry:
+  the `<initial>` names no state below it, or names one that some build with the compound state leaves out (ADR 0057),
+  where that build's first child is entered instead.
+
+**Why the set is never less than a run's.** The recursion is Appendix D's own, over one transition. The one step of
+`computeEntrySet` that looks at the other transitions of the microstep is that a region is not entered by default
+where a state below it is entered already, and that only leaves states out. The domain read is the real one or a state
+above it, which adds the states between. A `<history>` holds states below its parent and nothing else. A test holds
+the set to `computeEntrySet` written out, over 600 small documents, with no record and with records drawn at random:
+always within it, and the same set in a document with no `<history>`
+(`an_entry_set_is_never_more_than_what_the_bounds_read`).
+
+**What reads it.** The entry content a microstep is counted for, the states a chain of internal events can find active,
+the states a delayed `<send>` is armed in again (ADR 0132, rule 4) and the states a macrostep enters more than once
+(ADR 0169, D2 item 5) read this one answer, so each of them can fall and none rises. The start of the machine is still
+read as any one configuration for `R`; the cost of a macrostep reads it as the default entry of the `<scxml>` element.

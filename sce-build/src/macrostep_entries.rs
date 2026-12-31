@@ -78,7 +78,7 @@ impl<'m> Entries<'m> {
         let mut touched = Touched::default();
         for (source, transition) in transitions.filter(|(_, t)| !t.targets.is_empty()) {
             let domain = self.tree.transition_domain(source, &transition.targets);
-            self.enter(&mut touched, domain, &transition.targets);
+            self.enter(&mut touched, self.tree.entered(domain, &transition.targets));
             // What it exits is active with its source.
             let below = self.tree.below(domain).into_iter();
             touched
@@ -91,15 +91,14 @@ impl<'m> Entries<'m> {
     /// What the start of the machine can enter: its initial configuration.
     pub fn started(&self) -> Touched<'m> {
         let mut touched = Touched::default();
-        self.enter(&mut touched, None, &self.model.initial_targets);
+        self.enter(&mut touched, self.tree.started());
         touched
     }
 
-    /// Adds to `touched` what a microstep enters below `domain` for `targets`. A
-    /// `<final>` child of the `<scxml>` element ends the machine, which exits it:
+    /// Adds to `touched` the states `entered`. A `<final>` child of the `<scxml>` element ends the machine, which exits it:
     /// its exit is the entering microstep's.
-    fn enter(&self, touched: &mut Touched<'m>, domain: Option<&str>, targets: &[String]) {
-        for state in self.tree.entered(domain, targets) {
+    fn enter(&self, touched: &mut Touched<'m>, entered: Vec<&'m str>) {
+        for state in entered {
             touched.entered.insert(state);
             if self
                 .model

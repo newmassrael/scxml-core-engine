@@ -51,8 +51,9 @@
 //! - a send in an entry-time block or an `<onexit>` of a state that is entered
 //!   at most once in a run: no transition enters it after the initial
 //!   configuration. A transition enters only its targets, the states between
-//!   them and its domain, the states below a target (a `<history>` read as
-//!   its parent) and every region of a `<parallel>` among them
+//!   them and its domain, what the `<initial>` transitions below a target lead
+//!   to (every state below its parent for a `<history>`) and every region of a
+//!   `<parallel>` among them
 //!   (`Tree::entered`, the set the internal queue's bound counts entry
 //!   content over), so a state is entered again only where some transition
 //!   enters it.
@@ -1022,6 +1023,36 @@ mod tests {
                 state: "r1".to_string()
             }]
         );
+    }
+
+    /// A state beside the one its parent enters by default is not entered with
+    /// the parent: `again` enters `run` and with it `a`, never `b`, and where
+    /// `b` is the default child it enters `b` each time.
+    #[test]
+    fn a_state_beside_the_default_child_is_not_entered_with_its_parent() {
+        let states = |initial: &str| {
+            format!(
+                r#"<state id="boot">
+                     <transition event="ready" target="run"/>
+                   </state>
+                   <state id="run" initial="{initial}">
+                     <transition event="again" target="run"/>
+                     <state id="a"/>
+                     <state id="b">
+                       <onentry><send event="tick" delay="1s"/></onentry>
+                     </state>
+                   </state>"#
+            )
+        };
+        let beside = bound(&states("a"));
+        assert_eq!(beside.bound(), Some(1));
+        assert_eq!(
+            releases(&beside),
+            vec![Release::EnteredOnce {
+                state: "b".to_string()
+            }]
+        );
+        not_proven_because(&bound(&states("b")), "b");
     }
 
     /// A state below one a transition enters is entered with it.

@@ -13,7 +13,7 @@
 //! keeps the proofs from disagreeing about what a loop is or when two states
 //! can both be active.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::event_descriptor::attribute_matches;
 use crate::forge::event_schema_check::EVENT_DATA_PATH;
@@ -24,12 +24,27 @@ use crate::model::{Action, SCXMLModel, Transition};
 /// The states of a document, as which can be in one configuration together.
 pub struct Tree<'m> {
     model: &'m SCXMLModel,
+    configurations: Configurations<'m>,
+}
+
+/// The states a microstep enters, as [`Tree::enter`] gathers them.
+#[derive(Default)]
+struct EntrySet<'m> {
+    /// Every state entered.
+    states: BTreeSet<&'m str>,
+    /// Those entered by default, whose descendants are gathered already. What a
+    /// state enters by default does not depend on what led to it, and a chain
+    /// of states that loops ends where it repeats.
+    by_default: BTreeSet<&'m str>,
 }
 
 impl<'m> Tree<'m> {
     /// The states of `model`.
     pub fn of(model: &'m SCXMLModel) -> Self {
-        Self { model }
+        Self {
+            model,
+            configurations: Configurations::of(model),
+        }
     }
 
     /// `id` and every state above it, nearest first. A parent chain that loops
@@ -109,55 +124,128 @@ impl<'m> Tree<'m> {
 
     /// Every state a microstep that takes a transition to `targets` can enter,
     /// `domain` being its transition domain or a state above it
-    /// ([`Self::transition_domain`]): each state from the target up to the
-    /// domain, a `<history>` target standing for its parent; every state below
-    /// a target, which its default entry or a history's record can enter; and
-    /// every state below a `<parallel>` among them, whose regions are entered
-    /// together. Appendix D's entry set is among them whatever the defaults and
-    /// the records are: `computeEntrySet` enters each target's default
-    /// `<initial>` descendants, a `<history>` target's record (any child of its
-    /// parent, shallow, or any descendant, deep) or its default transition's
-    /// targets, which lie below the parent, and the states up to the domain
-    /// with every region of a `<parallel>` among them; a domain above the
-    /// real one (a transition whose targets lie below its source) only adds
-    /// the states between. So what is counted over them can only overcount;
-    /// what the microstep exits and does not enter is not among them. It is
-    /// the one answer to which states a microstep can enter, for every bound
-    /// that asks.
+    /// ([`Self::transition_domain`]): Appendix D's entry set, `computeEntrySet`,
+    /// read of the document. Each target is entered by default, with what its
+    /// `<initial>` transition targets, as deep as that leads and with every region
+    /// of a `<parallel>` on the way; then each state from the target up to the
+    /// domain, with the default entry of every region of a `<parallel>` among them
+    /// that holds no target.
+    ///
+    /// Two things the document does not say, and every state below is read in
+    /// their place: what a `<history>` target enters, its record (any child of
+    /// its parent, shallow, or any descendant, deep) or its default transition's
+    /// targets, which lie below the parent as well; and what a state enters by
+    /// default whose `<initial>` transition does not name it in every build
+    /// ([`Self::initial_targets`]). A domain above the real one (a transition
+    /// whose targets lie below its source) only adds the states between, and a
+    /// region another transition of the microstep names a state of is entered
+    /// by that one and not by default. So the entry set of a run is among the
+    /// states answered, whatever the records are; what the microstep exits and
+    /// does not enter is not. It is the one answer to which states a microstep
+    /// can enter, for every bound that asks.
     pub fn entered(&self, domain: Option<&str>, targets: &[String]) -> Vec<&'m str> {
+        let mut entry = EntrySet::default();
+        self.enter(domain, targets, &mut entry);
+        entry.states.into_iter().collect()
+    }
+
+    /// Every state the machine can enter as it starts: what the `<scxml>`
+    /// element's `initial` leads to, read as [`Self::entered`] reads it.
+    pub(crate) fn started(&self) -> Vec<&'m str> {
+        match self.initial_targets(None) {
+            Some(targets) => self.entered(None, targets),
+            None => self.below(None),
+        }
+    }
+
+    /// Adds to `entry` what a transition to `targets` enters below `domain`.
+    fn enter(&self, domain: Option<&str>, targets: &[String], entry: &mut EntrySet<'m>) {
         let model = self.model;
-        let mut entered: Vec<&'m str> = Vec::new();
-        let mut subtrees: Vec<&'m str> = Vec::new();
         for target in targets {
-            let named = model
-                .history_states
-                .get(target)
-                .map_or(target.as_str(), |history| history.parent.as_str());
+            let history = model.history_states.get(target);
+            let named = history.map_or(target.as_str(), |history| history.parent.as_str());
             let Some((id, _)) = model.states.get_key_value(named) else {
                 continue;
             };
-            subtrees.push(id.as_str());
+            let id = id.as_str();
+            if history.is_some() {
+                entry.states.extend(self.below(Some(id)));
+            } else {
+                self.enter_by_default(id, entry);
+            }
             // Up to the domain, cut after as many steps as there are states,
             // as `up_from` cuts a parent chain that loops.
-            let mut current = Some(id.as_str());
+            let mut current = Some(id);
             for _ in 0..model.states.len() {
                 let Some(state) = current.filter(|state| Some(*state) != domain) else {
                     break;
                 };
-                entered.push(state);
-                let row = model.states.get(state);
-                if row.is_some_and(|row| row.is_parallel) {
-                    subtrees.push(state);
+                entry.states.insert(state);
+                if self.configurations.is_parallel(Some(state)) {
+                    for &region in self.configurations.children_of(Some(state)) {
+                        if !targets.iter().any(|target| self.holds(region, target)) {
+                            self.enter_by_default(region, entry);
+                        }
+                    }
                 }
-                current = row.and_then(|row| row.parent.as_deref());
+                current = self.configurations.parent_of(state);
             }
         }
-        for top in subtrees {
-            entered.extend(self.below(Some(top)));
+    }
+
+    /// Adds to `entry` what entering `state` enters where nothing names a state
+    /// below it: `addDescendantStatesToEnter`.
+    fn enter_by_default(&self, state: &'m str, entry: &mut EntrySet<'m>) {
+        if !entry.by_default.insert(state) {
+            return;
         }
-        entered.sort_unstable();
-        entered.dedup();
-        entered
+        entry.states.insert(state);
+        let children = self.configurations.children_of(Some(state));
+        if children.is_empty() {
+            return;
+        }
+        if self.configurations.is_parallel(Some(state)) {
+            for &region in children {
+                self.enter_by_default(region, entry);
+            }
+            return;
+        }
+        match self.initial_targets(Some(state)) {
+            Some(targets) => self.enter(Some(state), targets, entry),
+            None => entry.states.extend(self.below(Some(state))),
+        }
+    }
+
+    /// The targets of the `<initial>` transition of `state`, a compound state, or
+    /// of the `<scxml>` element for `None`; `None` where the document does not
+    /// fix them: it names none, one that does not lie below `state`, or one that
+    /// some build with `state` leaves out (docs/adr/0057), where that build's
+    /// first child is entered instead.
+    fn initial_targets(&self, state: Option<&str>) -> Option<&'m [String]> {
+        let model = self.model;
+        let (targets, presence) = match state {
+            Some(id) => {
+                let state = model.states.get(id)?;
+                (&state.initial_targets, state.presence.as_ref())
+            }
+            None => (&model.initial_targets, None),
+        };
+        let fixed = |target: &String| {
+            let target_presence = match model.history_states.get(target) {
+                Some(history) => history.presence.as_ref(),
+                None => match model.states.get(target) {
+                    Some(target) => target.presence.as_ref(),
+                    None => return false,
+                },
+            };
+            target_presence == presence && state.is_none_or(|state| self.holds_below(state, target))
+        };
+        (!targets.is_empty() && targets.iter().all(fixed)).then_some(targets.as_slice())
+    }
+
+    /// Whether `target`, a state or a `<history>`, is `region` or lies below it.
+    fn holds(&self, region: &str, target: &str) -> bool {
+        target == region || self.holds_below(region, target)
     }
 
     /// Every state strictly below `domain`, or every state of the document

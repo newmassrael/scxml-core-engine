@@ -863,6 +863,36 @@ fn a_state_that_does_not_come_back_is_counted_once_in_a_macrostep() {
     );
 }
 
+/// A microstep that enters a compound state enters the child its `<initial>`
+/// names and not the one beside it: the call (1849) in the entry of `d` is no part
+/// of what the microstep that enters `c` costs, and is where `c` starts in `d`.
+/// Red where every state below a target is read as entered.
+#[test]
+fn a_state_beside_the_default_child_is_not_counted_where_its_parent_is_entered() {
+    let first = |initial: &str| {
+        let (_, cost) = beside_pairs(&moving(
+            &format!("starts_in_{initial}"),
+            "a",
+            &format!(
+                r#"  <state id="a">
+    <transition event="go" target="c"/>
+  </state>
+  <state id="c" initial="{initial}">
+    <state id="b"/>
+    <state id="d">
+      <onentry>
+{CALL}
+      </onentry>
+    </state>
+  </state>"#
+            ),
+        ));
+        valued(&cost.first)
+    };
+    assert!(first("b") < 1849, "{}", first("b"));
+    assert!(first("d") > 1849, "{}", first("d"));
+}
+
 /// A state the internal events of one macrostep lead back to runs its entry each
 /// time, and is counted in each later microstep: `tick` moves the machine from
 /// `a` to `b` and back. Red where a state is counted once though a chain of
