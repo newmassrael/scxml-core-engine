@@ -1185,7 +1185,8 @@ const SHAPED_IMPORTS: [(&str, &str); 5] = [
 /// the content `content`, of a machine that keeps two optional records and two
 /// optional unions of [`SHAPED_IMPORTS`] and an optional JSON object of 256
 /// bytes, reads a person as one of those records, and names the limit `room`.
-/// `None` where the term reads a length no bound states.
+/// It keeps a text `given` of 4096 bytes and why one was not read, too. `None`
+/// where the term reads a length no bound states.
 fn shaped_transition(cond: &str, content: &str) -> Option<u128> {
     let dir = tempfile::tempdir().expect("a scratch directory");
     for (name, text) in SHAPED_IMPORTS {
@@ -1200,7 +1201,10 @@ fn shaped_transition(cond: &str, content: &str) -> Option<u128> {
   <sce:import kind="enum" src="said_kind.scxml" as="SaidKind"/>
   <sce:import kind="union" src="said.scxml" as="Said"/>
   <sce:import kind="event-schema" src="person.scxml" as="Person"/>
+  <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="LiftRefusal"/>
   <datamodel>
+    <data id="given" sce:type="string[4096]" expr="''"/>
+    <data id="why" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null"/>
     <data id="count" sce:type="uint32" expr="0"/>
     <data id="roomy" sce:type="string[room=4]" expr="''"/>
     <data id="pick" sce:type="optional&lt;record:Card&gt;" expr="null"/>
@@ -1350,5 +1354,23 @@ fn a_text_the_platform_gives_an_event_has_no_length() {
     assert_eq!(
         shaped_transition("(_event.origin + count) === ''", ""),
         None
+    );
+}
+
+/// A lift reads its text once, a byte a tick, and stores what it says or why it
+/// says nothing: the record's 72 cells, and the refusal's code, its path of 256
+/// bytes, its bound and its offset. Beside them the read of `given`, the test's
+/// tick and `count === 0` (3). Red where the work of a lift is not counted,
+/// which leaves every machine that lifts no value.
+#[test]
+fn a_lift_costs_its_text_and_what_it_stores() {
+    let read = valued(&contract(Operation::Lift, &Term::constant(4096)));
+    let stored = |cells: u128| valued(&contract(Operation::WholeStore, &Term::constant(cells)));
+    assert_eq!(
+        shaped_transition(
+            "count === 0",
+            r#"      <sce:lift text="given" schema="Card" location="pick" refusal="why"/>"#
+        ),
+        Some(1 + 3 + read + 1 + stored(8 + 64) + stored(1 + 256 + 1 + 1))
     );
 }

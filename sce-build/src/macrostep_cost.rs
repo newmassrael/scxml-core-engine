@@ -827,6 +827,18 @@ impl Walk<'_> {
                 };
                 self.content.expr(&action.expr).plus(&stored)
             }
+            // The text is read once, and what it says replaces the location or
+            // why it says nothing the refusal; a bound for both stores is one for
+            // either.
+            "sce_lift" => {
+                let units = length(&self.content.shape(&action.lift_text))
+                    .cloned()
+                    .unwrap_or_else(|| Term::atom(Atom::unbounded(action.lift_text.trim())));
+                contract(Operation::Lift, &units)
+                    .plus(&self.content.expr(&action.lift_text))
+                    .plus(&self.content.store(&action.location))
+                    .plus(&self.content.store(&action.lift_refusal))
+            }
             "native_action" => action.params.iter().fold(
                 contract(Operation::HostAction, &Term::zero()),
                 |sum, param| sum.plus(&self.param(param)),

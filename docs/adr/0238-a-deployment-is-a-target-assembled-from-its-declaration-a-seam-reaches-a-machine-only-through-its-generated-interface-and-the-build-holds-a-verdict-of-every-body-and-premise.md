@@ -880,6 +880,16 @@ documents that it sends.
         breaks it, and so does a term counted from an answer about a lease given up before.
     - What it saves is the write. Until the tables are kept by their rows the checkpoint compared is still the whole
       state, made and digested in memory.
+19. **What the work of a request is bounded by, and what to cut next** (2026-12-31, ADR 0169, D2 item 5). A macrostep
+    of `sce:std/scim/provider.scxml` costs at most 4.4e11 ticks at the limits it is written with, by the generator's
+    count, and the document declares a budget as a term of its limits, 5.4e11 there. The bound is sound and not small:
+    - **A patch is 68 percent of it**: `70 x http_body_nodes x json_text x scim_values`, 3.0e11. Each value of the body
+      is compared with each value the resource has, a byte at a time. **This is the next thing to cut.** The count is
+      above what a request can ask for by a factor of 16: it takes each of 4096 nodes at 4096 bytes, and the whole body
+      is at most `max_body_bytes`, 1 MiB where a deployment does not say. That number is a key of the binding and no
+      limit a document names, so no bound of the document can read it.
+    - Folding each stored value of a search once is 8.3e10, and comparing it with the comparisons 1.1e10. Before each
+      value was folded once, and a patch compared without writing a folded text, the whole was 2.6e12.
 
 Three answers no document of the client settles. They stand as written, and whoever runs it against the client looks at
 them first:

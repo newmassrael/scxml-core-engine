@@ -1152,6 +1152,12 @@ pub enum Operation {
     /// A codec's decode or encode called from a body: its frame read or
     /// written a byte a tick.
     CodecCall,
+    /// An `<sce:lift>`: its text read once, by the JSON of a schema
+    /// (docs/adr/0087, section 2) or by the grammar of a text codec
+    /// (docs/adr/0163, D6), each in time linear in the text, a byte a tick. The
+    /// record it writes and the refusal it keeps are stores beside it
+    /// (`WholeStore`).
+    Lift,
     /// A `<send>`: its event put among the pending delayed sends, in the
     /// order they come due, a search of them in the worst case.
     Send,
@@ -1254,6 +1260,12 @@ pub const OPERATION_COSTS: &[OperationCost] = &[
         base: 1,
         per_unit: 1,
         per: "byte of the frame",
+    },
+    OperationCost {
+        operation: Operation::Lift,
+        base: 1,
+        per_unit: 1,
+        per: "byte of the text lifted",
     },
     OperationCost {
         operation: Operation::Send,
@@ -1440,7 +1452,7 @@ mod tests {
             operations, sorted,
             "one contract each, in declaration order"
         );
-        assert_eq!(operations.len(), 17, "a contract for every operation");
+        assert_eq!(operations.len(), 18, "a contract for every operation");
         for cost in OPERATION_COSTS {
             assert!(
                 cost.base >= 1,

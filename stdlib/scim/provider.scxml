@@ -37,6 +37,41 @@
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="serving" datamodel="sce-static" name="provider">
+  <!-- What one request may cost (docs/adr/0169, D2 item 5): a sound bound of the work its
+       macrostep is counted at, in the limits it is counted by, 541537255680 ticks at the
+       numbers written here. The terms are, in their order: a patch, which compares each
+       value of the body with each value the resource has; a search, which folds each value
+       of each resource once and compares it with each comparison; the answer; and the
+       lists the machine keeps, times the texts of one entry and times each other. The
+       patch is most of it, and the counted work is more than a request can ask for: it
+       takes each node of the body at `json_text` bytes, where the whole body is within the
+       binding's `max_body_bytes`, which is the deployment's and no limit a document can
+       name. -->
+  <sce:budget ticks="http_body_nodes=4096 * scim_values=256
+        * (72 * json_text=4096 + 16 * scim_values=256 + 8 * scim_key=256)
+      + (scim_accounts=1024 + scim_groups=256) * scim_values=256
+        * (scim_comparisons=8 * (json_text=4096 + 2 * scim_key=256 + scim_values=256 + 64)
+           + 64 * json_text=4096 + scim_key=256 + 64)
+      + scim_page=100 * (http_answer_nodes=16384 + scim_values=256)
+        * (8 * (json_text=4096 + json_name=256 + scim_key=256 + scim_name=64
+                + scim_address=512 + scim_asked=64 + scim_attributes=96) + 512)
+      + scim_comparisons=8 * (scim_comparisons=8 * (json_text=4096 + scim_key=256)
+                            + scim_groups=256 * scim_memberships=8192)
+      + scim_values=256 * scim_values=256 * json_text=4096
+      + 384 * json_text=4096 * (http_body_nodes=4096 + scim_values=256 + scim_comparisons=8)
+      + (http_body_nodes=4096 + http_answer_nodes=16384 + http_parameters=16 * scim_asked=64
+         + http_segments=8 + http_tags=8 + scim_accounts=1024 + scim_groups=256 + scim_memberships=8192
+         + scim_group_members=1024 + scim_values=256 + scim_attributes=96 + scim_comparisons=8
+         + scim_config_values=32 + scim_page=100)
+        * (64 * (json_text=4096 + json_name=256 + scim_key=256 + scim_name=64 + scim_address=512
+                 + scim_quoted=4352 + lift_path=256 + http_location=1024 + http_parameter=2048
+                 + http_parameter_name=64 + http_segment=256 + http_tag=128 + directory_key=256
+                 + directory_name=1024 + directory_subject=256)
+           + 16 * (http_body_nodes=4096 + http_answer_nodes=16384 + http_parameters=16 * scim_asked=64
+                    + http_segments=8 + http_tags=8 + scim_accounts=1024 + scim_groups=256 + scim_memberships=8192
+                    + scim_group_members=1024 + scim_values=256 + scim_attributes=96 + scim_comparisons=8
+                    + scim_config_values=32 + scim_page=100))
+      + 262144"/>
   <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="put_outcome"/>
   <sce:import kind="enum" src="sce:std/json/json_kind.scxml" as="json_kind"/>
   <sce:import kind="enum" src="sce:std/json/json_read.scxml" as="json_read"/>
