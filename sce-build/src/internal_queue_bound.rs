@@ -681,6 +681,24 @@ impl MacrostepLength {
         ))
     }
 
+    /// Whether the limits of the build are all that leaves a macrostep of
+    /// `model` with no length: what its internal queue holds is past what a
+    /// queue counts, the last thing the bound asks, so nothing else keeps it
+    /// from being proven, and the same count with each list a limit bounds walked
+    /// once is not. The count only grows with a bound, so a build of lower
+    /// limits has a length and one of these limits does not.
+    pub fn past_by_limits(model: &SCXMLModel) -> bool {
+        let past = Analysis::new(model)
+            .run()
+            .is_err_and(|stop| stop.kind == Unproven::Uncounted(Uncounted::PastQueueCount));
+        past && Analysis {
+            limits_at_one: true,
+            ..Analysis::new(model)
+        }
+        .run()
+        .is_ok_and(|bound| matches!(bound, InternalQueueBound::Proven { .. }))
+    }
+
     /// `(1 + D) x (1 + E)`.
     pub fn microsteps(self) -> u128 {
         (1 + self.eventless_depth as u128).saturating_mul(self.internal_events.saturating_add(1))
@@ -1541,6 +1559,9 @@ pub struct InternalEvents {
 /// One walk of a document, collecting what the bound needs.
 struct Analysis<'m> {
     model: &'m SCXMLModel,
+    /// Whether a list a limit of the build bounds is counted as walked once, the
+    /// least its bound can be ([`MacrostepLength::past_by_limits`]).
+    limits_at_one: bool,
     /// Whether generated code can raise `error.execution`: every site that
     /// does is written under the document's naming it.
     raises_execution: bool,
@@ -1574,6 +1595,7 @@ impl<'m> Analysis<'m> {
     fn new(model: &'m SCXMLModel) -> Self {
         Self {
             model,
+            limits_at_one: false,
             raises_execution: model.events.contains(EXECUTION),
             raises_communication: model.events.contains(COMMUNICATION),
             held: BTreeSet::new(),
@@ -2065,6 +2087,14 @@ impl<'m> Analysis<'m> {
                     action.array.trim()
                 ),
             ));
+        };
+        let limited = list
+            .as_ref()
+            .is_some_and(|list| list.list_limit().is_some());
+        let passes = if self.limits_at_one && limited {
+            passes.min(1)
+        } else {
+            passes
         };
         Ok(Cost {
             completes: body.completes.saturating_mul(passes),

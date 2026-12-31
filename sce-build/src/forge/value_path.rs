@@ -108,6 +108,18 @@ impl Place {
         }
     }
 
+    /// The limit the bound of the list the place holds is named by, whose number
+    /// at this build [`Self::list_bound`] is; `None` for a bound no limit names
+    /// and for a value that is no list.
+    pub fn list_limit(&self) -> Option<&str> {
+        let ValueType::List { max, .. } = &self.ty else {
+            return None;
+        };
+        max.limit
+            .as_deref()
+            .filter(|_| max.expr.is_none() && max.open.is_none())
+    }
+
     /// The place of one element of the list this place holds; `None` for a
     /// value that is no list.
     pub fn element(&self) -> Option<Place> {

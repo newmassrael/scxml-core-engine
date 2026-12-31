@@ -249,7 +249,8 @@ whatever it declares: level 0 of ADR 0115's levels.
      term and its value: "the cost of a call is at most `2*64*c*|known|^2 + ...` ticks, `|known|` = 4096 at this
      build's limits, 2.1e9, past the default budget of an algorithm call, 2^24" (`obligation/cost-over-budget`). A
      generic of ADR 0166 is compared once where its term is dominated by its budget coefficient by coefficient, and on
-     each instance otherwise.
+     each instance otherwise. A macrostep that only the build's limits leave with no length is judged at the builds
+     that give it one (the amendment of 2026-12-31).
    - **Why a value and not a class.** An asymptotic class judges nothing a bound has made finite: a cubic loop over a
      list of 4 is cheap and a linear one over 2^32 is not. The degree of the term is printed for the reader; the value
      at the declared bounds is what is judged.
@@ -550,7 +551,7 @@ that first emits it.
 | `algorithm/param-unbounded` | `validation` | a parameter of a list, map, set, text or byte string that states no bound (D2.4) |
 | `algorithm/while-unbounded` | `validation` | a `<sce:while>` with neither `max-iter` nor a measure (D2.3) |
 | `obligation/cost-over-budget` | `validation` | a call or a macrostep whose cost term, at the build's limits, passes its budget; the message prints the term, its value and the budget (D2.5) |
-| `obligation/budget-over-unbounded-cost` | `validation` | a budget a document declares over a cost with no value at the build's limits, a macrostep of no length or a term that reads a length no bound states, which the budget would not bind; the message says why the cost has none (D2.5) |
+| `obligation/budget-over-unbounded-cost` | `validation` | a budget a document declares over a cost with no value at the build's limits, a macrostep of no length or a term that reads a length no bound states, which the budget would not bind; the message says why the cost has none (D2.5). A budget that is a term of limits is taken over a macrostep that only the build's limits leave with no length (the amendment of 2026-12-31) |
 | `obligation/state-unbounded` | `validation` | a part of a machine's state with no bound (D2.4) |
 | `obligation/property-undeclared` | `validation` | a construct of D3's table used with no declaration of its property, naming both (D3) |
 | `obligation/seam-contract-missing` | `validation` | a seam with no type, range or return declared (D10) |
@@ -1810,6 +1811,38 @@ change and decides the general case.
    `the_bounds_of_the_repository_that_share_a_name_write_one_number` in
    `sce-build/tests/a_limit_moves_every_bound_that_names_it.rs`, which reads the limits each `max-iter` names; and the
    unit tests of `limit_term` and `iteration_bound`.
+
+## Amended 2026-12-31: a budget of limits waits for a build whose queue counts
+
+The amendment of 2026-12-09 refused every budget a document declares over a cost with no value
+(`obligation/budget-over-unbounded-cost`), since the budget would read as a bound and bind nothing. That reason fails
+in one case. A queue counts at most 65535 events, so a document whose events are as many as a limit says has a
+macrostep of a length at a low limit and none at a high one. A budget written as a term of limits binds the first
+build, and the refusal of it at the second left the author two bad answers: no budget, and the default judging the
+lower build, or a document that cannot be built at the higher limits.
+
+1. **The rule.** The budget is taken, and nothing is judged at that build, where all of these hold: the budget is a
+   term of limits; the count of the internal queue is past what a queue counts, the last thing its bound asks, and is
+   not once each list a limit bounds is walked once (`MacrostepLength::past_by_limits`,
+   `sce-build/src/internal_queue_bound.rs`); and each microstep has a cost at the build
+   (`MacrostepCost::judged_at_lower_limits`). The count grows with each bound, so a build of limits low enough has a
+   length and is held to the budget there.
+2. **What stays refused.** A number, which says nothing of another build; a loop of internal events, a list whose
+   bound the model does not state or no limit names, and a part no rule counts, none of which a limit moves; a
+   microstep with no value; and a budget over the call of an algorithm, which has no queue.
+3. **The listing says so.** `sce-codegen formal costs` lists a macrostep of no length with `unjudged`: each budget it
+   would be held to with no verdict, why, and whether a build of lower limits is held to the declared one. A listing
+   of such a build never reads as one that was judged.
+4. **What is owed: a macrostep of `sce:std/shared/record_list.scxml` with a length at the limits it is written with.**
+   One macrostep of it tells the parent of each register a change moved, and at the build's own limits its queue is
+   past what one counts. Lowering one limit does not reach a length: at `merge_values=1` alone the queue is still
+   counted at 2024 x 1186564 events, 2.4e9. The tellings would have to be said a page a macrostep, each page the
+   answer to the event that ends the one before, which moves what a peer sees between two of them: a change of the
+   component's protocol and not of its bounds, so it is a step of its own and is not built here.
+5. **Tests.** `a_budget_of_limits_waits_for_a_build_whose_queue_counts` in
+   `sce-build/tests/a_macrostep_is_held_to_its_budget.rs` and
+   `a_budget_no_build_of_these_limits_judges_is_listed_as_unjudged` in
+   `sce-build/tests/a_document_lists_what_it_costs.rs`.
 
 ## Sources
 

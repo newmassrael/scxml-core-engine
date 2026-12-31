@@ -120,42 +120,45 @@
           }
         },
         "budgets": {
-          "description": "Each budget the term is held to: the one its document declares or its kind's default, and for a macrostep under a deployment, the deployment's budget of a reaction.",
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "required": [
-              "ticks",
-              "from",
-              "within"
-            ],
-            "additionalProperties": false,
-            "properties": {
-              "ticks": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "from": {
-                "enum": [
-                  "declared",
-                  "default",
-                  "deployment"
-                ]
-              },
-              "within": {
-                "description": "Whether the term's value is at most the budget; null where the term has no value.",
-                "type": [
-                  "boolean",
-                  "null"
-                ]
-              },
-              "exempt": {
-                "description": "The reason the document waives the budget, where an `<sce:exempt obligation=\"cost\">` does (docs/adr/0169, D4); absent where nothing waives it, and on a deployment's budget of a reaction, which no exemption waives.",
-                "type": "string",
-                "minLength": 1
-              }
-            }
+          "$ref": "#/definitions/budgets"
+        }
+      }
+    },
+    "budgets": {
+      "description": "Each budget the term is held to: the one its document declares or its kind's default, and for a macrostep under a deployment, the deployment's budget of a reaction.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "ticks",
+          "from",
+          "within"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ticks": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "from": {
+            "enum": [
+              "declared",
+              "default",
+              "deployment"
+            ]
+          },
+          "within": {
+            "description": "Whether the term's value is at most the budget; null where the term has no value.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "exempt": {
+            "description": "The reason the document waives the budget, where an `<sce:exempt obligation=\"cost\">` does (docs/adr/0169, D4); absent where nothing waives it, and on a deployment's budget of a reaction, which no exemption waives.",
+            "type": "string",
+            "minLength": 1
           }
         }
       }
@@ -170,6 +173,7 @@
         "first_microstep",
         "later_microstep",
         "cost",
+        "unjudged",
         "transitions"
       ],
       "additionalProperties": false,
@@ -213,6 +217,38 @@
           "oneOf": [
             {
               "$ref": "#/definitions/cost"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unjudged": {
+          "description": "That no budget is judged at this build, and why, where a macrostep has no length; null where it has a cost.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "budgets",
+                "at_lower_limits",
+                "why"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "budgets": {
+                  "description": "Each budget a macrostep with a length would be held to, as `cost` lists them, the verdict of each null.",
+                  "$ref": "#/definitions/budgets"
+                },
+                "at_lower_limits": {
+                  "description": "Whether the declared budget is judged at a build of lower limits: it is a term of limits, and the limits of this build, which let the internal queue hold more than a queue counts, are all that leaves the macrostep with no length. Such a budget is not refused with `obligation/budget-over-unbounded-cost`.",
+                  "type": "boolean"
+                },
+                "why": {
+                  "description": "Why none is judged, the reason `unbounded` gives.",
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
             },
             {
               "type": "null"

@@ -249,3 +249,64 @@ fn a_document_the_parser_refuses_leaves_with_its_own_diagnostic() {
     let record = ran.record.expect("a diagnostic record");
     assert_eq!(record["code"], "xml/parse", "{record}");
 }
+
+/// A machine that raises an event for each row its list holds at most: at the
+/// 70000 it is written with, more than a queue counts, and at 100 not.
+const FANNED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="sce-static" name="fanned">
+  <sce:budget ticks="rows=70000 * 100 + 1000"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;uint32&gt;[rows=70000]"/>
+    <data id="seen" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="a">
+    <transition event="go">
+      <foreach array="rows" item="row">
+        <raise event="row.told"/>
+      </foreach>
+    </transition>
+    <transition event="row.told" type="internal">
+      <assign location="seen" expr="1"/>
+    </transition>
+  </state>
+</scxml>
+"#;
+
+/// Turns red if a macrostep whose length the limits of the build alone leave
+/// with no bound is listed as judged, or without why it is not and that a build
+/// of lower limits is held to its budget (`unjudged` of `costs::Macrostep`).
+#[test]
+fn a_budget_no_build_of_these_limits_judges_is_listed_as_unjudged() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let path = dir.path().join("fanned.scxml");
+    std::fs::write(&path, FANNED).expect("write the machine");
+
+    let written = listing(&[shown(&path)]);
+    held_to_the_schema(&written);
+    let machine = &written["documents"][0]["macrostep"];
+    assert!(machine["cost"].is_null(), "{machine}");
+    let unjudged = &machine["unjudged"];
+    assert_eq!(unjudged["at_lower_limits"], true, "{unjudged}");
+    assert_eq!(unjudged["why"], machine["unbounded"]);
+    assert_eq!(unjudged["budgets"].as_array().map(Vec::len), Some(1));
+    assert_eq!(unjudged["budgets"][0]["from"], "declared");
+    assert_eq!(unjudged["budgets"][0]["ticks"], 7_001_000);
+    assert!(unjudged["budgets"][0]["within"].is_null());
+
+    let ran = costs(false, &[shown(&path)]);
+    assert!(
+        ran.stdout.lines().any(|line| line
+            == "  not judged at this build against the declared budget, 7001000: its limits \
+                let the internal queue hold more than a queue counts, and a build of lower \
+                limits is held to the declared one"),
+        "{}",
+        ran.stdout
+    );
+
+    let lower = listing(&[shown(&path), "--limit", "rows=100"]);
+    held_to_the_schema(&lower);
+    let machine = &lower["documents"][0]["macrostep"];
+    assert!(machine["unjudged"].is_null(), "{machine}");
+    assert_eq!(machine["cost"]["budgets"][0]["within"], true);
+}

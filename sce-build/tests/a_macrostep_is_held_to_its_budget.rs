@@ -31,6 +31,9 @@
 //! machine whose handler of `error.execution` can raise its own event has a
 //! macrostep of no length, refused with a budget by this code, and without one
 //! by the loop itself (`obligation/state-unbounded`, docs/adr/0169, D2 item 4).
+//! A budget that is a term of limits is taken where the limits of the build
+//! alone let the queue hold more than it counts: a build of lower limits is
+//! held to it.
 //!
 //! Every value a transition reads is costed at the type its declaration
 //! states: a variable at its `sce:type`, and a field of `_event.data` at the
@@ -391,6 +394,115 @@ fn a_budget_over_a_macrostep_of_no_length_is_refused() {
             "{}",
             refusal.error
         ),
+    }
+}
+
+/// A machine that raises an event for each of the `rows` a list holds at most,
+/// under the budget `budget` declares; `more` stands in the same transition.
+fn fanned(rows: &str, budget: &str, more: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="sce-static" name="fanned">
+  <sce:budget ticks="{budget}"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;uint32&gt;[{rows}]"/>
+    <data id="seen" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="a">
+    <transition event="go">
+{more}
+      <foreach array="rows" item="row">
+        <raise event="row.told"/>
+      </foreach>
+    </transition>
+    <transition event="row.told" type="internal">
+      <assign location="seen" expr="1"/>
+    </transition>
+  </state>
+</scxml>
+"#
+    )
+}
+
+/// What `text` is refused for by the budget of its macrostep under `limits`,
+/// with whether a build of lower limits is held to that budget.
+fn judged_under(
+    text: &str,
+    limits: &sce_build::limits::Limits,
+) -> (Option<ValidationError>, bool, MacrostepCost) {
+    let _scope = sce_build::limits::scope(limits);
+    let (model, cost) = beside_pairs(text);
+    let waits = cost.judged_at_lower_limits(&model);
+    (cost.refusal(&model), waits, cost)
+}
+
+/// A budget written as a term of limits is taken where the limits of the build
+/// are all that leaves the macrostep with no length, 70000 events being more
+/// than a queue counts, and is judged at a build of lower ones: it holds the
+/// machine at 100 rows, and refuses it there where it is too small. A number, a
+/// list whose bound no limit names, a loop and a microstep with no value are
+/// refused as they are, for no build of other limits would judge them.
+#[test]
+fn a_budget_of_limits_waits_for_a_build_whose_queue_counts() {
+    use sce_build::limits::Limits;
+
+    let unbounded = |refusal: &Option<ValidationError>| {
+        matches!(
+            refusal,
+            Some(ValidationError::ObligationBudgetOverUnboundedCost { .. })
+        )
+    };
+    let hundred = Limits::parse(["rows=100"]).expect("a limit");
+    let affordable = "rows=70000 * 100 + 1000";
+
+    let waiting = fanned("rows=70000", affordable, "");
+    let (refusal, waits, cost) = judged_under(&waiting, &Limits::none());
+    assert!(refusal.is_none(), "{refusal:?}");
+    assert!(waits && cost.past_by_limits && cost.length.is_err());
+    if let Err(refused) = generated_text(&waiting, Language::Rust) {
+        panic!(
+            "the machine is generated at the limits it is written with: {}",
+            refused.error
+        );
+    }
+
+    let (refusal, waits, cost) = judged_under(&waiting, &hundred);
+    assert!(refusal.is_none(), "{refusal:?}");
+    assert!(!waits && !cost.past_by_limits);
+    assert_eq!(
+        cost.length
+            .expect("a hundred rows are counted")
+            .microsteps(),
+        101
+    );
+    let (refusal, _, _) = judged_under(&fanned("rows=70000", "rows=70000 + 1", ""), &hundred);
+    assert!(
+        matches!(
+            refusal,
+            Some(ValidationError::ObligationCostOverBudget { .. })
+        ),
+        "{refusal:?}"
+    );
+
+    for (why, text) in [
+        ("a number", fanned("rows=70000", "7001000", "")),
+        ("no limit bounds the list", fanned("70000", affordable, "")),
+        (
+            "a microstep has no value",
+            fanned(
+                "rows=70000",
+                affordable,
+                r#"      <log expr="_event.origin"/>"#,
+            ),
+        ),
+        (
+            "a loop",
+            UNBOUNDED.replace(r#"ticks="4096""#, r#"ticks="rows=4096""#),
+        ),
+    ] {
+        let (refusal, waits, _) = judged_under(&text, &Limits::none());
+        assert!(unbounded(&refusal) && !waits, "{why}: {refusal:?}");
     }
 }
 

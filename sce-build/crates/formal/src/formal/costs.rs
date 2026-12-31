@@ -133,8 +133,25 @@ pub struct Macrostep {
     pub later_microstep: String,
     /// What a macrostep costs; `None` where it has no length.
     pub cost: Option<Cost>,
+    /// What says that no budget is judged at this build, and why, where a
+    /// macrostep has no length; `None` where it has a cost.
+    pub unjudged: Option<Unjudged>,
     /// What each transition costs when it is tested and taken.
     pub transitions: Vec<Transition>,
+}
+
+/// That a macrostep of no length is held to no budget at this build.
+#[derive(Debug, Clone, Serialize)]
+pub struct Unjudged {
+    /// Each budget a macrostep with a length would be held to, none of them
+    /// judged.
+    pub budgets: Vec<BudgetHeld>,
+    /// Whether the budget the document declares is judged at a build of lower
+    /// limits, the limits of this one being all that leaves the macrostep with no
+    /// length ([`MacrostepCost::judged_at_lower_limits`]).
+    pub at_lower_limits: bool,
+    /// Why none is judged.
+    pub why: String,
 }
 
 /// What one transition costs when it is tested and taken.
@@ -219,6 +236,7 @@ fn macrostep(cost: &MacrostepCost, model: &crate::model::SCXMLModel) -> Macroste
         model.budget.as_ref().map(|budget| budget.ticks),
     )];
     budgets.extend(model.reaction_budget.map(Budget::Reaction));
+    let exempt = exemption::of(&model.exemptions, exemption::COST);
     let (microsteps, eventless_depth, internal_events, unbounded) = match &cost.length {
         Ok(length) => (
             Some(length.microsteps().to_string()),
@@ -235,12 +253,11 @@ fn macrostep(cost: &MacrostepCost, model: &crate::model::SCXMLModel) -> Macroste
         unbounded,
         first_microstep: cost.first.to_string(),
         later_microstep: cost.later.to_string(),
-        cost: cost.term().map(|term| {
-            held(
-                &term,
-                &budgets,
-                exemption::of(&model.exemptions, exemption::COST),
-            )
+        cost: cost.term().map(|term| held(&term, &budgets, exempt)),
+        unjudged: cost.length.as_ref().err().map(|why| Unjudged {
+            budgets: held_to(None, &budgets, exempt),
+            at_lower_limits: cost.judged_at_lower_limits(model),
+            why: why.clone(),
         }),
         transitions: cost
             .transitions
@@ -271,25 +288,32 @@ fn held(term: &Term, budgets: &[Budget], exempt: Option<&Exemption>) -> Cost {
                 value: atom.at_build().and_then(|value| u64::try_from(value).ok()),
             })
             .collect(),
-        budgets: budgets
-            .iter()
-            .map(|&budget| BudgetHeld {
-                ticks: budget.ticks(),
-                from: match budget {
-                    Budget::Call(Some(_)) | Budget::Macrostep(Some(_)) => "declared",
-                    Budget::Call(None) | Budget::Macrostep(None) => "default",
-                    Budget::Reaction(_) => "deployment",
-                },
-                within: value.map(|value| value <= u128::from(budget.ticks())),
-                exempt: match budget {
-                    Budget::Reaction(_) => None,
-                    Budget::Call(_) | Budget::Macrostep(_) => {
-                        exempt.map(|exemption| exemption.reason.clone())
-                    }
-                },
-            })
-            .collect(),
+        budgets: held_to(value, budgets, exempt),
     }
+}
+
+/// Each of `budgets` with whether a cost of `value` is within it, none of them
+/// judged where the cost has no value; the document's own waived by `exempt`
+/// where it names one.
+fn held_to(value: Option<u128>, budgets: &[Budget], exempt: Option<&Exemption>) -> Vec<BudgetHeld> {
+    budgets
+        .iter()
+        .map(|&budget| BudgetHeld {
+            ticks: budget.ticks(),
+            from: match budget {
+                Budget::Call(Some(_)) | Budget::Macrostep(Some(_)) => "declared",
+                Budget::Call(None) | Budget::Macrostep(None) => "default",
+                Budget::Reaction(_) => "deployment",
+            },
+            within: value.map(|value| value <= u128::from(budget.ticks())),
+            exempt: match budget {
+                Budget::Reaction(_) => None,
+                Budget::Call(_) | Budget::Macrostep(_) => {
+                    exempt.map(|exemption| exemption.reason.clone())
+                }
+            },
+        })
+        .collect()
 }
 
 /// The lines a person reads of `listing`: each document with what a call or a
@@ -347,6 +371,23 @@ pub fn listing(listing: &Listing) -> Vec<String> {
                 )),
                 (None, Some(why)) => lines.push(format!("  a macrostep has no length: {why}")),
                 (None, None) => {}
+            }
+            if let Some(unjudged) = &macrostep.unjudged {
+                let budgets: Vec<String> = unjudged
+                    .budgets
+                    .iter()
+                    .map(|budget| format!("the {} budget, {}", budget.from, budget.ticks))
+                    .collect();
+                lines.push(format!(
+                    "  not judged at this build against {}: {}",
+                    budgets.join(" and "),
+                    if unjudged.at_lower_limits {
+                        "its limits let the internal queue hold more than a queue counts, and \
+                         a build of lower limits is held to the declared one"
+                    } else {
+                        "a macrostep of no length has no cost"
+                    }
+                ));
             }
             if let Some(cost) = &macrostep.cost {
                 cost_line(&mut lines, "a macrostep", cost);
@@ -556,7 +597,7 @@ mod tests {
             held.validate(&valid).is_ok(),
             "the control listing must be valid, or a refusal below shows nothing"
         );
-        let cases: [Mutation; 7] = [
+        let cases: [Mutation; 8] = [
             ("a listing without the generator stamp", |m| {
                 m.as_object_mut()
                     .expect("a listing is an object")
@@ -574,6 +615,12 @@ mod tests {
             }),
             ("a member the listing does not have", |m| {
                 m["note"] = serde_json::json!("x");
+            }),
+            ("a macrostep that does not say whether it is judged", |m| {
+                m["documents"][2]["macrostep"]
+                    .as_object_mut()
+                    .expect("a macrostep is an object")
+                    .remove("unjudged");
             }),
             ("a macrostep with no transitions member", |m| {
                 m["documents"][2]["macrostep"]

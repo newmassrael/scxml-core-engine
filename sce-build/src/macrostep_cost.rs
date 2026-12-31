@@ -36,11 +36,13 @@
 //! callee's term read at its arguments; a `<send>` and a `<cancel>` what their
 //! contracts declare over the delayed sends pending at once, a `<log>` over the
 //! bytes of the text it logs, an `<sce:action>` its host call's tick. What no
-//! rule reads (a script, the start of an `<invoke>`, a lift, a statement over a
+//! rule reads (a script, the start of an `<invoke>`, a statement over a
 //! graph) is a length with no value at the build, and so is the length of a
 //! macrostep the queue's bound does not bound: a cost with no value is not
 //! judged, and the listing says why; a budget the document declares over one
-//! is refused, since it would bind nothing.
+//! is refused, since it would bind nothing, but for a term of limits where the
+//! build's limits are all that leaves the macrostep with no length: it binds
+//! every build of lower ones ([`MacrostepCost::judged_at_lower_limits`]).
 
 use std::path::Path;
 
@@ -90,6 +92,9 @@ pub struct MacrostepCost {
     /// How many microsteps a macrostep takes at most, or why that has no
     /// bound.
     pub length: Result<MacrostepLength, String>,
+    /// Whether the limits of the build are all that leaves it with no bound
+    /// ([`MacrostepLength::past_by_limits`]): at lower ones it has one.
+    pub past_by_limits: bool,
     /// Each transition, with what its test and its content cost.
     pub transitions: Vec<TransitionCost>,
 }
@@ -114,7 +119,11 @@ impl MacrostepCost {
     /// lowers, where which statement and which guard can fail is known
     /// ([`lowered_length`]).
     pub fn of(model: &SCXMLModel, base_dir: &Path) -> Self {
-        let (length, pending) = lowered_length(model);
+        let Lowered {
+            length,
+            past_by_limits,
+            pending,
+        } = lowered(model);
         let imports = imports_cost(&model.forge_imports, base_dir);
         let mut walk = Walk {
             content: ContentCost::of(&imports),
@@ -249,6 +258,7 @@ impl MacrostepCost {
             first,
             later,
             length: length.map(|(length, _)| length),
+            past_by_limits,
             transitions,
         }
     }
@@ -278,12 +288,29 @@ impl MacrostepCost {
         )
     }
 
+    /// Whether a budget `model` declares over a macrostep of no length waits for
+    /// a build of lower limits: it is a term of limits, the limits are all that
+    /// leaves the macrostep with no length, and each microstep has a cost, so the
+    /// budget binds every build whose queue the count fits
+    /// (docs/adr/0169, D2 item 5, as amended 2026-12-31).
+    pub fn judged_at_lower_limits(&self, model: &SCXMLModel) -> bool {
+        self.past_by_limits
+            && model
+                .budget
+                .as_ref()
+                .is_some_and(|budget| budget.term.is_some())
+            && [&self.first, &self.later]
+                .iter()
+                .all(|microstep| microstep.at_build().is_some())
+    }
+
     /// The refusal of a macrostep of `model` past the budget its document
     /// declares, or the default of a macrostep, unless a `cost` exemption of
     /// its root waives it, or past the budget of a reaction its deployment
     /// declares, which no exemption of the document waives; and of a budget its
     /// document declares over a cost with no value at the build, which that
-    /// budget would not bind ([`unbounded_under_budget`]). `None` where it holds
+    /// budget would not bind ([`unbounded_under_budget`]), but for one a build of
+    /// lower limits is held to ([`Self::judged_at_lower_limits`]). `None` where it holds
     /// both. An exemption is refused where the macrostep is within the budget
     /// it names, or its cost has no value at the build, since it then waives
     /// nothing (docs/adr/0169, D4).
@@ -298,6 +325,7 @@ impl MacrostepCost {
         let term = self.term();
         let unbounded = match &term {
             Some(term) => unbounded_under_budget(&subject, Ok(term), own, &written),
+            None if self.judged_at_lower_limits(model) => None,
             None => {
                 let why = match &self.length {
                     Err(why) => format!("a macrostep has no length: {why}"),
@@ -445,23 +473,38 @@ fn evented(transition: &Transition) -> bool {
     !transition.event.is_empty()
 }
 
-/// The most microsteps a macrostep of `model` takes, with the events its
-/// internal queue can hold, and the delayed sends pending at once, each read
-/// from the model as the static lowering leaves it ([`as_lowered`]), so the
-/// verdict is alike on every lane.
-fn lowered_length(model: &SCXMLModel) -> (Result<Reach, String>, Term) {
+/// What the cost of a macrostep reads of the model as the static lowering
+/// leaves it.
+struct Lowered {
+    /// The most microsteps a macrostep takes, with the events its internal queue
+    /// can hold, or why there is no most.
+    length: Result<Reach, String>,
+    /// [`MacrostepLength::past_by_limits`].
+    past_by_limits: bool,
+    /// The delayed sends pending at once.
+    pending: Term,
+}
+
+/// [`Lowered`] of `model`, read from the model as the static lowering leaves it
+/// ([`as_lowered`]), so the verdict is alike on every lane.
+fn lowered(model: &SCXMLModel) -> Lowered {
     match as_lowered(model) {
-        Ok(lowered) => (
-            MacrostepLength::with_events(&lowered),
-            pending_sends(&lowered),
-        ),
-        Err(refused) => (
-            Err(format!(
+        Ok(lowered) => {
+            let length = MacrostepLength::with_events(&lowered);
+            Lowered {
+                past_by_limits: length.is_err() && MacrostepLength::past_by_limits(&lowered),
+                length,
+                pending: pending_sends(&lowered),
+            }
+        }
+        Err(refused) => Lowered {
+            length: Err(format!(
                 "the static lowering refuses the document ({refused}), so which of its \
                  statements can fail is not known"
             )),
-            Term::atom(Atom::unbounded(PENDING)),
-        ),
+            past_by_limits: false,
+            pending: Term::atom(Atom::unbounded(PENDING)),
+        },
     }
 }
 
