@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A block whose statements stand one inside another in its model: what an
+  entry does after a call of the host is a step of that call's effect, the
+  step computes a sum that can fail, and what the sum's value is written by
+  is a step of its own; an <if> and a <foreach> put theirs inside those. Its
+  model is run by Apalache, which reads no operator without a name inside
+  another (docs/adr/0115, D15, "Labelled by the alias").
+
+  The start enters a: show(254), then count is 255, steps holds 1 and total
+  is 1. On go from outside a is entered again: show(255), and the sum
+  overflows, which ends the block (docs/SCE_ACCEPTED_SUBSET.md section 2.15).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" initial="a" name="steps_within_steps">
+  <datamodel>
+    <data id="count" sce:type="uint8" expr="254" sce:direction="out"/>
+    <data id="steps" sce:type="list&lt;uint8&gt;[1]" sce:direction="out"/>
+    <data id="total" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="a">
+    <onentry>
+      <sce:action name="show" effect="notice">
+        <sce:arg name="count" expr="count"/>
+      </sce:action>
+      <assign location="count" expr="count + 1"/>
+      <sce:append target="steps" expr="1"/>
+      <if cond="count === 255">
+        <foreach array="steps" item="step">
+          <assign location="total" expr="total + step"/>
+        </foreach>
+      </if>
+    </onentry>
+    <transition event="go" target="a"/>
+  </state>
+</scxml>

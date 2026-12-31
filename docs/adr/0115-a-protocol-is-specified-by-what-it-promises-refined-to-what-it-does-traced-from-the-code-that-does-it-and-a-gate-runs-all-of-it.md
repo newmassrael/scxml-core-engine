@@ -854,6 +854,17 @@ Before the bundling those predicates were invariants, evaluated in the state and
   A model's own folds (an algorithm's loop, a trace's rows) are written as these, and Effects.tla's `Then`, of which a
   block is a chain, reads the effect before it once the same way. DocumentTables.tla's folds stay Apalache's: they are
   in `StructureOf`, a constant TLC evaluates once before it explores, and the module instantiates no value module.
+- Every operator a generated module gives another is such a definition, the steps of a block among them (amended
+  2026-12-31, at a consumer's report that Apalache 0.63.0 refused a document's flat module as `RECURSIVE LAMBDA`). A
+  block composes its statements by operators (`Then`, `Computed`, `Branched`, `ForEach`), each given the step after it,
+  so a statement's step stands inside the step of the one before it, and the predicate of what a list, a map or a set
+  holds inside that of the collection around it; each was written a `LAMBDA`. Apalache's reader gives a `LAMBDA` the name
+  `LAMBDA`, and marks recursive a definition whose body names it (0.63.0: `ExprOrOpArgNodeTranslator` and
+  `ModuleTranslator.workaroundMarkRecursive`), so a `LAMBDA` inside another is read as recursive, which Apalache does not
+  support. Each is now defined by a `LET` around the operator that takes it, by a name no other definition of the
+  document's modules takes and with its type, the type of the value a step reads being the one its place, its event or
+  its expression has. `docs/formal/documents/steps_within_steps.scxml` is a chart of such blocks that Apalache runs. Held
+  by `no_module_of_a_document_gives_an_operator_without_a_name`.
 - What an `EXCEPT` that reads `@` is applied to is a name (amended 2026-12-18, at two lanes judged after landing,
   formal-symbolic and formal-traces, whose runs of StaticHostCall under Apalache ended out of memory from the commit
   their modules typed again). The two checkers read `@` differently. TLC binds it to the value. Apalache's reader

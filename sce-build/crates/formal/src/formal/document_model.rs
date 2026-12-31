@@ -71,6 +71,7 @@ use super::document_flat;
 use super::iteration::{self, Reader};
 use super::json_object::{ExploredObject, MemberRead, Place};
 use super::lift_text;
+use super::named_operator::{defining, NamedOperator};
 pub use super::semantics::SEMANTICS_MODULES;
 use super::static_terms::{
     self, At, Computation, Local, Locals, Operation, Payload, Printed, Printer, Unheld,
@@ -1323,7 +1324,7 @@ pub(super) trait TlaForm {
 
     /// The predicate of a value of this kind, of the value `value` writes: the
     /// kind's part of the document's type invariant.
-    fn predicate(&self, value: &str) -> String;
+    fn predicate(&self, value: &str, names: &mut Printer<'_>) -> String;
 
     /// A value of this kind, which a datamodel holds before its `<data>` are
     /// bound and an event's data where it is read under another event's name:
@@ -1383,15 +1384,15 @@ impl TlaForm for Held {
             Held::Bytes { .. } => static_terms::BYTES_TYPE.to_string(),
             Held::List { elem, .. } => format!("Seq({})", elem.snowcat()),
             Held::Map { key, value, .. } => {
-                format!("Seq(<<{}, {}>>)", key.snowcat(), value.snowcat())
+                format!("Seq({})", entry_type(key, value))
             }
             Held::Set { key, .. } => format!("Seq({})", key.snowcat()),
             Held::JsonObject { .. } => static_terms::JSON_OBJECT_TYPE.to_string(),
         }
     }
 
-    fn predicate(&self, value: &str) -> String {
-        predicate_within(self, value, 0)
+    fn predicate(&self, value: &str, names: &mut Printer<'_>) -> String {
+        predicate_within(self, value, 0, names)
     }
 
     fn start(&self) -> String {
@@ -1425,11 +1426,17 @@ impl TlaForm for Held {
     }
 }
 
+/// The type of an entry of a map from `key` to `value`, as Snowcat writes it.
+fn entry_type(key: &Held, value: &Held) -> String {
+    format!("<<{}, {}>>", key.snowcat(), value.snowcat())
+}
+
 /// [`TlaForm::predicate`] of `held` inside `depth` lists, maps and sets, each
 /// of which binds the name the predicate of what it holds reads it by: the
 /// names one predicate binds, one inside another, are numbered by depth, so no
-/// two of them are the same.
-fn predicate_within(held: &Held, value: &str, depth: usize) -> String {
+/// two of them are the same. The predicate of what one holds is an operator
+/// given to IsList, IsMap or IsSet, defined by a name of `names`.
+fn predicate_within(held: &Held, value: &str, depth: usize, names: &mut Printer<'_>) -> String {
     match held {
         Held::Integer(width) => format!("InWidth({}, {value})", tla_string(width.name())),
         Held::Boolean => format!("{value} \\in BOOLEAN"),
@@ -1440,7 +1447,9 @@ fn predicate_within(held: &Held, value: &str, depth: usize) -> String {
         Held::Record { fields, .. } => {
             let each: Vec<String> = fields
                 .iter()
-                .map(|(name, held)| predicate_within(held, &format!("{value}.{name}"), depth))
+                .map(|(name, held)| {
+                    predicate_within(held, &format!("{value}.{name}"), depth, names)
+                })
                 .collect();
             format!("({})", each.join(" /\\ "))
         }
@@ -1460,7 +1469,7 @@ fn predicate_within(held: &Held, value: &str, depth: usize) -> String {
                     };
                     each.push(format!(
                         "(VariantTag({value}) = {tag} => {})",
-                        predicate_within(&held, &carried, depth)
+                        predicate_within(&held, &carried, depth, names)
                     ));
                 }
             }
@@ -1471,7 +1480,8 @@ fn predicate_within(held: &Held, value: &str, depth: usize) -> String {
             predicate_within(
                 inner,
                 &format!("VariantGetUnsafe(\"Present\", {value})"),
-                depth
+                depth,
+                names
             )
         ),
         Held::Text { bound } => format!("IsText({value}, {bound})"),
@@ -1480,10 +1490,10 @@ fn predicate_within(held: &Held, value: &str, depth: usize) -> String {
             format!("IsJsonObject({value}, {bytes}, {members})")
         }
         Held::List { elem, bound } => {
-            let item = format!("held_item{depth}");
-            format!(
-                "IsList({value}, {bound}, LAMBDA {item}: {})",
-                predicate_within(elem, &item, depth + 1)
+            let item = HeldPart::of(elem, format!("held_item{depth}"), depth, names);
+            defining(
+                &[item.operator()],
+                &format!("IsList({value}, {bound}, {})", item.name),
             )
         }
         Held::Map {
@@ -1491,19 +1501,53 @@ fn predicate_within(held: &Held, value: &str, depth: usize) -> String {
             value: of,
             bound,
         } => {
-            let (k, v) = (format!("held_key{depth}"), format!("held_value{depth}"));
-            format!(
-                "IsMap({value}, {bound}, LAMBDA {k}: {}, LAMBDA {v}: {})",
-                predicate_within(key, &k, depth + 1),
-                predicate_within(of, &v, depth + 1)
+            let key = HeldPart::of(key, format!("held_key{depth}"), depth, names);
+            let of = HeldPart::of(of, format!("held_value{depth}"), depth, names);
+            defining(
+                &[key.operator(), of.operator()],
+                &format!("IsMap({value}, {bound}, {}, {})", key.name, of.name),
             )
         }
         Held::Set { key, bound } => {
-            let k = format!("held_key{depth}");
-            format!(
-                "IsSet({value}, {bound}, LAMBDA {k}: {})",
-                predicate_within(key, &k, depth + 1)
+            let key = HeldPart::of(key, format!("held_key{depth}"), depth, names);
+            defining(
+                &[key.operator()],
+                &format!("IsSet({value}, {bound}, {})", key.name),
             )
+        }
+    }
+}
+
+/// What a list, a map or a set holds at one of its parts (an element, a key or
+/// a value): the predicate of the part's kind as an operator of a name of its
+/// own ([`predicate_within`]).
+struct HeldPart {
+    name: String,
+    /// The part as the predicate reads it.
+    part: String,
+    /// The type of the part, as Snowcat writes it.
+    ty: String,
+    holds: String,
+}
+
+impl HeldPart {
+    /// The predicate of a part of the kind `held`, read as `part`, of a list,
+    /// a map or a set inside `depth` others.
+    fn of(held: &Held, part: String, depth: usize, names: &mut Printer<'_>) -> Self {
+        Self {
+            name: names.fresh("Held"),
+            ty: held.snowcat(),
+            holds: predicate_within(held, &part, depth + 1, names),
+            part,
+        }
+    }
+
+    fn operator(&self) -> NamedOperator<'_> {
+        NamedOperator {
+            name: &self.name,
+            parameters: vec![(&self.part, &self.ty)],
+            answers: "Bool",
+            body: &self.holds,
         }
     }
 }
@@ -2922,6 +2966,41 @@ struct Computed {
     inferred: InferredType,
 }
 
+/// A value a statement computes, written as TLA+, with its type as Snowcat
+/// writes it: what the step that reads it declares its parameter by.
+struct Valued {
+    printed: Printed,
+    ty: String,
+}
+
+/// The type of an effect of Effects.tla, as Snowcat writes it.
+const EFFECT_TYPE: &str = "{data: $data, raise: Seq($event), send: Seq($event), \
+                           timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}";
+
+/// What `reads` writes of the name of a step, an operator of Effects.tla
+/// given the step (`Then`, `Computed`), the step defined around it: the effect
+/// `effect` of `name`, a datamodel or a value of the type `ty`. `name` is
+/// fresh, so the step's name, which is made of it, is one no other definition
+/// takes.
+fn stepped(name: &str, ty: &str, effect: &str, reads: impl FnOnce(&str) -> String) -> String {
+    let step = step_of(name);
+    let expression = reads(&step);
+    defining(
+        &[NamedOperator {
+            name: &step,
+            parameters: vec![(name, ty)],
+            answers: EFFECT_TYPE,
+            body: effect,
+        }],
+        &expression,
+    )
+}
+
+/// The name of the step that reads what `name` names.
+fn step_of(name: &str) -> String {
+    format!("{name}Step")
+}
+
 /// `read` of the context `ctx` with the variables of each loop of `loops`
 /// bound, the outermost first: the scope of the body of the innermost, as
 /// the data model's judge binds it ([`LoopVariables::bind`]).
@@ -3585,7 +3664,7 @@ enum DelayRead {
     /// it must pass to be a time where it may be none, and the delay as a
     /// text over `name`.
     Computed {
-        value: Printed,
+        value: Valued,
         name: String,
         test: Option<String>,
         text: String,
@@ -3655,12 +3734,14 @@ enum Texts {
 /// union's case where the union is in that case, and those of every element
 /// of a list, entry of a map and key of a set, as one sequence. `depth`
 /// counts the lists, maps and sets around the value, each of which binds the
-/// names its fold reads an element by.
+/// names its fold reads an element by; the fold's step is an operator defined
+/// by a name of `names`.
 fn texts_held(
     held: &Held,
     path: &str,
     when: Option<&str>,
     depth: usize,
+    names: &mut Printer<'_>,
     found: &mut Vec<(Option<String>, Texts)>,
 ) {
     let within = |condition: String| match when {
@@ -3668,39 +3749,62 @@ fn texts_held(
         None => condition,
     };
     // The texts each element of the sequence at `path` holds, appended in
-    // the sequence's order: `inner` those of the element `item` names. Its
-    // step names its accumulator once, so it is Iteration's fold itself and
-    // no strict one of Values.tla's (docs/adr/0115, D15, "Labelled by the
-    // alias").
-    let folded = |item: &str, inner: &[(Option<String>, Texts)]| {
+    // the sequence's order: `inner` those of the element `item` names, of the
+    // type `ty`. Its step names its accumulator once, so it is Iteration's
+    // fold itself and no strict one of Values.tla's (docs/adr/0115, D15,
+    // "Labelled by the alias").
+    let folded = |item: &str, ty: &str, inner: &[(Option<String>, Texts)], step: &str| {
         let texts = format!("held_texts{depth}");
-        Texts::Many(format!(
-            "FoldSeqLeft(LAMBDA {texts}, {item}: {texts} \\o {}, <<>>, {path})",
-            texts_sequence(inner)
+        let sequence = format!("Seq({})", static_terms::TEXT_TYPE);
+        Texts::Many(defining(
+            &[NamedOperator {
+                name: step,
+                parameters: vec![(&texts, &sequence), (item, ty)],
+                answers: &sequence,
+                body: &format!("{texts} \\o {}", texts_sequence(inner)),
+            }],
+            &format!("FoldSeqLeft({step}, <<>>, {path})"),
         ))
     };
     match held {
         Held::Text { .. } => found.push((when.map(str::to_string), Texts::One(path.to_string()))),
         Held::Record { fields, .. } => {
             for (field, inner) in fields {
-                texts_held(inner, &format!("{path}.{field}"), when, depth, found);
+                texts_held(inner, &format!("{path}.{field}"), when, depth, names, found);
             }
         }
         Held::List { elem, .. } | Held::Set { key: elem, .. } => {
             let item = format!("held_item{depth}");
             let mut inner = Vec::new();
-            texts_held(elem, &item, None, depth + 1, &mut inner);
+            texts_held(elem, &item, None, depth + 1, names, &mut inner);
             if !inner.is_empty() {
-                found.push((when.map(str::to_string), folded(&item, &inner)));
+                let texts = folded(&item, &elem.snowcat(), &inner, &names.fresh("Texts"));
+                found.push((when.map(str::to_string), texts));
             }
         }
         Held::Map { key, value, .. } => {
             let item = format!("held_item{depth}");
             let mut inner = Vec::new();
-            texts_held(key, &format!("{item}[1]"), None, depth + 1, &mut inner);
-            texts_held(value, &format!("{item}[2]"), None, depth + 1, &mut inner);
+            texts_held(
+                key,
+                &format!("{item}[1]"),
+                None,
+                depth + 1,
+                names,
+                &mut inner,
+            );
+            texts_held(
+                value,
+                &format!("{item}[2]"),
+                None,
+                depth + 1,
+                names,
+                &mut inner,
+            );
             if !inner.is_empty() {
-                found.push((when.map(str::to_string), folded(&item, &inner)));
+                let entry = entry_type(key, value);
+                let texts = folded(&item, &entry, &inner, &names.fresh("Texts"));
+                found.push((when.map(str::to_string), texts));
             }
         }
         Held::Optional(inner) => {
@@ -3710,6 +3814,7 @@ fn texts_held(
                 &format!("VariantGetUnsafe(\"Present\", {path})"),
                 Some(&condition),
                 depth,
+                names,
                 found,
             );
         }
@@ -3723,6 +3828,7 @@ fn texts_held(
                         &format!("VariantGetUnsafe({tag}, {path}).{field}"),
                         Some(&condition),
                         depth,
+                        names,
                         found,
                     );
                 }
@@ -3982,7 +4088,7 @@ struct Writer<'m> {
     /// another data model.
     statics: Option<StaticData>,
     /// The names a `sce-static` condition or block defines (an answer bound
-    /// by a `LET`, a datamodel or a value bound by a `LAMBDA`), numbered
+    /// by a `LET`, a datamodel or a value a step of one reads), numbered
     /// across the module as `assigned` is.
     fresh: usize,
     /// The arguments of each call of the host a `sce-static` block makes with
@@ -5175,6 +5281,7 @@ impl<'m> Writer<'m> {
         if let Some(statics) = &self.statics {
             // The kind of each <data>, as a predicate of the datamodel: the
             // document's part of the type invariant (docs/adr/0156, D17).
+            let mut names = Printer::new(&self.prefix, &mut self.fresh);
             let predicates: Vec<String> = statics
                 .order
                 .iter()
@@ -5182,7 +5289,7 @@ impl<'m> Writer<'m> {
                     statics
                         .held
                         .get(id)
-                        .map(|held| held.predicate(&format!("d.{id}")))
+                        .map(|held| held.predicate(&format!("d.{id}"), &mut names))
                 })
                 .collect();
             let holds = if predicates.is_empty() {
@@ -5282,7 +5389,10 @@ impl<'m> Writer<'m> {
                             identity: payload_identity(&statics.scope, name),
                             fields: fields.clone(),
                         }
-                        .predicate(&self.carriage.data(&format!("VariantGetUnsafe({event}, e)")));
+                        .predicate(
+                            &self.carriage.data(&format!("VariantGetUnsafe({event}, e)")),
+                            &mut Printer::new(&self.prefix, &mut self.fresh),
+                        );
                         event_ok.push(format!("({} = {event} => {carried})", tag("e")));
                     }
                 }
@@ -5296,8 +5406,10 @@ impl<'m> Writer<'m> {
                 .filter(|(name, _)| self.events.contains(name.as_str()))
             {
                 let event = tla_string(&event_tag(name));
-                let carried =
-                    held.predicate(&self.carriage.data(&format!("VariantGetUnsafe({event}, e)")));
+                let carried = held.predicate(
+                    &self.carriage.data(&format!("VariantGetUnsafe({event}, e)")),
+                    &mut Printer::new(&self.prefix, &mut self.fresh),
+                );
                 event_ok.push(format!("({} = {event} => {carried})", tag("e")));
             }
             define(
@@ -5307,6 +5419,7 @@ impl<'m> Writer<'m> {
                 &event_ok.join(" /\\ "),
             );
             if self.statics.is_none() {
+                let mut names = Printer::new(&self.prefix, &mut self.fresh);
                 let held: Vec<String> = self
                     .variables
                     .iter()
@@ -5314,7 +5427,7 @@ impl<'m> Writer<'m> {
                         Ty::Int => format!("d.{id} \\in Int"),
                         Ty::Bool => format!("d.{id} \\in BOOLEAN"),
                         Ty::Name => format!("{prefix}EventOK(d.{id})"),
-                        Ty::Value(held) => held.predicate(&format!("d.{id}")),
+                        Ty::Value(held) => held.predicate(&format!("d.{id}"), &mut names),
                         Ty::Absent => format!("d.{id} = Absent"),
                     })
                     .collect();
@@ -5416,9 +5529,7 @@ impl<'m> Writer<'m> {
                 &case_text(&arms),
             );
         }
-        let effect = "{data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), \
-                      call: Seq($call), ended: Bool, cut: Bool}";
-        let execute_type = format!("(Str, $data, $event, $fconf, Seq($pending)) => {effect}");
+        let execute_type = format!("(Str, $data, $event, $fconf, Seq($pending)) => {EFFECT_TYPE}");
         if self.generates_ids {
             text.push_str(
                 "\\* What every id the machine generates for a send begins with: no text the\n\
@@ -7426,7 +7537,7 @@ impl<'m> Writer<'m> {
             };
             value
         };
-        Some(self.stored(&variable.id, &[], &value, None, d))
+        Some(self.stored(&variable.id, &[], held, &value, None, d))
     }
 
     /// The record or the union the `<sce:set>` children of `variable`, of kind
@@ -7615,7 +7726,9 @@ impl<'m> Writer<'m> {
                                     format!("[{earlier} EXCEPT !.ended = FALSE]")
                                 }
                             };
-                            let then = format!("Then({earlier}, LAMBDA {d}: {effect})");
+                            let then = stepped(&d, "$data", &effect, |step| {
+                                format!("Then({earlier}, {step})")
+                            });
                             Some(match named {
                                 Some(name) => format!("(LET {name} == {before}\n IN {then})"),
                                 None => then,
@@ -8049,10 +8162,18 @@ impl<'m> Writer<'m> {
         }
     }
 
+    /// [`Self::print`] of `computation`, whose value is of the type `ty`.
+    fn valued(&mut self, computation: &Computation, ty: String, d: &str) -> Valued {
+        Valued {
+            printed: self.print(computation, d),
+            ty,
+        }
+    }
+
     /// The effect of a statement that computes `value` over the datamodel `d`
     /// and then does `then` with what it computed: `then` of the value where
     /// it cannot fail, and `Computed` of its answer where it can.
-    fn with_value(&mut self, value: Printed, d: &str, then: impl FnOnce(&str) -> String) -> String {
+    fn with_value(&mut self, value: Valued, d: &str, then: impl FnOnce(&str) -> String) -> String {
         let name = self.bound_name(&value);
         let effect = then(&name);
         self.binding(&value, d, &name, effect)
@@ -8061,24 +8182,23 @@ impl<'m> Writer<'m> {
     /// The name the effect of a statement that computes `value` reads it
     /// by: a fresh name its answer is bound to where it can fail, the value
     /// itself where it cannot ([`Self::binding`]).
-    fn bound_name(&mut self, value: &Printed) -> String {
-        if value.answer {
+    fn bound_name(&mut self, value: &Valued) -> String {
+        if value.printed.answer {
             self.fresh_name("Got")
         } else {
-            value.text.clone()
+            value.printed.text.clone()
         }
     }
 
     /// `effect`, over the datamodel `d`, reading `value` by `name`
     /// ([`Self::bound_name`]): `Computed` of its answer where it can fail,
     /// `effect` itself where it cannot.
-    fn binding(&mut self, value: &Printed, d: &str, name: &str, effect: String) -> String {
-        if value.answer {
+    fn binding(&mut self, value: &Valued, d: &str, name: &str, effect: String) -> String {
+        if value.printed.answer {
             let errors = self.errors();
-            format!(
-                "Computed({d}, {}, LAMBDA {name}: {effect}, {errors})",
-                value.text
-            )
+            stepped(name, &value.ty, &effect, |step| {
+                format!("Computed({d}, {}, {step}, {errors})", value.printed.text)
+            })
         } else {
             effect
         }
@@ -8093,6 +8213,7 @@ impl<'m> Writer<'m> {
         &mut self,
         id: &str,
         steps: &[Step],
+        held: &Held,
         value: &Computation,
         trigger: Option<&str>,
         d: &str,
@@ -8107,8 +8228,8 @@ impl<'m> Writer<'m> {
             value: value.clone(),
             trigger: trigger.map(str::to_string),
         });
-        let printed = self.print(value, d);
-        self.with_value(printed, d, |v| {
+        let value = self.valued(value, held.snowcat(), d);
+        self.with_value(value, d, |v| {
             format!(
                 "Unchanged([{d} EXCEPT !.{id} = {}])",
                 rebuilt(&format!("{d}.{id}"), steps, v)
@@ -8622,14 +8743,17 @@ impl<'m> Writer<'m> {
             );
             return None;
         };
-        let printed = self.print(&value, d);
+        let list = format!("Seq({})", elem.snowcat());
+        let value = self.valued(&value, elem.snowcat(), d);
         let errors = self.errors();
         let appended = self.fresh_name("Got");
-        Some(self.with_value(printed, d, |element| {
-            format!(
-                "Computed({d}, ListAppended({bound}, {d}.{id}, {element}), LAMBDA {appended}: \
-                 Unchanged([{d} EXCEPT !.{id} = {appended}]), {errors})"
-            )
+        Some(self.with_value(value, d, |element| {
+            let effect = format!("Unchanged([{d} EXCEPT !.{id} = {appended}])");
+            stepped(&appended, &list, &effect, |step| {
+                format!(
+                    "Computed({d}, ListAppended({bound}, {d}.{id}, {element}), {step}, {errors})"
+                )
+            })
         }))
     }
 
@@ -8707,9 +8831,11 @@ impl<'m> Writer<'m> {
             }
         };
         let outcome = self.outcome_place(place, action, &PUT_OUTCOMES)?;
-        let key = self.print(&key, d);
+        let key = self.valued(&key, key_kind.snowcat(), d);
         let key_name = self.bound_name(&key);
-        let value = value.map(|value| self.print(&value, d));
+        let value = value
+            .zip(value_kind)
+            .map(|(value, kind)| self.valued(&value, kind.snowcat(), d));
         let value_name = value.as_ref().map(|value| self.bound_name(value));
         let put = self.fresh_name("Put");
         let (made, after) = match &value_name {
@@ -8772,7 +8898,7 @@ impl<'m> Writer<'m> {
         };
         let key = self.static_key(place, &action.key, trigger, key_kind)?;
         let outcome = self.outcome_place(place, action, &REMOVE_OUTCOMES)?;
-        let key = self.print(&key, d);
+        let key = self.valued(&key, key_kind.snowcat(), d);
         let removed = self.fresh_name("Removed");
         Some(self.with_value(key, d, |key| {
             let made = format!("{operator}({d}.{id}, {key})");
@@ -8836,19 +8962,23 @@ impl<'m> Writer<'m> {
         let pass = self.fresh_name("Then");
         let mut bound: Vec<(String, Local)> = Vec::new();
         let local = |term: String, held: Held| Local { term, held };
-        match kind {
+        let entry_ty = match kind {
             Some(Held::List { elem, .. } | Held::Set { key: elem, .. }) => {
+                let ty = elem.snowcat();
                 bound.push((item.to_string(), local(entry.clone(), *elem)));
+                ty
             }
             Some(Held::Map {
                 key: key_kind,
                 value,
                 ..
             }) => {
+                let ty = entry_type(&key_kind, &value);
                 bound.push((item.to_string(), local(format!("{entry}[2]"), *value)));
                 if !key.is_empty() {
                     bound.push((key.to_string(), local(format!("{entry}[1]"), *key_kind)));
                 }
+                ty
             }
             _ => {
                 self.refuse(
@@ -8861,7 +8991,7 @@ impl<'m> Writer<'m> {
                 );
                 return None;
             }
-        }
+        };
         if !index.is_empty() {
             let position = Held::Integer(Width {
                 signed: false,
@@ -8941,9 +9071,18 @@ impl<'m> Writer<'m> {
         for (name, _) in &bound {
             self.locals.remove(name);
         }
-        let items = self.print(&walked, d);
+        let items = self.valued(&walked, format!("Seq({entry_ty})"), d);
+        let step = step_of(&pass);
         Some(self.with_value(items, d, |items| {
-            format!("ForEach({d}, {items}, LAMBDA {pass}, {entry}, {at}: {body})")
+            defining(
+                &[NamedOperator {
+                    name: &step,
+                    parameters: vec![(&pass, "$data"), (&entry, &entry_ty), (&at, "Int")],
+                    answers: EFFECT_TYPE,
+                    body: &body,
+                }],
+                &format!("ForEach({d}, {items}, {step})"),
+            )
         }))
     }
 
@@ -8992,7 +9131,7 @@ impl<'m> Writer<'m> {
             );
             return None;
         };
-        Some(self.stored(root, &steps, &value, trigger, d))
+        Some(self.stored(root, &steps, &held, &value, trigger, d))
     }
 
     /// A `<raise>`: the event on the internal queue, carrying no data. An
@@ -9277,7 +9416,7 @@ impl<'m> Writer<'m> {
             }
             Named::One(name) => self.send_routed(place, making, name),
             Named::Either(test, yes, no) => {
-                let test = self.print(test, making.d);
+                let test = self.valued(test, "Bool".to_string(), making.d);
                 let holds = self.bound_name(&test);
                 let sends = (
                     self.send_named(place, making, yes),
@@ -9290,7 +9429,7 @@ impl<'m> Writer<'m> {
             // The place holds one of the names, so where it holds none of
             // the others it holds the last.
             Named::Held(held, names) => {
-                let value = self.print(held, making.d);
+                let value = self.valued(held, static_terms::TEXT_TYPE.to_string(), making.d);
                 let name = self.bound_name(&value);
                 let mut sends = Vec::with_capacity(names.len());
                 for each in names {
@@ -9338,8 +9477,8 @@ impl<'m> Writer<'m> {
             );
             return None;
         }
-        let value = self.print(&got.value, d);
-        let to = if value.answer {
+        let value = self.valued(&got.value, got.ty, d);
+        let to = if value.printed.answer {
             self.bound_name(&value)
         } else {
             self.fresh_name("To")
@@ -9380,10 +9519,10 @@ impl<'m> Writer<'m> {
         for (_, is, sent) in routed.into_iter().rev() {
             chosen = format!("IF {is} THEN {sent} ELSE {chosen}");
         }
-        Some(if value.answer {
+        Some(if value.printed.answer {
             self.binding(&value, d, &to, format!("({chosen})"))
         } else {
-            format!("(LET {to} == {} IN {chosen})", value.text)
+            format!("(LET {to} == {} IN {chosen})", value.printed.text)
         })
     }
 
@@ -9664,6 +9803,10 @@ impl<'m> Writer<'m> {
                 })
             }
         };
+        let record = Valued {
+            printed: record,
+            ty: "$event".to_string(),
+        };
         let event = self.bound_name(&record);
         let here = matches!(destination, Destination::Own | Destination::Internal);
         let dropped =
@@ -9928,7 +10071,7 @@ impl<'m> Writer<'m> {
         }
         if let Some(count) = self.delay_count(text, trigger) {
             let got = self.computed(place, &count.count, trigger, Some(count.slot()))?;
-            let value = self.print(&got.value, d);
+            let value = self.valued(&got.value, got.ty, d);
             let name = self.bound_name(&value);
             let unit = static_terms::code_points(match count.unit {
                 DelayUnit::Milliseconds => "ms",
@@ -9951,7 +10094,7 @@ impl<'m> Writer<'m> {
             );
             return None;
         }
-        let value = self.print(&got.value, d);
+        let value = self.valued(&got.value, got.ty, d);
         let name = self.bound_name(&value);
         Some(DelayRead::Computed {
             test: Some(format!("IsDuration({name})")),
@@ -10021,21 +10164,22 @@ impl<'m> Writer<'m> {
             );
             return None;
         }
-        let printed = self.print(&got.value, d);
-        Some(self.with_value(printed, d, |id| format!("Cancelled({d}, {id})")))
+        let named = self.valued(&got.value, got.ty, d);
+        Some(self.with_value(named, d, |id| format!("Cancelled({d}, {id})")))
     }
 
     /// Every text the datamodel `d` holds, in the order its `<data>` are
     /// bound, as the sequence FreshId reads: an id a place holds is not given
     /// again while the place holds it (docs/adr/0156, D17).
-    fn text_places(&self, d: &str) -> String {
+    fn text_places(&mut self, d: &str) -> String {
+        let mut names = Printer::new(&self.prefix, &mut self.fresh);
         let mut found = Vec::new();
         if let Some(statics) = self.statics.as_ref() {
             // The session's id (docs/adr/0214, S10) is no place an id the
             // session generates is held in.
             for id in statics.order.iter().filter(|id| *id != SESSION_DATA) {
                 if let Some(held) = statics.held.get(id) {
-                    texts_held(held, &format!("{d}.{id}"), None, 0, &mut found);
+                    texts_held(held, &format!("{d}.{id}"), None, 0, &mut names, &mut found);
                 }
             }
         }
@@ -10066,12 +10210,10 @@ impl<'m> Writer<'m> {
             })
             .flatten();
         let logged = marker.as_deref().unwrap_or(action.expr.as_str());
-        let value = self
-            .computed_by(place, logged, trigger, None, static_terms::logged)?
-            .value;
-        let printed = self.print(&value, d);
-        if printed.answer {
-            Some(self.with_value(printed, d, |_| format!("Unchanged({d})")))
+        let got = self.computed_by(place, logged, trigger, None, static_terms::logged)?;
+        let value = self.valued(&got.value, got.ty, d);
+        if value.printed.answer {
+            Some(self.with_value(value, d, |_| format!("Unchanged({d})")))
         } else {
             Some(format!("Unchanged({d})"))
         }
@@ -10108,8 +10250,17 @@ impl<'m> Writer<'m> {
         let condition = condition?.value;
         let tested = self.print(&condition, d).as_answer();
         let errors = self.errors();
-        Some(format!(
-            "Branched({d}, {tested}, LAMBDA {yes_data}: {yes}, LAMBDA {no_data}: {no}, {errors})"
+        let (yes_step, no_step) = (step_of(&yes_data), step_of(&no_data));
+        Some(defining(
+            &[(&yes_step, &yes_data, &yes), (&no_step, &no_data, &no)].map(|(name, data, body)| {
+                NamedOperator {
+                    name,
+                    parameters: vec![(data, "$data")],
+                    answers: EFFECT_TYPE,
+                    body,
+                }
+            }),
+            &format!("Branched({d}, {tested}, {yes_step}, {no_step}, {errors})"),
         ))
     }
 
@@ -10207,6 +10358,10 @@ impl<'m> Writer<'m> {
                 .collect();
             Printed::value(format!("Variant({tag}, [{}])", fields.join(", ")))
         });
+        let call = Valued {
+            printed: call,
+            ty: "$call".to_string(),
+        };
         Some(self.with_value(call, d, |call| format!("Called({d}, {call})")))
     }
 }
@@ -15289,6 +15444,17 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         format!("a <data> with {kind}, whose form (docs/adr/0156, D17) no translation writes yet")
     }
 
+    /// The effect of adding 3 to the `level` of [`STATIC_LEVEL`], raising
+    /// `errors` where it fails.
+    fn level_raised(errors: &str) -> String {
+        stepped(
+            "DocGot2",
+            "Int",
+            "Unchanged([data EXCEPT !.level = DocGot2])",
+            |step| format!("Computed(data, Add(\"uint8\", data.level, 3), {step}, {errors})"),
+        )
+    }
+
     const STATIC_LEVEL: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
             version="1.0" datamodel="sce-static" initial="waiting">
         <datamodel>
@@ -15329,13 +15495,21 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         for expected in [
             "DocData0 == [level |-> 0, ready |-> FALSE]".to_string(),
             "DocBindData == \"datamodel\"".to_string(),
-            "block = \"datamodel\" -> Then([Unchanged([data EXCEPT !.level = 250]) EXCEPT \
-             !.ended = FALSE], LAMBDA DocThen1: Unchanged([DocThen1 EXCEPT !.ready = FALSE]))"
-                .to_string(),
             format!(
-                "block = \"states.waiting.transitions[0]\" -> Computed(data, Add(\"uint8\", \
-                 data.level, 3), LAMBDA DocGot2: Unchanged([data EXCEPT !.level = DocGot2]), \
-                 {errors})"
+                "block = \"datamodel\" -> {}",
+                stepped(
+                    "DocThen1",
+                    "$data",
+                    "Unchanged([DocThen1 EXCEPT !.ready = FALSE])",
+                    |step| format!(
+                        "Then([Unchanged([data EXCEPT !.level = 250]) EXCEPT !.ended = FALSE], \
+                         {step})"
+                    ),
+                )
+            ),
+            format!(
+                "block = \"states.waiting.transitions[0]\" -> {}",
+                level_raised(errors)
             ),
             format!(
                 "cond = \"level + 10 > 0\" -> Tested((LET DocAnswer3 == Add(\"uint8\", \
@@ -15343,10 +15517,15 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
                  ELSE IF IsFail(DocAnswer3) THEN Fail(FailureOf(DocAnswer3)) ELSE Beyond), \
                  {errors})"
             ),
-            "block = \"states.waiting.transitions[2]\" -> Then(Unchanged([data EXCEPT \
-             !.ready = TRUE]), LAMBDA DocThen4: SentLater(DocThen4, Variant(\"Ev_tick\", UNIT), \
-             Absent, <<49, 115>>))"
-                .to_string(),
+            format!(
+                "block = \"states.waiting.transitions[2]\" -> {}",
+                stepped(
+                    "DocThen4",
+                    "$data",
+                    "SentLater(DocThen4, Variant(\"Ev_tick\", UNIT), Absent, <<49, 115>>)",
+                    |step| format!("Then(Unchanged([data EXCEPT !.ready = TRUE]), {step})"),
+                )
+            ),
             "@typeAlias: data = {level: Int, ready: Bool};".to_string(),
             "DocDataOK(d) == InWidth(\"uint8\", d.level) /\\ d.ready \\in BOOLEAN".to_string(),
             "st_bound == RunBlock(\"datamodel\", st_b)".to_string(),
@@ -15386,22 +15565,12 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         );
         let raised = written(&untaken, Options::default());
         assert!(
-            raised.contains(
-                "Computed(data, Add(\"uint8\", data.level, 3), LAMBDA DocGot2: \
-                 Unchanged([data EXCEPT !.level = DocGot2]), \
-                 <<Variant(\"Ev_error_2eexecution\", UNIT)>>)"
-            ),
+            raised.contains(&level_raised("<<Variant(\"Ev_error_2eexecution\", UNIT)>>")),
             "{raised}"
         );
         let undeclared = untaken.replace(r#"<send event="tick" delay="1s"/>"#, "");
         let text = written(&undeclared, Options::default());
-        assert!(
-            text.contains(
-                "Computed(data, Add(\"uint8\", data.level, 3), LAMBDA DocGot2: \
-                 Unchanged([data EXCEPT !.level = DocGot2]), <<>>)"
-            ),
-            "{text}"
-        );
+        assert!(text.contains(&level_raised("<<>>")), "{text}");
         assert!(!text.contains("Ev_error_2eexecution"), "{text}");
     }
 
@@ -15432,8 +15601,9 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         );
         for expected in [
             "cond = \"In('b')\" -> Holds(conf.s_b)",
-            "Branched(data, Ok(conf.s_b), LAMBDA DocThen1: Unchanged([DocThen1 EXCEPT !.n = 1]), \
-             LAMBDA DocThen2: Unchanged([DocThen2 EXCEPT !.n = 2]), <<>>)",
+            " DocThen1Step(DocThen1) == Unchanged([DocThen1 EXCEPT !.n = 1]) ",
+            " DocThen2Step(DocThen2) == Unchanged([DocThen2 EXCEPT !.n = 2]) IN \
+             Branched(data, Ok(conf.s_b), DocThen1Step, DocThen2Step, <<>>))",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -15483,13 +15653,21 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
                 "block = \"states.a.transitions[0]\" -> Unchanged([data EXCEPT !.last = \
                  {record}.node])"
             ),
-            "block = \"states.a.transitions[1]\" -> Computed(data, (LET DocAnswer2 == \
-             Add(\"uint64\", data.last, 1) IN IF IsOk(DocAnswer2) THEN \
-             Ok(Variant(\"Ev_calendar_2emember\", [node |-> ValueOf(DocAnswer2), role |-> \
-             data.role])) ELSE IF IsFail(DocAnswer2) THEN Fail(FailureOf(DocAnswer2)) ELSE \
-             Beyond), LAMBDA DocGot3: Raised(data, DocGot3), \
-             <<Variant(\"Ev_error_2eexecution\", UNIT)>>)"
-                .to_string(),
+            format!(
+                "block = \"states.a.transitions[1]\" -> {}",
+                stepped(
+                    "DocGot3",
+                    "$event",
+                    "Raised(data, DocGot3)",
+                    |step| format!(
+                        "Computed(data, (LET DocAnswer2 == Add(\"uint64\", data.last, 1) IN IF \
+                     IsOk(DocAnswer2) THEN Ok(Variant(\"Ev_calendar_2emember\", [node |-> \
+                     ValueOf(DocAnswer2), role |-> data.role])) ELSE IF IsFail(DocAnswer2) THEN \
+                     Fail(FailureOf(DocAnswer2)) ELSE Beyond), {step}, \
+                     <<Variant(\"Ev_error_2eexecution\", UNIT)>>)"
+                    )
+                )
+            ),
             "Ev_calendar_2emember({node: Int, role: Int})".to_string(),
         ] {
             assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
@@ -18045,8 +18223,8 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
              /\\ InWidth(\"uint8\", d.days)"
                 .to_string(),
             // A field of a record is written in place, its record kept.
-            "Computed(data, Add(\"uint16\", data.panel.width, 1), LAMBDA DocGot".to_string(),
-            ": Unchanged([data EXCEPT !.panel = [data.panel EXCEPT !.width = DocGot".to_string(),
+            "Computed(data, Add(\"uint16\", data.panel.width, 1), DocGot".to_string(),
+            " == Unchanged([data EXCEPT !.panel = [data.panel EXCEPT !.width = DocGot".to_string(),
             "Unchanged([data EXCEPT !.due = Present(7)])".to_string(),
             format!("Ok(({tag} = \"duplicate\"))"),
             // The case's field, read and written where the test proves it.
@@ -18279,7 +18457,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             Options::default(),
         );
         for expected in [
-            "Computed(data, StoreText(2, data.wide), LAMBDA DocGot",
+            "Computed(data, StoreText(2, data.wide), DocGot",
             "Unchanged([data EXCEPT !.wide = data.short])",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
@@ -18297,8 +18475,8 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         // Each answers `Beyond` where a run of TLC cuts its integers
         // (Checked.tla's `CutToTLC`), so its statement is `Computed`.
         for expected in [
-            "Computed(data, WrappingAdd(\"uint8\", data.ticks, 1), LAMBDA DocGot",
-            "Computed(data, SaturatingSub(\"uint8\", data.fuel, 1), LAMBDA DocGot",
+            "Computed(data, WrappingAdd(\"uint8\", data.ticks, 1), DocGot",
+            "Computed(data, SaturatingSub(\"uint8\", data.fuel, 1), DocGot",
             "WrappingSub(\"uint8\", data.ticks, 250)",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
@@ -18349,11 +18527,11 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         for expected in [
             "picked |-> <<>>",
             "ListAppended(3, data.picked, ",
-            ": Unchanged([data EXCEPT !.picked = DocGot",
+            " == Unchanged([data EXCEPT !.picked = DocGot",
             "cond = \"len(picked) === 3\" -> Holds((Len(data.picked) = 3))",
             "Unchanged([data EXCEPT !.picked = SubSeq(data.picked, 1, 0)])",
             "picked: Seq(Int)",
-            "IsList(d.picked, 3, LAMBDA held_item0: InWidth(\"uint8\", held_item0))",
+            "(held_item0) == InWidth(\"uint8\", held_item0) IN IsList(d.picked, 3, DocHeld",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -18374,15 +18552,15 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         for expected in [
             "amounts |-> <<>>",
             "amounts: Seq(<<Int, Int>>)",
-            "IsMap(d.amounts, 3, LAMBDA held_key0: InWidth(\"uint32\", held_key0), LAMBDA \
-             held_value0: InWidth(\"int32\", held_value0))",
+            "(held_key0) == InWidth(\"uint32\", held_key0) (* @type: (Int) => Bool; *) DocHeld",
+            "(held_value0) == InWidth(\"int32\", held_value0) IN IsMap(d.amounts, 3, DocHeld",
             " == MapPut(data.amounts, ",
             ", 3) IN IF DocPut",
             ".outcome = \"full\" THEN Failed(data, ",
             " ELSE Unchanged([data EXCEPT !.amounts = DocPut",
             "Store(\"uint32\", Len(DocThen",
             "Unchanged([data EXCEPT !.found = MapHas(data.amounts, 7)])",
-            "Computed(data, MapGet(data.amounts, 7), LAMBDA DocGot",
+            "Computed(data, MapGet(data.amounts, 7), DocGot",
             " == MapRemove(data.amounts, 7) IN Unchanged([data EXCEPT !.amounts = DocRemoved",
             ".map, !.removed = DocRemoved",
             "Unchanged([data EXCEPT !.amounts = MapRemove(data.amounts, 9).map])",
@@ -18424,12 +18602,13 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         for expected in [
             "tags |-> <<>>",
             "tags: Seq(Seq(Int))",
-            "IsSet(d.tags, 3, LAMBDA held_key0: IsText(held_key0, 8))",
+            "(held_key0) == IsText(held_key0, 8) IN IsSet(d.tags, 3, DocHeld",
             " == SetPut(data.tags, ",
             ", 3) IN Unchanged([data EXCEPT !.tags = DocPut",
             ".set, !.putResult = DocPut",
             "Unchanged([data EXCEPT !.tagged = SetHas(data.tags, <<114, 101, 100>>)])",
-            "ForEach(data, data.tags, LAMBDA DocThen",
+            "($data, Seq(Int), Int) => ",
+            "ForEach(data, data.tags, DocThen",
             " EXCEPT !.lastTag = DocItem",
             "Add(\"uint32\", DocIndex",
             " == SetRemove(data.tags, <<114, 101, 100>>) IN Unchanged([data EXCEPT !.tags = \
@@ -18451,10 +18630,9 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     fn a_foreach_folds_its_body_over_the_list_it_began_with() {
         let text = both(&static_file("static_foreach.scxml"));
         for expected in [
-            "ForEach(data, data.picked, LAMBDA DocThen",
+            "ForEach(data, data.picked, DocThen",
             "ForEach(DocThen",
-            ".picked, LAMBDA DocThen",
-            ": ForEach(DocThen",
+            ".picked, DocThen",
             "Add(\"uint32\", DocIndex",
             "ListAppended(4, DocThen",
             ".picked, DocItem",
@@ -18505,16 +18683,18 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             Options::default(),
         );
         for expected in [
-            "Computed(data, ElementAt(data.picked, 0), LAMBDA DocGot",
-            "ForEach(data, data.amounts, LAMBDA DocThen",
+            "Computed(data, ElementAt(data.picked, 0), DocGot",
+            "($data, <<Int, Int>>, Int) => ",
+            "ForEach(data, data.amounts, DocThen",
             "[2])",
             " EXCEPT !.last = DocItem",
             "[1]])",
             " == MapPut(data.groups, 7, <<>>, 2) IN IF DocPut",
             "groups: Seq(<<Int, Seq(Int)>>)",
-            "IsMap(d.groups, 2, LAMBDA held_key0: InWidth(\"uint32\", held_key0), LAMBDA \
-             held_value0: IsList(held_value0, 2, LAMBDA held_item1: InWidth(\"uint8\", \
-             held_item1)))",
+            "(held_key0) == InWidth(\"uint32\", held_key0) (* @type: (Seq(Int)) => Bool; *) DocHeld",
+            "(held_value0) == (LET (* @type: (Int) => Bool; *) DocHeld",
+            "(held_item1) == InWidth(\"uint8\", held_item1) IN IsList(held_value0, 2, DocHeld",
+            " IN IsMap(d.groups, 2, DocHeld",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -19814,7 +19994,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         );
         let text = format!("{}{}", model.text, model.flat);
         for expected in [
-            ").tags, LAMBDA DocThen",
+            ").tags, DocThen",
             " == SetPut(DocThen",
             ".seen, DocItem",
             ", 4) IN IF DocPut",
@@ -20011,12 +20191,12 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         for expected in [
             "block = \"states.a.transitions[0]\" -> Unchanged(data)",
             "block = \"states.a.transitions[1]\" -> Unchanged(data)",
-            "block = \"states.a.transitions[2]\" -> Computed(data, (LET DocAnswer == \
+            "(DocGot) == Unchanged(data) IN Computed(data, (LET DocAnswer == \
              Add(\"uint8\", data.n, 1) IN IF IsOk(DocAnswer) THEN (LET DocAnswer == \
              Mul(\"uint8\", data.n, 2) IN IF IsOk(DocAnswer) THEN Ok(UNIT) ELSE IF \
              IsFail(DocAnswer) THEN Fail(FailureOf(DocAnswer)) ELSE Beyond) ELSE IF \
-             IsFail(DocAnswer) THEN Fail(FailureOf(DocAnswer)) ELSE Beyond), LAMBDA DocGot: \
-             Unchanged(data), <<Variant(\"Ev_error_2eexecution\", UNIT)>>)",
+             IsFail(DocAnswer) THEN Fail(FailureOf(DocAnswer)) ELSE Beyond), DocGot",
+            ", <<Variant(\"Ev_error_2eexecution\", UNIT)>>))",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -20050,7 +20230,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         )));
         for expected in [
             "block = \"states.a.transitions[0]\" -> Unchanged(data)",
-            "block = \"states.a.transitions[1]\" -> Computed(data, (LET DocAnswer == \
+            " == Unchanged(data) IN Computed(data, (LET DocAnswer == \
              Sub(\"uint8\", data.n, 1) IN",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
@@ -20106,7 +20286,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             .unwrap_or_else(|| panic!("missing {inner:?} in\n{timers}"));
         assert!(
             timers[..at]
-                .rsplit(": ")
+                .rsplit(" == ")
                 .next()
                 .is_some_and(|made| made.starts_with("RaisedLater(")),
             "the delayed send to #_internal is no RaisedLater in\n{timers}"
@@ -20139,7 +20319,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
              <<50, 48, 48, 109, 115>>)",
             "Variant(\"Ev_b_2edue\", UNIT), Present(<<98>>), <<50, 48, 48, 109, 115>>)",
             "Cancelled(data, data.which)",
-            ": Cancelled(data, DocGot",
+            " == Cancelled(data, DocGot",
         ] {
             assert!(
                 by_expr.contains(expected),
@@ -20181,15 +20361,21 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     #[test]
     fn a_send_and_a_cancel_of_its_id_are_timers_in_the_order_run() {
         let text = written(TIMED, Options::default());
-        for expected in [
-            "block = \"states.a.transitions[0]\" -> Then(SentLater(data, \
-             Variant(\"Ev_ping\", UNIT), Present(<<116>>), <<49, 115>>), LAMBDA DocThen",
-            ": Cancelled(DocThen",
-            "block = \"states.a.transitions[1]\" -> Then(Cancelled(data, <<116>>), \
-             LAMBDA DocThen",
-            ": SentLater(DocThen",
+        let sent = |d: &str| {
+            format!("SentLater({d}, Variant(\"Ev_ping\", UNIT), Present(<<116>>), <<49, 115>>)")
+        };
+        let cancelled = |d: &str| format!("Cancelled({d}, <<116>>)");
+        for (block, name, first, second) in [
+            (0, "DocThen1", sent("data"), cancelled("DocThen1")),
+            (1, "DocThen2", cancelled("data"), sent("DocThen2")),
         ] {
-            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+            let expected = format!(
+                "block = \"states.a.transitions[{block}]\" -> {}",
+                stepped(name, "$data", &second, |step| format!(
+                    "Then({first}, {step})"
+                ))
+            );
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
         }
     }
 
@@ -20244,13 +20430,14 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             .unwrap_or_else(|| panic!("no delay tested in\n{text}"));
         assert!(delay.starts_with("DocGot"), "{delay}");
         for expected in [
-            "block = \"states.a.transitions[0]\" -> Computed(data, ".to_string(),
+            "block = \"states.a.transitions[0]\" -> (LET ".to_string(),
             format!(
                 "THEN SentLater(data, Variant(\"Ev_ping\", UNIT), Absent, {delay}) ELSE \
-                 Failed(data, {error})), {error})"
+                 Failed(data, {error})) IN Computed(data, "
             ),
-            "block = \"states.a.transitions[1]\" -> Computed(data, ".to_string(),
-            ": Cancelled(data, DocGot".to_string(),
+            format!(", {delay}Step, {error})"),
+            "block = \"states.a.transitions[1]\" -> (LET ".to_string(),
+            " == Cancelled(data, DocGot".to_string(),
         ] {
             assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
         }
@@ -20262,7 +20449,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         );
         let text = written(&untaken, Options::default());
         assert!(
-            text.contains(&format!("ELSE Failed(data, {error})), {error})")),
+            text.contains(&format!("ELSE Failed(data, {error})) IN Computed(data, ")),
             "{text}"
         );
     }
@@ -20950,8 +21137,9 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             })
         };
         let read = |held: &Held| {
-            let mut found = Vec::new();
-            texts_held(held, "d.c", None, 0, &mut found);
+            let (mut next, mut found) = (0, Vec::new());
+            let mut names = Printer::new("Doc", &mut next);
+            texts_held(held, "d.c", None, 0, &mut names, &mut found);
             texts_sequence(&found)
         };
         assert_eq!(
@@ -20959,8 +21147,9 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
                 key: Box::new(text()),
                 bound: 3
             }),
-            "FoldSeqLeft(LAMBDA held_texts0, held_item0: held_texts0 \\o <<held_item0>>, \
-             <<>>, d.c)"
+            "(LET (* @type: (Seq(Seq(Int)), Seq(Int)) => Seq(Seq(Int)); *) \
+             DocTexts1(held_texts0, held_item0) == held_texts0 \\o <<held_item0>> IN \
+             FoldSeqLeft(DocTexts1, <<>>, d.c))"
         );
         assert_eq!(
             read(&Held::Map {
@@ -20971,9 +21160,11 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
                 }),
                 bound: 3
             }),
-            "FoldSeqLeft(LAMBDA held_texts0, held_item0: held_texts0 \\o <<held_item0[1]>> \
-             \\o FoldSeqLeft(LAMBDA held_texts1, held_item1: held_texts1 \\o \
-             <<held_item1>>, <<>>, held_item0[2]), <<>>, d.c)"
+            "(LET (* @type: (Seq(Seq(Int)), <<Seq(Int), Seq(Seq(Int))>>) => Seq(Seq(Int)); *) \
+             DocTexts2(held_texts0, held_item0) == held_texts0 \\o <<held_item0[1]>> \\o \
+             (LET (* @type: (Seq(Seq(Int)), Seq(Int)) => Seq(Seq(Int)); *) \
+             DocTexts1(held_texts1, held_item1) == held_texts1 \\o <<held_item1>> IN \
+             FoldSeqLeft(DocTexts1, <<>>, held_item0[2])) IN FoldSeqLeft(DocTexts2, <<>>, d.c))"
         );
         assert_eq!(
             read(&Held::List {
@@ -21106,9 +21297,11 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             ),
             "Add(\"uint64\", data.heard, 1)".to_string(),
             "cond = \"heard !== armed\" -> Holds((data.heard # data.armed))".to_string(),
-            "Then(Unchanged([data EXCEPT !.armed = data.heard]), LAMBDA DocThen".to_string(),
-            ": SentLater(DocThen".to_string(),
-            format!("Variant(\"Ev_lease_2echeck\", UNIT), Present({lease}), {ten}))"),
+            " == SentLater(DocThen".to_string(),
+            format!(
+                "Variant(\"Ev_lease_2echeck\", UNIT), Present({lease}), {ten}) IN \
+                 Then(Unchanged([data EXCEPT !.armed = data.heard]), DocThen"
+            ),
             format!("block = \"states.open.transitions[3]\" -> Cancelled(data, {lease})"),
             "DocDataOK(d) == InWidth(\"uint64\", d.heard) /\\ InWidth(\"uint64\", d.armed)"
                 .to_string(),
@@ -21252,14 +21445,85 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     /// pushed as a plain string left as it is, which TLC reads as a set and
     /// SANY refuses where the name is defined nowhere. Turns red if a part of
     /// any of them is written so, as a properties module's `Taking` once was
-    /// (`{DOCUMENT_PREFIX}NoEvent`), of every document the tests here write
-    /// whole, and of the corpus's verdict and a module given its name.
+    /// (`{DOCUMENT_PREFIX}NoEvent`), of every document of
+    /// [`models_written_here`].
     #[test]
     fn no_module_of_a_document_holds_a_name_left_in_braces() {
+        for (document, model) in &models_written_here() {
+            for (what, text) in modules_of(model) {
+                let left = crate::formal::unsubstituted_placeholders(text);
+                assert!(
+                    left.is_empty(),
+                    "{document}: its {what} holds {left:?}:\n{text}"
+                );
+            }
+        }
+    }
+
+    /// docs/adr/0115, D15 ("Labelled by the alias"): an operator a module of a
+    /// document gives another is a definition of a name of its own and with
+    /// its type, a step inside another step and the predicate of what a
+    /// collection inside another holds among them. Turns red if one is written
+    /// a `LAMBDA`, which Apalache's reader names `LAMBDA` and reads as
+    /// recursive where one stands inside another, or two are defined by one
+    /// name; and if the documents stop holding a step inside a step or a
+    /// predicate inside a predicate, so that nothing is asked.
+    #[test]
+    fn no_module_of_a_document_gives_an_operator_without_a_name() {
+        let operator =
+            regex::Regex::new(r"\(\* @type: [^;]*; \*\) (\w+)\([^()]*\) == ").expect("a pattern");
+        let (mut steps_within, mut predicates_within) = (false, false);
+        for (document, model) in &models_written_here() {
+            let mut defined = BTreeSet::new();
+            for (what, text) in modules_of(model) {
+                assert!(
+                    !text.contains("LAMBDA"),
+                    "{document}: its {what} gives an operator with no name:\n{text}"
+                );
+                for found in operator.captures_iter(text) {
+                    assert!(
+                        defined.insert(found[1].to_string()),
+                        "{document}: its {what} defines {} a second time:\n{text}",
+                        &found[1]
+                    );
+                    // The body begins with another definition's `LET`.
+                    let body = &text[found.get(0).expect("a match").end()..];
+                    if body.starts_with("(LET (* @type: ") {
+                        steps_within |= found[1].ends_with("Step");
+                        predicates_within |= found[1].starts_with("DocHeld");
+                    }
+                }
+            }
+        }
+        assert!(steps_within, "no document holds a step inside a step");
+        assert!(
+            predicates_within,
+            "no document holds a predicate inside a predicate"
+        );
+    }
+
+    /// The modules of `model`, each with what it is.
+    fn modules_of(model: &DocumentModel) -> [(&'static str, &String); 4] {
+        [
+            ("module", &model.text),
+            ("flat module", &model.flat),
+            ("timed module", &model.timed),
+            ("assumptions", &model.assumptions),
+        ]
+    }
+
+    /// The model of every document the tests here write whole, of the corpus's
+    /// verdict and a module given its name, of the fixtures that hold a list, a
+    /// map and a set and walk them, of one whose entry is steps inside steps
+    /// and of one that holds a collection inside another.
+    fn models_written_here() -> Vec<(&'static str, DocumentModel)> {
         let static_model = |text: &str| {
             write(&static_fixture(text), "doc.scxml", Options::default()).expect("a model")
         };
-        let models = [
+        let static_document = |name: &str| {
+            write(&static_file(name), "doc.scxml", Options::default()).expect("a model")
+        };
+        vec![
             ("BARE", modelled(BARE)),
             (
                 "BARE, with the verdict and a name",
@@ -21285,22 +21549,35 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             ("TIMED", modelled(TIMED)),
             ("FAILING", modelled(FAILING)),
             ("LEASE", modelled(LEASE)),
-        ];
-        for (document, model) in &models {
-            for (what, text) in [
-                ("module", &model.text),
-                ("flat module", &model.flat),
-                ("timed module", &model.timed),
-                ("assumptions", &model.assumptions),
-            ] {
-                let left = crate::formal::unsubstituted_placeholders(text);
-                assert!(
-                    left.is_empty(),
-                    "{document}: its {what} holds {left:?}:\n{text}"
-                );
-            }
-        }
+            ("static_list", static_document("static_list.scxml")),
+            ("static_map", static_document("static_map.scxml")),
+            ("static_set", static_document("static_set.scxml")),
+            ("static_foreach", static_document("static_foreach.scxml")),
+            (
+                "steps_within_steps",
+                static_document("../../../../docs/formal/documents/steps_within_steps.scxml"),
+            ),
+            ("COLLECTIONS_WITHIN", modelled(COLLECTIONS_WITHIN)),
+        ]
     }
+
+    /// A document of a map that holds a list in each entry, and of a list of
+    /// texts beside a send that takes an id the machine generates, which is to
+    /// differ from every text of the datamodel.
+    const COLLECTIONS_WITHIN: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="a">
+        <datamodel>
+            <data id="groups" sce:type="map&lt;uint32, list&lt;uint8&gt;[2]&gt;[2]"/>
+            <data id="names" sce:type="list&lt;string[4]&gt;[2]"/>
+            <data id="sent" sce:type="string[32]" expr="''"/>
+        </datamodel>
+        <state id="a">
+            <transition event="go" type="internal">
+                <send event="tick" delay="1s" idlocation="sent"/>
+            </transition>
+            <transition event="tick" type="internal"/>
+        </state>
+    </scxml>"#;
 
     /// docs/adr/0156, D17: a document's module says whether every lane writes
     /// its variables in the saved form, a `sce-static` document's alone, and
@@ -21555,11 +21832,11 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             format!("IsPresent({held}"),
             format!("Len(VariantGetUnsafe(\"Present\", {held}"),
             format!(", VariantGetUnsafe(\"Present\", {held}"),
-            "]).spare), LAMBDA DocThen".to_string(),
+            "]).spare), DocThen".to_string(),
         ] {
             assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
         }
-        assert!(!text.contains("]).spare, LAMBDA DocThen"), "{text}");
+        assert!(!text.contains("]).spare, DocThen"), "{text}");
     }
 
     /// docs/adr/0156, the amendment of 2026-12-09: an optional record whose

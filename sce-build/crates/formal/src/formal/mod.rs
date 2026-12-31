@@ -184,6 +184,7 @@ pub mod kani;
 pub mod kept_runs;
 mod lift_text;
 pub mod models;
+mod named_operator;
 pub mod obligations;
 pub mod observed;
 pub mod outside;

@@ -420,14 +420,17 @@ FORMAL_INSTANT_MODELS=(
 # document's are but with no verdict of the corpus, and with the events each
 # takes from outside in its table of names (`--outside`, the fields after the
 # slots). ObservedCalls's runs are judged as seen from outside, by what a host
-# sees of them (docs/adr/0190, D9); the other three are the charts whose steps
-# docs/adr/0191 holds to enter no active state (D5). None of them raises or
-# sends anything, so one slot holds each queue, as the W3C documents' do.
+# sees of them (docs/adr/0190, D9); the next three are the charts whose steps
+# docs/adr/0191 holds to enter no active state (D5); and StepsWithinSteps's
+# blocks are steps one inside another, which Apalache is to read
+# (docs/adr/0115, D15). None of them raises or sends anything, so one slot
+# holds each queue, as the W3C documents' do.
 FORMAL_SEEN_MODELS=(
     "ObservedCalls docs/formal/documents/observed_calls.scxml 1 1 go"
     "SingleRegionDeepHistory docs/formal/documents/single_region_deep_history.scxml 1 1 e"
     "HistoryBelowDomain docs/formal/documents/history_below_domain.scxml 1 1 e f g"
     "HistoryChainBelowDomain docs/formal/documents/history_chain_below_domain.scxml 1 1 e f g"
+    "StepsWithinSteps docs/formal/documents/steps_within_steps.scxml 1 1 go"
 )
 
 # The models of the `sce-static` fixtures every lane runs (docs/adr/0156, D17),

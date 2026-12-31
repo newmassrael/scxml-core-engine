@@ -861,7 +861,7 @@ impl Composition<'_> {
              {child_of}(ho_to) == CASE {}\n\n\
              \\* The hand-offs the step that tells `t` makes, in the order it made them.\n\
              {}(t, late) ==\n    \
-             LET ho_sent == SelectSeq(t.called, LAMBDA ho_c : {to_child}(ho_c))\n    \
+             LET ho_sent == SelectSeq(t.called, {to_child})\n    \
              IN  [ho_k \\in 1..Len(ho_sent) |->\n            \
              [to |-> {child_of}(VariantGetUnsafe({send}, ho_sent[ho_k]).to), start |-> FALSE,\n             \
              delayed |-> late, event |-> <<VariantGetUnsafe({send}, ho_sent[ho_k]).event>>]]\n\n",
@@ -1014,8 +1014,10 @@ impl Composition<'_> {
             format!(
                 "\\* What a step of the child `{id}` that tells `t` sends its parent, in order.\n\
                  Up{n}(t) ==\n    \
-                 LET up_sent == SelectSeq(t.called, LAMBDA up_c : VariantTag(up_c) = {send}\n                             \
-                 /\\ VariantGetUnsafe({send}, up_c).to = {parent_target})\n    \
+                 LET up_goes(up_c) ==\n            \
+                 /\\ VariantTag(up_c) = {send}\n            \
+                 /\\ VariantGetUnsafe({send}, up_c).to = {parent_target}\n        \
+                 up_sent == SelectSeq(t.called, up_goes)\n    \
                  IN  [up_k \\in 1..Len(up_sent) |-> VariantGetUnsafe({send}, up_sent[up_k]).event]\n\n",
                 id = child.invoke.id
             )
@@ -1550,9 +1552,16 @@ mod tests {
             "PStepEnabled == StepEnabled /\\ Clear\n",
             "WF_pvars(PHand1Event)",
             "([]<>(~(Running1 /\\ C1!StepEnabled)) \\/ []<><<PChild1>>_pvars)",
+            "LET up_goes(up_c) ==\n            /\\ VariantTag(up_c) = \"Send\"\n            /\\ \
+             VariantGetUnsafe(\"Send\", up_c).to = \"#_parent\"\n        up_sent == \
+             SelectSeq(t.called, up_goes)\n    IN ",
+            "LET ho_sent == SelectSeq(t.called, ToChild)\n    IN ",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
+        // An operator given to another is a definition of a name of its own
+        // (docs/adr/0115, D15, "Labelled by the alias").
+        assert!(!text.contains("LAMBDA"), "{text}");
         assert_eq!(composed.init, "\n    /\\ C1!Init\n    /\\ handing = <<>>");
         assert_eq!(composed.gate, "Clear /\\ ");
         assert_eq!(composed.after_step, " /\\ MachineAfter(FALSE)");
