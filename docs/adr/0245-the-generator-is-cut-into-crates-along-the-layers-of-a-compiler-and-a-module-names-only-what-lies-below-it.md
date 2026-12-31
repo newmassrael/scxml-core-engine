@@ -1233,3 +1233,15 @@ processor seconds, with a build script that links no judge: 1,897 from nothing, 
 1,679, 1,406 and 1,571. The two are not one comparison: a compile cache took part in both, the crates from outside the
 workspace were at another level, and the scripts themselves became shorter in between. The step alone accounts for about
 33 s of the difference after a line of the emitter, by the crates it no longer builds.
+
+## Amendment (2026-12-31): the stack of the build scripts is held by the names their manifests give
+
+Two checks of the amendment of 2026-12-27 on the stack rested on what the cuts after it changed, and were red.
+
+- **The build scripts.** The check looked for calls of `sce_build`, and since the commands that generate stand apart, a
+  script links `sce-gen-emit` or `sce-gen-commands`, so it found none. It now takes the names from each member's
+  manifest, every build dependency that is a package under `sce-build/`, and a script that links one and in which no
+  call is seen fails it. All that link one state the stack.
+- **The first thread.** It had half of what the command line takes, and at level 1 that takes 248,599 bytes, whose half
+  is under the 128 KiB the check asks for before it starts a program. It now has the 1 MiB that Windows gives one, on
+  the document that nests as deep as one may, which takes about 6 MB at level 1 and 46 MB at level 0.

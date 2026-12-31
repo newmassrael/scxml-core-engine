@@ -180,29 +180,35 @@ fn the_generator_works_within_half_of_its_stack() {
     }
 }
 
-/// The program works where the first thread has less stack than its command line
-/// takes: half of it here, whatever the level this is built at, which is what
-/// Windows' 1 MiB is to 2.5 MiB. Red, by an overflow of the first thread, if
-/// `cli::main` does its work where it stands.
+/// The program works where its first thread has the 1 MiB that Windows gives
+/// one, on a document that takes more than twice that at every level: at level 1
+/// the command line alone takes a quarter of it, and says nothing. Red, by an
+/// overflow of the first thread, if `cli::main` does its work where it stands.
 #[test]
 #[cfg(target_os = "linux")]
-fn the_program_works_where_its_first_thread_has_half_of_what_its_command_line_takes() {
-    let used = measured(&["kinds"]).expect("the command line is within what is stated");
-    let given = used / 2 / 1024;
+fn the_program_works_where_its_first_thread_has_what_windows_gives_one() {
+    const GIVEN_KIB: usize = 1024;
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let document = scratch.path().join("deep.scxml");
+    std::fs::write(&document, deepest_document()).expect("write the document");
+    let document = document.to_str().expect("the path is text");
+    let arguments = ["check", document, "-l", "rust"];
+    let used = measured(&arguments).expect("the document is within what is stated");
     assert!(
-        given >= 128,
-        "the command line takes {used} bytes, and Linux starts no program on half of that"
+        used > 2 * GIVEN_KIB * 1024,
+        "the document takes {used} bytes, so a first thread of {GIVEN_KIB} KiB does not tell \
+         where the work is done"
     );
     let ran = Command::new("sh")
         .args(["-c", "ulimit -s \"$1\" && shift && exec \"$@\"", "sh"])
-        .arg(given.to_string())
+        .arg(GIVEN_KIB.to_string())
         .arg(env!("CARGO_BIN_EXE_sce-codegen"))
-        .arg("kinds")
+        .args(arguments)
         .output()
         .expect("sh runs");
     assert!(
         ran.status.success(),
-        "sce-codegen kinds ends with {} where its first thread has {given} KiB:\n{}",
+        "sce-codegen check ends with {} where its first thread has {GIVEN_KIB} KiB:\n{}",
         ran.status,
         String::from_utf8_lossy(&ran.stderr)
     );
@@ -356,17 +362,17 @@ fn a_thread_whose_stack_is_not_stated_is_seen() {
     );
 }
 
-/// What a build script calls of the library, as the word after `sce_build` in
-/// each path it names.
-#[derive(Default)]
-struct Calls {
+/// What a build script calls of the generator, as the word after the name of one
+/// of the `libraries` its package links in each path it names.
+struct Calls<'names> {
+    libraries: &'names BTreeSet<String>,
     words: BTreeSet<String>,
 }
 
-impl<'ast> Visit<'ast> for Calls {
+impl<'ast> Visit<'ast> for Calls<'_> {
     fn visit_path(&mut self, path: &'ast syn::Path) {
         if let [library, called, ..] = words(path).as_slice() {
-            if library == "sce_build" {
+            if self.libraries.contains(library) {
                 self.words.insert(called.clone());
             }
         }
@@ -393,68 +399,115 @@ impl<'ast> Visit<'ast> for Calls {
                 }
             }
         }
-        if used.ident == "sce_build" {
+        if self.libraries.contains(&used.ident.to_string()) {
             named(&used.tree, &mut self.words);
         }
     }
 }
 
 /// Whether the `main` of a script does one thing: hand what it does to the
-/// generator's own thread.
-fn works_on_the_stated_stack(script: &syn::File) -> bool {
+/// generator's own thread, by one of the `libraries`.
+fn works_on_the_stated_stack(script: &syn::File, libraries: &BTreeSet<String>) -> bool {
     script.items.iter().any(|item| match item {
         syn::Item::Fn(function) if function.sig.ident == "main" => {
             matches!(function.block.stmts.as_slice(),
                 [syn::Stmt::Expr(syn::Expr::Call(call), _)]
                     if matches!(&*call.func, syn::Expr::Path(called)
-                        if words(&called.path) == ["sce_build", "stack", "run"]))
+                        if matches!(words(&called.path).as_slice(), [library, module, run]
+                            if libraries.contains(library) && module == "stack" && run == "run")))
         }
         _ => false,
     })
 }
 
-/// The build script of each member of the workspace that has one.
-fn build_scripts(checkout: &Path) -> Vec<PathBuf> {
-    let manifest: toml::Table = std::fs::read_to_string(checkout.join("Cargo.toml"))
-        .expect("read the workspace's manifest")
+fn manifest(directory: &Path) -> toml::Table {
+    let path = directory.join("Cargo.toml");
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
         .parse()
-        .expect("the manifest is TOML");
-    manifest["workspace"]["members"]
-        .as_array()
-        .expect("the workspace lists its members")
+        .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
+}
+
+/// The names a build script of the package at `member` calls the generator by:
+/// each of its build dependencies that is a package under `sce-build`. Read of
+/// the manifest and not listed here, since the generator is cut into packages
+/// and a script links the one that has what it calls.
+fn generator_libraries(checkout: &Path, member: &Path) -> BTreeSet<String> {
+    let generator = checkout
+        .join("sce-build")
+        .canonicalize()
+        .expect("the generator is a directory of the checkout");
+    let manifest = manifest(member);
+    let Some(dependencies) = manifest.get("build-dependencies") else {
+        return BTreeSet::new();
+    };
+    dependencies
+        .as_table()
+        .expect("the build dependencies are a table")
         .iter()
-        .map(|member| {
-            checkout
-                .join(member.as_str().expect("a member is a path"))
-                .join("build.rs")
+        .filter(|(_, dependency)| {
+            let path = dependency.get("path").and_then(toml::Value::as_str);
+            path.is_some_and(|path| {
+                let package = member.join(path);
+                package
+                    .canonicalize()
+                    .unwrap_or_else(|e| panic!("find {}: {e}", package.display()))
+                    .starts_with(&generator)
+            })
         })
-        .filter(|script| script.is_file())
+        .map(|(name, _)| name.replace('-', "_"))
         .collect()
 }
 
-/// Every build script of the tree that calls the library in its own process
+/// The build script of each member of the workspace whose script links the
+/// generator, with the names it calls it by.
+fn linking_build_scripts(checkout: &Path) -> Vec<(PathBuf, BTreeSet<String>)> {
+    manifest(checkout)["workspace"]["members"]
+        .as_array()
+        .expect("the workspace lists its members")
+        .iter()
+        .map(|member| checkout.join(member.as_str().expect("a member is a path")))
+        .map(|member| {
+            let libraries = generator_libraries(checkout, &member);
+            (member.join("build.rs"), libraries)
+        })
+        .filter(|(_, libraries)| !libraries.is_empty())
+        .collect()
+}
+
+/// Every build script of the tree that calls the generator in its own process
 /// does so on the generator's own thread: its `main` hands over all it does, or
 /// it calls `action::build_script` alone, which goes there by itself. Red if
-/// the `main` of `backends/rust/world/build.rs` does its work where it stands.
+/// the `main` of `backends/rust/world/build.rs` does its work where it stands,
+/// and if a script links the generator and no call of it is seen here.
 #[test]
 fn every_build_script_calls_the_library_on_the_stated_stack() {
-    let mut linking = 0;
-    for path in build_scripts(&checkout()) {
+    let linking = linking_build_scripts(&checkout());
+    assert!(
+        !linking.is_empty(),
+        "no build script of the tree links the generator"
+    );
+    for (path, libraries) in linking {
         let script = parsed(&path);
-        let mut calls = Calls::default();
+        let mut calls = Calls {
+            libraries: &libraries,
+            words: BTreeSet::new(),
+        };
         calls.visit_file(&script);
-        if calls.words.is_empty() {
-            continue;
-        }
-        linking += 1;
         assert!(
-            works_on_the_stated_stack(&script) || calls.words.iter().all(|word| word == "action"),
-            "{} calls {:?} of the library on the thread of its `main`, which has 1 MiB of stack \
-             on Windows. Write `fn main() {{ sce_build::stack::run(script); }}` and what it does \
-             in `script`",
+            !calls.words.is_empty(),
+            "the package of {} links {libraries:?} for its build script, and no path of the script \
+             names one of them: drop the dependency, or have this test see the call",
+            path.display()
+        );
+        assert!(
+            works_on_the_stated_stack(&script, &libraries)
+                || calls.words.iter().all(|word| word == "action"),
+            "{} calls {:?} of {libraries:?} on the thread of its `main`, which has 1 MiB of stack \
+             on Windows. Hand what it does to `stack::run` of the one it links, as the only \
+             statement of `main`",
             path.display(),
             calls.words
         );
     }
-    assert!(linking > 0, "no build script of the tree links the library");
 }
