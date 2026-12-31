@@ -39,7 +39,8 @@ const CODEC_ROOTS: &[&str] = &[
 /// map of every constructor of the language, which
 /// Rust, the reference, prints and Swift does not yet (docs/adr/0101, Landing order steps 4a and
 /// 4g), the maps of one record a record signed by name is held to (docs/adr/0109, D9), whose
-/// record entry Swift does not print yet either; the map of decimals, which only the lanes that
+/// record entry Swift does not print yet either, and the two CBOR messages of a test
+/// profile; the map of decimals, which only the lanes that
 /// hold one serve (docs/adr/0162, D12); a chain whose parts place its entries by
 /// identity, which Rust alone prints (docs/adr/0199, D7; docs/adr/0229, D5), while every other
 /// chain that states which entries it admits Swift prints too (docs/adr/0229); a field aligned to
@@ -207,6 +208,16 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "tests/fixtures/static_datamodel/codec_sort_text.scxml",
         "CodegenTextCodecNotServed",
+    ),
+    (
+        "tests/fixtures/test_profile/cbor_message/cbor_message_batch.scxml",
+        "CBOR entry 'counts' holds `list<uint8>[1..4]`, a type of the language whose list the \
+         printer does not lower in a CBOR codec yet",
+    ),
+    (
+        "tests/fixtures/test_profile/cbor_message/cbor_message_note.scxml",
+        "CBOR entry 'offset' holds `int32`, a type of the language whose int32 the printer does \
+         not lower in a CBOR codec yet",
     ),
     (
         "tests/fixtures/test_profile/codec_message/codec_message_attr.scxml",
