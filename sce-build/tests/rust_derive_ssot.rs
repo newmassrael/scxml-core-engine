@@ -113,6 +113,19 @@ fn read_emitted_rs(dir: &Path) -> String {
     bodies
 }
 
+/// The enums of `src` that carry exactly the derive line `derive`. A struct
+/// with the same line, such as the value a machine at rest is put down as, is
+/// no enum of the machine and is not counted.
+fn enums_deriving(src: &str, derive: &str) -> usize {
+    let mut lines = src.lines().map(str::trim);
+    let mut count = 0;
+    while lines.by_ref().any(|line| line == derive) {
+        let declared = lines.by_ref().find(|line| !line.starts_with("#["));
+        count += usize::from(declared.is_some_and(|line| line.starts_with("pub enum ")));
+    }
+    count
+}
+
 /// Codec without `<sce:flag value=>` carrier: `Default` is derived
 /// alongside the SSOT trio on the struct, and the SSOT trio alone
 /// on any variant enum.
@@ -458,8 +471,7 @@ fn statechart_state_event_enums_emit_ssot_defaults() {
     // Event enum: SSOT set WITHOUT Default (exactly once). The
     // `Hash, Default)]` state line does not match this `Hash)]` needle.
     assert_eq!(
-        src.matches("#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]")
-            .count(),
+        enums_deriving(&src, "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]"),
         1,
         "statechart Event enum must carry the SSOT set without Default; got:\n{src}"
     );
@@ -621,8 +633,7 @@ fn statechart_empty_extras_leaves_line_unchanged() {
         "empty extras must leave the State enum at its SSOT default (incl. Default); got:\n{src}"
     );
     assert_eq!(
-        src.matches("#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]")
-            .count(),
+        enums_deriving(&src, "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]"),
         1,
         "empty extras must leave the Event enum at its SSOT default; got:\n{src}"
     );

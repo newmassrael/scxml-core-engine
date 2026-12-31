@@ -518,7 +518,7 @@ fn the_interpreter_holds_an_optional_text_field_to_its_bound() {
     let (ok, out, _) = lowered(&past);
     assert!(!ok, "the Interpreter refuses a text past the bound:\n{out}");
     assert!(
-        out.contains("which holds at most 16"),
+        out.contains("a string of at most 16 UTF-8 bytes"),
         "refused naming the bound of the field:\n{out}"
     );
 }
