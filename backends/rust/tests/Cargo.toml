@@ -38,7 +38,9 @@ sce-rust-runtime = { path = "../runtime", default-features = false, features = [
 # A `datamodel="sce-static"` machine checks its integer operations with the
 # forge runtime's helpers, and the algorithms it calls answer through the
 # same crate's error type (SCE Accepted Subset §2.15, SCE_FORGE.md §3.4.1).
-sce-forge-runtime = { path = "../forge-runtime" }
+# `view-maintenance`: a machine that holds a view keeps it by the circuit its
+# unit prints over the runtime's view operators (docs/adr/0151, D4).
+sce-forge-runtime = { path = "../forge-runtime", features = ["view-maintenance"] }
 # The bounded types the hand-written tests build the values of a generated
 # record with. Generated code names them through the runtime's `portable`
 # re-export (docs/adr/0053, amendment of 2026-12-07); the tests name the crate.

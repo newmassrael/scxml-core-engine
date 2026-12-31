@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The machine whose instances tell behind_teller of tasks and ask behind_tasks for a page of
+     them, each proved to act for a person (docs/adr/0116, D10). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="behind_console" initial="idle">
+  <state id="idle">
+    <transition event="look" target="looking">
+      <send target="#behind_teller" event="task.put"/>
+      <send target="#behind_tasks" event="service.request.list.mine"/>
+    </transition>
+  </state>
+  <state id="looking">
+    <transition event="service.response.list.mine" target="idle"/>
+    <transition event="error.communication" target="idle"/>
+  </state>
+</scxml>

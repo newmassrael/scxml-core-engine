@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0194, D7 and A7): a session per board that follows what the
+  session of behind_teller of the board said, and holds the view of seen_tasks over it, whose host
+  answers each person the page of the tasks that person may read. A request may name a position of
+  the journal, which the pool has the session follow through before it answers
+  (`sessions.position_from`, docs/adr/0116, D5). behind_deploy.yaml says so and lists the view
+  `readable:`.
+
+  A machine of the Rust lane alone, the lane that prints a view's circuit.
+  backends/rust/tests/tests/a_read_waits_until_its_session_has_followed_that_far.rs runs it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="running" datamodel="sce-static" name="behind_tasks">
+  <sce:import kind="event-schema" src="mine_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="mine_line.scxml" as="Line"/>
+  <sce:import kind="event-schema" src="behind_task.scxml" as="TaskTold"/>
+  <sce:import kind="event-schema" src="behind_reader.scxml" as="ReaderTold"/>
+  <sce:import kind="event-schema" src="mine_tuple.scxml" as="Tuple"/>
+  <sce:import kind="event-schema" src="behind_list.scxml" as="ListMine"/>
+  <sce:import kind="event-schema" src="mine_page.scxml" as="MinePage"/>
+  <sce:import kind="view" src="mine_view.scxml" as="Mine"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint64, record:Task&gt;[mine_tasks=16]"/>
+    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[mine_tuples=8]"/>
+    <data id="draft" sce:type="record:Task">
+      <sce:set name="project" expr="''"/>
+      <sce:set name="due" expr="0"/>
+      <sce:set name="title" expr="''"/>
+    </data>
+    <data id="grant" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="''"/>
+      <sce:set name="relation" expr="'reader'"/>
+      <sce:set name="subject_type" expr="'person'"/>
+      <sce:set name="subject_id" expr="''"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="mine" sce:view="Mine">
+      <sce:bind table="tasks" expr="tasks"/>
+      <sce:bind view="Access" table="tuples" expr="tuples"/>
+    </data>
+  </datamodel>
+  <state id="running">
+    <transition event="board.task" type="internal">
+      <assign location="draft.project" expr="_event.data.project"/>
+      <assign location="draft.due" expr="_event.data.due"/>
+      <assign location="draft.title" expr="_event.data.title"/>
+      <sce:put target="tasks" key="_event.data.key" expr="draft"/>
+    </transition>
+    <transition event="board.reader" type="internal">
+      <assign location="grant.object_id" expr="_event.data.project"/>
+      <assign location="grant.subject_id" expr="_event.data.person"/>
+      <sce:put target="tuples" key="grant"/>
+    </transition>
+  </state>
+</scxml>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Makes a person a reader of a project of a board: what behind_teller is told of one. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="behind_reader_put"
+       sce:event-name="reader.put">
+  <datamodel>
+    <data id="board" sce:type="string[8]" sce:direction="in"/>
+    <data id="project" sce:type="string[8]" sce:direction="in"/>
+    <data id="person" sce:type="string[8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

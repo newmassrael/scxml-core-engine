@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A machine that follows another's journal and answers each person the page of a view that person may
+# read, once it has followed as far as the request says (docs/adr/0194, D7 and A7), and the open
+# machine whose instances tell the one and ask the other. The tree `rust-integration` generates the
+# first two with their peer tables from here, and
+# backends/rust/tests/tests/a_read_waits_until_its_session_has_followed_that_far.rs runs a pool of
+# each.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      behind_teller:
+        source: behind_teller.scxml
+        platform: { class: ap, os: linux }
+        sessions: { key_from: client, idle_ms: 60000 }
+        journal: true
+        bindings:
+          "#behind_console": { transport: https, listen: "127.0.0.1:9454", authenticator: key, fresh_ms: 60000, sign: teller-key, receipt: durable }
+      behind_tasks:
+        source: behind_tasks.scxml
+        platform: { class: ap, os: linux }
+        sessions: { key_from: data.board, idle_ms: 60000, position_from: data.seen }
+        follows: [behind_teller]
+        readable:
+          - value: mine
+            event: service.request.list.mine
+            audience: viewer
+            viewer: principal
+            max_viewers: 2
+            waiting_reads: 1
+            read_hold_ms: 1000
+        bindings:
+          "#behind_console": { transport: https, listen: "127.0.0.1:9455", authenticator: key, fresh_ms: 60000, sign: tasks-key, receipt: durable }
+  desk:
+    machines:
+      behind_console:
+        source: behind_console.scxml
+        instances: open
+        members: { lease_ms: 60000, provisional_ms: 60000, max_instances: 4 }
+        persistence: checkpoint
+        bindings:
+          "#behind_teller": { transport: https, url: "http://localhost:9454", authenticator: key, verify: teller-trust, receipt: durable }
+          "#behind_tasks": { transport: https, url: "http://localhost:9455", authenticator: key, verify: tasks-trust, receipt: durable }

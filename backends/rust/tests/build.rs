@@ -9,7 +9,8 @@
 //   - `rust-w3c`: the W3C machines, the module `generated` of src/lib.rs, and
 //     a test file each, the modules of the one target tests/w3c.rs;
 //   - `rust-integration`: a directory for each document under src/integration,
-//     the modules src/integration/mod.rs declares.
+//     the modules src/integration/mod.rs declares, and the peer tables one
+//     test serves two of them by.
 //
 // The machines of datamodel="sce-static" the tests here run are those of
 // `sce-rust-scenarios`, whose build script has their tree written: a tree is
@@ -37,6 +38,9 @@ const DECLARATIONS: &[(&str, &str)] = &[
     ("integration.rs", "backends/rust/tests/src/integration"),
     // tests/w3c.rs: one module per W3C test.
     ("w3c.rs", "backends/rust/tests/tests"),
+    // tests/a_read_waits_until_its_session_has_followed_that_far.rs: the peer
+    // table of each machine it serves.
+    ("read_behind.rs", "backends/rust/tests/tests/read_behind"),
 ];
 
 fn main() {

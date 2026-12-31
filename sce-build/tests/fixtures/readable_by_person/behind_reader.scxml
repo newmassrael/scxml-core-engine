@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A fact of the journal of behind_teller (docs/adr/0114, D1): this person may read this project of
+     a board. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="behind_reader"
+       sce:event-name="board.reader">
+  <datamodel>
+    <data id="board" sce:type="string[8]" sce:direction="in"/>
+    <data id="project" sce:type="string[8]" sce:direction="in"/>
+    <data id="person" sce:type="string[8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

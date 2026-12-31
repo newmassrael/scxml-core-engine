@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The request for a page of the tasks of a board the one who asks may read, once its session has
+     followed the journal of behind_teller through the position `seen`, where one is given
+     (docs/adr/0116, D5; docs/adr/0194, A7). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="behind_list"
+       sce:event-name="service.request.list.mine">
+  <sce:import kind="event-schema" src="mine_after.scxml" as="After"/>
+  <datamodel>
+    <data id="board" sce:type="string[8]" sce:direction="in"/>
+    <data id="seen" sce:type="optional&lt;uint64&gt;" sce:direction="in"/>
+    <data id="after" sce:type="optional&lt;record:After&gt;" sce:direction="in"/>
+    <data id="limit" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>

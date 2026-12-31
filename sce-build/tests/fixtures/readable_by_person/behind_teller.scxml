@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static": a session for each instance that tells, which says each task and each
+  reader of a board it is told of into its journal (docs/adr/0114, D1). behind_tasks follows it.
+  backends/rust/tests/tests/a_read_waits_until_its_session_has_followed_that_far.rs runs the two.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="telling" datamodel="sce-static" name="behind_teller">
+  <sce:import kind="event-schema" src="behind_task_put.scxml" as="TaskPut"/>
+  <sce:import kind="event-schema" src="behind_reader_put.scxml" as="ReaderPut"/>
+  <sce:import kind="event-schema" src="behind_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="behind_reader.scxml" as="Reader"/>
+  <state id="telling">
+    <transition event="task.put" type="internal">
+      <send type="sce:journal" event="board.task">
+        <param name="board" expr="_event.data.board"/>
+        <param name="key" expr="_event.data.key"/>
+        <param name="project" expr="_event.data.project"/>
+        <param name="due" expr="_event.data.due"/>
+        <param name="title" expr="_event.data.title"/>
+      </send>
+    </transition>
+    <transition event="reader.put" type="internal">
+      <send type="sce:journal" event="board.reader">
+        <param name="board" expr="_event.data.board"/>
+        <param name="project" expr="_event.data.project"/>
+        <param name="person" expr="_event.data.person"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

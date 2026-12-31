@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A fact of the journal of behind_teller (docs/adr/0114, D1): a board has this task at this key. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="behind_task"
+       sce:event-name="board.task">
+  <datamodel>
+    <data id="board" sce:type="string[8]" sce:direction="in"/>
+    <data id="key" sce:type="uint64" sce:direction="in"/>
+    <data id="project" sce:type="string[8]" sce:direction="in"/>
+    <data id="due" sce:type="uint32" sce:direction="in"/>
+    <data id="title" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -19,7 +19,7 @@
 
 [tree]
 name = "rust-integration"
-roots = ["backends/rust/tests/src/integration/*"]
+roots = ["backends/rust/tests/src/integration/*", "backends/rust/tests/tests/read_behind"]
 committed = false
 
 # Every fixture of integration_resources: a directory holding the document of
@@ -492,6 +492,42 @@ arguments = [
 place = "backends/rust/tests/src/integration/reader_by_rows"
 keep = ["directory_reader_sm.rs", "member_*.rs", "membership_key.rs"]
 
+# A machine that follows another's journal, and answers a request for a page of a view once it has
+# followed as far as the request says (docs/adr/0194, D7 and A7), and the one it follows, in one
+# directory, since the two share the records of the journal:
+# tests/a_read_waits_until_its_session_has_followed_that_far.rs runs a pool of each. What a pool serves
+# a machine by is its peer table, of the Mesh host core, a crate of this package's tests alone; so the
+# two tables are placed beside the tests, which that test compiles them with.
+[[generation]]
+each = { list = ["behind_teller", "behind_tasks"], as = "machine" }
+arguments = [
+    "orchestrate", "--scxml", "sce-build/tests/fixtures/readable_by_person/{machine}.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/readable_by_person/behind_deploy.yaml", "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/read_behind"
+keep = [
+    "behind_teller_sm.rs",
+    "behind_tasks_sm.rs",
+    "behind_list.rs",
+    "behind_reader.rs",
+    "behind_reader_put.rs",
+    "behind_task.rs",
+    "behind_task_put.rs",
+    "mine_*.rs",
+]
+
+[[generation]]
+each = { list = ["behind_teller", "behind_tasks"], as = "machine" }
+arguments = [
+    "generate", "sce-build/tests/fixtures/readable_by_person/{machine}.scxml",
+    "--deploy", "sce-build/tests/fixtures/readable_by_person/behind_deploy.yaml",
+    "--language", "rust", "--transport-only",
+    "--input-root", "sce-build/tests/fixtures/readable_by_person",
+    "--output-dir", "{out}",
+]
+place = "backends/rust/tests/tests/read_behind"
+keep = ["*_mesh_peers.rs"]
+
 # Each directory's module index: a machine is a private module re-exported
 # whole, a transition function a public module of its own.
 [[index]]
@@ -504,6 +540,7 @@ except = [
     "backends/rust/tests/src/integration/tables_by_rows",
     "backends/rust/tests/src/integration/directory_by_rows",
     "backends/rust/tests/src/integration/reader_by_rows",
+    "backends/rust/tests/src/integration/read_behind",
 ]
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
@@ -516,6 +553,13 @@ entries = [
 # the static datamodel names them, since the machines share the records and algorithms beside them.
 [[index]]
 directories = "backends/rust/tests/src/integration/*_by_rows"
+file = "mod.rs"
+header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
+entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
+
+# The index of the machine that is read behind another: a public module each, as the machines above.
+[[index]]
+directories = "backends/rust/tests/src/integration/read_behind"
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
