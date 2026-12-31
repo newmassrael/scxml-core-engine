@@ -726,7 +726,7 @@ impl<'a> Analysis<'a> {
                     .init
                     .as_deref()
                     .map_or(Shape::Unknown, |init| self.tree_shape(init)),
-                AlgorithmConstType::Scalar(_) => Shape::Scalar,
+                AlgorithmConstType::Scalar(_) | AlgorithmConstType::Decimal { .. } => Shape::Scalar,
                 AlgorithmConstType::Array { len, .. } => Shape::Seq {
                     len: Term::constant(u128::from(*len)),
                     elem: Box::new(Shape::Scalar),

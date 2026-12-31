@@ -109,6 +109,21 @@ macro_rules! decimal_carrier {
                 let () = Self::PARAMETERS;
                 Self(0)
             };
+
+            /// The value of coefficient `coefficient`, of a constant the
+            /// build folded (docs/adr/0162, D6): evaluated where the constant
+            /// is, so one past the parameters does not compile.
+            // A coefficient of at most P digits fits the carrier PARAMETERS
+            // chose for P, whichever of the three it is.
+            #[allow(clippy::cast_possible_truncation, clippy::unnecessary_cast)]
+            pub const fn constant(coefficient: i128) -> Self {
+                let () = Self::PARAMETERS;
+                assert!(
+                    coefficient.unsigned_abs() < 10u128.pow(P as u32),
+                    "a constant's coefficient has at most the digits its type's precision gives"
+                );
+                Self(coefficient as $carrier)
+            }
         }
 
         impl<const P: u8, const S: u8> Held for $name<P, S> {

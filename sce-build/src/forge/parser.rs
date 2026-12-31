@@ -17731,8 +17731,8 @@ fn parse_algorithm_const(
                     element: format!("<sce:const name=\"{name}\">"),
                     attr: "type".into(),
                     value: type_str.into(),
-                    rule: "scalar (uint8..uint64, int8..int64, float32, float64, bool, string) \
-                           or array<elem, len> (RFC §5.F)"
+                    rule: "scalar (uint8..uint64, int8..int64, float32, float64, bool, string), \
+                           decimal(P, S) with S <= P <= 38, or array<elem, len> (RFC §5.F)"
                         .into(),
                 },
             )
@@ -17840,7 +17840,7 @@ fn parse_algorithm_const(
             // iteration into a fixed-length array.
             let (expected_elem, expected_len) = match &sce_type {
                 AlgorithmConstType::Array { elem, len } => (elem.clone(), *len),
-                AlgorithmConstType::Scalar(_) => {
+                AlgorithmConstType::Scalar(_) | AlgorithmConstType::Decimal { .. } => {
                     return Err(located(
                         node,
                         doc_name,

@@ -7246,22 +7246,27 @@ pub enum AlgorithmConstType {
     /// array literal via §synth-5-F const-fold. Length is the fixed
     /// element count; element type is one of the scalar `SceType`s.
     Array { elem: SceType, len: u32 },
+    /// A decimal `decimal(P, S)` (docs/adr/0162, D6), written as a slot of one is:
+    /// `{"decimal": {"precision": P, "scale": S}}`. Emitted as a constant of the
+    /// type its runtime gives a decimal.
+    Decimal {
+        decimal: crate::forge::value_type::DecimalType,
+    },
 }
 
 impl AlgorithmConstType {
-    /// Element type of an array shape, or the scalar's own type. Used
-    /// by the host interpreter to coerce yielded values
-    /// before serializing the array literal, and by the §synth-5-J-5 emitters
-    /// to derive the per-language type name.
-    pub fn elem_or_scalar(&self) -> &SceType {
+    /// The type as the `type=` attribute spells it, an array's element by its long
+    /// name.
+    pub fn as_attr(&self) -> String {
         match self {
-            Self::Scalar(t) => t,
-            Self::Array { elem, .. } => elem,
+            Self::Scalar(ty) => ty.as_attr(),
+            Self::Array { elem, len } => format!("array<{}, {len}>", elem.as_attr()),
+            Self::Decimal { decimal } => decimal.to_string(),
         }
     }
 
     /// Parse the textual `type=` attribute of `<sce:const>`. Accepts
-    /// any scalar [`SceType`] keyword as well as the
+    /// any scalar [`SceType`] keyword, a `decimal(P, S)` (docs/adr/0162, D6), and the
     /// `array<<elem>, <len>>` form (e.g. `array<u16, 256>`,
     /// `array<uint16, 256>`). `<elem>` accepts both Rust-style
     /// (`u8`..`u64`, `i8`..`i64`, `f32`/`f64`) and SCXML-style
@@ -7279,6 +7284,11 @@ impl AlgorithmConstType {
             let elem = parse_scetype_with_aliases(elem_str.trim())?;
             let len: u32 = len_str.trim().parse().ok()?;
             return Some(Self::Array { elem, len });
+        }
+        if let Some(AlgorithmValueType::Decimal(decimal)) =
+            AlgorithmValueType::algorithm_from_attr(s)
+        {
+            return Some(Self::Decimal { decimal });
         }
         SceType::from_attr(s).map(Self::Scalar)
     }

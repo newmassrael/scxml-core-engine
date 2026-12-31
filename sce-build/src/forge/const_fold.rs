@@ -40,14 +40,27 @@
 // Storing into a typed slot (Var.init, Assign target, yield element, the
 // iter variable) takes the value exactly or refuses it; nothing truncates.
 // Floats compute in `f64`.
+//
+// A constant of a decimal (docs/adr/0162, D6) is judged as a value of one in a
+// body is and computed step by step by `sce_decimal`, the arithmetic the runtime
+// runs, so there is no second one ([`evaluate_decimal_init`]). A fold body, and
+// a constant of another type, computes with no decimal.
 
 use std::collections::HashMap;
 
-use crate::forge::error::{ExprError, GenerateError};
+use sce_decimal::{exact, Binary, Failure, Rounding};
+
+use crate::attribute_spelling::AttributeSpelling;
+use crate::forge::error::{ExprError, ForgeError, GenerateError};
+use crate::forge::expr::decimal::{DecimalOp, ROUNDINGS};
+use crate::forge::expr::decimal_lowering::Step;
 use crate::forge::expr::{self, BinOp, ExprKind, TypedExpr, UnaryOp};
+use crate::forge::expression_site::ExpressionSite;
+use crate::forge::import_context::ImportContext;
 use crate::forge::int_ranges::HazardKind;
 use crate::forge::model::{AlgorithmStmt, FoldBody, SceType};
 use crate::forge::types::{InferredType, TypeCtx};
+use crate::forge::value_type::DecimalType;
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // Internal error kind — boundary-lifted to typed `GenerateError`
@@ -293,6 +306,36 @@ pub fn evaluate_scalar_init(
 ) -> Result<ConstValue, GenerateError> {
     let scope = Scope::new();
     eval_expr_typed(init_expr, &scope, declared).map_err(|k| k.into_generate_error(site))
+}
+
+/// The coefficient, at `declared`'s scale, of the value of a `<sce:const>` of a
+/// decimal (docs/adr/0162, D6): `init_expr` over literals and the rounding modes
+/// `imports` name, judged as a value of the type is wherever one is written, and
+/// computed by the runtime's own arithmetic. A step that fails refuses the build
+/// (`algorithm/const-integer-failure`), since a constant has no caller to hand a
+/// failure to; an expression no decimal is the exact value of is refused by its own
+/// code, at `spelling`.
+pub fn evaluate_decimal_init(
+    init_expr: &str,
+    spelling: Option<&AttributeSpelling>,
+    declared: DecimalType,
+    imports: &[ImportContext],
+    site: ConstSite<'_>,
+) -> Result<i128, ForgeError> {
+    let mut ctx = TypeCtx::new();
+    crate::forge::type_ctx::insert_enum_imports(&mut ctx, imports);
+    crate::forge::type_ctx::close_the_scope(&mut ctx);
+    let settled = expr::settled_decimal_constant(init_expr, &ctx, declared)
+        .map_err(|refusal| ExpressionSite::new(init_expr, spelling).place(refusal))?;
+    let text = init_expr.trim();
+    eval_node(&settled, &Scope::new(), text)
+        .and_then(|value| match value {
+            EvalValue::Decimal { coefficient, .. } => Ok(coefficient),
+            EvalValue::Int(_) | EvalValue::Float(_) | EvalValue::Bool(_) => Err(
+                ConstFoldKind::NotFoldable(format!("`{text}` is no value of {declared}")),
+            ),
+        })
+        .map_err(|kind| kind.into_generate_error(site).into())
 }
 
 /// Iter-variable type. RFC §synth-5-F worked example uses `i: u32` over
@@ -575,6 +618,11 @@ enum EvalValue {
     Int(i128),
     Float(f64),
     Bool(bool),
+    /// The number `coefficient` times `10^-scale` (docs/adr/0162, D2).
+    Decimal {
+        coefficient: i128,
+        scale: u8,
+    },
 }
 
 impl EvalValue {
@@ -600,6 +648,9 @@ impl EvalValue {
             Self::Int(i) => Ok(i != 0),
             Self::Float(_) => Err(ConstFoldKind::NotFoldable(
                 "cannot use float as boolean".to_string(),
+            )),
+            Self::Decimal { .. } => Err(ConstFoldKind::NotFoldable(
+                "cannot use a decimal as boolean".to_string(),
             )),
         }
     }
@@ -833,11 +884,7 @@ impl<'t> IntWidth<'t> {
     /// literals alone, or a real one.
     fn of(node: &TypedExpr, text: &'t str) -> Option<Self> {
         let (lo, hi) = node.ty.int_bounds()?;
-        let operation = node
-            .span
-            .clone()
-            .and_then(|span| text.get(span))
-            .unwrap_or(text);
+        let operation = written(node, text);
         Some(Self {
             ty: node.ty.strip_quantity(),
             lo,
@@ -929,11 +976,22 @@ impl<'t> IntWidth<'t> {
 /// failure quotes the operation from.
 fn eval_node(node: &TypedExpr, scope: &Scope, text: &str) -> Result<EvalValue, ConstFoldKind> {
     // A decimal is exact, and the values of a fold are integers and binary
-    // reals: folded as one of those it would be another number.
+    // reals: folded as one of those it would be another number. A settled tree
+    // ([`evaluate_decimal_init`]) computes one in steps, and chooses between two.
     if let InferredType::Decimal(ty) = node.ty {
-        return Err(ConstFoldKind::NotFoldable(format!(
-            "a value of {ty}, which no fold computes"
-        )));
+        let settled = matches!(
+            node.kind,
+            ExprKind::Conditional { .. }
+                | ExprKind::Decimal {
+                    op: DecimalOp::Settled(..),
+                    ..
+                }
+        );
+        if !settled {
+            return Err(ConstFoldKind::NotFoldable(format!(
+                "a value of {ty}, which no fold computes"
+            )));
+        }
     }
     match &node.kind {
         ExprKind::NumberLit(s) => parse_number_lit(s),
@@ -1040,11 +1098,201 @@ fn eval_node(node: &TypedExpr, scope: &Scope, text: &str) -> Result<EvalValue, C
             };
             Ok(EvalValue::Int(op.apply(bounds, a, b)))
         }
+        ExprKind::Decimal {
+            op: DecimalOp::Settled(step, _),
+            operands,
+        } => eval_step(*step, node, operands, scope, text),
         ExprKind::Decimal { op, .. } => Err(ConstFoldKind::NotFoldable(format!(
             "{} of a decimal, which no fold computes",
             op.name()
         ))),
     }
+}
+
+/// A decimal as its coefficient and its scale, as [`exact`] takes one.
+type Scaled = (i128, u32);
+
+/// One step of a decimal's computation, by the arithmetic the runtime's step of
+/// the same name runs (`sce_forge_runtime::algorithm::decimal`).
+fn eval_step(
+    step: Step,
+    node: &TypedExpr,
+    operands: &[TypedExpr],
+    scope: &Scope,
+    text: &str,
+) -> Result<EvalValue, ConstFoldKind> {
+    let foreign = || {
+        ConstFoldKind::NotFoldable(format!(
+            "`{}` of a decimal, whose operands are no numbers a constant holds",
+            step.name()
+        ))
+    };
+    let number = |at: usize| -> Result<Scaled, ConstFoldKind> {
+        match eval_node(operands.get(at).ok_or_else(foreign)?, scope, text)? {
+            EvalValue::Decimal { coefficient, scale } => Ok((coefficient, u32::from(scale))),
+            // Every integer a constant computes is an operand here only at a
+            // width of at most 64 bits, which the arithmetic holds.
+            EvalValue::Int(n) if i64::try_from(n).is_ok() || u64::try_from(n).is_ok() => Ok((n, 0)),
+            EvalValue::Int(_) | EvalValue::Float(_) | EvalValue::Bool(_) => Err(foreign()),
+        }
+    };
+    let mode = |at: usize| match operands.get(at).map(|mode| &mode.kind) {
+        Some(ExprKind::Decimal {
+            op: DecimalOp::Settled(Step::Mode(place), _),
+            ..
+        }) => ROUNDINGS
+            .get(*place)
+            .and_then(|(_, carrier)| u8::try_from(*carrier).ok())
+            .and_then(Rounding::from_carrier)
+            .ok_or_else(foreign),
+        _ => Err(ConstFoldKind::NotFoldable(
+            "a rounding mode of a constant is one the document writes by its name".to_string(),
+        )),
+    };
+    let held = match node.ty.unwrap_optional() {
+        InferredType::Decimal(ty) => Some(ty),
+        _ => None,
+    };
+    let of_type = || held.ok_or_else(foreign);
+    let decimal = |coefficient: i128, ty: DecimalType| EvalValue::Decimal {
+        coefficient,
+        scale: ty.scale(),
+    };
+    // What the step computed, or the failure the runtime's would hand on, told
+    // with the numbers it met.
+    let fails =
+        |hazard: HazardKind, ty: InferredType, observed: String| ConstFoldKind::IntegerFailure {
+            operation: written(node, text).to_string(),
+            hazard,
+            ty,
+            observed,
+        };
+    let made = |answer: Result<i128, Failure>, ty: DecimalType, observed: String| {
+        answer
+            .map(|coefficient| decimal(coefficient, ty))
+            .map_err(|failure| {
+                let hazard = match failure {
+                    Failure::Overflow => HazardKind::Overflow,
+                    Failure::DivideByZero => HazardKind::DivideByZero,
+                    Failure::Precondition => HazardKind::NotFinite,
+                };
+                fails(hazard, InferredType::Decimal(ty), observed)
+            })
+    };
+    let shown = |(coefficient, scale): Scaled| expr::decimal::number_text(coefficient, scale);
+    match step {
+        Step::Literal(coefficient) => Ok(decimal(coefficient, of_type()?)),
+        Step::Store | Step::FromInteger => {
+            let (ty, a) = (of_type()?, number(0)?);
+            // A place has no fewer fraction digits than what it is given, so
+            // nothing is rounded and the mode is never read.
+            let stored = exact::quantize(
+                a.0,
+                a.1,
+                u32::from(ty.scale()),
+                Rounding::TiesToEven,
+                u32::from(ty.precision()),
+            );
+            // All a store can fail is that the place has too few digits.
+            stored
+                .map(|coefficient| decimal(coefficient, ty))
+                .map_err(|_| fails(HazardKind::DoesNotFit, InferredType::Decimal(ty), shown(a)))
+        }
+        Step::ToInteger => {
+            let (whole, _) = number(0)?;
+            node.ty
+                .int_bounds()
+                .filter(|(lo, hi)| (lo..=hi).contains(&&whole))
+                .map(|_| EvalValue::Int(whole))
+                .ok_or_else(|| fails(HazardKind::DoesNotFit, node.ty, whole.to_string()))
+        }
+        Step::Negate => {
+            let (coefficient, _) = number(0)?;
+            Ok(decimal(-coefficient, of_type()?))
+        }
+        Step::Sum | Step::Difference | Step::Product => {
+            let (ty, a, b) = (of_type()?, number(0)?, number(1)?);
+            let digits = u32::from(ty.precision());
+            let (answer, sign) = match step {
+                Step::Sum => (exact::sum(a.0, a.1, b.0, b.1, digits), '+'),
+                Step::Difference => (exact::difference(a.0, a.1, b.0, b.1, digits), '-'),
+                _ => (exact::product(a.0, b.0, digits), '*'),
+            };
+            made(answer, ty, format!("{} {sign} {}", shown(a), shown(b)))
+        }
+        Step::Quantize => {
+            let (ty, a) = (of_type()?, number(0)?);
+            let (scale, digits) = (u32::from(ty.scale()), u32::from(ty.precision()));
+            let rounded = exact::quantize(a.0, a.1, scale, mode(1)?, digits);
+            made(rounded, ty, shown(a))
+        }
+        Step::RoundingProduct | Step::RoundingQuotient => {
+            let (ty, a, b) = (of_type()?, number(0)?, number(1)?);
+            let (scale, digits) = (u32::from(ty.scale()), u32::from(ty.precision()));
+            let of = if step == Step::RoundingProduct {
+                exact::rounding_product
+            } else {
+                exact::rounding_quotient
+            };
+            let rounded = of(a.0, a.1, b.0, b.1, scale, mode(2)?, digits);
+            made(rounded, ty, format!("{}, {}", shown(a), shown(b)))
+        }
+        Step::ToDecimal => {
+            let ty = of_type()?;
+            let real = match eval_node(operands.first().ok_or_else(foreign)?, scope, text)? {
+                EvalValue::Float(real) => real,
+                EvalValue::Int(_) | EvalValue::Bool(_) | EvalValue::Decimal { .. } => {
+                    return Err(foreign());
+                }
+            };
+            let mode = mode(1)?;
+            let rounded = match real.parts() {
+                Some((negative, significand, exponent)) => exact::from_binary(
+                    negative,
+                    significand,
+                    exponent,
+                    u32::from(ty.scale()),
+                    mode,
+                    u32::from(ty.precision()),
+                ),
+                None => Err(Failure::Precondition),
+            };
+            made(rounded, ty, real.to_string())
+        }
+        Step::ToFloat64 | Step::ToFloat32 => {
+            let (coefficient, scale) = number(0)?;
+            let scale = u8::try_from(scale).map_err(|_| foreign())?;
+            Ok(EvalValue::Float(if step == Step::ToFloat64 {
+                sce_decimal::binary::to_f64(coefficient, scale)
+            } else {
+                f64::from(sce_decimal::binary::to_f32(coefficient, scale))
+            }))
+        }
+        Step::Compare(op) => {
+            let (a, b) = (number(0)?, number(1)?);
+            let order = exact::compare(a.0, a.1, b.0, b.1);
+            Ok(EvalValue::Bool(match op {
+                BinOp::Lt => order.is_lt(),
+                BinOp::LtEq => order.is_le(),
+                BinOp::Gt => order.is_gt(),
+                BinOp::GtEq => order.is_ge(),
+                BinOp::StrictEq => order.is_eq(),
+                BinOp::StrictNeq => order.is_ne(),
+                _ => return Err(foreign()),
+            }))
+        }
+        // A mode is read where it is taken, and nothing a constant names is
+        // absent.
+        Step::Mode(_) | Step::ModeOf | Step::Same { .. } => Err(foreign()),
+    }
+}
+
+/// The text `node` was read from, `text` where it has no range of its own.
+fn written<'t>(node: &TypedExpr, text: &'t str) -> &'t str {
+    node.span
+        .clone()
+        .and_then(|span| text.get(span))
+        .unwrap_or(text)
 }
 
 /// `width` is the integer width typing gave the operation, `None` when it
@@ -1193,6 +1441,9 @@ fn require_int(v: EvalValue) -> Result<i128, ConstFoldKind> {
         EvalValue::Float(_) => Err(ConstFoldKind::NotFoldable(
             "bitwise operation on float operand".to_string(),
         )),
+        EvalValue::Decimal { .. } => Err(ConstFoldKind::NotFoldable(
+            "bitwise operation on a decimal operand".to_string(),
+        )),
     }
 }
 
@@ -1230,6 +1481,10 @@ fn eval_unop(
             V::Float(f) => Ok(V::Float(-f)),
             V::Bool(_) => Err(ConstFoldKind::NotFoldable(
                 "unary minus on bool".to_string(),
+            )),
+            // A settled tree negates a decimal in a step of its own.
+            V::Decimal { .. } => Err(ConstFoldKind::NotFoldable(
+                "unary minus on a decimal outside a decimal's constant".to_string(),
             )),
         },
         UnaryOp::Not => Ok(V::Bool(!v.to_bool()?)),
@@ -1294,6 +1549,10 @@ fn coerce_to_const(
         (EvalValue::Float(_), _) => Err(ConstFoldKind::YieldTypeMismatch {
             expected: ty.clone(),
             produced: "float".to_string(),
+        }),
+        (EvalValue::Decimal { .. }, _) => Err(ConstFoldKind::YieldTypeMismatch {
+            expected: ty.clone(),
+            produced: "decimal".to_string(),
         }),
 
         // Exactly, or not at all (SCE_FORGE.md §3.4.1): truncating here
@@ -1469,6 +1728,79 @@ mod tests {
         assert_eq!(out[0x10], ConstValue::U16(0x1231));
         assert_eq!(out[0x80], ConstValue::U16(0x9188));
         assert_eq!(out[0xFF], ConstValue::U16(0x1EF0));
+    }
+
+    /// The coefficient of the constant `init` of `decimal(precision, scale)`.
+    fn decimal(init: &str, precision: u8, scale: u8) -> Result<i128, ForgeError> {
+        let declared = DecimalType::new(precision, scale).expect("a type of the grammar");
+        evaluate_decimal_init(init, None, declared, &[], TEST_SITE)
+    }
+
+    /// docs/adr/0162, D6: a constant of a decimal is the exact value of its
+    /// expression, at the scale of its type.
+    #[test]
+    fn a_constant_of_a_decimal_is_its_exact_value() {
+        for (init, precision, scale, coefficient) in [
+            ("0.025", 4, 3, 25),
+            ("-1.25", 9, 2, -125),
+            ("2", 9, 2, 200),
+            ("0.1 + 0.2", 2, 1, 3),
+            ("1 - 0.975", 4, 3, 25),
+            ("1.05 * 1.1", 4, 3, 1155),
+            ("-(1.5 - 2)", 2, 1, 5),
+            ("0.2 < 0.3 ? 1.5 : 2.5", 2, 1, 15),
+        ] {
+            assert_eq!(
+                decimal(init, precision, scale).expect(init),
+                coefficient,
+                "{init}"
+            );
+        }
+    }
+
+    /// A step that fails refuses the build, with the numbers it met.
+    #[test]
+    fn a_constant_of_a_decimal_past_its_digits_refuses_the_build() {
+        let most = "9".repeat(38);
+        for (init, precision, scale, wanted, met) in [
+            (
+                "99.9 + 1".to_string(),
+                3,
+                1,
+                HazardKind::DoesNotFit,
+                "100.9".to_string(),
+            ),
+            (
+                format!("{most} + 1"),
+                38,
+                0,
+                HazardKind::Overflow,
+                format!("{most} + 1"),
+            ),
+        ] {
+            match decimal(&init, precision, scale) {
+                Err(ForgeError::Generate(refused)) => match *refused {
+                    GenerateError::ConstIntegerFailure {
+                        hazard, observed, ..
+                    } => assert_eq!((hazard, observed), (wanted, met), "{init}"),
+                    other => panic!("{init}: {other:?}"),
+                },
+                other => panic!("{init}: {other:?}"),
+            }
+        }
+    }
+
+    /// A constant of another type is folded without a decimal: an operation of
+    /// one there is refused and not computed as a real.
+    #[test]
+    fn a_constant_of_an_integer_computes_with_no_decimal() {
+        let refused =
+            evaluate_scalar_init("toFloat64(0.1) < 1.0 ? 1 : 2", &SceType::Uint8, TEST_SITE)
+                .expect_err("a decimal is no value of this fold");
+        assert!(
+            matches!(refused, GenerateError::ConstNotFoldable { .. }),
+            "{refused:?}"
+        );
     }
 
     /// Budget = 3 must reject a 4-iteration fold.

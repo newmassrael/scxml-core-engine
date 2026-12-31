@@ -4,7 +4,7 @@
 //! A decimal has one text, its canonical spelling, and the reader takes that
 //! spelling and nothing else (docs/adr/0162, D9).
 
-use sce_decimal::{Decimal, Decimal128, Decimal32, TextRefused};
+use sce_decimal::{Decimal, Decimal128, Decimal32, Decimal64, TextRefused};
 
 /// The coefficient `text` reads as at `decimal(9, 2)`.
 fn amount(text: &str) -> Result<i128, TextRefused> {
@@ -47,6 +47,31 @@ fn a_value_is_written_as_its_coefficient_at_its_scale() {
         least.to_string(),
         "-0.00000000000000000000000000000000000001"
     );
+}
+
+/// A constant of a generated unit is made where it is declared, of each carrier,
+/// at either end of its type.
+#[test]
+fn a_constant_is_the_value_of_its_coefficient() {
+    const RATE: Decimal32<4, 3> = Decimal32::constant(-25);
+    const MOST: Decimal32<9, 0> = Decimal32::constant(999_999_999);
+    const LONG: Decimal64<18, 2> = Decimal64::constant(-999_999_999_999_999_999);
+    const LEAST: Decimal128<38, 38> =
+        Decimal128::constant(-99_999_999_999_999_999_999_999_999_999_999_999_999);
+    assert_eq!(RATE.to_string(), "-0.025");
+    assert_eq!(MOST.to_string(), "999999999");
+    assert_eq!(LONG.to_string(), "-9999999999999999.99");
+    assert_eq!(
+        LEAST.to_string(),
+        "-0.99999999999999999999999999999999999999"
+    );
+}
+
+/// Where a constant is evaluated while a crate is built, this is a compile error.
+#[test]
+#[should_panic(expected = "a constant's coefficient has at most the digits")]
+fn a_constant_past_its_type_is_not_made() {
+    let _ = Decimal32::<9, 2>::constant(1_000_000_000);
 }
 
 #[test]

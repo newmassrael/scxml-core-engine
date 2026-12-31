@@ -67,6 +67,7 @@ use crate::forge::types::{
     join_arith, join_int, join_shift, CallReading, InferredType, JoinBuffers, OptionalElem,
     ShiftCount, TypeCtx,
 };
+use crate::forge::value_type::DecimalType;
 use sce_rust_regexp::Test;
 use std::collections::HashMap;
 use std::fmt;
@@ -486,6 +487,37 @@ impl Receiving {
             can_fail: false,
         }
     }
+}
+
+/// The steps that compute `expr`, the value of a constant of `place`
+/// (docs/adr/0162, D6), for the build's evaluator to run
+/// ([`crate::forge::const_fold`]): judged as a value in any other place of the
+/// type is, each operation at its result type and the whole at `place`.
+pub(crate) fn settled_decimal_constant(
+    expr: &str,
+    ctx: &TypeCtx<'_>,
+    place: DecimalType,
+) -> Result<TypedExpr, Refusal> {
+    let expr = expr.trim();
+    if expr.is_empty() {
+        return Err(ExprError::Empty { what: "expression" }.at(None));
+    }
+    let place = InferredType::Decimal(place);
+    let mut ast = parse_to_ast(expr)?;
+    // Rust, the lane whose passes read a rounding's mode; the value is the
+    // number every lane that holds one holds.
+    resolve_then_rename(
+        &mut ast,
+        ctx,
+        &HashMap::new(),
+        ExprTarget::Rust,
+        &[],
+        expr,
+        Position::Operand,
+    )?;
+    judge_value(&mut ast, Expected::Slot(place), expr)?;
+    decimal_lowering::settle(&mut ast, Some(place), expr)?;
+    Ok(ast)
 }
 
 /// [`transpile_into`] for a place that receives the failures of what it

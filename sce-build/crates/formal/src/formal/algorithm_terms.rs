@@ -452,6 +452,11 @@ impl Translator<'_> {
                         .map_err(|e| e.to_string())?;
                     (held, vec![value])
                 }
+                (AlgorithmConstType::Decimal { decimal }, _, _) => {
+                    return Err(format!(
+                        "the constant `{name}` of {decimal}, which the model holds no form of"
+                    ))
+                }
                 _ => {
                     return Err(format!(
                         "the constant `{name}`, which is neither a fold nor a scalar"

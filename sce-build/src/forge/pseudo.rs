@@ -1267,7 +1267,11 @@ fn render_const(c: &AlgorithmConst, out: &mut Out<'_>) {
         // Scalar form. `compute_at_build` is false here by the parser's
         // "exactly one of init / fold" invariant, so the keyword below
         // carries it without a second spelling.
-        (AlgorithmConstType::Scalar(t), Some(init), _) => {
+        (
+            t @ (AlgorithmConstType::Scalar(_) | AlgorithmConstType::Decimal { .. }),
+            Some(init),
+            _,
+        ) => {
             out.line(&format!(
                 "const {}: {} = {}",
                 text(&c.name),
@@ -1301,19 +1305,10 @@ fn render_const(c: &AlgorithmConst, out: &mut Out<'_>) {
             out.line(&format!(
                 "const {}: {} = <unrepresentable init={} fold={}>",
                 text(&c.name),
-                const_type_text(t),
+                t.as_attr(),
                 init.is_some(),
                 fold.is_some()
             ));
-        }
-    }
-}
-
-fn const_type_text(t: &AlgorithmConstType) -> String {
-    match t {
-        AlgorithmConstType::Scalar(s) => s.as_attr(),
-        AlgorithmConstType::Array { elem, len } => {
-            format!("array<{}, {}>", elem.as_attr(), len)
         }
     }
 }

@@ -505,6 +505,37 @@ impl DecimalType {
     }
 }
 
+#[cfg(test)]
+impl schemars::JsonSchema for DecimalType {
+    fn schema_name() -> String {
+        "DecimalType".to_string()
+    }
+
+    fn is_referenceable() -> bool {
+        false
+    }
+
+    fn json_schema(_: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+        serde_json::from_value(serde_json::json!({
+            "type": "object",
+            "required": ["precision", "scale"],
+            "properties": {
+                "precision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": Self::MAX_PRECISION
+                },
+                "scale": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": Self::MAX_PRECISION
+                }
+            }
+        }))
+        .expect("the schema of a decimal's parameters is a JSON schema")
+    }
+}
+
 /// The length of a decimal fraction's mantissa whose argument is `n` (RFC 8949
 /// sections 3.4.3 and 4.1): one head where `n` fits 64 bits, else a bignum's
 /// tag, the head of its byte string and its bytes, with no leading zero.
@@ -939,22 +970,7 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
                 {
                     "type": "object",
                     "required": ["decimal"],
-                    "properties": {"decimal": {
-                        "type": "object",
-                        "required": ["precision", "scale"],
-                        "properties": {
-                            "precision": {
-                                "type": "integer",
-                                "minimum": 1,
-                                "maximum": DecimalType::MAX_PRECISION
-                            },
-                            "scale": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": DecimalType::MAX_PRECISION
-                            }
-                        }
-                    }}
+                    "properties": {"decimal": generator.subschema_for::<DecimalType>()}
                 },
                 {"type": "object", "required": ["param"], "properties": {"param": {"type": "string"}}},
                 {

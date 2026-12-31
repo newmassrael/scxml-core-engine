@@ -1762,6 +1762,9 @@ impl<'a> AlgorithmTypes<'a> {
                 crate::forge::model::AlgorithmConstType::Scalar(ty) => {
                     type_ctx.insert_var(c.name.as_str(), InferredType::from_sce_type(ty));
                 }
+                crate::forge::model::AlgorithmConstType::Decimal { decimal } => {
+                    type_ctx.insert_var(c.name.as_str(), InferredType::Decimal(*decimal));
+                }
             }
         }
 

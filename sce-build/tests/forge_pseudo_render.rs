@@ -108,6 +108,16 @@ fn an_algorithm_renders_every_form_it_can_carry() {
                 line: None,
             },
             AlgorithmConst {
+                name: "RATE".to_string(),
+                sce_type: AlgorithmConstType::from_attr("decimal(4, 3)")
+                    .expect("a type a constant may be of"),
+                init: Some("0.025".to_string()),
+                init_spelling: None,
+                fold: None,
+                compute_at_build: false,
+                line: None,
+            },
+            AlgorithmConst {
                 name: "TABLE".to_string(),
                 sce_type: AlgorithmConstType::Array {
                     elem: SceType::Uint16,
@@ -234,6 +244,7 @@ fn an_algorithm_renders_every_form_it_can_carry() {
     let expected = "\
 algorithm crc(data: bytes[64], seed: uint16) -> bytes returns-max 64
   const POLY: uint16 = 0x1021
+  const RATE: decimal(4, 3) = 0.025
   const TABLE: array<uint16, 4> = fold i in 0..4 -> uint16:
     var acc: uint16 = i
     yield acc

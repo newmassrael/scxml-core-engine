@@ -1968,12 +1968,10 @@ fn parse_const(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmConst, Pa
 
     Ok(AlgorithmConst {
         name: undo(name, line.number)?,
-        sce_type: AlgorithmConstType::Scalar(SceType::from_attr(type_text).ok_or_else(|| {
-            ParseError {
-                line: line.number,
-                why: format!("`{type_text}` is not an sce:type"),
-            }
-        })?),
+        sce_type: AlgorithmConstType::from_attr(type_text).ok_or_else(|| ParseError {
+            line: line.number,
+            why: format!("`{type_text}` is not an sce:type"),
+        })?,
         init: Some(undo(value, line.number)?),
         init_spelling: None,
         fold: None,
@@ -6945,5 +6943,20 @@ algorithm decimal(amount: decimal(9, 2), rate: optional<decimal(5, 4)>) -> decim
             .collect();
         assert_eq!(types, ["decimal(9, 2)", "optional<decimal(5, 4)>"]);
         assert!(read.signature.may_fail);
+    }
+
+    /// A constant of a decimal is read back as the page writes it.
+    #[test]
+    fn a_constant_of_a_decimal_reads_back_as_its_type() {
+        let page =
+            "algorithm fee() -> decimal(9, 2)\n  const RATE: decimal(4, 3) = 0.025\n  return 0\n";
+        let ForgeDocument::Algorithm(read) = parse(page).expect("the page reads") else {
+            panic!("the page is an algorithm's");
+        };
+        assert_eq!(
+            read.consts[0].sce_type,
+            AlgorithmConstType::from_attr("decimal(4, 3)").expect("a type a constant may be of")
+        );
+        assert_eq!(read.consts[0].init.as_deref(), Some("0.025"));
     }
 }

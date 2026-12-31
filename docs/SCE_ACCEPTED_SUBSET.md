@@ -3258,6 +3258,12 @@ lowers these in the body of an algorithm that is not evaluated at build and in
 the expressions of a `sce-static` statechart that holds one (§2.15, "A decimal
 variable"); every other place, and every other lane, refuses a decimal by name.
 
+A `<sce:const>` of an algorithm may be a decimal, its `init=` an expression over
+literals and the rounding modes. The build folds it by the arithmetic the runtime
+runs (docs/adr/0162, D6), and judges it as a value of the type is wherever one is
+written; a step that fails, a quotient by zero or a result past its digits, is
+`algorithm/const-integer-failure`. A `<sce:fold>` computes with no decimal.
+
 `matches` and `search` take a regular expression written as a string literal,
 an I-Regexp (RFC 9485), which the build compiles (docs/adr/0149, D2), or a
 value of `regexp[N]` a place holds (D3). A literal that is not one is refused

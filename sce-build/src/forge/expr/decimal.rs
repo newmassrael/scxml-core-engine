@@ -1022,6 +1022,17 @@ fn extremes(place: DecimalType) -> (String, String) {
     (format!("-{largest}"), largest)
 }
 
+/// The text of the number `coefficient` times `10^-scale`, in the canonical form
+/// (docs/adr/0162, D9).
+pub(crate) fn number_text(coefficient: i128, scale: u32) -> String {
+    let scale = scale as usize;
+    let digits = format!("{:0>1$}", coefficient.unsigned_abs(), scale + 1);
+    let (whole, fraction) = digits.split_at(digits.len() - scale);
+    let sign = if coefficient < 0 { "-" } else { "" };
+    let point = if scale == 0 { "" } else { "." };
+    format!("{sign}{whole}{point}{fraction}")
+}
+
 /// Whether anything in `ast` is a decimal or an operation of one: what an
 /// emitter that has no decimal refuses the expression by.
 pub(super) fn first_of(ast: &TypedExpr) -> Option<&TypedExpr> {

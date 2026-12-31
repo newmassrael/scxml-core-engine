@@ -32,8 +32,8 @@ pub struct DecimalSite {
 
 /// The first decimal `doc` declares, at any depth of a type it writes, in
 /// document order: a field of an event schema, an entry of a CBOR codec, a
-/// parameter, a local or the return of an algorithm, the type or a parameter of
-/// a test template, a module parameter of a test suite, or a variable of a
+/// parameter, a local, the return or a constant of an algorithm, the type or a
+/// parameter of a test template, a module parameter of a test suite, or a variable of a
 /// statechart. `None` for a document that declares none. A record or a union a
 /// type names declares its own decimals in its own document, which is judged
 /// where it is generated.
@@ -80,10 +80,19 @@ pub fn first_in(doc: &ForgeDocument) -> Option<DecimalSite> {
     }
 }
 
-/// The first decimal `algorithm` declares: a parameter's, a local's or its
-/// return's, in that order.
+/// The first decimal `algorithm` declares: a parameter's, a local's, its return's
+/// or a constant's, in that order.
 pub fn first_in_algorithm(algorithm: &crate::forge::model::AlgorithmModel) -> Option<DecimalSite> {
-    let (name, ty) = algorithm.first_decimal()?;
+    use crate::forge::model::AlgorithmConstType;
+    let Some((name, ty)) = algorithm.first_decimal() else {
+        return algorithm.consts.iter().find_map(|c| match c.sce_type {
+            AlgorithmConstType::Decimal { decimal } => Some(DecimalSite {
+                place: format!("the constant '{}'", c.name),
+                decimal,
+            }),
+            AlgorithmConstType::Scalar(_) | AlgorithmConstType::Array { .. } => None,
+        });
+    };
     Some(DecimalSite {
         place: if name == "return" {
             "the return".to_string()
@@ -117,7 +126,7 @@ pub fn first_in_statechart(model: &crate::model::SCXMLModel) -> Option<DecimalSi
 
 /// Whether a lane that serves a decimal lowers one in the places of `doc`: a
 /// parameter, a local and the return of an algorithm, and a variable of a
-/// statechart, each a decimal or an optional one. A place of either that holds a
+/// statechart, each a decimal or an optional one, and a constant of an algorithm. A place of either that holds a
 /// decimal inside another type is refused by name where its type is read as a
 /// slot's ([`crate::forge::value_type::Composition`]). A document of another kind
 /// waits for its step of the order of work.

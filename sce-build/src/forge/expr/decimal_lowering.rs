@@ -61,7 +61,7 @@ pub enum Step {
 
 impl Step {
     /// The name a refusal gives the step: the runtime function it is.
-    pub(super) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         self.function(false)
     }
 

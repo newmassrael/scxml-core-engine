@@ -31,6 +31,7 @@ const ROUNDING: &str =
 struct Algorithm<'a> {
     name: &'a str,
     imports: &'a str,
+    consts: &'a str,
     params: &'a [(&'a str, &'a str)],
     returns: &'a str,
     may_fail: bool,
@@ -59,11 +60,11 @@ impl Algorithm<'_> {
 {ROUNDING}{}  <sce:signature>
 {params}    <sce:return type="{}"{may_fail}/>
   </sce:signature>
-  <sce:body>
+{}  <sce:body>
 {}  </sce:body>
 </scxml>
 "#,
-            self.name, self.imports, self.returns, self.body
+            self.name, self.imports, self.returns, self.consts, self.body
         )
     }
 }
@@ -78,6 +79,7 @@ fn returning<'a>(
     Algorithm {
         name: "probe",
         imports: "",
+        consts: "",
         params,
         returns,
         may_fail,
@@ -546,6 +548,116 @@ fn an_algorithm_hands_another_a_decimal() {
     };
     if let Some(said) = answers(&[callee, caller], &["probe::probe(d(\"2.50\"))"]) {
         assert_eq!(said, ["4.0000"]);
+    }
+}
+
+/// `<sce:const>` of `ty`, its value `init`.
+fn constant(name: &str, ty: &str, init: &str) -> String {
+    let init = init.replace('<', "&lt;");
+    format!("  <sce:const name=\"{name}\" type=\"{ty}\" init=\"{init}\"/>\n")
+}
+
+/// docs/adr/0162, D6: a constant is folded by the arithmetic the runtime runs, and
+/// a body reads it as a value of its type.
+#[test]
+fn a_constant_of_a_decimal_is_folded_and_read() {
+    let consts = [
+        constant("RATE", "decimal(4, 3)", "0.025"),
+        constant(
+            "THIRD",
+            "decimal(5, 4)",
+            "roundingDiv(1, 3, 4, Rounding.ties_to_even)",
+        ),
+        constant(
+            "QUARTER",
+            "decimal(2, 1)",
+            "toDecimal(0.25, 1, Rounding.ties_to_away)",
+        ),
+    ]
+    .concat();
+    let body = value("roundingMul(amount, RATE, 2, Rounding.ties_to_even) + THIRD + QUARTER");
+    let probe = || Algorithm {
+        consts: &consts,
+        ..returning(
+            &[("amount", "decimal(9, 2)")],
+            "decimal(13, 4)",
+            true,
+            &body,
+        )
+    };
+    let text = rust(probe()).expect("an algorithm of constants");
+    let ty = "::sce_forge_runtime::portable::decimal::Decimal32";
+    for held in [
+        format!("pubconstRATE:{ty}<4,3>=<{ty}<4,3>>::constant(25);"),
+        format!("pubconstTHIRD:{ty}<5,4>=<{ty}<5,4>>::constant(3333);"),
+        format!("pubconstQUARTER:{ty}<2,1>=<{ty}<2,1>>::constant(3);"),
+    ] {
+        assert!(text.contains(&held), "{held}: {text}");
+    }
+    answers_are(probe(), &["t(probe::probe(d(\"100.00\")))"], &["3.1333"]);
+}
+
+/// A constant has no caller to hand a failure to, and is held to its type as any
+/// value of it is.
+#[test]
+fn a_constant_no_decimal_is_the_value_of_is_refused() {
+    let body = value("0");
+    for (ty, init, code) in [
+        (
+            "decimal(9, 2)",
+            "roundingDiv(1, 0, 2, Rounding.ties_to_even)",
+            "algorithm/const-integer-failure",
+        ),
+        (
+            "decimal(3, 1)",
+            "99.9 + 1",
+            "algorithm/const-integer-failure",
+        ),
+        ("decimal(4, 2)", "1.005", "expression/literal-out-of-range"),
+        (
+            "decimal(4, 2)",
+            "1.05 * 1.1",
+            "expression/decimal-rounding-undeclared",
+        ),
+        ("decimal(4, 2)", "1.5e3", "expression/type-mismatch"),
+        ("decimal(50, 2)", "1", "validation/attribute-rule-violated"),
+    ] {
+        let consts = constant("RATE", ty, init);
+        assert_eq!(
+            refused(Algorithm {
+                consts: &consts,
+                ..returning(&[], "decimal(9, 2)", false, &body)
+            }),
+            code,
+            "{ty}: {init}"
+        );
+    }
+}
+
+/// An algorithm that names a decimal in a constant alone is refused by the
+/// constant.
+#[test]
+fn every_backend_but_rust_refuses_a_constant_of_a_decimal_by_name() {
+    let consts = constant("RATE", "decimal(4, 3)", "0.025");
+    let body = value("RATE > 0");
+    for lang in Language::ALL {
+        let name = lang.canonical_name();
+        let probe = Algorithm {
+            consts: &consts,
+            ..returning(&[], "bool", false, &body)
+        };
+        let made = generated(&[probe], *lang);
+        if *lang == Language::Rust {
+            made.expect(name);
+            continue;
+        }
+        let (code, message) = made.expect_err(name);
+        assert_eq!(code, "generate/unsupported-feature", "{name}: {message}");
+        assert!(
+            message.contains("the constant 'RATE'")
+                && message.contains(&format!("the {name} backend does not serve one")),
+            "{name}: {message}"
+        );
     }
 }
 

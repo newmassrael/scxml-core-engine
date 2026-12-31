@@ -4119,7 +4119,9 @@ fn judge_algorithm(
             crate::forge::model::AlgorithmConstType::Array { len, .. } => {
                 Some((c.name.clone(), i128::from(len)))
             }
-            crate::forge::model::AlgorithmConstType::Scalar(_) => None,
+            // Read at the range of its type, as a parameter of it is.
+            crate::forge::model::AlgorithmConstType::Scalar(_)
+            | crate::forge::model::AlgorithmConstType::Decimal { .. } => None,
         })
         .collect();
     let ret = m.signature.return_type.as_ref();

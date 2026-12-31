@@ -548,6 +548,34 @@
             "len"
           ],
           "type": "object"
+        },
+        {
+          "description": "A decimal `decimal(P, S)` (docs/adr/0162, D6), written as a slot of one is: `{\"decimal\": {\"precision\": P, \"scale\": S}}`. Emitted as a constant of the type its runtime gives a decimal.",
+          "properties": {
+            "decimal": {
+              "properties": {
+                "precision": {
+                  "maximum": 38.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "scale": {
+                  "maximum": 38.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "precision",
+                "scale"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "decimal"
+          ],
+          "type": "object"
         }
       ],
       "description": "Type carried by an `<sce:const>` declaration. Scalar form is the only shape produced by hand-authored algorithm bodies (RFC §synth-5-A); the array form is reserved for `sce:compute-at=\"build\"` consts whose body is an `<sce:fold>` block (RFC §synth-5-F build-time const-fold). Keeping array out of [`SceType`] keeps the parameter / var / field surfaces scalar-only, which is the v1 contract everywhere else."

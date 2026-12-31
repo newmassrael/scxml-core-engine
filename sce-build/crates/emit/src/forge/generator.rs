@@ -58932,7 +58932,7 @@ fn lower_algorithm_consts(
     let mut out = String::new();
     for c in consts {
         // A failure while folding a const is placed at the const's row.
-        let lowered = lower_algorithm_const(c, &l, lang, budget, algorithm_name)
+        let lowered = lower_algorithm_const(c, &l, imports, lang, budget, algorithm_name)
             .map_err(|e| e.at_line(c.line))?;
         out.push_str(&lowered);
     }
@@ -58943,6 +58943,7 @@ fn lower_algorithm_consts(
 fn lower_algorithm_const(
     c: &crate::forge::model::AlgorithmConst,
     l: &LangCtx,
+    imports: &[ImportContext],
     lang: crate::generator::Language,
     budget: &mut crate::forge::const_fold::Budget,
     algorithm_name: &str,
@@ -58975,6 +58976,29 @@ fn lower_algorithm_const(
             let value = const_fold::evaluate_scalar_init(init_expr, ty, site)?;
             let lit = const_fold::serialize_scalar_literal(&value, lang);
             Ok(emit_scalar_const(lang, l, &upper, ty, &lit))
+        }
+        // docs/adr/0162, D6: Rust alone holds a decimal; every other lane refused
+        // the document by it before it was rendered.
+        (AlgorithmConstType::Decimal { decimal }, None, Some(init_expr)) => {
+            if lang != crate::generator::Language::Rust {
+                return Err(GenerateError::unsupported(format!(
+                    "algorithm '{algorithm_name}': the constant '{}': {}",
+                    c.name,
+                    crate::forge::value_type::decimal_unserved_on(&decimal.to_string(), lang),
+                ))
+                .into());
+            }
+            let coefficient = const_fold::evaluate_decimal_init(
+                init_expr,
+                c.init_spelling.as_ref(),
+                *decimal,
+                imports,
+                site,
+            )?;
+            let ty = crate::forge::composed_lowering::rust_decimal_type(*decimal);
+            Ok(format!(
+                "pub const {upper}: {ty} = <{ty}>::constant({coefficient});\n\n"
+            ))
         }
         // Parser invariants: scalar consts are paired with `init`
         // and never carry a fold; fold-form consts always carry an

@@ -1027,6 +1027,11 @@ Each a reading of the record where it left the form open; none changes what a de
 6. **A decimal inside another type is refused by name in a slot**, a list, a map and a set of an algorithm or a
    statechart among them, and so are a `<sce:test-vector>` of a decimal and an algorithm evaluated at build that holds
    one: each names this record.
+7. **A constant of a decimal is a `<sce:const>` with an `init=`** (D6), judged as a value of its type is wherever one is
+   written, its expression over literals and the modes the document writes by name. The build walks the steps a body's
+   expression is lowered to and calls `sce_decimal::exact` for each, so a constant and a run compute alike by
+   construction; a step that fails is `algorithm/const-integer-failure`, the code of every value a constant cannot
+   hold. A `<sce:fold>` and a constant of another type compute with no decimal, and refuse one.
 
 ## Sources
 

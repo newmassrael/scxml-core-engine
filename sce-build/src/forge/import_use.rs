@@ -630,6 +630,8 @@ impl Names<'_> {
                     match &c.sce_type {
                         AlgorithmConstType::Scalar(t) => self.ty(t),
                         AlgorithmConstType::Array { elem, .. } => self.ty(elem),
+                        // A decimal names no import.
+                        AlgorithmConstType::Decimal { .. } => {}
                     }
                     self.opt_expr(c.init.as_deref(), c.init_spelling.as_ref())?;
                     if let Some(fold) = &c.fold {
