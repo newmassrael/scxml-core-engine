@@ -425,6 +425,13 @@ impl DecimalType {
     /// integer holds whole, `10^38 - 1 < 2^127` (docs/adr/0162, D1).
     pub const MAX_PRECISION: u8 = 38;
 
+    /// The type whose canonical text is the longest of any: a `0`, a point and
+    /// every digit after it.
+    pub const WIDEST: Self = Self {
+        precision: Self::MAX_PRECISION,
+        scale: Self::MAX_PRECISION,
+    };
+
     /// `decimal(precision, scale)`, or `None` where the parameters are outside
     /// the grammar.
     pub fn new(precision: u8, scale: u8) -> Option<Self> {

@@ -451,6 +451,50 @@ fn a_number_joined_to_a_text_costs_the_text_the_two_make() {
     assert_eq!(tested("n + 1 === 2"), tested("n + n === n"));
 }
 
+/// A decimal joined to a text is joined as its canonical text (docs/adr/0162, D9):
+/// one read from a place as long as its type's longest, and one an operation makes
+/// as long as the longest of any, `-0.` and 38 digits, since the type of what it
+/// makes is not read. Red where either is as long as an integer, 20 bytes: a join
+/// of `decimal(38, 38)` then writes 21 bytes no term counts.
+#[test]
+fn a_decimal_joined_to_a_text_costs_its_canonical_text() {
+    let amounts = r#"    <sce:param name="who" type="string[4096]"/>
+    <sce:param name="n" type="int64"/>
+    <sce:param name="x" type="decimal(38, 38)"/>
+    <sce:param name="y" type="decimal(9, 2)"/>
+    <sce:param name="kept" type="optional&lt;decimal(9, 2)&gt;"/>
+    <sce:param name="held" type="optional&lt;int64&gt;"/>"#;
+    let joined = |number: &str| {
+        let cond = format!("(who + {number}) === 'x'");
+        let (term, value) = term_of(
+            amounts,
+            &format!(r#"    <sce:if cond="{cond}"><sce:assign target="s" expr="1"/></sce:if>"#),
+        );
+        value.unwrap_or_else(|| panic!("`{cond}` costs {term}, which has no value"))
+    };
+    // Each beside the same expression of integers, which adds 20 bytes.
+    for (decimal, integer, bytes) in [
+        ("x", "n", 41),
+        ("y", "n", 11),
+        ("(kept ?? y)", "(held ?? n)", 11),
+        ("(-y)", "(-n)", 41),
+        ("(y - n)", "(n - n)", 41),
+        ("(y + n)", "(n + n)", 41),
+        ("(n === 1 ? y : 0)", "(n === 1 ? n : 0)", 41),
+        (
+            "quantize(y, 1, Rounding.ties_to_even)",
+            "wrappingAdd(n, -n)",
+            41,
+        ),
+    ] {
+        assert_eq!(
+            joined(decimal) + 20,
+            joined(integer) + bytes,
+            "`{decimal}` beside `{integer}`"
+        );
+    }
+}
+
 /// The value of `maybe ?? d` is the text `maybe` holds or `d`, so it is as long
 /// as the longer. Red where it is read as long as `d` alone.
 #[test]

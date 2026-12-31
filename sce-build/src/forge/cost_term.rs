@@ -59,6 +59,7 @@ use crate::forge::bound_expr::BoundExpr;
 use crate::forge::budget::DeclaredBudget;
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::exemption::{self, Exemption};
+use crate::forge::expr::decimal::DecimalOp;
 use crate::forge::expr::{
     build_limit_name, parse_to_ast, tested_literal, vocabulary_names, BinOp, BuiltIn, ExprKind,
     TypedExpr,
@@ -75,9 +76,9 @@ use crate::forge::model::{
 use crate::forge::narrowing::Writes;
 use crate::forge::regexp_literal::{self, Walk};
 use crate::forge::term::{Atom, Term};
-use crate::forge::text_bound::integer_text_bound;
+use crate::forge::text_bound::{integer_text_bound, longest_text};
 use crate::forge::types::InferredType;
-use crate::forge::value_type::{Bound, TypeOf, WrittenType};
+use crate::forge::value_type::{Bound, DecimalType, TypeOf, WrittenType};
 use sce_rust_regexp::Test;
 
 /// The budget of a call of an algorithm that declares none: 2^24 ticks
@@ -103,7 +104,7 @@ pub type Fields = Vec<(String, Shape)>;
 /// (docs/adr/0223, D5).
 pub fn cells(shape: &Shape) -> Term {
     match shape {
-        Shape::Scalar => Term::constant(1),
+        Shape::Scalar | Shape::Decimal(_) => Term::constant(1),
         Shape::Unknown => Term::atom(Atom::unbounded("a value whose kind is not read")),
         Shape::Text(len) => len.clone(),
         Shape::Seq { len, elem } => len.times(&cells(elem)),
@@ -128,7 +129,7 @@ pub fn cells(shape: &Shape) -> Term {
 /// ([`Analysis::stored`]).
 pub fn copied(shape: &Shape) -> Term {
     match shape {
-        Shape::Scalar => Term::zero(),
+        Shape::Scalar | Shape::Decimal(_) => Term::zero(),
         Shape::Text(_)
         | Shape::Seq { .. }
         | Shape::Keyed { .. }
@@ -162,6 +163,11 @@ fn fields_cells(fields: &[(String, Shape)]) -> Term {
 pub enum Shape {
     /// A number, a `bool` or an enum value: every operation on it is one tick.
     Scalar,
+    /// A decimal (docs/adr/0162): one tick as any number is, and joined to a text
+    /// its canonical text, which is longer than an integer's. Of an operation the
+    /// type of whose result is not read here it is the widest
+    /// ([`DecimalType::WIDEST`]).
+    Decimal(DecimalType),
     /// A text or a byte string of at most this many bytes.
     Text(Term),
     /// A list of at most `len` elements, each an `elem`.
@@ -191,8 +197,8 @@ pub enum Shape {
 
 /// What `a + b` makes ([`Analysis::sum`]).
 enum Sum {
-    /// The sum of two numbers, one tick.
-    Number,
+    /// The sum of two numbers, the number it is, one tick.
+    Number(Shape),
     /// A text of at most this many bytes: the two joined.
     Text(Term),
     /// Either, since the shape of an operand is not read: a number, or a text
@@ -726,7 +732,8 @@ impl<'a> Analysis<'a> {
                     .init
                     .as_deref()
                     .map_or(Shape::Unknown, |init| self.tree_shape(init)),
-                AlgorithmConstType::Scalar(_) | AlgorithmConstType::Decimal { .. } => Shape::Scalar,
+                AlgorithmConstType::Scalar(_) => Shape::Scalar,
+                AlgorithmConstType::Decimal { decimal } => Shape::Decimal(*decimal),
                 AlgorithmConstType::Array { len, .. } => Shape::Seq {
                     len: Term::constant(u128::from(*len)),
                     elem: Box::new(Shape::Scalar),
@@ -901,6 +908,7 @@ fn member(object: Shape, property: &str) -> Shape {
             .unwrap_or(Shape::Unknown),
         // The value of an optional its type is seen through.
         present @ (Shape::Scalar
+        | Shape::Decimal(_)
         | Shape::Text(_)
         | Shape::Seq { .. }
         | Shape::Keyed { .. }
@@ -910,6 +918,7 @@ fn member(object: Shape, property: &str) -> Shape {
             present
         }
         Shape::Scalar
+        | Shape::Decimal(_)
         | Shape::Text(_)
         | Shape::Seq { .. }
         | Shape::Keyed { .. }
@@ -982,13 +991,15 @@ fn shape_of<B: Slot>(
     composites: &dyn Fn(&str) -> Option<Shape>,
 ) -> Shape {
     match ty {
-        TypeOf::Scalar(_) | TypeOf::Decimal(_) => Shape::Scalar,
+        TypeOf::Scalar(_) => Shape::Scalar,
+        TypeOf::Decimal(decimal) => Shape::Decimal(*decimal),
         TypeOf::Text { max } | TypeOf::Regexp { max } | TypeOf::Bytes { max } => {
             Shape::Text(fixed_length(of, max.stated()))
         }
         TypeOf::Optional { elem } => match shape_of(elem, of, composites) {
             held @ (Shape::Record(_) | Shape::Union { .. }) => Shape::Optional(Box::new(held)),
             held @ (Shape::Scalar
+            | Shape::Decimal(_)
             | Shape::Text(_)
             | Shape::Seq { .. }
             | Shape::Keyed { .. }
@@ -1052,6 +1063,7 @@ pub fn length(shape: &Shape) -> Option<&Term> {
     match shape {
         Shape::Text(len) | Shape::Seq { len, .. } | Shape::Keyed { len, .. } => Some(len),
         Shape::Scalar
+        | Shape::Decimal(_)
         | Shape::Record(_)
         | Shape::Union { .. }
         | Shape::Optional(_)
@@ -1094,12 +1106,29 @@ fn shorter<'t>(x: &'t Term, y: &'t Term) -> &'t Term {
     }
 }
 
-/// The value of either of two branches.
+/// The value of either of two branches: a decimal beside another number or a
+/// decimal of another type is one of the type the two meet at, which is not read
+/// here.
 fn either(a: Shape, b: Shape) -> Shape {
     match (a, b) {
         (Shape::Text(x), Shape::Text(y)) => Shape::Text(x.max(&y)),
         (a, b) if a == b => a,
+        (Shape::Decimal(_), Shape::Scalar | Shape::Decimal(_))
+        | (Shape::Scalar, Shape::Decimal(_)) => Shape::Decimal(DecimalType::WIDEST),
         _ => Shape::Unknown,
+    }
+}
+
+/// The number an operation over `operands` makes: a decimal where one of them is
+/// (docs/adr/0162, D3), of a type not read here.
+fn number(operands: impl IntoIterator<Item = Shape>) -> Shape {
+    if operands
+        .into_iter()
+        .any(|operand| matches!(operand, Shape::Decimal(_)))
+    {
+        Shape::Decimal(DecimalType::WIDEST)
+    } else {
+        Shape::Scalar
     }
 }
 
@@ -1455,7 +1484,7 @@ impl Analysis<'_> {
             | Shape::Union { .. }
             | Shape::Optional(_)
             | Shape::Unknown => contract(Operation::WholeStore, &cells(shape)),
-            Shape::Scalar => Term::constant(1),
+            Shape::Scalar | Shape::Decimal(_) => Term::constant(1),
         }
     }
 
@@ -1540,7 +1569,7 @@ impl Analysis<'_> {
                 _ => Term::constant(1),
             },
             BinOp::Add => match self.sum(left, right, Some(src)) {
-                Sum::Number => Term::constant(1),
+                Sum::Number(_) => Term::constant(1),
                 Sum::Text(len) | Sum::Unread(len) => contract(Operation::TextJoin, &len),
             },
             _ => Term::constant(1),
@@ -1548,9 +1577,10 @@ impl Analysis<'_> {
     }
 
     /// What `left + right` makes: the one reading of a sum, which its cost and
-    /// the length of its value are both of. The lowering joins a text to a text
-    /// and to an integer, which adds the decimal text of the widest one at most
-    /// ([`integer_text_bound`]), and to nothing else
+    /// the length of its value are both of. The lowering joins a text to a text,
+    /// to an integer, which adds the decimal text of the widest one at most
+    /// ([`integer_text_bound`]), and to a decimal, which adds the longest canonical
+    /// text of its type ([`longest_text`]), and to nothing else
     /// ([`crate::forge::expr::concat_operand`]), so an operand of any other
     /// shape has a length nothing bounds. A length no bound states is named
     /// after its operand as `src` writes it, where the caller has it.
@@ -1564,6 +1594,10 @@ impl Analysis<'_> {
             Shape::Scalar => {
                 Term::constant(u128::from(integer_text_bound(InferredType::UntypedInt)))
             }
+            Shape::Decimal(decimal) => match longest_text(InferredType::Decimal(*decimal)) {
+                Some(bytes) => Term::constant(u128::from(bytes)),
+                None => Term::atom(Atom::unbounded(&written(e))),
+            },
             Shape::Seq { .. }
             | Shape::Keyed { .. }
             | Shape::Record(_)
@@ -1574,10 +1608,13 @@ impl Analysis<'_> {
         let (a, b) = (self.shape(left), self.shape(right));
         let joined = || part(left, &a).plus(&part(right, &b));
         match (&a, &b) {
-            (Shape::Scalar, Shape::Scalar) => Sum::Number,
+            (Shape::Scalar | Shape::Decimal(_), Shape::Scalar | Shape::Decimal(_)) => {
+                Sum::Number(number([a.clone(), b.clone()]))
+            }
             (Shape::Text(_), _) | (_, Shape::Text(_)) => Sum::Text(joined()),
             (
                 Shape::Scalar
+                | Shape::Decimal(_)
                 | Shape::Seq { .. }
                 | Shape::Keyed { .. }
                 | Shape::Record(_)
@@ -1585,6 +1622,7 @@ impl Analysis<'_> {
                 | Shape::Optional(_)
                 | Shape::Unknown,
                 Shape::Scalar
+                | Shape::Decimal(_)
                 | Shape::Seq { .. }
                 | Shape::Keyed { .. }
                 | Shape::Record(_)
@@ -1704,6 +1742,7 @@ impl Analysis<'_> {
         match self.shape(e) {
             Shape::Text(len) => len,
             Shape::Scalar
+            | Shape::Decimal(_)
             | Shape::Seq { .. }
             | Shape::Keyed { .. }
             | Shape::Record(_)
@@ -1741,22 +1780,47 @@ impl Analysis<'_> {
             ExprKind::Ident(name) => self.declared(name).cloned().unwrap_or(Shape::Unknown),
             ExprKind::StringLit { value } => Shape::Text(Term::constant(value.len() as u128)),
             ExprKind::BytesLit { bytes } => Shape::Text(Term::constant(bytes.len() as u128)),
-            ExprKind::NumberLit(_)
-            | ExprKind::BoolLit(_)
-            | ExprKind::NullLit
-            | ExprKind::Unary { .. }
-            | ExprKind::Checked { .. }
-            | ExprKind::Total { .. }
-            | ExprKind::Decimal { .. } => Shape::Scalar,
+            ExprKind::NumberLit(_) | ExprKind::BoolLit(_) | ExprKind::NullLit => Shape::Scalar,
+            ExprKind::Unary { operand, .. } => number([self.shape(operand)]),
+            ExprKind::Checked { left, right, .. } | ExprKind::Total { left, right, .. } => {
+                let right = right.as_ref().map(|right| self.shape(right));
+                number([self.shape(left)].into_iter().chain(right))
+            }
+            ExprKind::Decimal { op, operands } => match op {
+                DecimalOp::Quantize(_)
+                | DecimalOp::RoundingMul(_)
+                | DecimalOp::RoundingDiv(_)
+                | DecimalOp::ToDecimal(_) => Shape::Decimal(DecimalType::WIDEST),
+                DecimalOp::ToFloat64 | DecimalOp::ToFloat32 => Shape::Scalar,
+                DecimalOp::Settled(..) => {
+                    number(operands.iter().map(|operand| self.shape(operand)))
+                }
+            },
             ExprKind::Binary { op, left, right } => match op {
                 BinOp::Add => match self.sum(left, right, None) {
-                    Sum::Number => Shape::Scalar,
+                    Sum::Number(made) => made,
                     Sum::Text(len) => Shape::Text(len),
                     Sum::Unread(_) => Shape::Unknown,
                 },
                 // The present value of the one, or the other.
                 BinOp::Coalesce => either(member(self.shape(left), "value"), self.shape(right)),
-                _ => Shape::Scalar,
+                BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                    number([self.shape(left), self.shape(right)])
+                }
+                BinOp::StrictEq
+                | BinOp::StrictNeq
+                | BinOp::Lt
+                | BinOp::Gt
+                | BinOp::LtEq
+                | BinOp::GtEq
+                | BinOp::And
+                | BinOp::Or
+                | BinOp::BitAnd
+                | BinOp::BitOr
+                | BinOp::BitXor
+                | BinOp::Shl
+                | BinOp::Shr
+                | BinOp::UShr => Shape::Scalar,
             },
             ExprKind::Conditional {
                 consequent,
@@ -1783,6 +1847,7 @@ impl Analysis<'_> {
                 Shape::Keyed { value, .. } => *value,
                 Shape::Text(_) => Shape::Scalar,
                 Shape::Scalar
+                | Shape::Decimal(_)
                 | Shape::Record(_)
                 | Shape::Union { .. }
                 | Shape::Optional(_)
@@ -2143,6 +2208,7 @@ impl Analysis<'_> {
             } => (len, *value, *key),
             Shape::Text(len) => (len, Shape::Scalar, Shape::Scalar),
             Shape::Scalar
+            | Shape::Decimal(_)
             | Shape::Record(_)
             | Shape::Union { .. }
             | Shape::Optional(_)
