@@ -1108,8 +1108,9 @@ change of part; and the count of rows held, which a new anonymous viewer does no
 - Status: the facility is approved by the owner as a consumer's request, and its shape was agreed with the consumer
   before this text: the first level alone, at most 8 members a read, `{}` for every row, no `total`, and a bound on the
   work of a read that may leave a page short of rows. What the text decides beside that is which list a read takes
-  (B2), that the author states the bound (`examines`), and what is kept (B3). Nothing of it is built: until B7's step 2
-  a `contains` of a parameter is a conjunct of neither form of D2, refused by `view/parameter-not-keyed`.
+  (B2), that the author states the bound (`examines`), and what is kept (B3). Steps 1 and 2 of B7 are
+  built but for T4's proof: the document is read and planned, and the reference evaluator and the generated cases answer
+  its pages. The Rust circuit and the model refuse such a view by name until their steps.
 - Amends: D2 (a third form of conjunct), D4 (what the page record declares, and what `next` says), D5 (what is kept,
   what a change costs and what a read promises), D9 (the reference, T4 and the model) and D11 (what the codes name
   beside). ADR 0163's amendment of 2026-12-25 made the value (`json_object[B, depth D, members K]`) and

@@ -1428,6 +1428,18 @@ impl<'a> Circuit<'a> {
         options: &'a crate::compile_options::ForgeCompileOptions,
     ) -> Result<Self, String> {
         let query = query_of(plan)?;
+        if let Some(search) = query
+            .parameters
+            .iter()
+            .find(|parameter| matches!(parameter.role, ParameterRole::Contains { .. }))
+        {
+            return Err(format!(
+                "the parameter '{}' searches the members of a JSON object by `contains`, of \
+                 which no circuit keeps an index yet (docs/adr/0194, the amendment of \
+                 2026-12-31, B7)",
+                search.name
+            ));
+        }
         let mut reads: Vec<ReadCircuit<'a>> = Vec::new();
         // Each view a table reads, and each document of relations a filter
         // reads, once, in the order of the tables, then each a parameter's

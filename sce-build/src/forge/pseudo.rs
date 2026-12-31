@@ -3082,8 +3082,13 @@ fn render_view_query(out: &mut Out<'_>, query: &ViewQuery) {
         query.result.bound
     ));
     if let Some(page) = &query.page {
+        let examines = page
+            .examines
+            .as_ref()
+            .map(|bound| format!(" examines {bound}"))
+            .unwrap_or_default();
         out.line(&format!(
-            "page record:{} after record:{}",
+            "page record:{} after record:{}{examines}",
             text(&page.record),
             text(&page.after)
         ));

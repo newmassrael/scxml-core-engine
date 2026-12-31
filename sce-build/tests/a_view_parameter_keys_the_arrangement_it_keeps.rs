@@ -211,6 +211,7 @@ fn the_view_of_d4_keeps_its_rows_keyed_by_the_resource() {
             after: "EventAfter".into(),
             fixed: 1,
             written: 1,
+            examines: None,
         })
     );
     // What the view holds is the order whole, for every binding.

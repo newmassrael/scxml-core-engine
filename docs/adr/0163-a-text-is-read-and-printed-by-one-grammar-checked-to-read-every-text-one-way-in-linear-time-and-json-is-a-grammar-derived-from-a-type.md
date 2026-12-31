@@ -2244,13 +2244,14 @@ own record of each row the view publishes. A record of entries needs neither, si
 ### V2. What a view does with one
 
 It carries one whole, from a row to a field of its result, and tests an `optional` one for `null`, in a `where` or a
-join's condition. It does nothing else with one yet. As a key of an order, of a nest's order, of a group or of the
+join's condition. It finds the rows whose object has the members a parameter names, by `contains(col, $p)` (ADR 0194,
+the amendment of 2026-12-31). It does nothing else with one yet. As a key of an order, of a nest's order, of a group or of the
 result, in a minimum or a maximum, against a parameter, in `===` or `!==` with another, and in `member()`, one is
 refused where the document is read, as `generate/unsupported-feature` naming the view, the expression, the type and the
 use. So is a list or a record that holds one, in the same uses.
 
 - `===` between two is refused although their atoms compare rightly, because a join by it would index whole objects. A
-  filter by members is asked for next, and its index is by member.
+  filter by members is ADR 0194's `contains(col, $p)`, and its index is by member.
 - A field of the result holds every value of the one it is read from: each of its three bounds is at least the other's,
   or the view is refused as `view/expression-may-fail`, as a text past a place's bound is. A choice between two
   (`c ? x : y`, `x ?? y`) is held to the bounds of both.

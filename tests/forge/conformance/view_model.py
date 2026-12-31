@@ -30,7 +30,14 @@ each case a sequence of puts and removes of events, each followed by a read of
 a page, a walk that reads after the last page's `next` while it goes on, and
 the page the model gives. A page is the rows whose seek key is after the key
 read, at most the limit and the bound of them, the count of the binding's rows,
-and the seek key of the last row read where a row follows it. `sce-build/tests/a_view_is_answered_by_its_plan.rs`
+and the seek key of the last row read where a row follows it. A third view is
+read by pages of the rows whose JSON object has the members a read names (the
+amendment of 2026-12-31, B2), and its cases stand under "searches":
+
+* `labelled_entries.scxml`: the entries of one environment that have every label
+  asked for, newest first and then by their key.
+
+`sce-build/tests/a_view_is_answered_by_its_plan.rs`
 replays each case on the reference evaluator and holds it to the model's value,
 and a lane replays the same cases against its maintained value. A case the two
 disagree on is a reading of the record one of them gets wrong.
@@ -362,13 +369,191 @@ def validate_pages() -> None:
             raise SystemExit("view_model: a walk does not read each row once, in the order")
 
 
+#: The view of the rows whose JSON object has the members a read names
+#: (docs/adr/0194, the amendment of 2026-12-31), its seeds, the most rows a page
+#: of it holds and the most a read of it looks at.
+SEARCH_VIEW = "labelled_entries.scxml"
+SEARCH_SEEDS = (194_501, 194_502, 194_503, 194_504, 194_505, 194_506)
+SEARCH_BOUND = 3
+SEARCH_EXAMINES = 2
+
+#: The names of labels, few so that rows share them, the first two drawn most, and
+#: one of them past ASCII.
+LABELS = ("app", "app", "app", "tier", "tier", "tier", "zone", "\u00e9tat")
+
+#: The values of labels: how one may be spelled, and its canonical text, one of
+#: them drawn most.
+LABEL_VALUES = (
+    ("1", "1"),
+    ("1.0", "1"),
+    ("1e0", "1"),
+    ("10e-1", "1"),
+    ("1", "1"),
+    ("1.0", "1"),
+    ('"web"', '"web"'),
+    ('"\\u0077eb"', '"web"'),
+    ("null", "null"),
+    ('{"k":[1]}', '{"k":[1]}'),
+    ('{ "k" : [ 1.0 ] }', '{"k":[1]}'),
+)
+
+
+#: How many changes a case of a search makes: enough that entries share labels.
+SEARCH_STEPS = 72
+
+
+def draw_labels(rng, least: int, most: int) -> tuple[str, dict]:
+    """An object of labels drawn `least` to `most` times, a name drawn twice kept
+    once: a text that spells it, its members in
+    the order they were drawn, and the canonical text of each by its name."""
+    spelled = []
+    labels: dict[str, str] = {}
+    for _ in range(rng.between(least, most)):
+        name = rng.pick(LABELS)
+        if name in labels:
+            continue
+        text, canonical = rng.pick(LABEL_VALUES)
+        spelled.append(f"{json.dumps(name, ensure_ascii=False)}: {text}")
+        labels[name] = canonical
+    return "{" + ", ".join(spelled) + "}", labels
+
+
+def canonical_text(labels: dict) -> str:
+    """The canonical text of an object of no nested name to put in order: its
+    members in the order of their names by code point, no white space."""
+    return (
+        "{"
+        + ",".join(
+            f"{json.dumps(name, ensure_ascii=False)}:{labels[name]}" for name in sorted(labels)
+        )
+        + "}"
+    )
+
+
+def search(entries: dict, read: dict, asked: dict, bound: int, examines: int) -> dict:
+    """The page `read` of the entries that have every label of `asked` (the
+    amendment of 2026-12-31, B2). Of each label asked for there is a list, the
+    entries of the environment after `after` that have it, in the order, and of
+    none one list, all of them. The shortest list is read, of two as short the one
+    of the first label by its name, from its first entry on, until min(limit,
+    bound) of its entries were shown, `examines` were looked at, or it ends."""
+
+    def place(key: dict) -> tuple:
+        return (-key["at"], key["id"])
+
+    after = read["after"]
+    rows = sorted(
+        (
+            (place({"at": entry["at"], "id": key}), key, entry)
+            for key, entry in entries.items()
+            if entry["environment"] == read["params"]["environment"]
+            and (after is None or place({"at": entry["at"], "id": key}) > place(after))
+        ),
+        key=lambda row: row[0],
+    )
+    lists = [
+        [row for row in rows if row[2]["labels"].get(name) == asked[name]]
+        for name in sorted(asked)
+    ]
+    chosen = min(lists, key=len) if lists else rows
+    shown = []
+    looked = 0
+    for _, key, entry in chosen:
+        if len(shown) == min(read["limit"], bound) or looked == examines:
+            break
+        looked += 1
+        if all(entry["labels"].get(name) == value for name, value in asked.items()):
+            shown.append(
+                {"id": key, "at": entry["at"], "labels": canonical_text(entry["labels"])}
+            )
+    value = {"rows": shown}
+    if 0 < looked < len(chosen):
+        _, key, entry = chosen[looked - 1]
+        value["next"] = {"at": entry["at"], "id": key}
+    return value
+
+
+def search_case(seed: int, split_mix) -> dict:
+    """A walk of pages over changes, as `page_case` makes one, of the entries that
+    have the labels a read names."""
+    rng = split_mix(seed)
+    entries: dict[int, dict] = {}
+    steps = []
+    values = []
+    params = None
+    asked: dict[str, str] = {}
+    after = None
+    for _ in range(SEARCH_STEPS):
+        if entries and rng.below(8) == 0:
+            key = rng.pick(sorted(entries))
+            del entries[key]
+            step = {"remove": key}
+        else:
+            key = rng.between(1, 24)
+            text, labels = draw_labels(rng, 0, 4)
+            entries[key] = {
+                "environment": 1 + (rng.below(8) == 0),
+                "at": rng.between(0, 5),
+                "labels": labels,
+            }
+            step = {"put": {"key": key, "row": {**entries[key], "labels": text}}}
+        if after is None or rng.below(8) == 0:
+            text, asked = draw_labels(rng, 0, 0) if rng.below(6) == 0 else draw_labels(rng, 2, 4)
+            params = {"environment": 1 + (rng.below(8) == 0), "labels": text}
+            after = None
+        read = {"params": dict(params), "after": after, "limit": rng.pick(LIMITS)}
+        value = search(entries, read, asked, SEARCH_BOUND, SEARCH_EXAMINES)
+        after = value.get("next")
+        steps.append({**step, "read": read})
+        values.append(value)
+    return {"view": SEARCH_VIEW, "seed": seed, "steps": steps, "values": values}
+
+
+def validate_searches(split_mix) -> None:
+    """The model's own law of a search, before it writes anything: a walk over
+    entries that do not change shows each entry that has the labels once, in the
+    order, whatever the limit and the number of rows a read looks at."""
+    rng = split_mix(194_500)
+    entries = {
+        key: {"environment": 1, "at": key % 5, "labels": draw_labels(rng, 0, 4)[1]}
+        for key in range(1, 41)
+    }
+    short = 0
+    for _ in range(40):
+        _, asked = draw_labels(rng, 0, 4)
+        whole = sorted(
+            (
+                (-entry["at"], key)
+                for key, entry in entries.items()
+                if all(entry["labels"].get(name) == value for name, value in asked.items())
+            )
+        )
+        for limit, examines in ((1, 1), (2, 3), (3, 1), (200, 200)):
+            read_rows = []
+            after = None
+            while True:
+                read = {"params": {"environment": 1}, "after": after, "limit": limit}
+                value = search(entries, read, asked, 200, examines)
+                read_rows.extend((-row["at"], row["id"]) for row in value["rows"])
+                after = value.get("next")
+                if after is None:
+                    break
+                short += len(value["rows"]) < limit
+            if read_rows != whole:
+                raise SystemExit("view_model: a walk does not show each entry once, in the order")
+    if short == 0:
+        raise SystemExit("view_model: no read stopped at the rows it may look at")
+
+
 def regenerate_pages(split_mix) -> tuple[str, str]:
     """The text of view_page_cases.json and a report, the seeds drawn by
     split_mix."""
     validate_pages()
+    validate_searches(split_mix)
     cases = [
         page_case(view, seed, split_mix) for view, seeds in PAGE_SEEDS.items() for seed in seeds
     ]
+    searches = [search_case(seed, split_mix) for seed in SEARCH_SEEDS]
     text = json.dumps(
         {
             "about": (
@@ -376,11 +561,18 @@ def regenerate_pages(split_mix) -> tuple[str, str]:
                 "by an independent model (tests/forge/conformance/view_model.py) from a "
                 "recorded seed: each step puts or removes an event and then reads a page, "
                 "params, after and limit, and values[i] is the page that read answers after "
-                "steps[i], in the language-neutral value form (docs/adr/0194, D4)."
+                "steps[i], in the language-neutral value form (docs/adr/0194, D4). Those of "
+                "the view that searches the members of a JSON object stand under searches "
+                "(the amendment of 2026-12-31)."
             ),
             "cases": cases,
+            "searches": searches,
         },
         indent=1,
         ensure_ascii=False,
     )
-    return text + "\n", f"view_page_cases.json: {len(cases)} cases of {STEPS} reads each"
+    report = (
+        f"view_page_cases.json: {len(cases)} cases of {STEPS} reads each and "
+        f"{len(searches)} searches of {SEARCH_STEPS}"
+    )
+    return text + "\n", report

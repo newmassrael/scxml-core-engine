@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A page of the entries that have some labels (docs/adr/0194, the amendment of 2026-12-31, B2): its rows, at most the result's bound, and the seek key the next page is read after, absent where the walk ends. No index of single members knows how many rows have several, so it holds no total. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="entry_page"
+       sce:event-name="entries.entry_page">
+  <sce:import kind="event-schema" src="entry_line.scxml" as="EntryLine"/>
+  <sce:import kind="event-schema" src="entry_after.scxml" as="EntryAfter"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:EntryLine&gt;[entry_page=3]" sce:direction="in"/>
+    <data id="next" sce:type="optional&lt;record:EntryAfter&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

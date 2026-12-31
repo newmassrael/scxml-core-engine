@@ -121,3 +121,34 @@ pub fn first_after(after_cmp: &[i8], lo: usize, hi: usize) -> usize {
         first_after(after_cmp, mid + 1, hi)
     }
 }
+
+/// How many rows of a list a read looks at from its first on (docs/adr/0194, the
+/// amendment of 2026-12-31, B2), `shows` saying of each row of the list whether
+/// the read shows it: until `limit` of them are shown, `examines` rows are
+/// looked at, or the list ends.
+pub fn looked_at(shows: &[bool], limit: usize, examines: usize) -> usize {
+    let mut looked = 0;
+    let mut shown = 0;
+    while look(shows, limit, examines, &mut looked, &mut shown) {}
+    looked
+}
+
+/// Look at the next row of the list of [`looked_at`], where the read goes on, and
+/// say whether it did: `looked` rows were looked at before, and `shown` of them
+/// shown.
+fn look(
+    shows: &[bool],
+    limit: usize,
+    examines: usize,
+    looked: &mut usize,
+    shown: &mut usize,
+) -> bool {
+    if *looked >= shows.len() || *looked >= examines || *shown >= limit {
+        return false;
+    }
+    if shows[*looked] {
+        *shown += 1;
+    }
+    *looked += 1;
+    true
+}

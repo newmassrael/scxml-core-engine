@@ -36,7 +36,7 @@ use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, UnaryOp};
 use sce_view_reference::page::seek_terms;
 use sce_view_reference::plan::{
     Aggregate, Body, Operator, OrderKey, Page, Parameter, Plan, Query, Relations, Rewrite, Source,
-    Term, Viewer, Visibility,
+    Term, Test, Viewer, Visibility,
 };
 use sce_view_reference::types::{Records, Type};
 use sce_view_reference::Value;
@@ -553,13 +553,14 @@ impl Writer<'_> {
             .enumerate()
             .filter(|(_, parameter)| parameter.at == at)
             .map(|(place, parameter)| {
-                let comparison = match parameter.op {
-                    BinaryOp::Eq => "VwEq",
-                    BinaryOp::Lt => "VwLt",
-                    BinaryOp::Le => "VwLe",
-                    BinaryOp::Gt => "VwGt",
-                    BinaryOp::Ge => "VwGe",
-                    other => {
+                let comparison = match parameter.test {
+                    Test::Contains => return Err(unsearched(parameter)),
+                    Test::Compared(BinaryOp::Eq) => "VwEq",
+                    Test::Compared(BinaryOp::Lt) => "VwLt",
+                    Test::Compared(BinaryOp::Le) => "VwLe",
+                    Test::Compared(BinaryOp::Gt) => "VwGt",
+                    Test::Compared(BinaryOp::Ge) => "VwGe",
+                    Test::Compared(other) => {
                         return Err(format!(
                             "the parameter {} stands against its column by {other:?}, which is \
                              neither a lookup nor a bound (docs/adr/0194, D2)",
@@ -714,9 +715,10 @@ impl Writer<'_> {
         for (place, parameter) in query.parameters.iter().enumerate() {
             let of = format!("{name}_Values{}", place + 1);
             let (least, optional) = least_of(parameter, &plan.records)?;
-            let drawn = match parameter.op {
-                BinaryOp::Eq => "VwAsked",
-                _ => "VwBounds",
+            let drawn = match parameter.test {
+                Test::Contains => return Err(unsearched(parameter)),
+                Test::Compared(BinaryOp::Eq) => "VwAsked",
+                Test::Compared(_) => "VwBounds",
             };
             let absent = if optional { " \\cup {VwAbsent}" } else { "" };
             self.line(&format!(
@@ -1264,6 +1266,16 @@ fn arguments(query: &Query) -> &'static str {
     }
 }
 
+/// Why the search `parameter` of the members of a JSON object has no page in the
+/// model.
+fn unsearched(parameter: &Parameter) -> String {
+    format!(
+        "the parameter {} searches the members of a JSON object by `contains`, of which the \
+         model has no page yet (docs/adr/0194, the amendment of 2026-12-31, B7)",
+        parameter.name
+    )
+}
+
 /// That each of `parameters` stands against one column, once (docs/adr/0194, D2): the
 /// values a page is asked with are drawn from that column, and a second one would
 /// tell apart values the first does not.
@@ -1599,7 +1611,7 @@ mod tests {
             ty: Type::Text,
             at: 1,
             column: Expr::name(column),
-            op: BinaryOp::Eq,
+            test: Test::Compared(BinaryOp::Eq),
             carried: format!("_param_{name}"),
             visible: None,
         };

@@ -11379,16 +11379,22 @@ pub struct ViewParamVisible {
     pub relation: String,
 }
 
-/// The `<sce:page type after>` of a query (docs/adr/0194, D4): the record a
-/// page is, and the record of the seek key a page is read after.
+/// The `<sce:page type after examines>` of a query (docs/adr/0194, D4): the
+/// record a page is, the record of the seek key a page is read after, and the
+/// most rows a read looks at, where the view searches the members of a JSON
+/// object.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct ViewPage {
     /// The alias of the event schema whose record a page is: `rows`, `total`
-    /// and `next`.
+    /// and `next`; and no `total` where the page states `examines`.
     pub record: String,
     /// The alias of the event schema whose record a seek key is.
     pub after: String,
+    /// The most rows a read looks at, by name (docs/adr/0194, the amendment of
+    /// 2026-12-31, B2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub examines: Option<crate::forge::value_type::Bound>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
 }

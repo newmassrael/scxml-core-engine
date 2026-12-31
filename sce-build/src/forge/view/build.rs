@@ -33,7 +33,7 @@ use crate::forge::model::{
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::types::{InferredType, OptionalElem};
 use crate::forge::value_type::{
-    HeldJsonObject, ScopedRecord, TypeScope, ValueType, JSON_OBJECT_IN_A_VIEW,
+    HeldJsonObject, JsonObjectType, ScopedRecord, TypeScope, ValueType, JSON_OBJECT_IN_A_VIEW,
 };
 
 /// What the rows of a table are, as the query reads them.
@@ -84,6 +84,26 @@ struct SeekBound {
     line: Option<u32>,
 }
 
+/// A parameter's search, `contains(col, $p)`, taken out of its where
+/// (docs/adr/0194, the amendment of 2026-12-31, B1): every operator after the rows
+/// it was read over carries `col`, a JSON object of no schema.
+#[derive(Clone)]
+struct Search {
+    name: String,
+    column: PlanExpr,
+    /// The column's type, and the parameter's own.
+    column_ty: JsonObjectType,
+    ty: String,
+    at: OperatorId,
+    /// The conjunct as the document writes it, and its row.
+    conjunct: String,
+    line: Option<u32>,
+}
+
+/// The most members a parameter may ask for in one read (docs/adr/0194, the
+/// amendment of 2026-12-31, B1): a read makes some descents for each.
+const MOST_ASKED: u32 = 8;
+
 /// The operators of one query, as they are made.
 struct Build<'a> {
     view: &'a ViewModel,
@@ -104,6 +124,7 @@ struct Build<'a> {
     /// them once every where is read (docs/adr/0194, D3).
     lookups: Vec<Lookup>,
     seeks: Vec<SeekBound>,
+    search: Option<Search>,
 }
 
 /// The plan of `query`, the body of `view`, whose imports' records and enums
@@ -129,6 +150,7 @@ pub(super) fn query(
         state: Vec::new(),
         lookups: Vec::new(),
         seeks: Vec::new(),
+        search: None,
     };
     for table in &view.tables {
         build.table(table)?;
@@ -325,9 +347,19 @@ pub(super) fn query(
     let output = if page.is_some() {
         build.state.push(StatePart {
             part: "result".into(),
-            size,
+            size: size.clone(),
             per_viewer: build.lifted,
         });
+        // A search keeps, for each member a row has, that the row has it
+        // (docs/adr/0194, the amendment of 2026-12-31, B3).
+        if let Some(search) = &build.search {
+            let members = PlanBound::of(&search.column_ty.members);
+            build.state.push(StatePart {
+                part: "members".into(),
+                size: SizeTerm::Product(vec![size, SizeTerm::Bound(members)]),
+                per_viewer: build.lifted,
+            });
+        }
         ordered
     } else {
         let cut_size = SizeTerm::Min(vec![SizeTerm::Bound(bound.clone()), size]);
@@ -1001,8 +1033,8 @@ impl Build<'_> {
 
     /// The refusal of the JSON object of no schema `held`, which `text` is or
     /// holds, where a view would do with it what `used` says: a view carries one
-    /// whole and tests an optional one for null, and compares none (docs/adr/0163,
-    /// "Amendment (2026-12-27)").
+    /// whole, tests an optional one for null and finds rows by the members of one,
+    /// and compares none (docs/adr/0163, "Amendment (2026-12-27)").
     fn not_carried(
         &self,
         held: &HeldJsonObject,
@@ -1018,8 +1050,10 @@ impl Build<'_> {
         self.at(
             GenerateError::unsupported(format!(
                 "view '{}': `{}` holds a JSON object of no schema{within}, {}, and {used}: a \
-                 view carries one whole, from a row to a field of its result, and tests an \
-                 optional one for null, and does nothing else with one yet ({JSON_OBJECT_IN_A_VIEW})",
+                 view carries one whole, from a row to a field of its result, tests an optional \
+                 one for null, and finds the rows whose object has the members of a parameter by \
+                 `contains(col, $p)` (docs/adr/0194, the amendment of 2026-12-31), and does \
+                 nothing else with one yet ({JSON_OBJECT_IN_A_VIEW})",
                 self.view.name,
                 text.trim(),
                 held.ty
@@ -1210,7 +1244,8 @@ impl Build<'_> {
     /// Take the conjunct `conjunct`, written `text`, in which the parameter
     /// `name` stands, out of the where of the rows at `at`: a lookup
     /// `col === $p` or a seek bound `col OP $p`, either side, of a column of a
-    /// relation in scope of the parameter's type (docs/adr/0194, D2).
+    /// relation in scope of the parameter's type (docs/adr/0194, D2), or a search
+    /// `contains(col, $p)` ([`Self::search`]).
     fn take(
         &mut self,
         at: OperatorId,
@@ -1221,6 +1256,7 @@ impl Build<'_> {
     ) -> Result<(), Located<ForgeError>> {
         if self.lookups.iter().any(|lookup| lookup.name == name)
             || self.seeks.iter().any(|seek| seek.name == name)
+            || self.search.iter().any(|search| search.name == name)
         {
             return Err(self.not_keyed(
                 name,
@@ -1230,12 +1266,23 @@ impl Build<'_> {
         }
         let neither = || {
             format!(
-                "stands in `{text}`, which is neither a lookup `col === $p` nor a seek bound \
-                 of a column of a relation in scope"
+                "stands in `{text}`, which is neither a lookup `col === $p`, a seek bound nor a \
+                 search `contains(col, $p)` of a column of a relation in scope"
             )
         };
         let is_parameter = |side: &TypedExpr| matches!(&side.kind, ExprKind::Ident(id) if id.strip_prefix('$') == Some(name));
         let (column, op) = match &conjunct.kind {
+            ExprKind::Call { callee, args, .. } => {
+                let [column, asked] = args.as_slice() else {
+                    return Err(self.not_keyed(name, neither(), line));
+                };
+                let contains = matches!(&callee.kind, ExprKind::Ident(id) if id == "contains");
+                let path = expr::dotted_path(column).filter(|path| !path.starts_with('$'));
+                let (Some(path), true) = (path, contains && is_parameter(asked)) else {
+                    return Err(self.not_keyed(name, neither(), line));
+                };
+                return self.search(at, name, path, text, line);
+            }
             ExprKind::Binary { op, left, right } if is_parameter(right) => (left.as_ref(), *op),
             ExprKind::Binary { op, left, right } if is_parameter(left) => {
                 (right.as_ref(), mirrored(*op))
@@ -1272,6 +1319,9 @@ impl Build<'_> {
                     column: path,
                     declared: param.ty.to_string(),
                     column_type: column_ty.to_string(),
+                    rule: "a parameter is of its column's type, since equality and order are \
+                           those of one type"
+                        .into(),
                 },
                 line,
             ));
@@ -1317,14 +1367,120 @@ impl Build<'_> {
         Ok(())
     }
 
+    /// Take the search `text`, `contains(path, $name)`, out of the where of the rows
+    /// at `at` (docs/adr/0194, the amendment of 2026-12-31, B1): the column is a
+    /// JSON object of no schema that is there, and the parameter one of at most
+    /// [`MOST_ASKED`] members, no deeper than its column's.
+    fn search(
+        &mut self,
+        at: OperatorId,
+        name: &str,
+        path: String,
+        text: &str,
+        line: Option<u32>,
+    ) -> Result<(), Located<ForgeError>> {
+        if let Some(first) = &self.search {
+            return Err(self.not_keyed(
+                name,
+                format!(
+                    "stands in `{text}`, and the parameter '{}' stands in `{}`: a view searches \
+                     the members of one JSON object of a row (the amendment of 2026-12-31, B1)",
+                    first.name, first.conjunct
+                ),
+                line,
+            ));
+        }
+        let scope = self.rows_scope();
+        let (Some(column_ty), Some(param)) = (
+            scope.type_of(&path),
+            self.view.params.iter().find(|param| param.name == name),
+        ) else {
+            return Err(self.not_keyed(
+                name,
+                format!(
+                    "stands in `{text}` against `{path}`, which is no column of a relation in scope"
+                ),
+                line,
+            ));
+        };
+        let mismatch = |rule: String| {
+            self.at(
+                ValidationError::ViewParameterTypeMismatch {
+                    view: self.view.name.clone(),
+                    parameter: name.to_string(),
+                    column: path.clone(),
+                    declared: param.ty.to_string(),
+                    column_type: column_ty.to_string(),
+                    rule,
+                },
+                line,
+            )
+        };
+        let (held, asked) = match (column_ty, &param.ty) {
+            (ValueType::JsonObject(held), ValueType::JsonObject(asked)) => {
+                (held.as_ref().clone(), asked.as_ref())
+            }
+            (ValueType::Optional { elem }, ValueType::JsonObject(_))
+                if matches!(elem.as_ref(), ValueType::JsonObject(_)) =>
+            {
+                return Err(self.not_keyed(
+                    name,
+                    format!(
+                        "stands in `{text}`, and `{path}` is a {column_ty}: whether a value that \
+                         is absent has every member of an empty object has two answers, so no \
+                         search (the amendment of 2026-12-31, B1)"
+                    ),
+                    line,
+                ));
+            }
+            _ => {
+                return Err(mismatch(
+                    "`contains` asks whether a JSON object of no schema has the members of \
+                     another"
+                        .into(),
+                ))
+            }
+        };
+        if asked.members.max > MOST_ASKED {
+            return Err(mismatch(format!(
+                "a read asks for at most {MOST_ASKED} members, each some descents of the index \
+                 the view keeps of them"
+            )));
+        }
+        if asked.depth.max > held.depth.max {
+            return Err(mismatch(
+                "a member asked for is compared whole, so one deeper than the column's is a \
+                 member of no row"
+                    .into(),
+            ));
+        }
+        let ty = param.ty.to_string();
+        let judged = self.judge(&scope, &path, Expected::Hint(InferredType::Unknown), line)?;
+        self.total(&judged, &path, line)?;
+        let column = self.expr(&judged, &path, None, line)?;
+        self.search = Some(Search {
+            name: name.to_string(),
+            column,
+            column_ty: held,
+            ty,
+            at,
+            conjunct: text.to_string(),
+            line,
+        });
+        Ok(())
+    }
+
     /// Check the page `page` of `query`, whose result is of `result` and holds up
     /// to `rows` rows (docs/adr/0194, D4): each order term names a column of the
     /// result; the record `after` declares exactly the seek key, the columns the
     /// order names and then those of the result's key it does not, each of its
     /// type in the result; and the page's record declares exactly `rows`, a list
     /// of the result's record at its bound, `total`, an unsigned integer that
-    /// holds `rows`, and `next`, an optional `after` record. The plan's page,
-    /// and the result's seek column: the first column of the seek key that no
+    /// holds `rows`, and `next`, an optional `after` record. A page of a view that
+    /// searches the members of a JSON object declares no `total`, which no index of
+    /// single members knows, and states how many rows a read looks at, and a page
+    /// of no other does (the amendment of 2026-12-31, B2). The plan's page, and
+    /// the result's seek column: the first column of the seek key that no
     /// lookup fixes, where one is.
     fn page(
         &self,
@@ -1343,6 +1499,32 @@ impl Build<'_> {
                 line,
             )
         };
+        match (&self.search, &page.examines) {
+            (Some(search), None) => {
+                return Err(mismatch(
+                    "examines",
+                    format!(
+                        "the view searches the members of a JSON object, `{}`, and its page \
+                         states no `examines`, the most rows a read looks at: a row looked at \
+                         may have some of the members and not the others (the amendment of \
+                         2026-12-31, B2)",
+                        search.conjunct
+                    ),
+                    page.line,
+                ))
+            }
+            (None, Some(_)) => {
+                return Err(mismatch(
+                    "examines",
+                    "the page states `examines`, the most rows a read looks at, and the view \
+                     searches the members of no JSON object by `contains(col, $p)`: every row a \
+                     read of it looks at is one it shows (the amendment of 2026-12-31, B2)"
+                        .into(),
+                    page.line,
+                ))
+            }
+            (Some(_), Some(_)) | (None, None) => {}
+        }
         let mut seek_key: Vec<String> = Vec::new();
         for key in &query.order {
             let name = key.expr.trim();
@@ -1411,18 +1593,36 @@ impl Build<'_> {
         });
         let next_fits = matches!(field_type(held, "next"), Some(ValueType::Optional { elem })
             if is_record(elem, after));
-        if held.fields.len() != 3 || !rows_fit || !total_fits || !next_fits {
+        let (fields, total) = match self.search {
+            None => (
+                3,
+                format!(", total, an unsigned integer that holds {most},"),
+            ),
+            Some(_) => (2, String::new()),
+        };
+        let counted = self.search.is_some() || total_fits;
+        if held.fields.len() != fields || !rows_fit || !counted || !next_fits {
             return Err(mismatch(
                 "type",
                 format!(
-                    "the record '{}' of a page declares {}, and a page is a record of three \
-                     fields: rows, a list<record:{}>{}, total, an unsigned integer that holds \
-                     {most}, and next, an optional<record:{}>",
+                    "the record '{}' of a page declares {}, and a page is a record of {} fields: \
+                     rows, a list<record:{}>{}{total} and next, an optional<record:{}>{}",
                     held.name,
                     field_names(held),
+                    if self.search.is_some() {
+                        "two"
+                    } else {
+                        "three"
+                    },
                     query.result.record,
                     query.result.bound,
-                    page.after
+                    page.after,
+                    if self.search.is_some() {
+                        "; the rows that have several members are counted by no index of single \
+                         members (the amendment of 2026-12-31, B2)"
+                    } else {
+                        ""
+                    }
                 ),
                 page.line,
             ));
@@ -1440,13 +1640,14 @@ impl Build<'_> {
                 after: page.after.clone(),
                 fixed: usize::from(self.lifted) + self.lookups.len(),
                 written: query.order.len(),
+                examines: page.examines.as_ref().map(PlanBound::of),
             },
             seek_column,
         ))
     }
 
-    /// The parameters of the plan of `query` (docs/adr/0194, D2): each lookup,
-    /// and each seek bound, whose column the result's seek column `seek` carries
+    /// The parameters of the plan of `query` (docs/adr/0194, D2): each lookup, the
+    /// search where there is one, and each seek bound, whose column the result's seek column `seek` carries
     /// unchanged.
     fn parameters(
         &self,
@@ -1467,6 +1668,16 @@ impl Build<'_> {
                 visible: None,
             })
             .collect();
+        parameters.extend(self.search.as_ref().map(|search| PlanParameter {
+            name: search.name.clone(),
+            ty: search.ty.clone(),
+            at: search.at,
+            column: search.column.clone(),
+            role: ParameterRole::Contains {
+                carried: carried_column(&search.name),
+            },
+            visible: None,
+        }));
         let fields = result_paths(&query.shape, &self.lookups);
         for bound in &self.seeks {
             let carries = seek.is_some_and(|seek| {
@@ -1616,6 +1827,20 @@ impl Build<'_> {
         group: &ViewGroup,
         result: &ScopedRecord,
     ) -> Result<(OperatorId, Vec<String>), Located<ForgeError>> {
+        // A row of a group is made of several, whose objects are of none of them
+        // (docs/adr/0194, the amendment of 2026-12-31, B1).
+        if let Some(search) = &self.search {
+            return Err(self.not_keyed(
+                &search.name,
+                format!(
+                    "stands in `{}`, and a <sce:group> follows it: a row of a group is made of \
+                     several rows, and the JSON object searched is of none but one of them (the \
+                     amendment of 2026-12-31, B1)",
+                    search.conjunct
+                ),
+                search.line,
+            ));
+        }
         let scope = self.rows_scope();
         let input_size = self.operators[input].size.clone();
         let input_key = self.own_key(input);
@@ -2166,6 +2391,17 @@ impl Build<'_> {
                 ty: lookup.ty.clone(),
             });
         }
+        // So is the column a search looks into, which is no key of the rows.
+        if let Some(search) = &self.search {
+            fields.push(PlanField {
+                name: carried_column(&search.name),
+                expr: search.column.clone(),
+            });
+            columns.push(PlanColumn {
+                name: carried_column(&search.name),
+                ty: ValueType::JsonObject(Box::new(search.column_ty.clone())).to_string(),
+            });
+        }
         for field in selected {
             let Some(place) = field_type(result, &field.name) else {
                 return Err(self.at(
@@ -2357,7 +2593,8 @@ fn equated_with(tree: &TypedExpr, right_key: &str, right_alias: &str) -> Option<
 
 /// The first JSON object of no schema `tree` compares with another, or reads a
 /// member of, its names those of `scope`, and what the expression does with it: an
-/// expression of a view does neither.
+/// expression of a view does neither, the conjunct a parameter's search is having
+/// been taken out of its where before.
 fn json_object_use(scope: &Scope, tree: &TypedExpr) -> Option<(HeldJsonObject, &'static str)> {
     let (value, used) = match &tree.kind {
         ExprKind::Binary {

@@ -22,12 +22,14 @@ use std::collections::BTreeMap;
 use crate::expr::{truth, Env, Expr, ExprError};
 use crate::float::ExactSum;
 use crate::lifted;
-use crate::page::{first_after, seek_terms};
+use crate::page::{first_after, looked_at, seek_terms};
 use crate::plan::{
-    Aggregate, Body, Input, Operator, OrderKey, Page, Plan, Query, Source, Viewer, Visibility,
+    Aggregate, Body, Input, Operator, OrderKey, Page, Parameter, Plan, Query, Source, Test, Viewer,
+    Visibility,
 };
 use crate::relations::{self, Derived};
 use crate::value::{compare, Value};
+use sce_json_text::object;
 
 /// The name a lifted plan's rows carry their viewer by (D6).
 pub const VIEWER: &str = "_viewer";
@@ -223,18 +225,10 @@ impl<'a> Evaluator<'a> {
             let mut relation = self.operator(query, operator, &done)?;
             if let Some(values) = values {
                 for parameter in query.parameters.iter().filter(|p| p.at == at) {
-                    let value = values.get(&parameter.name).ok_or_else(|| {
-                        EvalError(format!(
-                            "no value of the parameter {} is read",
-                            parameter.name
-                        ))
-                    })?;
-                    let cond = Expr::Binary {
-                        op: parameter.op,
-                        left: Box::new(parameter.column.clone()),
-                        right: Box::new(Expr::Literal {
-                            value: value.clone(),
-                        }),
+                    // A search selects no rows here: which rows a read looks at
+                    // is said of the rows it is made over (`paged`).
+                    let Some(cond) = compared(parameter, &parameter.column, values)? else {
+                        continue;
                     };
                     relation = relation
                         .iter()
@@ -313,20 +307,10 @@ impl<'a> Evaluator<'a> {
                 } else if arranged {
                     let mut rows = rows.clone();
                     for parameter in &query.parameters {
-                        let value = read.values.get(&parameter.name).ok_or_else(|| {
-                            EvalError(format!(
-                                "no value of the parameter {} is read",
-                                parameter.name
-                            ))
-                        })?;
-                        let cond = Expr::Binary {
-                            op: parameter.op,
-                            left: Box::new(Expr::name(&parameter.carried)),
-                            right: Box::new(Expr::Literal {
-                                value: value.clone(),
-                            }),
-                        };
-                        rows = kept(&rows, &cond)?;
+                        let column = Expr::name(&parameter.carried);
+                        if let Some(cond) = compared(parameter, &column, &read.values)? {
+                            rows = kept(&rows, &cond)?;
+                        }
                     }
                     rows
                 } else {
@@ -345,12 +329,7 @@ impl<'a> Evaluator<'a> {
             let Some(visible) = &parameter.visible else {
                 continue;
             };
-            let value = read.values.get(&parameter.name).ok_or_else(|| {
-                EvalError(format!(
-                    "no value of the parameter {} is read",
-                    parameter.name
-                ))
-            })?;
+            let value = value_of(parameter, &read.values)?;
             let derived = self.derived.get(&visible.relations).ok_or_else(|| {
                 EvalError(format!("the relations {} are not read", visible.relations))
             })?;
@@ -389,7 +368,11 @@ impl<'a> Evaluator<'a> {
     /// The page `read` of `rows`, a binding's rows in the order `by`: those
     /// whose seek key is after the key read, the first `min(limit, bound)` of
     /// them, the count of them all, and the seek key of the last row read where
-    /// a row follows it (docs/adr/0194, D4).
+    /// a row follows it (docs/adr/0194, D4). Where a parameter asks for members of
+    /// a JSON object, the rows after the key read that are looked at are those of
+    /// one list of [`searched`], up to `examines` of them, those with every
+    /// member asked for are shown, and the last row looked at is the one a row of
+    /// the list follows (the amendment of 2026-12-31, B2).
     fn paged(
         &self,
         query: &Query,
@@ -444,10 +427,30 @@ impl<'a> Evaluator<'a> {
             }
         };
         let asked = usize::try_from(read.limit.min(u64::from(page.bound))).unwrap_or(usize::MAX);
-        let taken = rows.len().saturating_sub(start).min(asked);
-        let shown = &rows[start..start + taken];
-        let next = match shown.last() {
-            Some(last) if start + taken < rows.len() => Value::Record(
+        let rest = &rows[start..];
+        let search = query
+            .parameters
+            .iter()
+            .find(|parameter| parameter.test == Test::Contains);
+        let (list, examines) = match (search, page.examines) {
+            (None, None) => (rest.iter().map(|row| (row, true)).collect(), usize::MAX),
+            (Some(search), Some(examines)) => (
+                searched(rest, search, &read.values)?,
+                usize::try_from(examines).unwrap_or(usize::MAX),
+            ),
+            _ => {
+                return Err(EvalError(format!(
+                    "{} searches the members of a JSON object and states no bound of the rows a \
+                     read looks at, or states one and searches none (docs/adr/0194, the \
+                     amendment of 2026-12-31, B2)",
+                    self.plan.view
+                )))
+            }
+        };
+        let shows: Vec<bool> = list.iter().map(|(_, shown)| *shown).collect();
+        let looked = looked_at(&shows, asked, examines);
+        let next = match list[..looked].last() {
+            Some((last, _)) if looked < list.len() => Value::Record(
                 after_fields
                     .iter()
                     .map(|(name, _)| {
@@ -464,9 +467,10 @@ impl<'a> Evaluator<'a> {
             (
                 "rows".to_string(),
                 Value::List(
-                    shown
+                    list[..looked]
                         .iter()
-                        .map(|row| record(&query.result_fields, row))
+                        .filter(|(_, shown)| *shown)
+                        .map(|(row, _)| record(&query.result_fields, row))
                         .collect(),
                 ),
             ),
@@ -686,6 +690,84 @@ impl<'a> Evaluator<'a> {
             other => Err(EvalError(format!("the position {other:?} is no integer"))),
         }
     }
+}
+
+/// The value read of `parameter`.
+fn value_of<'v>(
+    parameter: &Parameter,
+    values: &'v BTreeMap<String, Value>,
+) -> Result<&'v Value, EvalError> {
+    values.get(&parameter.name).ok_or_else(|| {
+        EvalError(format!(
+            "no value of the parameter {} is read",
+            parameter.name
+        ))
+    })
+}
+
+/// The condition `parameter` puts on the column `column` with its value of
+/// `values` in place, or `None` where it is a search.
+fn compared(
+    parameter: &Parameter,
+    column: &Expr,
+    values: &BTreeMap<String, Value>,
+) -> Result<Option<Expr>, EvalError> {
+    let value = value_of(parameter, values)?;
+    Ok(match parameter.test {
+        Test::Compared(op) => Some(Expr::Binary {
+            op,
+            left: Box::new(column.clone()),
+            right: Box::new(Expr::Literal {
+                value: value.clone(),
+            }),
+        }),
+        Test::Contains => None,
+    })
+}
+
+/// The list of `rows` a read that asks `search` looks at, each with whether it is
+/// shown, which is whether its object has every member asked for (docs/adr/0194,
+/// the amendment of 2026-12-31, B2): of the lists of the rows that have one member
+/// asked for, the shortest, and of two as short the one whose member is named
+/// first; and every row where no member is asked for.
+fn searched<'r>(
+    rows: &'r [Env],
+    search: &Parameter,
+    values: &BTreeMap<String, Value>,
+) -> Result<Vec<(&'r Env, bool)>, EvalError> {
+    let text = |value: &Value| match value {
+        Value::Text(text) => Ok(text.clone()),
+        other => Err(EvalError(format!(
+            "the parameter {} is searched for by {other:?}, which is no JSON object",
+            search.name
+        ))),
+    };
+    let asked = text(value_of(search, values)?)?;
+    let held = rows
+        .iter()
+        .map(|row| match row.get(&search.carried) {
+            Some(object) => Ok((row, text(object)?)),
+            None => Err(EvalError(format!(
+                "a row carries no column {}",
+                search.carried
+            ))),
+        })
+        .collect::<Result<Vec<(&Env, String)>, EvalError>>()?;
+    // The members stand in the order of their names, and the first of several
+    // lists as short is the one kept.
+    let shortest = object::members(&asked)
+        .map(|(name, value)| {
+            let one = format!("{{{name}:{value}}}");
+            held.iter()
+                .filter(|(_, object)| object::contains(object, &one))
+                .collect::<Vec<_>>()
+        })
+        .min_by_key(Vec::len)
+        .unwrap_or_else(|| held.iter().collect());
+    Ok(shortest
+        .into_iter()
+        .map(|(row, object)| (*row, object::contains(object, &asked)))
+        .collect())
 }
 
 /// The rows of `rows` `cond` holds of, in their order.

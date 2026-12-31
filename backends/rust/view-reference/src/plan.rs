@@ -65,21 +65,32 @@ pub struct Query {
     pub page: Option<Page>,
 }
 
+/// What a parameter asks of its column (docs/adr/0194, D2; the amendment of
+/// 2026-12-31, B1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Test {
+    /// The column, on the left, stands in the operator to the value: `Eq` for a
+    /// lookup, and `Lt`, `Le`, `Gt` or `Ge` for a seek bound.
+    Compared(BinaryOp),
+    /// The column, a JSON object of no schema, has every member of the value.
+    Contains,
+}
+
 /// A parameter of a view (docs/adr/0194, D2 and D3): the query with its value in
-/// place selects, after the operator `at`, the rows whose `column` stands in
-/// `op` to the value, the column on the left; the plan the build makes keeps
-/// every value at once, the column carried into the result as `carried`.
+/// place selects, after the operator `at`, the rows whose `column` passes
+/// `test` with the value; the plan the build makes keeps every value at once,
+/// the column carried into the result as `carried`.
 #[derive(Debug, Clone)]
 pub struct Parameter {
     pub name: String,
-    /// The type of its value, its column's.
+    /// The type of its value: its column's, or, of a search, one of a JSON object
+    /// too.
     pub ty: Type,
     pub at: usize,
     pub column: Expr,
-    /// `Eq` for a lookup, and `Lt`, `Le`, `Gt` or `Ge` for a seek bound.
-    pub op: BinaryOp,
-    /// The column of the result that holds `column`: a lookup's carried column,
-    /// and the seek column a seek bound bounds.
+    pub test: Test,
+    /// The column of the result that holds `column`: the carried column of a
+    /// lookup or of a search, and the seek column a seek bound bounds.
     pub carried: String,
     /// The relation a viewer must stand in to the value it names, where one is
     /// stated.
@@ -109,6 +120,9 @@ pub struct Page {
     pub fixed: usize,
     pub written: usize,
     pub bound: u32,
+    /// The most rows a read looks at, of a view a parameter of which asks for the
+    /// members of a JSON object (the amendment of 2026-12-31, B2).
+    pub examines: Option<u32>,
 }
 
 /// An input table of a query.

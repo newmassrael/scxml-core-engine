@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An entry of an environment, with the labels whoever put it chose: a JSON object of a shape no schema declares (docs/adr/0194, the amendment of 2026-12-31, B1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="entry"
+       sce:event-name="entries.entry">
+  <datamodel>
+    <data id="environment" sce:type="uint64" sce:direction="in"/>
+    <data id="at" sce:type="uint64" sce:direction="in"/>
+    <data id="labels" sce:type="json_object[256, depth 3, members 6]" sce:direction="in"/>
+  </datamodel>
+</scxml>

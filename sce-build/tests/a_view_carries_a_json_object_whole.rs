@@ -215,9 +215,10 @@ fn a_view_compares_no_json_object_and_reads_no_member_of_one() {
     }
 }
 
-/// A parameter is of no such type, and none is compared with a column of one.
+/// No parameter is compared with a column of the type: one asks for members of it by
+/// `contains(col, $p)` (docs/adr/0194, the amendment of 2026-12-31).
 #[test]
-fn a_parameter_of_a_view_is_no_json_object() {
+fn a_parameter_is_compared_with_no_json_object() {
     let table = r#"  <sce:table name="assets""#;
     let of = |ty: &str| {
         changed(

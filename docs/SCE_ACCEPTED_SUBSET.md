@@ -888,16 +888,28 @@ unchanged by the projection. A view with parameters declares, after its result, 
 the order names and then the result key's columns it does not, each of its type in the
 result, and `type` a record of exactly `rows`, a list of the result's record at its bound,
 `total`, an unsigned integer that holds the result's rows, and `next`, an optional
-`after` record; the order then names only columns of the result. The build takes each
+`after` record; the order then names only columns of the result.
+A third form of conjunct, `contains(col, $p)` (the amendment of 2026-12-31, B1), keeps
+the rows whose JSON object `col`, a `json_object` of a relation in scope that is never
+absent, has every member of `$p` at its first level, by name and by canonical text: `{}`
+keeps every row. `$p` is a `json_object` of at most 8 members and no deeper than its
+column's, a view has one such conjunct, and no `<sce:group>` follows it. The page of such
+a view states `examines="N"` (or `name=N`), the most rows a read looks at, and its record
+declares `rows` and `next` and no `total`: a page may be short of rows, or hold none, and
+still have a `next`, and an absent `next` alone ends a walk (B2). Such a view is read,
+planned and answered by `sce-codegen view eval`, and its circuit is refused by name on
+Rust until its index of members is built (B7). The build takes each
 conjunct that names a parameter out of its where, carries a lookup's column through
 every operator after it as the column `_param_<name>` (a group holding it in its `by`),
 begins the order and the result's key with those columns after the viewer, and ends the
 plan of a view read by pages at its order, uncut. It refuses a parameter no expression
 names (`view/parameter-unused`); a parameter that stands in no top-level conjunct, in
 two, in a bound of another column than the seek column or of a column that may be
-absent, or in a document of relations (`view/parameter-not-keyed`); a parameter of another type than its column
-(`view/parameter-type-mismatch`); parameters with no page, and a page or an `after`
-record of another shape (`view/page-mismatch`); a page of a view that states no order
+absent, in a second `contains` or one of a column that may be absent or before a
+`<sce:group>`, or in a document of relations (`view/parameter-not-keyed`); a parameter of
+another type than its column takes (`view/parameter-type-mismatch`); parameters with no
+page, a page or an `after` record of another shape, and an `examines` without a
+`contains` or a `contains` without one (`view/page-mismatch`); a page of a view that states no order
 (`view/bound-without-order`); and a view that reads a view with parameters as a table
 (`view/parameterized-view-read`). A parameter of a view with a viewer may hold one
 `<sce:visible relations relation>` (the amendment of 2026-12-27, A4), of a relation of the

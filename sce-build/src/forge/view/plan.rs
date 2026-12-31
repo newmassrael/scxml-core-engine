@@ -467,6 +467,11 @@ pub enum ParameterRole {
     /// `col OP $p`, read with the column on the left: a bound of the result's
     /// seek column `seek`, which carries the column unchanged (D2).
     Seek { op: SeekOp, seek: String },
+    /// `contains(col, $p)`: a search of the rows whose JSON object has every
+    /// member of the parameter's. Every operator after `at` carries the column,
+    /// the projection as the column `carried`, and it is no key of the order,
+    /// which a page is sought in without it (the amendment of 2026-12-31, B1).
+    Contains { carried: String },
 }
 
 /// The comparison of a seek bound, the column on its left.
@@ -496,13 +501,17 @@ impl SeekOp {
 /// The order's first `fixed` keys are those a binding fixes, the viewer and the
 /// parameter columns; the `written` keys the document writes follow, and then
 /// the result key's columns the order does not name, which make it total. The
-/// seek key is every key after the fixed ones.
+/// seek key is every key after the fixed ones. `examines` is the most rows a read
+/// looks at, of a view that searches the members of a JSON object and of no other
+/// (the amendment of 2026-12-31, B2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanPage {
     pub record: String,
     pub after: String,
     pub fixed: usize,
     pub written: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub examines: Option<PlanBound>,
 }
 
 /// The parameter `expr` names, `$name`, where it names one (docs/adr/0194, D1):
@@ -730,6 +739,23 @@ pub enum PlanDefect {
     )]
     LookupNotCarried { name: String, at: OperatorId },
     #[error(
+        "operator {at} does not carry the column whose members the parameter '{name}' asks for, \
+         which every operator after its selection carries from one row to one row, so no group \
+         does (docs/adr/0194, the amendment of 2026-12-31, B1)"
+    )]
+    SearchNotCarried { name: String, at: OperatorId },
+    #[error(
+        "the parameter '{name}' is a second one that asks for the members of a JSON object \
+         (docs/adr/0194, the amendment of 2026-12-31, B1)"
+    )]
+    SecondSearch { name: String },
+    #[error(
+        "the page states a bound of the rows a read looks at and no parameter asks for the \
+         members of a JSON object, or one does and the page states none (docs/adr/0194, the \
+         amendment of 2026-12-31, B2)"
+    )]
+    SearchWithoutItsBound,
+    #[error(
         "the order or the result's key does not have the column the parameter '{name}' looks up \
          in its place after the viewer (docs/adr/0194, D3)"
     )]
@@ -872,7 +898,10 @@ impl QueryPlan {
     /// the plan names one; every operator after a lookup's selection carries its
     /// column, by the reference evaluator's rule (`sce_view_reference::page`,
     /// proved by Verus), and the order and the result's key have it after the
-    /// viewer, the lookups in the order they are declared; and a page's seek key
+    /// viewer, the lookups in the order they are declared; every operator after a
+    /// search's selection carries its column too, from one row to one row, and the
+    /// page states how many rows a read looks at where there is a search and not
+    /// otherwise (the amendment of 2026-12-31, B1 and B2); and a page's seek key
     /// is the order's keys after those a binding fixes.
     fn verify_parameters(&self, order: &[PlanOrderKey]) -> Result<(), PlanDefect> {
         let named = |place: String, expr: &PlanExpr| match parameter_named(&expr.tree) {
@@ -904,39 +933,17 @@ impl QueryPlan {
             .iter()
             .filter_map(|parameter| match &parameter.role {
                 ParameterRole::Lookup { carried } => Some((parameter, carried)),
-                ParameterRole::Seek { .. } => None,
+                ParameterRole::Seek { .. } | ParameterRole::Contains { .. } => None,
             })
             .collect();
+        self.verify_search()?;
         for (place, (parameter, carried)) in lookups.iter().enumerate() {
-            let column = &parameter.column.tree;
-            for (at, operator) in self
-                .operators
-                .iter()
-                .enumerate()
-                .take(self.output + 1)
-                .skip(parameter.at + 1)
-            {
-                let carry = match &operator.op {
-                    Operator::Select { fields, .. } => Carry::Select {
-                        gives: fields
-                            .iter()
-                            .any(|field| field.name == **carried && field.expr.tree == *column),
-                    },
-                    Operator::Group { by, outputs, .. } => Carry::Group {
-                        holds: by.iter().any(|key| key.tree == *column),
-                        gives: outputs.iter().any(|output| {
-                            matches!(output, PlanAggregate::Field(field)
-                                if field.name == **carried && field.expr.tree == *column)
-                        }),
-                    },
-                    _ => Carry::Keeps,
-                };
-                if !passes(carry) {
-                    return Err(PlanDefect::LookupNotCarried {
-                        name: parameter.name.clone(),
-                        at,
-                    });
-                }
+            let holds = |by: &[PlanExpr]| by.iter().any(|key| key.tree == parameter.column.tree);
+            if let Some(at) = self.not_carried(parameter, carried, holds) {
+                return Err(PlanDefect::LookupNotCarried {
+                    name: parameter.name.clone(),
+                    at,
+                });
             }
             let keyed = order
                 .get(viewer + place)
@@ -952,6 +959,75 @@ impl QueryPlan {
             if page.fixed != viewer + lookups.len() || page.fixed + page.written > order.len() {
                 return Err(PlanDefect::SeekKeyNotOfTheOrder);
             }
+        }
+        Ok(())
+    }
+
+    /// The first operator after the selection of `parameter` that does not carry its
+    /// column into the result as `carried`, where one does not, by the reference
+    /// evaluator's rule; a group carries it where `holds` says so of its by.
+    fn not_carried(
+        &self,
+        parameter: &PlanParameter,
+        carried: &str,
+        holds: impl Fn(&[PlanExpr]) -> bool,
+    ) -> Option<OperatorId> {
+        let gives =
+            |field: &PlanField| field.name == carried && field.expr.tree == parameter.column.tree;
+        (parameter.at + 1..=self.output).find(|at| {
+            let carry = match &self.operators[*at].op {
+                Operator::Select { fields, .. } => Carry::Select {
+                    gives: fields.iter().any(gives),
+                },
+                Operator::Group { by, outputs, .. } => Carry::Group {
+                    holds: holds(by),
+                    gives: outputs.iter().any(
+                        |output| matches!(output, PlanAggregate::Field(field) if gives(field)),
+                    ),
+                },
+                Operator::Scan { .. }
+                | Operator::Filter { .. }
+                | Operator::Join { .. }
+                | Operator::Where { .. }
+                | Operator::Order { .. }
+                | Operator::Cut { .. } => Carry::Keeps,
+            };
+            !passes(carry)
+        })
+    }
+
+    /// The rule of a search of the members of a JSON object (docs/adr/0194, the
+    /// amendment of 2026-12-31, B1 and B2): there is one at most, its column is
+    /// carried from one row to one row, and the page states the rows a read looks
+    /// at exactly where there is one.
+    fn verify_search(&self) -> Result<(), PlanDefect> {
+        let mut searches = self
+            .parameters
+            .iter()
+            .filter_map(|parameter| match &parameter.role {
+                ParameterRole::Contains { carried } => Some((parameter, carried)),
+                ParameterRole::Lookup { .. } | ParameterRole::Seek { .. } => None,
+            });
+        let search = searches.next();
+        if let Some((second, _)) = searches.next() {
+            return Err(PlanDefect::SecondSearch {
+                name: second.name.clone(),
+            });
+        }
+        if let Some((parameter, carried)) = search {
+            if let Some(at) = self.not_carried(parameter, carried, |_| false) {
+                return Err(PlanDefect::SearchNotCarried {
+                    name: parameter.name.clone(),
+                    at,
+                });
+            }
+        }
+        let bounded = self
+            .page
+            .as_ref()
+            .is_some_and(|page| page.examines.is_some());
+        if bounded != search.is_some() {
+            return Err(PlanDefect::SearchWithoutItsBound);
         }
         Ok(())
     }

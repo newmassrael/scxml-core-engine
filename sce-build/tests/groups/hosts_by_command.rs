@@ -51,6 +51,8 @@ mod a_machine_reads_the_values_its_deployment_supplies;
 mod a_machine_waiting_on_another_session_has_no_save_api;
 #[path = "../a_page_is_a_seek_in_the_total_order.rs"]
 mod a_page_is_a_seek_in_the_total_order;
+#[path = "../a_page_is_sought_by_the_members_of_a_json_object.rs"]
+mod a_page_is_sought_by_the_members_of_a_json_object;
 #[path = "../a_person_is_revoked_by_the_write_that_says_so.rs"]
 mod a_person_is_revoked_by_the_write_that_says_so;
 #[path = "../a_seam_has_the_contract_module_tlc_explores.rs"]

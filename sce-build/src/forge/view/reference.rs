@@ -443,24 +443,27 @@ fn query(query: &QueryPlan, records: &Records) -> Result<reference::Query, Strin
         .parameters
         .iter()
         .map(|parameter| {
-            let (op, carried) = match &parameter.role {
-                ParameterRole::Lookup { carried } => (BinaryOp::Eq, carried.clone()),
+            let (test, carried) = match &parameter.role {
+                ParameterRole::Lookup { carried } => {
+                    (reference::Test::Compared(BinaryOp::Eq), carried.clone())
+                }
                 ParameterRole::Seek { op, seek } => (
-                    match op {
+                    reference::Test::Compared(match op {
                         SeekOp::Lt => BinaryOp::Lt,
                         SeekOp::Le => BinaryOp::Le,
                         SeekOp::Gt => BinaryOp::Gt,
                         SeekOp::Ge => BinaryOp::Ge,
-                    },
+                    }),
                     seek.clone(),
                 ),
+                ParameterRole::Contains { carried } => (reference::Test::Contains, carried.clone()),
             };
             Ok(reference::Parameter {
                 name: parameter.name.clone(),
                 ty: Type::parse(&parameter.ty)?,
                 at: parameter.at,
                 column: tree(&parameter.column),
-                op,
+                test,
                 carried,
                 visible: parameter
                     .visible
@@ -479,6 +482,7 @@ fn query(query: &QueryPlan, records: &Records) -> Result<reference::Query, Strin
         fixed: page.fixed,
         written: page.written,
         bound: query.result.bound.max,
+        examines: page.examines.as_ref().map(|bound| bound.max),
     });
     Ok(reference::Query {
         lifted: query.lifted,

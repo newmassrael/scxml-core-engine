@@ -6066,10 +6066,11 @@ fn read_param_visible(
     }))
 }
 
-/// The `<sce:page type after>` of a view (docs/adr/0194, D4), written after its
-/// result `result`: the record a page is and the record of a seek key, each a
-/// record of an imported event schema. What each record declares is held to
-/// the result where the plan is made.
+/// The `<sce:page type after examines>` of a view (docs/adr/0194, D4), written
+/// after its result `result`: the record a page is and the record of a seek key,
+/// each a record of an imported event schema, and the most rows a read looks at.
+/// What each record declares is held to the result, and where `examines` stands
+/// to the view's search, where the plan is made.
 fn read_view_page(
     node: &roxmltree::Node,
     result: &roxmltree::Node,
@@ -6106,9 +6107,25 @@ fn read_view_page(
             )),
         }
     };
+    let examines = match node.attribute("examines") {
+        None => None,
+        Some(text) => Some(read_view_bound(text).ok_or_else(|| {
+            located(
+                node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: ELEMENT.into(),
+                    attr: "examines".into(),
+                    value: text.into(),
+                    rule: VIEW_BOUND_RULE.into(),
+                },
+            )
+        })?),
+    };
     Ok(ViewPage {
         record: record("type")?,
         after: record("after")?,
+        examines,
         line: Some(row_of(node)),
     })
 }
@@ -6571,9 +6588,7 @@ fn read_view_nest(
                 element: ELEMENT.into(),
                 attr: "bound".into(),
                 value: bound_text,
-                rule: "a bound is a count from 1 to 4294967295, or name=count, a count a build \
-                       may move by its name (docs/adr/0050)"
-                    .into(),
+                rule: VIEW_BOUND_RULE.into(),
             },
         ));
     };
@@ -6685,9 +6700,7 @@ fn read_view_result(node: &roxmltree::Node, doc: &str) -> Result<ViewResult, Loc
                 element: ELEMENT.into(),
                 attr: "bound".into(),
                 value: bound_text,
-                rule: "a bound is a count from 1 to 4294967295, or name=count, a count a build \
-                       may move by its name (docs/adr/0050)"
-                    .into(),
+                rule: VIEW_BOUND_RULE.into(),
             },
         ));
     };
@@ -6698,6 +6711,11 @@ fn read_view_result(node: &roxmltree::Node, doc: &str) -> Result<ViewResult, Loc
         line: Some(row_of(node)),
     })
 }
+
+/// What a bound of a view document is written as.
+const VIEW_BOUND_RULE: &str =
+    "a bound is a count from 1 to 4294967295, or name=count, a count a build may move by its name \
+     (docs/adr/0050)";
 
 /// A bound as a type's bracket spells it, without the bracket: `N` or
 /// `name=N`, `N` above 0, the number a build gives the name in its place.

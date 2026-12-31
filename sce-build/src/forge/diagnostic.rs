@@ -23054,7 +23054,7 @@ mod tests {
                         .into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:d067c8e15bb95ee2","code":"view/parameter-not-keyed","stage":"validation","spec":"ADR 0194 D2","message":"view 'resource_events': the parameter 'until' stands in `e.row.at + $until`, which is neither a lookup nor a seek bound: a parameter stands once, in a top-level conjunct of a <sce:where>, as a lookup `col === $p` or as a seek bound `col < $p` (or <=, >, >=) on the result's seek column, so every read is a lookup and a seek in the arrangement the plan keeps (docs/adr/0194, D2)"}"#,
+                r#"{"v":1,"id":"fnv1a:d067c8e15bb95ee2","code":"view/parameter-not-keyed","stage":"validation","spec":"ADR 0194 D2","message":"view 'resource_events': the parameter 'until' stands in `e.row.at + $until`, which is neither a lookup nor a seek bound: a parameter stands once, in a top-level conjunct of a <sce:where>, as a lookup `col === $p`, as a seek bound `col < $p` (or <=, >, >=) on the result's seek column, or as a search `contains(col, $p)` of a JSON object's members, so every read is answered from the arrangement the plan keeps (docs/adr/0194, D2)"}"#,
             ),
             (
                 "forge/view-parameter-type-mismatch",
@@ -23064,6 +23064,9 @@ mod tests {
                     column: "e.row.at".into(),
                     declared: "uint32".into(),
                     column_type: "uint64".into(),
+                    rule: "a parameter is of its column's type, since equality and order are \
+                           those of one type"
+                        .into(),
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:737b375117f95b27","code":"view/parameter-type-mismatch","stage":"validation","spec":"ADR 0194 D2","message":"view 'resource_events': the parameter 'until' is uint32, and the column `e.row.at` it stands against is uint64: a parameter is of its column's type, since equality and order are those of one type (docs/adr/0194, D2)"}"#,

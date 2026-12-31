@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, the amendment of 2026-12-31, B1: the entries of one environment that have every label asked for, newest first, read by pages. The first conjunct is a lookup, the second a search of the members of a JSON object. A read looks at no more than entries_examined rows, so a page may be short of rows and have a next. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="labelled_entries">
+  <sce:import kind="event-schema" src="entry.scxml" as="Entry"/>
+  <sce:import kind="event-schema" src="entry_line.scxml" as="EntryLine"/>
+  <sce:import kind="event-schema" src="entry_after.scxml" as="EntryAfter"/>
+  <sce:import kind="event-schema" src="entry_page.scxml" as="EntryPage"/>
+  <sce:param name="environment" type="uint64"/>
+  <sce:param name="labels" type="json_object[128, depth 3, members 8]"/>
+  <sce:table name="entries" type="map&lt;uint64, record:Entry&gt;[entries_max=100000]" public="true"/>
+  <sce:query>
+    <sce:from table="entries" as="e"/>
+    <sce:where cond="e.row.environment === $environment &amp;&amp; contains(e.row.labels, $labels)"/>
+    <sce:select>
+      <sce:field name="id" expr="e.key"/>
+      <sce:field name="at" expr="e.row.at"/>
+      <sce:field name="labels" expr="e.row.labels"/>
+    </sce:select>
+    <sce:order by="at desc"/>
+  </sce:query>
+  <sce:result type="record:EntryLine" key="id" bound="entry_page=3"/>
+  <sce:page type="record:EntryPage" after="record:EntryAfter" examines="entries_examined=2"/>
+</scxml>

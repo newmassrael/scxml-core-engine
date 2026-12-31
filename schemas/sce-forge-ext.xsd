@@ -1663,11 +1663,14 @@
 
   <!-- docs/adr/0194, D4: a view read by pages names the record a page is and
        the record of the seek key a page is read after. A view's parameters
-       are the global `param` below, of `name` and `type` (D1). -->
+       are the global `param` below, of `name` and `type` (D1). A view
+       searched by the members of a JSON object states in `examines` the most
+       rows a read looks at (the amendment of 2026-12-31, B2). -->
   <xs:element name="page">
     <xs:complexType>
       <xs:attribute name="type" type="xs:string"/>
       <xs:attribute name="after" type="xs:string"/>
+      <xs:attribute name="examines" type="xs:string"/>
     </xs:complexType>
   </xs:element>
 
