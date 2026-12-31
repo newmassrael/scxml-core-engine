@@ -5,7 +5,8 @@
 //! (SCE_FORGE.md §4.6.1, docs/adr/0101): one definite-length map whose keys
 //! are small unsigned integers and whose values are values of the language,
 //! each in its one form: an integer, a float, `bool`, a text or byte string,
-//! an array, a map keyed by text, and a union's map of one entry.
+//! an array, a map keyed by text, a union's map of one entry, and a decimal's
+//! decimal fraction (docs/adr/0162, D8).
 //!
 //! A generated codec calls these; it spells no CBOR of its own. Written here
 //! once, beside [`SceCursor`] and [`SceSink`], rather than per codec — the
@@ -26,6 +27,7 @@
 //! outside its type is [`CodecError::CborOutOfRange`].
 
 use crate::codec::{text_of, CodecError, SceCursor, SceSink};
+use crate::portable::decimal::Decimal;
 
 /// Major type 0, an unsigned integer.
 pub const MAJOR_UNSIGNED: u8 = 0;
@@ -39,8 +41,19 @@ pub const MAJOR_TEXT: u8 = 3;
 pub const MAJOR_ARRAY: u8 = 4;
 /// Major type 5, a map.
 pub const MAJOR_MAP: u8 = 5;
+/// Major type 6, a tag over the one item that follows it. The profile takes
+/// three of them, where a decimal stands (docs/adr/0162, D8).
+pub const MAJOR_TAG: u8 = 6;
 /// Major type 7, simple values (`false` = 20, `true` = 21) and floats.
 pub const MAJOR_SIMPLE: u8 = 7;
+
+/// Tag 2, a bignum of zero or more over the bytes of its value, and tag 3, the
+/// bignum `-1 - n` over the bytes of `n` (RFC 8949 §3.4.3).
+const TAG_BIGNUM: u64 = 2;
+const TAG_NEGATIVE_BIGNUM: u64 = 3;
+/// Tag 4, a decimal fraction: the array of an exponent and a mantissa whose
+/// value is `mantissa * 10^exponent` (RFC 8949 §3.4.4).
+const TAG_DECIMAL_FRACTION: u64 = 4;
 
 /// The additional information of a half, a single and a double precision
 /// float under major type 7 (RFC 8949 §3.3).
@@ -212,6 +225,49 @@ pub fn write_null<S: SceSink + ?Sized>(w: &mut S) -> Result<(), S::Error> {
     w.write_u8(NULL)
 }
 
+/// Write a decimal as the decimal fraction `4([-S, c])`, `c` its coefficient
+/// (docs/adr/0162, D8): the exponent is the type's, so a value has one encoding.
+pub fn write_decimal<S: SceSink + ?Sized, D: Decimal>(w: &mut S, value: D) -> Result<(), S::Error> {
+    write_decimal_fraction(w, value.coefficient(), D::SCALE)
+}
+
+/// Write the decimal of coefficient `coefficient` at `scale`, for a writer
+/// that holds its type as numbers: [`write_decimal`]'s form.
+pub fn write_decimal_fraction<S: SceSink + ?Sized>(
+    w: &mut S,
+    coefficient: i128,
+    scale: u8,
+) -> Result<(), S::Error> {
+    write_head(w, MAJOR_TAG, TAG_DECIMAL_FRACTION)?;
+    write_array_head(w, 2)?;
+    write_int(w, -i64::from(scale))?;
+    write_wide_int(w, coefficient)
+}
+
+/// Write an integer of 128 bits in preferred serialization (RFC 8949 §3.4.3 and
+/// §4.1): major type 0 or 1 where a 64-bit argument holds it, and past that a
+/// bignum of no leading zero byte.
+fn write_wide_int<S: SceSink + ?Sized>(w: &mut S, value: i128) -> Result<(), S::Error> {
+    // `-1 - value` below zero, which is `!value` and is never negative there.
+    let (major, tag, argument) = if value < 0 {
+        (MAJOR_NEGATIVE, TAG_NEGATIVE_BIGNUM, (!value).unsigned_abs())
+    } else {
+        (MAJOR_UNSIGNED, TAG_BIGNUM, value.unsigned_abs())
+    };
+    if let Ok(argument) = u64::try_from(argument) {
+        return write_head(w, major, argument);
+    }
+    write_head(w, MAJOR_TAG, tag)?;
+    let bytes = argument.to_be_bytes();
+    write_bytes(w, without_leading_zeros(&bytes))
+}
+
+/// `bytes`, a number's big-endian bytes, from its first byte that is not zero.
+fn without_leading_zeros(bytes: &[u8]) -> &[u8] {
+    let zeros = bytes.iter().take_while(|byte| **byte == 0).count();
+    bytes.get(zeros..).unwrap_or_default()
+}
+
 // ── Reading ─────────────────────────────────────────────────────────────
 
 fn read_u8(c: &mut SceCursor<'_>) -> Result<u8, CodecError> {
@@ -372,6 +428,91 @@ pub fn read_bool(c: &mut SceCursor<'_>) -> Result<bool, CodecError> {
     }
 }
 
+/// Read a decimal of the type `D`: any decimal fraction whose value is a value
+/// of the type (docs/adr/0162, D8), refused as [`read_decimal_fraction`] says.
+pub fn read_decimal<D: Decimal>(c: &mut SceCursor<'_>) -> Result<D, CodecError> {
+    let coefficient = read_decimal_fraction(c, D::PRECISION, D::SCALE)?;
+    D::from_coefficient(coefficient).ok_or(CodecError::CborOutOfRange)
+}
+
+/// Read a decimal of `precision` digits at `scale` as its coefficient, for a
+/// reader that holds the type as numbers: tag 4 over the array of an integer
+/// exponent and a mantissa that is an integer or a bignum, whatever exponent
+/// the sender chose, since `m * 10^e` is then the same number.
+///
+/// Another item, another tag or an array of another count is
+/// [`CodecError::CborWrongType`]. A value with more fraction digits than
+/// `scale` or more digits than `precision`, and a mantissa past 128 bits in
+/// two's complement, is [`CodecError::CborOutOfRange`]: nothing is rounded.
+pub fn read_decimal_fraction(
+    c: &mut SceCursor<'_>,
+    precision: u8,
+    scale: u8,
+) -> Result<i128, CodecError> {
+    if expect(c, MAJOR_TAG)? != TAG_DECIMAL_FRACTION || read_array_len(c)? != 2 {
+        return Err(CodecError::CborWrongType);
+    }
+    let head = read_item_head(c)?;
+    let exponent = plain_int(&head).ok_or(CodecError::CborWrongType)?;
+    let mantissa = read_wide_int(c)?;
+    coefficient_at(mantissa, exponent, scale)
+        .filter(|coefficient| {
+            10u128
+                .checked_pow(u32::from(precision))
+                .is_some_and(|past| coefficient.unsigned_abs() < past)
+        })
+        .ok_or(CodecError::CborOutOfRange)
+}
+
+/// The integer a head of major type 0 or 1 is, or `None` for another item.
+fn plain_int(head: &Head) -> Option<i128> {
+    match head.major {
+        MAJOR_UNSIGNED => Some(i128::from(head.argument)),
+        MAJOR_NEGATIVE => Some(-1 - i128::from(head.argument)),
+        _ => None,
+    }
+}
+
+/// Read an integer of either sign, plain or a bignum, that 128 bits hold. A
+/// bignum's leading zero bytes say nothing (RFC 8949 §3.4.3), so its value and
+/// not its length is judged, and no more of it is held than the value's width.
+fn read_wide_int(c: &mut SceCursor<'_>) -> Result<i128, CodecError> {
+    let head = read_item_head(c)?;
+    if let Some(value) = plain_int(&head) {
+        return Ok(value);
+    }
+    let negative = match (head.major, head.argument) {
+        (MAJOR_TAG, TAG_BIGNUM) => false,
+        (MAJOR_TAG, TAG_NEGATIVE_BIGNUM) => true,
+        _ => return Err(CodecError::CborWrongType),
+    };
+    let bytes = without_leading_zeros(read_bytes(c, None)?);
+    if bytes.len() > size_of::<i128>() {
+        return Err(CodecError::CborOutOfRange);
+    }
+    let argument = bytes.iter().fold(0u128, |n, b| (n << 8) | u128::from(*b));
+    i128::try_from(argument)
+        .map(|n| if negative { -1 - n } else { n })
+        .map_err(|_| CodecError::CborOutOfRange)
+}
+
+/// The coefficient of `mantissa * 10^exponent` at `scale`, or `None` where the
+/// number has more fraction digits than `scale` or passes 128 bits. A zero is
+/// zero whatever its exponent.
+fn coefficient_at(mantissa: i128, exponent: i128, scale: u8) -> Option<i128> {
+    if mantissa == 0 {
+        return Some(0);
+    }
+    // An exponent is a 64-bit argument, so the sum passes no 128-bit one.
+    let shift = exponent + i128::from(scale);
+    let power = 10i128.checked_pow(u32::try_from(shift.unsigned_abs()).ok()?)?;
+    if shift >= 0 {
+        mantissa.checked_mul(power)
+    } else {
+        (mantissa % power == 0).then(|| mantissa / power)
+    }
+}
+
 fn read_payload<'a>(c: &mut SceCursor<'a>, len: u64) -> Result<&'a [u8], CodecError> {
     let len = usize::try_from(len).map_err(|_| CodecError::NeedMoreBytes)?;
     let bytes = c.peek_slice(len)?;
@@ -499,7 +640,7 @@ fn skip_at(c: &mut SceCursor<'_>, depth: u32) -> Result<(), CodecError> {
             Ok(())
         }
         // A tag: its one enclosed item follows.
-        6 => skip_at(c, depth + 1),
+        MAJOR_TAG => skip_at(c, depth + 1),
         _ => Err(CodecError::CborMalformed),
     }
 }
@@ -731,6 +872,132 @@ mod tests {
                 read_float(&mut SceCursor::new(bytes)),
                 Err(CodecError::CborWrongType)
             );
+        }
+    }
+
+    /// The vectors of docs/adr/0162, D8 that a type of another carrier holds:
+    /// each coefficient, precision and scale, and its one encoding.
+    fn decimals() -> [(i128, u8, u8, &'static [u8]); 9] {
+        [
+            (250, 9, 2, &[0xc4, 0x82, 0x21, 0x18, 0xfa]),
+            (-250, 9, 2, &[0xc4, 0x82, 0x21, 0x38, 0xf9]),
+            (0, 9, 2, &[0xc4, 0x82, 0x21, 0x00]),
+            // The least scale whose exponent needs a second byte.
+            (1, 38, 25, &[0xc4, 0x82, 0x38, 0x18, 0x01]),
+            // 2^64 - 1 and 2^64, and -2^64 and one below it: the last integer of
+            // a 64-bit argument on each side of zero, and the first bignum.
+            (
+                (1 << 64) - 1,
+                20,
+                0,
+                &[
+                    0xc4, 0x82, 0x00, 0x1b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                ],
+            ),
+            (
+                1 << 64,
+                20,
+                0,
+                &[0xc4, 0x82, 0x00, 0xc2, 0x49, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+            ),
+            (
+                -(1 << 64),
+                20,
+                0,
+                &[
+                    0xc4, 0x82, 0x00, 0x3b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                ],
+            ),
+            (
+                -(1 << 64) - 1,
+                20,
+                0,
+                &[0xc4, 0x82, 0x00, 0xc3, 0x49, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+            ),
+            (
+                -(10i128.pow(38) - 1),
+                38,
+                0,
+                &[
+                    0xc4, 0x82, 0x00, 0xc3, 0x50, 0x4b, 0x3b, 0x4c, 0xa8, 0x5a, 0x86, 0xc4, 0x7a,
+                    0x09, 0x8a, 0x22, 0x3f, 0xff, 0xff, 0xff, 0xfe,
+                ],
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_decimal_is_written_as_one_decimal_fraction_and_read_back() {
+        for (coefficient, precision, scale, bytes) in decimals() {
+            assert_eq!(
+                written(|w| write_decimal_fraction(w, coefficient, scale)),
+                bytes,
+                "{coefficient} at {scale}"
+            );
+            let mut cursor = SceCursor::new(bytes);
+            assert_eq!(
+                read_decimal_fraction(&mut cursor, precision, scale),
+                Ok(coefficient)
+            );
+            assert_eq!(cursor.remaining(), 0, "{coefficient} is read whole");
+        }
+    }
+
+    /// Any fraction whose value is a value of the type says the same number; a
+    /// value that is none is refused and never rounded (docs/adr/0162, D8).
+    #[test]
+    fn a_decimal_is_read_in_any_fraction_of_its_value_and_in_no_other() {
+        let read = |bytes: &[u8]| read_decimal_fraction(&mut SceCursor::new(bytes), 9, 2);
+        for bytes in [
+            &[0xc4, 0x82, 0x20, 0x18, 0x19][..],
+            &[0xc4, 0x82, 0x22, 0x19, 0x09, 0xc4],
+            &[0xd8, 0x04, 0x82, 0x21, 0x18, 0xfa],
+            &[0xc4, 0x82, 0x21, 0xd8, 0x02, 0x41, 0xfa],
+            &[0xc4, 0x82, 0x21, 0xc2, 0x42, 0x00, 0xfa],
+        ] {
+            assert_eq!(read(bytes), Ok(250), "{bytes:02x?}");
+        }
+        // A bignum longer than the value's width, all zeros before its value.
+        let mut long = std::vec![0xc4, 0x82, 0x21, 0xc2, 0x58, 40];
+        long.extend_from_slice(&[0; 39]);
+        long.push(0xfa);
+        assert_eq!(read(&long), Ok(250));
+        // Zero is zero whatever its exponent, and no other number is.
+        let far = |mantissa: u8| {
+            let mut bytes = std::vec![0xc4, 0x82, 0x1b];
+            bytes.extend_from_slice(&[0xff; 8]);
+            bytes.push(mantissa);
+            bytes
+        };
+        assert_eq!(read(&far(0x00)), Ok(0));
+        assert_eq!(read(&far(0x01)), Err(CodecError::CborOutOfRange));
+
+        for (bytes, error) in [
+            // 2.505 has a third digit, and 10^7 an eighth integer digit.
+            (
+                &[0xc4, 0x82, 0x22, 0x19, 0x09, 0xc9][..],
+                CodecError::CborOutOfRange,
+            ),
+            (&[0xc4, 0x82, 0x07, 0x01], CodecError::CborOutOfRange),
+            // The first mantissa past 128 bits: 2^127.
+            (
+                &[
+                    0xc4, 0x82, 0x21, 0xc2, 0x50, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                ],
+                CodecError::CborOutOfRange,
+            ),
+            // An integer, a bigfloat, an array of one, a bignum exponent, a text
+            // mantissa.
+            (&[0x18, 0xfa], CodecError::CborWrongType),
+            (&[0xc5, 0x82, 0x21, 0x18, 0xfa], CodecError::CborWrongType),
+            (&[0xc4, 0x81, 0x21], CodecError::CborWrongType),
+            (
+                &[0xc4, 0x82, 0xc3, 0x40, 0x18, 0xfa],
+                CodecError::CborWrongType,
+            ),
+            (&[0xc4, 0x82, 0x21, 0x61, b'1'], CodecError::CborWrongType),
+        ] {
+            assert_eq!(read(bytes), Err(error), "{bytes:02x?}");
         }
     }
 

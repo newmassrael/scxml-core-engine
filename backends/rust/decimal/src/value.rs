@@ -126,6 +126,13 @@ macro_rules! decimal_carrier {
             }
         }
 
+        impl<const P: u8, const S: u8> Default for $name<P, S> {
+            /// Zero, as every number's default is.
+            fn default() -> Self {
+                Self::ZERO
+            }
+        }
+
         impl<const P: u8, const S: u8> Held for $name<P, S> {
             fn held(coefficient: i128) -> Self {
                 let () = Self::PARAMETERS;

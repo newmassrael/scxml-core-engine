@@ -26,6 +26,13 @@ fn under_each_mode(
 }
 
 #[test]
+fn the_default_of_a_decimal_is_zero() {
+    assert_eq!(Decimal32::<9, 2>::default().coefficient(), 0);
+    assert_eq!(Decimal64::<18, 2>::default().coefficient(), 0);
+    assert_eq!(Decimal128::<38, 25>::default().coefficient(), 0);
+}
+
+#[test]
 fn a_sum_is_exact_at_the_larger_scale() {
     // 0.1 + 0.2 is 0.3.
     assert_eq!(exact::sum(1, 1, 2, 1, 2), Ok(3));
