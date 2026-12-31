@@ -1298,6 +1298,9 @@ fn write_scxml_configured(
         // the one the script names, or its target's (docs/adr/0086, sections
         // 16.3 and 16.11).
         platform_class,
+        // Asked of the generator that takes the options whole; this facade's
+        // signature names none of it.
+        transition_tables: false,
     };
 
     for scxml_path in scxml_files {

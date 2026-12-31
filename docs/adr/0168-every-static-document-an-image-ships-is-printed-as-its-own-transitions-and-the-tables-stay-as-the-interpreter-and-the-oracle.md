@@ -1126,8 +1126,8 @@ removed. The differential test of the compiled form against its engine
 
 A downstream consumer measured the compiled Rust form of a parallel session statechart (11 states, about 140
 transitions) in its release image: its selection and microstep were 17 kB of the machine's 20 kB. Stage 3's body
-printed one block of code for each atomic state and event, one arm of a `match` for each transition in each of the
-exit, content and entry passes, and one function for each transition's content, so its code grew with the transitions
+prints one block of code for each atomic state and event, one arm of a `match` for each transition in each of the exit,
+content and entry passes, and one function for each transition's content, so its code grows with the transitions
 although most of them say the same: 117 contents of which 84 differed, and 94 guards of which 66 did.
 
 **The textbook.** A state machine of many transitions over few distinct actions is compiled to tables walked by one
@@ -1135,44 +1135,53 @@ body (the table-driven parser of Aho, Lam, Sethi and Ullman, "Compilers", 4.7, a
 and its repeated actions are abstracted once and named by number (procedural abstraction, as the amendment of
 2026-12-19). What is a fact of the document becomes data; what is computed stays code.
 
-**What is printed**, for a document with a `<parallel>` or a `<history>`, decided by one producer
-(`ConfiguredTables::of` in the Rust generator, over `ConfiguredPlan`):
+**The build chooses, per generation.** `sce-codegen generate --transition-tables`, or
+`StatechartCodegenOptions::transition_tables`, prints the tables. The default is stage 3's body, unchanged. The choice is
+of the build and not of the document, as `--printed` and `--inline-decode-for` are (docs/adr/0180): which of size and
+instructions an image cares about is a fact of the image, and no element of the document says it. A machine with no
+`<parallel>` and no `<history>` has no tables to walk and is printed the same with the option.
 
-- **Selection.** Each event's `match` arm is a range of the asks, one per atomic state (its bit and a range of
-  candidates); a candidate is a transition's row and the number of its guard. Equal ranges are one. A guard is one
-  function for each distinct guard, chosen by number in one `match`.
+**What is printed with it**, decided by one producer (`ConfiguredTables::of` in the Rust generator, over
+`ConfiguredPlan`):
+
+- **Selection.** Each event's `match` arm is a range of the asks, one per atomic state: its bit and the number of its
+  candidate list. `sce_pick` is one `match` with an arm for each distinct list, which tests the list's guards in order and
+  answers the row of the first that holds. It is never inlined: the guards read only the event's data and the
+  datamodel, which a selection does not write, so an inlined walk has every guard of the document moved ahead of it and
+  evaluated for every event.
 - **The microstep.** Each transition is a row (its source and position, for the observer; its move; the range of its
   content's statements). A move is each distinct exit scope and fixed entry. A `<history>`'s entry is read from its
   record, and stays code.
 - **Content.** Each distinct statement is one arm of one function (`sce_statement`), and a content is a run of
-  statement numbers, so a host call is printed once however many transitions make it: a consumer's duty, which the
-  compiler inlines where it is called, is inlined once.
+  statement numbers, so a host call is printed once however many transitions make it.
 
-No indexing and no unchecked arithmetic is printed (each table is read by `get`). The plan of rows (stage 2) and the
-C11 walk are not changed. The exit and entry sets, each state's content, the history records and the shell are as
-stage 3 printed them.
+No indexing and no unchecked arithmetic is printed (each table is read by `get`). The plan of rows (stage 2) and the C11
+walk are not changed. The exit and entry sets, each state's content, the history records and the shell are as stage 3
+printed them.
 
-**One form, not a choice by size.** A document with a few transitions pays a table and a loop where an unrolled body
-would have been smaller by some tens of bytes. A second form chosen by a size model (ADR 0203) would double what the
-differential tests drive for a saving no consumer asked for.
+**Measured on the consumer's document** (callgrind, x86-64, `opt-level = 3`, fat LTO, one codegen unit, host calls left
+out of line; the instructions of one delivery, the default form against the tables):
 
-**The guards stay behind a call.** The `match` over the guard's number (`sce_guard`) is never inlined, and takes the
-event's data by reference. A guard reads only that data and the datamodel, which a selection does not write, so an
-inlined dispatch is moved ahead of the walk over the candidates: every guard of the document is then evaluated for
-every event, and on the consumer's document the instructions per delivered event were 2 to 2.4 times those of stage
-3's body. Behind the call they are 1.2 to 1.7 times (callgrind, x86-64, `opt-level = 3`, fat LTO, one codegen unit:
-join 1,051 to 1,247; keep-alive 1,058 to 1,518; frame 316 to 535; declaration 322 to 540; lease timeout 343 to 403;
-ask timeout 351 to 447). The rest is the walk itself: a call and a jump for each candidate asked, where stage 3's
-body had the chain of one state's guards in line.
+| Event | default | tables |
+|---|---:|---:|
+| join of a node not held | 1,051 | 1,224 |
+| second join of the same life | 1,058 | 1,161 |
+| frame of the same life | 316 | 386 |
+| declaration (`word.token`) | 322 | 413 |
+| lease timeout | 343 | 391 |
+| ask timeout | 351 | 430 |
 
-**Measured on SCE's build of the consumer's document** (x86-64, fat LTO, one codegen unit, host calls left out of
-line): the selection and the microstep together, with what the compiler inlines into them, were 9,558 bytes at
-`opt-level = 3` and are 4,776 with the guards inlined, 3,946 behind the call; 8,316 and 4,466 at `"s"`; 7,727 and 4,227 at `"z"`. The consumer's own image, whose
-host calls are inlined into the body, is the measurement that judges it.
+The selection and microstep, with what the compiler inlines into them, are 9,876 bytes by default and 4,879 with tables
+(`sce_select` 2,326 and `sce_pick` 2,553); the whole machine's symbols are 20,511 and 15,514 bytes, and `.rodata` is 504
+bytes larger. A walk over one arm per transition takes more instructions than a chain the compiler folds into the
+`match` of the atomic state, so the tables are a choice of size over speed, which is why they are not the default.
 
-**Held by** `sce-build/tests/a_configured_machine_is_printed_as_tables.rs` (a transition more is a row more and no
-function, arm or host call more) and by the differential test of the compiled form against its engine, which drives
-the documents of the configured class.
+**Refused on measurement:** one `sce_guard` function chosen by a guard's number, called once for each candidate. The
+frame event then took 535 instructions and the second join 1,518, against 386 and 1,161 for a function per list.
+
+**Held by** `sce-build/tests/a_configured_machine_is_printed_as_tables.rs`: a transition more is a row more and no
+function or host call more; the default form of a rig document is a copy of what was printed before the tables existed;
+and the two forms of the rig, built into one program, run alike over random events.
 
 ## Alternatives considered
 

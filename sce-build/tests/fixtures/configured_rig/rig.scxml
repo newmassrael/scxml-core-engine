@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A configured machine that asks of its printed body everything the two forms of it write: two
+  regions of one parallel, a shallow history, guards shared by several transitions, eventless and
+  internal transitions, a transition out of the parallel that conflicts with the regions', done
+  events, and host calls in entry, exit and transition content.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" name="rig" initial="both" datamodel="sce-static">
+  <datamodel>
+    <data id="armed" sce:type="bool" expr="true"/>
+    <data id="seen" sce:type="bool" expr="false"/>
+    <data id="rounds" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <parallel id="both">
+    <onentry>
+      <sce:action name="opened" effect="notice"/>
+    </onentry>
+    <transition event="leave" target="idle"/>
+    <state id="left" initial="l0">
+      <history id="hl" type="shallow">
+        <transition target="l0">
+          <sce:action name="forgot" effect="notice"/>
+        </transition>
+      </history>
+      <state id="l0">
+        <onexit>
+          <sce:action name="rose" effect="notice"/>
+        </onexit>
+        <transition event="go" cond="armed" target="l1">
+          <sce:action name="beep" effect="notice"/>
+          <assign location="armed" expr="false"/>
+        </transition>
+        <transition event="go" cond="!armed &amp;&amp; rounds &lt; 2" target="l1">
+          <assign location="rounds" expr="wrappingAdd(rounds, 1)"/>
+        </transition>
+        <transition event="go">
+          <sce:action name="beep" effect="notice"/>
+        </transition>
+        <transition event="flip">
+          <raise event="ping"/>
+          <assign location="seen" expr="true"/>
+        </transition>
+      </state>
+      <state id="l1">
+        <onentry>
+          <sce:action name="came" effect="notice"/>
+        </onentry>
+        <transition event="back" cond="seen" target="l0"/>
+        <transition event="back" target="l0">
+          <sce:action name="beep" effect="notice"/>
+          <assign location="seen" expr="true"/>
+        </transition>
+        <transition event="finish" target="lf"/>
+        <transition event="ping" target="l0"/>
+      </state>
+      <final id="lf"/>
+    </state>
+    <state id="right" initial="r0">
+      <state id="r0">
+        <transition cond="seen &amp;&amp; rounds === 1" target="r1"/>
+        <transition event="go" cond="armed" target="r1">
+          <assign location="armed" expr="false"/>
+          <raise event="ping"/>
+        </transition>
+        <transition event="leave" cond="armed" target="r1"/>
+        <transition event="finish" target="rf"/>
+      </state>
+      <state id="r1">
+        <onexit>
+          <sce:action name="rose" effect="notice"/>
+        </onexit>
+        <transition event="back" cond="armed" target="r0"/>
+        <transition event="back" target="r0">
+          <assign location="armed" expr="true"/>
+          <assign location="rounds" expr="0"/>
+        </transition>
+        <transition event="ping">
+          <sce:action name="beep" effect="notice"/>
+        </transition>
+        <transition event="finish" target="rf"/>
+      </state>
+      <final id="rf"/>
+    </state>
+    <transition event="done.state.both" target="idle">
+      <sce:action name="closed" effect="notice"/>
+    </transition>
+  </parallel>
+  <state id="idle">
+    <transition event="resume" target="hl">
+      <assign location="armed" expr="true"/>
+    </transition>
+    <transition event="go" target="both">
+      <assign location="seen" expr="false"/>
+    </transition>
+  </state>
+</scxml>

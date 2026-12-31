@@ -1,0 +1,1205 @@
+    fn sce_taken_up(sce_held: &mut ::sce_rust_runtime::compiled::HeldReader<'_, RIG_HELD_BYTES>, actions: A) -> Self {
+        let v_armed: bool = sce_held.take(1) != 0;
+        let v_seen: bool = sce_held.take(1) != 0;
+        let v_rounds: u8 = sce_held.take(8) as u8;
+        Self {
+            actions: actions,
+            v_armed: v_armed,
+            v_seen: v_seen,
+            v_rounds: v_rounds,
+            session_id: None,
+            incarnation: None,
+            parent_external_queue: None,
+            invoke_id: String::new(),
+            parent_session_id: String::new(),
+        }
+    }
+    fn build_in_place<'s>(sce_slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: String, incarnation: Option<::sce_rust_runtime::helpers::session_id::Incarnation>, actions: A) -> &'s mut Self {
+        let sce_policy = sce_slot.as_mut_ptr();
+        unsafe {
+            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).v_armed), || true);
+            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).v_seen), || false);
+            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).v_rounds), || 0);
+            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).actions), || actions);
+            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).session_id), || Some(session_id));
+            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).incarnation), || incarnation);
+            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).parent_external_queue), || None);
+            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).invoke_id), || String::new());
+            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).parent_session_id), || String::new());
+        }
+        let _every_field_is_listed = |sce_policy: &Self| {
+            let Self {
+                actions: _,
+                v_armed: _,
+                v_seen: _,
+                v_rounds: _,
+                session_id: _,
+                incarnation: _,
+                parent_external_queue: _,
+                invoke_id: _,
+                parent_session_id: _,
+            } = sce_policy;
+        };
+unsafe { sce_slot.assume_init_mut() }
+    }
+    #[cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))]
+    pub fn new(actions: A) -> Self {
+        ::sce_rust_runtime::place::by_value(|slot| Self::new_in_place(slot, actions))
+    }
+    #[cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))]
+    pub fn new_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, actions: A) -> &'s mut Self {
+        Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::drawn(), Some(::sce_rust_runtime::helpers::session_id::drawn_incarnation()), actions)
+    }
+    #[cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))]
+    pub fn new_with_session_id(session_id: &str, actions: A) -> Result<Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
+        ::sce_rust_runtime::place::try_by_value(|slot| Self::new_with_session_id_in_place(slot, session_id, actions))
+    }
+    #[cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))]
+    pub fn new_with_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: &str, actions: A) -> Result<&'s mut Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
+        Ok(Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::given(session_id)?, Some(::sce_rust_runtime::helpers::session_id::drawn_incarnation()), actions))
+    }
+    pub fn new_with_identity(session_id: &str, incarnation: ::sce_rust_runtime::helpers::session_id::Incarnation, actions: A) -> Result<Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
+        ::sce_rust_runtime::place::try_by_value(|slot| Self::new_with_identity_in_place(slot, session_id, incarnation, actions))
+    }
+    pub fn new_with_identity_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: &str, incarnation: ::sce_rust_runtime::helpers::session_id::Incarnation, actions: A) -> Result<&'s mut Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
+        Ok(Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::given(session_id)?, Some(incarnation), actions))
+    }
+    #[cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))]
+    pub fn new_with_checked_session_id(session_id: ::sce_rust_runtime::helpers::session_id::SessionId, actions: A) -> Self {
+        ::sce_rust_runtime::place::by_value(|slot| Self::new_with_checked_session_id_in_place(slot, session_id, actions))
+    }
+    #[cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))]
+    pub fn new_with_checked_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId, actions: A) -> &'s mut Self {
+        Self::build_in_place(slot, session_id.as_str().to_string(), Some(::sce_rust_runtime::helpers::session_id::drawn_incarnation()), actions)
+    }
+    pub(crate) fn for_child(session_id: String, incarnation: Option<::sce_rust_runtime::helpers::session_id::Incarnation>, actions: A) -> Self {
+        ::sce_rust_runtime::place::by_value(|slot| Self::for_child_in_place(slot, session_id, incarnation, actions))
+    }
+    pub(crate) fn for_child_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: String, incarnation: Option<::sce_rust_runtime::helpers::session_id::Incarnation>, actions: A) -> &'s mut Self {
+        Self::build_in_place(slot, session_id, incarnation, actions)
+    }
+    pub fn actions(&self) -> &A {
+        &self.actions
+    }
+    pub fn accept_params(&mut self, handed: RigInvokeParams) {
+        self.v_armed = match handed.armed { Some(value) => value, None => true };
+        self.v_seen = match handed.seen { Some(value) => value, None => false };
+        self.v_rounds = match handed.rounds { Some(value) => value, None => 0 };
+    }
+}
+impl<A: RigActions + 'static> RigPolicy<A> {
+}
+impl<A: RigActions + 'static> StatePolicy for RigPolicy<A> {
+    type State = RigState;
+    type Event = RigEvent;
+    type History = RigHistory;
+    type Payload = ();
+    type EventData<'e> = () where Self: 'e;
+    type Hal = sce_rust_runtime::StdHal;
+    type ExternalQueue = sce_rust_runtime::EventQueue<Self::Payload>;
+    type Principal = ::sce_rust_runtime::NoPrincipal;
+    type InternalQueue = sce_rust_runtime::EventQueue<Self::Payload, 8>;
+    const INTERNAL_QUEUE_BOUND: Option<usize> = Some(8);
+    type ScheduledSendId = sce_rust_runtime::ElidedSendId;
+    type Scheduler = sce_rust_runtime::NoDelayedSends;
+    type DoneData = sce_rust_runtime::NoDoneData;
+    const TABLES: &'static ::sce_rust_runtime::DocumentTables<'static> = &RIG_TABLES;
+    const STATES: &'static [Self::State] = &[
+        RigState::Both,
+        RigState::Left,
+        RigState::L0,
+        RigState::L1,
+        RigState::Lf,
+        RigState::Right,
+        RigState::R0,
+        RigState::R1,
+        RigState::Rf,
+        RigState::Idle,
+    ];
+    const HISTORIES: &'static [Self::History] = &[
+        RigHistory::Hl,
+    ];
+    const EVENTS: &'static [Self::Event] = &[
+        RigEvent::Back,
+        RigEvent::DoneStateBoth,
+        RigEvent::DoneStateLeft,
+        RigEvent::DoneStateRight,
+        RigEvent::Finish,
+        RigEvent::Flip,
+        RigEvent::Go,
+        RigEvent::Leave,
+        RigEvent::Ping,
+        RigEvent::Resume,
+        RigEvent::Null,
+    ];
+    fn state_id(state: Self::State) -> ::sce_rust_runtime::StateId {
+        ::sce_rust_runtime::StateId(state as u16)
+    }
+    fn history_id(history: Self::History) -> ::sce_rust_runtime::HistoryId {
+        ::sce_rust_runtime::HistoryId(history as u16)
+    }
+    fn event_id(event: Self::Event) -> ::sce_rust_runtime::EventId {
+        ::sce_rust_runtime::EventId(event as u16)
+    }
+    fn state_of(id: ::sce_rust_runtime::StateId) -> Self::State {
+        match id {
+            RigState::ID_Both => RigState::Both,
+            RigState::ID_Left => RigState::Left,
+            RigState::ID_L0 => RigState::L0,
+            RigState::ID_L1 => RigState::L1,
+            RigState::ID_Lf => RigState::Lf,
+            RigState::ID_Right => RigState::Right,
+            RigState::ID_R0 => RigState::R0,
+            RigState::ID_R1 => RigState::R1,
+            RigState::ID_Rf => RigState::Rf,
+            RigState::ID_Idle => RigState::Idle,
+            _ => ::sce_rust_runtime::helpers::tables::row_missing(),
+        }
+    }
+    fn history_of(id: ::sce_rust_runtime::HistoryId) -> Self::History {
+        match id {
+            RigHistory::ID_Hl => RigHistory::Hl,
+            _ => ::sce_rust_runtime::helpers::tables::row_missing(),
+        }
+    }
+    fn event_of(id: ::sce_rust_runtime::EventId) -> Self::Event {
+        match id {
+            RigEvent::ID_Back => RigEvent::Back,
+            RigEvent::ID_DoneStateBoth => RigEvent::DoneStateBoth,
+            RigEvent::ID_DoneStateLeft => RigEvent::DoneStateLeft,
+            RigEvent::ID_DoneStateRight => RigEvent::DoneStateRight,
+            RigEvent::ID_Finish => RigEvent::Finish,
+            RigEvent::ID_Flip => RigEvent::Flip,
+            RigEvent::ID_Go => RigEvent::Go,
+            RigEvent::ID_Leave => RigEvent::Leave,
+            RigEvent::ID_Ping => RigEvent::Ping,
+            RigEvent::ID_Resume => RigEvent::Resume,
+            RigEvent::ID_Null => RigEvent::Null,
+            _ => ::sce_rust_runtime::helpers::tables::row_missing(),
+        }
+    }
+    type Workspace = ::sce_rust_runtime::Workspace<{ ::sce_rust_runtime::state_scratch(10) }, 2, 13, 1>;
+    type RunStore = ::sce_rust_runtime::RunStore<{ ::sce_rust_runtime::state_words(10) }, { ::sce_rust_runtime::record_words(10, 1) }, 1>;
+    type Configuration = RigConfiguration;
+    type StartFailure = ::core::convert::Infallible;
+    const HAS_PARALLEL_STATES: bool = true;
+    const NEEDS_SCRIPT_ENGINE: bool = false;
+    const NEEDS_DATA_MODEL_INIT: bool = false;
+    const NEEDS_EVENT_SCHEDULER: bool = false;
+    const NEEDS_PARENT: bool = false;
+    const HAS_HOST_INVOKES: bool = false;
+    fn get_event_name(event: Self::Event) -> &'static str {
+        match event {
+            RigEvent::Back => "back",
+            RigEvent::DoneStateBoth => "done.state.both",
+            RigEvent::DoneStateLeft => "done.state.left",
+            RigEvent::DoneStateRight => "done.state.right",
+            RigEvent::Finish => "finish",
+            RigEvent::Flip => "flip",
+            RigEvent::Go => "go",
+            RigEvent::Leave => "leave",
+            RigEvent::Ping => "ping",
+            RigEvent::Resume => "resume",
+            RigEvent::Null => "",
+        }
+    }
+    fn get_event_from_name(name: &str) -> Option<Self::Event> {
+        match name {
+            "back" => Some(RigEvent::Back),
+            "done.state.both" => Some(RigEvent::DoneStateBoth),
+            "done.state.left" => Some(RigEvent::DoneStateLeft),
+            "done.state.right" => Some(RigEvent::DoneStateRight),
+            "finish" => Some(RigEvent::Finish),
+            "flip" => Some(RigEvent::Flip),
+            "go" => Some(RigEvent::Go),
+            "leave" => Some(RigEvent::Leave),
+            "ping" => Some(RigEvent::Ping),
+            "resume" => Some(RigEvent::Resume),
+            _ => None,
+        }
+    }
+    fn get_state_name(state: Self::State) -> &'static str {
+        match state {
+            RigState::Both => "both",
+            RigState::Idle => "idle",
+            RigState::L0 => "l0",
+            RigState::L1 => "l1",
+            RigState::Left => "left",
+            RigState::Lf => "lf",
+            RigState::R0 => "r0",
+            RigState::R1 => "r1",
+            RigState::Rf => "rf",
+            RigState::Right => "right",
+        }
+    }
+    fn get_state_from_name(name: &str) -> Option<Self::State> {
+        match name {
+            "both" => Some(RigState::Both),
+            "idle" => Some(RigState::Idle),
+            "l0" => Some(RigState::L0),
+            "l1" => Some(RigState::L1),
+            "left" => Some(RigState::Left),
+            "lf" => Some(RigState::Lf),
+            "r0" => Some(RigState::R0),
+            "r1" => Some(RigState::R1),
+            "rf" => Some(RigState::Rf),
+            "right" => Some(RigState::Right),
+            _ => None,
+        }
+    }
+    fn null_event() -> Self::Event {
+        RigEvent::Null
+    }
+    fn trace_datamodel(&self) -> Option<String> {
+        Some(::sce_rust_runtime::json::write(&::sce_rust_runtime::json::Value::Object(
+            self.saved_variables(),
+        )))
+    }
+    fn told_calls(&mut self, tell: &mut dyn FnMut(&'static str, Option<&str>)) {
+        self.actions.told_calls(tell);
+    }
+    fn event_data<'a>(_held: &'a ::sce_rust_runtime::CurrentEventData<'_, Self>) -> Self::EventData<'a> {}
+    #[doc = "SCE-MAP: rig.scxml:10 :: _machine"]
+    fn execute_entry_actions(&mut self, state: ::sce_rust_runtime::StateId, sce_event_data: (), engine: &mut sce_rust_runtime::EngineState<Self>, is_default_entry: bool) {
+        match state {
+            RigState::ID_Both => self.sce_on_entry_Both(sce_event_data, engine, is_default_entry),
+            RigState::ID_L1 => self.sce_on_entry_L1(sce_event_data, engine, is_default_entry),
+            RigState::ID_Lf => self.sce_on_entry_Lf(sce_event_data, engine, is_default_entry),
+            RigState::ID_Rf => self.sce_on_entry_Rf(sce_event_data, engine, is_default_entry),
+            _ => {}
+        }
+    }
+    #[doc = "SCE-MAP: rig.scxml:10 :: _machine"]
+    fn execute_history_default_content(&mut self, history: ::sce_rust_runtime::HistoryId, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+        match history {
+            RigHistory::ID_Hl => {
+                'action_block: {
+            self.actions.forgot();
+                }
+            }
+            _ => {}
+        }
+    }
+    #[doc = "SCE-MAP: rig.scxml:10 :: _machine"]
+    fn execute_exit_actions(
+        &mut self,
+        state: ::sce_rust_runtime::StateId,
+        sce_event_data: (),
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        match state {
+            RigState::ID_L0 => self.sce_on_exit_L0(sce_event_data, engine),
+            RigState::ID_R1 => self.sce_on_exit_R1(sce_event_data, engine),
+            _ => {}
+        }
+    }
+    #[doc = "SCE-MAP: rig.scxml:10 :: _machine"]
+    fn guard_holds(
+        &mut self,
+        transition: ::sce_rust_runtime::TransitionId,
+        _sce_event_data: (),
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) -> bool {
+        match transition.0 {
+            2 => self.v_armed,
+            3 => !self.v_armed && self.v_rounds < 2,
+            6 => self.v_seen,
+            10 => self.v_seen && self.v_rounds == 1,
+            11 => self.v_armed,
+            12 => self.v_armed,
+            14 => self.v_armed,
+            _ => true,
+        }
+    }
+    #[doc = "SCE-MAP: rig.scxml:10 :: _machine"]
+    fn execute_transition_content(
+        &mut self,
+        transition: ::sce_rust_runtime::TransitionId,
+        sce_event_data: (),
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        match transition.0 {
+            1 => self.sce_transition_content_1(sce_event_data, engine),
+            18 => self.sce_transition_content_18(sce_event_data, engine),
+            19 => self.sce_transition_content_19(sce_event_data, engine),
+            2 => self.sce_transition_content_2(sce_event_data, engine),
+            3 => self.sce_transition_content_3(sce_event_data, engine),
+            4 => self.sce_transition_content_4(sce_event_data, engine),
+            5 => self.sce_transition_content_5(sce_event_data, engine),
+            7 => self.sce_transition_content_7(sce_event_data, engine),
+            11 => self.sce_transition_content_11(sce_event_data, engine),
+            15 => self.sce_transition_content_15(sce_event_data, engine),
+            16 => self.sce_transition_content_16(sce_event_data, engine),
+            _ => {}
+        }
+    }
+    fn deliver_to_parent(&mut self, event_name: &str, event_data: &str) -> bool {
+        if let Some(ref parent_queue) = self.parent_external_queue {
+            if let Ok(mut q) = parent_queue.lock() {
+                q.push((event_name.to_string(), event_data.to_string()));
+                return true;
+            }
+        }
+        false
+    }
+    fn has_parent_session(&self) -> bool {
+        self.parent_external_queue.is_some()
+    }
+    fn is_parent_session(&self, session_id: &str) -> bool {
+        self.parent_external_queue.is_some()
+            && !session_id.is_empty()
+            && self.parent_session_id == session_id
+    }
+    fn own_session_id(&self) -> &str {
+        self.session_id.as_deref().unwrap_or("")
+    }
+    fn bind_session_id(&mut self, session_id: &str) {
+        self.session_id = Some(session_id.to_string());
+    }
+    fn own_incarnation(&self) -> Option<::sce_rust_runtime::helpers::session_id::Incarnation> {
+        self.incarnation
+    }
+    fn bind_incarnation(&mut self, incarnation: Option<::sce_rust_runtime::helpers::session_id::Incarnation>) {
+        self.incarnation = incarnation;
+    }
+}
+impl<A: RigActions + 'static> RigPolicy<A> {
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_on_entry_Both(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>, _is_default_entry: bool) {
+                'action_block: {
+            self.actions.opened();
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_on_entry_L1(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>, _is_default_entry: bool) {
+                'action_block: {
+            self.actions.came();
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_on_entry_Lf(&mut self, _sce_event_data: (), engine: &mut sce_rust_runtime::EngineState<Self>, _is_default_entry: bool) {
+                engine.raise_event(RigEvent::DoneStateLeft);
+                if engine.is_state_in_final_state(RigState::Both) {
+                    engine.raise_event(RigEvent::DoneStateBoth);
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_on_entry_Rf(&mut self, _sce_event_data: (), engine: &mut sce_rust_runtime::EngineState<Self>, _is_default_entry: bool) {
+                engine.raise_event(RigEvent::DoneStateRight);
+                if engine.is_state_in_final_state(RigState::Both) {
+                    engine.raise_event(RigEvent::DoneStateBoth);
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_on_exit_L0(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+            self.actions.rose();
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_on_exit_R1(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+            self.actions.rose();
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_1(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+            self.actions.closed();
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_18(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+self.v_armed = true;
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_19(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+self.v_seen = false;
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_2(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+            self.actions.beep();
+self.v_armed = false;
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_3(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+self.v_rounds = u8::wrapping_add(self.v_rounds, 1);
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_4(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+            self.actions.beep();
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_5(&mut self, _sce_event_data: (), engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+engine.raise_event(RigEvent::Ping);
+self.v_seen = true;
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_7(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+            self.actions.beep();
+self.v_seen = true;
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_11(&mut self, _sce_event_data: (), engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+self.v_armed = false;
+engine.raise_event(RigEvent::Ping);
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_15(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+self.v_armed = true;
+self.v_rounds = 0;
+                }
+    }
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_16(&mut self, _sce_event_data: (), _engine: &mut sce_rust_runtime::EngineState<Self>) {
+                'action_block: {
+            self.actions.beep();
+                }
+    }
+}
+pub const RIG_FORM: ::sce_rust_runtime::MachineForm = ::sce_rust_runtime::MachineForm::Compiled;
+pub type RigMachine<A> = RigCompiled<A>;
+pub trait RigHostLend<L: ?Sized> {
+    type Host: RigActions + ?Sized;
+    fn sce_host<'h>(&'h mut self, lend: &'h mut L) -> &'h mut Self::Host;
+}
+impl<A: RigActions + 'static> RigHostLend<()> for A {
+    type Host = A;
+    #[inline(always)]
+    fn sce_host<'h>(&'h mut self, _lend: &'h mut ()) -> &'h mut A {
+        self
+    }
+}
+impl<L: RigActions + ?Sized> RigHostLend<L> for ::sce_rust_runtime::compiled::LentHost {
+    type Host = L;
+    #[inline(always)]
+    fn sce_host<'h>(&'h mut self, lend: &'h mut L) -> &'h mut L {
+        lend
+    }
+}
+impl<A> RigPolicy<A> {
+    fn sce_enter_0<L: ?Sized>(&mut self, sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+            self.actions.sce_host(sce_lend).opened();
+        }
+    }
+    fn sce_enter_3<L: ?Sized>(&mut self, sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+            self.actions.sce_host(sce_lend).came();
+        }
+    }
+    fn sce_enter_4<L: ?Sized>(&mut self, _sce_lend: &mut L, engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+                engine.raise_event(RigEvent::DoneStateLeft);
+                if engine.is_state_in_final_state(RigState::Both) {
+                    engine.raise_event(RigEvent::DoneStateBoth);
+                }
+    }
+    fn sce_enter_8<L: ?Sized>(&mut self, _sce_lend: &mut L, engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+                engine.raise_event(RigEvent::DoneStateRight);
+                if engine.is_state_in_final_state(RigState::Both) {
+                    engine.raise_event(RigEvent::DoneStateBoth);
+                }
+    }
+    fn sce_exit_2<L: ?Sized>(&mut self, sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+            self.actions.sce_host(sce_lend).rose();
+        }
+    }
+    fn sce_exit_7<L: ?Sized>(&mut self, sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+            self.actions.sce_host(sce_lend).rose();
+        }
+    }
+    fn sce_content_1<L: ?Sized>(&mut self, sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+            self.actions.sce_host(sce_lend).closed();
+        }
+    }
+    fn sce_content_2<L: ?Sized>(&mut self, sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+            self.actions.sce_host(sce_lend).beep();
+self.v_armed = false;
+        }
+    }
+    fn sce_content_3<L: ?Sized>(&mut self, _sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+self.v_rounds = u8::wrapping_add(self.v_rounds, 1);
+        }
+    }
+    fn sce_content_4<L: ?Sized>(&mut self, sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+            self.actions.sce_host(sce_lend).beep();
+        }
+    }
+    fn sce_content_5<L: ?Sized>(&mut self, _sce_lend: &mut L, engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+engine.raise_event(RigEvent::Ping);
+self.v_seen = true;
+        }
+    }
+    fn sce_content_7<L: ?Sized>(&mut self, sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+            self.actions.sce_host(sce_lend).beep();
+self.v_seen = true;
+        }
+    }
+    fn sce_content_11<L: ?Sized>(&mut self, _sce_lend: &mut L, engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+self.v_armed = false;
+engine.raise_event(RigEvent::Ping);
+        }
+    }
+    fn sce_content_15<L: ?Sized>(&mut self, _sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+self.v_armed = true;
+self.v_rounds = 0;
+        }
+    }
+    fn sce_content_16<L: ?Sized>(&mut self, sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+            self.actions.sce_host(sce_lend).beep();
+        }
+    }
+    fn sce_content_18<L: ?Sized>(&mut self, _sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+self.v_armed = true;
+        }
+    }
+    fn sce_content_19<L: ?Sized>(&mut self, _sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+self.v_seen = false;
+        }
+    }
+    fn sce_guard_2<L: ?Sized>(&mut self, _sce_lend: &mut L, _sce_event_data: ()) -> bool where A: RigHostLend<L> {
+        self.v_armed
+    }
+    fn sce_guard_3<L: ?Sized>(&mut self, _sce_lend: &mut L, _sce_event_data: ()) -> bool where A: RigHostLend<L> {
+        !self.v_armed && self.v_rounds < 2
+    }
+    fn sce_guard_6<L: ?Sized>(&mut self, _sce_lend: &mut L, _sce_event_data: ()) -> bool where A: RigHostLend<L> {
+        self.v_seen
+    }
+    fn sce_guard_10<L: ?Sized>(&mut self, _sce_lend: &mut L, _sce_event_data: ()) -> bool where A: RigHostLend<L> {
+        self.v_seen && self.v_rounds == 1
+    }
+    fn sce_guard_11<L: ?Sized>(&mut self, _sce_lend: &mut L, _sce_event_data: ()) -> bool where A: RigHostLend<L> {
+        self.v_armed
+    }
+    fn sce_guard_12<L: ?Sized>(&mut self, _sce_lend: &mut L, _sce_event_data: ()) -> bool where A: RigHostLend<L> {
+        self.v_armed
+    }
+    fn sce_guard_14<L: ?Sized>(&mut self, _sce_lend: &mut L, _sce_event_data: ()) -> bool where A: RigHostLend<L> {
+        self.v_armed
+    }
+    fn sce_history_0<L: ?Sized>(&mut self, sce_lend: &mut L, _engine: &mut ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>) where A: RigHostLend<L> {
+        'action_block: {
+            self.actions.sce_host(sce_lend).forgot();
+        }
+    }
+}
+pub struct RigCompiled<A> {
+    policy: RigPolicy<A>,
+    run: ::sce_rust_runtime::CompiledRun<RigState, RigEvent, ::sce_rust_runtime::Untimed, ::sce_rust_runtime::CompiledQueue<RigPolicy<::core::convert::Infallible>>, ::sce_rust_runtime::NoDoneData, ::sce_rust_runtime::Uninvoked, ::sce_rust_runtime::Configured<RigState, 1>>,
+}
+pub type RigRun = RigCompiled<::sce_rust_runtime::compiled::LentHost>;
+impl<A> RigCompiled<A> {
+    const CLASS: () = assert!(
+        !<RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::REACTIVE_TURN
+            && <RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::TABLES.configured_class()
+            && <RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::INTERNAL_QUEUE_BOUND.is_some()
+            && !<RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::HAS_INVOKE_SUPPORT
+            && !<RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::HAS_HOST_INVOKES,
+        "the document of a compiled machine that keeps its configuration is of the compiled class (docs/adr/0168)"
+    );
+    pub const fn new(policy: RigPolicy<A>) -> Self {
+        let () = Self::CLASS;
+        Self {
+            policy,
+            run: ::sce_rust_runtime::CompiledRun::new(RigState::Both),
+        }
+    }
+    pub fn new_in_place(slot: &mut ::core::mem::MaybeUninit<Self>, policy: RigPolicy<A>) -> &mut Self {
+        slot.write(Self::new(policy))
+    }
+    pub fn policy(&self) -> &RigPolicy<A> {
+        &self.policy
+    }
+}
+impl<A: RigActions + 'static> RigCompiled<A> {
+    pub fn actions(&self) -> &A {
+        self.policy.actions()
+    }
+    pub fn initialize(&mut self) -> Result<(), ::core::convert::Infallible> {
+        self.sce_initialize(&mut ())
+    }
+    #[inline(never)]
+    pub fn process_event(&mut self, event: RigEvent) {
+        self.sce_deliver(&mut (), event, ::core::option::Option::None);
+    }
+    #[inline(never)]
+    pub fn process_event_with(&mut self, event: RigEvent, event_data: ()) {
+        self.sce_deliver(&mut (), event, ::core::option::Option::Some(event_data));
+    }
+    pub fn stop(&mut self) {
+        self.sce_stop(&mut ());
+    }
+}
+impl RigCompiled<::sce_rust_runtime::compiled::LentHost> {
+    pub fn initialize_in<L: RigActions + ?Sized>(&mut self, actions: &mut L) -> Result<(), ::core::convert::Infallible> {
+        self.sce_initialize(actions)
+    }
+    #[inline(never)]
+    pub fn process_event_in<L: RigActions + ?Sized>(&mut self, event: RigEvent, actions: &mut L) {
+        self.sce_deliver(actions, event, ::core::option::Option::None);
+    }
+    #[inline(never)]
+    pub fn process_event_with_in<L: RigActions + ?Sized>(&mut self, event: RigEvent, event_data: (), actions: &mut L) {
+        self.sce_deliver(actions, event, ::core::option::Option::Some(event_data));
+    }
+    pub fn stop_in<L: RigActions + ?Sized>(&mut self, actions: &mut L) {
+        self.sce_stop(actions);
+    }
+}
+impl<A> RigCompiled<A> {
+    fn sce_initialize<L: ?Sized>(&mut self, sce_lend: &mut L) -> Result<(), ::core::convert::Infallible> where A: RigHostLend<L> {
+        self.run.start();
+        self.sce_enter_initial(sce_lend);
+        self.sce_complete_macrostep(sce_lend);
+        Ok(())
+    }
+    fn sce_deliver<L: ?Sized>(&mut self, sce_lend: &mut L, event: RigEvent, lent: ::core::option::Option<()>) where A: RigHostLend<L> {
+        if !self.run.is_running() {
+            self.run.refuse(event);
+            return;
+        }
+        self.sce_take(sce_lend, event, lent);
+    }
+    fn sce_take<L: ?Sized>(&mut self, sce_lend: &mut L, event: RigEvent, lent: ::core::option::Option<()>) where A: RigHostLend<L> {
+        self.sce_complete_macrostep(sce_lend);
+        if !self.run.is_running() {
+            self.run.refuse(event);
+            return;
+        }
+        match ::sce_rust_runtime::compiled::door::<RigPolicy<::core::convert::Infallible>>(event, lent) {
+            ::sce_rust_runtime::compiled::Door::Delivered(held) => {
+                let sce_event_data = <RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::event_data(&held);
+                self.sce_select(sce_lend, event, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Discarded);
+            }
+            ::sce_rust_runtime::compiled::Door::InPlace(error, held) => {
+                let sce_event_data = <RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::event_data(&held);
+                self.sce_select(sce_lend, error, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Unhandled);
+            }
+            ::sce_rust_runtime::compiled::Door::Refused => self.run.discard(event),
+        }
+        self.run.begin_macrostep();
+        self.sce_complete_macrostep(sce_lend);
+    }
+    fn sce_select<L: ?Sized>(&mut self, sce_lend: &mut L, event: RigEvent, sce_event_data: (), untaken: ::sce_rust_runtime::compiled::Untaken) where A: RigHostLend<L> {
+        let sce_enabled = self.sce_enabled(sce_lend, event, sce_event_data);
+        if sce_enabled.is_empty() {
+            self.run.untaken(event, untaken);
+            return;
+        }
+        self.sce_observe(sce_enabled.as_slice());
+        self.run.count_microstep();
+        self.sce_microstep(sce_lend, sce_enabled.as_slice());
+    }
+    fn sce_stop<L: ?Sized>(&mut self, sce_lend: &mut L) where A: RigHostLend<L> {
+        if self.run.is_running() {
+            let sce_all = self.run.configuration_bits();
+            self.sce_exit_set(sce_lend, sce_all);
+        }
+        self.run.exit();
+    }
+    fn sce_complete_macrostep<L: ?Sized>(&mut self, sce_lend: &mut L) where A: RigHostLend<L> {
+        loop {
+            if !self.run.is_running() || self.run.macrostep_stopped() {
+                return;
+            }
+            if self.sce_eventless(sce_lend) {
+                continue;
+            }
+            let (event, held, untaken) = loop {
+                let ::core::option::Option::Some(event) = self.run.take_internal() else {
+                    return;
+                };
+                match ::sce_rust_runtime::compiled::door::<RigPolicy<::core::convert::Infallible>>(event, ::core::option::Option::None) {
+                    ::sce_rust_runtime::compiled::Door::Delivered(held) => {
+                        break (event, held, ::sce_rust_runtime::compiled::Untaken::Internal);
+                    }
+                    ::sce_rust_runtime::compiled::Door::InPlace(error, held) => {
+                        break (error, held, ::sce_rust_runtime::compiled::Untaken::Unhandled);
+                    }
+                    ::sce_rust_runtime::compiled::Door::Refused => {}
+                }
+            };
+            let sce_event_data = <RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::event_data(&held);
+            self.sce_select(sce_lend, event, sce_event_data, untaken);
+        }
+    }
+    fn sce_eventless<L: ?Sized>(&mut self, sce_lend: &mut L) -> bool where A: RigHostLend<L> {
+        let sce_none: ::sce_rust_runtime::CurrentEventData<'_, RigPolicy<::core::convert::Infallible>> =
+            ::sce_rust_runtime::CurrentEventData::Queued(::core::default::Default::default());
+        let sce_event_data = <RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::event_data(&sce_none);
+        let sce_enabled = self.sce_enabled(sce_lend, RigEvent::Null, sce_event_data);
+        if sce_enabled.is_empty() {
+            return false;
+        }
+        if !self.run.refuse_spent_macrostep() {
+            self.sce_observe(sce_enabled.as_slice());
+            self.run.count_microstep();
+            self.sce_microstep(sce_lend, sce_enabled.as_slice());
+        }
+        true
+    }
+    fn sce_enter_initial<L: ?Sized>(&mut self, sce_lend: &mut L) where A: RigHostLend<L> {
+        self.sce_enter_set(sce_lend, 0x67, 0x22, 0);
+        self.sce_settle(sce_lend, 0x67, 0x1ff);
+    }
+    fn sce_enabled<L: ?Sized>(&mut self, sce_lend: &mut L, event: RigEvent, sce_event_data: ()) -> ::sce_rust_runtime::compiled::Enabled<2> where A: RigHostLend<L> {
+        let sce_active = self.run.configuration_bits();
+        let mut sce_enabled = ::sce_rust_runtime::compiled::Enabled::<2>::new();
+        match event {
+            RigEvent::Back => {
+                if (sce_active & 0x8) != 0 {
+                    'sce_ask: {
+                        if self.policy.sce_guard_6(sce_lend, sce_event_data) {
+                            sce_enabled.add_once(6);
+                            break 'sce_ask;
+                        }
+                        sce_enabled.add_once(7);
+                    }
+                }
+                if (sce_active & 0x80) != 0 {
+                    'sce_ask: {
+                        if self.policy.sce_guard_14(sce_lend, sce_event_data) {
+                            sce_enabled.add_once(14);
+                            break 'sce_ask;
+                        }
+                        sce_enabled.add_once(15);
+                    }
+                }
+            }
+            RigEvent::DoneStateBoth => {
+                if (sce_active & 0x4) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(1);
+                    }
+                }
+                if (sce_active & 0x8) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(1);
+                    }
+                }
+                if (sce_active & 0x10) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(1);
+                    }
+                }
+                if (sce_active & 0x40) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(1);
+                    }
+                }
+                if (sce_active & 0x80) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(1);
+                    }
+                }
+                if (sce_active & 0x100) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(1);
+                    }
+                }
+            }
+            RigEvent::Finish => {
+                if (sce_active & 0x8) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(8);
+                    }
+                }
+                if (sce_active & 0x40) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(13);
+                    }
+                }
+                if (sce_active & 0x80) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(17);
+                    }
+                }
+            }
+            RigEvent::Flip => {
+                if (sce_active & 0x4) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(5);
+                    }
+                }
+            }
+            RigEvent::Go => {
+                if (sce_active & 0x4) != 0 {
+                    'sce_ask: {
+                        if self.policy.sce_guard_2(sce_lend, sce_event_data) {
+                            sce_enabled.add_once(2);
+                            break 'sce_ask;
+                        }
+                        if self.policy.sce_guard_3(sce_lend, sce_event_data) {
+                            sce_enabled.add_once(3);
+                            break 'sce_ask;
+                        }
+                        sce_enabled.add_once(4);
+                    }
+                }
+                if (sce_active & 0x40) != 0 {
+                    'sce_ask: {
+                        if self.policy.sce_guard_11(sce_lend, sce_event_data) {
+                            sce_enabled.add_once(11);
+                            break 'sce_ask;
+                        }
+                    }
+                }
+                if (sce_active & 0x200) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(19);
+                    }
+                }
+            }
+            RigEvent::Leave => {
+                if (sce_active & 0x4) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(0);
+                    }
+                }
+                if (sce_active & 0x8) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(0);
+                    }
+                }
+                if (sce_active & 0x10) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(0);
+                    }
+                }
+                if (sce_active & 0x40) != 0 {
+                    'sce_ask: {
+                        if self.policy.sce_guard_12(sce_lend, sce_event_data) {
+                            sce_enabled.add_once(12);
+                            break 'sce_ask;
+                        }
+                        sce_enabled.add_once(0);
+                    }
+                }
+                if (sce_active & 0x80) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(0);
+                    }
+                }
+                if (sce_active & 0x100) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(0);
+                    }
+                }
+            }
+            RigEvent::Ping => {
+                if (sce_active & 0x8) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(9);
+                    }
+                }
+                if (sce_active & 0x80) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(16);
+                    }
+                }
+            }
+            RigEvent::Resume => {
+                if (sce_active & 0x200) != 0 {
+                    'sce_ask: {
+                        sce_enabled.add_once(18);
+                    }
+                }
+            }
+            RigEvent::Null => {
+                if (sce_active & 0x40) != 0 {
+                    'sce_ask: {
+                        if self.policy.sce_guard_10(sce_lend, sce_event_data) {
+                            sce_enabled.add_once(10);
+                            break 'sce_ask;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        sce_enabled.remove_conflicting(Self::sce_conflict);
+        sce_enabled
+    }
+    fn sce_conflict(sce_kept: u16, sce_candidate: u16) -> ::sce_rust_runtime::compiled::Conflict {
+        match (sce_kept, sce_candidate) {
+            (0, 12) => ::sce_rust_runtime::compiled::Conflict::CandidateWins,
+            (12, 0) => ::sce_rust_runtime::compiled::Conflict::KeptWins,
+            _ => ::sce_rust_runtime::compiled::Conflict::Apart,
+        }
+    }
+    fn sce_observe(&mut self, sce_transitions: &[u16]) {
+        for &sce_transition in sce_transitions {
+            match sce_transition {
+                0 => self.run.observe(RigState::Both, 0),
+                1 => self.run.observe(RigState::Both, 1),
+                2 => self.run.observe(RigState::L0, 0),
+                3 => self.run.observe(RigState::L0, 1),
+                4 => self.run.observe(RigState::L0, 2),
+                5 => self.run.observe(RigState::L0, 3),
+                6 => self.run.observe(RigState::L1, 0),
+                7 => self.run.observe(RigState::L1, 1),
+                8 => self.run.observe(RigState::L1, 2),
+                9 => self.run.observe(RigState::L1, 3),
+                10 => self.run.observe(RigState::R0, 0),
+                11 => self.run.observe(RigState::R0, 1),
+                12 => self.run.observe(RigState::R0, 2),
+                13 => self.run.observe(RigState::R0, 3),
+                14 => self.run.observe(RigState::R1, 0),
+                15 => self.run.observe(RigState::R1, 1),
+                16 => self.run.observe(RigState::R1, 2),
+                17 => self.run.observe(RigState::R1, 3),
+                18 => self.run.observe(RigState::Idle, 0),
+                19 => self.run.observe(RigState::Idle, 1),
+                _ => {}
+            }
+        }
+    }
+    fn sce_microstep<L: ?Sized>(&mut self, sce_lend: &mut L, sce_transitions: &[u16]) where A: RigHostLend<L> {
+        let sce_before = self.run.configuration_bits();
+        let mut sce_exit: u16 = 0;
+        for &sce_transition in sce_transitions {
+            match sce_transition {
+                0 => sce_exit |= 0x3ff,
+                1 => sce_exit |= 0x3ff,
+                2 => sce_exit |= 0x1c,
+                3 => sce_exit |= 0x1c,
+                6 => sce_exit |= 0x1c,
+                7 => sce_exit |= 0x1c,
+                8 => sce_exit |= 0x1c,
+                9 => sce_exit |= 0x1c,
+                10 => sce_exit |= 0x1c0,
+                11 => sce_exit |= 0x1c0,
+                12 => sce_exit |= 0x1c0,
+                13 => sce_exit |= 0x1c0,
+                14 => sce_exit |= 0x1c0,
+                15 => sce_exit |= 0x1c0,
+                17 => sce_exit |= 0x1c0,
+                18 => sce_exit |= 0x3ff,
+                19 => sce_exit |= 0x3ff,
+                _ => {}
+            }
+        }
+        sce_exit &= sce_before;
+        self.sce_record(sce_before, sce_exit);
+        self.sce_exit_set(sce_lend, sce_exit);
+        for &sce_transition in sce_transitions {
+            match sce_transition {
+                1 => self.policy.sce_content_1(sce_lend, &mut self.run),
+                2 => self.policy.sce_content_2(sce_lend, &mut self.run),
+                3 => self.policy.sce_content_3(sce_lend, &mut self.run),
+                4 => self.policy.sce_content_4(sce_lend, &mut self.run),
+                5 => self.policy.sce_content_5(sce_lend, &mut self.run),
+                7 => self.policy.sce_content_7(sce_lend, &mut self.run),
+                11 => self.policy.sce_content_11(sce_lend, &mut self.run),
+                15 => self.policy.sce_content_15(sce_lend, &mut self.run),
+                16 => self.policy.sce_content_16(sce_lend, &mut self.run),
+                18 => self.policy.sce_content_18(sce_lend, &mut self.run),
+                19 => self.policy.sce_content_19(sce_lend, &mut self.run),
+                _ => {}
+            }
+        }
+        let mut sce_enter: u16 = 0;
+        let mut sce_default: u16 = 0;
+        let mut sce_owed: u16 = 0;
+        let mut sce_from: u16 = 0;
+        for &sce_transition in sce_transitions {
+            match sce_transition {
+                0 => {
+                    sce_enter |= 0x200;
+                    sce_from = 0x200;
+                }
+                1 => {
+                    sce_enter |= 0x200;
+                    sce_from = 0x200;
+                }
+                2 => {
+                    sce_enter |= 0x8;
+                    sce_from = 0x8;
+                }
+                3 => {
+                    sce_enter |= 0x8;
+                    sce_from = 0x8;
+                }
+                6 => {
+                    sce_enter |= 0x4;
+                    sce_from = 0x4;
+                }
+                7 => {
+                    sce_enter |= 0x4;
+                    sce_from = 0x4;
+                }
+                8 => {
+                    sce_enter |= 0x10;
+                    sce_from = 0x10;
+                }
+                9 => {
+                    sce_enter |= 0x4;
+                    sce_from = 0x4;
+                }
+                10 => {
+                    sce_enter |= 0x80;
+                    sce_from = 0x80;
+                }
+                11 => {
+                    sce_enter |= 0x80;
+                    sce_from = 0x80;
+                }
+                12 => {
+                    sce_enter |= 0x80;
+                    sce_from = 0x80;
+                }
+                13 => {
+                    sce_enter |= 0x100;
+                    sce_from = 0x100;
+                }
+                14 => {
+                    sce_enter |= 0x40;
+                    sce_from = 0x40;
+                }
+                15 => {
+                    sce_enter |= 0x40;
+                    sce_from = 0x40;
+                }
+                17 => {
+                    sce_enter |= 0x100;
+                    sce_from = 0x100;
+                }
+                18 => {
+                    let sce_record = self.run.history_record(0);
+                    if sce_record == 0 {
+                        sce_enter |= 0x67;
+                        sce_default |= 0x20;
+                        sce_owed |= 0x1;
+                        sce_from = 0x4;
+                    } else {
+                        let (sce_restored, sce_restored_by_default) = Self::sce_restore_0(sce_record);
+                        sce_enter |= sce_restored;
+                        sce_default |= sce_restored_by_default;
+                        sce_enter |= 0x63;
+                        sce_default |= 0x20;
+                        sce_from = 0x1c;
+                    }
+                }
+                19 => {
+                    sce_enter |= 0x67;
+                    sce_default |= 0x22;
+                    sce_from = 0x1ff;
+                }
+                _ => {}
+            }
+        }
+        if sce_enter != 0 {
+            self.sce_enter_set(sce_lend, sce_enter, sce_default, sce_owed);
+            self.sce_settle(sce_lend, sce_enter, sce_from);
+        }
+    }
+    fn sce_record(&mut self, sce_before: u16, sce_exit: u16) {
+        if (sce_exit & 0x2) != 0 {
+            self.run.set_history_record(0, sce_before & 0x1c);
+        }
+    }
+    fn sce_restore_0(sce_record: u16) -> (u16, u16) {
+        let mut sce_enter: u16 = 0;
+        let mut sce_by_default: u16 = 0;
+        if (sce_record & 0x4) != 0 {
+            sce_enter |= 0x4;
+        }
+        if (sce_record & 0x8) != 0 {
+            sce_enter |= 0x8;
+        }
+        if (sce_record & 0x10) != 0 {
+            sce_enter |= 0x10;
+        }
+        (sce_enter, sce_by_default)
+    }
+    fn sce_exit_set<L: ?Sized>(&mut self, sce_lend: &mut L, sce_exit: u16) where A: RigHostLend<L> {
+        if (sce_exit & 0x80) != 0 {
+            let sce_active = self.run.configuration_bits() & !(sce_exit & 0x300);
+            self.run.set_configuration_bits(sce_active);
+            self.policy.sce_exit_7(sce_lend, &mut self.run);
+        }
+        if (sce_exit & 0x4) != 0 {
+            let sce_active = self.run.configuration_bits() & !(sce_exit & 0x3f8);
+            self.run.set_configuration_bits(sce_active);
+            self.policy.sce_exit_2(sce_lend, &mut self.run);
+        }
+        let sce_active = self.run.configuration_bits() & !sce_exit;
+        self.run.set_configuration_bits(sce_active);
+    }
+    fn sce_enter_set<L: ?Sized>(&mut self, sce_lend: &mut L, sce_enter: u16, _sce_default: u16, sce_owed: u16) where A: RigHostLend<L> {
+        if (sce_enter & 0x1) != 0 {
+            let sce_active = self.run.configuration_bits() | (sce_enter & 0x1);
+            self.run.set_configuration_bits(sce_active);
+            self.policy.sce_enter_0(sce_lend, &mut self.run);
+        }
+        if (sce_enter & 0x2) != 0 {
+            let sce_active = self.run.configuration_bits() | (sce_enter & 0x3);
+            self.run.set_configuration_bits(sce_active);
+            if (sce_owed & 0x1) != 0 {
+                self.policy.sce_history_0(sce_lend, &mut self.run);
+            }
+        }
+        if (sce_enter & 0x8) != 0 {
+            let sce_active = self.run.configuration_bits() | (sce_enter & 0xf);
+            self.run.set_configuration_bits(sce_active);
+            self.policy.sce_enter_3(sce_lend, &mut self.run);
+        }
+        if (sce_enter & 0x10) != 0 {
+            let sce_active = self.run.configuration_bits() | (sce_enter & 0x1f);
+            self.run.set_configuration_bits(sce_active);
+            self.policy.sce_enter_4(sce_lend, &mut self.run);
+        }
+        if (sce_enter & 0x100) != 0 {
+            let sce_active = self.run.configuration_bits() | (sce_enter & 0x1ff);
+            self.run.set_configuration_bits(sce_active);
+            self.policy.sce_enter_8(sce_lend, &mut self.run);
+        }
+        let sce_active = self.run.configuration_bits() | sce_enter;
+        self.run.set_configuration_bits(sce_active);
+    }
+    fn sce_settle<L: ?Sized>(&mut self, _sce_lend: &mut L, _sce_enter: u16, sce_from: u16) where A: RigHostLend<L> {
+        let sce_current = self.run.configuration_bits() & sce_from & 0x3dc;
+        if let ::core::option::Option::Some(&sce_state) = <RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::STATES.get(sce_current.trailing_zeros() as usize) {
+            self.run.enter(sce_state);
+        }
+    }
+    pub fn get_active_states(&self) -> <RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::Configuration {
+        let mut sce_active = <<RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::Configuration as ::core::default::Default>::default();
+        for &sce_state in <RigPolicy<::core::convert::Infallible> as ::sce_rust_runtime::StatePolicy>::STATES {
+            if self.run.is_active(sce_state) {
+                ::sce_rust_runtime::BoundedPush::push_bounded(&mut sce_active, sce_state);
+            }
+        }
+        sce_active
+    }}

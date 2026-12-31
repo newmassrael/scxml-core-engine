@@ -1512,6 +1512,14 @@ pub struct StatechartCodegenOptions {
     /// class itself ([`crate::apply_deploy_model_mutations`]), and is what is
     /// read where both are given.
     pub platform_class: Option<crate::mesh::deploy::PlatformClass>,
+    /// Print what a machine with a `<parallel>` or a `<history>` selects and
+    /// does as tables it walks, rather than code for each atomic state, event
+    /// and transition (docs/adr/0168, the amendment of 2027-01-01). The library
+    /// equivalent of `sce-codegen generate --transition-tables`. The tables are
+    /// the smaller code and run more instructions per event, so a build asks for
+    /// them after measuring its own image. Off by default, and then the output
+    /// is unchanged; a machine with neither element is printed as before.
+    pub transition_tables: bool,
 }
 
 /// Generate Rust code from an analyzed SCXMLModel (filesystem-based).
@@ -2507,6 +2515,7 @@ fn rust_compiled_machine(
     lowered: &SCXMLModel,
     lowering: &crate::forge::static_lowering::StaticLowering,
     fits_stack: bool,
+    transition_tables: bool,
 ) -> Option<serde_json::Value> {
     use crate::effect_plan::Plan;
 
@@ -2525,6 +2534,7 @@ fn rust_compiled_machine(
             plan,
             &compiled.events,
             compiled.null_event,
+            transition_tables,
         ),
     }?;
     let held = crate::effect_plan::held::HeldPlan::of(
@@ -3317,6 +3327,7 @@ fn rust_configured_machine(
     plan: &crate::effect_plan::ConfiguredPlan,
     events: &[&str],
     null_event: u16,
+    walk_tables: bool,
 ) -> Option<serde_json::Value> {
     use crate::effect_plan::{PlanEntry, TransitionEntry};
     use serde_json::Value;
@@ -3386,55 +3397,23 @@ fn rust_configured_machine(
         })
         .collect();
 
-    let tabled = ConfiguredTables::of(lowered, tables, plan)?;
-    let selection: Vec<Value> = plan
-        .cells
+    let eventless = plan.cells.iter().any(|cell| cell.event == null_event);
+    // The histories a transition's entry reads the record of.
+    let mut restored: Vec<u16> = plan
+        .transitions
         .iter()
-        .zip(&tabled.cells)
-        .map(|(cell, &(from, to))| {
-            // The null event's cell among them: a host may deliver the null
-            // event itself, and the engine selects for it what it selects for
-            // no event, the eventless transitions.
-            if cell.event == null_event {
-                serde_json::json!({ "null": true, "from": from, "to": to })
-            } else {
-                serde_json::json!({ "event": events[usize::from(cell.event)], "from": from, "to": to })
-            }
+        .filter_map(|transition| match &transition.entry {
+            TransitionEntry::History { history, .. } => Some(*history),
+            TransitionEntry::Nothing | TransitionEntry::Fixed(_) => None,
         })
         .collect();
-    let eventless = plan.cells.iter().any(|cell| cell.event == null_event);
-    let conflicts: Vec<Value> = plan
-        .conflicts
-        .iter()
-        .map(|pair| {
-            Some(serde_json::json!({
-                "kept": tabled.row_of(pair.kept)?,
-                "candidate": tabled.row_of(pair.candidate)?,
-                "kept_wins": pair.kept_wins,
-            }))
-        })
-        .collect::<Option<_>>()?;
-    let mut restored: Vec<u16> = Vec::new();
-    let mut history_entries: Vec<Value> = Vec::new();
-    for (row, transition) in plan.transitions.iter().enumerate() {
-        if let TransitionEntry::History {
-            history,
-            default,
-            above,
-        } = &transition.entry
-        {
-            if !restored.contains(history) {
-                restored.push(*history);
-            }
-            history_entries.push(serde_json::json!({
-                "row": row,
-                "number": history,
-                "default": entry_json(default),
-                "above": entry_json(above),
-            }));
-        }
-    }
     restored.sort_unstable();
+    restored.dedup();
+    let tabled = if walk_tables {
+        Some(ConfiguredTables::of(lowered, tables, plan)?)
+    } else {
+        None
+    };
     let record: Vec<Value> = plan
         .histories
         .iter()
@@ -3521,27 +3500,189 @@ fn rust_configured_machine(
         })
         .collect();
     let functions = acts.functions()?;
-    // One function for each guard the document writes, however many
-    // transitions write it, and no function of its own for any transition's
-    // content: the statements are numbered and each program is a range of
-    // them (docs/adr/0168, the amendment of 2027-01-01).
-    let guards: Vec<Value> = functions
-        .guards
-        .into_iter()
-        .filter(|function| {
-            function["number"]
-                .as_u64()
-                .and_then(|number| u16::try_from(number).ok())
-                .is_some_and(|number| tabled.guard_functions.contains(&number))
-        })
-        .collect();
-    let guard_arms: Vec<Value> = tabled
-        .guard_functions
-        .iter()
-        .zip(1u32..)
-        .map(|(&function, number)| serde_json::json!({ "number": number, "function": function }))
-        .collect();
-    Some(serde_json::json!({
+    // What the two forms of the body are told apart: one printed for each
+    // atomic state, event and transition, or tables of the same facts the body
+    // walks (docs/adr/0168, the amendment of 2027-01-01).
+    let mut form = serde_json::Map::new();
+    let (guards, contents) = match &tabled {
+        Some(tabled) => {
+            let selection: Vec<Value> = plan
+                .cells
+                .iter()
+                .zip(&tabled.cells)
+                .map(|(cell, &(from, to))| {
+                    // The null event's cell among them: a host may deliver the null
+                    // event itself, and the engine selects for it what it selects for
+                    // no event, the eventless transitions.
+                    if cell.event == null_event {
+                        serde_json::json!({ "null": true, "from": from, "to": to })
+                    } else {
+                        serde_json::json!({ "event": events[usize::from(cell.event)], "from": from, "to": to })
+                    }
+                })
+                .collect();
+            let conflicts: Vec<Value> = plan
+                .conflicts
+                .iter()
+                .map(|pair| {
+                    Some(serde_json::json!({
+                        "kept": tabled.row_of(pair.kept)?,
+                        "candidate": tabled.row_of(pair.candidate)?,
+                        "kept_wins": pair.kept_wins,
+                    }))
+                })
+                .collect::<Option<_>>()?;
+            let history_entries: Vec<Value> = plan
+                .transitions
+                .iter()
+                .enumerate()
+                .filter_map(|(row, transition)| match &transition.entry {
+                    TransitionEntry::History {
+                        history,
+                        default,
+                        above,
+                    } => Some(serde_json::json!({
+                        "row": row,
+                        "number": history,
+                        "default": entry_json(default),
+                        "above": entry_json(above),
+                    })),
+                    TransitionEntry::Nothing | TransitionEntry::Fixed(_) => None,
+                })
+                .collect();
+            // One function for each guard the document writes, however many
+            // transitions write it, and no function of its own for any transition's
+            // content: the statements are numbered and each program is a range of
+            // them (docs/adr/0168, the amendment of 2027-01-01).
+            let guards: Vec<Value> = functions
+                .guards
+                .into_iter()
+                .filter(|function| {
+                    function["number"]
+                        .as_u64()
+                        .and_then(|number| u16::try_from(number).ok())
+                        .is_some_and(|number| tabled.guard_functions.contains(&number))
+                })
+                .collect();
+            form.insert("tables".into(), Value::Bool(true));
+            form.insert("selection".into(), Value::Array(selection));
+            form.insert("conflicts".into(), Value::Array(conflicts));
+            form.insert("history_entries".into(), Value::Array(history_entries));
+            form.insert("asks".into(), tabled.asks.clone().into());
+            form.insert("picks".into(), tabled.picks.clone().into());
+            form.insert("rows".into(), tabled.rows.clone().into());
+            form.insert("moves".into(), tabled.moves.clone().into());
+            form.insert("statements".into(), tabled.statements.clone().into());
+            form.insert("code".into(), tabled.code.clone().into());
+            form.insert("types".into(), tabled.types.clone());
+            form.insert("has".into(), tabled.has.clone());
+            (guards, Vec::new())
+        }
+        None => {
+            let selection: Vec<Value> = plan
+                .cells
+                .iter()
+                .map(|cell| {
+                    let asks: Vec<Value> = cell
+                        .asks
+                        .iter()
+                        .map(|ask| {
+                            let candidates: Vec<Value> = ask
+                                .candidates
+                                .iter()
+                                .map(|candidate| {
+                                    serde_json::json!({
+                                        "transition": candidate.transition,
+                                        "guarded": candidate.guarded,
+                                    })
+                                })
+                                .collect();
+                            serde_json::json!({ "bit": mask(bit(ask.state)), "candidates": candidates })
+                        })
+                        .collect();
+                    // The null event's cell among them: a host may deliver the null
+                    // event itself, and the engine selects for it what it selects for
+                    // no event, the eventless transitions.
+                    if cell.event == null_event {
+                        serde_json::json!({ "null": true, "asks": asks })
+                    } else {
+                        serde_json::json!({ "event": events[usize::from(cell.event)], "asks": asks })
+                    }
+                })
+                .collect();
+            let conflicts: Vec<Value> = plan
+                .conflicts
+                .iter()
+                .map(|pair| {
+                    serde_json::json!({
+                        "kept": pair.kept,
+                        "candidate": pair.candidate,
+                        "kept_wins": pair.kept_wins,
+                    })
+                })
+                .collect();
+            let observed: Vec<Value> = plan
+                .transitions
+                .iter()
+                .map(|transition| {
+                    serde_json::json!({
+                        "transition": transition.transition,
+                        "source": id(transition.source),
+                        "index": transition.index_in_source,
+                    })
+                })
+                .collect();
+            let contents: Vec<u16> = plan
+                .transitions
+                .iter()
+                .filter(|transition| transition.content)
+                .map(|transition| transition.transition)
+                .collect();
+            let scopes: Vec<Value> = plan
+                .transitions
+                .iter()
+                .filter(|transition| transition.exits != 0)
+                .map(|transition| {
+                    serde_json::json!({
+                        "transition": transition.transition,
+                        "exits": mask(transition.exits),
+                    })
+                })
+                .collect();
+            let entries: Vec<Value> = plan
+                .transitions
+                .iter()
+                .filter_map(|transition| match &transition.entry {
+                    TransitionEntry::Nothing => None,
+                    TransitionEntry::Fixed(entry) => Some(serde_json::json!({
+                        "transition": transition.transition,
+                        "fixed": entry_json(entry),
+                    })),
+                    TransitionEntry::History {
+                        history,
+                        default,
+                        above,
+                    } => Some(serde_json::json!({
+                            "transition": transition.transition,
+                            "history": {
+                                "number": history,
+                                "default": entry_json(default),
+                                "above": entry_json(above),
+                            },
+                    })),
+                })
+                .collect();
+
+            form.insert("selection".into(), Value::Array(selection));
+            form.insert("conflicts".into(), Value::Array(conflicts));
+            form.insert("observed".into(), Value::Array(observed));
+            form.insert("contents".into(), contents.into());
+            form.insert("scopes".into(), Value::Array(scopes));
+            form.insert("entries".into(), Value::Array(entries));
+            (functions.guards, functions.contents)
+        }
+    };
+    let mut machine = serde_json::json!({
         "timed": plan.keeps_time,
         "macrostep": plan.macrostep,
         "done_data": plan.keeps_done_data,
@@ -3552,25 +3693,13 @@ fn rust_configured_machine(
         "exit": functions.exit,
         "initial": functions.initial,
         "guards": guards,
-        "contents": Vec::<Value>::new(),
+        "contents": contents,
         "histories_content": histories_content,
         "configured": {
             "bits": bits,
             "records": plan.histories.len(),
             "capacity": plan.capacity,
             "atomic": mask(plan.atomic),
-            "selection": selection,
-            "asks": tabled.asks,
-            "candidates": tabled.candidates,
-            "guard_arms": guard_arms,
-            "conflicts": conflicts,
-            "rows": tabled.rows,
-            "moves": tabled.moves,
-            "statements": tabled.statements,
-            "code": tabled.code,
-            "types": tabled.types,
-            "has": tabled.has,
-            "history_entries": history_entries,
             "initial": entry_json(&plan.initial),
             "record": record,
             "restores": restores,
@@ -3579,7 +3708,12 @@ fn rust_configured_machine(
             "top_finals": mask(plan.top_finals),
             "in_final": in_final,
         },
-    }))
+    });
+    machine
+        .get_mut("configured")?
+        .as_object_mut()?
+        .append(&mut form);
+    Some(machine)
 }
 
 /// What each state and each written transition of a machine printed as its
@@ -3595,21 +3729,20 @@ struct CompiledActs<'m> {
 
 /// The tables the printed body of a configured machine walks
 /// (docs/adr/0168, the amendment of 2027-01-01): what a selection asks and
-/// what each transition does are data the body reads, so its code grows with
-/// the distinct guards, statements and state hooks a document writes and not
-/// with its transitions.
+/// what each transition does are data the body reads, and the guards,
+/// statements and state hooks a document writes are printed once each.
 struct ConfiguredTables {
     /// The row of each `TransitionId` a selection can enable.
     row_numbers: std::collections::BTreeMap<u16, u16>,
     /// Each event's range of `asks`, in the order of the plan's cells.
     cells: Vec<(u16, u16)>,
-    /// Each atomic state's ask: its bit and its range of `candidates`.
+    /// Each atomic state's ask: its bit and the number of its candidate list.
     asks: Vec<serde_json::Value>,
-    /// The candidates asked, in the order asked: a transition's row and the
-    /// number of its guard, `0` for none.
-    candidates: Vec<serde_json::Value>,
-    /// For each guard number from `1`, the transition whose guard function
-    /// decides it.
+    /// Each distinct list of candidates, in the order asked: a transition's
+    /// row and the transition whose guard function decides it, `None` for a
+    /// candidate with no guard, which ends its list.
+    picks: Vec<serde_json::Value>,
+    /// The transition of each distinct guard, whose function decides it.
     guard_functions: Vec<u16>,
     /// One row for each transition a selection can enable.
     rows: Vec<serde_json::Value>,
@@ -3706,6 +3839,7 @@ impl ConfiguredTables {
         // what the guard macro reads.
         let mut guard_keys: Vec<String> = Vec::new();
         let mut guard_functions: Vec<u16> = Vec::new();
+        // The transition whose guard function decides `transition`'s guard.
         let mut guard_of = |transition: u16| -> Option<u16> {
             let guard = written(transition)?;
             let key = format!(
@@ -3716,19 +3850,18 @@ impl ConfiguredTables {
                 guard.cond_constant,
                 guard.is_pure_in_predicate
             );
-            let number = match guard_keys.iter().position(|known| *known == key) {
-                Some(number) => number,
+            match guard_keys.iter().position(|known| *known == key) {
+                Some(number) => guard_functions.get(number).copied(),
                 None => {
                     guard_keys.push(key);
                     guard_functions.push(transition);
-                    guard_keys.len().checked_sub(1)?
+                    Some(transition)
                 }
-            };
-            u16::try_from(number.checked_add(1)?).ok()
+            }
         };
 
-        let mut candidates: Vec<(u16, u16)> = Vec::new();
-        let mut asks: Vec<(u128, u16, u16)> = Vec::new();
+        let mut picks: Vec<Vec<(u16, Option<u16>)>> = Vec::new();
+        let mut asks: Vec<(u128, u16)> = Vec::new();
         let mut cells: Vec<(u16, u16)> = Vec::new();
         for cell in &plan.cells {
             let mut run = Vec::with_capacity(cell.asks.len());
@@ -3736,14 +3869,24 @@ impl ConfiguredTables {
                 let mut asked = Vec::with_capacity(ask.candidates.len());
                 for candidate in &ask.candidates {
                     let guard = if candidate.guarded {
-                        guard_of(candidate.transition)?
+                        Some(guard_of(candidate.transition)?)
                     } else {
-                        0
+                        None
                     };
                     asked.push((*row_numbers.get(&candidate.transition)?, guard));
+                    // Nothing after an unguarded candidate is ever asked.
+                    if guard.is_none() {
+                        break;
+                    }
                 }
-                let (from, to) = interned_run(&mut candidates, &asked)?;
-                run.push((1u128 << ask.state, from, to));
+                let number = match picks.iter().position(|known| *known == asked) {
+                    Some(number) => number,
+                    None => {
+                        picks.push(asked);
+                        picks.len().checked_sub(1)?
+                    }
+                };
+                run.push((1u128 << ask.state, u16::try_from(number).ok()?));
             }
             cells.push(interned_run(&mut asks, &run)?);
         }
@@ -3802,7 +3945,6 @@ impl ConfiguredTables {
             }));
         }
 
-        let most_guard = guard_functions.len();
         let most_index = plan
             .transitions
             .iter()
@@ -3811,8 +3953,7 @@ impl ConfiguredTables {
             .unwrap_or(0);
         let types = serde_json::json!({
             "row": narrowest_unsigned(rows.len()),
-            "guard": narrowest_unsigned(most_guard),
-            "candidate": narrowest_unsigned(candidates.len()),
+            "pick": narrowest_unsigned(picks.len()),
             "ask": narrowest_unsigned(asks.len()),
             "statement": narrowest_unsigned(statements.len()),
             "code": narrowest_unsigned(code.len()),
@@ -3832,11 +3973,16 @@ impl ConfiguredTables {
             cells,
             asks: asks
                 .into_iter()
-                .map(|(bit, from, to)| serde_json::json!({ "bit": set(bit), "from": from, "to": to }))
+                .map(|(bit, pick)| serde_json::json!({ "bit": set(bit), "pick": pick }))
                 .collect(),
-            candidates: candidates
+            picks: picks
                 .into_iter()
-                .map(|(row, guard)| serde_json::json!({ "row": row, "guard": guard }))
+                .map(|candidates| {
+                    candidates
+                        .into_iter()
+                        .map(|(row, guard)| serde_json::json!({ "row": row, "function": guard }))
+                        .collect()
+                })
                 .collect(),
             guard_functions,
             rows,
@@ -5355,7 +5501,13 @@ fn render_rust(
     // transition body beside `Engine<P>`, from the plan of its effects; any
     // other is printed over its tables alone.
     let fits_stack = crate::forge::inline_size::machine_fits_stack(model, keeps_inline);
-    let compiled = rust_compiled_machine(model, &model_lowered, &static_lowering, fits_stack);
+    let compiled = rust_compiled_machine(
+        model,
+        &model_lowered,
+        &static_lowering,
+        fits_stack,
+        options.transition_tables,
+    );
     model_lowered.into_artifact_coordinates();
     // docs/adr/0235: a compiled machine whose host has an empty host (no child's
     // host, seam or duty) is printed with its run apart from its host as well,
@@ -12673,7 +12825,8 @@ mod tests {
 </scxml>"#
             ));
             crate::analyzer::analyze(&mut model, "");
-            rust_compiled_machine(&model, &model, &Default::default(), true).expect("of the class")
+            rust_compiled_machine(&model, &model, &Default::default(), true, false)
+                .expect("of the class")
         };
         // The effect of the first candidate of a state's cell for an event,
         // and the names of the chain and the path it calls.
@@ -12770,8 +12923,8 @@ mod tests {
 </scxml>"#,
         );
         crate::analyzer::analyze(&mut model, "");
-        let compiled =
-            rust_compiled_machine(&model, &model, &Default::default(), true).expect("of the class");
+        let compiled = rust_compiled_machine(&model, &model, &Default::default(), true, false)
+            .expect("of the class");
         let effect_of = |state: &str, event: &str| {
             let cell = compiled["states"]
                 .as_array()

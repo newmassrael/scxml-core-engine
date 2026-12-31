@@ -370,7 +370,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {{ function_body }}    }
 
 {% endfor %}
-{% if configured and configured.statements %}
+{% if configured and configured.tables and configured.statements %}
 {# docs/adr/0168, the amendment of 2027-01-01: each distinct statement of the
    content of a configured machine's transitions is one arm, called by the
    programs its microstep walks, so a host call is printed once however many
@@ -545,7 +545,7 @@ pub struct {{ machine_name }}Compiled{{ policy_slot_decl }} {
 /// `LentHost` in place of the host.
 pub type {{ machine_name }}Run = {{ machine_name }}Compiled<::sce_rust_runtime::compiled::LentHost>;
 {% endif %}
-{% if configured %}
+{% if configured and configured.tables %}
 {% set has = configured.has %}
 {% set moved = has.exits or has.enter %}
 
@@ -581,11 +581,10 @@ struct {{ machine_name }}SceMove {
 }
 {% endif %}
 
-/// What one atomic state asks for one event: its bit and its candidates.
+/// What one atomic state asks for one event: its bit and its candidate list.
 struct {{ machine_name }}SceAsk {
     bit: {{ configured.bits }},
-    from: {{ configured.types.candidate }},
-    to: {{ configured.types.candidate }},
+    pick: {{ configured.types.pick }},
 }
 {% endif %}
 {% if not configured %}
@@ -1455,7 +1454,11 @@ impl<A> {{ machine_name }}Compiled<A> {
 {% endif %}
 {% endif %}
 {% if configured %}
+{% if configured.tables %}
+{% include 'compiled_configuration_tables.rs.jinja2' %}
+{% else %}
 {% include 'compiled_configuration.rs.jinja2' %}
+{% endif %}
 {% else %}
 {# docs/adr/0234: each function an effect, a chain of exits or a path of
    entries is printed as is named by what it does, by the ids and names no

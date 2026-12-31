@@ -2450,6 +2450,15 @@ pub struct GenerateArgs {
     /// A property of one document, not of a set; ignored for other languages.
     #[arg(long)]
     inline_encode: bool,
+    /// Rust only: print what a statechart with a `<parallel>` or a `<history>`
+    /// selects and does as tables it walks, rather than code for each atomic
+    /// state, event and transition (docs/adr/0168, the amendment of
+    /// 2027-01-01). The tables are the smaller code and run more instructions
+    /// per event, so measure both on the target before keeping them. A
+    /// statechart with neither element is printed as before. Off by default,
+    /// and when off the output is unchanged; ignored for other languages.
+    #[arg(long)]
+    transition_tables: bool,
     /// Rust only: always inline the function that reads each codec's body, so
     /// a frame's decode is one function (docs/adr/0136). By default each body
     /// is read by one function out of line, which a dispatching variant and
@@ -9375,6 +9384,7 @@ fn cmd_generate(
         owned_origin,
         views,
         inline_encode,
+        transition_tables,
         inline_decode,
         format_style,
         no_format,
@@ -10480,6 +10490,7 @@ fn cmd_generate(
         let codegen_options = crate::generator::StatechartCodegenOptions {
             no_std,
             platform_class,
+            transition_tables,
             ..Default::default()
         };
         // The engine target is the run's selection, or the backend's

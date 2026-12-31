@@ -720,6 +720,15 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
          and the exit status are the same with it or without it",
     ),
     f(
+        "--transition-tables",
+        Reach::Emission,
+        Some(&["--transition-tables"]),
+        "rust",
+        "prints what a configured Rust statechart selects and does as tables it walks \
+         (docs/adr/0168); what is written changes and what is accepted does not, and \
+         it is ignored for other languages, so `check` needs no counterpart",
+    ),
+    f(
         "--transport-only",
         Reach::DeployRoute,
         None,
