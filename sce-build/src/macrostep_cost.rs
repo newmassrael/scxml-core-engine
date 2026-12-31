@@ -44,7 +44,7 @@
 
 use std::path::Path;
 
-use crate::event_descriptor::attribute_matches;
+use crate::bound_reading::takes;
 use crate::forge::cost_term::{
     contract, held, imports_cost, length, over_budget, record_fields, record_of,
     unbounded_under_budget, Budget, ContentCost, ImportCost, Shape,
@@ -443,12 +443,6 @@ fn eventless(transition: &Transition) -> bool {
 /// them.
 fn evented(transition: &Transition) -> bool {
     !transition.event.is_empty()
-}
-
-/// Whether `transition` takes the event `event`.
-fn takes(transition: &Transition, event: &str) -> bool {
-    !transition.event.is_empty()
-        && (transition.matches_any_event || attribute_matches(&transition.event, event))
 }
 
 /// The most microsteps a macrostep of `model` takes, with the events its

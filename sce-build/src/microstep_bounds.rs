@@ -29,8 +29,7 @@
 //! - a walk up the hierarchy reaches the `<scxml>` element in as many steps as
 //!   its start sits levels deep, a `<history>` being one level below its parent.
 
-use std::collections::BTreeMap;
-
+use crate::bound_reading::Configurations;
 use crate::model::SCXMLModel;
 
 /// The bounds of one document, in the units the runtime's buffers are counted in.
@@ -69,43 +68,29 @@ pub struct MicrostepBounds {
 impl MicrostepBounds {
     /// The bounds of `model`'s state tree.
     pub fn of(model: &SCXMLModel) -> Self {
-        // The tree is read from each state's parent, the one fact the parser
-        // writes first, so no field derived from it can disagree with it.
-        let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        let mut top_level: Vec<&str> = Vec::new();
-        for (id, state) in &model.states {
-            match state.parent.as_deref() {
-                Some(parent) => children.entry(parent).or_default().push(id),
-                None => top_level.push(id),
-            }
-        }
-
-        let tree = Tree {
-            model,
-            children: &children,
-        };
         // Which of the `<scxml>` element's children is active is the document's
-        // choice, and any may be, so the bound is the largest of them.
-        let configuration = top_level.iter().map(|id| tree.configuration(id)).max();
-        let enabled = top_level.iter().map(|id| tree.atomic(id)).max();
+        // choice, and any may be, so each bound is the largest of them.
+        let configurations = Configurations::of(model);
+        let configuration = configurations.heaviest(None, &|_| 1);
+        let enabled = configurations.atomic_states(None);
 
         let mut depth = model
             .states
             .keys()
-            .map(|id| tree.depth(id))
+            .map(|id| depth_of(model, id))
             .max()
             .unwrap_or(0);
         // A `<history>` sits one level below its parent, and the walk that
         // starts at one must still reach the `<scxml>` element in `depth` steps.
         let mut history_parents: Vec<&str> = Vec::new();
         for history in model.history_states.values() {
-            depth = depth.max(tree.depth(&history.parent) + 1);
+            depth = depth.max(depth_of(model, &history.parent) + 1);
             if !history_parents.contains(&history.parent.as_str()) {
                 history_parents.push(&history.parent);
             }
         }
 
-        let configuration = configuration.unwrap_or(0).max(1);
+        let configuration = configuration.max(1);
         let depth = depth.max(1);
         // The resumptions a level of the entry walk holds: a list's and the walk
         // up's, and the region loop's only where a `<parallel>` can be entered.
@@ -120,73 +105,31 @@ impl MicrostepBounds {
             // A selection that finds nothing still holds an empty buffer, and a
             // buffer of no slots has no use to anything that holds one, so the
             // floor is one.
-            enabled: enabled.unwrap_or(0).max(1),
+            enabled: enabled.max(1),
             history_defaults: history_parents.len().min(configuration),
             depth,
         }
     }
 }
 
-/// The tree of a document's states, walked down from a state or up from one.
-struct Tree<'m> {
-    model: &'m SCXMLModel,
-    children: &'m BTreeMap<&'m str, Vec<&'m str>>,
-}
-
-impl Tree<'_> {
-    fn children_of(&self, id: &str) -> &[&str] {
-        self.children.get(id).map_or(&[], Vec::as_slice)
-    }
-
-    fn is_parallel(&self, id: &str) -> bool {
-        self.model.states.get(id).is_some_and(|s| s.is_parallel)
-    }
-
-    /// The most states one configuration of the subtree rooted at `id` holds,
-    /// `id` included.
-    fn configuration(&self, id: &str) -> usize {
-        let below = self.children_of(id).iter().map(|c| self.configuration(c));
-        1 + if self.is_parallel(id) {
-            below.sum()
-        } else {
-            below.max().unwrap_or(0)
+/// How many levels `id` is at: 1 for a child of the `<scxml>` element. A parent
+/// chain that loops is cut where a state repeats, since the parser refuses it
+/// elsewhere and a bound is not the place to hang on it.
+fn depth_of(model: &SCXMLModel, id: &str) -> usize {
+    let mut depth = 1;
+    let mut current = id;
+    while let Some(parent) = model
+        .states
+        .get(current)
+        .and_then(|state| state.parent.as_deref())
+    {
+        depth += 1;
+        current = parent;
+        if depth > model.states.len() {
+            break;
         }
     }
-
-    /// The most atomic states one configuration of the subtree rooted at `id`
-    /// holds. A state with no children is atomic unless it is a `<parallel>`,
-    /// which the engine never asks for a transition itself.
-    fn atomic(&self, id: &str) -> usize {
-        let children = self.children_of(id);
-        if self.is_parallel(id) {
-            children.iter().map(|c| self.atomic(c)).sum()
-        } else if children.is_empty() {
-            1
-        } else {
-            children.iter().map(|c| self.atomic(c)).max().unwrap_or(0)
-        }
-    }
-
-    /// How many levels `id` is at: 1 for a child of the `<scxml>` element. A
-    /// parent chain that loops is cut where a state repeats, since the parser
-    /// refuses it elsewhere and a bound is not the place to hang on it.
-    fn depth(&self, id: &str) -> usize {
-        let mut depth = 1;
-        let mut current = id;
-        while let Some(parent) = self
-            .model
-            .states
-            .get(current)
-            .and_then(|s| s.parent.as_deref())
-        {
-            depth += 1;
-            current = parent;
-            if depth > self.model.states.len() {
-                break;
-            }
-        }
-        depth
-    }
+    depth
 }
 
 #[cfg(test)]

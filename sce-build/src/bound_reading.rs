@@ -2,15 +2,20 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! What the proofs of a machine's bounds read of its document alike: which
-//! states can be active together, the places a `<foreach>` walks and how many
+//! states can be active together and the most a configuration of them weighs,
+//! which event a transition takes, the places a `<foreach>` walks and how many
 //! passes it makes, and the basis of a bound in lines of a comment.
 //!
 //! The internal queue's depth (docs/adr/0076) and the delayed-send queue's
 //! capacity (docs/adr/0132) are each proven from the document by a walk of its
-//! own. The walks count different things, and read these the same way; one
-//! reading here keeps the two proofs from disagreeing about what a loop is or
-//! when two states can both be active.
+//! own, and the microstep's buffers (docs/adr/0056) are sized by a third. The
+//! walks count different things, and read these the same way; one reading here
+//! keeps the proofs from disagreeing about what a loop is or when two states
+//! can both be active.
 
+use std::collections::BTreeMap;
+
+use crate::event_descriptor::attribute_matches;
 use crate::forge::event_schema_check::EVENT_DATA_PATH;
 use crate::forge::value_path::{self, Place};
 use crate::forge::value_type::TypeScope;
@@ -169,6 +174,112 @@ impl<'m> Tree<'m> {
             })
             .collect()
     }
+}
+
+/// The configurations a document's state tree admits, as the most of some
+/// weight one of them holds: a compound state, and the `<scxml>` element, is
+/// in one of its children at a time, and a `<parallel>` in all of them. The
+/// tree is read from each state's parent, the one fact the parser writes
+/// first, so no field derived from it can disagree with it, and a parent chain
+/// that loops is never reached from the `<scxml>` element.
+pub(crate) struct Configurations<'m> {
+    model: &'m SCXMLModel,
+    /// The children of each state, by its id.
+    children: BTreeMap<&'m str, Vec<&'m str>>,
+    /// The children of the `<scxml>` element.
+    top_level: Vec<&'m str>,
+}
+
+impl<'m> Configurations<'m> {
+    /// The configurations of `model`.
+    pub(crate) fn of(model: &'m SCXMLModel) -> Self {
+        let mut children: BTreeMap<&'m str, Vec<&'m str>> = BTreeMap::new();
+        let mut top_level = Vec::new();
+        for (id, state) in &model.states {
+            match state.parent.as_deref() {
+                Some(parent) => children.entry(parent).or_default().push(id.as_str()),
+                None => top_level.push(id.as_str()),
+            }
+        }
+        Self {
+            model,
+            children,
+            top_level,
+        }
+    }
+
+    /// The children of `state`, those of the `<scxml>` element for `None`.
+    pub(crate) fn children_of(&self, state: Option<&str>) -> &[&'m str] {
+        match state {
+            Some(id) => self.children.get(id).map_or(&[], Vec::as_slice),
+            None => &self.top_level,
+        }
+    }
+
+    /// The state `state` is a child of, `None` for a child of the `<scxml>`
+    /// element.
+    pub(crate) fn parent_of(&self, state: &str) -> Option<&'m str> {
+        self.model.states.get(state)?.parent.as_deref()
+    }
+
+    /// Whether `state` is a `<parallel>`, whose children are active together,
+    /// where any other's are alternatives.
+    pub(crate) fn is_parallel(&self, state: Option<&str>) -> bool {
+        state
+            .and_then(|id| self.model.states.get(id))
+            .is_some_and(|state| state.is_parallel)
+    }
+
+    /// The most `weight` gives in all to the states one configuration holds
+    /// strictly below `state`, or in the whole document for `None`: over the
+    /// children of a `<parallel>` the sum, over any other's the largest.
+    pub(crate) fn heaviest(&self, state: Option<&str>, weight: &dyn Fn(&str) -> usize) -> usize {
+        let below = self
+            .children_of(state)
+            .iter()
+            .map(|child| weight(child).saturating_add(self.heaviest(Some(child), weight)));
+        if self.is_parallel(state) {
+            below.fold(0, usize::saturating_add)
+        } else {
+            below.max().unwrap_or(0)
+        }
+    }
+
+    /// The most atomic states one configuration holds at or below `state`, or
+    /// in the whole document for `None`. A state with no children is atomic
+    /// unless it is a `<parallel>`, which the engine never asks for a
+    /// transition itself.
+    pub(crate) fn atomic_states(&self, state: Option<&str>) -> usize {
+        let atomic =
+            |id: &str| self.children_of(Some(id)).is_empty() && !self.is_parallel(Some(id));
+        match state {
+            Some(id) if atomic(id) => 1,
+            _ => self.heaviest(state, &|id| usize::from(atomic(id))),
+        }
+    }
+
+    /// Whether `state` can come to be in a final state, Appendix D's
+    /// `isInFinalState` over every configuration: a compound state one of
+    /// whose children is a `<final>`, and a `<parallel>` each of whose children
+    /// can be in one. An atomic state never is, so a `<parallel>` with an atomic
+    /// region, or a region with no `<final>` of its own, never completes.
+    pub(crate) fn can_be_final(&self, state: &str) -> bool {
+        let children = self.children_of(Some(state));
+        if self.is_parallel(Some(state)) {
+            !children.is_empty() && children.iter().all(|child| self.can_be_final(child))
+        } else {
+            children
+                .iter()
+                .any(|child| self.model.states.get(*child).is_some_and(|s| s.is_final))
+        }
+    }
+}
+
+/// Whether `transition` takes the event `event`: it is no eventless one, and
+/// one of its event descriptors matches the name.
+pub(crate) fn takes(transition: &Transition, event: &str) -> bool {
+    !transition.event.is_empty()
+        && (transition.matches_any_event || attribute_matches(&transition.event, event))
 }
 
 /// Each name that holds a value where a walk of executable content stands,

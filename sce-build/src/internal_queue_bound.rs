@@ -19,10 +19,8 @@
 //! Each block of executable content (an `<onentry>`, an `<onexit>`, a
 //! transition's content, an `<initial>` transition's content, a `<history>`
 //! default transition's content) is counted for the most internal events one
-//! run of it can enqueue. `R`, the most one microstep can enqueue, is the sum
-//! over the blocks (each runs at most once in a microstep, since the exit set,
-//! the transition set and the entry set are sets), the `done.state` events and
-//! the `<donedata>` errors entering states can raise, and what the start of a
+//! run of it can enqueue. `R`, the most one microstep can enqueue, is the most
+//! over the microsteps Appendix D can run (see below), with what the start of a
 //! macrostep can raise before its first microstep (see below; adding it to `R`
 //! rather than once is an overcount, never an undercount). Then:
 //!
@@ -42,6 +40,35 @@
 //!   `r^L` and less where a chain's links fan out less than `r` (see below);
 //! - otherwise nothing is proven.
 //!
+//! What one microstep can enqueue is read from the state tree, and never from
+//! a guard (`Analysis::most_in_one_microstep`; docs/adr/0076, amended
+//! 2026-12-31):
+//!
+//! - a microstep is started by one event, or by none (an eventless one), so
+//!   only transitions one event can select are counted together: every event
+//!   selects no more than the token prefix of some descriptor of the document
+//!   does, or than a name only a wildcard matches (`deciding_events`);
+//! - each atomic state of the configuration selects one transition at most, its
+//!   own or one of a state above it, and two transitions whose exit sets meet
+//!   are not both taken, so what is summed are the regions of a `<parallel>`,
+//!   and never two children of a compound state, a state with one above it that
+//!   the same atomic state asks for, or two transitions one of whose domains
+//!   holds the other's (`Selection`);
+//! - the states a microstep exits are of the configuration before it and those
+//!   it enters of the one after it, so of a compound state's children one is
+//!   exited and one entered (`in_one_configuration`), a `<parallel>` raises its
+//!   `done.state` event once, and only one each of whose regions can be in a
+//!   final state raises it at all (`Configurations::can_be_final`);
+//! - the entry of the first configuration is a microstep, and so is the exit of
+//!   the last: a machine a host stops exits it on an empty queue, and one that
+//!   ends by entering a `<final>` of the `<scxml>` element exits that `<final>` on
+//!   the queue as its entry left it.
+//!
+//! Each block runs at most once in a microstep, since the exit set, the
+//! transition set and the entry set are sets, so `R` is never more than the sum
+//! over the blocks, the `done.state` events and the `<donedata>` errors of the
+//! document, and the bound takes the less.
+//!
 //! A dequeued internal event puts nothing more on the queue in two cases.
 //! When no transition's event descriptor matches an event the internal queue
 //! can hold, it takes no microstep. When every transition that can take one,
@@ -51,8 +78,8 @@
 //! no guard of a transition with an event can fail, its microstep and the
 //! eventless ones after it add nothing.
 //! A microstep is judged by the content it can run: the transition's own; the
-//! `<onexit>` of every state below the transition's domain, any of which can
-//! be active and exited; and the `<onentry>`, `<initial>` and `<history>`
+//! `<onexit>` of the states below the transition's domain that can be active
+//! with its source; and the `<onentry>`, `<initial>` and `<history>`
 //! default content, the `done.state` events and the `<donedata>` errors only
 //! of the states it can enter (`Tree::entered`: its targets and the states
 //! up to the domain, what lies below a target, which a default entry or a
@@ -67,9 +94,9 @@
 //! before it. Call an event raised by a microstep before the first dequeue
 //! one of the first generation, and one raised by the microstep a dequeued
 //! event of generation `k` starts one of generation `k + 1`. A microstep a
-//! dequeued event starts enqueues at most `r` (summed over every transition
-//! that takes that event), so a generation is at most `r` times the one
-//! before; an event of generation `k` that raises more is the start of a
+//! dequeued event starts enqueues at most `r` (over the transitions that take
+//! that event, those one microstep can take together), so a generation is at
+//! most `r` times the one before; an event of generation `k` that raises more is the start of a
 //! chain of `k + 1` events each raised by the one before, so no generation
 //! past `L`, the longest such chain, raises anything. The queue holds at most
 //! `R x (1 + D)` at the first dequeue, and each dequeue then adds at most
@@ -179,11 +206,10 @@
 //! - `entry_exit_actions.rs.jinja2`: `done.state.<parent>` on entering a
 //!   `<final>` whose parent is a state, and `done.state.<grandparent>` when the
 //!   `<parallel>` above it completes; `error.execution` for each `<donedata>`
-//!   `<param>` and content that cannot be computed. Counted as one for each
-//!   compound state with a `<final>` child, and one plus one for each `<final>`
-//!   child for each `<parallel>`: a compound enters one child in a microstep,
-//!   a `<parallel>` completes once in it, and each of its own `<final>`
-//!   children raises for it.
+//!   `<param>` and content that cannot be computed. Counted where the microstep
+//!   can enter the `<final>`, one for its parent, and one for a `<parallel>`
+//!   above that parent whose every region can be in a final state, which
+//!   completes once in a microstep.
 //! - `process_transition.rs.jinja2`: a guard that fails (`native_guard_fails`)
 //!   raises `error.execution` each time a selection evaluates it. A guard of an
 //!   eventless transition is evaluated again after every internal dequeue, so
@@ -249,13 +275,14 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::bound_reading::{self, BlockPlaces, Tree};
-use crate::event_descriptor::attribute_matches;
+use crate::bound_reading::{self, takes, BlockPlaces, Configurations, Tree};
+use crate::event_descriptor::descriptors;
 use crate::forge::error::{GenerateError, ValidationError};
 use crate::forge::value_path::Place;
 use crate::microstep_bounds::MicrostepBounds;
 use crate::model::{
     Action, BlockRole, ContentBlock, ContentSite, Datamodel, DoneData, DoneDataContent, SCXMLModel,
+    Transition,
 };
 
 /// The error events generated code and the engine raise into the internal
@@ -439,7 +466,8 @@ pub enum ProvenCase {
         /// `D`, as in [`Self::Chain`].
         eventless_depth: usize,
         /// `r`: the most the microstep one internal event starts can enqueue,
-        /// summed over every transition that takes it.
+        /// over the transitions that take it and one microstep can take
+        /// together.
         per_internal_event: usize,
         /// `L`: the most internal events one chain holds after its first, each
         /// raised by the microstep the one before started.
@@ -699,13 +727,326 @@ impl Cost {
 /// What one statement can enqueue: the most, and the events by name.
 type StatementEvents = (Cost, BTreeSet<String>);
 
-/// What one microstep can put on the internal queue.
-#[derive(Debug, Default)]
+/// What one microstep, or a part of one, can put on the internal queue.
+#[derive(Debug, Clone, Default)]
 struct Enqueued {
     /// At most this many events.
     count: usize,
     /// The events, by name, the error events among them.
     events: BTreeSet<String>,
+}
+
+impl Enqueued {
+    /// This and `other` in one microstep.
+    fn join(&mut self, other: Self) {
+        self.count = self.count.saturating_add(other.count);
+        self.events.extend(other.events);
+    }
+}
+
+/// What entering a state, or exiting it, enqueues, by the state's id: only the
+/// states whose content enqueues something.
+type ByState<'m> = BTreeMap<&'m str, Enqueued>;
+
+/// What the content a microstep runs for the states it exits and enters
+/// enqueues, state by state, as the walk of the document read it.
+#[derive(Debug, Default)]
+struct Contents<'m> {
+    /// Entering a state: its `<onentry>` and `<initial>` content, the default
+    /// content of each `<history>` it holds, and of a `<final>` its
+    /// `<donedata>` errors, its parent's `done.state` event and, for one that is
+    /// a child of the `<scxml>` element, its `<onexit>`: the run ends as it is
+    /// entered, and leaves it with the queue as it stands.
+    entering: ByState<'m>,
+    /// The `<parallel>` that entering a `<final>` of one of its regions can
+    /// complete, by the `<final>`'s id.
+    completing: BTreeMap<&'m str, &'m str>,
+    /// Exiting a state: its `<onexit>` content.
+    leaving: ByState<'m>,
+    /// The default content of the `<history>` elements of a state, which runs
+    /// too where the state is the domain of the transition that targets one.
+    defaults: ByState<'m>,
+    /// What the content of a `<history>` whose parent is no state enqueues,
+    /// counted in every microstep, since which one runs it is not said.
+    unplaced: usize,
+}
+
+impl<'m> Contents<'m> {
+    /// Keeps what one run of `block` enqueues where the microstep runs it.
+    fn place(&mut self, model: &SCXMLModel, block: &ContentBlock<'m>, enqueued: Enqueued) {
+        if enqueued.count == 0 {
+            return;
+        }
+        let by_state = match block.site {
+            ContentSite::Entry(_) | ContentSite::Initial => &mut self.entering,
+            ContentSite::Exit(_) => &mut self.leaving,
+            ContentSite::HistoryDefault(_) if model.states.contains_key(block.state) => {
+                self.defaults
+                    .entry(block.state)
+                    .or_default()
+                    .join(enqueued.clone());
+                &mut self.entering
+            }
+            ContentSite::HistoryDefault(_) => {
+                self.unplaced = self.unplaced.saturating_add(enqueued.count);
+                return;
+            }
+            // Counted with the transition that runs it.
+            ContentSite::Transition(_) => return,
+        };
+        by_state.entry(block.state).or_default().join(enqueued);
+    }
+
+    /// What exiting those of `exited`, states below `domain`, that lie in one
+    /// configuration enqueues at most.
+    fn exit(
+        &self,
+        configurations: &Configurations<'_>,
+        domain: Option<&str>,
+        exited: &BTreeSet<&str>,
+    ) -> Enqueued {
+        in_one_configuration(
+            configurations,
+            &self.leaving,
+            &BTreeSet::new(),
+            domain,
+            exited,
+        )
+    }
+
+    /// What entering those of `entered`, states below `domain`, that lie in one
+    /// configuration enqueues at most. A `<parallel>` completes once in a
+    /// microstep, with the last of its regions to come to be in a final state,
+    /// so its `done.state` event is counted once however many `<final>`s of its
+    /// regions are among them.
+    fn entry(
+        &self,
+        configurations: &Configurations<'_>,
+        domain: Option<&str>,
+        entered: &BTreeSet<&str>,
+    ) -> Enqueued {
+        let completed: BTreeSet<&str> = self
+            .completing
+            .iter()
+            .filter(|(state, _)| entered.contains(*state))
+            .map(|(_, parallel)| *parallel)
+            .collect();
+        let mut enqueued =
+            in_one_configuration(configurations, &self.entering, &completed, domain, entered);
+        // A `<final>` of the region that is the domain completes a `<parallel>`
+        // above it, which is not among the states below it.
+        let above = domain.and_then(|region| configurations.parent_of(region));
+        if above.is_some_and(|above| completed.contains(above)) {
+            enqueued.count = enqueued.count.saturating_add(1);
+        }
+        enqueued
+            .events
+            .extend(completed.iter().map(|id| format!("done.state.{id}")));
+        enqueued
+    }
+}
+
+/// The most the states of `among` enqueue in one microstep, each as `contents`
+/// says and each of `completed` one more, where all of those it runs lie in one
+/// configuration, strictly below `domain`: of a compound state's children the
+/// one that enqueues most, of a `<parallel>`'s all
+/// ([`Configurations::heaviest`]). The events are every one that any of them
+/// enqueues.
+fn in_one_configuration(
+    configurations: &Configurations<'_>,
+    contents: &ByState<'_>,
+    completed: &BTreeSet<&str>,
+    domain: Option<&str>,
+    among: &BTreeSet<&str>,
+) -> Enqueued {
+    let count = configurations.heaviest(domain, &|id| {
+        let own = contents
+            .get(id)
+            .filter(|_| among.contains(id))
+            .map_or(0, |one| one.count);
+        own.saturating_add(usize::from(completed.contains(id)))
+    });
+    let events = contents
+        .iter()
+        .filter(|(id, _)| among.contains(*id))
+        .flat_map(|(_, one)| one.events.iter().cloned())
+        .collect();
+    Enqueued { count, events }
+}
+
+/// What a transition exits, as far as which others one microstep can take with
+/// it depends on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Exits<'m> {
+    /// Nothing: it has no target, and conflicts with no other.
+    Nothing,
+    /// Every active state strictly below this one, the `<scxml>` element for
+    /// `None`, and maybe below a state above it.
+    Below(Option<&'m str>),
+}
+
+impl<'m> Exits<'m> {
+    /// What `transition`, written in `source`, exits. Its domain is
+    /// [`Tree::transition_domain`]'s answer, but for two kinds of transition,
+    /// whose domain can lie below that answer: one of `type="internal"`, whose
+    /// source can be its domain, and one to a `<history>`, whose record can name
+    /// states a lower state holds. Theirs is read as the source, which no
+    /// domain lies below.
+    fn of(tree: &Tree<'m>, model: &SCXMLModel, source: &'m str, transition: &Transition) -> Self {
+        if transition.targets.is_empty() {
+            return Self::Nothing;
+        }
+        let may_lie_lower = transition.transition_type == "internal"
+            || transition
+                .targets
+                .iter()
+                .any(|target| model.history_states.contains_key(target));
+        Self::Below(if may_lie_lower {
+            Some(source)
+        } else {
+            tree.transition_domain(source, &transition.targets)
+        })
+    }
+}
+
+/// A transition a selection can take, with the most the microstep enqueues for
+/// it.
+#[derive(Debug, Clone, Copy)]
+struct Selectable<'m> {
+    /// The state it is written in.
+    source: &'m str,
+    exits: Exits<'m>,
+    /// The most its content, and that of the states it exits and enters,
+    /// enqueues.
+    count: usize,
+}
+
+/// The most the transitions one selection takes at or below a state enqueue.
+#[derive(Debug, Clone, Copy, Default)]
+struct Taken {
+    /// Whatever they are.
+    any: usize,
+    /// Where none of them has a target.
+    staying: usize,
+}
+
+/// Which transitions one microstep can take together, read from the state tree
+/// alone (docs/adr/0076, amended 2026-12-31).
+///
+/// Appendix D asks each atomic state of the configuration for one transition,
+/// its own or one of a state above it, and drops every one whose exit set
+/// meets that of another it keeps. So:
+///
+/// - the sources of all of them lie in one configuration: of the children of a
+///   compound state only one counts, of a `<parallel>` all;
+/// - where one configuration holds a single atomic state at or below a state,
+///   the transitions written there are taken one at a time, a child's or its
+///   ancestor's;
+/// - two with a target whose domains are one state, or one above the other,
+///   are never both taken: the lower domain is active, holds the source of
+///   one, and what is active below it both exit. One with no target exits
+///   nothing and is taken beside any.
+///
+/// Which guard holds is not read, and which event is the caller's to choose.
+struct Selection<'m> {
+    configurations: Configurations<'m>,
+    /// The states, and `None` for the `<scxml>` element, below which one
+    /// configuration can hold more than one atomic state.
+    several: BTreeSet<Option<&'m str>>,
+}
+
+impl<'m> Selection<'m> {
+    /// The selections of `model`.
+    fn of(model: &'m SCXMLModel) -> Self {
+        let configurations = Configurations::of(model);
+        let several = model
+            .states
+            .keys()
+            .map(|id| Some(id.as_str()))
+            .chain([None])
+            .filter(|state| configurations.atomic_states(*state) > 1)
+            .collect();
+        Self {
+            configurations,
+            several,
+        }
+    }
+
+    /// The most the transitions one microstep can take of `chosen` enqueue,
+    /// `chosen` being those one event, or no event, can select.
+    fn most(&self, chosen: &[Selectable<'m>]) -> usize {
+        match chosen {
+            [] => 0,
+            [one] => one.count,
+            _ => self.within(None, chosen).any,
+        }
+    }
+
+    /// [`Self::most`] of the transitions of `chosen` written at or below
+    /// `state` whose domain does not lie above it.
+    fn within(&self, state: Option<&str>, chosen: &[Selectable<'m>]) -> Taken {
+        let together = self.configurations.is_parallel(state);
+        let mut below = Taken::default();
+        for child in self.configurations.children_of(state) {
+            let child = self.within(Some(child), chosen);
+            if together {
+                below.any = below.any.saturating_add(child.any);
+                below.staying = below.staying.saturating_add(child.staying);
+            } else {
+                below.any = below.any.max(child.any);
+                below.staying = below.staying.max(child.staying);
+            }
+        }
+        // Of those that exit what is active below this state, one is taken, and
+        // of the rest only what exits nothing.
+        let moving = chosen
+            .iter()
+            .filter(|one| matches!(one.exits, Exits::Below(domain) if domain == state))
+            .map(|one| one.count)
+            .max()
+            .unwrap_or(0);
+        let own = chosen
+            .iter()
+            .filter(|one| one.exits == Exits::Nothing && Some(one.source) == state)
+            .map(|one| one.count);
+        if self.several.contains(&state) {
+            // More than one atomic state can ask for a transition here, and a
+            // guard is asked again for each, so each may be given another.
+            let own = own.fold(0, usize::saturating_add);
+            let staying = below.staying.saturating_add(own);
+            Taken {
+                any: below
+                    .any
+                    .saturating_add(own)
+                    .max(moving.saturating_add(staying)),
+                staying,
+            }
+        } else {
+            let staying = below.staying.max(own.max().unwrap_or(0));
+            Taken {
+                any: below.any.max(moving).max(staying),
+                staying,
+            }
+        }
+    }
+}
+
+/// An event name no descriptor of a document names, which only a wildcard
+/// matches: `*` is no token of an event's name.
+const ANY_OTHER_EVENT: &str = "*";
+
+/// The events by which to choose transitions of `transitions`, so that every
+/// event chooses no more than one of them does: the token prefix of each
+/// descriptor, and a name none of them matches. The descriptors that match an
+/// event are token prefixes of it, and so of one another, so the longest of
+/// them is itself an event that every one of them matches
+/// ([`crate::event_descriptor`]).
+fn deciding_events<'t>(transitions: impl Iterator<Item = &'t Transition>) -> BTreeSet<&'t str> {
+    transitions
+        .flat_map(|transition| descriptors(&transition.event))
+        .filter_map(|descriptor| descriptor.prefix())
+        .chain([ANY_OTHER_EVENT])
+        .collect()
 }
 
 /// What the internal events a macrostep takes can raise in turn, where some
@@ -857,13 +1198,26 @@ struct Taker<'m> {
     guarded: bool,
     /// Its targets: none for one that exits and enters nothing.
     targets: &'m [String],
+    /// What it exits.
+    exits: Exits<'m>,
     /// The events it takes, by their place among those the queue can hold.
     takes: Vec<usize>,
-    /// The most the microstep that takes it can enqueue.
+    /// The most a microstep enqueues for it.
     count: usize,
     /// The events the microstep that takes it can enqueue, by their place
     /// among those the queue can hold.
     enqueues: Vec<usize>,
+}
+
+impl<'m> Taker<'m> {
+    /// The transition as a selection takes it.
+    fn selectable(&self) -> Selectable<'m> {
+        Selectable {
+            source: self.source,
+            exits: self.exits,
+            count: self.count,
+        }
+    }
 }
 
 /// A transition with a target that a macrostep can take after its first
@@ -922,13 +1276,13 @@ struct FirstRaised<'m> {
 ///
 /// What the chains from a transition hold is counted along them
 /// ([`Reach`]). Each link is the microstep an event dequeued starts, which
-/// enqueues at most its fan-out, `f` (what every transition that takes the event
-/// and whose state can be active then enqueues, summed: one microstep may take
-/// them all), and each event it enqueues is taken, if at all, by a transition
-/// that follows it here. So one event's descendants `k` links down number at
-/// most the product of the fan-outs along some chain of `k` links, the largest
-/// such product: an event `x` with `f` children, each of whose descendants
-/// `k - 1` down number at most `P`, has at most `f x P`. The queue is first in,
+/// enqueues at most its fan-out, `f` (the most the transitions that take the
+/// event, their states among those that can be active then, enqueue in one
+/// selection: [`Selection`]), and each event it enqueues is taken, if at all, by
+/// a transition that follows it here. So one event's descendants `k` links down
+/// number at most the product of the fan-outs along some chain of `k` links, the
+/// largest such product: an event `x` with `f` children, each of whose
+/// descendants `k - 1` down number at most `P`, has at most `f x P`. The queue is first in,
 /// first out, and every event raised by the microstep of one of generation `k`
 /// is queued behind every event of generation `k`, so at any moment it holds, of
 /// the descendants of one event of the first generation, some of generation `k`
@@ -943,6 +1297,7 @@ struct FirstRaised<'m> {
 /// events, not the wide one's raised to the chain's length.
 struct Chains<'a, 'm> {
     tree: Tree<'m>,
+    selection: Selection<'m>,
     takers: &'a [Taker<'m>],
     /// Each transition a macrostep can take after its first microstep that
     /// enters states.
@@ -965,30 +1320,28 @@ impl<'a, 'm> Chains<'a, 'm> {
         let mut moves = Vec::new();
         for (id, state) in &model.states {
             for transition in state.transitions.iter().filter(|t| !t.targets.is_empty()) {
-                let takes = if transition.event.is_empty() {
+                let taken = if transition.event.is_empty() {
                     None
                 } else {
                     Some(
                         (0..held.len())
-                            .filter(|&event| {
-                                transition.matches_any_event
-                                    || attribute_matches(&transition.event, &held[event])
-                            })
+                            .filter(|&event| takes(transition, &held[event]))
                             .collect::<Vec<usize>>(),
                     )
                 };
-                if takes.as_ref().is_none_or(|takes| !takes.is_empty()) {
+                if taken.as_ref().is_none_or(|taken| !taken.is_empty()) {
                     let domain = tree.transition_domain(id, &transition.targets);
                     moves.push(Move {
                         source: id.as_str(),
                         enters: tree.entered(domain, &transition.targets),
-                        takes,
+                        takes: taken,
                     });
                 }
             }
         }
         Self {
             tree,
+            selection: Selection::of(model),
             takers,
             moves,
             followed: BTreeMap::new(),
@@ -1093,16 +1446,28 @@ impl<'a, 'm> Chains<'a, 'm> {
         let takers = self.takers;
         let at = &takers[taker];
         let (_, active, behind) = &key;
-        // The microstep its event starts takes every transition on the event
-        // whose state can be active, and enqueues what they all do.
-        let mut fan_out = 0u128;
+        // The microstep its event starts takes, of the transitions on the event
+        // whose state can be active, what one selection can.
+        let fan_out = at
+            .takes
+            .iter()
+            .map(|event| {
+                let chosen: Vec<Selectable<'m>> = takers
+                    .iter()
+                    .filter(|taking| taking.count > 0 && taking.takes.contains(event))
+                    .filter(|taking| active.contains(taking.source))
+                    .map(Taker::selectable)
+                    .collect();
+                self.selection.most(&chosen) as u128
+            })
+            .max()
+            .unwrap_or(0);
         let mut raised = Events::new();
         let mut after = left(&self.tree, at.source, at.targets, active);
         for (other, taking) in takers.iter().enumerate() {
             if taking.takes.iter().any(|event| at.takes.contains(event))
                 && active.contains(taking.source)
             {
-                fan_out = fan_out.saturating_add(taking.count as u128);
                 raised.extend(taking.enqueues.iter().copied());
                 if other != taker {
                     after.extend(self.enters(taking));
@@ -1197,6 +1562,12 @@ struct Analysis<'m> {
     /// The places that hold a value where the walk stands, which a
     /// `<foreach>` walks.
     places: BlockPlaces,
+    /// Which transitions one microstep can take together, and which states one
+    /// configuration holds.
+    selection: Selection<'m>,
+    /// What entering and exiting each state enqueues, once the walk of the
+    /// document has counted its blocks.
+    contents: Contents<'m>,
 }
 
 impl<'m> Analysis<'m> {
@@ -1210,6 +1581,8 @@ impl<'m> Analysis<'m> {
             delayed: BTreeSet::new(),
             delayed_computed: false,
             places: BlockPlaces::of(model),
+            selection: Selection::of(model),
+            contents: Contents::default(),
         }
     }
 
@@ -1235,7 +1608,7 @@ impl<'m> Analysis<'m> {
 
     /// The most one run of a transition's content enqueues: the content read
     /// where `_event.data` is the payload of the event it is taken on.
-    fn transition(&mut self, transition: &crate::model::Transition) -> Result<usize, Stop> {
+    fn transition(&mut self, transition: &Transition) -> Result<usize, Stop> {
         let held = self.places.enter_transition(self.model, transition);
         let run = self.block(&transition.actions);
         if held {
@@ -1291,24 +1664,53 @@ impl<'m> Analysis<'m> {
             }
         }
 
-        let mut per_microstep = 0usize;
         // Every block of content, a `<history>`'s default transition's among
         // them; a transition's is read where `_event.data` is its event's.
+        let mut document = 0usize;
         for block in model.content_blocks() {
-            let raised = match block.transition() {
-                Some(transition) => self.transition(transition)?,
-                None => self.block(block.actions())?,
-            };
-            per_microstep = per_microstep.saturating_add(raised);
+            let (count, events) = self.capturing(|this| match block.transition() {
+                Some(transition) => this.transition(transition),
+                None => this.block(block.actions()),
+            })?;
+            document = document.saturating_add(count);
+            self.contents
+                .place(model, &block, Enqueued { count, events });
         }
-        for state in model.states.values() {
-            if state.is_final {
-                if let Some(data) = &state.donedata {
-                    per_microstep = per_microstep.saturating_add(self.donedata(data));
-                }
+        for (id, state) in &model.states {
+            if !state.is_final {
+                continue;
+            }
+            let mut entered = Enqueued::default();
+            if let Some(data) = &state.donedata {
+                let (count, events) = self.capturing(|this| Ok(this.donedata(data)))?;
+                document = document.saturating_add(count);
+                entered.join(Enqueued { count, events });
+            }
+            let (count, events) = self.capturing(|this| Ok(this.done_raised(state)))?;
+            entered.join(Enqueued { count, events });
+            if let Some(parallel) = self.completed_by(state) {
+                self.contents.completing.insert(id, parallel);
+            }
+            if state.parent.is_none() {
+                entered.join(
+                    self.contents
+                        .leaving
+                        .get(id.as_str())
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+            }
+            if entered.count > 0 {
+                self.contents
+                    .entering
+                    .entry(id.as_str())
+                    .or_default()
+                    .join(entered);
             }
         }
-        per_microstep = per_microstep.saturating_add(self.done_events());
+        document = document.saturating_add(self.done_events());
+        // Both hold for every microstep, so the less does.
+        let mut per_microstep = self.most_in_one_microstep()?.min(document);
         per_microstep = per_microstep.saturating_add(self.selection_errors());
         per_microstep = per_microstep.saturating_add(invocations);
 
@@ -1832,10 +2234,11 @@ impl<'m> Analysis<'m> {
         }
     }
 
-    /// The `done.state` events one microstep can raise: one for each compound
-    /// state with a `<final>` child, which enters one child at a time, and for
-    /// each `<parallel>` one for its completing plus one for each `<final>`
-    /// child it has, each of which raises for it on entry.
+    /// The `done.state` events the document can raise in one microstep: one for
+    /// each compound state with a `<final>` child, which enters one child at a
+    /// time, and for each `<parallel>` one for its completing, where it can
+    /// ([`Configurations::can_be_final`]), plus one for each `<final>` child it
+    /// has, each of which raises for it on entry.
     fn done_events(&mut self) -> usize {
         let model = self.model;
         let mut final_children: BTreeMap<&str, usize> = BTreeMap::new();
@@ -1848,7 +2251,7 @@ impl<'m> Analysis<'m> {
         for (id, state) in &model.states {
             let finals = final_children.get(id.as_str()).copied().unwrap_or(0);
             let raised = if state.is_parallel {
-                1 + finals
+                usize::from(self.selection.configurations.can_be_final(id)) + finals
             } else {
                 usize::from(finals > 0)
             };
@@ -1895,18 +2298,13 @@ impl<'m> Analysis<'m> {
     /// alone.
     fn internal_events_settle(&mut self) -> Result<Option<InternalChains>, Stop> {
         let model = self.model;
+        let tree = Tree::of(model);
         // Where each event of the first generation is raised, read by a walk of
         // the document that adds no event the first one did not.
         let first_generation = self.first_generation()?;
         let held: Vec<String> = self.queued();
         // Each transition that takes an event the queue can hold, in words.
         let mut taking: Vec<String> = Vec::new();
-        // What the microstep a dequeued event starts can enqueue, for each
-        // event the queue can hold: summed over every transition that takes
-        // it, which one microstep may select together.
-        let mut raised: Vec<Enqueued> = std::iter::repeat_with(Enqueued::default)
-            .take(held.len())
-            .collect();
         // Each transition that takes an event the queue can hold, with what
         // its microstep can enqueue.
         let mut takers: Vec<Taker<'m>> = Vec::new();
@@ -1916,10 +2314,7 @@ impl<'m> Analysis<'m> {
                     continue;
                 }
                 let taken: Vec<usize> = (0..held.len())
-                    .filter(|&event| {
-                        transition.matches_any_event
-                            || attribute_matches(&transition.event, &held[event])
-                    })
+                    .filter(|&event| takes(transition, &held[event]))
                     .collect();
                 let Some(&first) = taken.first() else {
                     continue;
@@ -1930,15 +2325,13 @@ impl<'m> Analysis<'m> {
                     transition.event, held[first]
                 ));
                 let enqueued = self.microstep_enqueues(id, transition)?;
-                for &event in &taken {
-                    raised[event].count = raised[event].count.saturating_add(enqueued.count);
-                }
                 // Every event it enqueues was gathered by the walk of the
                 // whole document before this one, so each is among `held`.
                 takers.push(Taker {
                     source: id.as_str(),
                     guarded: !transition.cond.trim().is_empty(),
                     targets: &transition.targets,
+                    exits: Exits::of(&tree, model, id, transition),
                     takes: taken,
                     count: enqueued.count,
                     enqueues: enqueued
@@ -1949,7 +2342,7 @@ impl<'m> Analysis<'m> {
                 });
             }
         }
-        let Some(takes) = taking.first() else {
+        let Some(answered) = taking.first() else {
             return Ok(None);
         };
         // The chains from each event of the first generation, by the
@@ -1991,7 +2384,7 @@ impl<'m> Analysis<'m> {
                     return Err(Stop::uncounted(
                         Uncounted::AfterInternalEvent,
                         format!(
-                            "{takes}, and the eventless transition of `{id}` can follow the \
+                            "{answered}, and the eventless transition of `{id}` can follow the \
                          microstep it starts and raise more"
                         ),
                     ));
@@ -2002,14 +2395,27 @@ impl<'m> Analysis<'m> {
             return Err(Stop::uncounted(
                 Uncounted::AfterInternalEvent,
                 format!(
-                    "{takes}, and a guard of a transition with an event can fail, which raises \
+                    "{answered}, and a guard of a transition with an event can fail, which raises \
                  error.execution each time an internal event is taken"
                 ),
             ));
         }
+        // What the microstep a dequeued event starts can enqueue, for each
+        // event the queue can hold: the most one selection of the transitions
+        // that take it does.
+        let per_internal_event = (0..held.len())
+            .map(|event| {
+                let chosen: Vec<Selectable<'m>> = takers
+                    .iter()
+                    .filter(|taker| taker.count > 0 && taker.takes.contains(&event))
+                    .map(Taker::selectable)
+                    .collect();
+                self.selection.most(&chosen)
+            })
+            .max()
+            .unwrap_or(0);
         // No chain a macrostep runs holds a transition that enqueues: what it
         // takes from the queue adds nothing to it.
-        let per_internal_event = raised.iter().map(|event| event.count).max().unwrap_or(0);
         if per_internal_event == 0 || cascade_depth == 0 {
             return Ok(None);
         }
@@ -2178,115 +2584,144 @@ impl<'m> Analysis<'m> {
     /// Whether a microstep that takes `transition`, written in `source`, can
     /// put an event on the internal queue
     /// ([`microstep_enqueues`](Self::microstep_enqueues)).
-    fn microstep_raises(
-        &mut self,
-        source: &str,
-        transition: &crate::model::Transition,
-    ) -> Result<bool, Stop> {
+    fn microstep_raises(&mut self, source: &str, transition: &Transition) -> Result<bool, Stop> {
         Ok(self.microstep_enqueues(source, transition)?.count > 0)
     }
 
-    /// What a microstep that takes `transition`, written in `source`, can put
-    /// on the internal queue, as Appendix D's microstep runs content: its
-    /// content; the `<onexit>` of every state below its domain
-    /// ([`Tree::transition_domain`]), any of which can be active and exited;
-    /// and, for the states it can enter ([`Tree::entered`]), their `<onentry>`
-    /// and `<initial>` content, the `done.state` events and the `<donedata>`
-    /// errors of a `<final>` among them, and the default content of a
-    /// `<history>` whose parent is among them or is the domain. A state below
-    /// the domain that it can only exit runs no entry content. Both sets hold
-    /// Appendix D's whatever the configuration, the records and the defaults
-    /// are, so the answer can only overcount. A transition with no target
-    /// exits and enters nothing. The events it names are gathered apart from
-    /// the document's and added to them.
+    /// What a microstep enqueues for `transition`, written in `source`, one it
+    /// takes, as Appendix D's microstep runs content: its content; the
+    /// `<onexit>` of the states it exits, which lie below its domain
+    /// ([`Tree::transition_domain`]) and are active with `source`; and, for the
+    /// states it can enter ([`Tree::entered`]), their `<onentry>` and
+    /// `<initial>` content, the `done.state` events and the `<donedata>` errors
+    /// of a `<final>` among them, and the default content of a `<history>` whose
+    /// parent is among them or is the domain. A state below the domain that it
+    /// can only exit runs no entry content.
+    ///
+    /// The states it exits lie in the one configuration before the microstep,
+    /// and those it enters in the one after it, so of a compound state's
+    /// children one is exited and one entered, and of a `<parallel>`'s every one
+    /// ([`in_one_configuration`]). Both sets hold Appendix D's whatever the
+    /// configuration, the records and the defaults are, so the answer can only
+    /// overcount. A transition with no target exits and enters nothing. The
+    /// events it names are gathered apart from the document's and added to them.
     fn microstep_enqueues(
         &mut self,
         source: &str,
-        transition: &crate::model::Transition,
+        transition: &Transition,
     ) -> Result<Enqueued, Stop> {
-        let (count, events) = self.capturing(|this| this.microstep_count(source, transition))?;
-        Ok(Enqueued { count, events })
-    }
-
-    /// The most a microstep that takes `transition`, written in `source`, can
-    /// enqueue ([`microstep_enqueues`](Self::microstep_enqueues)).
-    fn microstep_count(
-        &mut self,
-        source: &str,
-        transition: &crate::model::Transition,
-    ) -> Result<usize, Stop> {
-        let mut count = self.transition(transition)?;
+        let (count, events) = self.capturing(|this| this.transition(transition))?;
+        let mut enqueued = Enqueued { count, events };
         if transition.targets.is_empty() {
-            return Ok(count);
+            return Ok(enqueued);
         }
-        let model = self.model;
-        let tree = Tree::of(model);
+        let tree = Tree::of(self.model);
         let domain = tree.transition_domain(source, &transition.targets);
-        // The exit set: any state below the domain can be active, and is
-        // exited with its `<onexit>`.
-        let below = tree.below(domain);
-        for id in &below {
-            let Some(state) = model.states.get(*id) else {
-                continue;
-            };
-            for block in &state.on_exit_blocks {
-                count = count.saturating_add(self.block(block)?);
-            }
+        let configurations = &self.selection.configurations;
+        let contents = &self.contents;
+        // The exit set: a state below the domain that is active with the
+        // source is exited with its `<onexit>`.
+        if !contents.leaving.is_empty() {
+            let mut exited: BTreeSet<&str> = tree.below(domain).into_iter().collect();
+            exited.retain(|state| tree.coexist(source, state));
+            enqueued.join(contents.exit(configurations, domain, &exited));
         }
         // The entry set: only a state the microstep can enter runs its
         // `<onentry>` and its `<initial>` content, and only a `<final>` it
         // enters raises its `done.state` events and its `<donedata>` errors.
         // A state it only exits runs none of them.
-        let entered = tree.entered(domain, &transition.targets);
-        for id in &entered {
-            let Some(state) = model.states.get(*id) else {
-                continue;
-            };
-            for block in &state.on_entry_blocks {
-                count = count.saturating_add(self.block(block)?);
-            }
-            count = count.saturating_add(self.block(&state.initial_transition_actions)?);
-            if state.is_final {
-                count = count.saturating_add(self.done_raised(state));
-                if let Some(data) = &state.donedata {
-                    count = count.saturating_add(self.donedata(data));
-                }
-            }
+        if !contents.entering.is_empty() {
+            let entered = tree.entered(domain, &transition.targets);
+            let entered: BTreeSet<&str> = entered.into_iter().collect();
+            enqueued.join(contents.entry(configurations, domain, &entered));
         }
         // A `<history>`'s default content runs when the history is entered
         // with no record: its parent is then entered, or is the domain the
         // history is a target below.
-        for history in model.history_states.values() {
-            let parent = history.parent.as_str();
-            if domain == Some(parent) || entered.contains(&parent) {
-                count = count.saturating_add(self.block(&history.default_actions)?);
-            }
+        if let Some(run) = domain.and_then(|domain| contents.defaults.get(domain)) {
+            enqueued.join(run.clone());
         }
-        Ok(count)
+        Ok(enqueued)
     }
 
-    /// The `done.state` events entering `state`, a `<final>`, raises, each
-    /// held by its name: one for its parent when it is below a state, and one
-    /// for the `<parallel>` above that parent, which completes when its
-    /// regions are all in a `<final>`.
+    /// The most one microstep enqueues, what the start of a macrostep raises
+    /// before it aside. A microstep is one of these, and the answer is the most
+    /// of them:
+    ///
+    /// - the transitions one event selects, or those with no event, that one
+    ///   configuration can take together ([`Selection`]), each with what the
+    ///   microstep enqueues for it
+    ///   ([`microstep_enqueues`](Self::microstep_enqueues));
+    /// - the entry of the initial configuration, read as that of any one
+    ///   configuration of the document, so that no reading of what the document
+    ///   enters first can leave a state out;
+    /// - the exit of a whole configuration, as a host stops the machine.
+    ///
+    /// Asked once the walk has placed what each state's content enqueues
+    /// ([`Contents`]).
+    fn most_in_one_microstep(&mut self) -> Result<usize, Stop> {
+        let model = self.model;
+        let tree = Tree::of(model);
+        let mut enqueuing: Vec<(&'m Transition, Selectable<'m>)> = Vec::new();
+        for (id, state) in &model.states {
+            for transition in &state.transitions {
+                let count = self.microstep_enqueues(id, transition)?.count;
+                if count > 0 {
+                    let selectable = Selectable {
+                        source: id,
+                        exits: Exits::of(&tree, model, id, transition),
+                        count,
+                    };
+                    enqueuing.push((transition, selectable));
+                }
+            }
+        }
+        let selected = |takes: &dyn Fn(&Transition) -> bool| {
+            let chosen: Vec<Selectable<'m>> = enqueuing
+                .iter()
+                .filter(|(transition, _)| takes(transition))
+                .map(|(_, selectable)| *selectable)
+                .collect();
+            self.selection.most(&chosen)
+        };
+        let eventless = selected(&|transition| transition.event.is_empty());
+        let on_one_event = deciding_events(enqueuing.iter().map(|(transition, _)| *transition))
+            .into_iter()
+            .map(|event| selected(&|transition| takes(transition, event)))
+            .max()
+            .unwrap_or(0);
+        let configurations = &self.selection.configurations;
+        let every: BTreeSet<&str> = tree.below(None).into_iter().collect();
+        let entry = self.contents.entry(configurations, None, &every).count;
+        let exit = self.contents.exit(configurations, None, &every).count;
+        Ok(eventless
+            .max(on_one_event)
+            .max(entry)
+            .max(exit)
+            .saturating_add(self.contents.unplaced))
+    }
+
+    /// The `done.state` event of its parent that entering `state`, a `<final>`,
+    /// raises when it is below a state, held by its name.
     fn done_raised(&mut self, state: &crate::model::State) -> usize {
         let Some(parent) = state.parent.as_deref() else {
             return 0;
         };
         self.held.insert(format!("done.state.{parent}"));
-        let model = self.model;
-        let parallel = model
-            .states
-            .get(parent)
-            .and_then(|parent| parent.parent.as_deref())
-            .filter(|above| model.states.get(*above).is_some_and(|s| s.is_parallel));
-        match parallel {
-            Some(parallel) => {
-                self.held.insert(format!("done.state.{parallel}"));
-                2
-            }
-            None => 1,
-        }
+        1
+    }
+
+    /// The `<parallel>` above the parent of `state`, a `<final>`, that entering
+    /// it can complete, raising the `<parallel>`'s `done.state` event besides its
+    /// parent's: one each of whose regions can be in a final state
+    /// ([`Configurations::can_be_final`]).
+    fn completed_by(&self, state: &crate::model::State) -> Option<&'m str> {
+        let configurations = &self.selection.configurations;
+        configurations
+            .parent_of(state.parent.as_deref()?)
+            .filter(|above| {
+                configurations.is_parallel(Some(above)) && configurations.can_be_final(above)
+            })
     }
 
     /// `D`: the most eventless transitions one chain of microsteps can take.
@@ -2801,8 +3236,8 @@ mod tests {
     /// Two regions of a `<parallel>` take one event in one microstep, and the
     /// content of each raises: a printed body, as the engine, runs both
     /// transitions' content before the first dequeue (docs/adr/0168, stage 3),
-    /// and each block counts toward what one microstep enqueues, beside the
-    /// `done.state.p` every `<parallel>` is counted for (`done_events`).
+    /// and each block counts toward what one microstep enqueues. Neither region
+    /// has a `<final>`, so `p` never completes and raises no `done.state.p`.
     #[test]
     fn two_regions_raising_on_one_event_count_both_raises() {
         let doc = Doc::new()
@@ -2815,15 +3250,14 @@ mod tests {
             .transition("idle", on("go", "p", Vec::new()))
             .transition("a1", on("step", "", vec![raise("left")]))
             .transition("b1", on("step", "", vec![raise("right")]));
-        assert_eq!(doc.bound(), chain(3, 0));
-        assert_eq!(doc.bound().depth(), Some(3));
+        assert_eq!(doc.bound(), chain(2, 0));
+        assert_eq!(doc.bound().depth(), Some(2));
     }
 
     /// An internal event both regions of a `<parallel>` take starts one
     /// microstep of both transitions, so what the two raise for it is summed:
-    /// `note` enqueues two, which lead nowhere further. A microstep counts
-    /// `note`, the two raises and the `done.state.p` every `<parallel>` is
-    /// counted for (`done_events`).
+    /// `note` enqueues two, which lead nowhere further. No microstep takes `go`
+    /// and `note`, so `R` is the two as well.
     #[test]
     fn an_internal_event_two_regions_take_enqueues_what_both_raise() {
         let doc = Doc::new()
@@ -2840,9 +3274,9 @@ mod tests {
         assert_eq!(
             bound,
             InternalQueueBound::Proven {
-                bound: 8,
+                bound: 4,
                 case: ProvenCase::Cascade {
-                    per_microstep: 4,
+                    per_microstep: 2,
                     eventless_depth: 0,
                     per_internal_event: 2,
                     cascade_depth: 1,
@@ -2852,7 +3286,7 @@ mod tests {
             }
         );
         assert!(
-            bound.basis().contains("4 x (1 + 0) x 2^1 = 8"),
+            bound.basis().contains("2 x (1 + 0) x 2^1 = 4"),
             "{}",
             bound.basis()
         );
@@ -2916,7 +3350,8 @@ mod tests {
     /// that takes no error raises it once more, in the `<onexit>` of what it
     /// leaves or in its own content, and the error is dequeued where nothing
     /// takes it: the chain ends after it. The handler is written in `a`, which
-    /// no transition the macrostep can take enters again.
+    /// no transition the macrostep can take enters again. The error `a`'s entry
+    /// raises and the handler's own are of two microsteps.
     #[test]
     fn a_transition_on_error_execution_that_leaves_for_a_state_that_takes_none_is_proven() {
         let exiting = Doc::new()
@@ -2933,7 +3368,7 @@ mod tests {
             .state("b", None)
             .entry("a", vec![failing_assign()])
             .transition("a", on("error.execution", "b", vec![failing_assign()]));
-        assert_eq!(in_content.bound(), cascade(2, 1, 1));
+        assert_eq!(in_content.bound(), cascade(1, 1, 1));
     }
 
     /// The same handler where `b` returns to `a` on an event the handler's
@@ -2975,8 +3410,8 @@ mod tests {
     }
 
     /// A macrostep whose handler of an error leaves for a state that takes
-    /// none: the first microstep's two errors, and the one each handler's
-    /// content raises, four internal events, five microsteps.
+    /// none: the one error a microstep raises, and the one its handler's
+    /// content raises, two internal events, three microsteps.
     #[test]
     fn a_macrostep_whose_handler_leaves_the_failing_state_has_a_length() {
         let doc = Doc::new()
@@ -2990,10 +3425,10 @@ mod tests {
             length,
             MacrostepLength {
                 eventless_depth: 0,
-                internal_events: 4,
+                internal_events: 2,
             }
         );
-        assert_eq!(length.microsteps(), 5);
+        assert_eq!(length.microsteps(), 3);
     }
 
     /// A transition on `error.execution` that leaves the state whose
@@ -3082,8 +3517,8 @@ mod tests {
     /// it: the `e1` is at the head of what the entry raised, so it is dequeued
     /// with `a1` active and moves the region to `a2`, and the two behind it find
     /// no transition. Neither sibling is active when an `e1` is dequeued, and
-    /// the queue holds what one microstep raised: the entry's three and the
-    /// `done.state.top` every `<parallel>` is counted for. With `ev` raised first,
+    /// the queue holds what one microstep raised, the entry's three. With `ev`
+    /// raised first,
     /// it moves the region to `a2` before the `e1` is dequeued, `a2` takes the `e1`
     /// back into `a1`, whose entry raises the three again behind `fault`, and the
     /// region turns for ever.
@@ -3109,7 +3544,7 @@ mod tests {
                 .transition("b2", on("e2", "b1", Vec::new()))
         };
         let head_first = region(vec![raise("e1"), raise("ev"), raise("fault")]);
-        assert_eq!(head_first.bound(), chain(4, 0));
+        assert_eq!(head_first.bound(), chain(3, 0));
 
         let head_second = region(vec![raise("ev"), raise("e1"), raise("fault")]);
         not_proven_because(
@@ -3143,8 +3578,7 @@ mod tests {
     /// the state of another region can leave the `<parallel>` the same
     /// microstep: `b1`'s takes `go` into `out` beside `a1`'s, which raises
     /// `x`, and `out` is active when `x` is dequeued and takes it, raising two
-    /// more. `R`: `x`, `out`'s two and the `done.state.p` every `<parallel>` is
-    /// counted for.
+    /// more, which is the most one microstep raises.
     #[test]
     fn a_transition_beside_a_targetless_one_can_leave_its_state() {
         let doc = Doc::new()
@@ -3157,7 +3591,7 @@ mod tests {
             .transition("a1", on("go", "", vec![raise("x")]))
             .transition("b1", on("go", "out", Vec::new()))
             .transition("out", on("x", "", vec![raise("y"), raise("z")]));
-        assert_eq!(doc.bound(), cascade(4, 2, 1));
+        assert_eq!(doc.bound(), cascade(2, 2, 1));
     }
 
     /// Two transitions are selected in one microstep only for two atomic
@@ -3269,7 +3703,7 @@ mod tests {
 
     /// A microstep runs the `<onexit>` of what it exits, which may be any
     /// state below its domain: `b`'s exit raises `y` in the microstep `x`
-    /// starts, and `y` leads nowhere further.
+    /// starts, and `y` leads nowhere further. `x` is taken before `y` is raised.
     #[test]
     fn the_exit_content_of_a_state_below_the_domain_is_counted() {
         let doc = Doc::new()
@@ -3283,9 +3717,9 @@ mod tests {
         assert_eq!(
             doc.bound(),
             InternalQueueBound::Proven {
-                bound: 2,
+                bound: 1,
                 case: ProvenCase::Cascade {
-                    per_microstep: 2,
+                    per_microstep: 1,
                     eventless_depth: 0,
                     per_internal_event: 1,
                     cascade_depth: 1,
@@ -3312,14 +3746,14 @@ mod tests {
             .entry("idle", vec![raise("x")])
             .entry("r2a", vec![raise("y")])
             .transition("idle", on("x", "r1a", Vec::new()));
-        // `R`: the two entries and the `done.state.p` every `<parallel>` is
-        // counted for; `r`: `r2a`'s `y`, which no transition takes.
+        // `R`: one of the two entries, since `idle` and `r2a` are in no one
+        // configuration; `r`: `r2a`'s `y`, which no transition takes.
         assert_eq!(
             doc.bound(),
             InternalQueueBound::Proven {
-                bound: 3,
+                bound: 1,
                 case: ProvenCase::Cascade {
-                    per_microstep: 3,
+                    per_microstep: 1,
                     eventless_depth: 0,
                     per_internal_event: 1,
                     cascade_depth: 1,
@@ -3348,9 +3782,9 @@ mod tests {
         assert_eq!(
             doc.bound(),
             InternalQueueBound::Proven {
-                bound: 2,
+                bound: 1,
                 case: ProvenCase::Cascade {
-                    per_microstep: 2,
+                    per_microstep: 1,
                     eventless_depth: 0,
                     per_internal_event: 1,
                     cascade_depth: 1,
@@ -3365,7 +3799,7 @@ mod tests {
     /// default: `room`, the default content's `y`, and any child of `room`
     /// a shallow record can hold, `second`'s `z` among them, though the
     /// default names `first`. `idle`, which it exits, does not run its
-    /// entry's `x` again. `R` is the three blocks, `r` is `y` and `z`.
+    /// entry's `x` again. `R` and `r` are `y` and `z`.
     #[test]
     fn a_microstep_to_a_shallow_history_enters_what_its_record_can_hold() {
         let doc = Doc::new()
@@ -3381,9 +3815,9 @@ mod tests {
         assert_eq!(
             doc.bound(),
             InternalQueueBound::Proven {
-                bound: 6,
+                bound: 4,
                 case: ProvenCase::Cascade {
-                    per_microstep: 3,
+                    per_microstep: 2,
                     eventless_depth: 0,
                     per_internal_event: 2,
                     cascade_depth: 1,
@@ -3413,9 +3847,9 @@ mod tests {
         assert_eq!(
             doc.bound(),
             InternalQueueBound::Proven {
-                bound: 6,
+                bound: 4,
                 case: ProvenCase::Cascade {
-                    per_microstep: 3,
+                    per_microstep: 2,
                     eventless_depth: 0,
                     per_internal_event: 2,
                     cascade_depth: 1,
@@ -3621,7 +4055,7 @@ mod tests {
     /// A done event whose transition enters another `<final>` raises that
     /// one's parent's done event, which leads nowhere further: the chain is
     /// one long, and each internal event taken enqueues at most one more,
-    /// so the queue never holds more than the first microstep raised.
+    /// so the queue never holds more than the one the first microstep raised.
     #[test]
     fn a_chain_of_done_events_is_bounded_by_its_length() {
         let doc = Doc::new()
@@ -3638,9 +4072,9 @@ mod tests {
         assert_eq!(
             bound,
             InternalQueueBound::Proven {
-                bound: 2,
+                bound: 1,
                 case: ProvenCase::Cascade {
-                    per_microstep: 2,
+                    per_microstep: 1,
                     eventless_depth: 0,
                     per_internal_event: 1,
                     cascade_depth: 1,
@@ -3650,7 +4084,7 @@ mod tests {
             }
         );
         assert!(
-            bound.basis().contains("2 x (1 + 0) x 1^1 = 2"),
+            bound.basis().contains("1 x (1 + 0) x 1^1 = 1"),
             "{}",
             bound.basis()
         );
@@ -3674,37 +4108,32 @@ mod tests {
 
     /// A `<final>` of a region raises its region's done event and, the
     /// `<parallel>` above it completing, the `<parallel>`'s: the microstep that
-    /// enters it enqueues both.
+    /// enters `p` enqueues one for each region and one for `p`. Where the other
+    /// region has no `<final>`, `p` never completes, and the region's own done
+    /// event is all there is.
     #[test]
     fn a_final_of_a_region_raises_its_regions_done_event_and_its_parallels() {
-        let doc = Doc::new()
-            .state("idle", None)
-            .parallel("p", None)
-            .state("r1", Some("p"))
-            .state("r1a", Some("r1"))
-            .final_state("r1f", Some("r1"))
-            .state("r2", Some("p"))
-            .transition("idle", on("go", "", vec![raise("x")]))
-            .transition("idle", on("x", "r1f", Vec::new()));
+        let doc = || {
+            Doc::new()
+                .state("idle", None)
+                .parallel("p", None)
+                .state("r1", Some("p"))
+                .state("r1a", Some("r1"))
+                .final_state("r1f", Some("r1"))
+                .state("r2", Some("p"))
+                .transition("idle", on("go", "", vec![raise("x")]))
+                .transition("idle", on("x", "r1f", Vec::new()))
+        };
         assert_eq!(
-            doc.bound(),
-            InternalQueueBound::Proven {
-                bound: 6,
-                case: ProvenCase::Cascade {
-                    per_microstep: 3,
-                    eventless_depth: 0,
-                    per_internal_event: 2,
-                    cascade_depth: 1,
-                    held_at_once: 2,
-                    followed_by: 2,
-                },
-            }
+            doc().final_state("r2f", Some("r2")).bound(),
+            cascade(3, 3, 1)
         );
+        assert_eq!(doc().bound(), cascade(1, 1, 1));
     }
 
     /// An internal event whose microstep raises two, one of which raises one
     /// more: the chain is two long and fans out two at its first link and one
-    /// at its second, so one of the first microstep's four holds at most
+    /// at its second, so one of the two a microstep raises holds at most
     /// `2 x 1` on the queue at once, where the most fan-out at every link would
     /// give `2^2`, and raises at most `2 x (1 + 1)` after it.
     #[test]
@@ -3719,9 +4148,9 @@ mod tests {
         assert_eq!(
             doc.bound(),
             InternalQueueBound::Proven {
-                bound: 8,
+                bound: 4,
                 case: ProvenCase::Cascade {
-                    per_microstep: 4,
+                    per_microstep: 2,
                     eventless_depth: 0,
                     per_internal_event: 2,
                     cascade_depth: 2,
@@ -3737,9 +4166,8 @@ mod tests {
     /// holds at most `2 x 3` at once; `y` raises one `u`, `u` one `v` and `v`
     /// one `w`, a chain of three links of one each. The longest chain is three
     /// links and the most fan-out three, so `r^L` is `3^3`; no chain holds
-    /// more than six. `R` is every block: `go`'s two, `x`'s two, `p`'s three
-    /// and one each for `y`, `u` and `v`. What one of the first raises after
-    /// it is at most `2 x (1 + 3)`, where `3 + 3^2 + 3^3` would be read.
+    /// more than six. `R` is `p`'s three, the most any one event's transition
+    /// raises. What one of the first raises after it is at most `2 x (1 + 3)`, where `3 + 3^2 + 3^3` would be read.
     #[test]
     fn a_chain_is_bounded_by_the_product_of_its_own_fan_outs() {
         let doc = Doc::new()
@@ -3762,9 +4190,9 @@ mod tests {
         assert_eq!(
             bound,
             InternalQueueBound::Proven {
-                bound: 60,
+                bound: 18,
                 case: ProvenCase::Cascade {
-                    per_microstep: 10,
+                    per_microstep: 3,
                     eventless_depth: 0,
                     per_internal_event: 3,
                     cascade_depth: 3,
@@ -3775,7 +4203,7 @@ mod tests {
         );
         assert!(
             bound.basis().contains("multiply to at most 6")
-                && bound.basis().contains("10 x (1 + 0) x 6 = 60"),
+                && bound.basis().contains("3 x (1 + 0) x 6 = 18"),
             "{}",
             bound.basis()
         );
@@ -3784,33 +4212,30 @@ mod tests {
             length,
             MacrostepLength {
                 eventless_depth: 0,
-                internal_events: 10 * (1 + 8),
+                internal_events: 3 * (1 + 8),
             }
         );
     }
 
-    /// Every transition that takes one event can be selected in one
-    /// microstep, so what they enqueue is summed for that event.
+    /// The transitions that take one internal event are summed where one
+    /// configuration holds their states, two regions of a `<parallel>`, and the
+    /// most of them counted where none does, two children of the `<scxml>`
+    /// element.
     #[test]
     fn the_transitions_that_take_one_internal_event_are_summed() {
-        let doc = Doc::new()
-            .state("a", None)
-            .state("b", None)
-            .transition("a", on("go", "", vec![raise("x")]))
-            .transition("a", on("x", "", vec![raise("y")]))
-            .transition("b", on("x", "", vec![raise("z")]));
-        match doc.bound() {
-            InternalQueueBound::Proven {
-                case:
-                    ProvenCase::Cascade {
-                        per_internal_event,
-                        cascade_depth,
-                        ..
-                    },
-                ..
-            } => assert_eq!((per_internal_event, cascade_depth), (2, 1)),
-            other => panic!("expected a cascade, got {other:?}"),
-        }
+        let taking = |doc: Doc| {
+            doc.transition("a", on("go", "", vec![raise("x")]))
+                .transition("a", on("x", "", vec![raise("y")]))
+                .transition("b", on("x", "", vec![raise("z")]))
+                .bound()
+        };
+        let regions = Doc::new()
+            .parallel("p", None)
+            .state("a", Some("p"))
+            .state("b", Some("p"));
+        assert_eq!(taking(regions), cascade(2, 2, 1));
+        let siblings = Doc::new().state("a", None).state("b", None);
+        assert_eq!(taking(siblings), cascade(1, 1, 1));
     }
 
     /// What a transition enters: the states from its target up to its domain,
@@ -3881,8 +4306,588 @@ mod tests {
             .state("r1a", Some("r1"))
             .final_state("r1f", Some("r1"))
             .state("r2", Some("p"))
-            .transition("r1a", on("go", "r1f", Vec::new()));
+            .state("r2a", Some("r2"))
+            .final_state("r2f", Some("r2"))
+            .transition("r1a", on("go", "r1f", Vec::new()))
+            .transition("r2a", on("go", "r2f", Vec::new()));
+        assert_eq!(doc.bound(), chain(3, 0));
+    }
+
+    /// A `<parallel>` completes only where each of its regions can be in a final
+    /// state: one with a region of no `<final>`, an atomic region or a region
+    /// that is a `<parallel>` that cannot complete raises no `done.state` event,
+    /// and the queue holds none; one whose every region can, a nested
+    /// `<parallel>` among them, raises it with the last region's own.
+    #[test]
+    fn a_parallel_that_cannot_complete_raises_no_done_event() {
+        let region = |doc: Doc| {
+            doc.parallel("p", None)
+                .state("r1", Some("p"))
+                .state("r1a", Some("r1"))
+                .final_state("r1f", Some("r1"))
+                .transition("r1a", on("go", "r1f", Vec::new()))
+        };
+        let events = |doc: &Doc| {
+            MacrostepLength::with_events(&doc.model)
+                .expect("a macrostep has a length")
+                .1
+                .held
+        };
+        let open = region(Doc::new())
+            .state("r2", Some("p"))
+            .state("r2a", Some("r2"));
+        assert_eq!(open.bound(), chain(1, 0));
+        assert_eq!(events(&open), BTreeSet::from(["done.state.r1".to_string()]));
+
+        let atomic = region(Doc::new()).state("r2", Some("p"));
+        assert_eq!(atomic.bound(), chain(1, 0));
+
+        let nested = |doc: Doc| {
+            region(doc)
+                .parallel("q", Some("p"))
+                .state("q1", Some("q"))
+                .state("q1a", Some("q1"))
+        };
+        assert_eq!(nested(Doc::new()).bound(), chain(1, 0));
+
+        // Entering `r1f` raises `done.state.r1` and `done.state.p`; the entry of
+        // `q1f` its region's and `q`'s own. A whole configuration of them, which
+        // the entry of the document is read as, is all four.
+        let completing = nested(Doc::new()).final_state("q1f", Some("q1"));
+        assert_eq!(completing.bound(), chain(4, 0));
+        assert!(events(&completing).contains("done.state.p"));
+    }
+
+    /// Two states of one region are never active together, so what their
+    /// transitions raise on one event is not summed: the most of them counts.
+    #[test]
+    fn the_transitions_of_siblings_of_one_region_are_not_summed() {
+        let doc = Doc::new()
+            .state("r", None)
+            .state("a", Some("r"))
+            .state("b", Some("r"))
+            .state("c", Some("r"))
+            .transition("a", on("go", "b", vec![raise("x")]))
+            .transition("b", on("go", "c", vec![raise("x"), raise("y")]))
+            .transition("c", on("go", "", vec![raise("z")]));
         assert_eq!(doc.bound(), chain(2, 0));
+    }
+
+    /// Two regions that raise on one event are summed; on two events that no
+    /// name both match they are not. Descriptors that overlap are one event's: `alarm` and `alarm.fire` both take `alarm.fire`.
+    #[test]
+    fn two_regions_are_summed_only_on_an_event_both_take() {
+        let on_events = |first: &str, second: &str| {
+            Doc::new()
+                .parallel("p", None)
+                .state("r1", Some("p"))
+                .state("r2", Some("p"))
+                .transition("r1", on(first, "", vec![raise("x"), raise("y")]))
+                .transition("r2", on(second, "", vec![raise("z")]))
+                .bound()
+        };
+        for (first, second, together) in [
+            ("go", "go", true),
+            ("go", "stop", false),
+            ("alarm", "alarm.fire", true),
+            ("alarm.smoke", "alarm.fire", false),
+            ("alarm", "alarms", false),
+            ("start go", "stop go", true),
+        ] {
+            let expected = if together { 3 } else { 2 };
+            let depth = on_events(first, second).depth();
+            assert_eq!(depth, Some(expected), "`{first}` and `{second}`");
+        }
+    }
+
+    /// A transition of a state and one of a state above it are asked of one
+    /// atomic state, which takes one of them: the most counts. Where a
+    /// `<parallel>` lies between, another region's atomic state can take the
+    /// one above beside the one below: both count when the one above has no
+    /// target, and when it has one it exits what the one below exits, so
+    /// one of the two is dropped.
+    #[test]
+    fn a_childs_transition_is_summed_with_its_ancestors_only_across_a_parallel() {
+        let line = Doc::new()
+            .state("top", None)
+            .state("a", Some("top"))
+            .state("b", Some("top"))
+            .transition("top", on("go", "", vec![raise("x"), raise("y")]))
+            .transition("a", on("go", "", vec![raise("z")]));
+        assert_eq!(line.bound(), chain(2, 0));
+
+        let across = |above: &str| {
+            Doc::new()
+                .state("out", None)
+                .parallel("p", None)
+                .state("r1", Some("p"))
+                .state("a", Some("r1"))
+                .state("b", Some("r1"))
+                .state("r2", Some("p"))
+                .transition("p", on("go", above, vec![raise("x"), raise("y")]))
+                .transition("a", on("go", "b", vec![raise("z")]))
+                .bound()
+        };
+        assert_eq!(across(""), chain(3, 0));
+        assert_eq!(across("out"), chain(2, 0));
+    }
+
+    /// Two transitions with a target in two regions exit two sets that do not
+    /// meet, and both count, whether each is written in the region's child or,
+    /// with `type="internal"`, in the region. Two that both leave the
+    /// `<parallel>` meet, and one counts.
+    #[test]
+    fn two_transitions_with_targets_are_summed_where_their_exits_do_not_meet() {
+        let regions = || {
+            Doc::new()
+                .state("out", None)
+                .parallel("p", None)
+                .state("r1", Some("p"))
+                .state("a1", Some("r1"))
+                .state("a2", Some("r1"))
+                .state("r2", Some("p"))
+                .state("b1", Some("r2"))
+                .state("b2", Some("r2"))
+        };
+        let apart = regions()
+            .transition("a1", on("go", "a2", vec![raise("x")]))
+            .transition("b1", on("go", "b2", vec![raise("y")]));
+        assert_eq!(apart.bound(), chain(2, 0));
+
+        let internal = |target: &str, event: &str| Transition {
+            transition_type: "internal".to_string(),
+            ..on("go", target, vec![raise(event)])
+        };
+        let within = regions()
+            .transition("r1", internal("a2", "x"))
+            .transition("r2", internal("b2", "y"));
+        assert_eq!(within.bound(), chain(2, 0));
+
+        let leaving = regions()
+            .transition("a1", on("go", "out", vec![raise("x")]))
+            .transition("b1", on("go", "out", vec![raise("y")]));
+        assert_eq!(leaving.bound(), chain(1, 0));
+
+        // One with no target exits nothing, and is taken beside one that
+        // leaves the `<parallel>` from the other region.
+        let beside = regions()
+            .transition("a1", on("go", "", vec![raise("x")]))
+            .transition("b1", on("go", "out", vec![raise("y"), raise("z")]));
+        assert_eq!(beside.bound(), chain(3, 0));
+    }
+
+    /// The content of an eventless transition is a microstep's of its own: the
+    /// one event it raises is the most a microstep does, over the two that run
+    /// before the first dequeue.
+    #[test]
+    fn what_an_eventless_transition_raises_is_counted() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .state("c", None)
+            .transition("a", on("go", "b", Vec::new()))
+            .transition("b", on("", "c", vec![raise("note")]));
+        assert_eq!(doc.bound(), chain(1, 1));
+    }
+
+    /// A transition on `*` is taken on an event no descriptor names, and beside
+    /// one of another region on an event it names.
+    #[test]
+    fn a_wildcard_is_chosen_with_every_event() {
+        let alone = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .transition("a", on("*", "b", vec![raise("x")]));
+        assert_eq!(alone.bound(), chain(1, 0));
+
+        let beside = Doc::new()
+            .parallel("p", None)
+            .state("r1", Some("p"))
+            .state("a1", Some("r1"))
+            .state("a2", Some("r1"))
+            .state("r2", Some("p"))
+            .state("b1", Some("r2"))
+            .state("b2", Some("r2"))
+            .transition("a1", on("*", "a2", vec![raise("x")]))
+            .transition("b1", on("stop", "b2", vec![raise("y")]));
+        assert_eq!(beside.bound().depth(), Some(2));
+    }
+
+    /// A transition to a `<history>` from inside the history's parent has the
+    /// parent for its domain and does not enter it; the default content is
+    /// counted with the transition's own all the same.
+    #[test]
+    fn a_history_targeted_from_inside_its_parent_counts_its_default_content() {
+        let doc = Doc::new()
+            .state("room", None)
+            .state("first", Some("room"))
+            .state("second", Some("room"))
+            .history("room_h", "room", "shallow", "first", vec![raise("y")])
+            .transition("second", on("go", "room_h", vec![raise("x")]));
+        assert_eq!(doc.bound(), chain(2, 0));
+    }
+
+    /// A transition to a `<history>` can have a domain below the state that
+    /// holds the history: a record of a descendant narrows it. Two such in two
+    /// regions of a `<parallel>` below the history's parent, each back to where
+    /// it stands, are both taken, so both count.
+    #[test]
+    fn two_transitions_to_a_history_are_summed_across_a_parallel() {
+        let doc = Doc::new()
+            .state("top", None)
+            .history("top_h", "top", "deep", "p", Vec::new())
+            .parallel("p", Some("top"))
+            .state("r1", Some("p"))
+            .state("a1", Some("r1"))
+            .state("r2", Some("p"))
+            .state("b1", Some("r2"))
+            .transition("a1", on("go", "top_h", vec![raise("x")]))
+            .transition("b1", on("go", "top_h", vec![raise("y")]));
+        assert_eq!(doc.bound(), chain(2, 0));
+    }
+
+    /// The exits of a microstep are of one configuration, and so are its
+    /// entries: of the children of a compound the one that raises most, of the
+    /// regions of a `<parallel>` every one. Leaving `p` exits `a2` or `a1`, and
+    /// `b1`; entering it by default is read as entering any child of a region.
+    #[test]
+    fn exits_and_entries_are_those_of_one_configuration() {
+        let regions = || {
+            Doc::new()
+                .state("out", None)
+                .parallel("p", None)
+                .state("r1", Some("p"))
+                .state("a1", Some("r1"))
+                .state("a2", Some("r1"))
+                .state("r2", Some("p"))
+                .state("b1", Some("r2"))
+        };
+        let exiting = regions()
+            .exit("a1", vec![raise("x")])
+            .exit("a2", vec![raise("x"), raise("y")])
+            .exit("b1", vec![raise("z")])
+            .transition("p", on("go", "out", vec![raise("w")]));
+        assert_eq!(exiting.bound(), chain(3 + 1, 0));
+        // One written in `a1` leaves with `a1` active, and `a2` is not.
+        let from_a1 = regions()
+            .exit("a1", vec![raise("x")])
+            .exit("a2", vec![raise("x"), raise("y")])
+            .transition("a1", on("go", "out", vec![raise("w"), raise("w")]));
+        assert_eq!(from_a1.bound(), chain(1 + 2, 0));
+
+        let entering = regions()
+            .entry("a1", vec![raise("x")])
+            .entry("a2", vec![raise("x"), raise("y")])
+            .entry("b1", vec![raise("z")])
+            .transition("out", on("go", "p", vec![raise("w")]));
+        assert_eq!(entering.bound(), chain(3 + 1, 0));
+        // A transition within `r1` enters nothing of `r2`: the most is then the
+        // entry of the whole configuration.
+        let within = regions()
+            .entry("a2", vec![raise("x"), raise("y")])
+            .entry("b1", vec![raise("z"), raise("z")])
+            .transition("a1", on("go", "a2", vec![raise("w")]));
+        assert_eq!(within.bound(), chain(2 + 2, 0));
+    }
+
+    /// The configuration the document starts in is entered in one microstep,
+    /// and the one a host stops the machine in is exited in one: with no
+    /// transition that does either, the whole of each counts.
+    #[test]
+    fn the_first_entry_and_the_last_exit_are_microsteps() {
+        let regions = || {
+            Doc::new()
+                .parallel("p", None)
+                .state("r1", Some("p"))
+                .state("r2", Some("p"))
+        };
+        let started = regions()
+            .entry("p", vec![raise("x")])
+            .entry("r1", vec![raise("x")])
+            .entry("r2", vec![raise("x")]);
+        assert_eq!(started.bound(), chain(3, 0));
+        let stopped = regions()
+            .exit("p", vec![raise("x")])
+            .exit("r1", vec![raise("x")])
+            .exit("r2", vec![raise("x")]);
+        assert_eq!(stopped.bound(), chain(3, 0));
+    }
+
+    /// Entering a `<final>` of the `<scxml>` element ends the run, which exits
+    /// it at once with what the microstep raised still queued: its `<onexit>` is
+    /// counted with its `<onentry>` and the transition's content.
+    #[test]
+    fn a_top_level_final_is_exited_on_the_queue_its_entry_left() {
+        let doc = Doc::new()
+            .state("a", None)
+            .final_state("end", None)
+            .entry("end", vec![raise("x")])
+            .exit("end", vec![raise("y")])
+            .transition("a", on("go", "end", vec![raise("z")]));
+        assert_eq!(doc.bound(), chain(3, 0));
+    }
+
+    /// Fifty `<raise>`s in the transitions of one region of a `<parallel>`, at
+    /// most three in any one, and none elsewhere: a microstep takes one
+    /// transition of the region, and no region has a `<final>`, so the queue is
+    /// three deep, where the sum of the document and a completion that cannot
+    /// happen made it fifty-one.
+    #[test]
+    fn fifty_raises_in_one_region_need_the_slots_of_its_largest_transition() {
+        let mut doc = Doc::new()
+            .parallel("panel", None)
+            .state("mode", Some("panel"))
+            .state("lamp", Some("panel"))
+            .state("dark", Some("lamp"))
+            .state("lit", Some("lamp"))
+            .transition("dark", on("lamp.toggle", "lit", Vec::new()))
+            .transition("lit", on("lamp.toggle", "dark", Vec::new()));
+        let sizes: Vec<usize> = (0..17).map(|mode| if mode < 16 { 3 } else { 2 }).collect();
+        assert_eq!(sizes.iter().sum::<usize>(), 50);
+        for mode in 0..sizes.len() {
+            doc = doc.state(&format!("mode_{mode}"), Some("mode"));
+        }
+        for (mode, raises) in sizes.iter().enumerate() {
+            let next = format!("mode_{}", (mode + 1) % sizes.len());
+            let shown = (0..*raises)
+                .map(|line| raise(&format!("show.{line}")))
+                .collect();
+            doc = doc.transition(&format!("mode_{mode}"), on("mode.next", &next, shown));
+        }
+        assert_eq!(doc.bound(), chain(3, 0));
+        assert_eq!(doc.bound().depth(), Some(3));
+    }
+
+    /// A small generator of numbers, the same on every run.
+    struct Numbers(u64);
+
+    impl Numbers {
+        fn below(&mut self, limit: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) as usize % limit
+        }
+    }
+
+    /// `id` and every state above it, nearest first.
+    fn line_of<'m>(model: &'m SCXMLModel, id: &'m str) -> Vec<&'m str> {
+        let mut line = vec![id];
+        while let Some(parent) = model.states[line[line.len() - 1]].parent.as_deref() {
+            line.push(parent);
+        }
+        line
+    }
+
+    /// Every configuration of what lies below `state`, written out.
+    fn every_configuration<'m>(
+        model: &'m SCXMLModel,
+        state: Option<&str>,
+    ) -> Vec<BTreeSet<&'m str>> {
+        let below: Vec<Vec<BTreeSet<&'m str>>> = model
+            .states
+            .iter()
+            .filter(|(_, child)| child.parent.as_deref() == state)
+            .map(|(id, _)| {
+                let mut each = every_configuration(model, Some(id));
+                for configuration in &mut each {
+                    configuration.insert(id);
+                }
+                each
+            })
+            .collect();
+        if below.is_empty() {
+            return vec![BTreeSet::new()];
+        }
+        if !state.is_some_and(|id| model.states[id].is_parallel) {
+            return below.into_iter().flatten().collect();
+        }
+        below
+            .into_iter()
+            .fold(vec![BTreeSet::new()], |regions, region| {
+                regions
+                    .iter()
+                    .flat_map(|others| region.iter().map(move |one| others | one))
+                    .collect()
+            })
+    }
+
+    /// What `transition`, written in `source`, exits of `configuration`, as
+    /// Appendix D says; of the records a `<history>` target can hold, by the
+    /// one that has it exit least.
+    fn exited<'m>(
+        model: &'m SCXMLModel,
+        source: &'m str,
+        transition: &Transition,
+        configuration: &BTreeSet<&'m str>,
+    ) -> BTreeSet<&'m str> {
+        let Some(target) = transition.targets.first() else {
+            return BTreeSet::new();
+        };
+        let strictly_below =
+            |id: &'m str, above: &str| id != above && line_of(model, id).contains(&above);
+        let effective: Vec<&str> = match model.history_states.get(target) {
+            Some(history) => model
+                .states
+                .keys()
+                .map(String::as_str)
+                .filter(|id| strictly_below(id, &history.parent))
+                .collect(),
+            None => vec![model.states.get_key_value(target).expect("a state").0],
+        };
+        effective
+            .into_iter()
+            .map(|target| {
+                let compound = |id: &str| !model.states[id].is_parallel;
+                let domain = if transition.transition_type == "internal"
+                    && compound(source)
+                    && strictly_below(target, source)
+                {
+                    Some(source)
+                } else {
+                    line_of(model, source)
+                        .into_iter()
+                        .skip(1)
+                        .find(|id| compound(id) && strictly_below(target, id))
+                };
+                configuration
+                    .iter()
+                    .copied()
+                    .filter(|id| domain.is_none_or(|domain| strictly_below(id, domain)))
+                    .collect::<BTreeSet<&str>>()
+            })
+            .min_by_key(BTreeSet::len)
+            .expect("a history's parent has a child")
+    }
+
+    /// The most the transitions one microstep takes count, each as its state
+    /// does, where every state has at most one and one event selects them all,
+    /// found by trying every configuration, and for each of its
+    /// atomic states every transition of it or a state above it, or none, whatever
+    /// a guard would say; a choice two of whose transitions conflict is one
+    /// Appendix D cuts down to another of those tried.
+    fn most_by_trying(model: &SCXMLModel, count: impl Fn(&str) -> usize) -> usize {
+        let mut most = 0;
+        for configuration in every_configuration(model, None) {
+            let mut choices: Vec<BTreeSet<&str>> = vec![BTreeSet::new()];
+            for atomic in configuration.iter().filter(|id| {
+                !model
+                    .states
+                    .values()
+                    .any(|state| state.parent.as_deref() == Some(**id))
+            }) {
+                let asked: Vec<&str> = line_of(model, atomic)
+                    .into_iter()
+                    .filter(|id| !model.states[*id].transitions.is_empty())
+                    .collect();
+                let mut next = choices.clone();
+                for choice in &choices {
+                    for source in &asked {
+                        let mut with = choice.clone();
+                        with.insert(source);
+                        next.push(with);
+                    }
+                }
+                next.sort();
+                next.dedup();
+                choices = next;
+            }
+            for choice in choices {
+                let exits: Vec<BTreeSet<&str>> = choice
+                    .iter()
+                    .map(|id| exited(model, id, &model.states[*id].transitions[0], &configuration))
+                    .collect();
+                let conflict = exits
+                    .iter()
+                    .enumerate()
+                    .any(|(index, one)| exits[..index].iter().any(|other| !one.is_disjoint(other)));
+                if !conflict {
+                    most = most.max(choice.iter().map(|id| count(id)).sum());
+                }
+            }
+        }
+        most
+    }
+
+    /// What one selection takes is never more than [`Selection::most`] says:
+    /// over many small documents, each state with at most one transition on one
+    /// event, with or without a target, internal or external, to a state or to
+    /// a `<history>`, the answer is held to what trying every configuration and
+    /// every choice of its atomic states finds. It is the sum of them all in
+    /// few, so the answer is not that sum.
+    #[test]
+    fn a_selection_is_never_more_than_what_the_bound_reads() {
+        let mut numbers = Numbers(76);
+        let mut exact = 0usize;
+        let mut below_the_sum = 0usize;
+        let documents = 600;
+        for document in 0..documents {
+            let size = 3 + numbers.below(6);
+            let ids: Vec<String> = (0..size).map(|index| format!("s{index}")).collect();
+            let mut doc = Doc::new();
+            for (index, id) in ids.iter().enumerate() {
+                let parent =
+                    (index > 0 && numbers.below(5) > 0).then(|| ids[numbers.below(index)].as_str());
+                doc = doc.state(id, parent);
+            }
+            let parents: BTreeSet<String> = doc
+                .model
+                .states
+                .values()
+                .filter_map(|state| state.parent.clone())
+                .collect();
+            for (index, parent) in parents.iter().enumerate() {
+                doc.model
+                    .states
+                    .get_mut(parent)
+                    .expect("a state")
+                    .is_parallel = numbers.below(2) == 0;
+                doc = doc.history(&format!("h{index}"), parent, "deep", parent, Vec::new());
+            }
+            for id in &ids {
+                let target = match numbers.below(6) {
+                    0 => continue,
+                    1 | 2 => String::new(),
+                    3 if !parents.is_empty() => format!("h{}", numbers.below(parents.len())),
+                    _ => ids[numbers.below(size)].clone(),
+                };
+                let mut transition = on("go", &target, Vec::new());
+                if numbers.below(3) == 0 {
+                    transition.transition_type = "internal".to_string();
+                }
+                doc = doc.transition(id, transition);
+            }
+            let model = &doc.model;
+            let tree = Tree::of(model);
+            let count = |id: &str| 1 << ids.iter().position(|known| known == id).expect("a state");
+            let chosen: Vec<Selectable<'_>> = model
+                .states
+                .iter()
+                .filter_map(|(id, state)| {
+                    let transition = state.transitions.first()?;
+                    Some(Selectable {
+                        source: id,
+                        exits: Exits::of(&tree, model, id, transition),
+                        count: count(id),
+                    })
+                })
+                .collect();
+            let read = Selection::of(model).most(&chosen);
+            let tried = most_by_trying(model, count);
+            assert!(
+                read >= tried,
+                "document {document}: {read} read, {tried} taken by {:?}",
+                model.states
+            );
+            exact += usize::from(read == tried);
+            below_the_sum += usize::from(read < chosen.iter().map(|one| one.count).sum());
+        }
+        assert!(exact > documents / 2, "{exact} of {documents} are exact");
+        assert!(
+            below_the_sum > documents / 2,
+            "{below_the_sum} of {documents} are below the sum"
+        );
     }
 
     /// The first error ends the block, so three statements that can fail in
@@ -4177,8 +5182,7 @@ mod tests {
             .transition("a", guarded.clone());
         assert_eq!(flat.bound(), chain(1, 0));
 
-        // On a `<parallel>` of two atomic regions it is asked from each, and
-        // the `<parallel>` itself completes once.
+        // On a `<parallel>` of two atomic regions it is asked from each.
         let parallel = Doc::new()
             .names("error.execution")
             .parallel("a", None)
@@ -4186,7 +5190,7 @@ mod tests {
             .state("r2", Some("a"))
             .state("b", None)
             .transition("a", guarded);
-        assert_eq!(parallel.bound(), chain(3, 0));
+        assert_eq!(parallel.bound(), chain(2, 0));
     }
 
     /// The event that starts a macrostep can carry data its typed payload
@@ -4290,7 +5294,7 @@ mod tests {
         assert_eq!(armed.bound(), chain(1, 0));
 
         let periodic = armed.transition("a", on("tick", "", vec![send(1_000_000)]));
-        assert_eq!(periodic.bound(), chain(2, 0));
+        assert_eq!(periodic.bound(), chain(1, 0));
 
         let at_once = Doc::new()
             .state("a", None)
@@ -4940,8 +5944,8 @@ mod tests {
         assert_eq!(length.microsteps(), 3 * 4);
     }
 
-    /// Four events of the first generation, each of which raises two more:
-    /// twelve internal events taken, each one microstep.
+    /// Two events of the first generation, each of which raises two more: six
+    /// internal events taken, each one microstep.
     #[test]
     fn a_macrostep_takes_every_generation_of_a_cascade() {
         let doc = Doc::new()
@@ -4955,8 +5959,8 @@ mod tests {
             .transition("a1", on("note", "", vec![raise("left")]))
             .transition("b1", on("note", "", vec![raise("right")]));
         let length = MacrostepLength::of(&doc.model).expect("a macrostep has a length");
-        assert_eq!(length.internal_events, 4 + 4 * 2);
-        assert_eq!(length.microsteps(), 13);
+        assert_eq!(length.internal_events, 2 + 2 * 2);
+        assert_eq!(length.microsteps(), 7);
     }
 
     /// An eventless cycle in a document that raises nothing: its queue is

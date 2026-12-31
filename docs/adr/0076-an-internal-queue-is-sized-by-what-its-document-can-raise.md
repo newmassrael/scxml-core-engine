@@ -114,6 +114,11 @@
   queues grow, are what they were. *Corrected 2026-12-13:* this amendment named
   `codegen/no-std-internal-queue-unbounded` as the refusal the command gives the list, which the command never
   reaches for it.
+- Amended (2026-12-31): `R` is the most one microstep can enqueue, where it was the sum over the document. The sum
+  counted transitions no microstep takes together, entries and exits of states no configuration holds together, and the
+  `done.state` event of every `<parallel>`, one that can never complete among them. What replaces it and why it is
+  never less than what a run holds is the section "Amended 2026-12-31" below
+  (`sce-build/src/internal_queue_bound.rs`, `Analysis::most_in_one_microstep`).
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no
@@ -261,3 +266,93 @@ microsteps. The parser keeps the body as executable content beside its script te
 that runs only where the event carries the name. The body is counted whichever of the two an engine runs, the
 script text or the element. Only a model that holds the script text alone, one not built from the text of a
 document, leaves the bound unproven (`finalize`).
+
+## Amended 2026-12-31: `R` is the most one microstep can enqueue
+
+Decision 2 took `R` as the sum over every block of the document. In a document whose fifty `<raise>`s stand in the
+transitions of one region of a `<parallel>`, at most three in any one, that is 50, and one more for a `done.state` of
+the `<parallel>`, whose regions have no `<final>`: a depth of 51 where no run holds more than 3. `R` is now what its
+name says, with what the start of a macrostep raises (the errors of a selection, an invocation's start, a
+`<finalize>`) added as before.
+
+### What a microstep is
+
+Content runs, and `done.state` events are raised, in four places, and `R` is the most over them:
+
+1. the microstep of the transitions one event selects;
+2. the microstep of the eventless transitions;
+3. the entry of the first configuration;
+4. the exit of the last one: `stop` between macrosteps, when the queue is empty, and the end of a run, whose microstep
+   entered a `<final>` of the `<scxml>` element and which exits that `<final>` with the queue as it stands. That
+   `<final>`'s `<onexit>` is therefore counted with its entry.
+
+Any block runs in one of them, so what a delayed `<send>` to `#_internal` is counted for (the one slot its event takes
+when it comes due) is still at least one.
+
+### Why each count is never less than a run's
+
+- **One event.** The event descriptors that match an event are token prefixes of its name (§scxml-3.12.1), and so of
+  one another. The longest of them is an event itself, which every one of them matches. So an event selects no
+  transition that the event named by that descriptor does not, and it is enough to try the token prefix of every
+  descriptor of the document, and one name only a wildcard matches.
+- **Which transitions together.** Appendix D asks each atomic state of the configuration for one transition, its own
+  or one of a state above it, so the sources lie in one configuration: of the children of a compound state one counts,
+  of a `<parallel>` all. Where a configuration has one atomic state at or below a state, one transition of that line
+  is taken. `removeConflictingTransitions` keeps no two transitions whose exit sets meet. Two with a target whose
+  domains are one state, or one above the other, always meet: the lower domain is active, being the source of one or
+  above it, and is a compound state, so it has an active child, which both exit. One with no target exits nothing and
+  is taken beside any.
+- **Where the domain is not known.** The domain of a transition of `type="internal"` can be its source, and that of
+  one to a `<history>` follows the record, which can lie below the state the history's parent gives. Both are read as
+  having their source for domain, the lowest any domain can be. Two transitions whose real domains lie apart are then
+  never read as in conflict: where the read domains are one above the other, the real ones, each at or above the read
+  one and so on the line above the lower of the two, are as well.
+- **Guards are not read.** A guard is asked again for each atomic state (ADR 0168), and one that calls the host can
+  answer each differently, so where a configuration can hold more than one atomic state below a state, every
+  transition of it without a target is counted.
+- **Exits and entries.** What a microstep exits was one configuration, and what it enters is part of one, the
+  configuration it leaves: targets, `initial` attributes and history defaults are held to legal state specifications
+  (§scxml-3.11), and a record is a part of a configuration. So of the children of a compound state one is exited and
+  one entered. A transition's exits are read among the states below its domain that can be active with its source, and
+  its entries among those of the amendment of 2026-12-03; the domain is here the highest it can be, which only adds
+  states.
+- **The first configuration** is read as any one configuration of the document, so no reading of `initial` can leave a
+  state out. That overcounts a document whose start enters less than its heaviest configuration, and is kept.
+- **`done.state`.** A compound state is in a final state when a `<final>` child of it is active, and a `<parallel>`
+  when each of its regions is; an atomic state never is. A `<parallel>` one of whose regions can never be raises no
+  `done.state` event, and none is held for the chains. One that can raises it once in a microstep, with the last
+  region to complete. Two transitions in two regions that each enter a `<final>` are each read as completing it, an
+  overcount of one.
+- **The document's sum** holds for every microstep, as decision 2 says, so `R` is the less of the two, and no
+  document's depth rises.
+
+### What is built on it
+
+- **`R x (1 + D) x H`.** At most `1 + D` microsteps run before the first internal event is taken, each of them one of
+  the four above, so at most `R x (1 + D)` events are queued then. `r`, and the fan-out `f` of a link of a chain (the
+  second amendment of 2026-12-09), are the most one selection of the transitions that take the event enqueues, by the
+  same reading, for each event a link's transition takes. The microstep that takes an event is such a selection, so an
+  event still has at most `f` children, and the argument for `H` and `F` stands with the smaller `f`. The events a
+  chain can meet and the states it can find active are gathered as they were, over every transition, not only those
+  the largest count takes.
+- **The length of a macrostep** (ADR 0169, D2 item 5), `(1 + D) x (1 + E)` with `E = R x (1 + D) x (1 + F)`, counts
+  the same events and falls with them, and with it the cost every lane's budget is held to and what the obligation
+  manifest and the cost listing state.
+- **Errors of a selection and invocations** are added to `R` as they were, not weighed against a microstep: a
+  selection's error is queued before its microstep, and an invocation's start or a `<finalize>` between microsteps.
+
+The reasoning is one: `Configurations` (`sce-build/src/bound_reading.rs`) answers how much one configuration holds for
+the microstep's buffers (ADR 0056) as well, and `Selection` (`internal_queue_bound.rs`) answers which transitions are
+taken together for `R`, `r` and `f`. A test holds `Selection` to a search of every configuration and every choice of
+its atomic states over 600 small documents (`a_selection_is_never_more_than_what_the_bound_reads`), and every raise of
+a Rust machine built with debug assertions is still held to `INTERNAL_QUEUE_BOUND`.
+
+### Measured
+
+The bound before this amendment and the bound after it were read of every `.scxml` document of the tree the parser
+reads from its file and the static lowering takes, 946 of 3402 (most of the others are no statechart). 626 have a
+proven depth, the same ones before and after. For 179 of them the depth is smaller and with it the most microsteps of
+a macrostep, and for none is either larger. Where events lead to one another the fall is the largest, since `r` and
+the fan-outs of the chains fall with `R`: 12960 to 8 (`resources/404/test404.scxml`), 153 to 27
+(`stdlib/scim/provider.scxml`), 135 to 65 (`todo_peer`), 84 to 9 (`sheet_peer`). The two peers declare the budget of a
+macrostep by the microsteps it takes, and declare it anew.

@@ -61,8 +61,9 @@ pub mod anchor_index;
 // reports it as written, on the row it sits on. See [`attribute_spelling`].
 pub mod attribute_spelling;
 // What the proofs of a machine's bounds read of its document alike: which
-// states can be active together, the places a `<foreach>` walks, and a basis
-// in lines of a comment (docs/adr/0076, docs/adr/0132).
+// states can be active together and the most a configuration of them weighs,
+// the places a `<foreach>` walks, and a basis in lines of a comment
+// (docs/adr/0056, docs/adr/0076, docs/adr/0132).
 pub mod bound_reading;
 // The file-scope C names the documents of one unit write, and the refusal of
 // two documents that write one identifier (docs/adr/0213, step 8d).

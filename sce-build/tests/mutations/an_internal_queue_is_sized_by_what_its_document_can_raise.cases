@@ -112,7 +112,7 @@ PY
 # A `<parallel>` completing raises no `done.state` event of its own.
 mutation_case "a parallel's completion is not counted" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''                1 + finals''',
+     r'''                usize::from(self.selection.configurations.can_be_final(id)) + finals''',
      r'''                finals''')
 PY
 
@@ -145,6 +145,129 @@ edit("sce-build/src/internal_queue_bound.rs",
 ''')
 PY
 
+# ── The most one microstep can enqueue ─────────────────────────────
+
+# Every block of the document is taken to run in one microstep: a machine
+# whose transitions no microstep takes together is given a slot for each.
+mutation_case "a microstep enqueues what the whole document does" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''self.most_in_one_microstep()?.min(document)''',
+     r'''self.most_in_one_microstep()?.max(document)''')
+PY
+
+# Of the transitions two regions of a `<parallel>` take on one event only the
+# one that enqueues most is counted: an undercount.
+mutation_case "two regions are not summed" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                below.any = below.any.saturating_add(child.any);''',
+     r'''                below.any = below.any.max(child.any);''')
+PY
+
+# The transitions of two children of a compound state, which no configuration
+# holds together, are summed.
+mutation_case "two children of a compound are summed" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                below.any = below.any.max(child.any);''',
+     r'''                below.any = below.any.saturating_add(child.any);''')
+PY
+
+# A transition of an atomic state and one of a state above it, which that one
+# atomic state asks for in turn, are both taken.
+mutation_case "a state's transition is summed with its ancestor's" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            let staying = below.staying.max(own.max().unwrap_or(0));''',
+     r'''            let staying = below.staying.saturating_add(own.max().unwrap_or(0));''')
+PY
+
+# A transition that leaves a `<parallel>` is taken beside one of a region
+# whose exits it holds, which Appendix D drops one of.
+mutation_case "two transitions that conflict are both taken" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                    .max(moving.saturating_add(staying)),''',
+     r'''                    .saturating_add(moving),''')
+PY
+
+# A transition with no target, taken in another region beside one that leaves
+# the `<parallel>`, is not counted: an undercount.
+mutation_case "what stays beside a transition that leaves is not counted" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                    .max(moving.saturating_add(staying)),''',
+     r'''                    .max(moving),''')
+PY
+
+# A transition of type="internal" is read as exiting what an external one
+# does, so two in two regions are taken to conflict: an undercount.
+mutation_case "an internal transition exits as an external one" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''        Self::Below(if may_lie_lower {''',
+     r'''        Self::Below(if may_lie_lower && false {''')
+PY
+
+# A state that is never active with a transition's source is exited by it.
+mutation_case "the exits of a microstep are of any configuration" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            exited.retain(|state| tree.coexist(source, state));''',
+     r'''            exited.retain(|state| tree.coexist(source, state) || true);''')
+PY
+
+# The entry of the configuration a document starts in is given no slot.
+mutation_case "the first entry is not a microstep" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            .max(entry)
+''',
+     r'''            .max(entry.min(0))
+''')
+PY
+
+# The exit of the configuration a host stops the machine in is given no slot.
+mutation_case "the last exit is not a microstep" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            .max(exit)
+''',
+     r'''            .max(exit.min(0))
+''')
+PY
+
+# A `<final>` of the `<scxml>` element is not exited on the queue its entry
+# left, though the run ends as it is entered.
+mutation_case "an ended run does not exit its final" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            if state.parent.is_none() {''',
+     r'''            if state.parent.is_none() && false {''')
+PY
+
+# What an eventless transition raises is given no slot.
+mutation_case "an eventless selection is not a microstep" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''        let eventless = selected(&|transition| transition.event.is_empty());''',
+     r'''        let eventless = selected(&|_| false);''')
+PY
+
+# A transition on `*` alone is chosen by no event.
+mutation_case "an event only a wildcard matches is not tried" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''        .chain([ANY_OTHER_EVENT])
+''',
+     r'''        .chain([ANY_OTHER_EVENT].into_iter().filter(|_| false))
+''')
+PY
+
+# The default content of a `<history>` a transition inside its parent targets
+# is not counted, the parent being the domain and not entered.
+mutation_case "a history's default content below its own domain is not counted" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            enqueued.join(run.clone());''',
+     r'''            let _ = run;''')
+PY
+
+# A `<parallel>` one of whose regions has a `<final>` is taken to complete,
+# though another region never can.
+mutation_case "a parallel that cannot complete is counted as completing" <<'PY'
+edit("sce-build/src/bound_reading.rs",
+     r'''            !children.is_empty() && children.iter().all(|child| self.can_be_final(child))''',
+     r'''            !children.is_empty() && children.iter().any(|child| self.can_be_final(child))''')
+PY
+
 # ── The classes of document not proven ──────────────────────────────
 
 # A transition that takes a raised event is not looked for: the internal event
@@ -167,11 +290,13 @@ edit("sce-build/src/internal_queue_bound.rs",
 PY
 
 # What the transitions that take one internal event enqueue is the most of
-# one of them, though one microstep can select them all.
+# one of them, though one microstep can select two in two regions.
 mutation_case "the transitions on one internal event are not summed" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''                    raised[event].count = raised[event].count.saturating_add(enqueued.count);''',
-     r'''                    raised[event].count = raised[event].count.max(enqueued.count);''')
+     r'''                self.selection.most(&chosen)
+            })''',
+     r'''                chosen.iter().map(|one| one.count).max().unwrap_or(0)
+            })''')
 PY
 
 # A chain of internal events that leads back to one before it is given the
@@ -244,24 +369,22 @@ edit("sce-build/src/internal_queue_bound.rs",
      r'''            held: fan_out.max(1),''')
 PY
 
-# A `<final>`'s done events are not counted where a microstep enters it, so a
+# A `<final>`'s done event is not counted where a microstep enters it, so a
 # chain of done events is given the depth of none.
 mutation_case "an entered final's done events are not counted" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''            count = count.saturating_add(self.done_raised(state));''',
-     r'''            let _ = self.done_raised(state);''')
+     r'''            let (count, events) = self.capturing(|this| Ok(this.done_raised(state)))?;
+            entered.join(Enqueued { count, events });''',
+     r'''            let (_, events) = self.capturing(|this| Ok(this.done_raised(state)))?;
+            entered.join(Enqueued { count: 0, events });''')
 PY
 
 # A region's `<final>` raises its region's done event and not its
 # `<parallel>`'s.
 mutation_case "a region's final does not raise its parallel's done event" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''            Some(parallel) => {
-                self.held.insert(format!("done.state.{parallel}"));
-                2''',
-     r'''            Some(parallel) => {
-                self.held.insert(format!("done.state.{parallel}"));
-                1''')
+     r'''                self.contents.completing.insert(id, parallel);''',
+     r'''                let _ = (id, parallel);''')
 PY
 
 # A state a microstep only exits is counted as if entered: an overcount, which
@@ -284,8 +407,12 @@ PY
 # The default content of a `<history>` a microstep can enter is not counted.
 mutation_case "a history's default content is not counted" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''            if domain == Some(parent) || entered.contains(&parent) {''',
-     r'''            if (domain == Some(parent) || entered.contains(&parent)) && false {''')
+     r'''                &mut self.entering
+            }
+            ContentSite::HistoryDefault(_) => {''',
+     r'''                return;
+            }
+            ContentSite::HistoryDefault(_) => {''')
 PY
 
 # The other regions of a `<parallel>` a microstep enters are not entered, so
@@ -308,8 +435,8 @@ PY
 # `<onexit>` content is taken to raise nothing.
 mutation_case "the states a microstep exits are not judged" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''        let below = tree.below(domain);''',
-     r'''        let below: Vec<&str> = Vec::new();''')
+     r'''        if !contents.leaving.is_empty() {''',
+     r'''        if !contents.leaving.is_empty() && false {''')
 PY
 
 # The states a microstep enters are not judged: their `<onentry>` and
