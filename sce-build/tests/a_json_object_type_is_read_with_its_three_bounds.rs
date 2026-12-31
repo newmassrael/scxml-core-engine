@@ -520,22 +520,37 @@ fn an_inductive_document_holds_no_object_through_a_union() {
     );
 }
 
-/// ... a parameter of a view, a seam and the documents of a test among them. A row of a
-/// view's table may be such a record (docs/adr/0163, "Amendment (2026-12-27)"), and one
-/// the view only imports is refused nowhere.
+/// A row of a view's table may be such a record (docs/adr/0163, "Amendment
+/// (2026-12-27)"), one the view only imports is refused nowhere, and a parameter of a view
+/// holds the object whose members a read asks for (docs/adr/0194, the amendment of
+/// 2026-12-31): one that asks for none is refused as every parameter nothing reads is, and
+/// not for its type.
 #[test]
-fn a_parameter_of_a_view_a_seam_and_a_test_hold_no_object() {
-    let unsupported = "generate/unsupported-feature";
-    let held = "holds the field 'extra' of";
+fn a_row_and_a_parameter_of_a_view_hold_an_object() {
     let plain = ("plain.scxml", schema("plain", &[], &[("id", "uint32", "")]));
-    let imported = imports(&[("Item", "item.scxml"), ("Plain", "plain.scxml")]);
-    let view = |param: &str, row: &str| {
-        // A view with a parameter is read by pages (docs/adr/0194, D4).
-        let page = if param.is_empty() {
-            ""
-        } else {
-            "  <sce:page type=\"record:Plain\" after=\"record:Plain\"/>\n"
-        };
+    let note = (
+        "note.scxml",
+        schema("note", &[], &[("id", "uint32", ""), ("extra", OBJECT, "")]),
+    );
+    let page = (
+        "page.scxml",
+        schema(
+            "page",
+            &[("Plain", "plain.scxml")],
+            &[
+                ("rows", "list<record:Plain>[rows=10]", ""),
+                ("total", "uint32", ""),
+                ("next", "optional<record:Plain>", ""),
+            ],
+        ),
+    );
+    let imported = imports(&[
+        ("Item", "item.scxml"),
+        ("Note", "note.scxml"),
+        ("Page", "page.scxml"),
+        ("Plain", "plain.scxml"),
+    ]);
+    let view = |param: &str, row: &str, page: &str| {
         document(
             "sce:kind=\"view\" name=\"probe\"",
             &format!(
@@ -548,7 +563,29 @@ fn a_parameter_of_a_view_a_seam_and_a_test_hold_no_object() {
             ),
         )
     };
+    let siblings = [item(), note, page, plain];
+    for row in ["Item", "Plain"] {
+        let (ok, out) = run(&SERVED, &view("", row, ""), &siblings, &[]);
+        assert!(ok, "a table of record:{row}:\n{out}");
+    }
     let param = format!("  <sce:param name=\"given\" type=\"{OBJECT}\"/>\n");
+    let unread = "  <sce:page type=\"record:Page\" after=\"record:Plain\"/>\n";
+    refused(
+        "a parameter nothing reads",
+        &view(&param, "Note", unread),
+        &siblings,
+        "view/parameter-unused",
+        &["given"],
+    );
+}
+
+/// ... a seam and the documents of a test among them.
+#[test]
+fn a_seam_and_a_test_hold_no_object() {
+    let unsupported = "generate/unsupported-feature";
+    let held = "holds the field 'extra' of";
+    let plain = ("plain.scxml", schema("plain", &[], &[("id", "uint32", "")]));
+    let imported = imports(&[("Item", "item.scxml"), ("Plain", "plain.scxml")]);
     let seam = |result: &str| {
         document(
             "sce:kind=\"seam\" name=\"probe\"",
@@ -566,16 +603,7 @@ fn a_parameter_of_a_view_a_seam_and_a_test_hold_no_object() {
         &format!("{imported}  <sce:message type=\"Item\" direction=\"in\"/>\n"),
     );
     let siblings = [item(), plain];
-    for row in ["Item", "Plain"] {
-        let (ok, out) = run(&SERVED, &view("", row), &siblings, &[]);
-        assert!(ok, "a table of record:{row}:\n{out}");
-    }
     for (what, probe, naming) in [
-        (
-            "a parameter of a view",
-            view(&param, "Plain"),
-            "<sce:param name=\"given\">",
-        ),
         (
             "the answer of a seam",
             seam(OBJECT),

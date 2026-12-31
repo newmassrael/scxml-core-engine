@@ -2230,7 +2230,8 @@ The value of a map stands as an element of a list does (A1): a record that holds
 a union a case of which holds such a record, and the object itself is not. That holds for a map wherever A1 lets a list
 stand, a variable of a statechart among them, since a table of a view is bound to such a variable (ADR 0151 D9). A row
 of a table and a row of a result, of a nest and of a view that another view reads may hold one, or an `optional` of
-one. The key of a map or a set still holds none, nor does a parameter of a view.
+one. The key of a map or a set still holds none. A parameter of a view is one where a read asks for its members
+(ADR 0194, the amendment of 2026-12-31).
 
 No variable of a record starts where the record holds an object that is never absent (A1), so such a record is put into
 a map from an event: the payload whole, where its schema is the record's (`<sce:put target="assets"

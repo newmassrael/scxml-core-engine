@@ -3349,8 +3349,9 @@ pub fn json_object_unlowered(place: &str) -> String {
         "`{place}`: a JSON object of no schema is a field of an event schema, a variable of a \
          statechart or an optional of either, in a record that is itself a field, a variable, an \
          optional, an element of a list, the value of a map or the case of a union that stands in \
-         one of these, a row of a table of a view or of its result, or a change of the page of an \
-         operation of a seam that pulls, and nothing else holds one yet \
+         one of these, a row of a table of a view or of its result, a parameter of a view whose \
+         members a read asks for, or a change of the page of an operation of a seam that pulls, \
+         and nothing else holds one yet \
          ({JSON_OBJECT_LANDING})"
     )
 }
