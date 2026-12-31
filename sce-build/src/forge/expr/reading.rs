@@ -97,7 +97,8 @@ pub(super) fn of_children<'c, 'a>(expr: &TypedExpr, ctx: &'c TypeCtx<'a>) -> Vec
         | ExprKind::Call { .. }
         | ExprKind::BytesView { .. }
         | ExprKind::Checked { .. }
-        | ExprKind::Total { .. } => expr
+        | ExprKind::Total { .. }
+        | ExprKind::Decimal { .. } => expr
             .children()
             .iter()
             .map(|_| Reading::Whole(ctx))
@@ -235,6 +236,7 @@ mod tests {
                     to_number: "to_number",
                     from_number: "from_number",
                     open: false,
+                    names_roundings: false,
                 },
             );
             scope.enums.insert(alias.to_string(), tag);

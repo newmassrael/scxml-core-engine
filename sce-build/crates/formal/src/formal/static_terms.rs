@@ -988,7 +988,13 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
     ) {
         return Err(Untranslated::Real);
     }
+    // A comparison of decimals is refused at the operand that is one, so no part
+    // of it is read as an integer (docs/adr/0162, D13).
+    if matches!(expr.ty.unwrap_optional(), InferredType::Decimal(_)) {
+        return Err(why("a decimal"));
+    }
     match &expr.kind {
+        ExprKind::Decimal { op, .. } => Err(why(format!("{} of a decimal", op.name()))),
         ExprKind::NumberLit(written) => integer_literal(written)
             .map(Computation::Integer)
             .ok_or_else(|| why(format!("`{written}` is no integer"))),
@@ -1926,6 +1932,9 @@ fn joined(operands: [(Computation, InferredType); 2]) -> Result<Computation, Unt
                 Computation::Integer(n) => Computation::Text(n.to_string()),
                 other => Computation::IntegerText(Box::new(other)),
             },
+            ConcatOperand::Canonical => {
+                return Err(why("a join of a text with a decimal"));
+            }
             ConcatOperand::Refused(what) => {
                 return Err(why(format!(
                     "a join of a text with {what}, which no lane joins"

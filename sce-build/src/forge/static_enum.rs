@@ -537,6 +537,43 @@ fn class_of(
                 .filter(|slot| !slot.optional)
                 .map(|slot| slot.alias))
         }
+        // A rounding of a decimal takes its mode, its last operand, from the one
+        // enum of the modes (docs/adr/0162, D4); its other operands, and those of
+        // a conversion to a real, are numbers.
+        ExprKind::Decimal { op, operands } => {
+            let (numbers, mode) = match operands.split_last() {
+                Some((mode, numbers)) if op.takes_a_mode() => (numbers, Some(mode)),
+                _ => (operands.as_slice(), None),
+            };
+            for number in numbers {
+                if class_of(number, ctx, reading)?.is_some() {
+                    return Err(refuse(number, NOT_AN_OPERAND));
+                }
+            }
+            let Some(mode) = mode else {
+                return Ok(None);
+            };
+            let of = class_of(mode, ctx, reading)?;
+            let named = of
+                .as_deref()
+                .and_then(|alias| ctx.lookup_enum(alias))
+                .is_some_and(|scope| scope.names_roundings);
+            if named {
+                return Ok(None);
+            }
+            Err(refuse(
+                mode,
+                &format!(
+                    "{} as the rounding mode of {}, which is a value of the enum \
+                     `sce:std/decimal/rounding.scxml` (import it and write \
+                     `<alias>.ties_to_even`, or a variable or a field of that enum)",
+                    of.map_or("a value of no enum".to_string(), |alias| format!(
+                        "a value of the enum `{alias}`"
+                    )),
+                    op.name()
+                ),
+            ))
+        }
         _ => nothing_but(node, ctx, reading),
     }
 }

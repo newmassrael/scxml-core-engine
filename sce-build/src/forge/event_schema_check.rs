@@ -1735,6 +1735,7 @@ fn cond_references_event_data(expr: &TypedExpr) -> bool {
             cond_references_event_data(left)
                 || right.as_deref().is_some_and(cond_references_event_data)
         }
+        ExprKind::Decimal { operands, .. } => operands.iter().any(cond_references_event_data),
         ExprKind::Ident(_)
         | ExprKind::Raw(_)
         | ExprKind::NumberLit(_)
@@ -1782,6 +1783,7 @@ fn cond_is_pure_typed_payload(expr: &TypedExpr) -> bool {
             cond_is_pure_typed_payload(left)
                 && right.as_deref().is_none_or(cond_is_pure_typed_payload)
         }
+        ExprKind::Decimal { operands, .. } => operands.iter().all(cond_is_pure_typed_payload),
         // Any other Member shape (`frame.x`, `_event.data.a.b`), bare
         // Ident (datamodel var), Call, Index, or Raw fragment references
         // something the payload `matches!` cannot bind.
@@ -2092,6 +2094,18 @@ fn walk_for_event_data_refs(
         // saturating one; recurse transparently.
         ExprKind::Checked { left, right, .. } | ExprKind::Total { left, right, .. } => {
             for operand in std::iter::once(&**left).chain(right.as_deref()) {
+                walk_for_event_data_refs(
+                    operand,
+                    schema,
+                    imported_enums,
+                    transition,
+                    statechart_name,
+                    diag_label,
+                )?;
+            }
+        }
+        ExprKind::Decimal { operands, .. } => {
+            for operand in operands {
                 walk_for_event_data_refs(
                     operand,
                     schema,

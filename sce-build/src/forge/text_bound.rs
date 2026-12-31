@@ -171,6 +171,9 @@ pub fn longest_text(ty: InferredType) -> Option<u64> {
         InferredType::UntypedInt | InferredType::Int { .. } => Some(integer_text_bound(ty)),
         InferredType::UntypedFloat | InferredType::Float { .. } => Some(REAL_TEXT_MAX),
         InferredType::Bool => Some(BOOL_TEXT_MAX),
+        // Its canonical text (docs/adr/0162, D9): the JSON string without its
+        // quotes.
+        InferredType::Decimal(decimal) => Some(decimal.json_max_len() - 2),
         _ => None,
     }
 }

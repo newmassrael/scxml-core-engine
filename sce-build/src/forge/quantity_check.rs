@@ -231,6 +231,9 @@ fn find_unit_mismatch(ast: &TypedExpr) -> Option<UnitMismatch> {
         ExprKind::Checked { left, right, .. } | ExprKind::Total { left, right, .. } => {
             find_unit_mismatch(left).or_else(|| right.as_deref().and_then(find_unit_mismatch))
         }
+        // An operation the author named of a decimal, whose operands are
+        // numbers and a mode.
+        ExprKind::Decimal { operands, .. } => operands.iter().find_map(find_unit_mismatch),
         // Leaves carry no nested arithmetic.
         ExprKind::NumberLit(_)
         | ExprKind::StringLit { .. }

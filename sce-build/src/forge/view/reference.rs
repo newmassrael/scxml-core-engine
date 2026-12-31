@@ -166,6 +166,10 @@ fn node(tree: &TypedExpr, types: &TypeScope) -> Result<Expr, String> {
                 right: boxed(right)?,
             })
         }
+        ExprKind::Decimal { op, .. } => Err(format!(
+            "{} of a decimal, which the reference evaluator holds no value of",
+            op.name()
+        )),
         ExprKind::Checked {
             op, left, right, ..
         } => {

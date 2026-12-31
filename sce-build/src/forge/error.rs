@@ -8763,6 +8763,20 @@ pub enum ExprError {
         max: String,
     },
 
+    /// A value of a decimal that would be rounded, or would lose its integer
+    /// digits, where the document declares no rounding
+    /// (`expression/decimal-rounding-undeclared`, docs/adr/0162, D3 and D4): a
+    /// quotient, a product past 38 fraction digits, a store of more fraction
+    /// digits than its place has, a real stored as a decimal, and a rounding
+    /// whose scale is no literal. `what` says which, and `names` is the operation
+    /// that declares one, which the wire reports as `expected`.
+    #[error("{what}: no rounding is declared here, and `{names}` declares one")]
+    DecimalRoundingUndeclared {
+        what: String,
+        names: String,
+        observed: Option<String>,
+    },
+
     /// A regular expression a document writes that is not an I-Regexp
     /// (`expression/invalid-regexp`, docs/adr/0149, D2, item 1): RFC 9485's
     /// grammar stops at the byte `offset` of its text, where it found what
@@ -8898,6 +8912,7 @@ impl ExprError {
             | ExprError::TypeCoercion { .. }
             | ExprError::TypeMismatch { .. }
             | ExprError::LiteralOutOfRange { .. }
+            | ExprError::DecimalRoundingUndeclared { .. }
             | ExprError::InvalidRegexp { .. }
             | ExprError::RegexpTooLarge { .. }
             | ExprError::TooDeep

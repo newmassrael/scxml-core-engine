@@ -2731,6 +2731,14 @@ impl Analysis<'_, '_> {
                 let (lo, hi) = op.image((own.lo, own.hi), (l.lo, l.hi), (r.lo, r.hi));
                 Some(Interval { lo, hi })
             }
+            // A decimal is no integer, and neither is what a conversion of one
+            // makes; an operand of it may hold a hazard of its own.
+            ExprKind::Decimal { operands, .. } => {
+                for operand in operands {
+                    self.eval(operand, expr, spelling, env);
+                }
+                None
+            }
             // Each argument lands in its parameter's type, as a value lands
             // in a local's.
             // An index reads inside its collection only where it is at least

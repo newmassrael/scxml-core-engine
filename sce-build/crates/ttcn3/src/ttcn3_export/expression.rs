@@ -213,6 +213,9 @@ fn node(expr: &TypedExpr, reading: &Reading<'_>, reads: &mut bool) -> Result<Str
         ExprKind::Conditional { .. } => {
             Err("a conditional expression has no TTCN-3 form".to_string())
         }
+        ExprKind::Decimal { .. } => {
+            Err("an operation of a decimal has no TTCN-3 form the export writes".to_string())
+        }
         ExprKind::Call { .. } | ExprKind::Total { .. } | ExprKind::Checked { .. } => Err(
             "a call, or an operation of a stated width, has no TTCN-3 form the export writes"
                 .to_string(),

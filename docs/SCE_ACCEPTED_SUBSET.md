@@ -3179,6 +3179,13 @@ no typed interpretation or are explicitly excluded:
   transform, condition, lookup or interpolation, a `<sce:helper>`, a
   stateful import's method — with more or fewer arguments than it takes
   — `expression/argument-count-mismatch`, placed at the callee.
+- A value that would be rounded, or lose digits, where the expression names no
+  rounding: a `/` or a `%` on a decimal, a product no `decimal(P, S)` holds
+  exactly, a decimal stored where fewer fraction digits are declared, a real
+  stored where a decimal is, and a scale that is no whole-number literal from 0
+  to 38 — `expression/decimal-rounding-undeclared`, placed at the operation or
+  the value and naming the operation that says how it rounds (docs/adr/0162, D4;
+  §3.4.1).
 - An integer literal the type it takes cannot hold —
   `expression/literal-out-of-range`, placed at the literal. A literal
   takes the type of the place it lands in, of the operand it meets, or of
@@ -3198,10 +3205,10 @@ no typed interpretation or are explicitly excluded:
   which judges attribute values — measured 2026-09-24, an expression
   compared with `99999999999999999999999` checked clean.
 
-### §3.4.1 The forge expression vocabulary — twenty-three names
+### §3.4.1 The forge expression vocabulary — twenty-nine names
 
 A forge expression (`expr=` on an `sce:kind` document's `<data>`, and every
-expression of a `datamodel="sce-static"` statechart) may call exactly twenty-three
+expression of a `datamodel="sce-static"` statechart) may call exactly twenty-nine
 names without the document registering them:
 
 | Name | What it does |
@@ -3222,11 +3229,32 @@ names without the document registering them:
 | `wrappingAdd(a, b)`, `wrappingSub(a, b)`, `wrappingMul(a, b)`, `wrappingNeg(a)` | the exact result modulo 2^W of the operands' one integer type (docs/adr/0063) |
 | `saturatingAdd(a, b)`, `saturatingSub(a, b)`, `saturatingMul(a, b)`, `saturatingNeg(a)` | the exact result held to that type's bounds; `saturatingNeg` of a signed type only |
 | `max(a, b)`, `min(a, b)` | the greater and the lesser of two values of the operands' one integer type, which is one of them (added 2026-11-29) |
+| `quantize(x, t, mode)` | the `decimal(P, S)` `x` at the scale `t`, rounded once by `mode` (docs/adr/0162, D4) |
+| `roundingMul(a, b, t, mode)`, `roundingDiv(a, b, t, mode)` | the exact product and the exact quotient of two decimals, rounded once to the scale `t` |
+| `toDecimal(f, t, mode)` | the exact value of the `float32` or `float64` `f`, rounded once to the scale `t`: a `decimal(38, t)` (docs/adr/0162, D7) |
+| `toFloat64(x)`, `toFloat32(x)` | the real nearest the decimal `x`, a tie to the even one |
 
-The last ten never fail, so they raise no `error.execution` in a
+The wrapping and saturating operations, `max` and `min` never fail, so they raise no `error.execution` in a
 `sce-static` machine and need no `may-fail` in an algorithm. Their typing
 rules (one declared integer type, a literal taking it, no operation of
 literals alone) and their lowering are SCE_FORGE.md §3.4.2.
+
+The six operations of a decimal take a decimal or an integer, and `toDecimal` a
+real. `t` is a whole-number literal from 0 to 38, since it is part of the type
+of the result, and `mode` is a value of the enum `sce:std/decimal/rounding.scxml`
+(`ties_to_even`, `ties_to_away`, `toward_positive`, `toward_negative`,
+`toward_zero`). `+`, `-`, `*`, a comparison and a `? :` of decimals are exact:
+the result is of the least type that holds the largest one, and at most 38
+digits (docs/adr/0162, D3). What would round without one of the six is refused as
+`expression/decimal-rounding-undeclared`, naming the operation that says how: a
+`/` or a `%` on a decimal, a product past 38 fraction digits or one that keeps
+no integer digit, a value stored where fewer fraction digits or an integer are
+declared, a real stored as a decimal, and a scale that is no such literal. A
+decimal beside a real, and one where a real is declared, are
+`expression/type-mismatch`. A literal that meets a decimal is read from its text
+and held to its place by its value: `2.505` where `decimal(9, 2)` is declared is
+`expression/literal-out-of-range`, and one with an exponent is a real. No lane
+lowers a decimal yet, so each refuses one by name.
 
 `matches` and `search` take a regular expression written as a string literal,
 an I-Regexp (RFC 9485), which the build compiles (docs/adr/0149, D2), or a
@@ -3310,7 +3338,7 @@ type are compared by `===` and `!==`, by what they say and whatever the bounds
 of each; no other operator takes one, and none compares one with a string. The
 lanes that serve the type serve the call (section 2.15).
 
-The twenty-three are declared before any document. A call of one of them is the
+The twenty-nine are declared before any document. A call of one of them is the
 vocabulary's whatever the document declares, so an import alias or an
 `<sce:helper>` the document declares under one of these names could never be
 called, and is refused where it is declared as `validation/duplicate-id`
@@ -16387,6 +16415,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `expression/type-mismatch` | Expression |
 | `expression/argument-count-mismatch` | Expression |
 | `expression/literal-out-of-range` | Expression |
+| `expression/decimal-rounding-undeclared` | Expression |
 | `expression/invalid-regexp` | Expression |
 | `expression/regexp-too-large` | Expression |
 | `expression/go-ternary-unsupported` | Expression |

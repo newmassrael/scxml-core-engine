@@ -1959,6 +1959,17 @@ impl EnumModel {
     pub fn revision(&self) -> u32 {
         self.revision.unwrap_or(1)
     }
+
+    /// Whether this is the enum a rounding of a decimal takes its mode from
+    /// ([`crate::forge::expr::decimal::names_roundings`]).
+    pub fn names_roundings(&self) -> bool {
+        crate::forge::expr::decimal::names_roundings(
+            &self.name,
+            &self.underlying_type,
+            self.strict_variants,
+            self.variants.iter().map(|v| (v.name.as_str(), v.value)),
+        )
+    }
 }
 
 /// Enum: a closed set of named variants with 1:1 wire-key mapping.

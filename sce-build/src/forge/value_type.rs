@@ -4277,6 +4277,17 @@ pub struct ScopedEnum {
 }
 
 impl ScopedEnum {
+    /// Whether this is the enum a rounding of a decimal takes its mode from
+    /// ([`crate::forge::expr::decimal::names_roundings`]).
+    pub fn names_roundings(&self) -> bool {
+        crate::forge::expr::decimal::names_roundings(
+            &self.name,
+            &self.underlying,
+            self.strict,
+            self.variants.iter().map(|v| (v.name.as_str(), v.value)),
+        )
+    }
+
     /// Whether `other` is this enum: one document ([`same_declaration`]),
     /// holding the values this enum holds. One file holds one set of values,
     /// so the values tell apart only two enums read from no file that share

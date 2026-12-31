@@ -353,6 +353,9 @@ fn emit_node(expr: &TypedExpr) -> Result<SwiftExpr, Refusal> {
                 operands,
             )
         }
+        ExprKind::Decimal { .. } => {
+            return Err(super::decimal::unlowered(expr, "Swift").into());
+        }
         ExprKind::NumberLit(n) => SwiftExpr::atom(portable_number_literal(n)),
         ExprKind::StringLit { value } => SwiftExpr::atom(format!(
             "\"{}\"",
@@ -377,6 +380,9 @@ fn emit_node(expr: &TypedExpr) -> Result<SwiftExpr, Refusal> {
                 match concat_operand(side.ty) {
                     ConcatOperand::Text => Ok(value),
                     ConcatOperand::Decimal => Ok(SwiftExpr::path_call("String", vec![value])),
+                    ConcatOperand::Canonical => {
+                        Err(super::decimal::unlowered(side, "Swift").into())
+                    }
                     ConcatOperand::Refused(what) => {
                         Err(concat_refusal(what, value.to_string()).into())
                     }

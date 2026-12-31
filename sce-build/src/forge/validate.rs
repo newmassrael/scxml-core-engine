@@ -88,6 +88,7 @@ pub fn address_form(
         InferredType::Bool => "bool".to_string(),
         InferredType::Float { bits } => format!("float{bits}"),
         InferredType::UntypedFloat => "a floating-point number".to_string(),
+        InferredType::Decimal(ty) => ty.to_string(),
         InferredType::Bytes => "bytes".to_string(),
         InferredType::Null => "null".to_string(),
         InferredType::Quantity { .. } => "a physical quantity".to_string(),

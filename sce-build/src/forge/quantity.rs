@@ -29,6 +29,7 @@
 //   on `num`, and `gcd(|num|, |denom|) == 1`. This ensures `PartialEq /
 //   Eq / Hash` agree with the underlying rational value.
 
+use crate::forge::value_type::DecimalType;
 use std::sync::{Mutex, OnceLock};
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -310,8 +311,16 @@ impl UnitRegistry {
 /// loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NumericBaseType {
-    Int { signed: bool, bits: u8 },
-    Float { bits: u8 },
+    Int {
+        signed: bool,
+        bits: u8,
+    },
+    Float {
+        bits: u8,
+    },
+    /// `decimal(P, S)` (docs/adr/0162), whose scale is in its type: a quantity
+    /// of one states no `sce:scale` and no `sce:offset` (its D1).
+    Decimal(DecimalType),
 }
 
 impl NumericBaseType {
@@ -329,6 +338,7 @@ impl std::fmt::Display for NumericBaseType {
                 bits,
             } => write!(f, "u{bits}"),
             NumericBaseType::Float { bits } => write!(f, "f{bits}"),
+            NumericBaseType::Decimal(decimal) => write!(f, "{decimal}"),
         }
     }
 }

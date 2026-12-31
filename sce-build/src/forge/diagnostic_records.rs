@@ -546,6 +546,9 @@ pub(crate) fn non_overlap_class(code: DiagnosticCode) -> NonOverlapClass {
         | ExpressionTypeMismatch
         | ExpressionArgumentCountMismatch
         | ExpressionLiteralOutOfRange
+        // `expression/decimal-rounding-undeclared`: the operation that rounds;
+        // its scale and its mode are the author's, so no fix.
+        | ExpressionDecimalRoundingUndeclared
         // `expression/regexp-too-large`: the bound the automaton passed,
         // which `--limit` moves; no fix.
         | ExpressionRegexpTooLarge

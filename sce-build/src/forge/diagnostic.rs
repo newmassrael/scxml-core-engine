@@ -1905,6 +1905,12 @@ pub enum DiagnosticCode {
     // by the other four.
     #[serde(rename = "expression/literal-out-of-range")]
     ExpressionLiteralOutOfRange,
+    /// A value of a decimal that would be rounded, or would lose its integer
+    /// digits, where the document declares no rounding (docs/adr/0162, D3 and
+    /// D4). `expected` carries the operation that declares one, `actual` the
+    /// value as written. No `Fix`: the scale and the mode are the author's.
+    #[serde(rename = "expression/decimal-rounding-undeclared")]
+    ExpressionDecimalRoundingUndeclared,
     /// A regular expression a document writes, the second argument of
     /// `matches` or `search`, that is not an I-Regexp (docs/adr/0149, D2,
     /// item 1): placed where RFC 9485's grammar stops. `actual` carries the
@@ -5486,6 +5492,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ExpressionTypeMismatch,
         ExpressionArgumentCountMismatch,
         ExpressionLiteralOutOfRange,
+        ExpressionDecimalRoundingUndeclared,
         ExpressionInvalidRegexp,
         ExpressionRegexpTooLarge,
         ExpressionGoTernaryUnsupported,
@@ -6434,6 +6441,8 @@ impl DiagnosticCode {
             | ExpressionArgumentCountMismatch
             | ExpressionLiteralOutOfRange
             | ExpressionGoTernaryUnsupported => Some("SCE Forge §3.4"),
+            // The record that adds the decimal states when one is rounded.
+            ExpressionDecimalRoundingUndeclared => Some("ADR 0162 D4"),
             // The record that admits a regular expression states its grammar
             // and its bound (docs/adr/0149).
             ExpressionInvalidRegexp | ExpressionRegexpTooLarge => Some("ADR 0149 D2"),
@@ -7821,6 +7830,7 @@ impl DiagnosticCode {
             | ExpressionTypeMismatch
             | ExpressionArgumentCountMismatch
             | ExpressionLiteralOutOfRange
+            | ExpressionDecimalRoundingUndeclared
             | ExpressionInvalidRegexp
             | ExpressionRegexpTooLarge
             | ExpressionGoTernaryUnsupported
@@ -8620,6 +8630,7 @@ impl DiagnosticCode {
             ExpressionTypeMismatch => "expression/type-mismatch",
             ExpressionArgumentCountMismatch => "expression/argument-count-mismatch",
             ExpressionLiteralOutOfRange => "expression/literal-out-of-range",
+            ExpressionDecimalRoundingUndeclared => "expression/decimal-rounding-undeclared",
             ExpressionInvalidRegexp => "expression/invalid-regexp",
             ExpressionRegexpTooLarge => "expression/regexp-too-large",
             ExpressionGoTernaryUnsupported => "expression/go-ternary-unsupported",
@@ -16206,6 +16217,20 @@ pub fn expression_fields(e: &ExprError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![literal.clone(), ty.clone(), min.clone(), max.clone()],
         },
+        // `expected` names the operation that rounds: its scale and its mode are
+        // the author's, so no fix writes the call.
+        ExprError::DecimalRoundingUndeclared {
+            what,
+            names,
+            observed,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ExpressionDecimalRoundingUndeclared,
+            stage: Stage::Expression,
+            expected: Some(vec![names.clone()]),
+            actual: observed.clone(),
+            fix: None,
+            key_fragments: vec![what.clone(), names.clone()],
+        },
         // The expression's text rides `actual`, which is what a consumer
         // searches the document for; where the grammar stops is the record's
         // place and the message's.
@@ -22098,6 +22123,17 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:c081db042818f4b3","code":"expression/literal-out-of-range","stage":"expression","spec":"SCE Forge §3.4","message":"300 does not fit in uint8, which holds 0 to 255","expected":["uint8"],"actual":"300"}"#,
             ),
             (
+                "forge/expression-decimal-rounding-undeclared",
+                ExprError::DecimalRoundingUndeclared {
+                    what: "a decimal(9, 4) where decimal(9, 2) is declared would be rounded"
+                        .into(),
+                    names: "quantize".into(),
+                    observed: Some("rate".into()),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:56323e74a2425e62","code":"expression/decimal-rounding-undeclared","stage":"expression","spec":"ADR 0162 D4","message":"a decimal(9, 4) where decimal(9, 2) is declared would be rounded: no rounding is declared here, and `quantize` declares one","expected":["quantize"],"actual":"rate"}"#,
+            ),
+            (
                 // A range quantifier whose least count is past its most: the
                 // grammar stops at its `{`, the second byte of the text.
                 "forge/expression-invalid-regexp",
@@ -26726,6 +26762,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ExpressionTypeMismatch
             | ExpressionArgumentCountMismatch
             | ExpressionLiteralOutOfRange
+            // Raised where a decimal is read, stored or computed (docs/adr/0162):
+            // a value of a `sce-static` statechart or of an algorithm. No
+            // anchored statechart holds one.
+            | ExpressionDecimalRoundingUndeclared
             // Raised where a call of `matches` or `search` is judged
             // (docs/adr/0149, D2): a `sce-static` statechart's expression and
             // an algorithm's body. No anchored statechart tests a text yet.

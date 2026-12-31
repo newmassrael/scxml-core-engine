@@ -41,6 +41,7 @@ struct ScopeEnum {
     source_name: String,
     carrier: SceType,
     open: bool,
+    names_roundings: bool,
     spelling: StaticEnumSpelling,
 }
 
@@ -131,6 +132,7 @@ impl Scope {
                 source_name: scoped.name.clone(),
                 carrier: scoped.underlying.clone(),
                 open: !scoped.strict,
+                names_roundings: scoped.names_roundings(),
                 spelling: StaticEnumSpelling::unlowered(alias),
             })
             .collect();
@@ -300,6 +302,7 @@ impl Scope {
                     to_number: e.spelling.to_number.as_str(),
                     from_number: e.spelling.from_number.as_str(),
                     open: e.open,
+                    names_roundings: e.names_roundings,
                 },
             );
         }

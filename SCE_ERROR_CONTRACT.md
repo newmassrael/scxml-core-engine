@@ -670,7 +670,11 @@ Concretely:
   `expression/literal-out-of-range` populates `expected` with the type the
   literal takes (e.g. `["uint8"]`) and `actual` with the literal as
   written, a leading minus included; no `fix` — which value is meant is
-  the document's. `expression/regexp-too-large` populates `expected` with
+  the document's. `expression/decimal-rounding-undeclared` populates
+  `expected` with the operation that declares the rounding (e.g.
+  `["quantize"]`) and `actual` with the value as written; no `fix` — the
+  scale and the mode are the author's (docs/adr/0162, D4).
+  `expression/regexp-too-large` populates `expected` with
   the bound `regexp_nfa_states` the build was held to (e.g. `["1024"]`)
   and `actual` with the regular expression as written, the count of its
   automaton's states in the message; no `fix` — whether to move the bound
@@ -895,6 +899,7 @@ references against a real document and drift silently.
 | `collection/ordering-sorted-requires-index-by` | `validation` | no | SCE Protocol-Synthesis RFC §5.L |
 | `collection/overflow-policy-oldest-wins-requires-ordering-insertion` | `validation` | no | SCE Protocol-Synthesis RFC §5.L |
 | `expression/argument-count-mismatch` | `expression` | no | SCE Forge §3.4 |
+| `expression/decimal-rounding-undeclared` | `expression` | no | ADR 0162 D4 |
 | `expression/empty` | `expression` | no | SCE Forge §3.4 |
 | `expression/go-ternary-unsupported` | `expression` | no | SCE Forge §3.4 |
 | `expression/inline-kind-not-a-value` | `expression` | no | SCE Forge §3.4 |

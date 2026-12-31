@@ -29,7 +29,7 @@
 
 use crate::forge::model::{EntryType, SceType};
 use crate::forge::quantity::{NumericBaseType, Quantity, Rational, UnitTag};
-use crate::forge::value_type::ValueType;
+use crate::forge::value_type::{DecimalType, ValueType};
 use std::collections::BTreeMap;
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -96,6 +96,12 @@ pub enum InferredType {
 
     /// Concrete floating-point with explicit bit width (32 or 64).
     Float { bits: u8 },
+
+    /// `decimal(P, S)` (docs/adr/0162): a number held exactly as an integer
+    /// coefficient at its scale. The type of an operation of two is computed
+    /// from their extremes (its D3) and never joined by the lattice below: a
+    /// decimal meets an integer, exactly, and a real nowhere.
+    Decimal(DecimalType),
 
     /// Boolean.
     Bool,
@@ -468,6 +474,8 @@ impl OptionalElem {
             },
             Self::Number(NumericBaseType::Float { bits: 32 }) => SceType::Float32,
             Self::Number(NumericBaseType::Float { .. }) => SceType::Float64,
+            // A type of the one grammar whose parameters no scalar spells.
+            Self::Number(NumericBaseType::Decimal(_)) => return None,
             Self::Bool => SceType::Bool,
             Self::Str => SceType::String,
             Self::Bytes => SceType::Bytes,
@@ -509,10 +517,7 @@ impl OptionalElem {
             // statechart holds one inside an optional value (docs/adr/0108,
             // D10), so each is refused by name before an expression is typed.
             ValueType::Map { .. } | ValueType::Set { .. } => Self::Record,
-            // A decimal has no operand type yet: its expressions land with its
-            // typing (docs/adr/0162, Order of work), and no statechart holds one
-            // until then, so it is refused by name before an expression is typed.
-            ValueType::Decimal(_) => Self::Record,
+            ValueType::Decimal(decimal) => Self::Number(NumericBaseType::Decimal(*decimal)),
             // A tree of a member of an inductive document, like a record, has
             // no operand type; no statechart holds one yet (docs/adr/0164,
             // D13), so it is refused by name before an expression is typed.
@@ -535,6 +540,7 @@ impl OptionalElem {
                 InferredType::Int { signed, bits }
             }
             Self::Number(NumericBaseType::Float { bits }) => InferredType::Float { bits },
+            Self::Number(NumericBaseType::Decimal(decimal)) => InferredType::Decimal(decimal),
             Self::Bool => InferredType::Bool,
             Self::Str => InferredType::Str,
             Self::Bytes => InferredType::Bytes,
@@ -556,6 +562,7 @@ impl OptionalElem {
                 Self::Number(NumericBaseType::Int { signed, bits })
             }
             InferredType::Float { bits } => Self::Number(NumericBaseType::Float { bits }),
+            InferredType::Decimal(decimal) => Self::Number(NumericBaseType::Decimal(decimal)),
             InferredType::UntypedInt => Self::Number(NumericBaseType::Int {
                 signed: true,
                 bits: 64,
@@ -699,6 +706,7 @@ impl InferredType {
             } => format!("uint{bits}"),
             Self::Int { signed: true, bits } => format!("int{bits}"),
             Self::Float { bits } => format!("float{bits}"),
+            Self::Decimal(decimal) => decimal.to_string(),
             Self::UntypedInt => "integer literal".into(),
             Self::UntypedFloat => "float literal".into(),
             Self::Bool => "bool".into(),
@@ -729,6 +737,7 @@ impl InferredType {
             Self::Quantity { base, .. } => match base {
                 NumericBaseType::Int { signed, bits } => Self::Int { signed, bits },
                 NumericBaseType::Float { bits } => Self::Float { bits },
+                NumericBaseType::Decimal(decimal) => Self::Decimal(decimal),
             },
             other => other,
         }
@@ -829,9 +838,11 @@ impl InferredType {
             | Self::Null
             | Self::Unknown
             | Self::Quantity { .. } => return None,
-            // Spelled from its element or its schema, so not one of the
-            // fixed spellings this returns — [`Self::describe`] names it.
-            Self::List(_)
+            // Spelled from its parameters, its element or its schema, so not
+            // one of the fixed spellings this returns — [`Self::describe`]
+            // names it.
+            Self::Decimal(_)
+            | Self::List(_)
             | Self::ListBuffer(_)
             | Self::BytesBuffer
             | Self::TextBuffer
@@ -879,10 +890,13 @@ impl InferredType {
             Self::Quantity { base, .. } => match base {
                 NumericBaseType::Int { signed, bits } => int(signed, bits),
                 NumericBaseType::Float { bits } => float(bits),
+                NumericBaseType::Decimal(_) => None,
             },
             // A list or a record is not a scalar a host method or a field
-            // declares, and an optional value is no scalar: it may be absent.
-            Self::Null
+            // declares, and an optional value is no scalar: it may be absent. A
+            // decimal is a number no scalar spells.
+            Self::Decimal(_)
+            | Self::Null
             | Self::Unknown
             | Self::List(_)
             | Self::ListBuffer(_)
@@ -1022,7 +1036,8 @@ impl InferredType {
             ValueType::Record { .. } | ValueType::Union { .. } => Self::Unknown,
             // A map and a set are no operand (docs/adr/0108, D2): each is read
             // through `len`, `has` and the value at a key (D3).
-            ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Decimal(_) => Self::Unknown,
+            ValueType::Map { .. } | ValueType::Set { .. } => Self::Unknown,
+            ValueType::Decimal(decimal) => Self::Decimal(*decimal),
             // A tree is read through its places, never as an operand
             // (docs/adr/0164, D6).
             ValueType::Inductive { .. } => Self::Unknown,
@@ -1056,7 +1071,9 @@ impl InferredType {
 /// * `Int{s1,b1} ⊔ Int{s2,b2}` = `Int{s1||s2, max(b1,b2)}` (widen, prefer signed)
 /// * `Int{_,bi} ⊔ Float{bf}` = `Float{max(bf, 32)}`
 /// * `Float{b1} ⊔ Float{b2}` = `Float{max(b1,b2)}`
-/// * Everything else (Bool, Str, Bytes, Null) mixed with a numeric → `Unknown`
+/// * Everything else (Bool, Str, Bytes, Null) mixed with a numeric → `Unknown`;
+///   a `Decimal` with anything, the type of whose operations is computed from
+///   the extremes of both (docs/adr/0162, D3) where each is typed
 pub fn join_arith(left: InferredType, right: InferredType) -> InferredType {
     use InferredType::*;
     // Quantity handling sits at the top so unit-mismatch detection
@@ -1154,12 +1171,12 @@ fn join_arith_quantity(left: InferredType, right: InferredType) -> InferredType 
                 // are expected to match (the parser canonicalises both),
                 // but if they drift the left one is the natural anchor
                 // — the right is normally an interior subexpression.
-                Quantity {
-                    base: join_numeric_base(b1, b2),
+                join_numeric_base(b1, b2).map_or(Unknown, |base| Quantity {
+                    base,
                     scale: s1,
                     offset: o1,
                     unit: u1,
-                }
+                })
             }
         }
 
@@ -1192,6 +1209,7 @@ fn join_arith_quantity(left: InferredType, right: InferredType) -> InferredType 
                         NumericBaseType::Float { bits: bits.max(32) }
                     }
                     NumericBaseType::Float { bits } => NumericBaseType::Float { bits },
+                    NumericBaseType::Decimal(_) => return Unknown,
                 };
                 Quantity {
                     base,
@@ -1207,33 +1225,9 @@ fn join_arith_quantity(left: InferredType, right: InferredType) -> InferredType 
         // Quantity ⊔ concrete numeric — strip the unit; explicit
         // typed-bare-numeric authorship means the user opted out of
         // unit checking at this site.
-        (Quantity { base: bq, .. }, Int { signed, bits })
-        | (Int { signed, bits }, Quantity { base: bq, .. }) => {
-            let raw_q = match bq {
-                NumericBaseType::Int {
-                    signed: sq,
-                    bits: bsq,
-                } => Int {
-                    signed: sq,
-                    bits: bsq,
-                },
-                NumericBaseType::Float { bits } => Float { bits },
-            };
-            join_arith(raw_q, Int { signed, bits })
-        }
-        (Quantity { base: bq, .. }, Float { bits })
-        | (Float { bits }, Quantity { base: bq, .. }) => {
-            let raw_q = match bq {
-                NumericBaseType::Int {
-                    signed: sq,
-                    bits: bsq,
-                } => Int {
-                    signed: sq,
-                    bits: bsq,
-                },
-                NumericBaseType::Float { bits: bq_bits } => Float { bits: bq_bits },
-            };
-            join_arith(raw_q, Float { bits })
+        (quantity @ Quantity { .. }, raw @ (Int { .. } | Float { .. }))
+        | (raw @ (Int { .. } | Float { .. }), quantity @ Quantity { .. }) => {
+            join_arith(quantity.strip_quantity(), raw)
         }
 
         // Any non-numeric combinations involving a Quantity are opaque.
@@ -1241,8 +1235,11 @@ fn join_arith_quantity(left: InferredType, right: InferredType) -> InferredType 
     }
 }
 
-fn join_numeric_base(a: NumericBaseType, b: NumericBaseType) -> NumericBaseType {
-    match (a, b) {
+/// The base two quantities of one unit join in, or `None` where one is a
+/// decimal, which this lattice joins with nothing ([`join_arith`]).
+fn join_numeric_base(a: NumericBaseType, b: NumericBaseType) -> Option<NumericBaseType> {
+    Some(match (a, b) {
+        (NumericBaseType::Decimal(_), _) | (_, NumericBaseType::Decimal(_)) => return None,
         (
             NumericBaseType::Int {
                 signed: s1,
@@ -1263,7 +1260,7 @@ fn join_numeric_base(a: NumericBaseType, b: NumericBaseType) -> NumericBaseType 
         | (NumericBaseType::Float { bits: bf }, NumericBaseType::Int { bits: _bi, .. }) => {
             NumericBaseType::Float { bits: bf.max(32) }
         }
-    }
+    })
 }
 
 /// Shift join: the type of `left << count`, `left >> count` and
@@ -1364,6 +1361,10 @@ pub struct EnumScope<'a> {
     /// carrier is a value of it, so `fromNumber` cannot fail and answers the
     /// value itself.
     pub open: bool,
+    /// The enum is the one a rounding of a decimal takes its mode from,
+    /// `sce:std/decimal/rounding.scxml` (docs/adr/0162, D4;
+    /// [`crate::forge::expr::decimal::names_roundings`]).
+    pub names_roundings: bool,
 }
 
 /// The conversion every imported enum carries from a value to the number its

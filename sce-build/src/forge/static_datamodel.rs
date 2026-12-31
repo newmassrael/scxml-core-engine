@@ -1133,6 +1133,7 @@ fn variable_type(var: &Variable) -> InferredType {
 /// type, and `null` itself are not among them. A list is refused before its
 /// type is asked ([`list_read_refusal`]).
 fn logged_alike(ty: InferredType, enum_value: bool) -> bool {
+    use crate::forge::quantity::NumericBaseType;
     use crate::forge::types::OptionalElem;
     match ty.strip_quantity() {
         InferredType::Bool
@@ -1147,6 +1148,7 @@ fn logged_alike(ty: InferredType, enum_value: bool) -> bool {
                 | OptionalElem::Record
                 | OptionalElem::List(_)
                 | OptionalElem::JsonObject
+                | OptionalElem::Number(NumericBaseType::Decimal(_))
         ),
         InferredType::Unknown => enum_value,
         InferredType::Bytes
@@ -1157,6 +1159,8 @@ fn logged_alike(ty: InferredType, enum_value: bool) -> bool {
         | InferredType::JsonObject
         | InferredType::Record(_)
         | InferredType::Null
+        // No machine holds a decimal yet (docs/adr/0162, step 4).
+        | InferredType::Decimal(_)
         | InferredType::Quantity { .. } => false,
     }
 }

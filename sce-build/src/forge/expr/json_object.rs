@@ -145,7 +145,8 @@ fn given_by<'e>(side: &'e TypedExpr, found: &mut Vec<Given<'e>>) {
         | ExprKind::Index { .. }
         | ExprKind::BytesView { .. }
         | ExprKind::Checked { .. }
-        | ExprKind::Total { .. } => Given::Untold,
+        | ExprKind::Total { .. }
+        | ExprKind::Decimal { .. } => Given::Untold,
     };
     found.push(given);
 }

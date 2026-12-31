@@ -1489,6 +1489,7 @@ fn judge_clauses(
                 to_number: "",
                 from_number: "",
                 open: !enumeration.model.strict_variants,
+                names_roundings: enumeration.model.names_roundings(),
             },
         );
     }

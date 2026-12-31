@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/decimal/rounding.scxml: how a decimal is rounded (docs/adr/0162, D4), the
+  last operand of `quantize`, `roundingMul`, `roundingDiv` and `toDecimal`. The five
+  are the rounding-direction attributes of IEEE 754-2019, section 4.3:
+
+  - `ties_to_even`: the nearest value of the scale, a tie to the one whose last digit is
+    even;
+  - `ties_to_away`: the nearest value, a tie to the one of larger magnitude;
+  - `toward_positive`: the least value that is not less, the ceiling;
+  - `toward_negative`: the greatest value that is not greater, the floor;
+  - `toward_zero`: the nearest value of no larger magnitude, a truncation.
+
+  A mode is a value: a document may read one from a variable, a field or a parameter.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="rounding" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="ties_to_even" value="0"/>
+      <sce:variant name="ties_to_away" value="1"/>
+      <sce:variant name="toward_positive" value="2"/>
+      <sce:variant name="toward_negative" value="3"/>
+      <sce:variant name="toward_zero" value="4"/>
+    </data>
+  </datamodel>
+</scxml>

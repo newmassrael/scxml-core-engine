@@ -78,6 +78,7 @@ pub type Refusal = Spanned<ExprError>;
 
 pub(crate) mod c_tree;
 pub(crate) mod cpp_tree;
+pub(crate) mod decimal;
 pub(crate) mod go_tree;
 pub(crate) mod json_object;
 pub(crate) mod kotlin_tree;
@@ -680,6 +681,7 @@ fn rewritten_at(
     // `Raw` arm of `infer_types` already documents).
     resolve_then_rename(&mut ast, ctx, renames, target, &[], expr, position)?;
     judge_value(&mut ast, slot, expr)?;
+    refuse_unlowered_decimals(&ast, target)?;
     land_reals_in_slot(&mut ast, expected);
     if matches!(
         position,
@@ -752,6 +754,18 @@ fn rewritten_at(
         export_go_member_properties(&mut ast);
     }
     Ok((ast, expected))
+}
+
+/// Refuse a decimal, or an operation of one, on `target`, by name and where it
+/// is written: no emitter lowers one yet (docs/adr/0162, "Order of work").
+fn refuse_unlowered_decimals(ast: &TypedExpr, target: ExprTarget) -> Result<(), Refusal> {
+    let Some(node) = decimal::first_of(ast) else {
+        return Ok(());
+    };
+    let backend = target
+        .language()
+        .map_or("Interpreter", |language| language.canonical_name());
+    Err(decimal::unlowered(node, backend).at(node.span.clone()))
 }
 
 fn lower_at(
@@ -1246,6 +1260,7 @@ pub fn transpile_typed_with_import_lowering(
         Position::Operand,
     )?;
     judge_value(&mut ast, expected, expr)?;
+    refuse_unlowered_decimals(&ast, ExprTarget::C)?;
     settle_shifts(&mut ast, ctx, expr);
     if ctx.receives_failures {
         check_integer_arithmetic(&mut ast, expected.ty(), Discharge::AtRun);
@@ -1484,7 +1499,8 @@ fn cpp_arm(arm: &TypedExpr) -> CppArm {
         | ExprKind::Call { .. }
         | ExprKind::BytesView { .. }
         | ExprKind::Checked { .. }
-        | ExprKind::Total { .. } => CppArm::Held,
+        | ExprKind::Total { .. }
+        | ExprKind::Decimal { .. } => CppArm::Held,
     }
 }
 
@@ -1683,7 +1699,8 @@ fn cpp_stands(arm: &TypedExpr) -> bool {
         | ExprKind::Call { .. }
         | ExprKind::BytesView { .. }
         | ExprKind::Checked { .. }
-        | ExprKind::Total { .. } => false,
+        | ExprKind::Total { .. }
+        | ExprKind::Decimal { .. } => false,
     }
 }
 
@@ -2189,6 +2206,7 @@ fn resolve_names(
     reject_call_argument_mismatches(ast, ctx, source)?;
     json_object::reject_texts_of_no_member(ast, source)?;
     reject_ill_typed_total_operations(ast, source)?;
+    decimal::reject_ill_typed(ast, source)?;
     reject_union_arguments(ast, ctx, source)?;
     reject_list_arguments(ast, ctx, source)?;
     reject_arguments_past_bounds(ast, ctx, source)?;
@@ -4649,6 +4667,7 @@ fn reject_optional_misuse(
             }
             InferredType::Optional(elem) => {
                 let takes = matches!(right.ty, InferredType::Null)
+                    || decimal::stand_together(left.ty, right.ty)
                     || slot_admits(InferredType::Optional(elem), right.ty);
                 if !takes {
                     return Err(type_mismatch(elem.present(), right, source));
@@ -4688,7 +4707,9 @@ fn reject_optional_misuse(
             });
             if let Some(elem) = optional {
                 for side in [left, right] {
-                    if !slot_admits(InferredType::Optional(elem), side.ty) {
+                    if !decimal::stand_together(left.ty, right.ty)
+                        && !slot_admits(InferredType::Optional(elem), side.ty)
+                    {
                         return Err(type_mismatch(InferredType::Optional(elem), side, source));
                     }
                 }
@@ -5053,6 +5074,15 @@ pub(crate) fn slot_admits(slot: InferredType, got: InferredType) -> bool {
         (T::Optional(want), got) => slot_admits(want.present(), got),
         (_, T::Null) => false,
         (_, T::Optional(_)) => false,
+        // A decimal and an integer stand for each other where the value is the
+        // same: any integer in a decimal's place, and a decimal of no fraction
+        // digits in an integer's. A store of either that a type's digits do not
+        // hold fails `overflow` where it is made (docs/adr/0162, D5 and D7); a
+        // value that would be rounded is refused before this is asked
+        // ([`decimal::land`]).
+        (T::Decimal(slot), T::Decimal(got)) => got.scale() <= slot.scale(),
+        (T::Decimal(_), got) => got.is_integer_like(),
+        (slot, T::Decimal(got)) => slot.is_integer_like() && got.scale() == 0,
         (slot, got) if slot.is_integer_like() => got.is_integer_like(),
         (slot, got) if slot.is_numeric() => got.is_numeric(),
         (T::Bool, got) => got == T::Bool,
@@ -5136,9 +5166,12 @@ fn type_mismatch(slot: InferredType, value: &TypedExpr, source: &str) -> Refusal
 /// operation of literals in it, which is why the tree is mutable.
 fn judge_value(ast: &mut TypedExpr, expected: Expected, source: &str) -> Result<(), Refusal> {
     if let Expected::Slot(slot) = expected {
+        decimal::land(ast, slot, source)?;
         if !slot_admits(slot, ast.ty) {
             return Err(type_mismatch(slot, ast, source));
         }
+    } else if matches!(expected.ty().unwrap_optional(), InferredType::Decimal(_)) {
+        decimal::adopt(ast);
     }
     // A literal where an optional value is expected is a present value, held to
     // the type it holds when present (docs/adr/0055).
@@ -5360,6 +5393,14 @@ fn land_integers(
                 Some(right) => land_integers(right, own, Adopts::No, fit, source),
                 None => Ok(()),
             }
+        }
+        // Each operand has a type of its own, a literal the decimal its text
+        // writes.
+        ExprKind::Decimal { operands, .. } => {
+            for operand in operands {
+                land_integers(operand, InferredType::Unknown, Adopts::No, fit, source)?;
+            }
+            Ok(())
         }
         ExprKind::NumberLit(_)
         | ExprKind::StringLit { .. }
@@ -6088,14 +6129,15 @@ fn judge_arguments(
         }
         .at(callee.span.clone()));
     }
-    match params
-        .iter()
-        .zip(args)
-        .find(|(param, arg)| !slot_admits(**param, arg.ty))
-    {
-        Some((param, arg)) => Err(type_mismatch(*param, arg, source)),
-        None => Ok(()),
+    for (param, arg) in params.iter().zip(args) {
+        // An argument lands in its parameter as a value in a place, and what it
+        // is typed as was settled where it was inferred.
+        decimal::land(&mut arg.clone(), *param, source)?;
+        if !slot_admits(*param, arg.ty) {
+            return Err(type_mismatch(*param, arg, source));
+        }
     }
+    Ok(())
 }
 
 /// The first of a registered function's `args` that is a string where its
@@ -6369,6 +6411,11 @@ fn lower_stateful_import_calls(ast: &mut TypedExpr, lowerings: &[ImportLowering]
                 lower_stateful_import_calls(right, lowerings);
             }
         }
+        ExprKind::Decimal { operands, .. } => {
+            for operand in operands {
+                lower_stateful_import_calls(operand, lowerings);
+            }
+        }
         ExprKind::Raw(_)
         | ExprKind::Ident(_)
         | ExprKind::NumberLit(_)
@@ -6483,7 +6530,7 @@ pub fn parse_to_ast(expr: &str) -> Result<TypedExpr, Refusal> {
         return Err(ExprError::Empty { what: "expression" }.at(None));
     }
     let (tokens, spans) = admitted_tokens(expr)?;
-    Parser::new(&tokens, &spans).parse_expression()
+    Parser::new(expr, &tokens, &spans).parse_expression()
 }
 
 /// Where each argument of `list` is written, for `list` a call's argument
@@ -6498,7 +6545,7 @@ pub fn parse_to_ast(expr: &str) -> Result<TypedExpr, Refusal> {
 /// The ranges index `list` as the caller holds it, as [`parse_to_ast`]'s do.
 pub(crate) fn argument_ranges(list: &str) -> Result<Vec<std::ops::Range<usize>>, Refusal> {
     let (tokens, spans) = admitted_tokens(list)?;
-    let arguments = Parser::new(&tokens, &spans).parse_argument_list()?;
+    let arguments = Parser::new(list, &tokens, &spans).parse_argument_list()?;
     Ok(arguments
         .into_iter()
         .map(|argument| {
@@ -6704,6 +6751,7 @@ fn shape_name(kind: &ExprKind) -> &'static str {
         ExprKind::BytesView { .. } => "bytes-view projection",
         ExprKind::Checked { .. } => "checked integer operation",
         ExprKind::Total { .. } => "wrapping, saturating, max or min integer operation",
+        ExprKind::Decimal { .. } => "rounding or conversion of a decimal",
     }
 }
 
@@ -6774,6 +6822,7 @@ impl TypedExpr {
             ExprKind::Checked { left, right, .. } | ExprKind::Total { left, right, .. } => {
                 std::iter::once(&**left).chain(right.as_deref()).collect()
             }
+            ExprKind::Decimal { operands, .. } => operands.iter().collect(),
         }
     }
 
@@ -6807,6 +6856,7 @@ impl TypedExpr {
                     .chain(right.as_deref_mut())
                     .collect()
             }
+            ExprKind::Decimal { operands, .. } => operands.iter_mut().collect(),
         }
     }
 }
@@ -6980,6 +7030,17 @@ pub enum ExprKind {
         op: TotalOp,
         left: Box<TypedExpr>,
         right: Option<Box<TypedExpr>>,
+    },
+    /// An operation of a decimal the author names (docs/adr/0162, D4 and D7):
+    /// one that rounds, `quantize(x, 2, Rounding.ties_to_even)`, whose last
+    /// operand is the mode and whose scale is in `op`, or a conversion to a
+    /// binary real, `toFloat64(x)`. The parser builds it from a call of a
+    /// vocabulary name ([`decimal::decimal_operation`]), as it does
+    /// [`ExprKind::Total`]. The exact operations are the author's operators, a
+    /// [`ExprKind::Binary`] whose type is a decimal.
+    Decimal {
+        op: decimal::DecimalOp,
+        operands: Vec<TypedExpr>,
     },
 }
 
@@ -7262,6 +7323,7 @@ pub(crate) fn check_integer_arithmetic(
         | ExprKind::BytesView { .. }
         | ExprKind::Checked { .. }
         | ExprKind::Total { .. }
+        | ExprKind::Decimal { .. }
         | ExprKind::NumberLit(_)
         | ExprKind::StringLit { .. }
         | ExprKind::BytesLit { .. }
@@ -8060,7 +8122,8 @@ pub fn operation_count(raw_expr: &str) -> Result<usize, Refusal> {
             | ExprKind::Index { .. }
             | ExprKind::BytesView { .. }
             | ExprKind::Checked { .. }
-            | ExprKind::Total { .. } => 1 + node.children().into_iter().map(count).sum::<usize>(),
+            | ExprKind::Total { .. }
+            | ExprKind::Decimal { .. } => 1 + node.children().into_iter().map(count).sum::<usize>(),
         }
     }
     // Trimmed, as [`read_identifiers`] hands the parser its text.
@@ -9035,6 +9098,8 @@ fn validate_keyword(word: &str) -> Result<(), ExprError> {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 struct Parser<'a> {
+    /// The text the tokens were read from, which a refusal reports a range of.
+    source: &'a str,
     tokens: &'a [Token],
     /// One byte range per token, from [`tokenize_spanned`].
     spans: &'a [std::ops::Range<usize>],
@@ -9053,9 +9118,10 @@ struct Start {
 }
 
 impl<'a> Parser<'a> {
-    fn new(tokens: &'a [Token], spans: &'a [std::ops::Range<usize>]) -> Self {
+    fn new(source: &'a str, tokens: &'a [Token], spans: &'a [std::ops::Range<usize>]) -> Self {
         debug_assert_eq!(tokens.len(), spans.len(), "one range per token");
         Self {
+            source,
             tokens,
             spans,
             pos: 0,
@@ -9540,7 +9606,7 @@ impl<'a> Parser<'a> {
                     self.advance();
                     let args = self.parse_arguments(&Token::RParen)?;
                     self.expect(&Token::RParen)?;
-                    expr = total_operation(self.node(
+                    let call = self.node(
                         start,
                         ExprKind::Call {
                             callee: Box::new(expr),
@@ -9550,7 +9616,8 @@ impl<'a> Parser<'a> {
                             into_destination: false,
                             storage: None,
                         },
-                    )?)?;
+                    )?;
+                    expr = decimal::decimal_operation(total_operation(call)?, self.source)?;
                 }
                 _ => break,
             }
@@ -9700,6 +9767,11 @@ fn rename_identifiers(ast: &mut TypedExpr, renames: &HashMap<&str, &str>) {
                 rename_identifiers(right, renames);
             }
         }
+        ExprKind::Decimal { operands, .. } => {
+            for operand in operands {
+                rename_identifiers(operand, renames);
+            }
+        }
         ExprKind::Raw(_)
         | ExprKind::NumberLit(_)
         | ExprKind::StringLit { .. }
@@ -9760,6 +9832,11 @@ fn export_go_member_properties(ast: &mut TypedExpr) {
             export_go_member_properties(left);
             if let Some(right) = right {
                 export_go_member_properties(right);
+            }
+        }
+        ExprKind::Decimal { operands, .. } => {
+            for operand in operands {
+                export_go_member_properties(operand);
             }
         }
         ExprKind::Raw(_)
@@ -10380,6 +10457,10 @@ pub enum ConcatOperand {
     /// An integer: its string form is its decimal digits, with a leading `-`
     /// for a negative, in every language.
     Decimal,
+    /// A decimal: its string form is its canonical text (docs/adr/0162, D9),
+    /// every fraction digit of its scale written, which a lane that holds the
+    /// type writes.
+    Canonical,
     /// A value whose string form differs between languages, or is unknown.
     Refused(&'static str),
 }
@@ -10390,6 +10471,7 @@ pub fn concat_operand(ty: InferredType) -> ConcatOperand {
     match ty {
         InferredType::Str => ConcatOperand::Text,
         InferredType::UntypedInt | InferredType::Int { .. } => ConcatOperand::Decimal,
+        InferredType::Decimal(_) => ConcatOperand::Canonical,
         InferredType::UntypedFloat | InferredType::Float { .. } => {
             ConcatOperand::Refused("a floating-point value")
         }
@@ -10437,6 +10519,9 @@ fn concat_refusal(what: &'static str, observed: String) -> ExprError {
 /// place it lands in gives it one.
 fn join_branches(consequent: InferredType, alternate: InferredType) -> InferredType {
     use InferredType as T;
+    if let Some(joined) = decimal::join_arms(consequent, alternate) {
+        return joined;
+    }
     match (consequent, alternate) {
         (T::Str, T::Str) => T::Str,
         (T::Bytes, T::Bytes) => T::Bytes,
@@ -10541,6 +10626,9 @@ fn first_conditional_of_no_one_type(
 /// may be absent too. `Unknown` for an `x` that is no optional value, which
 /// [`reject_optional_misuse`] refuses.
 fn coalesced(value: InferredType, fallback: InferredType) -> InferredType {
+    if let Some(joined) = decimal::joined_default(value, fallback) {
+        return joined;
+    }
     match value {
         InferredType::Optional(elem) => match fallback {
             InferredType::Optional(_) | InferredType::Null => InferredType::Optional(elem),
@@ -10584,7 +10672,11 @@ pub fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
                 reinterpret_string_as_bytes(left, right);
                 reinterpret_string_as_bytes(right, left);
             }
-            if *op == BinOp::Coalesce {
+            // A decimal is typed by its own rule (docs/adr/0162, D3), the
+            // literals it meets made decimals first.
+            if let Some(ty) = decimal::typed_binary(*op, left, right) {
+                ty
+            } else if *op == BinOp::Coalesce {
                 coalesced(left.ty, right.ty)
             } else if is_string_concatenation(*op, left.ty, right.ty) {
                 InferredType::Str
@@ -10625,6 +10717,7 @@ pub fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
             if null_beside_enum(consequent, alternate) || null_beside_enum(alternate, consequent) {
                 InferredType::Optional(OptionalElem::Enum)
             } else {
+                decimal::adopt_arms(consequent, alternate);
                 join_branches(consequent.ty, alternate.ty)
             }
         }
@@ -10765,6 +10858,13 @@ pub fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
                             }
                         }
                     }
+                    // A literal a decimal parameter takes is the decimal its
+                    // text writes (docs/adr/0162, D6).
+                    for (arg, param) in args.iter_mut().zip(&params) {
+                        if matches!(param.unwrap_optional(), InferredType::Decimal(_)) {
+                            decimal::adopt(arg);
+                        }
+                    }
                     // Every other argument converts to its parameter's type
                     // when emitted, as a value converts to the place it
                     // lands in; one of a kind its parameter does not admit
@@ -10888,6 +10988,12 @@ pub fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
             }
             total_operand_type(left.ty, right.as_ref().map(|r| r.ty))
                 .unwrap_or(InferredType::Unknown)
+        }
+        ExprKind::Decimal { op, operands } => {
+            for operand in operands.iter_mut() {
+                infer_types(operand, ctx);
+            }
+            decimal::typed_operation(*op, operands)
         }
     };
 }
@@ -12407,8 +12513,10 @@ fn real_to_int_builtin(callee: &TypedExpr, args: &[TypedExpr]) -> Option<RealToI
 /// other callable reaches a forge expression by being REGISTERED — a stateless
 /// cross-file import, an `<sce:helper>` declaration, or a stateful import's
 /// method — so `ctx.funcs` is the rest of the vocabulary. The eight wrapping
-/// and saturating operations (docs/adr/0063) and `max` and `min` are the
-/// vocabulary too, but are never calls past the parser ([`total_operation`]).
+/// and saturating operations (docs/adr/0063), `max` and `min`, and the six
+/// operations of a decimal (docs/adr/0162, D4) are the vocabulary too, but are
+/// never calls past the parser ([`total_operation`],
+/// [`decimal::decimal_operation`]).
 ///
 /// Each is a case, so whoever says something of every one (what a call of it costs,
 /// [`crate::forge::cost_term`]) says it in one exhaustive match, which a new one
@@ -12473,7 +12581,8 @@ impl BuiltIn {
 
 /// Every name the forge expression vocabulary provides without the document
 /// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the thirteen builtins, the
-/// eight wrapping and saturating operations, and `max` and `min`. A call of
+/// eight wrapping and saturating operations, `max` and `min`, and the six
+/// operations of a decimal. A call of
 /// one of them is the vocabulary's, whatever the document declares, so a
 /// callable the document declares under one of these names could never be
 /// called, and is refused where it is declared ([`crate::forge::namespace`]).
@@ -12482,6 +12591,7 @@ pub(crate) fn vocabulary_names() -> impl Iterator<Item = &'static str> {
         .into_iter()
         .map(BuiltIn::name)
         .chain(ring_ops::VOCABULARY.iter().map(|(name, ..)| *name))
+        .chain(decimal::vocabulary())
 }
 
 /// Refuse a call to a name nothing provides.
@@ -12586,6 +12696,7 @@ fn reject_unknown_callees(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Ref
                         .iter()
                         .map(|(name, ..)| (*name).to_string()),
                 );
+                available.extend(decimal::vocabulary().map(str::to_string));
                 available.sort();
                 // Raised at the callee, not the call: the callee is the name
                 // `actual` reports, and the arguments are not the mistake.
@@ -13868,7 +13979,7 @@ pub fn concatenation_operands(expr: &TypedExpr) -> Option<Vec<&TypedExpr>> {
 pub fn concatenation_refuses(ty: InferredType) -> Option<&'static str> {
     match concat_operand(ty) {
         ConcatOperand::Refused(what) => Some(what),
-        ConcatOperand::Text | ConcatOperand::Decimal => None,
+        ConcatOperand::Text | ConcatOperand::Decimal | ConcatOperand::Canonical => None,
     }
 }
 
@@ -13892,7 +14003,7 @@ fn concat_spine<'e>(expr: &'e TypedExpr, into: &mut Vec<&'e TypedExpr>) {
 /// analysis of text bounds ([`crate::forge::text_bound`]).
 fn concat_part_bound(part: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<usize> {
     match concat_operand(part.ty) {
-        ConcatOperand::Text | ConcatOperand::Decimal => {
+        ConcatOperand::Text | ConcatOperand::Decimal | ConcatOperand::Canonical => {
             crate::forge::text_bound::text_bound(part, ctx)
                 .bounded()
                 .and_then(|bytes| usize::try_from(bytes).ok())
@@ -14296,7 +14407,8 @@ fn cpp_optional_type(elem: OptionalElem, present: &str) -> String {
         OptionalElem::Enum
         | OptionalElem::Record
         | OptionalElem::List(_)
-        | OptionalElem::JsonObject => {
+        | OptionalElem::JsonObject
+        | OptionalElem::Number(NumericBaseType::Decimal(_)) => {
             format!("std::decay_t<decltype({present})>")
         }
     };
@@ -14417,6 +14529,7 @@ fn cpp_emit_node(expr: &TypedExpr) -> Result<CppExpr, ExprError> {
                 operands,
             )
         }
+        ExprKind::Decimal { .. } => return Err(decimal::unlowered(expr, "C++")),
         // docs/adr/0236, D1, "literal-without-u-suffix": an integer literal of an
         // unsigned type carries `U`.
         ExprKind::NumberLit(n) => match (expr.ty.strip_quantity(), unsigned_literal_spelling(expr))
@@ -14456,6 +14569,7 @@ fn cpp_emit_node(expr: &TypedExpr) -> Result<CppExpr, ExprError> {
                 match concat_operand(side.ty) {
                     ConcatOperand::Text => Ok(CppExpr::path_call("std::string", vec![value])),
                     ConcatOperand::Decimal => Ok(CppExpr::path_call("std::to_string", vec![value])),
+                    ConcatOperand::Canonical => Err(decimal::unlowered(side, "C++")),
                     ConcatOperand::Refused(what) => Err(concat_refusal(what, value.to_string())),
                 }
             };
@@ -15409,6 +15523,7 @@ fn kotlin_emit_node(expr: &TypedExpr) -> Result<KotlinExpr, ExprError> {
                 operands,
             )
         }
+        ExprKind::Decimal { .. } => return Err(decimal::unlowered(expr, "Kotlin")),
         ExprKind::NumberLit(n) => KotlinExpr::atom(portable_number_literal(n)),
         ExprKind::StringLit { value } => {
             KotlinExpr::atom(crate::literal_escape::kotlin_text_expression(value))
@@ -15439,6 +15554,7 @@ fn kotlin_emit_node(expr: &TypedExpr) -> Result<KotlinExpr, ExprError> {
                 match concat_operand(side.ty) {
                     ConcatOperand::Text => Ok(value),
                     ConcatOperand::Decimal => Ok(value.method("toString", Vec::new())),
+                    ConcatOperand::Canonical => Err(decimal::unlowered(side, "Kotlin")),
                     ConcatOperand::Refused(what) => Err(concat_refusal(what, value.to_string())),
                 }
             };
@@ -17067,10 +17183,12 @@ fn rust_text_piece(operand: &TypedExpr) -> Result<RustTextPiece, Refusal> {
     }
     let value = emit_rust(operand, operand.ty)?;
     match concat_operand(operand.ty) {
-        ConcatOperand::Text | ConcatOperand::Decimal => Ok(match value {
-            RustExpr::Atom(name) if is_rust_format_capture(&name) => RustTextPiece::Named(name),
-            value => RustTextPiece::Value(value),
-        }),
+        ConcatOperand::Text | ConcatOperand::Decimal | ConcatOperand::Canonical => {
+            Ok(match value {
+                RustExpr::Atom(name) if is_rust_format_capture(&name) => RustTextPiece::Named(name),
+                value => RustTextPiece::Value(value),
+            })
+        }
         ConcatOperand::Refused(what) => Err(concat_refusal(what, value.to_string()).into()),
     }
 }
@@ -17104,6 +17222,7 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
                 operands,
             )
         }
+        ExprKind::Decimal { .. } => return Err(decimal::unlowered(expr, "Rust").into()),
         ExprKind::NumberLit(n) => RustExpr::atom(portable_number_literal(n)),
         ExprKind::StringLit { value } => rust_string_literal(value),
         // `Vec<u8> == &[u8; N]` (and `== Vec<u8>`) compare length+content,
@@ -17923,6 +18042,7 @@ fn go_emit_node(expr: &TypedExpr) -> Result<GoExpr, Refusal> {
                 operands,
             )
         }
+        ExprKind::Decimal { .. } => return Err(decimal::unlowered(expr, "Go").into()),
         ExprKind::NumberLit(n) => GoExpr::atom(portable_number_literal(n)),
         ExprKind::StringLit { value } => GoExpr::atom(format!(
             "\"{}\"",
@@ -17952,6 +18072,7 @@ fn go_emit_node(expr: &TypedExpr) -> Result<GoExpr, Refusal> {
                 let value = go_expr(side, side.ty)?;
                 match concat_operand(side.ty) {
                     ConcatOperand::Text => Ok(value),
+                    ConcatOperand::Canonical => Err(decimal::unlowered(side, "Go").into()),
                     ConcatOperand::Decimal => {
                         let (format, wide) = match side.ty {
                             InferredType::Int { signed: false, .. } => {
@@ -18684,6 +18805,7 @@ fn python_emit_node(expr: &TypedExpr) -> Result<PyExpr, ExprError> {
                 operands,
             )
         }
+        ExprKind::Decimal { .. } => return Err(decimal::unlowered(expr, "Python")),
         ExprKind::NumberLit(n) => PyExpr::atom(portable_number_literal(n)),
         ExprKind::StringLit { value } => {
             PyExpr::atom(crate::literal_escape::py_string_literal(value.clone()))
@@ -18712,6 +18834,7 @@ fn python_emit_node(expr: &TypedExpr) -> Result<PyExpr, ExprError> {
                 match concat_operand(side.ty) {
                     ConcatOperand::Text => Ok(value),
                     ConcatOperand::Decimal => Ok(PyExpr::path_call("str", vec![value])),
+                    ConcatOperand::Canonical => Err(decimal::unlowered(side, "Python")),
                     ConcatOperand::Refused(what) => Err(concat_refusal(what, value.to_string())),
                 }
             };
@@ -19409,6 +19532,7 @@ fn emit_js(expr: &TypedExpr, expected: InferredType) -> Result<JsExpr, ExprError
                 operands,
             )
         }
+        ExprKind::Decimal { .. } => return Err(decimal::unlowered(expr, "Interpreter")),
         ExprKind::NumberLit(n) => JsExpr::atom(js_number_literal(n)?),
         // The value, written as an ECMAScript literal again: the lexer read the
         // author's escapes, so the spelling is the one escaper's, not the
@@ -20094,6 +20218,7 @@ fn c_emit_node(expr: &TypedExpr) -> Result<CExpr, ExprError> {
                 operands,
             )
         }
+        ExprKind::Decimal { .. } => return Err(decimal::unlowered(expr, "C11")),
         ExprKind::NumberLit(n) => CExpr::atom(portable_number_literal(n)),
         ExprKind::StringLit { value } => CExpr::atom(c_text_literal(value)?),
         // Standalone fallback — the bytes-equality Binary branch renders
@@ -27110,6 +27235,7 @@ mod tests {
                 to_number: "Mode.toNumber",
                 from_number: "Mode.fromNumber",
                 open: false,
+                names_roundings: false,
             },
         );
         let lowered = transpile_typed(
@@ -27624,6 +27750,7 @@ mod tests {
                 to_number: "mode_to",
                 from_number: "mode_from",
                 open,
+                names_roundings: false,
             },
         );
         ctx.insert_var("m", InferredType::Unknown);

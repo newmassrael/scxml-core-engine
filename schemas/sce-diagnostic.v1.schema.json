@@ -282,6 +282,7 @@
         "expression/type-mismatch",
         "expression/argument-count-mismatch",
         "expression/literal-out-of-range",
+        "expression/decimal-rounding-undeclared",
         "expression/invalid-regexp",
         "expression/regexp-too-large",
         "expression/go-ternary-unsupported",

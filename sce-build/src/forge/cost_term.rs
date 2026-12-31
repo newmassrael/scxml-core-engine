@@ -1746,7 +1746,8 @@ impl Analysis<'_> {
             | ExprKind::NullLit
             | ExprKind::Unary { .. }
             | ExprKind::Checked { .. }
-            | ExprKind::Total { .. } => Shape::Scalar,
+            | ExprKind::Total { .. }
+            | ExprKind::Decimal { .. } => Shape::Scalar,
             ExprKind::Binary { op, left, right } => match op {
                 BinOp::Add => match self.sum(left, right, None) {
                     Sum::Number => Shape::Scalar,

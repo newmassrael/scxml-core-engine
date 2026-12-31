@@ -928,6 +928,13 @@ impl<'t> IntWidth<'t> {
 /// `text` is the expression `node` was parsed from, which an integer
 /// failure quotes the operation from.
 fn eval_node(node: &TypedExpr, scope: &Scope, text: &str) -> Result<EvalValue, ConstFoldKind> {
+    // A decimal is exact, and the values of a fold are integers and binary
+    // reals: folded as one of those it would be another number.
+    if let InferredType::Decimal(ty) = node.ty {
+        return Err(ConstFoldKind::NotFoldable(format!(
+            "a value of {ty}, which no fold computes"
+        )));
+    }
     match &node.kind {
         ExprKind::NumberLit(s) => parse_number_lit(s),
         ExprKind::BoolLit(b) => Ok(EvalValue::Bool(*b)),
@@ -1033,6 +1040,10 @@ fn eval_node(node: &TypedExpr, scope: &Scope, text: &str) -> Result<EvalValue, C
             };
             Ok(EvalValue::Int(op.apply(bounds, a, b)))
         }
+        ExprKind::Decimal { op, .. } => Err(ConstFoldKind::NotFoldable(format!(
+            "{} of a decimal, which no fold computes",
+            op.name()
+        ))),
     }
 }
 

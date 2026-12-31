@@ -22549,6 +22549,7 @@ impl StaticTarget for CppTarget<'_> {
             | InferredType::UntypedFloat
             | InferredType::Int { .. }
             | InferredType::Float { .. }
+            | InferredType::Decimal(_)
             | InferredType::Bool
             | InferredType::Record(_)
             | InferredType::Null
@@ -32253,6 +32254,7 @@ fn c_log_seam(label: &str, value: &str, ty: InferredType) -> String {
         | InferredType::JsonObject
         | InferredType::Record(_)
         | InferredType::Null
+        | InferredType::Decimal(_)
         | InferredType::Optional(_)
         | InferredType::Unknown => format!(
             "{{ char sce_log_[SCE_TEXT_DECIMAL_CAP]; _sce_log_write(SCE_LOG_INFO, {label_args}, \

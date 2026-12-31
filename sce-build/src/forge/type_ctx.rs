@@ -672,6 +672,10 @@ pub(crate) fn insert_enum_imports<'a>(ctx: &mut TypeCtx<'a>, imports: &'a [Impor
                 to_number: imp.enum_to_number.as_str(),
                 from_number: imp.enum_from_number.as_str(),
                 open: imp.enum_is_open,
+                names_roundings: imp
+                    .enum_type
+                    .as_ref()
+                    .is_some_and(crate::forge::value_type::ScopedEnum::names_roundings),
             },
         );
     }
@@ -921,6 +925,9 @@ pub struct StaticEnum {
     pub qualified_type: String,
     /// The integer the enum is carried as ([`EnumScope::carrier`]).
     pub carrier: SceType,
+    /// The enum is the one a rounding takes its mode from
+    /// ([`EnumScope::names_roundings`]).
+    pub names_roundings: bool,
     /// What `<alias>.toNumber` and `<alias>.fromNumber` are lowered to
     /// ([`EnumScope::to_number`], [`EnumScope::from_number`]).
     pub to_number: String,
@@ -978,6 +985,7 @@ impl StaticEnum {
                     source_name: model.name.clone(),
                     qualified_type: spelled.qualified_type,
                     carrier: model.underlying_type.clone(),
+                    names_roundings: model.names_roundings(),
                     to_number: spelled.to_number,
                     from_number: spelled.from_number,
                     to_document: spelled.to_document,
@@ -3050,6 +3058,7 @@ fn static_statechart<'a>(
                 // A statechart holds a closed enum only: an open one is refused
                 // where a variable or a field declares it.
                 open: false,
+                names_roundings: e.names_roundings,
             },
         );
     }
