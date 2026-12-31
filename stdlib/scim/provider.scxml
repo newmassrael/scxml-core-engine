@@ -60,6 +60,9 @@
   <sce:import kind="algorithm" src="sce:std/text/ascii_lower.scxml" as="LowerText">
     <sce:bound-arg name="N" bound="json_text=4096"/>
   </sce:import>
+  <sce:import kind="algorithm" src="sce:std/text/ascii_lower_is.scxml" as="LowerTextIs">
+    <sce:bound-arg name="N" bound="json_text=4096"/>
+  </sce:import>
   <sce:import kind="algorithm" src="sce:std/time/utc_timestamp.scxml" as="Timestamp"/>
   <sce:import kind="enum" src="scim_access.scxml" as="scim_access"/>
   <sce:import kind="enum" src="scim_endpoint.scxml" as="scim_endpoint"/>
@@ -1140,11 +1143,7 @@
                     </if>
                     <foreach array="work" item="held">
                       <if cond="held.place === compared.place">
-                        <assign location="folded" expr="held.text"/>
-                        <if cond="!compared.exact">
-                          <assign location="folded" expr="LowerText(held.text)"/>
-                        </if>
-                        <if cond="folded === w.sought">
+                        <if cond="compared.exact ? held.text === w.sought : LowerTextIs(held.text, w.sought)">
                           <sce:put target="picked" key="held.element"/>
                         </if>
                       </if>
@@ -1332,11 +1331,7 @@
                     <sce:clear target="picked"/>
                     <foreach array="work" item="held">
                       <if cond="held.place === attribute.place">
-                        <assign location="folded" expr="held.text"/>
-                        <if cond="!attribute.exact">
-                          <assign location="folded" expr="LowerText(held.text)"/>
-                        </if>
-                        <if cond="folded === w.sought">
+                        <if cond="attribute.exact ? held.text === w.sought : LowerTextIs(held.text, w.sought)">
                           <sce:put target="picked" key="held.element"/>
                         </if>
                       </if>
@@ -1683,7 +1678,16 @@
                       <assign location="folded" expr="LowerText(w.operand)"/>
                       <assign location="test.text" expr="folded"/>
                     </if>
-                    <sce:append target="tests" expr="test"/>
+                    <!-- A comparison that stands twice is one. -->
+                    <assign location="w.hit" expr="false"/>
+                    <foreach array="tests" item="asked_test">
+                      <if cond="asked_test.key === test.key &amp;&amp; asked_test.text === test.text">
+                        <assign location="w.hit" expr="true"/>
+                      </if>
+                    </foreach>
+                    <if cond="!w.hit">
+                      <sce:append target="tests" expr="test"/>
+                    </if>
                     <if cond="attribute.key === 'username'">
                       <assign location="w.seeks" expr="true"/>
                       <assign location="w.sought" expr="test.text"/>
@@ -1712,23 +1716,30 @@
             </foreach>
           </if>
           <foreach array="candidates" item="candidate">
-            <assign location="w.fits" expr="true"/>
-            <foreach array="tests" item="asked_test">
+            <!-- The tests it passes, by their places. A text is put in lower
+                 case once, however many tests name its attribute. No two tests
+                 are one, so a value passes one of them at most and those
+                 passed are never more than the values are. -->
+            <sce:clear target="picked"/>
+            <foreach array="accounts[candidate].rows" item="asked_row">
               <assign location="w.hit" expr="false"/>
-              <foreach array="accounts[candidate].rows" item="asked_row">
-                <if cond="!w.hit &amp;&amp; asked_row.attribute === asked_test.key">
-                  <if cond="asked_test.exact">
-                    <assign location="w.hit" expr="asked_row.text === asked_test.text"/>
-                  <else/>
-                    <assign location="folded" expr="LowerText(asked_row.text)"/>
-                    <assign location="w.hit" expr="folded === asked_test.text"/>
+              <foreach array="tests" item="asked_test">
+                <if cond="!asked_test.exact &amp;&amp; asked_row.attribute === asked_test.key">
+                  <assign location="w.hit" expr="true"/>
+                </if>
+              </foreach>
+              <if cond="w.hit">
+                <assign location="folded" expr="LowerText(asked_row.text)"/>
+              </if>
+              <foreach array="tests" item="asked_test" index="which">
+                <if cond="asked_row.attribute === asked_test.key">
+                  <if cond="asked_test.exact ? asked_row.text === asked_test.text : folded === asked_test.text">
+                    <sce:put target="picked" key="which"/>
                   </if>
                 </if>
               </foreach>
-              <if cond="!w.hit">
-                <assign location="w.fits" expr="false"/>
-              </if>
             </foreach>
+            <assign location="w.fits" expr="len(picked) === len(tests)"/>
             <if cond="w.fits">
               <assign location="w.total" expr="w.total + 1"/>
               <if cond="w.total &gt;= w.start &amp;&amp; len(page) &lt; w.count &amp;&amp; len(page) &lt; _x.limits.scim_page">
@@ -1748,23 +1759,26 @@
             </foreach>
           </if>
           <foreach array="group_candidates" item="candidate">
-            <assign location="w.fits" expr="true"/>
-            <foreach array="tests" item="asked_test">
+            <sce:clear target="picked"/>
+            <foreach array="groups[candidate].rows" item="asked_row">
               <assign location="w.hit" expr="false"/>
-              <foreach array="groups[candidate].rows" item="asked_row">
-                <if cond="!w.hit &amp;&amp; asked_row.attribute === asked_test.key">
-                  <if cond="asked_test.exact">
-                    <assign location="w.hit" expr="asked_row.text === asked_test.text"/>
-                  <else/>
-                    <assign location="folded" expr="LowerText(asked_row.text)"/>
-                    <assign location="w.hit" expr="folded === asked_test.text"/>
+              <foreach array="tests" item="asked_test">
+                <if cond="!asked_test.exact &amp;&amp; asked_row.attribute === asked_test.key">
+                  <assign location="w.hit" expr="true"/>
+                </if>
+              </foreach>
+              <if cond="w.hit">
+                <assign location="folded" expr="LowerText(asked_row.text)"/>
+              </if>
+              <foreach array="tests" item="asked_test" index="which">
+                <if cond="asked_row.attribute === asked_test.key">
+                  <if cond="asked_test.exact ? asked_row.text === asked_test.text : folded === asked_test.text">
+                    <sce:put target="picked" key="which"/>
                   </if>
                 </if>
               </foreach>
-              <if cond="!w.hit">
-                <assign location="w.fits" expr="false"/>
-              </if>
             </foreach>
+            <assign location="w.fits" expr="len(picked) === len(tests)"/>
             <assign location="link.group" expr="candidate"/>
             <foreach array="among" item="account">
               <assign location="link.account" expr="account"/>

@@ -1028,8 +1028,9 @@ fn listing(answer: &Answer, name: &str) -> (Vec<String>, usize) {
 /// A query names the resources whose attributes are what it says, by `eq` and `and`, an attribute
 /// of several values by any of them; it is answered a page at a time, and a resource with the
 /// attributes the client asks for. Red if a text is compared by its case where the attribute is
-/// not, if a filter this server does not serve finds nothing in place of a refusal, or if a page
-/// leaves out what it does not hold.
+/// not, if one value of an attribute answers for two that are asked for, if a filter this server
+/// does not serve finds nothing in place of a refusal, or if a page leaves out what it does not
+/// hold.
 #[test]
 fn a_query_names_resources_by_their_attributes() {
     let endpoint = Endpoint::new("provisioning-query");
@@ -1067,7 +1068,7 @@ fn a_query_names_resources_by_their_attributes() {
     let of_both = format!("members.value eq \"{ada}\" and members eq \"{ben}\"");
     let of_ben = format!("members eq \"{ben}\"");
     let of_the_engines = format!("{ENTERPRISE}:department eq \"engines\"");
-    let found: [(&str, &str, &[&str]); 18] = [
+    let found: [(&str, &str, &[&str]); 21] = [
         ("/Users", "userName eq \"ADA@people.example\"", &["ext-ada"]),
         ("/Users", "username EQ \"ada@people.example\"", &["ext-ada"]),
         ("/Users", "externalId eq \"ext-ada\"", &["ext-ada"]),
@@ -1083,6 +1084,22 @@ fn a_query_names_resources_by_their_attributes() {
         ),
         ("/Users", "emails eq \"b@y.example\"", &["ext-ben"]),
         ("/Users", "emails.type eq \"work\"", &["ext-ben"]),
+        // Two values of one attribute, and one value asked for twice.
+        (
+            "/Users",
+            "emails eq \"B@y.example\" and emails eq \"ben@x.example\"",
+            &["ext-ben"],
+        ),
+        (
+            "/Users",
+            "emails eq \"b@y.example\" and emails eq \"nobody\"",
+            &[],
+        ),
+        (
+            "/Users",
+            "emails eq \"b@y.example\" and emails eq \"B@Y.example\"",
+            &["ext-ben"],
+        ),
         ("/Users", &of_the_engines, &["ext-cyd"]),
         ("/Users", "userName eq \"nobody\"", &[]),
         ("/Users", "id eq \"nobody\"", &[]),
