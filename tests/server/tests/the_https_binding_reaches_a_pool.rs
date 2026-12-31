@@ -11,7 +11,8 @@
 //! pool on the reference store, its host handing the pool each envelope an exchange carried and
 //! running the session it names before the exchange is answered, and answering `200` only once a
 //! durable checkpoint holds every envelope the exchange carried (the envelopes' receipts,
-//! SCE_MESH.md section 10.11); the client is a machine's endpoint on the binding's client and its
+//! SCE_MESH.md section 10.11) but those the `200` names as not taken in, to a client that offers
+//! to go on without them (section 22.3); the client is a machine's endpoint on the binding's client and its
 //! reference adapter (`HyperTransport`). The proxies and the test authorities are the conformance
 //! kit's (SCE_MESH.md section 22.7), so the pool is reached through the very intermediaries every
 //! adapter is held to. An authority the client is told to believe beside the operating system's

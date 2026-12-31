@@ -610,8 +610,10 @@ Beside the two, in the crates themselves:
   (`answers_the_store_does_not_keep_withhold_the_acknowledgement`); and a fenced exchange tells of nothing
   (`a_fenced_exchange_tells_of_no_request_it_carried`).
 - D5, over the wire (`tests/server`): a client asks for two keys, one of which another process holds; it hears of no
-  failure, has the other's answer meanwhile, and has both once the lease is given up
-  (`a_request_for_a_key_another_process_holds_is_answered_once_it_is_free`).
+  failure, has the other's answer meanwhile, and has both once the lease is given up. Each answer before that names the
+  request as not taken in (`a_request_for_a_key_another_process_holds_is_answered_once_it_is_free`), and to a client
+  that does not offer to be taken in part each is a `503` for the whole exchange
+  (`a_client_that_takes_no_part_answer_is_shed_whole_until_the_key_is_free`).
 - D5, taken in part. The pool names a request for a key held elsewhere and acknowledges what was carried beside it, the
   refused for good among it (`what_no_session_took_in_is_named_and_the_rest_is_acknowledged`), and names nothing where
   the store was away (`an_exchange_the_store_was_away_for_is_named_nothing_of`). The server names it to the client
