@@ -80,13 +80,6 @@ struct Ran {
 /// this run's own rustflags, wrapper or setting, and `given` besides.
 fn cargo(by: By, probe: &Path, target: &str, words: &[&str], given: &[(&str, &OsStr)]) -> Ran {
     let cargo = Path::new(env!("CARGO"));
-    // Cargo looks for `cargo clippy` and rustdoc on the path, and the ones of
-    // another release would lint by other rules.
-    let release = cargo.parent().expect("cargo is in a directory");
-    let path = std::env::join_paths(std::iter::once(release.to_path_buf()).chain(
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
-    ))
-    .expect("a path of directories");
     let mut command = match by {
         By::ACheck => {
             let mut shell = Command::new("bash");
@@ -109,7 +102,41 @@ fn cargo(by: By, probe: &Path, target: &str, words: &[&str], given: &[(&str, &Os
         .arg("--target-dir")
         .arg(probe.join(target))
         .args(tools)
-        .current_dir(probe)
+        .current_dir(probe);
+    of_this_test_alone(&mut command, None);
+    for (name, value) in given {
+        command.env(name, value);
+    }
+    let out = command.output().expect("cargo runs");
+    Ran {
+        ok: out.status.success(),
+        said: format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    }
+}
+
+/// `command`, whose cargo has the tools of the release that built this test and
+/// nothing of this run's own rustflags, wrapper or setting. `found` is a directory
+/// whose programs it finds before any other.
+fn of_this_test_alone(command: &mut Command, found: Option<&Path>) {
+    let cargo = Path::new(env!("CARGO"));
+    // Cargo looks for `cargo clippy` and rustdoc on the path, and the ones of
+    // another release would lint by other rules.
+    let release = cargo.parent().expect("cargo is in a directory");
+    let path = std::env::join_paths(
+        found
+            .into_iter()
+            .chain([release])
+            .map(Path::to_path_buf)
+            .chain(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            )),
+    )
+    .expect("a path of directories");
+    command
         .env("PATH", path)
         .env(
             "RUSTC",
@@ -134,19 +161,7 @@ fn cargo(by: By, probe: &Path, target: &str, words: &[&str], given: &[(&str, &Os
     ] {
         command.env_remove(name);
     }
-    without_the_runs_sccache(&mut command);
-    for (name, value) in given {
-        command.env(name, value);
-    }
-    let out = command.output().expect("cargo runs");
-    Ran {
-        ok: out.status.success(),
-        said: format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        ),
-    }
+    without_the_runs_sccache(command);
 }
 
 /// `command` with nothing that names the server, store or mode of a compile cache
@@ -260,6 +275,100 @@ fn a_warning_of_a_registry_dependency_refuses_nothing_and_one_taken_by_path_does
         !check.ok && check.said.contains(REFUSED),
         "a crate taken by path warned and the build was taken:\n{}",
         check.said
+    );
+}
+
+/// The pinned validator is another repository's, and a gate installs it where its
+/// image has none. Cargo installs it as a workspace of its own, whose warnings no
+/// cap of lints reaches, so the installer has to say that they refuse nothing: here
+/// it installs a crate that warns, by the words it gives cargo for the validator.
+#[cfg(unix)]
+#[test]
+fn a_warning_of_the_pinned_validator_refuses_no_install_under_a_check() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let pin = |ask: &str| {
+        let out = Command::new("bash")
+            .args([
+                "-c",
+                &format!("source scripts/lib/mnemosyne_pin.sh && {ask}"),
+            ])
+            .current_dir(root())
+            .output()
+            .expect("bash runs");
+        assert!(out.status.success(), "the pin could not be read by `{ask}`");
+        String::from_utf8(out.stdout)
+            .expect("UTF-8")
+            .trim()
+            .to_owned()
+    };
+    let revision = pin("mnemosyne_pin_rev .");
+    let binaries = pin("echo \"${MNEMOSYNE_PIN_BINARIES[*]}\"");
+
+    let validator = probe(WARNS, "");
+    let dir = validator.path();
+    for binary in binaries.split(' ') {
+        put(
+            dir,
+            &format!("src/bin/{binary}.rs"),
+            &format!(
+                "fn main() {{\n    println!(\"{binary} {}\");\n}}\n",
+                &revision[..8]
+            ),
+        );
+    }
+
+    // Cargo as the installer finds it, which is the one that built this test but for
+    // where the validator's sources are.
+    let cargo = Path::new(env!("CARGO"));
+    put(
+        dir,
+        "found/cargo",
+        &format!(
+            r#"#!/usr/bin/env bash
+words=()
+while (( $# > 0 )); do
+    case "$1" in
+        --git) words+=(--path '{}'); shift 2 ;;
+        --config | --root) words+=("$1" "$2"); shift 2 ;;
+        --rev) shift 2 ;;
+        install) words+=("$1"); shift ;;
+        *) shift ;;
+    esac
+done
+exec '{}' "${{words[@]}}"
+"#,
+            dir.display(),
+            cargo.display()
+        ),
+    );
+    fs::set_permissions(dir.join("found/cargo"), fs::Permissions::from_mode(0o755))
+        .expect("executable");
+
+    let home = tempdir().expect("a directory");
+    let mut command = Command::new("bash");
+    command
+        .args([
+            "-c",
+            "source scripts/lib/rust_warnings.sh && exec bash scripts/install_mnemosyne_cli.sh",
+        ])
+        .current_dir(root())
+        .env("HOME", home.path())
+        .env("CARGO_HOME", home.path().join("cargo"));
+    of_this_test_alone(&mut command, Some(&dir.join("found")));
+    let out = command.output().expect("bash runs");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        said.contains(SHOWN),
+        "the crate installed was to warn, or this says nothing:\n{said}"
+    );
+    assert!(
+        out.status.success(),
+        "a warning of the validator refused its install:\n{said}"
     );
 }
 

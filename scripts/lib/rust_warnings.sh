@@ -70,7 +70,10 @@
 # out of what it starts. For its own builds it says so on cargo's command line
 # (`--config 'build.warnings="warn"'`, which wins over the environment), because
 # sccache hashes every variable named CARGO_*, all but four, and a round then
-# shares the dependencies the gates compiled.
+# shares the dependencies the gates compiled. The install of the pinned
+# validator says it the same way (scripts/install_mnemosyne_cli.sh): cargo
+# installs another repository's workspace, whose lints nothing caps and whose
+# warnings nothing here can change.
 #
 # Sourced by the gate library (every gate, so every hosted lane and every bx
 # unit) and by the hosted steps that build the generator before a gate does.

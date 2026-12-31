@@ -70,7 +70,14 @@ fi
 echo "install_mnemosyne_cli: $root needs:"
 while IFS= read -r line; do printf '  %s\n' "$line"; done <<<"$missing"
 echo "install_mnemosyne_cli: installing ${MNEMOSYNE_PIN_BINARIES[*]} $short into $root"
-cargo install --git https://github.com/newmassrael/mnemosyne \
+# Its warnings are the other repository's, and refuse nothing here. Under a gate
+# CARGO_BUILD_WARNINGS is `deny` (scripts/lib/rust_warnings.sh), and cargo caps
+# the lints of what it takes from git only where that is a dependency: what it
+# installs is a workspace of its own, and its warnings end the install after the
+# whole build. From 2026-12-28 to 30 every shard of the workspace tests and every
+# mutation round of main ended so, and judged nothing.
+# On the command line and not in the variable, for the reason that file gives.
+cargo --config 'build.warnings="warn"' install --git https://github.com/newmassrael/mnemosyne \
     --rev "$rev" --locked --root "$root" "${MNEMOSYNE_PIN_BINARIES[@]}"
 
 # Verified after installing, not assumed from exit 0: `cargo install` succeeds
