@@ -51,7 +51,9 @@ use crate::forge::cost_term::{
 };
 use crate::forge::error::ValidationError;
 use crate::forge::exemption;
+use crate::forge::expr::{SESSION_POSITION, TURN_INSTANT};
 use crate::forge::intrinsic_registry::Operation;
+use crate::forge::principal::{PRINCIPAL, QUOTED, SYSTEM_VARIABLE};
 use crate::forge::term::{Atom, Term};
 use crate::internal_queue_bound::{as_lowered, InternalEvents, MacrostepLength};
 use crate::microstep_bounds::MicrostepBounds;
@@ -132,6 +134,9 @@ impl MacrostepCost {
                 None => walk.content.declare(&variable.id, Shape::Unknown),
             }
         }
+
+        walk.content
+            .declare(SYSTEM_VARIABLE, platform(model, &imports));
 
         let received = model.received_events();
         let mut blocks = Term::zero();
@@ -479,6 +484,35 @@ fn pending_sends(model: &SCXMLModel) -> Term {
         limit: None,
         over: None,
     })
+}
+
+/// What the platform holds under `_x` for `model`: the instant of the turn and
+/// the position the session took in, a number each, and the person an event was
+/// said for and one quoted, each the record the document declares to read a
+/// person as, which may be absent. A bound of the build, `_x.limits.<name>`, is
+/// read where any expression reads it ([`ContentCost::shape`]).
+fn platform(model: &SCXMLModel, imports: &[(String, ImportCost)]) -> Shape {
+    let person = model
+        .principal
+        .as_deref()
+        .and_then(|alias| record_of(imports, alias))
+        .map_or(Shape::Unknown, |fields| {
+            Shape::Optional(Box::new(Shape::Record(fields)))
+        });
+    let held = [
+        (TURN_INSTANT, Shape::Scalar),
+        (SESSION_POSITION, Shape::Scalar),
+        (PRINCIPAL, person.clone()),
+        (QUOTED, person),
+    ];
+    Shape::Record(
+        held.into_iter()
+            .filter_map(|(path, shape)| {
+                let (root, name) = path.split_once('.')?;
+                (root == SYSTEM_VARIABLE).then(|| (name.to_string(), shape))
+            })
+            .collect(),
+    )
 }
 
 /// What `_event.data` holds on a transition taken on `event`: a record of the

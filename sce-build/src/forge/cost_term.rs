@@ -58,7 +58,7 @@ use crate::forge::bound_expr::BoundExpr;
 use crate::forge::budget::DeclaredBudget;
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::exemption::{self, Exemption};
-use crate::forge::expr::{parse_to_ast, BinOp, ExprKind, TypedExpr};
+use crate::forge::expr::{build_limit_name, parse_to_ast, BinOp, ExprKind, TypedExpr};
 
 use crate::forge::import_source::Imported;
 use crate::forge::intrinsic_registry::{operation_cost, placing_comparisons, Operation};
@@ -89,7 +89,8 @@ pub type Fields = Vec<(String, Shape)>;
 /// The cells a value of `shape` holds at its bound: a number, a `bool`, a value
 /// of an enum or a value whose kind the analysis does not read one, a text or
 /// a byte string a cell a byte, a list each element's, a map each entry's key
-/// and value, a record each field's. What a store of the value whole copies
+/// and value, a record each field's, a union its tag and the fields of the case
+/// that holds the most. What a store of the value whole copies
 /// (docs/adr/0223, D5).
 fn cells(shape: &Shape) -> Term {
     match shape {
@@ -99,10 +100,22 @@ fn cells(shape: &Shape) -> Term {
         Shape::Keyed {
             len, key, value, ..
         } => len.times(&cells(key).plus(&cells(value))),
-        Shape::Record(fields) => fields
+        Shape::Record(fields) => fields_cells(fields),
+        Shape::Union { cases, .. } => cases
             .iter()
-            .fold(Term::zero(), |sum, (_, field)| sum.plus(&cells(field))),
+            .map(|fields| fields_cells(fields))
+            .reduce(|most, case| most.max(&case))
+            .unwrap_or_default()
+            .plus(&Term::constant(1)),
+        Shape::Optional(held) => cells(held),
     }
+}
+
+/// The cells of each of `fields`.
+fn fields_cells(fields: &[(String, Shape)]) -> Term {
+    fields
+        .iter()
+        .fold(Term::zero(), |sum, (_, field)| sum.plus(&cells(field)))
 }
 
 /// What a value is, as far as what an operation on it costs.
@@ -125,8 +138,15 @@ pub enum Shape {
     },
     /// A record, each field with what it holds.
     Record(Fields),
-    /// A value whose kind the analysis does not read: a union, a node of an
-    /// inductive document, a value of a type parameter.
+    /// A union: the key its tag is written under, and the fields of each case.
+    Union { tag: String, cases: Vec<Fields> },
+    /// A record or a union that may be absent: `.value` names the present one,
+    /// and never a field called `value`. An optional of any other type is read as
+    /// what it holds, which `.value` names too.
+    Optional(Box<Shape>),
+    /// A value whose kind the analysis does not read: a node of an inductive
+    /// document, a value of a type parameter, a record or a union whose document
+    /// is not read.
     Unknown,
 }
 
@@ -138,6 +158,8 @@ pub enum ImportCost {
     Algorithm(AlgorithmCost),
     /// An event schema: each field of a record of it.
     Record(Fields),
+    /// A union: the key of its tag, and the fields of each case.
+    Union { tag: String, cases: Vec<Fields> },
     /// An algorithm whose document is not read: one a cycle of imports
     /// reaches again, or past [`CALLEE_DEPTH`]. A call of it has no bound.
     Unread,
@@ -661,8 +683,9 @@ impl<'a> Analysis<'a> {
 
 /// What `document` gives the cost of a body that imports it, read with the
 /// documents it imports in turn, each relative to `base_dir`: a call of an
-/// algorithm, the fields of an event schema's record. `None` for any other
-/// document.
+/// algorithm, the fields of an event schema's record, the cases of a union.
+/// `None` for any other document, and for a union that has a case whose record
+/// is not read.
 pub fn document_cost(
     document: &ForgeDocument,
     imports: &[ForgeImport],
@@ -690,18 +713,33 @@ fn document_cost_within(
             let known = imported_costs(imports, base_dir, within);
             Some(ImportCost::Record(record_fields(schema, &known)))
         }
+        ForgeDocument::Union(union) => {
+            let known = imported_costs(imports, base_dir, within);
+            let cases = union
+                .cases
+                .iter()
+                .map(|case| match &case.record {
+                    Some(alias) => record_of(&known, alias),
+                    None => Some(Fields::new()),
+                })
+                .collect::<Option<Vec<Fields>>>()?;
+            Some(ImportCost::Union {
+                tag: union.tag.clone(),
+                cases,
+            })
+        }
         _ => None,
     }
 }
 
-/// What each algorithm and event schema `imports` names costs, read relative to
+/// What each algorithm, event schema and union `imports` names costs, read relative to
 /// `base_dir`, by the alias it is imported under: what the content of a
 /// statechart that imports them is a term of.
 pub fn imports_cost(imports: &[ForgeImport], base_dir: &Path) -> Vec<(String, ImportCost)> {
     imported_costs(imports, base_dir, &mut Vec::new())
 }
 
-/// What each algorithm and event schema of `imports` costs, read relative to
+/// What each algorithm, event schema and union of `imports` costs, read relative to
 /// `base_dir`, by alias. An algorithm the walk is already inside, or that does
 /// not read, is [`ImportCost::Unread`]: a call of it has no bound, never a cost
 /// of nothing.
@@ -715,10 +753,12 @@ fn imported_costs(
     // importer's alone ([`crate::forge::param_bounds::apart`]).
     let _apart = crate::forge::param_bounds::apart();
     let mut known = Vec::new();
-    for import in imports
-        .iter()
-        .filter(|import| matches!(import.kind, ForgeKind::Algorithm | ForgeKind::EventSchema))
-    {
+    for import in imports.iter().filter(|import| {
+        matches!(
+            import.kind,
+            ForgeKind::Algorithm | ForgeKind::EventSchema | ForgeKind::Union
+        )
+    }) {
         let cost = match crate::forge::import_source::imported(base_dir, import) {
             Ok(Imported {
                 source,
@@ -750,14 +790,14 @@ fn imported_costs(
 /// Each field of a record of `schema`, with `imports` what each record it imports
 /// holds.
 pub(crate) fn record_fields(schema: &EventSchemaModel, imports: &[(String, ImportCost)]) -> Fields {
-    let records = |alias: &str| -> Option<Fields> { record_of(imports, alias) };
+    let composites = |alias: &str| -> Option<Shape> { composite_of(imports, alias) };
     schema
         .fields
         .iter()
         .map(|field| {
             (
                 field.id.clone(),
-                shape_of(&field.sce_type, &field.id, &records),
+                shape_of(&field.sce_type, &field.id, &composites),
             )
         })
         .collect()
@@ -769,6 +809,56 @@ pub(crate) fn record_of(imports: &[(String, ImportCost)], alias: &str) -> Option
         ImportCost::Record(fields) if name == alias => Some(fields.clone()),
         _ => None,
     })
+}
+
+/// What a value of the record or the union `imports` gives under `alias` is.
+fn composite_of(imports: &[(String, ImportCost)], alias: &str) -> Option<Shape> {
+    let (_, cost) = imports.iter().find(|(name, _)| name == alias)?;
+    match cost {
+        ImportCost::Record(fields) => Some(Shape::Record(fields.clone())),
+        ImportCost::Union { tag, cases } => Some(Shape::Union {
+            tag: tag.clone(),
+            cases: cases.clone(),
+        }),
+        ImportCost::Algorithm(_) | ImportCost::Unread => None,
+    }
+}
+
+/// What the member `property` of a value of `object` is. A field that several
+/// cases of a union have is any one of theirs.
+fn member(object: Shape, property: &str) -> Shape {
+    let field = |fields: Fields| {
+        fields
+            .into_iter()
+            .find(|(name, _)| name == property)
+            .map(|(_, shape)| shape)
+    };
+    match object {
+        Shape::Optional(held) if property == "value" => *held,
+        Shape::Optional(held) => member(*held, property),
+        Shape::Record(fields) => field(fields).unwrap_or(Shape::Unknown),
+        Shape::Union { tag, .. } if tag == property => Shape::Scalar,
+        Shape::Union { cases, .. } => cases
+            .into_iter()
+            .filter_map(field)
+            .reduce(either)
+            .unwrap_or(Shape::Unknown),
+        // The value of an optional its type is seen through.
+        present @ (Shape::Scalar
+        | Shape::Text(_)
+        | Shape::Seq { .. }
+        | Shape::Keyed { .. }
+        | Shape::Unknown)
+            if property == "value" =>
+        {
+            present
+        }
+        Shape::Scalar
+        | Shape::Text(_)
+        | Shape::Seq { .. }
+        | Shape::Keyed { .. }
+        | Shape::Unknown => Shape::Unknown,
+    }
 }
 
 /// A bound slot of a type: a bound the build resolved, or one a document may
@@ -829,18 +919,32 @@ fn param_length(name: &str, bound: Option<&Bound>) -> Term {
 }
 
 /// What a value of `ty` is, its lengths named after `of` where they have no bound,
-/// with `records` the fields of each record the type names.
-fn shape_of<B: Slot>(ty: &TypeOf<B>, of: &str, records: &dyn Fn(&str) -> Option<Fields>) -> Shape {
+/// with `composites` what each record and each union the type names is.
+fn shape_of<B: Slot>(
+    ty: &TypeOf<B>,
+    of: &str,
+    composites: &dyn Fn(&str) -> Option<Shape>,
+) -> Shape {
     match ty {
         TypeOf::Scalar(_) | TypeOf::Decimal(_) => Shape::Scalar,
         TypeOf::Text { max } | TypeOf::Regexp { max } | TypeOf::Bytes { max } => {
             Shape::Text(fixed_length(of, max.stated()))
         }
-        TypeOf::Optional { elem } => shape_of(elem, of, records),
-        TypeOf::Record { alias } => records(alias).map_or(Shape::Unknown, Shape::Record),
+        TypeOf::Optional { elem } => match shape_of(elem, of, composites) {
+            held @ (Shape::Record(_) | Shape::Union { .. }) => Shape::Optional(Box::new(held)),
+            held @ (Shape::Scalar
+            | Shape::Text(_)
+            | Shape::Seq { .. }
+            | Shape::Keyed { .. }
+            | Shape::Optional(_)
+            | Shape::Unknown) => held,
+        },
+        TypeOf::Record { alias } | TypeOf::Union { alias } => {
+            composites(alias).unwrap_or(Shape::Unknown)
+        }
         TypeOf::List { elem, max } => Shape::Seq {
             len: fixed_length(of, max.stated()),
-            elem: Box::new(shape_of(elem, &format!("{of} element"), records)),
+            elem: Box::new(shape_of(elem, &format!("{of} element"), composites)),
         },
         TypeOf::Map {
             key,
@@ -849,12 +953,12 @@ fn shape_of<B: Slot>(ty: &TypeOf<B>, of: &str, records: &dyn Fn(&str) -> Option<
             order,
         } => Shape::Keyed {
             len: fixed_length(of, max.stated()),
-            key: Box::new(shape_of(key, &format!("{of} key"), records)),
-            value: Box::new(shape_of(value, &format!("{of} value"), records)),
+            key: Box::new(shape_of(key, &format!("{of} key"), composites)),
+            value: Box::new(shape_of(value, &format!("{of} value"), composites)),
             order: order.comparison().map(str::to_string),
         },
         TypeOf::Set { key, max, order } => {
-            let key = shape_of(key, &format!("{of} key"), records);
+            let key = shape_of(key, &format!("{of} key"), composites);
             Shape::Keyed {
                 len: fixed_length(of, max.stated()),
                 key: Box::new(key.clone()),
@@ -864,7 +968,7 @@ fn shape_of<B: Slot>(ty: &TypeOf<B>, of: &str, records: &dyn Fn(&str) -> Option<
         }
         // The canonical text it is held as, of at most its bound of bytes.
         TypeOf::JsonObject(object) => Shape::Text(fixed_length(of, Some(&object.bytes))),
-        TypeOf::Union { .. } | TypeOf::Param { .. } | TypeOf::Inductive { .. } => Shape::Unknown,
+        TypeOf::Param { .. } | TypeOf::Inductive { .. } => Shape::Unknown,
     }
 }
 
@@ -891,7 +995,11 @@ fn with_length(shape: Shape, length: Term) -> Shape {
 pub fn length(shape: &Shape) -> Option<&Term> {
     match shape {
         Shape::Text(len) | Shape::Seq { len, .. } | Shape::Keyed { len, .. } => Some(len),
-        Shape::Scalar | Shape::Record(_) | Shape::Unknown => None,
+        Shape::Scalar
+        | Shape::Record(_)
+        | Shape::Union { .. }
+        | Shape::Optional(_)
+        | Shape::Unknown => None,
     }
 }
 
@@ -1199,7 +1307,7 @@ impl Analysis<'_> {
     }
 
     fn type_shape<B: Slot>(&self, ty: &TypeOf<B>, of: &str) -> Shape {
-        shape_of(ty, of, &|alias: &str| record_of(self.imports, alias))
+        shape_of(ty, of, &|alias: &str| composite_of(self.imports, alias))
     }
 
     fn declared(&self, name: &str) -> Option<&Shape> {
@@ -1267,14 +1375,16 @@ impl Analysis<'_> {
 
     /// What a store into a place of `shape` costs, the statement's own tick
     /// its base: a text or a byte string a byte a tick, and a list, a map, a
-    /// set or a record taken whole each cell it holds at its bound
+    /// set, a record or a union taken whole each cell it holds at its bound
     /// ([`cells`], docs/adr/0223, D5).
     fn stored(&self, shape: &Shape) -> Term {
         match shape {
             Shape::Text(len) => contract(Operation::TextStore, len),
-            Shape::Seq { .. } | Shape::Keyed { .. } | Shape::Record(_) => {
-                contract(Operation::WholeStore, &cells(shape))
-            }
+            Shape::Seq { .. }
+            | Shape::Keyed { .. }
+            | Shape::Record(_)
+            | Shape::Union { .. }
+            | Shape::Optional(_) => contract(Operation::WholeStore, &cells(shape)),
             Shape::Scalar | Shape::Unknown => Term::constant(1),
         }
     }
@@ -1425,7 +1535,7 @@ impl Analysis<'_> {
             Some(ImportCost::Unread) => Term::atom(Atom::unbounded(&format!(
                 "a call of {alias}, which is not read"
             ))),
-            Some(ImportCost::Record(_)) | None => Term::zero(),
+            Some(ImportCost::Record(_) | ImportCost::Union { .. }) | None => Term::zero(),
         }
     }
 
@@ -1458,32 +1568,30 @@ impl Analysis<'_> {
                 alternate,
                 ..
             } => either(self.shape(consequent), self.shape(alternate)),
-            ExprKind::Member { object, property } => match self.shape(object) {
-                Shape::Record(fields) => fields
-                    .into_iter()
-                    .find(|(name, _)| name == property)
-                    .map_or(Shape::Unknown, |(_, shape)| shape),
+            // `_x.limits.<name>`: a number the build gives the name.
+            ExprKind::Member { .. } if build_limit_name(e).is_some() => Shape::Scalar,
+            ExprKind::Member { object, property } => match &object.kind {
                 // An enum's variant, or a constant of an import: a name no
                 // local declares.
-                Shape::Unknown if matches!(&object.kind, ExprKind::Ident(name) if self.declared(name).is_none()) => {
-                    Shape::Scalar
-                }
-                // The value of an optional, which its type is seen through.
-                present if property == "value" => present,
-                _ => Shape::Unknown,
+                ExprKind::Ident(name) if self.declared(name).is_none() => Shape::Scalar,
+                _ => member(self.shape(object), property),
             },
             ExprKind::Index { object, .. } => match self.shape(object) {
                 Shape::Seq { elem, .. } => *elem,
                 Shape::Keyed { value, .. } => *value,
                 Shape::Text(_) => Shape::Scalar,
-                Shape::Scalar | Shape::Record(_) | Shape::Unknown => Shape::Unknown,
+                Shape::Scalar
+                | Shape::Record(_)
+                | Shape::Union { .. }
+                | Shape::Optional(_)
+                | Shape::Unknown => Shape::Unknown,
             },
             ExprKind::Call { callee, .. } => match &callee.kind {
                 ExprKind::Ident(name) => match self.import(name) {
                     Some(ImportCost::Algorithm(called)) => called.returns.clone(),
                     Some(ImportCost::Unread) => Shape::Unknown,
                     // `len`, `has`, an extern: a number or a `bool`.
-                    Some(ImportCost::Record(_)) | None => Shape::Scalar,
+                    Some(ImportCost::Record(_) | ImportCost::Union { .. }) | None => Shape::Scalar,
                 },
                 _ => Shape::Unknown,
             },
@@ -1741,13 +1849,12 @@ impl Analysis<'_> {
                 Some((name, self.type_shape(sce_type, name)))
             }
             AlgorithmStmt::RecordVar { name, alias, .. }
-            | AlgorithmStmt::RecordFromCall { name, alias, .. } => Some((
+            | AlgorithmStmt::RecordFromCall { name, alias, .. }
+            | AlgorithmStmt::UnionVar { name, alias, .. }
+            | AlgorithmStmt::UnionCopied { name, alias, .. } => Some((
                 name,
-                record_of(self.imports, alias).map_or(Shape::Unknown, Shape::Record),
+                composite_of(self.imports, alias).unwrap_or(Shape::Unknown),
             )),
-            AlgorithmStmt::UnionVar { name, .. } | AlgorithmStmt::UnionCopied { name, .. } => {
-                Some((name, Shape::Unknown))
-            }
             _ => None,
         };
         if let Some((name, shape)) = bound {
@@ -1802,7 +1909,11 @@ impl Analysis<'_> {
                 len, key, value, ..
             } => (len, *value, *key),
             Shape::Text(len) => (len, Shape::Scalar, Shape::Scalar),
-            Shape::Scalar | Shape::Record(_) | Shape::Unknown => (
+            Shape::Scalar
+            | Shape::Record(_)
+            | Shape::Union { .. }
+            | Shape::Optional(_)
+            | Shape::Unknown => (
                 Term::atom(Atom::unbounded(source.trim())),
                 Shape::Unknown,
                 Shape::Unknown,

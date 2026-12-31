@@ -1104,7 +1104,7 @@ pub fn reads_platform_variable(raw_expr: &str, path: &str) -> bool {
 }
 
 /// The name `expr` reads a build's bound by, when it is `_x.limits.<name>`.
-fn build_limit_name(expr: &TypedExpr) -> Option<&str> {
+pub(crate) fn build_limit_name(expr: &TypedExpr) -> Option<&str> {
     let ExprKind::Member { object, property } = &expr.kind else {
         return None;
     };

@@ -827,3 +827,215 @@ fn an_if_costs_the_dearest_of_its_blocks_whichever_it_is() {
         );
     }
 }
+/// A record that names a person `called` and a field called `value`, beside a
+/// union of it and of a note whose own `called` is shorter, and the record a
+/// person an event was said for is read as.
+const SHAPED_IMPORTS: [(&str, &str); 5] = [
+    (
+        "card.scxml",
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="card" sce:event-name="card.sent">
+  <datamodel>
+    <data id="value" sce:type="string[8]" sce:direction="in"/>
+    <data id="called" sce:type="string[64]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#,
+    ),
+    (
+        "note.scxml",
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="note" sce:event-name="note.sent">
+  <datamodel>
+    <data id="called" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#,
+    ),
+    (
+        "said_kind.scxml",
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="said_kind" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="none" value="0"/>
+      <sce:variant name="card" value="1"/>
+      <sce:variant name="note" value="2"/>
+    </data>
+  </datamodel>
+</scxml>
+"#,
+    ),
+    (
+        "said.scxml",
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="union" name="said">
+  <sce:import kind="enum" src="said_kind.scxml" as="SaidKind"/>
+  <sce:import kind="event-schema" src="card.scxml" as="Card"/>
+  <sce:import kind="event-schema" src="note.scxml" as="Note"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:SaidKind">
+      <sce:case variant="none"/>
+      <sce:case variant="card" record="Card"/>
+      <sce:case variant="note" record="Note"/>
+    </data>
+  </datamodel>
+</scxml>
+"#,
+    ),
+    (
+        "person.scxml",
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="person" sce:event-name="person">
+  <datamodel>
+    <data id="subject" sce:type="string[256]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#,
+    ),
+];
+
+/// The value at the build of the term of a transition with the attributes and
+/// the content `written`, of a machine that keeps two optional records and two
+/// optional unions of [`SHAPED_IMPORTS`], reads a person as one, and names the
+/// limit `room`. `None` where the term reads a length no bound states.
+fn shaped_transition(cond: &str, content: &str) -> Option<u128> {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    for (name, text) in SHAPED_IMPORTS {
+        std::fs::write(dir.path().join(name), text).expect("write an import");
+    }
+    let path = dir.path().join("shaped.scxml");
+    let text = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="sce-static" name="shaped" sce:principal="Person">
+  <sce:import kind="event-schema" src="card.scxml" as="Card"/>
+  <sce:import kind="enum" src="said_kind.scxml" as="SaidKind"/>
+  <sce:import kind="union" src="said.scxml" as="Said"/>
+  <sce:import kind="event-schema" src="person.scxml" as="Person"/>
+  <datamodel>
+    <data id="count" sce:type="uint32" expr="0"/>
+    <data id="roomy" sce:type="string[room=4]" expr="''"/>
+    <data id="pick" sce:type="optional&lt;record:Card&gt;" expr="null"/>
+    <data id="other" sce:type="optional&lt;record:Card&gt;" expr="null"/>
+    <data id="one" sce:type="optional&lt;union:Said&gt;" expr="null"/>
+    <data id="two" sce:type="optional&lt;union:Said&gt;" expr="null"/>
+  </datamodel>
+  <state id="a">
+    <transition event="go" cond="{cond}" type="internal">
+{content}
+    </transition>
+  </state>
+</scxml>
+"#
+    );
+    std::fs::write(&path, &text).expect("write the machine");
+    let model = sce_build::parser::SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("shaped is read: {e:?}\n{text}"));
+    let cost = MacrostepCost::of(&model, dir.path());
+    let [transition] = cost.transitions.as_slice() else {
+        panic!("one transition is listed: {:?}", cost.transitions)
+    };
+    transition.term.at_build()
+}
+
+/// What a comparison of two texts of `bytes` costs.
+fn compared(bytes: u128) -> u128 {
+    valued(&contract(Operation::TextComparison, &Term::constant(bytes)))
+}
+
+/// A field of the present value of an optional record is read at the type its
+/// schema states, and `.value` names that present value though the record has a
+/// field called `value` too. The test's tick, the two tests of presence (3
+/// each), the two `&&` and the two reads (3 each) are 15. Red where the present
+/// record is not read, which leaves the comparison no value, and where
+/// `pick.value` is the record's own field of 8 bytes.
+#[test]
+fn a_field_of_a_present_record_is_read_at_the_type_its_schema_states() {
+    let present = "pick !== null &amp;&amp; other !== null";
+    for (field, bytes) in [("called", 64), ("value", 8)] {
+        assert_eq!(
+            shaped_transition(
+                &format!("{present} &amp;&amp; pick.value.{field} === other.value.{field}"),
+                ""
+            ),
+            Some(15 + compared(bytes)),
+            "{field}"
+        );
+    }
+}
+
+/// A field two cases of a union have is the longer of the two, and its tag is a
+/// number. Each value is tested present (3) and for its case (6): 18, four
+/// `&&`, two reads of a field (3 each) and the test's tick, 29. Red where a union
+/// is not read.
+#[test]
+fn a_field_of_a_union_is_as_long_as_the_longest_of_its_cases() {
+    let proven =
+        "one !== null &amp;&amp; one.value.kind === SaidKind.card &amp;&amp; two !== null \
+                  &amp;&amp; two.value.kind === SaidKind.card";
+    assert_eq!(
+        shaped_transition(
+            &format!("{proven} &amp;&amp; one.value.called === two.value.called"),
+            ""
+        ),
+        Some(29 + compared(64))
+    );
+}
+
+/// A union taken whole copies its tag and the fields of the case that holds the
+/// most, the card's 72 bytes. Beside the store, the test's tick, the test
+/// `count === 0` (3) and the read of `two`. Red where the store of a union
+/// costs a number's tick.
+#[test]
+fn a_union_stored_whole_costs_its_tag_and_its_largest_case() {
+    let stored = valued(&contract(
+        Operation::WholeStore,
+        &Term::constant(1 + 8 + 64),
+    ));
+    assert_eq!(
+        shaped_transition(
+            "count === 0",
+            r#"      <assign location="one" expr="two"/>"#
+        ),
+        Some(1 + 3 + stored + 1)
+    );
+}
+
+/// A limit of the build is a number, so a sum of two costs a tick: the test's
+/// tick, the two reads (3 each), the sum, the read of `count` and the
+/// comparison. Red where the limit's shape is not read, whose sum may be a text
+/// of any length.
+#[test]
+fn a_limit_of_the_build_is_read_as_a_number() {
+    assert_eq!(
+        shaped_transition("_x.limits.room + _x.limits.room &gt; count", ""),
+        Some(1 + 3 + 3 + 1 + 1 + 1)
+    );
+}
+
+/// The person an event was said for and one quoted are optional records of the
+/// schema the document declares, and the instant of the turn is a number. Each
+/// person is tested present (4) and read (4), with two `&&` and the test's tick:
+/// 19. Red where what the platform holds under `_x` is not read.
+#[test]
+fn a_person_is_read_at_the_type_the_document_declares() {
+    assert_eq!(
+        shaped_transition(
+            "_x.principal !== null &amp;&amp; _x.quoted !== null \
+             &amp;&amp; _x.principal.value.subject === _x.quoted.value.subject",
+            ""
+        ),
+        Some(19 + compared(256))
+    );
+    assert_eq!(
+        shaped_transition("_x.now_ms + _x.now_ms &gt; count", ""),
+        Some(1 + 2 + 2 + 1 + 1 + 1)
+    );
+}
