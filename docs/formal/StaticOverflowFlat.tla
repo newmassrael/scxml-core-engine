@@ -239,9 +239,9 @@ DocGuard(cond, data, event, conf) ==
 
 \* @type: (Str, $data, $event, $fconf, Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 DocExecute(block, data, event, conf, pending) ==
-    CASE block = "datamodel" -> Then([Unchanged([data EXCEPT !.level = 250]) EXCEPT !.ended = FALSE], LAMBDA DocThen1: Unchanged([DocThen1 EXCEPT !.refusals = 0]))
-      [] block = "states.waiting.transitions[0]" -> Computed(data, Add("uint8", data.level, 3), LAMBDA DocGot2: Unchanged([data EXCEPT !.level = DocGot2]), <<Variant("Ev_error_2eexecution", UNIT)>>)
-      [] block = "states.waiting.transitions[2]" -> Computed(data, SaturatingAdd("uint32", data.refusals, 1), LAMBDA DocGot4: Unchanged([data EXCEPT !.refusals = DocGot4]), <<Variant("Ev_error_2eexecution", UNIT)>>)
+    CASE block = "datamodel" -> (LET (* @type: ($data) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}; *) DocThen1Step(DocThen1) == Unchanged([DocThen1 EXCEPT !.refusals = 0]) IN Then([Unchanged([data EXCEPT !.level = 250]) EXCEPT !.ended = FALSE], DocThen1Step))
+      [] block = "states.waiting.transitions[0]" -> (LET (* @type: (Int) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}; *) DocGot2Step(DocGot2) == Unchanged([data EXCEPT !.level = DocGot2]) IN Computed(data, Add("uint8", data.level, 3), DocGot2Step, <<Variant("Ev_error_2eexecution", UNIT)>>))
+      [] block = "states.waiting.transitions[2]" -> (LET (* @type: (Int) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}; *) DocGot4Step(DocGot4) == Unchanged([data EXCEPT !.refusals = DocGot4]) IN Computed(data, SaturatingAdd("uint32", data.refusals, 1), DocGot4Step, <<Variant("Ev_error_2eexecution", UNIT)>>))
       [] OTHER -> Unchanged(data)
 
 \* The document calls no seam.

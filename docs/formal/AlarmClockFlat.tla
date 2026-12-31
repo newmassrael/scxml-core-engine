@@ -245,7 +245,7 @@ DocGuard(cond, data, event, conf) ==
 \* @type: (Str, $data, $event, $fconf, Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 DocExecute(block, data, event, conf, pending) ==
     CASE block = "datamodel" -> Unchanged([data EXCEPT !.set_ms = 0])
-      [] block = "onentry set" -> Then(Unchanged([data EXCEPT !.set_ms = data._x_now_ms]), LAMBDA DocThen2: SentLater(DocThen2, Variant("Ev_ring", UNIT), Absent, <<49, 115>>))
+      [] block = "onentry set" -> (LET (* @type: ($data) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}; *) DocThen2Step(DocThen2) == SentLater(DocThen2, Variant("Ev_ring", UNIT), Absent, <<49, 115>>) IN Then(Unchanged([data EXCEPT !.set_ms = data._x_now_ms]), DocThen2Step))
       [] OTHER -> Unchanged(data)
 
 \* The document calls no seam.

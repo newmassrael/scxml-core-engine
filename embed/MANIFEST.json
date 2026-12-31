@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "d22d82c",
+  "embed_version": "1630638",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 1014,
+  "symbol_count": 1035,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -253,6 +253,90 @@
         "InvalidRegexp",
         "RegexpTooLarge"
       ]
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadBool",
+      "signature": " SCE::Common::payloadBool(lambda at common/EventPayloadLift.h:1975:12) ()"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadBytes",
+      "signature": " SCE::Common::payloadBytes(lambda at common/EventPayloadLift.h:1994:12) (size_t)"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadFloating",
+      "signature": " SCE::Common::payloadFloating(lambda at common/EventPayloadLift.h:1970:12) ()"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadInteger",
+      "signature": " SCE::Common::payloadInteger(lambda at common/EventPayloadLift.h:1960:12) ()"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadJson",
+      "signature": " SCE::Common::payloadJson(lambda at common/EventPayloadLift.h:2049:12) ()"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadList<T>",
+      "signature": "auto SCE::Common::payloadList<T>(size_t, Read)"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadListJson<T>",
+      "signature": "auto SCE::Common::payloadListJson<T>(Write)"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadListWithin<T>",
+      "signature": "auto SCE::Common::payloadListWithin<T>(size_t, size_t, Read)"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadOptional<T>",
+      "signature": "auto SCE::Common::payloadOptional<T>(Read)"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadOptionalJson<T>",
+      "signature": "auto SCE::Common::payloadOptionalJson<T>(Write)"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadRegexp",
+      "signature": " SCE::Common::payloadRegexp(lambda at common/EventPayloadLift.h:1987:12) (size_t, uint32_t)"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadText",
+      "signature": " SCE::Common::payloadText(lambda at common/EventPayloadLift.h:1980:12) (size_t)"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadVariant<T>",
+      "signature": "auto SCE::Common::payloadVariant<T>(Named, const char *)"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "function",
+      "name": "SCE::Common::payloadWide",
+      "signature": " SCE::Common::payloadWide(lambda at common/EventPayloadLift.h:1965:12) ()"
     },
     {
       "header": "common/EventTypeHelper.h",
@@ -532,6 +616,24 @@
         "method void (const ForwardedEvent &) raiseExternal"
       ],
       "name": "SCE::Common::NoParent"
+    },
+    {
+      "header": "common/ParamValue.h",
+      "kind": "function",
+      "name": "SCE::Common::paramList<T>",
+      "signature": "auto SCE::Common::paramList<T>(Write)"
+    },
+    {
+      "header": "common/ParamValue.h",
+      "kind": "function",
+      "name": "SCE::Common::paramOptional<T>",
+      "signature": "auto SCE::Common::paramOptional<T>(Write)"
+    },
+    {
+      "header": "common/ParamValue.h",
+      "kind": "function",
+      "name": "SCE::Common::paramValue",
+      "signature": " SCE::Common::paramValue(lambda at common/ParamValue.h:33:12) ()"
     },
     {
       "header": "common/RecordCbor.h",
@@ -3863,7 +3965,7 @@
       "header": "saved/SavedValues.h",
       "kind": "function",
       "name": "SCE::Saved::savedBoundedBytes",
-      "signature": " SCE::Saved::savedBoundedBytes(lambda at saved/SavedValues.h:348:9) (std::size_t)"
+      "signature": " SCE::Saved::savedBoundedBytes(lambda at saved/SavedValues.h:359:9) (std::size_t)"
     },
     {
       "header": "saved/SavedValues.h",
@@ -3880,14 +3982,26 @@
     {
       "header": "saved/SavedValues.h",
       "kind": "function",
+      "name": "SCE::Saved::savedListWriter<T>",
+      "signature": "auto SCE::Saved::savedListWriter<T>(Write)"
+    },
+    {
+      "header": "saved/SavedValues.h",
+      "kind": "function",
       "name": "SCE::Saved::savedOptional<T>",
       "signature": "auto SCE::Saved::savedOptional<T>(Present)"
     },
     {
       "header": "saved/SavedValues.h",
       "kind": "function",
+      "name": "SCE::Saved::savedOptionalWriter<T>",
+      "signature": "auto SCE::Saved::savedOptionalWriter<T>(Write)"
+    },
+    {
+      "header": "saved/SavedValues.h",
+      "kind": "function",
       "name": "SCE::Saved::savedOwnedBytes",
-      "signature": " SCE::Saved::savedOwnedBytes(lambda at saved/SavedValues.h:419:12) ()"
+      "signature": " SCE::Saved::savedOwnedBytes(lambda at saved/SavedValues.h:430:12) ()"
     },
     {
       "header": "saved/SavedValues.h",
@@ -3905,13 +4019,13 @@
       "header": "saved/SavedValues.h",
       "kind": "function",
       "name": "SCE::Saved::savedOwnedRegexp",
-      "signature": " SCE::Saved::savedOwnedRegexp(lambda at saved/SavedValues.h:411:12) (std::uint64_t)"
+      "signature": " SCE::Saved::savedOwnedRegexp(lambda at saved/SavedValues.h:422:12) (std::uint64_t)"
     },
     {
       "header": "saved/SavedValues.h",
       "kind": "function",
       "name": "SCE::Saved::savedOwnedText",
-      "signature": " SCE::Saved::savedOwnedText(lambda at saved/SavedValues.h:403:12) ()"
+      "signature": " SCE::Saved::savedOwnedText(lambda at saved/SavedValues.h:414:12) ()"
     },
     {
       "header": "saved/SavedValues.h",
@@ -5889,6 +6003,16 @@
     },
     {
       "header": "sce/forge/codec.h",
+      "kind": "enum",
+      "name": "SCE::Forge::ReservedRule",
+      "values": [
+        "Read",
+        "Refuse",
+        "AsStated"
+      ]
+    },
+    {
+      "header": "sce/forge/codec.h",
       "kind": "function",
       "name": "SCE::Forge::admission_document",
       "signature": "const AdmissionSet & SCE::Forge::admission_document() noexcept"
@@ -5910,6 +6034,12 @@
       "kind": "function",
       "name": "SCE::Forge::chain_knows",
       "signature": "bool SCE::Forge::chain_knows(const ChainRules &, std::uint64_t) noexcept"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "function",
+      "name": "SCE::Forge::chain_refuses_reserved",
+      "signature": "bool SCE::Forge::chain_refuses_reserved(const AdmissionSet &, const ChainRules &, std::uint64_t) noexcept"
     },
     {
       "header": "sce/forge/codec.h",
@@ -5962,6 +6092,7 @@
       "kind": "struct",
       "members": [
         "field ChainSite site",
+        "field bool refuse_reserved",
         "field const KnownIdentity * known",
         "field std::size_t body_at",
         "field std::size_t known_len",
@@ -5969,7 +6100,7 @@
         "field std::uint64_t mandatory_mask",
         "field std::uint64_t reserved_bits",
         "field std::uint64_t reserved_mask",
-        "field unsigned int id_shift"
+        "field std::uint8_t id_shift"
       ],
       "name": "SCE::Forge::ChainRules"
     },
@@ -5988,7 +6119,7 @@
       "header": "sce/forge/codec.h",
       "kind": "struct",
       "members": [
-        "field bool refuse_reserved",
+        "field ReservedRule reserved",
         "field bool refuse_unknown_mandatory",
         "field bool refuse_unread_body",
         "field const SetBody * bodies",

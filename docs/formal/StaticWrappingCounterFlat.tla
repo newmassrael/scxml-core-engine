@@ -242,10 +242,10 @@ DocGuard(cond, data, event, conf) ==
 
 \* @type: (Str, $data, $event, $fconf, Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 DocExecute(block, data, event, conf, pending) ==
-    CASE block = "datamodel" -> Then([Then([Unchanged([data EXCEPT !.ticks = 254]) EXCEPT !.ended = FALSE], LAMBDA DocThen1: Unchanged([DocThen1 EXCEPT !.fuel = 2])) EXCEPT !.ended = FALSE], LAMBDA DocThen2: Unchanged([DocThen2 EXCEPT !.refusals = 0]))
-      [] block = "states.counting.transitions[0]" -> Computed(data, WrappingAdd("uint8", data.ticks, 1), LAMBDA DocGot3: Unchanged([data EXCEPT !.ticks = DocGot3]), <<Variant("Ev_error_2eexecution", UNIT)>>)
-      [] block = "states.counting.transitions[1]" -> Computed(data, SaturatingSub("uint8", data.fuel, 1), LAMBDA DocGot4: Unchanged([data EXCEPT !.fuel = DocGot4]), <<Variant("Ev_error_2eexecution", UNIT)>>)
-      [] block = "states.counting.transitions[3]" -> Computed(data, SaturatingAdd("uint32", data.refusals, 1), LAMBDA DocGot6: Unchanged([data EXCEPT !.refusals = DocGot6]), <<Variant("Ev_error_2eexecution", UNIT)>>)
+    CASE block = "datamodel" -> (LET (* @type: ($data) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}; *) DocThen2Step(DocThen2) == Unchanged([DocThen2 EXCEPT !.refusals = 0]) IN Then([(LET (* @type: ($data) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}; *) DocThen1Step(DocThen1) == Unchanged([DocThen1 EXCEPT !.fuel = 2]) IN Then([Unchanged([data EXCEPT !.ticks = 254]) EXCEPT !.ended = FALSE], DocThen1Step)) EXCEPT !.ended = FALSE], DocThen2Step))
+      [] block = "states.counting.transitions[0]" -> (LET (* @type: (Int) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}; *) DocGot3Step(DocGot3) == Unchanged([data EXCEPT !.ticks = DocGot3]) IN Computed(data, WrappingAdd("uint8", data.ticks, 1), DocGot3Step, <<Variant("Ev_error_2eexecution", UNIT)>>))
+      [] block = "states.counting.transitions[1]" -> (LET (* @type: (Int) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}; *) DocGot4Step(DocGot4) == Unchanged([data EXCEPT !.fuel = DocGot4]) IN Computed(data, SaturatingSub("uint8", data.fuel, 1), DocGot4Step, <<Variant("Ev_error_2eexecution", UNIT)>>))
+      [] block = "states.counting.transitions[3]" -> (LET (* @type: (Int) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}; *) DocGot6Step(DocGot6) == Unchanged([data EXCEPT !.refusals = DocGot6]) IN Computed(data, SaturatingAdd("uint32", data.refusals, 1), DocGot6Step, <<Variant("Ev_error_2eexecution", UNIT)>>))
       [] OTHER -> Unchanged(data)
 
 \* The document calls no seam.
