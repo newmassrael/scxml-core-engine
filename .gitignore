@@ -239,6 +239,7 @@ backends/kotlin/method-size/src/main/kotlin/com/sce/methodsize/
 backends/rust/tests/src/generated/
 backends/rust/tests/src/integration/*/
 backends/rust/tests/tests/read_behind/
+backends/rust/tests/tests/followed_decimals/
 backends/rust/scenarios/src/integration/
 backends/rust/tests/tests/test_*.rs
 # The server suite's generated machines and server programs (`rust-server-suite`), the same kind of

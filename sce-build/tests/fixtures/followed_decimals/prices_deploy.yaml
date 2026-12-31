@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A machine that says facts that hold decimals, and one that follows them (docs/adr/0162, D10), with
+# the machine that tells the first. The tree `rust-integration` generates the first
+# two with their peer tables from here, and
+# backends/rust/tests/tests/a_fact_holding_a_decimal_is_kept_and_followed_exactly.rs runs a pool of
+# each.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      price_teller:
+        source: price_teller.scxml
+        platform: { class: ap, os: linux }
+        sessions: { key_from: client, idle_ms: 60000 }
+        journal: true
+        bindings:
+          "#price_client": { transport: https, listen: "127.0.0.1:9456", authenticator: install, rate: none }
+      price_book:
+        source: price_book.scxml
+        platform: { class: ap, os: linux }
+        sessions: { key_from: data.item, idle_ms: 60000 }
+        follows: [price_teller]
+  desk:
+    machines:
+      price_client:
+        source: price_client.scxml
+        bindings:
+          "#price_teller": { transport: https, url: "http://localhost:9456", authenticator: install }

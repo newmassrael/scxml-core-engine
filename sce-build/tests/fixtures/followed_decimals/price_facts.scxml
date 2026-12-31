@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- The facts of the journal of price_teller, one of which each entry of a page holds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="union"
+       name="price_facts">
+  <sce:import kind="enum" src="price_fact_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="price_set.scxml" as="Set"/>
+  <sce:import kind="event-schema" src="price_dropped.scxml" as="Dropped"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:Kind">
+      <sce:case variant="set" record="Set"/>
+      <sce:case variant="dropped" record="Dropped"/>
+    </data>
+  </datamodel>
+</scxml>

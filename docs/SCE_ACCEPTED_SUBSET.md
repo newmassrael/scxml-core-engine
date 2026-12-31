@@ -7085,7 +7085,8 @@ machine `follows:` and of an `<invoke>`'s `sce:payload` may hold a `decimal(P, S
 depth, on Rust alone: its bytes hold the decimal fraction `4([-S, c])`, and the machine
 that reads them is given the canonical text its own type is read from. A `float32` or a
 `float64` there stays refused, and the refusal names `decimal(p, s)`. Held by
-`a_record_signed_by_name_holds_a_decimal_on_rust_alone`.
+`a_record_signed_by_name_holds_a_decimal_on_rust_alone` and
+`backends/rust/tests/tests/a_fact_holding_a_decimal_is_kept_and_followed_exactly.rs`.
 
 **An algorithm's optional value** (docs/adr/0055, steps 8 and 9). An algorithm's
 `<sce:param>`, `<sce:return>` and `<sce:var>` take `optional<T>` over a number, a

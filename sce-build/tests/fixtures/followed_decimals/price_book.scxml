@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static": a session for each item, which keeps the last price the journal of
+  price_teller says of it, and with each fact it follows reads a page of that journal and keeps the
+  last price the page holds and how many facts it read (docs/adr/0162, D10; docs/adr/0114, D4 and
+  D5). prices_deploy.yaml says what it follows.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="keeping" datamodel="sce-static" name="price_book">
+  <sce:import kind="event-schema" src="sce:std/host/journal_read_request.scxml" as="ReadRequest"/>
+  <sce:import kind="event-schema" src="sce:std/host/journal_read_result.scxml" as="ReadResult"/>
+  <sce:import kind="event-schema" src="price_set.scxml" as="Set"/>
+  <sce:import kind="event-schema" src="price_dropped.scxml" as="Dropped"/>
+  <sce:import kind="union" src="price_facts.scxml" as="Facts"/>
+  <sce:import kind="enum" src="price_fact_kind.scxml" as="Kind"/>
+  <datamodel>
+    <data id="listed" sce:type="bool" expr="false"/>
+    <data id="amount" sce:type="optional&lt;decimal(9, 2)&gt;" expr="null"/>
+    <data id="rate" sce:type="optional&lt;decimal(5, 3)&gt;" expr="null"/>
+    <data id="read_amount" sce:type="optional&lt;decimal(9, 2)&gt;" expr="null"/>
+    <data id="read_rate" sce:type="optional&lt;decimal(5, 3)&gt;" expr="null"/>
+    <data id="facts" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="keeping">
+    <transition event="price.set" target="reading">
+      <assign location="listed" expr="true"/>
+      <assign location="amount" expr="_event.data.amount"/>
+      <assign location="rate" expr="_event.data.rate"/>
+    </transition>
+    <!-- An item off the list keeps the last price it had. -->
+    <transition event="price.dropped" target="reading">
+      <assign location="listed" expr="false"/>
+    </transition>
+  </state>
+  <state id="reading">
+    <onentry>
+      <assign location="facts" expr="0"/>
+    </onentry>
+    <!-- The session of price_teller is its client's, and is named by it. -->
+    <invoke type="sce-host-journal-read" id="page" sce:journal="price_teller" sce:entries="Facts"
+            sce:request="ReadRequest" sce:result="ReadResult">
+      <param name="key" expr="'price_client'"/>
+      <param name="as_of_position" expr="0"/>
+      <param name="valid_ms" expr="1800000000000"/>
+      <param name="after_valid_ms" expr="0"/>
+      <param name="after_position" expr="0"/>
+      <param name="limit" expr="16"/>
+    </invoke>
+    <transition event="done.invoke.page" target="keeping">
+      <foreach array="_event.data.entries" item="entry">
+        <assign location="facts" expr="facts + 1"/>
+        <if cond="entry.fact.kind === Kind.set">
+          <assign location="read_amount" expr="entry.fact.amount"/>
+          <assign location="read_rate" expr="entry.fact.rate"/>
+        </if>
+      </foreach>
+    </transition>
+  </state>
+</scxml>

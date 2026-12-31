@@ -8,8 +8,8 @@
   hand them to each other), and of step 5 the payload schema and its GBNF form, the payload, `<param>` and
   `<donedata>`, the page surface, a host's completion record and a field's default and retained initial value, which
   are its text whole; what no lowering holds yet is item 6 of "Decided while building step 5"; step 6, the CBOR
-  form of a codec's entry; and of step 7 the record codec. The rest of step 7 and steps 8 to 11 are not. No model of it
-  has been run.
+  form of a codec's entry; and step 7, the record codec and the journal. Steps 8 to 11 are not. No model of it has
+  been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -1108,6 +1108,9 @@ Each a reading of the record where it left the form open; none changes what a de
    C++ reads records by their description (ADR 0109 D0), so it is a lane of `sce:payload` and none of a decimal, and its
    description would hold a row its codec does not read. The refusal of a float stays `validation/payload-record-schema`
    on every lane.
+3. **The test of a fact stands in `backends/rust/tests/tests/`**, and not in the mesh crate as "Order of work" says: that
+   crate holds no generated machine, and this one compiles the two of
+   `sce-build/tests/fixtures/followed_decimals/` and runs a pool of each over one store.
 
 ## Sources
 

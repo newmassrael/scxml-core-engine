@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static": a session for each client, which says each price it is told of into
+  its journal (docs/adr/0114, D1), an amount and a rate held as decimals (docs/adr/0162, D10).
+  price_book follows it and reads its journal. The test
+  backends/rust/tests/tests/a_fact_holding_a_decimal_is_kept_and_followed_exactly.rs runs the two.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="telling" datamodel="sce-static" name="price_teller">
+  <sce:import kind="event-schema" src="price_put.scxml" as="Put"/>
+  <sce:import kind="event-schema" src="price_drop.scxml" as="Drop"/>
+  <sce:import kind="event-schema" src="price_set.scxml" as="Set"/>
+  <sce:import kind="event-schema" src="price_dropped.scxml" as="Dropped"/>
+  <state id="telling">
+    <transition event="price.put" type="internal">
+      <send type="sce:journal" event="price.set">
+        <param name="item" expr="_event.data.item"/>
+        <param name="amount" expr="_event.data.amount"/>
+        <param name="rate" expr="_event.data.rate"/>
+      </send>
+    </transition>
+    <transition event="price.drop" type="internal">
+      <send type="sce:journal" event="price.dropped">
+        <param name="item" expr="_event.data.item"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

@@ -19,7 +19,11 @@
 
 [tree]
 name = "rust-integration"
-roots = ["backends/rust/tests/src/integration/*", "backends/rust/tests/tests/read_behind"]
+roots = [
+    "backends/rust/tests/src/integration/*",
+    "backends/rust/tests/tests/read_behind",
+    "backends/rust/tests/tests/followed_decimals",
+]
 committed = false
 
 # Every fixture of integration_resources: a directory holding the document of
@@ -528,6 +532,38 @@ arguments = [
 place = "backends/rust/tests/tests/read_behind"
 keep = ["*_mesh_peers.rs"]
 
+# A machine that says facts that hold decimals into its journal, and one that follows it and reads a
+# page of it (docs/adr/0162, D10), in one directory with their peer tables beside the tests, as the
+# two above: tests/a_fact_holding_a_decimal_is_kept_and_followed_exactly.rs runs a pool of each.
+[[generation]]
+each = { list = ["price_teller", "price_book"], as = "machine" }
+arguments = [
+    "orchestrate", "--scxml", "sce-build/tests/fixtures/followed_decimals/{machine}.scxml", "--with-imports",
+    "--deploy", "sce-build/tests/fixtures/followed_decimals/prices_deploy.yaml", "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/followed_decimals"
+keep = [
+    "price_teller_sm.rs",
+    "price_book_sm.rs",
+    "price_drop.rs",
+    "price_dropped.rs",
+    "price_fact*.rs",
+    "price_put.rs",
+    "price_set.rs",
+]
+
+[[generation]]
+each = { list = ["price_teller", "price_book"], as = "machine" }
+arguments = [
+    "generate", "sce-build/tests/fixtures/followed_decimals/{machine}.scxml",
+    "--deploy", "sce-build/tests/fixtures/followed_decimals/prices_deploy.yaml",
+    "--language", "rust", "--transport-only",
+    "--input-root", "sce-build/tests/fixtures/followed_decimals",
+    "--output-dir", "{out}",
+]
+place = "backends/rust/tests/tests/followed_decimals"
+keep = ["*_mesh_peers.rs"]
+
 # Each directory's module index: a machine is a private module re-exported
 # whole, a transition function a public module of its own.
 [[index]]
@@ -541,6 +577,7 @@ except = [
     "backends/rust/tests/src/integration/directory_by_rows",
     "backends/rust/tests/src/integration/reader_by_rows",
     "backends/rust/tests/src/integration/read_behind",
+    "backends/rust/tests/src/integration/followed_decimals",
 ]
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
@@ -560,6 +597,13 @@ entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
 # The index of the machine that is read behind another: a public module each, as the machines above.
 [[index]]
 directories = "backends/rust/tests/src/integration/read_behind"
+file = "mod.rs"
+header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
+entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
+
+# The index of the two whose facts hold decimals: a public module each, as the machines above.
+[[index]]
+directories = "backends/rust/tests/src/integration/followed_decimals"
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]

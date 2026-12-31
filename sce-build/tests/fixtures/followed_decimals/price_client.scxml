@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- The machine that tells price_teller of prices. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="price_client" initial="idle">
+  <state id="idle">
+    <transition event="tell">
+      <send target="#price_teller" event="price.put"/>
+      <send target="#price_teller" event="price.drop"/>
+    </transition>
+  </state>
+</scxml>

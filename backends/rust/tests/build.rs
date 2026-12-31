@@ -41,6 +41,11 @@ const DECLARATIONS: &[(&str, &str)] = &[
     // tests/a_read_waits_until_its_session_has_followed_that_far.rs: the peer
     // table of each machine it serves.
     ("read_behind.rs", "backends/rust/tests/tests/read_behind"),
+    // tests/a_fact_holding_a_decimal_is_kept_and_followed_exactly.rs: the same.
+    (
+        "followed_decimals.rs",
+        "backends/rust/tests/tests/followed_decimals",
+    ),
 ];
 
 fn main() {

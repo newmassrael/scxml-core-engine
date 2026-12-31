@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- A fact of the journal of price_teller (docs/adr/0162, D10): an item has this amount and this rate. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="price_set"
+       sce:event-name="price.set">
+  <datamodel>
+    <data id="item" sce:type="string[8]" sce:direction="in"/>
+    <data id="amount" sce:type="decimal(9, 2)" sce:direction="in"/>
+    <data id="rate" sce:type="decimal(5, 3)" sce:direction="in"/>
+  </datamodel>
+</scxml>
