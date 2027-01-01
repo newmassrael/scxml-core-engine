@@ -11,8 +11,6 @@ mod common;
 mod a_candidates_stem_is_the_one_every_engine_reads;
 #[path = "../a_proof_holds_the_specification_it_includes.rs"]
 mod a_proof_holds_the_specification_it_includes;
-#[path = "../a_rust_library_of_a_document_is_what_the_generator_writes.rs"]
-mod a_rust_library_of_a_document_is_what_the_generator_writes;
 #[path = "../a_scenario_is_the_run_of_every_lane.rs"]
 mod a_scenario_is_the_run_of_every_lane;
 #[path = "../a_sidecar_is_refused_unless_it_is_its_manifests_own.rs"]

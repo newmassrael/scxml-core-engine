@@ -61,5 +61,7 @@ mod extern_target_plugin;
 mod feature_conditions;
 #[path = "../feature_model_kind.rs"]
 mod feature_model_kind;
+#[path = "../history_overlaps_differential.rs"]
+mod history_overlaps_differential;
 #[path = "../queue_kind.rs"]
 mod queue_kind;
