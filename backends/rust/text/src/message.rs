@@ -30,7 +30,8 @@ pub struct Presentation<L, Z> {
 
 impl<L: Languages, Z: Fn(i64) -> Option<i32>> Presentation<L, Z> {
     /// In the language [`lookup`] answers for the languages a person prefers, the first most.
-    /// `utc_offset_at` is of [`Formatter::new`].
+    /// `utc_offset_at` is of [`Formatter::new`]: it is asked an instant in seconds, not in the
+    /// milliseconds a record holds it in.
     pub fn preferred(
         preferred: impl IntoIterator<Item = impl AsRef<str>>,
         utc_offset_at: Z,

@@ -33,7 +33,7 @@ Nobody else: every other backend refuses a catalog by name, as before.
   ```rust
   use sce_forge_runtime::message_text::Presentation;
 
-  let shown = Presentation::<Language, _>::preferred(&["en-NZ", "pt"], |utc_ms| offset_of_the_zone_at(utc_ms));
+  let shown = Presentation::<Language, _>::preferred(&["en-NZ", "pt"], |utc_seconds| offset_of_the_zone_at(utc_seconds));
   let sentence = shown.text(&message)?;
   ```
 
