@@ -104,6 +104,8 @@ fn order_with(body: &str, credential: &str) -> String {
         "url": "https://api.example.com/orders",
         "headers": "Content-Type: text/plain",
         "body": body,
+        "body_blob": {"handle": "", "size": 0, "sha256": "", "media_type": "", "name": ""},
+        "response_to_blob": false,
         "retry_max": 3,
         "retry_initial_ms": 100,
         "retry_max_ms": 1000,

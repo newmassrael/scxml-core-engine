@@ -49,6 +49,7 @@
               <param name="url" expr="'https://api.example.com/orders'"/>
               <param name="headers" expr="'Content-Type: text/plain'"/>
               <param name="body" expr="body"/>
+              <param name="response_to_blob" expr="false"/>
               <param name="retry_max" expr="0"/>
               <param name="retry_initial_ms" expr="100"/>
               <param name="retry_max_ms" expr="1000"/>

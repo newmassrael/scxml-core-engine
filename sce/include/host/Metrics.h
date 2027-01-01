@@ -167,10 +167,13 @@ enum class HostOperation : std::uint8_t {
     PasswordVerify,
     KeyImport,
     HttpExchange,
+    BlobPut,
+    BlobRead,
+    BlobRelease,
 };
 
 /// The `type` of every standard host operation, in the order of HostOperation.
-inline constexpr std::array<const char *, 32> kHostOperationTypes = {
+inline constexpr std::array<const char *, 35> kHostOperationTypes = {
     "sce-host-clock-now",
     "sce-host-clock-zone",
     "sce-host-kv-get",
@@ -203,6 +206,9 @@ inline constexpr std::array<const char *, 32> kHostOperationTypes = {
     "sce-host-password-verify",
     "sce-host-key-import",
     "sce-host-http-exchange",
+    "sce-host-blob-put",
+    "sce-host-blob-read",
+    "sce-host-blob-release",
 };
 
 /// The label value `operation` is: its `type`.
@@ -241,11 +247,13 @@ enum class HostFailure : std::uint8_t {
     InvalidArgument,
     CredentialRefused,
     CredentialUnavailable,
+    UnknownBlob,
+    Corrupt,
     Other,
 };
 
 /// The code of every HostFailure, in the order of the enum.
-inline constexpr std::array<const char *, 18> kHostFailureCodes = {
+inline constexpr std::array<const char *, 20> kHostFailureCodes = {
     "unavailable",
     "quota_exceeded",
     "network",
@@ -263,6 +271,8 @@ inline constexpr std::array<const char *, 18> kHostFailureCodes = {
     "invalid_argument",
     "credential_refused",
     "credential_unavailable",
+    "unknown_blob",
+    "corrupt",
     "other",
 };
 

@@ -140,6 +140,72 @@ fn a_send_of_an_event_that_carries_a_reference_passes_the_door() {
     assert_eq!(crossings, 2);
 }
 
+/// A machine that sends an exchange with `params` and holds no reference itself.
+fn asking(params: &str) -> String {
+    let given = [
+        ("method", "'POST'"),
+        ("url", "'https://api.example.com/photos'"),
+        ("headers", "''"),
+        ("body", "''"),
+        ("retry_max", "0"),
+        ("retry_initial_ms", "0"),
+        ("retry_max_ms", "0"),
+        ("retry_multiplier_milli", "1000"),
+        ("idempotent", "true"),
+        ("credential", "''"),
+    ]
+    .map(|(name, value)| format!("<param name=\"{name}\" expr=\"{value}\"/>"))
+    .concat();
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="asking" datamodel="sce-static" name="asks">
+  <sce:import kind="event-schema" src="sce:std/host/http_exchange_request.scxml" as="Request"/>
+  <sce:import kind="event-schema" src="sce:std/host/http_exchange_result.scxml" as="Answer"/>
+  <datamodel>
+    <data id="status" sce:type="uint16" expr="0"/>
+    <data id="whole" sce:type="bool" expr="true"/>
+  </datamodel>
+  <state id="asking">
+    <invoke type="sce-host-http-exchange" id="sent" sce:request="Request" sce:result="Answer">
+      {given}{params}
+    </invoke>
+    <transition event="done.invoke.sent" target="asked">
+      <assign location="status" expr="_event.data.status"/>
+    </transition>
+  </state>
+  <final id="asked"/>
+</scxml>"#
+    )
+}
+
+/// docs/adr/0153, D4: what a host may be asked with and may answer names its blobs
+/// where the document lets it: a field no `<param>` gives names nothing, and an
+/// exchange whose `response_to_blob` is written `false` answers with none, while one
+/// that is computed may. Red if a place is read off the library's record alone: every
+/// machine that sends an exchange would then keep a list of blobs that is empty for
+/// good.
+#[test]
+fn an_exchange_names_its_blobs_where_its_document_lets_it() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("asks.scxml");
+    let of = |params: &str| {
+        std::fs::write(&path, asking(params)).expect("the document");
+        unit(&path)
+    };
+    let none = of(r#"<param name="response_to_blob" expr="false"/>"#);
+    assert!(!none.contains("BLOBS"), "{none}");
+    for asked in ["true", "whole"] {
+        let streamed = of(&format!(
+            r#"<param name="response_to_blob" expr="{asked}"/>"#
+        ));
+        assert!(places(&streamed, "requests").is_empty());
+        assert_eq!(
+            places(&streamed, "events"),
+            named(&[("done.invoke.sent", r#"Field("body_blob")"#)])
+        );
+    }
+}
+
 /// A machine whose types reach no reference, and whose child's reach none, is
 /// printed as it was before there were any.
 #[test]

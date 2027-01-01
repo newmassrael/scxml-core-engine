@@ -23,6 +23,12 @@
 //! * **How long it waits.** A connection, a TLS handshake, the response's head
 //!   and the whole exchange each have a bound ([`Timeouts`]); one that passes
 //!   fails `network`.
+//! * **What it streams.** A body a host streams
+//!   ([`Transport::exchange_streaming`]) is never held whole: a request's is sent
+//!   a piece at a time under the `content-length` of the whole, read from its
+//!   source as the connection takes them, and a response's is handed on a piece
+//!   at a time, as it is read, to where the host keeps it, which holds it to its
+//!   bound. Either that ends before its end ends the exchange and its connection.
 //! * **How much it reads.** A body past [`NetworkSettings::max_response_bytes`]
 //!   or a head past [`NetworkSettings::max_header_bytes`] fails
 //!   `response_too_large`, and nothing of it is kept. Each is a named bound
@@ -37,11 +43,15 @@
 //! The transport runs its own tokio runtime and blocks the calling thread on
 //! it, so it is called from a thread that is not one of a tokio runtime's.
 
+use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use hyper::body::{Body, Frame, SizeHint};
 use hyper::client::conn::http1;
 use hyper::header::HOST;
 use hyper::{Method, Request, Uri};
@@ -49,7 +59,10 @@ use hyper_util::rt::TokioIo;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::ClientConfig;
 use sce_rust_host_features::destination::{Destination, DestinationPolicy, Scheme};
-use sce_rust_host_features::{HttpRequest, HttpResponse, NamedBounds, Transport, TransportFailure};
+use sce_rust_host_features::{
+    Answer, BodyEnded, HttpRequest, HttpResponse, NamedBounds, RequestBody, ResponseBody,
+    Transport, TransportFailure,
+};
 /// The default provider, for a host that has no reason to choose another.
 #[cfg(feature = "default-provider")]
 pub use sce_rust_tls::default_provider;
@@ -57,6 +70,7 @@ pub use sce_rust_tls::default_provider;
 pub use sce_rust_tls::CryptoProvider;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::{mpsc, Notify};
 
 /// The fields that frame or route a message, which the transport writes or
 /// leaves out itself and a request may not name (compared in lower case).
@@ -74,7 +88,73 @@ pub const TRANSPORT_FIELDS: [&str; 7] = [
 const HEAD_BUFFER_FLOOR: usize = 8192;
 
 /// A request as hyper sends it.
-type Outgoing = Request<Full<Bytes>>;
+type Outgoing = Request<Sending>;
+
+/// The body of a request as hyper sends it: the request's own, or the pieces a
+/// [`Pump`] brings of one that is streamed, of which `left` bytes are to come.
+enum Sending {
+    Whole(Full<Bytes>),
+    Streamed {
+        left: u64,
+        pieces: mpsc::Receiver<Bytes>,
+    },
+}
+
+impl Body for Sending {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        match self.get_mut() {
+            Sending::Whole(whole) => Pin::new(whole).poll_frame(cx),
+            // Pieces that end before the length the head said have hyper end the
+            // connection rather than the message.
+            Sending::Streamed { left, pieces } => pieces.poll_recv(cx).map(|piece| {
+                piece.map(|piece| {
+                    *left = left.saturating_sub(piece.len() as u64);
+                    Ok(Frame::data(piece))
+                })
+            }),
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        match self {
+            Sending::Whole(whole) => whole.is_end_stream(),
+            Sending::Streamed { left, .. } => *left == 0,
+        }
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        match self {
+            Sending::Whole(whole) => whole.size_hint(),
+            Sending::Streamed { left, .. } => SizeHint::with_exact(*left),
+        }
+    }
+}
+
+/// What brings the pieces of a streamed body to the connection that sends them,
+/// one at a time: the next is read once the connection took the one before.
+struct Pump<'b> {
+    pieces: mpsc::Sender<Bytes>,
+    body: &'b mut dyn RequestBody,
+}
+
+impl Pump<'_> {
+    async fn run(self) -> Result<(), BodyEnded> {
+        while let Some(piece) = self.body.next_piece()? {
+            if self.pieces.send(Bytes::from(piece)).await.is_err() {
+                // The connection wants no more of it: the server answered before it
+                // read the whole, or the connection ended, which the answer tells.
+                break;
+            }
+        }
+        Ok(())
+    }
+}
 
 /// How long each part of an exchange may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,7 +163,8 @@ pub struct Timeouts {
     pub connect: Duration,
     /// The TLS handshake of an `https` exchange.
     pub tls: Duration,
-    /// From the request being sent to the response's head being read.
+    /// From the last byte of the request being handed to the connection to the
+    /// response's head being read.
     pub header: Duration,
     /// The whole exchange from its first connection to the end of the body.
     /// The policy resolves a name before it, on the resolver's own bound.
@@ -215,7 +296,11 @@ impl NetworkTransport {
 
     /// The destination the policy admits for `request`, and the request as it
     /// is sent there; nothing is opened yet.
-    fn judge(&self, request: &HttpRequest) -> Result<(Destination, Outgoing), TransportFailure> {
+    fn judge(
+        &self,
+        request: &HttpRequest,
+        body: Sending,
+    ) -> Result<(Destination, Outgoing), TransportFailure> {
         // The operation accepted the URL as an absolute http or https one with
         // a host; one hyper cannot read (a character outside ASCII) is not sent.
         let uri: Uri = request.url.parse().map_err(|_| TransportFailure::Network)?;
@@ -243,7 +328,7 @@ impl NetworkTransport {
             Some(written) => format!("{host}:{}", written.as_str()),
             None => host.to_string(),
         };
-        let outgoing = outgoing(request, &uri, &host_field)?;
+        let outgoing = outgoing(request, &uri, &host_field, body)?;
         Ok((destination, outgoing))
     }
 
@@ -252,13 +337,15 @@ impl NetworkTransport {
         &self,
         destination: Destination,
         outgoing: Outgoing,
+        pump: Option<Pump<'_>>,
+        into: Option<&mut dyn ResponseBody>,
     ) -> Result<HttpResponse, TransportFailure> {
         let tcp = match &self.settings.proxy {
             None => self.connect(&destination).await?,
             Some(proxy) => self.tunnel_through(proxy, &destination).await?,
         };
         match destination.scheme {
-            Scheme::Http => self.exchange_on(tcp, outgoing).await,
+            Scheme::Http => self.exchange_on(tcp, outgoing, pump, into).await,
             Scheme::Https => {
                 let name = ServerName::try_from(destination.host.clone())
                     .map_err(|_| TransportFailure::Network)?;
@@ -268,7 +355,7 @@ impl NetworkTransport {
                         .await
                         .map_err(|_| TransportFailure::Network)?
                         .map_err(|_| TransportFailure::Network)?;
-                self.exchange_on(stream, outgoing).await
+                self.exchange_on(stream, outgoing, pump, into).await
             }
         }
     }
@@ -316,11 +403,18 @@ impl NetworkTransport {
         Err(TransportFailure::Network)
     }
 
-    /// Send `outgoing` on `io` and read the whole response, within the bounds.
+    /// Send `outgoing` on `io`, its body brought by `pump` where it is streamed, and
+    /// read the whole response, within the bounds or `into` what holds it to its
+    /// own.
+    ///
+    /// The response is read while the body is still sent: a server may answer
+    /// before it has read a body it does not want.
     async fn exchange_on<S>(
         &self,
         io: S,
         outgoing: Outgoing,
+        pump: Option<Pump<'_>>,
+        into: Option<&mut dyn ResponseBody>,
     ) -> Result<HttpResponse, TransportFailure>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -338,17 +432,52 @@ impl NetworkTransport {
             .ready()
             .await
             .map_err(|_| TransportFailure::Network)?;
-        let response =
-            tokio::time::timeout(self.settings.timeouts.header, sender.send_request(outgoing))
-                .await
-                .map_err(|_| TransportFailure::Network)?
-                .map_err(|why| {
+        let sent = Notify::new();
+        let pumping = async {
+            let pumped = match pump {
+                Some(pump) => pump.run().await,
+                None => Ok(()),
+            };
+            sent.notify_one();
+            pumped
+        };
+        let answering = async {
+            let late = async {
+                sent.notified().await;
+                tokio::time::sleep(self.settings.timeouts.header).await;
+            };
+            let response = tokio::select! {
+                response = sender.send_request(outgoing) => response.map_err(|why| {
                     if why.is_parse_too_large() {
                         TransportFailure::ResponseTooLarge
                     } else {
                         TransportFailure::Network
                     }
-                })?;
+                })?,
+                () = late => return Err(TransportFailure::Network),
+            };
+            self.read(response, into).await
+        };
+        tokio::pin!(pumping, answering);
+        let mut pumped = false;
+        loop {
+            tokio::select! {
+                ended = &mut pumping, if !pumped => {
+                    ended.map_err(|BodyEnded| TransportFailure::Network)?;
+                    pumped = true;
+                }
+                answer = &mut answering => return answer,
+            }
+        }
+    }
+
+    /// The response as it is answered, its body read whole within the bound of the
+    /// settings, or handed on piece by piece `into` what holds it to another.
+    async fn read(
+        &self,
+        response: hyper::Response<hyper::body::Incoming>,
+        into: Option<&mut dyn ResponseBody>,
+    ) -> Result<HttpResponse, TransportFailure> {
         let status = response.status().as_u16();
         let mut headers: Vec<(String, String)> = response
             .headers()
@@ -362,18 +491,30 @@ impl NetworkTransport {
             .collect();
         // Stable, so the values of one name keep the order received.
         headers.sort_by(|a, b| a.0.cmp(&b.0));
-        let body = Limited::new(response.into_body(), self.settings.max_response_bytes)
-            .collect()
-            .await
-            .map_err(|why| {
-                if why.downcast_ref::<LengthLimitError>().is_some() {
-                    TransportFailure::ResponseTooLarge
-                } else {
-                    TransportFailure::Network
+        let mut body = response.into_body();
+        let body = if let Some(into) = into {
+            while let Some(frame) = body.frame().await {
+                let frame = frame.map_err(|_| TransportFailure::Network)?;
+                if let Some(piece) = frame.data_ref() {
+                    into.take(piece)
+                        .map_err(|BodyEnded| TransportFailure::Network)?;
                 }
-            })?
-            .to_bytes()
-            .to_vec();
+            }
+            Vec::new()
+        } else {
+            Limited::new(body, self.settings.max_response_bytes)
+                .collect()
+                .await
+                .map_err(|why| {
+                    if why.downcast_ref::<LengthLimitError>().is_some() {
+                        TransportFailure::ResponseTooLarge
+                    } else {
+                        TransportFailure::Network
+                    }
+                })?
+                .to_bytes()
+                .to_vec()
+        };
         Ok(HttpResponse {
             status,
             headers,
@@ -393,19 +534,50 @@ impl Drop for Driver {
 }
 
 impl Transport for NetworkTransport {
-    fn exchange(
+    fn exchange(&mut self, request: &HttpRequest) -> Answer {
+        self.exchanged(request, None, None)
+    }
+
+    fn exchange_streaming(
         &mut self,
         request: &HttpRequest,
-    ) -> Result<Option<HttpResponse>, TransportFailure> {
+        body: Option<&mut dyn RequestBody>,
+        into: Option<&mut dyn ResponseBody>,
+    ) -> Option<Answer> {
+        Some(self.exchanged(request, body, into))
+    }
+}
+
+impl NetworkTransport {
+    fn exchanged(
+        &self,
+        request: &HttpRequest,
+        body: Option<&mut dyn RequestBody>,
+        into: Option<&mut dyn ResponseBody>,
+    ) -> Answer {
+        let (sending, pump) = match body {
+            None => (
+                Sending::Whole(Full::new(Bytes::from(request.body.clone()))),
+                None,
+            ),
+            Some(body) => {
+                let (to, pieces) = mpsc::channel(1);
+                let left = body.length();
+                (
+                    Sending::Streamed { left, pieces },
+                    Some(Pump { pieces: to, body }),
+                )
+            }
+        };
         // The policy resolves before the exchange's bound starts: the system
         // resolver keeps its own, and a call into it is not interrupted.
-        let (destination, outgoing) = self.judge(request)?;
+        let (destination, outgoing) = self.judge(request, sending)?;
         let total = self.settings.timeouts.total;
         self.runtime
             .as_ref()
             .expect("the runtime is held until the transport is dropped")
             .block_on(async {
-                tokio::time::timeout(total, self.carry(destination, outgoing))
+                tokio::time::timeout(total, self.carry(destination, outgoing, pump, into))
                     .await
                     .unwrap_or(Err(TransportFailure::Network))
             })
@@ -414,11 +586,12 @@ impl Transport for NetworkTransport {
 }
 
 /// The request as hyper sends it: the origin form of the target, `Host`, the
-/// request's own fields, and its body.
+/// request's own fields, and `body`.
 fn outgoing(
     request: &HttpRequest,
     uri: &Uri,
     host_field: &str,
+    body: Sending,
 ) -> Result<Outgoing, TransportFailure> {
     let method =
         Method::from_bytes(request.method.as_bytes()).map_err(|_| TransportFailure::Network)?;
@@ -434,9 +607,7 @@ fn outgoing(
     for (name, value) in &request.headers {
         builder = builder.header(name.as_str(), value.as_str());
     }
-    builder
-        .body(Full::new(Bytes::from(request.body.clone())))
-        .map_err(|_| TransportFailure::Network)
+    builder.body(body).map_err(|_| TransportFailure::Network)
 }
 
 /// Ask the proxy `tcp` is connected to for a tunnel to `target` (`address:port`,
@@ -596,13 +767,14 @@ mod tests {
             body: "payload".to_string(),
         };
         let uri: Uri = request.url.parse().expect("a URL");
-        let sent = outgoing(&request, &uri, "api.example.com:9443").expect("a request");
+        let body = || Sending::Whole(Full::new(Bytes::from("payload")));
+        let sent = outgoing(&request, &uri, "api.example.com:9443", body()).expect("a request");
         assert_eq!(*sent.method(), Method::POST);
         assert_eq!(sent.uri().to_string(), "/items?page=2");
         assert_eq!(sent.headers()[HOST], "api.example.com:9443");
         assert_eq!(sent.headers()["x-trace"], "7");
         let bare: Uri = "https://api.example.com".parse().expect("a URL");
-        let sent = outgoing(&request, &bare, "api.example.com").expect("a request");
+        let sent = outgoing(&request, &bare, "api.example.com", body()).expect("a request");
         assert_eq!(sent.uri().to_string(), "/");
     }
 }

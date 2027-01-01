@@ -37,6 +37,7 @@
 //! it finishes them, and a hash of tens of MiB holds up no other session.
 
 pub mod audit;
+mod blobs;
 mod bounds;
 mod clock;
 pub mod cose;
@@ -60,13 +61,18 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use sce_rust_metrics::{Counter, Histogram, HostFailure, HostOperation, Metrics};
+use sce_rust_runtime::{BlobRef, SessionBlobs};
 
 pub use audit::{AuditStreams, Personal, StreamPolicy};
+pub use blobs::{HostBlobs, BLOB_PUT, BLOB_READ, BLOB_RELEASE};
 pub use bounds::NamedBounds;
 pub use clock::{ClockSource, Reading, ScriptedClock, SystemClock, Zone};
 pub use cose::{CoseKeys, NonceSource, ReservedKeyId, SystemNonces, TrustedKey};
 pub use exchange::{CallIdentity, ExchangePolicy, Exchanged, HTTP_EXCHANGE, RETRY_MAX};
-pub use http::{HttpRequest, HttpResponse, Transport, TransportFailure};
+pub use http::{
+    Answer, BodyEnded, HttpRequest, HttpResponse, RequestBody, ResponseBody, Transport,
+    TransportFailure,
+};
 pub use model::{
     ExhaustiveProvider, GenerateRequest, Generation, ModelProvider, OutcomeClass, ScriptedAnswer,
     ScriptedProvider, ANSWER_MAX_BYTES, TEMPERATURE_MAX_MILLI,
@@ -150,7 +156,7 @@ impl Invocation {
 
 /// Every operation type of the standard host features, in the order the
 /// specification lists them.
-pub const TYPES: [&str; 32] = [
+pub const TYPES: [&str; 35] = [
     "sce-host-clock-now",
     "sce-host-clock-zone",
     "sce-host-kv-get",
@@ -183,6 +189,9 @@ pub const TYPES: [&str; 32] = [
     password::PASSWORD_HASH,
     password::PASSWORD_VERIFY,
     keys::KEY_IMPORT,
+    blobs::BLOB_PUT,
+    blobs::BLOB_READ,
+    blobs::BLOB_RELEASE,
 ];
 
 /// The fields of each request the library marks `sce:sensitivity="secret"`
@@ -228,12 +237,14 @@ pub(crate) enum Asked {
 /// deadline: what an operation that waits within its run reads its bound from
 /// (docs/adr/0150, D6). `tenure` is the holding of the session that makes it,
 /// `None` for a session no lease is held on: what the host keeps for the
-/// invocation is kept in it.
+/// invocation is kept in it. `blobs` are those of the session, `None` for one
+/// whose references pass no door (`sce_rust_runtime::HostInvokeRequest::blobs`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Ask<'a> {
     pub(crate) asked: Asked,
     pub(crate) deadline_ms: Option<u64>,
     pub(crate) tenure: Option<&'a Tenure>,
+    pub(crate) blobs: Option<&'a SessionBlobs>,
 }
 
 impl Ask<'_> {
@@ -242,6 +253,7 @@ impl Ask<'_> {
         asked: Asked::First,
         deadline_ms: None,
         tenure: None,
+        blobs: None,
     };
 }
 
@@ -363,6 +375,10 @@ pub struct ReferenceHost<T: Transport> {
     /// The credentials the deployment configured, by name; an exchange that
     /// names another fails `credential_refused`.
     pub(crate) outbound_credentials: BTreeMap<String, OutboundCredential>,
+    /// The blobs of the store its sessions are kept in, and how much of them one
+    /// session may have (docs/SCE_HOST_FEATURES.md, section 18): a host given none
+    /// serves no operation of them, and streams no body of an exchange.
+    pub(crate) blobs: Option<blobs::Served>,
 }
 
 /// A start the host was given: the operation, the invocation's id, the
@@ -423,6 +439,7 @@ impl<T: Transport> ReferenceHost<T> {
             exchange_policy: None,
             outbound: Arc::new(MemoryStore::new()),
             outbound_credentials: BTreeMap::new(),
+            blobs: None,
         }
     }
 
@@ -682,6 +699,17 @@ impl<T: Transport> ReferenceHost<T> {
         self.exchanges = store;
     }
 
+    /// Serve the operations on blobs, and stream the bodies of exchanges from them
+    /// and into them, over `blobs` from here on (docs/SCE_HOST_FEATURES.md, section
+    /// 18; docs/adr/0150, D2 and D3). Their store is the one its exchanges are kept
+    /// in ([`Self::set_exchange_store`]): a result is kept there with the grant of
+    /// the blob it names, in one write. `blob_bytes` is the most bytes the blobs of
+    /// one session may have together, each counted once: the deployment's number,
+    /// which has no default.
+    pub fn set_blobs(&mut self, blobs: Arc<HostBlobs>, blob_bytes: u64) {
+        self.blobs = Some(blobs::Served::new(blobs, blob_bytes));
+    }
+
     /// Present `credentials` to the servers of `sce-host-http-exchange` from
     /// here on, each by its name, in place of those configured before
     /// (docs/adr/0150, D5). Their secrets are in the outbound credential store
@@ -707,10 +735,15 @@ impl<T: Transport> ReferenceHost<T> {
 
     /// Whether the host serves `operation`: a standard type, and, for
     /// `sce-host-http-exchange`, a host given its policy
-    /// ([`Self::set_exchange_policy`]).
+    /// ([`Self::set_exchange_policy`]), and for an operation on blobs one given
+    /// them ([`Self::set_blobs`]).
     pub fn serves(&self, operation: &str) -> bool {
         TYPES.contains(&operation)
-            && (operation != exchange::HTTP_EXCHANGE || self.exchange_policy.is_some())
+            && match operation {
+                exchange::HTTP_EXCHANGE => self.exchange_policy.is_some(),
+                of_blobs if blobs::OPERATIONS.contains(&of_blobs) => self.blobs.is_some(),
+                _ => true,
+            }
     }
 
     /// Start the operation `operation` of `invocation` with `params`.
@@ -780,6 +813,25 @@ impl<T: Transport> ReferenceHost<T> {
         )
     }
 
+    /// [`Self::start`] for an invocation of a session whose blobs are `blobs`: what
+    /// the engine hands its invoker as `HostInvokeRequest::blobs`.
+    pub fn start_holding(
+        &mut self,
+        operation: &str,
+        invocation: &Invocation,
+        params: &Params,
+        blobs: &SessionBlobs,
+    ) -> Option<Outcome> {
+        let ask = Ask {
+            blobs: Some(blobs),
+            ..Ask::FIRST
+        };
+        Some(
+            self.begin_as(operation, invocation, params, None, ask)?
+                .finish(),
+        )
+    }
+
     /// The exchange of `params`, the fields of a request of
     /// `sce-host-http-exchange`, that the world of a seam makes for `call`, the
     /// call its engine handed it (docs/adr/0243, D1): refused, kept, keyed,
@@ -819,7 +871,12 @@ impl<T: Transport> ReferenceHost<T> {
             sce_rust_runtime::sce_log_info!("{HTTP_EXCHANGE} {id}: fails {code}, injected");
             failure(HTTP_EXCHANGE, code)
         } else {
-            exchange::perform(self, &call.operation(), tenure, &id, params, deadline_ms)
+            let ask = Ask {
+                deadline_ms,
+                tenure,
+                ..Ask::FIRST
+            };
+            exchange::perform(self, &call.operation(), &id, params, ask)
         };
         report_to(self.metrics.as_ref(), HTTP_EXCHANGE, &outcome, began);
         Some(outcome)
@@ -969,6 +1026,9 @@ impl<T: Transport> ReferenceHost<T> {
             of_passwords if password::OPERATIONS.contains(&of_passwords) => {
                 password::refuses(params)
             }
+            of_blobs if blobs::OPERATIONS.contains(&of_blobs) => {
+                blobs::refuses(of_blobs, params, &self.bounds)
+            }
             _ => false,
         };
         if refused {
@@ -1021,7 +1081,7 @@ impl<T: Transport> ReferenceHost<T> {
             ),
             exchange::HTTP_EXCHANGE => {
                 let identity = invocation.identity().into();
-                exchange::perform(self, &identity, ask.tenure, id, params, ask.deadline_ms)
+                exchange::perform(self, &identity, id, params, ask)
             }
             MODEL_GENERATE => model::generate(self, id, params),
             signing_or_sealing if cose::OPERATIONS.contains(&signing_or_sealing) => {
@@ -1035,6 +1095,9 @@ impl<T: Transport> ReferenceHost<T> {
             }
             audit::AUDIT_APPEND => audit::perform(self, invocation, params, acting),
             journal::JOURNAL_READ => journal::perform(self, params),
+            of_blobs if blobs::OPERATIONS.contains(&of_blobs) => {
+                blobs::perform(self, of_blobs, invocation, params, ask)
+            }
             _ => unreachable!("the type was checked against TYPES"),
         })
     }
@@ -1152,6 +1215,9 @@ pub(crate) fn failure(operation: &str, code: &str) -> Outcome {
         }
         password::PASSWORD_HASH => serde_json::json!({ "hash": "" }),
         password::PASSWORD_VERIFY => serde_json::json!({ "valid": false, "rehash": false }),
+        blobs::BLOB_PUT => serde_json::json!({ "blob": blobs::field(&BlobRef::default()) }),
+        blobs::BLOB_READ => serde_json::json!({ "bytes": "" }),
+        blobs::BLOB_RELEASE => serde_json::json!({ "released": false }),
         other => unreachable!("`{other}` is not a standard host operation"),
     };
     let Outcome::Done(text) = record(zero) else {

@@ -62,6 +62,7 @@
       <param name="url" expr="url"/>
       <param name="headers" expr="request_headers"/>
       <param name="body" expr="request_body"/>
+      <param name="response_to_blob" expr="false"/>
       <param name="retry_max" expr="retry_max"/>
       <param name="retry_initial_ms" expr="retry_initial_ms"/>
       <param name="retry_max_ms" expr="retry_max_ms"/>

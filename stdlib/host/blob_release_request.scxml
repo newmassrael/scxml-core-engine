@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/host/blob_release_request.scxml — the request of
+  `sce-host-blob-release` (docs/SCE_HOST_FEATURES.md, section 18; docs/adr/0150,
+  D2): `blob` is a reference the session holds, whose grant is ended.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="blob_release_request"
+       sce:event-name="host.blob.release.request">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="BlobRef"/>
+  <datamodel>
+    <data id="blob" sce:type="record:BlobRef" sce:max-size="blob_named=1073741824" sce:direction="in"/>
+  </datamodel>
+</scxml>

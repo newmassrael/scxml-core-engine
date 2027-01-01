@@ -37,7 +37,7 @@ sce-rust-host-features = { path = "../host-features" }
 # owns, and rustls with the operating system's certificate verifier, on the provider the host
 # passes; no provider feature of rustls is asked for here, and `sce-rust-tls`'s default is the
 # feature `default-provider`.
-tokio = { version = "1", default-features = false, features = ["net", "rt", "time", "io-util"] }
+tokio = { version = "1", default-features = false, features = ["net", "rt", "time", "io-util", "macros", "sync"] }
 # `server` for `hyper::Error::is_parse_too_large` alone, which hyper compiles only beside its server
 # though the kind it reads (a message head past `max_buf_size`) is the client connection's too: the
 # head's bound is told from every other parse error by it. No server is built here.

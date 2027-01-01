@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 //! The named bounds of the records a host judges a request and its answer by
-//! (docs/SCE_HOST_FEATURES.md, sections 5 and 10 to 12; docs/adr/0109, D17;
-//! docs/adr/0150, D1), and of what a network transport reads of a response.
+//! (docs/SCE_HOST_FEATURES.md, sections 5, 10 to 12 and 18; docs/adr/0109,
+//! D17; docs/adr/0150, D1), and of what a network transport reads of a response.
 //!
 //! Each is a bound the library's records name (`bytes[cose_payload=4096]`),
 //! which a build moves with `sce-codegen --limit name=N`. The machine a build
@@ -62,6 +62,14 @@ pub struct NamedBounds {
     /// names it; the build holds `http_response_headers` to at most it, since
     /// the answer's header lines are made from the head (docs/adr/0150, D1).
     pub http_response_head: usize,
+    /// `http_stream_body`: the most bytes of a response's body
+    /// `sce-host-http-exchange` streams into a blob (docs/adr/0150, D1 and D3).
+    pub http_stream_body: usize,
+    /// `blob_put`: the bytes `sce-host-blob-put` keeps as a blob (docs/adr/0150,
+    /// D2).
+    pub blob_put: usize,
+    /// `blob_read`: the most bytes of a blob `sce-host-blob-read` answers.
+    pub blob_read: usize,
 }
 
 impl NamedBounds {
@@ -83,6 +91,9 @@ impl NamedBounds {
         http_response_headers: 4096,
         http_response_body: 16384,
         http_response_head: 65536,
+        http_stream_body: 67_108_864,
+        blob_put: 16384,
+        blob_read: 16384,
     };
 }
 

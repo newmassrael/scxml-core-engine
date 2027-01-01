@@ -101,8 +101,9 @@ fn kv_get(capacity: &str, request: &str, result: &str, param: &str) -> String {
 /// they are read here beside the table's.
 const HANDLE_RECORDS: [&str; 2] = ["handle_end", "handle_end_how"];
 
-/// The documents of `stdlib/host` a document imports by itself and no operation
-/// of the table names: the reference to a blob (docs/adr/0153, D1).
+/// The records of `stdlib/host` a document imports by itself, or a record of the
+/// table holds, and no operation is asked or answered with: the reference to a
+/// blob (docs/adr/0153, D1).
 const RECORDS_OF_NO_TYPE: [&str; 1] = ["blob_ref"];
 
 const REQUEST: &str = "sce:std/host/kv_get_request.scxml";
@@ -126,8 +127,8 @@ fn library_documents() -> BTreeSet<String> {
 /// The enums the records `named` import, by their name under `stdlib/host`
 /// without the extension: the documents beside the records that no type names
 /// and a record of the table reads (docs/adr/0109, step 4 of its order of
-/// work). Each is held to be an enum, since nothing else is a record's to
-/// import.
+/// work). Each import is held to be one, or a record of no type
+/// ([`RECORDS_OF_NO_TYPE`]), since nothing else is a record's to import.
 fn imported_enums(named: &BTreeSet<String>) -> BTreeSet<String> {
     let mut enums = BTreeSet::new();
     for name in named {
@@ -139,6 +140,9 @@ fn imported_enums(named: &BTreeSet<String>) -> BTreeSet<String> {
                 .expect("an imported document has a file name")
                 .to_string_lossy()
                 .into_owned();
+            if RECORDS_OF_NO_TYPE.contains(&stem.as_str()) {
+                continue;
+            }
             let imported =
                 std::fs::read_to_string(repo_root().join(format!("stdlib/host/{stem}.scxml")))
                     .unwrap_or_else(|_| {
@@ -459,7 +463,8 @@ fn run_held(
 /// the field's own type: `(field, type, initial value)`. A field the request
 /// marks secret is given from the field of that name of the record variable
 /// `held`, of the schema [`held_schema`] writes, which marks it: the one
-/// place a secret of a request is read from (docs/adr/0193, D6).
+/// place a secret of a request is read from (docs/adr/0193, D6). A reference to a
+/// blob is given from one that names nothing, of no initial value.
 fn host_operation(
     invoke_type: &str,
     request: &str,
@@ -477,11 +482,29 @@ fn host_operation(
         .collect();
     let secret = secret_fields(request);
     let is_secret = |name: &str| secret.iter().any(|s| s == name);
+    let is_reference = |ty: &str| ty == "record:BlobRef";
+    let empty_reference: String = [
+        ("handle", "''"),
+        ("size", "0"),
+        ("sha256", "''"),
+        ("media_type", "''"),
+        ("name", "''"),
+    ]
+    .iter()
+    .map(|(field, value)| format!("      <sce:set name=\"{field}\" expr=\"{value}\"/>\n"))
+    .collect();
     let mut variables: String = fields
         .iter()
         .filter(|(name, _, _)| !is_secret(name))
         .map(|(name, ty, init)| {
-            format!("    <data id=\"{name}\" sce:type=\"{ty}\" expr=\"{init}\"/>\n")
+            if is_reference(ty) {
+                format!(
+                    "    <data id=\"{name}\" sce:type=\"{ty}\" \
+                     sce:max-size=\"blob_named=1073741824\">\n{empty_reference}    </data>\n"
+                )
+            } else {
+                format!("    <data id=\"{name}\" sce:type=\"{ty}\" expr=\"{init}\"/>\n")
+            }
         })
         .collect();
     let held: String = fields
@@ -490,6 +513,11 @@ fn host_operation(
         .map(|(name, _, init)| format!("      <sce:set name=\"{name}\" expr=\"{init}\"/>\n"))
         .collect();
     let mut imports = imports;
+    if fields.iter().any(|(_, ty, _)| is_reference(ty)) {
+        imports.push_str(
+            "  <sce:import kind=\"event-schema\" src=\"sce:std/host/blob_ref.scxml\" as=\"BlobRef\"/>\n",
+        );
+    }
     if !held.is_empty() {
         imports.push_str("  <sce:import kind=\"event-schema\" src=\"held.scxml\" as=\"Held\"/>\n");
         variables.push_str(&format!(
@@ -1693,9 +1721,92 @@ fn an_http_exchange_is_served_on_rust_and_refused_elsewhere() {
             ("retry_multiplier_milli", "uint16", "2000"),
             ("idempotent", "bool", "true"),
             ("credential", "string[64]", "'orders'"),
+            ("response_to_blob", "bool", "false"),
         ],
     )];
     held_to(&["rust"], &operations);
+}
+
+/// A reference to a blob as a variable of the most bytes the requests that take
+/// one name.
+const BLOB: (&str, &str, &str) = ("blob", "record:BlobRef", "");
+
+/// docs/adr/0150, D2 and D3: the operations on the blobs of a session, and an
+/// exchange whose body is one and whose response is streamed into one, are
+/// served on Rust, whose store keeps them, and a build for every other emitting
+/// lane refuses a machine that runs one by name,
+/// `codegen/standard-host-type-not-served`, naming Rust alone. The bytes a
+/// machine hands over and those it is answered are at the bounds the library
+/// writes.
+#[test]
+fn blobs_are_served_on_rust_and_refused_elsewhere() {
+    let none: Vec<(&str, &str)> = Vec::new();
+    let operations = [
+        (
+            "sce-host-blob-put",
+            "blob_put_request",
+            "blob_put_result",
+            none.clone(),
+            vec![
+                ("bytes", "bytes[16384]", "''"),
+                ("media_type", "string[255]", "'image/png'"),
+                ("name", "string[255]", "''"),
+            ],
+        ),
+        (
+            "sce-host-blob-read",
+            "blob_read_request",
+            "blob_read_result",
+            none.clone(),
+            vec![
+                BLOB,
+                ("offset", "uint64", "0"),
+                ("length", "uint32", "16384"),
+            ],
+        ),
+        (
+            "sce-host-blob-release",
+            "blob_release_request",
+            "blob_release_result",
+            none.clone(),
+            vec![BLOB],
+        ),
+        (
+            "sce-host-http-exchange",
+            "http_exchange_request",
+            "http_exchange_result",
+            none,
+            vec![
+                ("method", "string[8]", "'POST'"),
+                ("url", "string[2048]", "'https://api.example.com/photos'"),
+                ("headers", "string[2048]", "''"),
+                ("body", "string[16384]", "''"),
+                ("body_blob", "record:BlobRef", ""),
+                ("response_to_blob", "bool", "true"),
+                ("retry_max", "uint8", "0"),
+                ("retry_initial_ms", "uint32", "0"),
+                ("retry_max_ms", "uint32", "0"),
+                ("retry_multiplier_milli", "uint16", "1000"),
+                ("idempotent", "bool", "true"),
+                ("credential", "string[64]", "''"),
+            ],
+        ),
+    ];
+    held_to(&["rust"], &operations);
+    for (record, spelled) in [
+        ("blob_put_request", r#"sce:type="bytes[blob_put=16384]""#),
+        ("blob_put_result", r#"sce:max-size="blob_put=16384""#),
+        ("blob_read_result", r#"sce:type="bytes[blob_read=16384]""#),
+        (
+            "http_exchange_result",
+            r#"sce:max-size="http_stream_body=67108864""#,
+        ),
+    ] {
+        assert!(
+            library_record(record).contains(spelled),
+            "{record}: {spelled}"
+        );
+    }
 }
 
 /// A probe of `sce-host-http-fetch` ([`host_operation`]), its request given

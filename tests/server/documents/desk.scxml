@@ -58,6 +58,7 @@
       <param name="url" expr="archive"/>
       <param name="headers" expr="''"/>
       <param name="body" expr="filing.note"/>
+      <param name="response_to_blob" expr="false"/>
       <param name="retry_max" expr="0"/>
       <param name="retry_initial_ms" expr="0"/>
       <param name="retry_max_ms" expr="0"/>

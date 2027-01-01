@@ -112,6 +112,9 @@
 - Amended by: ADR 0150 (its amendment of 2026-12-27): section 5, a kept request
   is deleted with the checkpoint that keeps its invocation's end, and kept only
   under the lease its session is held by.
+- Amended by: ADR 0150 (D2 and D3) on the store of ADR 0153 (D9, step 7 of its
+  order of work): section 18, a machine puts, reads and releases a blob;
+  section 5, an exchange streams its body from a blob and its response into one.
 - Amended by: ADR 0150 (D5, step 6 of its order of work): section 5, an
   exchange names a credential the deployment configured, which the host
   presents only to its origins and refreshes, and a document writes no header
@@ -395,7 +398,7 @@ what it saved.
 | Operation | `type` | Request | Result |
 |---|---|---|---|
 | One exchange | `sce-host-http-fetch` | `http_fetch_request`: `method` (8), `url` (`http_url`=2048), `headers` (`http_request_headers`=2048), `body` (`http_request_body`=16384) | `http_fetch_result`: `status` uint16, `headers` string (`http_response_headers`=4096), `body` string (`http_response_body`=16384) |
-| An exchange retried under its invocation's key | `sce-host-http-exchange` | `http_exchange_request`: those of `http_fetch_request`, and `retry_max` uint8, `retry_initial_ms` uint32, `retry_max_ms` uint32, `retry_multiplier_milli` uint16, `idempotent` bool, `credential` (64) | `http_exchange_result`: those of `http_fetch_result`, and `attempts` uint8 |
+| An exchange retried under its invocation's key | `sce-host-http-exchange` | `http_exchange_request`: those of `http_fetch_request`, and `retry_max` uint8, `retry_initial_ms` uint32, `retry_max_ms` uint32, `retry_multiplier_milli` uint16, `idempotent` bool, `credential` (64), `body_blob` a reference to a blob (`blob_named`=1073741824), `response_to_blob` bool | `http_exchange_result`: those of `http_fetch_result`, and `attempts` uint8, `body_blob` a reference to a blob (`http_stream_body`=67108864) |
 
 Failure codes: `network` (no response was received: name resolution, connection,
 TLS, a timeout, or the connection ended), `response_too_large` (the headers or the
@@ -433,7 +436,9 @@ and refuses a machine that breaks one (`codegen/standard-host-bound-relation`,
 naming the `--limit` that repairs it): `http_response_headers` is at most
 `http_response_head`, since the header lines are made from the head; and
 `http_response_body` is at most `http_stream_body`, which is at most 2^30, the
-largest blob (docs/adr/0153, D7).
+largest blob (docs/adr/0153, D7). An exchange names two more: `blob_named`, of
+every request record that names a blob, and `http_stream_body` itself, of the
+reference its result holds.
 
 Refusal (`invalid_argument`): a `url`, `headers` or `body` past its named bound,
 counted in UTF-8 bytes; a `method` that is not one of `GET`, `HEAD`, `POST`,
@@ -534,6 +539,21 @@ transient outcome is sent again. It is served on Rust (section 7).
   kept under one key; the write that takes the session past the entry, or
   removes it, deletes the request (docs/SCE_SERVER_DEPLOY.md, section 3).
 
+- **A body streamed from a blob and into one** (docs/adr/0150, D3; section 18).
+  A `body_blob` that names a blob is the request's body, sent from the store a
+  chunk at a time under a `content-length` of its size, and never with a `body`
+  beside it. The host writes no `content-type`; the document does, from the
+  reference's `media_type` where it wants it. The kept request holds the blob, so
+  every attempt and every repeat sends the bytes the first one named, whatever
+  the session let go of since. With `response_to_blob` true the body of the
+  response, whatever its status, is streamed into a blob `body_blob` of the result
+  names, its `media_type` and `name` empty, and `body` is empty; a response to
+  `HEAD`, which has none, names nothing. A body past `http_stream_body` is
+  `response_too_large`, and one the session has no room for `quota_exceeded`; a
+  body lost on the way is `network`, sent again as any, and nothing of it is kept.
+  The result that names a blob is kept with its grant in one write, and a repeat of
+  the exchange is answered with it, nothing sent: a server asked again could answer
+  other bytes, and the first ones are what the session may have gone on with.
 - **The credential** (docs/adr/0150, D5). `credential` names one the
   deployment configured, empty for none; a document holds the name, never a
   secret. Its kind is one of five: `bearer` (a static token, `Authorization:
@@ -572,8 +592,10 @@ transient outcome is sent again. It is served on Rust (section 7).
   `Authentication-Info` and `Proxy-Authentication-Info`.
 
 Failure codes besides a fetch's: `unavailable` (the store of kept requests or
-the clock could not be read, the key ring made no key, or the process holds the
-session no more, before anything was sent); `credential_refused` (no credential of the name is configured, or the
+the clock could not be read, the key ring made no key, the process holds the
+session no more, or the exchange names a blob and the host has none or its
+transport streams none, before anything was sent); `unknown_blob`, `corrupt` and
+`quota_exceeded` (section 18); `credential_refused` (no credential of the name is configured, or the
 URL's origin is not one it names; nothing was sent); and
 `credential_unavailable` (the credential is not provisioned, or its token
 endpoint refused it, `invalid_grant` among the answers, or did not answer).
@@ -582,7 +604,8 @@ a `retry_multiplier_milli` below 1000; with `retry_max` above 0, a
 `retry_initial_ms` of 0, a `retry_max_ms` below it, or a `POST` or a `PATCH`
 with `idempotent` false; a request with `idempotent` true whose header lines
 write `Idempotency-Key`, which the host writes; a `credential` longer than 64
-bytes; and header lines that write a field a credential carries (above).
+bytes; header lines that write a field a credential carries (above); and a
+`body_blob` that names a blob beside a `body` that is not empty.
 
 **Destination policy** (docs/adr/0109, D4). A transport that reaches the network
 for a server, where the URL a document fetches may come from a client, is built
@@ -702,7 +725,7 @@ records which fields left with each call.
   `<invoke>`, naming the type, the lane and the lanes that serve it; a child the
   document carries is held to the same lane. Every type of sections 2 to 6 is
   served on every lane, but for `sce-host-http-exchange` of section 5, which
-  is served on Rust (docs/adr/0150, D7); the types of sections 10 to 15 are
+  is served on Rust (docs/adr/0150, D7), as the operations of section 18 are; the types of sections 10 to 15 are
   served on Rust and C++ (docs/adr/0109, D0), but for the import of a key of
   section 13, which is served on Rust (docs/adr/0193, D7), as those of
   sections 16 and 17 are (docs/adr/0114, D5; docs/adr/0183, D1).
@@ -2012,3 +2035,38 @@ document imports it as any event schema:
 - **Served on Rust** (D9). `generate`, `check` and `lower` for any other lane
   refuse a document whose types reach the record, at any depth, as
   `codegen/standard-host-type-not-served` on the `<sce:import>`.
+
+### The operations on blobs
+
+| Operation | `type` | Request | Result |
+|---|---|---|---|
+| Keep bytes | `sce-host-blob-put` | `blob_put_request`: `bytes` (`blob_put`=16384), `media_type` (255), `name` (255) | `blob_put_result`: `blob` a reference (`blob_put`=16384) |
+| Read a range | `sce-host-blob-read` | `blob_read_request`: `blob` a reference (`blob_named`=1073741824), `offset` uint64, `length` uint32 | `blob_read_result`: `bytes` (`blob_read`=16384) |
+| Let go | `sce-host-blob-release` | `blob_release_request`: `blob` a reference (`blob_named`=1073741824) | `blob_release_result`: `released` bool |
+
+Failure codes: `unavailable` (the store or the clock could not be read, or the
+process holds the session no more) for all three, as for a session whose engine
+passes references through no door; `unknown_blob` (the reference names nothing, or
+no blob the session has) for a read and a release; `corrupt` (a chunk's bytes are
+not those the blob was made of) for a read; and `quota_exceeded` (the blobs of the
+session would be more bytes than the deployment lets one have, each counted once)
+for a put, which keeps nothing.
+
+Refusal (`invalid_argument`): `bytes`, a `media_type` or a `name` past its bound; a
+`length` past `blob_read`; and a `blob` that is no reference.
+
+- **The session asks by the references it holds.** The engine holds a reference a
+  `<param>` names to the session before the host is asked, so a handle the session
+  was not given starts nothing (`error.execution`). What a completion names the
+  session takes in with the event, and holds from the write that keeps it.
+- **Put** is asked twice and done once: the result is kept with the blob's grant in
+  one write under the invocation's identity (section 1), and a start a restore makes
+  again is answered with it, whatever bytes it hands over.
+- **Read** answers the bytes of `[offset, offset + length)` the blob has, fewer at
+  its end and none past it, which is no failure. Idempotent.
+- **Release** ends the session's hold of the blob with the write that keeps the
+  session's next state. `released` is false where it held none. Two references of
+  one content are one hold, so a document releases a content once no variable
+  names it; a reference left behind reads `unknown_blob`.
+- A host serves them once it is given the blobs of its sessions' store and the most
+  bytes one session may have (Rust `ReferenceHost::set_blobs`).

@@ -8,7 +8,10 @@
   redirect or an error status included, or the failure it came to.
   `headers` and `body` are those of `sce-host-http-fetch`'s result,
   under the same named bounds, `http_response_headers` and
-  `http_response_body` (docs/adr/0150, D1). `attempts` counts every
+  `http_response_body` (docs/adr/0150, D1). `body_blob` names the blob the
+  body was streamed into, for a request that asked for one, `body` then empty,
+  and nothing otherwise; the bound of it, `http_stream_body`, is the most the
+  transport streams. `attempts` counts every
   request the host sent for the operation, a failure's included.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
@@ -17,11 +20,13 @@
        sce:kind="event-schema"
        name="http_exchange_result"
        sce:event-name="host.http.exchange.result">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="BlobRef"/>
   <datamodel>
     <data id="error" sce:type="string[24]" sce:direction="in"/>
     <data id="status" sce:type="uint16" sce:direction="in"/>
     <data id="headers" sce:type="string[http_response_headers=4096]" sce:direction="in"/>
     <data id="body" sce:type="string[http_response_body=16384]" sce:direction="in"/>
+    <data id="body_blob" sce:type="record:BlobRef" sce:max-size="http_stream_body=67108864" sce:direction="in"/>
     <data id="attempts" sce:type="uint8" sce:direction="in"/>
   </datamodel>
 </scxml>

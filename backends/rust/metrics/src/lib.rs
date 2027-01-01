@@ -816,6 +816,9 @@ label_set! {
         PasswordVerify => "sce-host-password-verify",
         KeyImport => "sce-host-key-import",
         HttpExchange => "sce-host-http-exchange",
+        BlobPut => "sce-host-blob-put",
+        BlobRead => "sce-host-blob-read",
+        BlobRelease => "sce-host-blob-release",
     }
 }
 
@@ -852,6 +855,8 @@ label_set! {
         InvalidArgument => "invalid_argument",
         CredentialRefused => "credential_refused",
         CredentialUnavailable => "credential_unavailable",
+        UnknownBlob => "unknown_blob",
+        Corrupt => "corrupt",
         Other => "other",
     }
 }

@@ -1799,7 +1799,7 @@ impl StaticScope {
             .map(|v| crate::forge::static_enum::present_value_path(&v.id))
             .collect();
         // The bounds of the transport the host serves an operation of the
-        // machine over, which no record names (docs/adr/0150, D1).
+        // machine over, whether or not a record names them (docs/adr/0150, D1).
         let transport_bounds = crate::forge::standard_host::transport_bounds_of(
             crate::forge::standard_host::types_used_by(model)
                 .iter()

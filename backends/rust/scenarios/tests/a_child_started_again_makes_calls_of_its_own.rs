@@ -140,6 +140,8 @@ fn the_second_start_of_a_child_posts_its_own_body_under_a_key_of_its_own() {
     for body in ["one pizza", "two pizzas"] {
         let request = serde_json::json!({
             "method": "", "url": "", "headers": "", "body": body, "retry_max": 0,
+            "body_blob": {"handle": "", "size": 0, "sha256": "", "media_type": "", "name": ""},
+            "response_to_blob": false,
             "retry_initial_ms": 0, "retry_max_ms": 0, "retry_multiplier_milli": 0,
             "idempotent": true, "credential": "",
         });

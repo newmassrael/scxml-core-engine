@@ -14,14 +14,15 @@
 //! children that have any.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::{records_held, starts_child, SavedHeldStep};
 use crate::forge::blob_ref::BLOB_REF_DOCUMENT;
-use crate::forge::standard_host::host_invokes;
+use crate::forge::standard_host::{self, host_invokes};
 use crate::forge::typed_invoke::completion_of;
 use crate::forge::value_path::{statechart_scope, variable_place};
 use crate::forge::value_type::{TypeScope, ValueType};
-use crate::model::{Datamodel, SCXMLModel};
+use crate::model::{Datamodel, SCXMLModel, UnsupportedInvokeInfo};
 
 /// The places of a machine's own variables and events and of what it asks a host, each
 /// by name.
@@ -34,9 +35,9 @@ pub struct StaticBlobPlaces {
     /// sends, which waits in its state where the send is delayed. What a host
     /// completes a typed invocation with is the event `done.invoke.<id>`'s.
     pub events: Vec<StaticBlobPlace>,
-    /// Each place below the request of a typed host-run `<invoke>`, by its `type`,
-    /// the first step its `<param>`, ordered by both: what the state keeps while the
-    /// invocation runs.
+    /// Each place below a `<param>` of a typed host-run `<invoke>`, by its `type`, the
+    /// first step the name of the `<param>`, ordered by both: what the state keeps
+    /// while the invocation runs.
     pub requests: Vec<StaticBlobPlace>,
 }
 
@@ -88,20 +89,31 @@ fn own(model: &SCXMLModel) -> StaticBlobPlaces {
         .filter_map(|var| Some((var.id.as_str(), variable_place(var)?.ty)))
         .flat_map(|(id, ty)| below(id, &ty, &scope))
         .collect();
-    // By the event, so that an event two aliases name is listed once.
+    // By the event, so that an event two aliases name is listed once. The library's
+    // record of a host operation is the data of an event only in a document that
+    // names the event.
     let mut events: BTreeMap<String, &str> = model
         .imported_records
         .iter()
+        .filter(|(alias, schema)| {
+            !is_operation_record(model, alias) || model.events.contains(&schema.event_name)
+        })
         .map(|(alias, schema)| (schema.event_name.clone(), alias.as_str()))
         .collect();
     // Two invocations of one type may ask with two records, as one whose schema the
-    // document names does.
-    let mut requests: BTreeSet<(&str, &str)> = BTreeSet::new();
+    // document names does. A field no `<param>` supplies names nothing.
+    let mut requests: BTreeSet<(&str, &str, &str)> = BTreeSet::new();
     for info in host_invokes(model) {
         if model.imported_records.contains_key(info.request_record()) {
-            requests.insert((&info.invoke_type, info.request_record()));
+            requests.extend(info.base.params.iter().map(|param| {
+                (
+                    info.invoke_type.as_str(),
+                    info.request_record(),
+                    param.name.as_str(),
+                )
+            }));
         }
-        if model.imported_records.contains_key(info.result_record()) {
+        if model.imported_records.contains_key(info.result_record()) && answers_with_blobs(info) {
             events.insert(completion_of(&info.base.invoke_id), info.result_record());
         }
     }
@@ -116,12 +128,13 @@ fn own(model: &SCXMLModel) -> StaticBlobPlaces {
         .flat_map(|(event, alias)| below_record(event, alias))
         .collect();
     let mut asked: Vec<StaticBlobPlace> = Vec::new();
-    for place in requests
-        .into_iter()
-        .flat_map(|(invoke_type, alias)| below_record(invoke_type, alias))
-    {
-        if !asked.contains(&place) {
-            asked.push(place);
+    for (invoke_type, alias, param) in requests {
+        for place in below_record(invoke_type, alias) {
+            let of_param =
+                matches!(place.path.first(), Some(SavedHeldStep::Field { id }) if id == param);
+            if of_param && !asked.contains(&place) {
+                asked.push(place);
+            }
         }
     }
     StaticBlobPlaces {
@@ -129,6 +142,31 @@ fn own(model: &SCXMLModel) -> StaticBlobPlaces {
         events,
         requests: asked,
     }
+}
+
+/// Whether the record `model` imports as `alias` is the library's of a standard host
+/// operation, its request or its result.
+fn is_operation_record(model: &SCXMLModel, alias: &str) -> bool {
+    let Some(import) = model.forge_imports.iter().find(|i| i.alias == alias) else {
+        return false;
+    };
+    let identity = crate::forge::stdlib::identity(Path::new(&import.src));
+    standard_host::TYPES.iter().any(|operation| {
+        operation
+            .request
+            .into_iter()
+            .chain(Some(operation.result))
+            .any(|record| standard_host::document(record) == identity)
+    })
+}
+
+/// Whether the host may complete the invocation `info` with a blob: not where it is
+/// an exchange whose document says in writing that its answer is none.
+fn answers_with_blobs(info: &UnsupportedInvokeInfo) -> bool {
+    info.invoke_type != standard_host::HTTP_EXCHANGE
+        || !info.base.params.iter().any(|param| {
+            param.name == standard_host::RESPONSE_TO_BLOB && param.expr.trim() == "false"
+        })
 }
 
 /// Each place a reference stands in below a value of `ty` that `of` names.

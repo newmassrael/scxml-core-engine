@@ -341,25 +341,35 @@ impl<S: BlobStore> Blobs<S> {
         now_ms: u64,
     ) -> Result<Reference, BlobError> {
         let held = self.reference(from, handle, now_ms)?;
-        let given = Reference {
-            handle: self.handle(to, &held.sha256),
-            ..held
-        };
+        // Of a blob that is unknown now, the sender's grant ended since it was read, and was the last.
+        let handle = self.give(&held.sha256, to, by, now_ms)?;
+        Ok(Reference { handle, ..held })
+    }
+
+    /// Give `to` the blob of `address`, and answer its handle; [`BlobError::Unknown`] where the store
+    /// keeps none. An address proves nothing: this is for a caller that knows by other means that the
+    /// blob is `to`'s to have.
+    pub fn give(
+        &self,
+        address: &Address,
+        to: Holder<'_>,
+        by: Option<Actor<'_>>,
+        now_ms: u64,
+    ) -> Result<String, BlobError> {
+        let handle = self.handle(to, address);
         let grant = Grant {
             holder: to,
-            handle: &given.handle,
+            handle: &handle,
             until_ms: self.leases.grant_until(to.kind, now_ms),
             by,
             sealed: &[],
         };
-        let address = &given.sha256;
         if self
             .store
             .change_grants(&[GrantChange::Give { address, grant }])?
         {
-            Ok(given)
+            Ok(handle)
         } else {
-            // The sender's grant, and the last of the blob, ended since it was read.
             Err(BlobError::Unknown)
         }
     }

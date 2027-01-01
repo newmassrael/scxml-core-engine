@@ -172,6 +172,13 @@ pub const KEY_IMPORT_REFERENCE_HOSTS: &[HostLane] = &[HostLane::Generated(Langua
 /// build for it refuses a machine that runs an exchange by name.
 pub const HTTP_EXCHANGE_REFERENCE_HOSTS: &[HostLane] = &[HostLane::Generated(Language::Rust)];
 
+/// The type of that exchange.
+pub const HTTP_EXCHANGE: &str = "sce-host-http-exchange";
+
+/// The field of its request that has the body of the response streamed into a
+/// blob (docs/adr/0150, D3).
+pub const RESPONSE_TO_BLOB: &str = "response_to_blob";
+
 /// The directory of the standard library the records live in.
 const LIBRARY_DIRECTORY: &str = "sce:std/host/";
 
@@ -183,8 +190,10 @@ const LIBRARY_DIRECTORY: &str = "sce:std/host/";
 /// digests, keys, credentials and the audit log Rust and C++
 /// ([`COSE_REFERENCE_HOSTS`]), a password's hash and verification Rust
 /// ([`PASSWORD_REFERENCE_HOSTS`]), a key's import Rust
-/// ([`KEY_IMPORT_REFERENCE_HOSTS`]), and an outbound HTTP exchange retried
-/// under its invocation's key Rust ([`HTTP_EXCHANGE_REFERENCE_HOSTS`]).
+/// ([`KEY_IMPORT_REFERENCE_HOSTS`]), an outbound HTTP exchange retried under
+/// its invocation's key Rust ([`HTTP_EXCHANGE_REFERENCE_HOSTS`]), and the blobs of
+/// a session the lanes that hold a reference to one
+/// ([`crate::forge::blob_ref::BLOB_LANES`]).
 pub const TYPES: &[StandardHostType] = &[
     StandardHostType {
         invoke_type: "sce-host-clock-now",
@@ -404,11 +413,32 @@ pub const TYPES: &[StandardHostType] = &[
         by_key_ring: true,
     },
     StandardHostType {
-        invoke_type: "sce-host-http-exchange",
+        invoke_type: HTTP_EXCHANGE,
         request: Some("http_exchange_request"),
         result: "http_exchange_result",
         served_by: HTTP_EXCHANGE_REFERENCE_HOSTS,
         by_key_ring: true,
+    },
+    StandardHostType {
+        invoke_type: "sce-host-blob-put",
+        request: Some("blob_put_request"),
+        result: "blob_put_result",
+        served_by: crate::forge::blob_ref::BLOB_LANES,
+        by_key_ring: false,
+    },
+    StandardHostType {
+        invoke_type: "sce-host-blob-read",
+        request: Some("blob_read_request"),
+        result: "blob_read_result",
+        served_by: crate::forge::blob_ref::BLOB_LANES,
+        by_key_ring: false,
+    },
+    StandardHostType {
+        invoke_type: "sce-host-blob-release",
+        request: Some("blob_release_request"),
+        result: "blob_release_result",
+        served_by: crate::forge::blob_ref::BLOB_LANES,
+        by_key_ring: false,
     },
 ];
 
@@ -555,9 +585,9 @@ impl BoundRelation {
     }
 }
 
-/// A named bound an operation is served at that no record of the library
-/// writes: what a host's network transport reads of a response
-/// (docs/adr/0150, D1). A machine that runs one of [`TransportBound::operations`]
+/// A named bound of what a host's network transport reads of a response
+/// (docs/adr/0150, D1), whether or not a record of the operation writes it too,
+/// as an exchange's result writes the bound of a body streamed into a blob. A machine that runs one of [`TransportBound::operations`]
 /// declares it among its bounds, at the number the build resolves for it, so
 /// the host it runs beside builds its transport at that number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -583,12 +613,12 @@ pub const TRANSPORT_BOUNDS: &[TransportBound] = &[
     TransportBound {
         name: "http_response_head",
         library: 65536,
-        operations: &["sce-host-http-fetch", "sce-host-http-exchange"],
+        operations: &["sce-host-http-fetch", HTTP_EXCHANGE],
     },
     TransportBound {
         name: "http_stream_body",
         library: 67_108_864,
-        operations: &["sce-host-http-fetch", "sce-host-http-exchange"],
+        operations: &["sce-host-http-fetch", HTTP_EXCHANGE],
     },
 ];
 
@@ -660,7 +690,7 @@ pub const BOUND_RELATIONS: &[BoundRelation] = &[
         ceiling: None,
         reason: "the header lines of a response are made from its head, which the transport \
                  reads whole",
-        operations: &["sce-host-http-fetch", "sce-host-http-exchange"],
+        operations: &["sce-host-http-fetch", HTTP_EXCHANGE],
     },
     BoundRelation {
         content: "http_response_body",
@@ -669,7 +699,7 @@ pub const BOUND_RELATIONS: &[BoundRelation] = &[
         ceiling: Some(BLOB_MAX_BYTES),
         reason: "a body read into a record is read by the transport that streams one, and \
                  no more than the largest blob is streamed",
-        operations: &["sce-host-http-fetch", "sce-host-http-exchange"],
+        operations: &["sce-host-http-fetch", HTTP_EXCHANGE],
     },
 ];
 

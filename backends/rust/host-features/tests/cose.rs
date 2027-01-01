@@ -647,6 +647,9 @@ fn a_host_given_no_bounds_holds_the_librarys_numbers() {
             http_response_headers: 4096,
             http_response_body: 16384,
             http_response_head: 65536,
+            http_stream_body: 67_108_864,
+            blob_put: 16384,
+            blob_read: 16384,
         }
     );
     assert_eq!(NamedBounds::default(), NamedBounds::LIBRARY);

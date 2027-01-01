@@ -1532,7 +1532,7 @@ struct ModuleContext {
 /// The named bounds a reference host serves its operations at, in the order of
 /// `sce_rust_host_features::NamedBounds`, whose fields the root writes each of: a bound added there
 /// and not here is a root that does not compile.
-const BOUNDS: [&str; 15] = [
+const BOUNDS: [&str; 18] = [
     "cose_payload",
     "cose_signed",
     "cose_plaintext",
@@ -1548,6 +1548,9 @@ const BOUNDS: [&str; 15] = [
     "http_response_headers",
     "http_response_body",
     "http_response_head",
+    "http_stream_body",
+    "blob_put",
+    "blob_read",
 ];
 
 /// The template of the root.

@@ -9,8 +9,8 @@ use std::mem::MaybeUninit;
 use std::sync::Arc;
 
 use sce_rust_host_features::{
-    serve_under, HttpRequest, HttpResponse, SeamCallQueue, Shared, Tenure, Transport,
-    TransportFailure,
+    serve_under, Answer, HttpRequest, RequestBody, ResponseBody, SeamCallQueue, Shared, Tenure,
+    Transport, TransportFailure,
 };
 use sce_rust_host_http::NetworkTransport;
 use sce_rust_mesh::served::SessionHost;
@@ -28,13 +28,22 @@ pub(crate) enum Reach {
 }
 
 impl Transport for Reach {
-    fn exchange(
-        &mut self,
-        request: &HttpRequest,
-    ) -> Result<Option<HttpResponse>, TransportFailure> {
+    fn exchange(&mut self, request: &HttpRequest) -> Answer {
         match self {
             Reach::Nowhere => Err(TransportFailure::DestinationRefused),
             Reach::Network(network) => network.exchange(request),
+        }
+    }
+
+    fn exchange_streaming(
+        &mut self,
+        request: &HttpRequest,
+        body: Option<&mut dyn RequestBody>,
+        into: Option<&mut dyn ResponseBody>,
+    ) -> Option<Answer> {
+        match self {
+            Reach::Nowhere => Some(Err(TransportFailure::DestinationRefused)),
+            Reach::Network(network) => network.exchange_streaming(request, body, into),
         }
     }
 }

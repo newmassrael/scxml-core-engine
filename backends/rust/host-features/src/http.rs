@@ -26,7 +26,8 @@ pub struct HttpRequest {
     pub body: String,
 }
 
-/// What a transport answers: the response as it came.
+/// What a transport answers: the response as it came, its `body` empty where it
+/// was streamed ([`Transport::exchange_streaming`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status: u16,
@@ -61,11 +62,50 @@ impl TransportFailure {
     }
 }
 
-/// Carries one exchange. `Ok(None)` is a transport that has not answered: the
-/// host holds the exchange until it is cancelled.
+/// What a transport answers an exchange: `Ok(None)` when it has not answered,
+/// and the host holds the exchange until it is cancelled.
+pub type Answer = Result<Option<HttpResponse>, TransportFailure>;
+
+/// A body that ended before its end: whoever gave or took it holds why, and the
+/// transport ends the exchange.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyEnded;
+
+/// The body of a request a transport streams, a piece at a time.
+pub trait RequestBody {
+    /// How many bytes it has, which the request says in its head.
+    fn length(&self) -> u64;
+
+    /// The next bytes of it, or `None` after the last.
+    fn next_piece(&mut self) -> Result<Option<Vec<u8>>, BodyEnded>;
+}
+
+/// Where a transport streams the body of a response, a piece at a time.
+pub trait ResponseBody {
+    /// Take the next bytes of it.
+    fn take(&mut self, piece: &[u8]) -> Result<(), BodyEnded>;
+}
+
+/// Carries one exchange.
 pub trait Transport {
-    fn exchange(&mut self, request: &HttpRequest)
-        -> Result<Option<HttpResponse>, TransportFailure>;
+    fn exchange(&mut self, request: &HttpRequest) -> Answer;
+
+    /// [`Self::exchange`] with a body streamed from `body` in place of the
+    /// request's own, which is empty, or into `into` in place of the response's,
+    /// or both, holding no more of either than one piece. `into` holds the body to
+    /// its bound, and the transport to none. What ended an exchange whose body
+    /// [ended](BodyEnded) is the body's to say, whatever is answered.
+    ///
+    /// `None` for a transport that streams none, having sent nothing.
+    fn exchange_streaming(
+        &mut self,
+        request: &HttpRequest,
+        body: Option<&mut dyn RequestBody>,
+        into: Option<&mut dyn ResponseBody>,
+    ) -> Option<Answer> {
+        let _ = (request, body, into);
+        None
+    }
 }
 
 /// An RFC 9110 token: what a header name is made of.

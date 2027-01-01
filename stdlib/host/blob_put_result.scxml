@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/host/blob_put_result.scxml — the answer of `sce-host-blob-put`
+  (docs/SCE_HOST_FEATURES.md, section 18; docs/adr/0150, D2). `blob` is the
+  reference to what was kept, and names nothing where `error` is a failure.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="blob_put_result"
+       sce:event-name="host.blob.put.result">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="BlobRef"/>
+  <datamodel>
+    <data id="error" sce:type="string[24]" sce:direction="in"/>
+    <data id="blob" sce:type="record:BlobRef" sce:max-size="blob_put=16384" sce:direction="in"/>
+  </datamodel>
+</scxml>

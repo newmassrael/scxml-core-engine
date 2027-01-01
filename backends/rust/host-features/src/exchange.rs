@@ -48,23 +48,34 @@
 //!   `Authorization`, `Proxy-Authorization` or `Cookie` itself, nor the field
 //!   of the `header` credential it names, and the result leaves out
 //!   `Set-Cookie`, `Authentication-Info` and `Proxy-Authentication-Info`.
+//! - **A body past a record is a blob** (docs/adr/0150, D3; docs/adr/0153): a
+//!   request's is streamed from the store, and a response's into it, at most one
+//!   chunk of either held at a time. The kept request holds the blob it names
+//!   and the kept result the one it made, so a start under an identity that has
+//!   a kept result is answered with it, whatever a server would say now. Each
+//!   attempt streams anew: what an attempt made that is sent again is no blob.
 
 use std::collections::BTreeMap;
 
 use sce_rust_crypto::idempotency::{idempotency_key, operation_of, IDEMPOTENCY_KEY_FIELD};
 use sce_rust_mesh::generated::retry_jittered::retry_jittered;
 use sce_rust_mesh::generated::retry_next_backoff::retry_next_backoff;
-use sce_rust_session_store::{Keeping, KeptIdentity, KeptRequest, OperationIdentity, Tenure};
-use serde_json::json;
+use sce_rust_runtime::BlobRef;
+use sce_rust_session_store::blob::{address_named, CollectedBlob};
+use sce_rust_session_store::values::Address;
+use sce_rust_session_store::{Failure, Keeping, KeptIdentity, KeptRequest, OperationIdentity};
+use serde_json::{json, Value};
 use zeroize::Zeroize;
 
+use crate::blobs::{self, InHand, Sink, Source, TimedSink, UNAVAILABLE, UNKNOWN_BLOB};
 use crate::http::{
-    acceptable, answered, header_lines, HttpRequest, HttpResponse, TransportFailure, NOT_IDEMPOTENT,
+    acceptable, answered, header_lines, Answer, HttpRequest, HttpResponse, RequestBody,
+    ResponseBody, TransportFailure, NOT_IDEMPOTENT,
 };
 use crate::outbound::{
     self, OutboundCredential, Secret, CREDENTIAL_NAME_MAX, FIELDS_LEFT_OUT, FIELDS_THE_HOST_WRITES,
 };
-use crate::{record, NamedBounds, Outcome, Params, ReferenceHost, Transport};
+use crate::{record, Ask, NamedBounds, Outcome, Params, ReferenceHost, Transport};
 
 /// The type of an exchange retried under its invocation's key.
 pub const HTTP_EXCHANGE: &str = "sce-host-http-exchange";
@@ -78,11 +89,6 @@ const MULTIPLIER_MIN_MILLI: u16 = 1000;
 /// The failure that does not say nothing changed (docs/SCE_HOST_FEATURES.md,
 /// section 1).
 const OUTCOME_UNKNOWN: &str = "outcome_unknown";
-
-/// The failure of an exchange the host could not keep, or tell from a kept
-/// one, before anything was sent: the store or the clock could not be read,
-/// or the key could not be made.
-const UNAVAILABLE: &str = "unavailable";
 
 /// What the deployment states of the servers its exchanges reach, which a host
 /// that serves [`HTTP_EXCHANGE`] is not made without
@@ -116,6 +122,44 @@ impl ExchangePolicy {
     }
 }
 
+/// The body of a request, as it is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Body {
+    /// The record's own text.
+    Text(String),
+    /// The blob whose bytes have this digest, in lowercase hexadecimal; the empty
+    /// text for a reference that names a handle, which no host may ask by.
+    Blob(String),
+}
+
+impl Body {
+    /// The body as the kept request holds it: a text, or an object that says
+    /// which other it is.
+    fn kept(&self) -> Value {
+        match self {
+            Body::Text(text) => json!(text),
+            Body::Blob(sha256) => json!({ "blob": sha256 }),
+        }
+    }
+
+    /// The body `kept` is, `None` for a value that is none.
+    fn of_kept(kept: &Value) -> Option<Self> {
+        match kept {
+            Value::String(text) => Some(Body::Text(text.clone())),
+            other => Some(Body::Blob(other.get("blob")?.as_str()?.to_string())),
+        }
+    }
+
+    /// The address of the blob it is streamed from; `unknown_blob` for a reference
+    /// that names none.
+    fn streamed(&self) -> Result<Option<Address>, &'static str> {
+        match self {
+            Body::Text(_) => Ok(None),
+            Body::Blob(sha256) => address_named(sha256).map(Some).ok_or(UNKNOWN_BLOB),
+        }
+    }
+}
+
 /// The request an exchange sends, as it is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Request {
@@ -123,43 +167,59 @@ struct Request {
     url: String,
     /// The document's header lines, as it wrote them.
     headers: String,
-    body: String,
+    body: Body,
     /// Whether every attempt carries the invocation's key.
     keyed: bool,
     /// The name of the credential each attempt presents, empty for none: a
     /// name, never a secret.
     credential: String,
+    /// Whether the body of its response is streamed into a blob.
+    response_to_blob: bool,
 }
 
-/// The members of a kept request, in the order the JSON array holds them.
-type KeptMembers = (String, String, String, String, bool, String);
-
 impl Request {
-    /// The bytes the store keeps: the JSON array of its six members.
+    /// The bytes the store keeps: the JSON array of its members in their order,
+    /// the last of them left out where the response is read into the record.
     fn kept(&self) -> Vec<u8> {
-        serde_json::to_vec(&(
-            &self.method,
-            &self.url,
-            &self.headers,
-            &self.body,
-            self.keyed,
-            &self.credential,
-        ))
-        .expect("an array of texts and a boolean is JSON")
+        let mut members = vec![
+            json!(self.method),
+            json!(self.url),
+            json!(self.headers),
+            self.body.kept(),
+            json!(self.keyed),
+            json!(self.credential),
+        ];
+        if self.response_to_blob {
+            members.push(json!(true));
+        }
+        Value::Array(members).to_string().into_bytes()
     }
 
     /// The request `bytes` keep, `None` for bytes that keep none.
     fn of_kept(bytes: &[u8]) -> Option<Self> {
-        let (method, url, headers, body, keyed, credential): KeptMembers =
-            serde_json::from_slice(bytes).ok()?;
+        let members: Vec<Value> = serde_json::from_slice(bytes).ok()?;
+        let (members, response_to_blob) = match members.as_slice() {
+            [first @ .., Value::Bool(into)] if first.len() == 6 => (first, *into),
+            members => (members, false),
+        };
+        let [method, url, headers, body, keyed, credential] = members else {
+            return None;
+        };
+        let text = |member: &Value| member.as_str().map(str::to_string);
         Some(Self {
-            method,
-            url,
-            headers,
-            body,
-            keyed,
-            credential,
+            method: text(method)?,
+            url: text(url)?,
+            headers: text(headers)?,
+            body: Body::of_kept(body)?,
+            keyed: keyed.as_bool()?,
+            credential: text(credential)?,
+            response_to_blob,
         })
+    }
+
+    /// Whether it is sent or answered by way of the store's blobs.
+    fn streams(&self) -> bool {
+        self.response_to_blob || matches!(self.body, Body::Blob(_))
     }
 }
 
@@ -179,7 +239,8 @@ struct Retry {
 /// retry with a first wait of 0 or a longest wait below the first, which no
 /// wait is made from; a `POST` or a `PATCH` sent again without a key, which
 /// a server may apply twice; a keyed request whose document writes the key's
-/// field itself, which the host writes; a credential's name longer than
+/// field itself, which the host writes; a `body_blob` that is no reference, or
+/// one that names a blob beside a `body`; a credential's name longer than
 /// [`CREDENTIAL_NAME_MAX`]; and a header line the host writes for a
 /// credential, whichever the request names (`Authorization`,
 /// `Proxy-Authorization`, `Cookie`, and the field of the `header` credential
@@ -208,17 +269,26 @@ fn arguments(
     if lines.iter().any(|(name, _)| written(name)) {
         return None;
     }
+    let streamed = blobs::reference_in(params, "body_blob")?;
+    let body = match (body, streamed.names_nothing()) {
+        (text, true) => Body::Text(text.to_string()),
+        ("", false) => Body::Blob(streamed.blob().map(|blob| blob.sha256).unwrap_or_default()),
+        (_, false) => return None,
+    };
+    let flag = |name: &str, unsaid: &str| match params.get(name).map_or(unsaid, String::as_str) {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    };
     let retry = Retry {
         max: text("retry_max").parse().ok()?,
         initial_ms: text("retry_initial_ms").parse().ok()?,
         max_ms: text("retry_max_ms").parse().ok()?,
         multiplier_milli: text("retry_multiplier_milli").parse().ok()?,
     };
-    let keyed = match text("idempotent") {
-        "true" => true,
-        "false" => false,
-        _ => return None,
-    };
+    let keyed = flag("idempotent", "")?;
+    // The world of a seam says nothing of blobs, which it is handed none of.
+    let response_to_blob = flag("response_to_blob", "false")?;
     if retry.max > RETRY_MAX || retry.multiplier_milli < MULTIPLIER_MIN_MILLI {
         return None;
     }
@@ -240,9 +310,10 @@ fn arguments(
             method: method.to_string(),
             url: url.to_string(),
             headers: headers.to_string(),
-            body: body.to_string(),
+            body,
             keyed,
             credential: credential.to_string(),
+            response_to_blob,
         },
         retry,
     ))
@@ -260,8 +331,14 @@ pub(crate) fn refuses(
 
 /// The fields of the result record at their zero, `attempts` the requests
 /// sent: what a failure carries.
-pub(crate) fn zero(attempts: u8) -> serde_json::Value {
-    json!({ "status": 0, "headers": "", "body": "", "attempts": attempts })
+pub(crate) fn zero(attempts: u8) -> Value {
+    json!({
+        "status": 0,
+        "headers": "",
+        "body": "",
+        "body_blob": blobs::field(&BlobRef::default()),
+        "attempts": attempts,
+    })
 }
 
 /// The failure `code` after `attempts` requests were sent.
@@ -321,8 +398,7 @@ impl Exchanged {
                 }
             }
         };
-        let record: serde_json::Value =
-            serde_json::from_str(&record).expect("the host writes its records");
+        let record: Value = serde_json::from_str(&record).expect("the host writes its records");
         let text = |name: &str| record[name].as_str().unwrap_or_default().to_string();
         let number = |name: &str| record[name].as_u64().unwrap_or_default();
         Self {
@@ -374,18 +450,106 @@ impl CallIdentity {
     }
 }
 
+/// Why a request was not kept: `unknown_blob` where the one it names is kept no
+/// more.
+fn unkept(why: &Failure) -> &'static str {
+    let collected =
+        std::error::Error::source(why).is_some_and(<dyn std::error::Error>::is::<CollectedBlob>);
+    if collected {
+        UNKNOWN_BLOB
+    } else {
+        UNAVAILABLE
+    }
+}
+
+/// What the streams of one attempt are: both are opened before it is sent, and
+/// neither is used by another.
+struct Streams<'a> {
+    source: Option<Source<'a>>,
+    sink: Option<Sink<'a>>,
+}
+
+/// The streams `request` needs; none for one that streams nothing. A response to
+/// `HEAD` has no body, so it names no blob. `bound` is the most of a response's
+/// body the host reads into a blob.
+fn streams<'a>(
+    in_hand: Option<&'a InHand<'_>>,
+    request: &Request,
+    bound: usize,
+    now_ms: Option<u64>,
+) -> Result<Streams<'a>, &'static str> {
+    if !request.streams() {
+        return Ok(Streams {
+            source: None,
+            sink: None,
+        });
+    }
+    let (in_hand, now_ms) = in_hand.zip(now_ms).ok_or(UNAVAILABLE)?;
+    let source = match request.body.streamed()? {
+        Some(address) => Some(in_hand.source(&address, now_ms)?),
+        None => None,
+    };
+    let sink = if request.response_to_blob && request.method != "HEAD" {
+        Some(in_hand.sink(u64::try_from(bound).unwrap_or(u64::MAX), now_ms)?)
+    } else {
+        None
+    };
+    Ok(Streams { source, sink })
+}
+
+/// Send `attempt` once, over `streams` where it has any. `Err` is the code of a
+/// stream that ended before its end, and of a transport that streams none.
+fn send<T: Transport>(
+    host: &mut ReferenceHost<T>,
+    id: &str,
+    attempt: &HttpRequest,
+    streams: &mut Streams<'_>,
+) -> Result<Answer, &'static str> {
+    let Streams { source, sink } = streams;
+    if source.is_none() && sink.is_none() {
+        return Ok(host.transport.exchange(attempt));
+    }
+    let ReferenceHost {
+        transport, clock, ..
+    } = host;
+    let mut timed = sink.as_mut().map(|sink| TimedSink {
+        sink,
+        clock: &mut **clock,
+    });
+    let answer = transport.exchange_streaming(
+        attempt,
+        source.as_mut().map(|source| source as &mut dyn RequestBody),
+        timed.as_mut().map(|timed| timed as &mut dyn ResponseBody),
+    );
+    let Some(answer) = answer else {
+        sce_rust_runtime::sce_log_info!(
+            "{HTTP_EXCHANGE} {id}: the host's transport streams no body"
+        );
+        return Err(UNAVAILABLE);
+    };
+    let ended = source
+        .as_ref()
+        .and_then(Source::failed)
+        .or_else(|| sink.as_ref().and_then(Sink::failed));
+    ended.map_or(Ok(answer), Err)
+}
+
 /// Perform an exchange of `identity`, an operation the host's log names `id`,
-/// whose arguments were accepted, within `deadline_ms` of its start when its
-/// document gave one. Its request is kept in `tenure`, the holding of the
-/// session that makes it; `None` for a session no lease is held on.
+/// whose arguments were accepted, asked as `ask` says: within the milliseconds
+/// its document gave it, if it gave any, and its request kept in the holding of
+/// the session that makes it, if it is held.
 pub(crate) fn perform<T: Transport>(
     host: &mut ReferenceHost<T>,
     identity: &OperationIdentity<'_>,
-    tenure: Option<&Tenure>,
     id: &str,
     params: &Params,
-    deadline_ms: Option<u64>,
+    ask: Ask<'_>,
 ) -> Outcome {
+    let Ask {
+        tenure,
+        deadline_ms,
+        ..
+    } = ask;
     let policy = host
         .exchange_policy
         .expect("a host that serves the exchange holds its policy");
@@ -410,6 +574,24 @@ pub(crate) fn perform<T: Transport>(
             return failed(UNAVAILABLE, 0);
         }
     };
+    // What an entry of a journal is carried out by is no session's, so it has no
+    // blobs: a call of a seam, whose world is handed none.
+    let in_hand = match identity {
+        OperationIdentity::Invocation(invocation) => InHand::of(host, *invocation, ask),
+        OperationIdentity::Fact(_) => None,
+    };
+    if let (Some(in_hand), Some(_)) = (&in_hand, &kept) {
+        match in_hand.kept() {
+            Ok(None) => {}
+            Ok(Some(first)) => {
+                sce_rust_runtime::sce_log_info!(
+                    "{HTTP_EXCHANGE} {id}: started again, answered as first"
+                );
+                return Outcome::Done(first);
+            }
+            Err(code) => return failed(code, 0),
+        }
+    }
     // The key is made before the request is kept: a kept request is the mark
     // that it may have been sent.
     let mut key = None;
@@ -422,6 +604,16 @@ pub(crate) fn perform<T: Transport>(
             if let Err(code) = outbound::admits(host, &given.credential, &given.url) {
                 return failed(code, 0);
             }
+            if given.streams() && in_hand.is_none() {
+                sce_rust_runtime::sce_log_info!(
+                    "{HTTP_EXCHANGE} {id}: the host has no blobs of the session"
+                );
+                return failed(UNAVAILABLE, 0);
+            }
+            let named = match given.body.streamed() {
+                Ok(named) => named,
+                Err(code) => return failed(code, 0),
+            };
             if given.keyed {
                 match key_of(host, identity, id, now_ms) {
                     Some(made) => key = Some(made),
@@ -432,9 +624,21 @@ pub(crate) fn perform<T: Transport>(
                 request: given.kept(),
                 kept_ms: now_ms,
             };
-            let kept = match tenure {
-                Some(tenure) => tenure.keep_request(&*host.exchanges, identity, &keeping),
-                None => host.exchanges.keep_request(identity, None, &keeping),
+            let store = &*host.exchanges;
+            let kept = match (identity, &named) {
+                (OperationIdentity::Invocation(invocation), Some(address)) => {
+                    let blobs = std::slice::from_ref(address);
+                    match tenure {
+                        Some(tenure) => {
+                            tenure.keep_request_holding(store, invocation, &keeping, blobs)
+                        }
+                        None => store.keep_request_holding(invocation, None, &keeping, blobs),
+                    }
+                }
+                _ => match tenure {
+                    Some(tenure) => tenure.keep_request(store, identity, &keeping),
+                    None => store.keep_request(identity, None, &keeping),
+                },
             };
             match kept {
                 Ok(Keeping::Kept) => (Some(given), now_ms, false),
@@ -453,7 +657,7 @@ pub(crate) fn perform<T: Transport>(
                     sce_rust_runtime::sce_log_info!(
                         "{HTTP_EXCHANGE} {id}: the request was not kept, {why}"
                     );
-                    return failed(UNAVAILABLE, 0);
+                    return failed(unkept(&why), 0);
                 }
             }
         }
@@ -489,7 +693,10 @@ pub(crate) fn perform<T: Transport>(
         method: request.method.clone(),
         url: request.url.clone(),
         headers,
-        body: request.body.clone(),
+        body: match &request.body {
+            Body::Text(text) => text.clone(),
+            Body::Blob(_) => String::new(),
+        },
     };
     let deadline_at = deadline_ms.map(|ms| {
         began
@@ -530,11 +737,27 @@ pub(crate) fn perform<T: Transport>(
                 Err(code) => return failed(code, attempts),
             }
         }
-        attempts += 1;
-        let answer = host.transport.exchange(&attempt);
+        let now_ms = if request.streams() {
+            blobs::now_ms(&mut *host.clock)
+        } else {
+            None
+        };
+        let bound = host.bounds.http_stream_body;
+        let went = match streams(in_hand.as_ref(), &request, bound, now_ms) {
+            Ok(mut streams) => {
+                attempts += 1;
+                send(host, id, &attempt, &mut streams).map(|answer| (answer, streams.sink))
+            }
+            Err(code) => Err(code),
+        };
         for (_, value) in &mut attempt.headers {
             value.zeroize();
         }
+        let (answer, sink) = match went {
+            Ok(went) => went,
+            Err(code) => return failed(code, attempts),
+        };
+        let into = in_hand.as_ref().zip(sink);
         let refresh = !resent
             && credential
                 .as_ref()
@@ -552,7 +775,7 @@ pub(crate) fn perform<T: Transport>(
             _ => false,
         };
         if !again || attempts - u8::from(resent) > retry.max {
-            return finish(host, id, &request.method, answer, attempts);
+            return finish(host, id, &request.method, (answer, attempts), into);
         }
         let next = match backoff {
             None => i64::from(retry.initial_ms),
@@ -562,7 +785,7 @@ pub(crate) fn perform<T: Transport>(
                 i64::from(retry.max_ms),
             ) {
                 Ok(next) => next,
-                Err(_) => return finish(host, id, &request.method, answer, attempts),
+                Err(_) => return finish(host, id, &request.method, (answer, attempts), into),
             },
         };
         backoff = Some(next);
@@ -574,7 +797,7 @@ pub(crate) fn perform<T: Transport>(
                     sce_rust_runtime::sce_log_info!(
                         "{HTTP_EXCHANGE} {id}: Retry-After {after} ms is past retry_max_ms"
                     );
-                    return finish(host, id, &request.method, answer, attempts);
+                    return finish(host, id, &request.method, (answer, attempts), into);
                 }
                 wait = wait.max(after);
             }
@@ -585,7 +808,7 @@ pub(crate) fn perform<T: Transport>(
                 .read()
                 .map(|reading| reading.monotonic_ms.saturating_add(wait));
             if ends.is_none_or(|ends| ends > at) {
-                return finish(host, id, &request.method, answer, attempts);
+                return finish(host, id, &request.method, (answer, attempts), into);
             }
         }
         host.clock.sleep(u64::try_from(wait).unwrap_or(0));
@@ -624,13 +847,15 @@ fn spread<T: Transport>(host: &mut ReferenceHost<T>, base: i64, pct: u8) -> i64 
     retry_jittered(base, i64::from(pct), i64::from_le_bytes(drawn) & i64::MAX).unwrap_or(base)
 }
 
-/// The operation's outcome after its last attempt answered `answer`.
+/// The operation's outcome after its last attempt, the `attempts`th, answered
+/// `answer`, its body streamed `into` an upload where the request asked for a
+/// blob and its method has one.
 fn finish<T: Transport>(
     host: &mut ReferenceHost<T>,
     id: &str,
     method: &str,
-    answer: Result<Option<HttpResponse>, TransportFailure>,
-    attempts: u8,
+    (answer, attempts): (Answer, u8),
+    into: Option<(&InHand<'_>, Sink<'_>)>,
 ) -> Outcome {
     match answer {
         Ok(Some(mut response)) => {
@@ -642,7 +867,21 @@ fn finish<T: Transport>(
             match answered(method, response, &host.bounds) {
                 Ok(mut fields) => {
                     fields["attempts"] = json!(attempts);
-                    record(fields)
+                    fields["body_blob"] = blobs::field(&BlobRef::default());
+                    let Some((in_hand, sink)) = into else {
+                        return record(fields);
+                    };
+                    blobs::now_ms(&mut *host.clock)
+                        .ok_or(UNAVAILABLE)
+                        .and_then(|now_ms| sink.finish(now_ms))
+                        .and_then(|made| {
+                            // The document reads the type of the bytes out of the
+                            // headers, and writes it and a name into its reference.
+                            let reference = BlobRef::in_transit(blobs::in_transit(&made), "", "");
+                            fields["body_blob"] = blobs::field(&reference);
+                            in_hand.keep(&made, blobs::result(fields))
+                        })
+                        .map_or_else(|code| failed(code, attempts), Outcome::Done)
                 }
                 Err(code) => failed(code, attempts),
             }
@@ -874,19 +1113,33 @@ mod tests {
         }
     }
 
-    /// The kept bytes read back as the request they keep. Red if a member were
-    /// dropped.
+    /// The kept bytes read back as the request they keep, a body that is a blob
+    /// and a response that is to be one among it. Red if a member were dropped, or
+    /// the bytes of a request without them changed.
     #[test]
     fn a_kept_request_reads_back_as_itself() {
         let request = Request {
             method: "POST".to_string(),
             url: "https://api.example.com/orders".to_string(),
             headers: "Content-Type: application/json".to_string(),
-            body: "{\"n\":1}".to_string(),
+            body: Body::Text("{\"n\":1}".to_string()),
             keyed: true,
             credential: "orders".to_string(),
+            response_to_blob: false,
         };
-        assert_eq!(Request::of_kept(&request.kept()), Some(request));
+        assert_eq!(
+            request.kept(),
+            br#"["POST","https://api.example.com/orders","Content-Type: application/json","{\"n\":1}",true,"orders"]"#,
+            "what a store holds of a request that names no blob is what it always was"
+        );
+        assert_eq!(Request::of_kept(&request.kept()), Some(request.clone()));
+        let streamed = Request {
+            body: Body::Blob("ab".repeat(32)),
+            response_to_blob: true,
+            ..request
+        };
+        assert_eq!(Request::of_kept(&streamed.kept()), Some(streamed));
         assert_eq!(Request::of_kept(b"not json"), None);
+        assert_eq!(Request::of_kept(br#"["GET","",""]"#), None);
     }
 }

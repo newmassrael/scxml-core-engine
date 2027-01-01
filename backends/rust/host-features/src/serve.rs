@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use sce_rust_runtime::{Engine, HostInvokeEvent, HostInvokeResponse, StatePolicy};
 use sce_rust_session_store::KeptIdentity;
 
+use crate::blobs::BLOB_PUT;
 use crate::exchange::HTTP_EXCHANGE;
 use crate::{Ask, Asked, Invocation, Outcome, Params, ReferenceHost, Tenure, Transport, TYPES};
 
@@ -43,10 +44,10 @@ pub fn serve<P: StatePolicy, T: Transport + Send + 'static>(
 }
 
 /// [`serve`], for the session its process holds in `tenure` (docs/adr/0150, the
-/// amendment of 2026-12-27): the request of an outbound exchange is kept under
-/// the session's lease, and the tenure is told when the start is in hand, so
-/// the pool deletes the request with the checkpoint that holds the exchange's
-/// end. The host's exchanges are kept in the store that keeps the session, by
+/// amendment of 2026-12-27): the request of an outbound exchange, and what an
+/// invocation made with the blob it names, are kept under the session's lease,
+/// and the tenure is told when the start is in hand, so the pool deletes either
+/// with the checkpoint that holds the invocation's end. The host's exchanges are kept in the store that keeps the session, by
 /// the handle of its machine ([`ReferenceHost::set_exchange_store`]): another
 /// holds no lease on it, and would refuse every exchange.
 pub fn serve_under<P: StatePolicy, T: Transport + Send + 'static>(
@@ -91,14 +92,13 @@ fn serve_in<P: StatePolicy, T: Transport + Send + 'static>(
                 };
                 // docs/adr/0150, the amendment of 2026-12-27: in hand until this start is
                 // answered, or held by a transport that sends nothing more for it.
-                let _in_hand =
-                    tenure
-                        .as_ref()
-                        .filter(|_| operation == HTTP_EXCHANGE)
-                        .map(|tenure| {
-                            let exchange = KeptIdentity::of(&invocation.identity().into());
-                            tenure.begin(exchange, request.restarted)
-                        });
+                let _in_hand = tenure
+                    .as_ref()
+                    .filter(|_| [HTTP_EXCHANGE, BLOB_PUT].contains(&operation))
+                    .map(|tenure| {
+                        let started = KeptIdentity::of(&invocation.identity().into());
+                        tenure.begin(started, request.restarted)
+                    });
                 let ask = Ask {
                     asked: if request.restarted {
                         Asked::Restarted
@@ -107,6 +107,7 @@ fn serve_in<P: StatePolicy, T: Transport + Send + 'static>(
                     },
                     deadline_ms: request.deadline_ms,
                     tenure: tenure.as_deref(),
+                    blobs: request.blobs.as_ref(),
                 };
                 // The guard is a temporary of this statement, so the lock is
                 // let go before the work a password's start began is computed.
