@@ -8,7 +8,8 @@
 # engine's compiled base they link, compiled at C++17 with every warning an
 # error and run on GCC 8.3, GCC 9 and clang with libc++, by sce-build's
 # `a_cpp_machine_runs_its_links_as_the_c11_machine_does` run once per
-# toolchain. The workspace suite runs the same test on the image's own g++;
+# toolchain, and `a_cpp_machine_replays_its_scenarios` (docs/adr/0254, D8),
+# which compiles the replay library the same way. The workspace suite runs the same test on the image's own g++;
 # no other gate compiles a generated machine with a toolchain older than the
 # one SCE builds itself with, which is the toolchain a consumer meets first.
 #
@@ -32,6 +33,8 @@
     # finds them, and the image whose toolchains it runs on. The workflow's
     # `paths:` lists every one, which `ci-only-coverage` holds.
     "extra": ["sce-build/tests/a_cpp_machine_runs_its_links_as_the_c11_machine_does.rs",
+              "sce-build/tests/a_cpp_machine_replays_its_scenarios.rs",
+              "tests/scenario_replay/**",
               "sce-build/tests/common/**", "sce-forge-goldens/Cargo.toml",
               "sce-repository-tests/Cargo.toml",
               "sce-repository-tests/src/**", "tests/link_cpp/**",
@@ -55,7 +58,7 @@
                "engine's compiled base and seven C++ drivers. "
                "cpp-link-toolchains.yml runs it after landing.",
     "cost_s": 360,
-    "summary": "C++ link machines built and run on GCC 8.3, GCC 9 and clang with libc++ (ADR 0233)",
+    "summary": "C++ link machines and the replay library built and run on GCC 8.3, GCC 9 and clang with libc++ (ADR 0233)",
     "cache": True,
     "inputs": None,
     "whole_tree": "in-an-image",
