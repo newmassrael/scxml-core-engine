@@ -2703,7 +2703,7 @@ mutation_ctest_products() {
     [[ -z "$generator" ]] || printf '%s\n' "$generator"
     [[ -f "$MUTATION_BUILD_DIR/build.ninja" ]] && command -v ninja >/dev/null 2>&1 || return 1
     python3 -I -c '
-import os, shlex, subprocess, sys
+import os, subprocess, sys
 
 build = os.path.realpath(sys.argv[1])
 asked = sys.argv[2:] or ["all"]
@@ -2713,7 +2713,33 @@ def ninja(*words):
                           capture_output=True, text=True).stdout.splitlines()
 
 rules = dict(line.rsplit(": ", 1) for line in ninja("targets", "all") if ": " in line)
-read = {word for line in ninja("inputs", *asked) for word in shlex.split(line)}
+
+# Every input of `targets` themselves, the implicit and the order-only ones
+# among them, as `query` lists them. What `ninja -t inputs` lists of those
+# differs from one release of ninja to the next.
+def inputs_of(targets):
+    reading = False
+    for line in ninja("query", *targets):
+        if line.startswith("    "):
+            if reading:
+                word = line.strip()
+                for mark in ("|| ", "| "):
+                    if word.startswith(mark):
+                        word = word[len(mark):]
+                        break
+                yield word
+        else:
+            reading = line.startswith("  input:")
+
+# The graph a level at a time, so that a tree of many outputs is a few queries.
+read = set()
+level = list(asked)
+while level:
+    found = set()
+    for start in range(0, len(level), 500):
+        found.update(inputs_of(level[start:start + 500]))
+    level = [name for name in found - read if name in rules]
+    read |= found
 made = [name for name in read | set(asked) if rules.get(name, "phony") != "phony"]
 for name in sorted(made):
     path = os.path.join(build, name)
