@@ -1057,7 +1057,17 @@ impl Inbound {
     /// this on its own schedule, so a gap ends even when nothing else
     /// arrives from that sender.
     pub fn tick(&mut self, now_ms: i64) -> Result<Outcome, AdmitError> {
-        let mut out = Outcome::default();
+        let mut ended = Outcome::default();
+        for (_, mut of_link) in self.end_gaps(now_ms)? {
+            ended.released.append(&mut of_link.released);
+            ended.signals.append(&mut of_link.signals);
+        }
+        Ok(ended)
+    }
+
+    /// [`Self::tick`], what it ended and released apart for each link a gap ended on.
+    pub(crate) fn end_gaps(&mut self, now_ms: i64) -> Result<Vec<(String, Outcome)>, AdmitError> {
+        let mut ended = Vec::new();
         for (source, sender) in &mut self.senders {
             // A durable stream's gap is an envelope its sender still holds.
             if sender.durable {
@@ -1072,14 +1082,16 @@ impl Inbound {
             if end == next {
                 continue;
             }
+            let mut out = Outcome::default();
             out.signals.push(Signal::OrderingGap {
                 source: source.clone(),
                 lost_lo: next,
                 lost_hi: end - 1,
             });
             sender.release_from(end, &mut out)?;
+            ended.push((source.clone(), out));
         }
-        Ok(out)
+        Ok(ended)
     }
 }
 

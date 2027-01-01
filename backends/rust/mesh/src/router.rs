@@ -50,7 +50,7 @@ use crate::generated::payload_codec::PayloadCodec;
 use crate::generated::rpc_status::RpcStatus;
 use crate::inbound::{
     is_value_pattern, request_invoke, sequenced, AdmitError, ConfigError, Delivery, Inbound,
-    Judged, Outcome, FIRST_SEQUENCE,
+    Judged, Outcome, Received, FIRST_SEQUENCE,
 };
 
 pub use crate::inbound::Standing;
@@ -2513,7 +2513,7 @@ impl Router {
     /// Who the incarnation of the instance `peer` acts for ([`Self::stands_under`]), where its
     /// machine's instances act for persons and it was told: what leaves for it now is theirs.
     pub fn acts_behind(&self, peer: &str) -> Option<Behind> {
-        self.behind(Some(peer))
+        self.behind(peer)
     }
 
     /// Whether what `peer` sent, `judged` as its edge judged it, is of an incarnation that still
@@ -2648,7 +2648,7 @@ impl Router {
         // store holds its member at.
         if let Some((made_under, standing)) = judged.filter(|_| self.judges_by_records(peer)) {
             return match self.inbound.admit_member(peer, bytes, made_under, standing) {
-                Ok(Judged::Admitted(outcome)) => Ok(self.effects_of(outcome, Some(peer), now_ms)),
+                Ok(Judged::Admitted(outcome)) => Ok(self.effects_of(outcome, peer, now_ms)),
                 Ok(Judged::Fenced { current }) => Err(RouterError::Fenced {
                     peer: peer.to_string(),
                     incarnation: made_under,
@@ -2712,7 +2712,7 @@ impl Router {
                         input.admitted(sequence);
                     }
                 }
-                Ok(self.effects_of(outcome, Some(peer), now_ms))
+                Ok(self.effects_of(outcome, peer, now_ms))
             }
             // The bytes are the envelope's CBOR (§mesh-7.5); nothing in
             // them can be trusted to name a source.
@@ -2736,8 +2736,24 @@ impl Router {
     /// `DeadlineExceeded` reply takes (§mesh-10.7.1). Then send again what a
     /// binding with durable receipt holds past its `retry_ms`.
     pub fn tick(&mut self, now_ms: i64) -> Result<Vec<Effect>, RouterError> {
-        let mut effects = match self.inbound.tick(now_ms) {
-            Ok(outcome) => self.effects_of(outcome, None, now_ms),
+        let mut effects: Vec<Effect> = self
+            .end_gaps(now_ms)?
+            .into_iter()
+            .flat_map(|(_, released)| released)
+            .collect();
+        effects.append(&mut self.keep_time(now_ms));
+        Ok(effects)
+    }
+
+    /// The half of [`Self::tick`] that ends the ordering gaps: what it released and raised, for each
+    /// link by its peer's name, so that a host judges what it released as it judges what the link
+    /// delivers at once. A row raised so names no binding.
+    pub(crate) fn end_gaps(
+        &mut self,
+        now_ms: i64,
+    ) -> Result<Vec<(String, Vec<Effect>)>, RouterError> {
+        let ended = match self.inbound.end_gaps(now_ms) {
+            Ok(ended) => ended,
             Err(AdmitError::Rule(error)) => return Err(RouterError::Rule(error)),
             Err(AdmitError::HoldFull) => return Err(RouterError::HoldFull { peer: None }),
             // A tick reads no bytes and stamps nothing.
@@ -2745,12 +2761,29 @@ impl Router {
                 unreachable!("Inbound::tick decodes no envelope")
             }
         };
-        effects.extend(
-            self.requests
-                .expire(now_ms)
-                .into_iter()
-                .map(|(wire_id, pending)| deadline_exceeded(&wire_id, pending)),
-        );
+        Ok(ended
+            .into_iter()
+            .map(|(link, outcome)| {
+                let mut effects = self.released(&outcome.released, &link);
+                effects.extend(
+                    outcome
+                        .signals
+                        .into_iter()
+                        .map(|signal| Effect::Raise { peer: None, signal }),
+                );
+                (link, effects)
+            })
+            .collect())
+    }
+
+    /// The other half of [`Self::tick`]: what is due by `now_ms` of what this machine sent.
+    pub(crate) fn keep_time(&mut self, now_ms: i64) -> Vec<Effect> {
+        let mut effects: Vec<Effect> = self
+            .requests
+            .expire(now_ms)
+            .into_iter()
+            .map(|(wire_id, pending)| deadline_exceeded(&wire_id, pending))
+            .collect();
         // SCE_MESH.md section 10.11: an envelope held for an acknowledgement
         // that has not come within `retry_ms` is sent again, with its id,
         // sequence number and data, while its link is ready.
@@ -2785,7 +2818,7 @@ impl Router {
                 }
             }
         }
-        Ok(effects)
+        effects
     }
 
     /// Envelope `bytes` the causal peer `peer` delivered: a change goes
@@ -2887,7 +2920,7 @@ impl Router {
                 if let Some(invoke) = request_invoke(&envelope) {
                     self.inbound.hold_open(peer, envelope.id.into(), invoke);
                 }
-                effects.extend(deliver(&envelope, Some(peer), None));
+                effects.extend(deliver(&envelope, peer, None));
             }
         }
         Ok(effects)
@@ -2914,10 +2947,27 @@ impl Router {
     /// Turn what the receive half released into effects, in release order,
     /// followed by the rows it observed and the replies it answers duplicates
     /// with.
-    fn effects_of(&mut self, outcome: Outcome, peer: Option<&str>, now_ms: i64) -> Vec<Effect> {
+    fn effects_of(&mut self, outcome: Outcome, peer: &str, now_ms: i64) -> Vec<Effect> {
+        let mut effects = self.released(&outcome.released, peer);
+        effects.extend(outcome.signals.into_iter().map(|signal| Effect::Raise {
+            peer: Some(peer.to_string()),
+            signal,
+        }));
+        // §mesh-10.5: the reply a duplicate request is answered with goes back
+        // on the binding the duplicate came in on.
+        if let Some(bound) = self.peers.get_mut(peer) {
+            for reply in outcome.replays {
+                effects.extend(dispatch(peer, bound, by_the_router(reply), now_ms));
+            }
+        }
+        effects
+    }
+
+    /// What `released`, which the receive half let go of `peer`'s link, tells the engine, in its
+    /// order.
+    fn released(&mut self, released: &[Received], peer: &str) -> Vec<Effect> {
         let behind = self.behind(peer);
-        let mut effects: Vec<Effect> = outcome
-            .released
+        released
             .iter()
             .filter_map(|received| {
                 let envelope = received.envelope();
@@ -2927,21 +2977,7 @@ impl Router {
                     None => deliver(&envelope, peer, behind),
                 }
             })
-            .collect();
-        effects.extend(outcome.signals.into_iter().map(|signal| Effect::Raise {
-            peer: peer.map(str::to_string),
-            signal,
-        }));
-        // §mesh-10.5: the reply a duplicate request is answered with goes back
-        // on the binding the duplicate came in on. A tick releases no replay.
-        if let Some(name) = peer {
-            if let Some(bound) = self.peers.get_mut(name) {
-                for reply in outcome.replays {
-                    effects.extend(dispatch(name, bound, by_the_router(reply), now_ms));
-                }
-            }
-        }
-        effects
+            .collect()
     }
 }
 
@@ -2960,9 +2996,9 @@ impl Router {
     /// Who the instance `peer` acts for, where its machine's instances act for persons
     /// ([`Self::open_to_persons`]) and it was told: what the origin of an event of it says its
     /// address is given for.
-    fn behind(&self, peer: Option<&str>) -> Option<Behind> {
+    fn behind(&self, peer: &str) -> Option<Behind> {
         self.peers
-            .get(peer?)
+            .get(peer)
             .filter(|bound| bound.persons)
             .and_then(|bound| bound.behind)
     }
@@ -2990,7 +3026,7 @@ impl Router {
             };
         }
         let meant = addressed::addressee(given);
-        let known = self.behind(Some(peer));
+        let known = self.behind(peer);
         match addressed::refusal(meant, known) {
             Some(why) if known.is_some() || meant == Addressee::Unsaid => {
                 Err(Misaddressed::Refused(why))
@@ -3036,7 +3072,7 @@ impl Router {
         &mut self,
         envelope: &Envelope<'_>,
         wire_id: &[u8; 16],
-        peer: Option<&str>,
+        peer: &str,
     ) -> Option<Effect> {
         let source = sender_name(envelope, peer);
         let origin = origin_name(envelope, peer, self.behind(peer));
@@ -3046,7 +3082,7 @@ impl Router {
                 Ok(data) => Ok(data),
                 Err(codec) => {
                     return self.requests.is_waiting(wire_id).then(|| Effect::Raise {
-                        peer: peer.map(str::to_string),
+                        peer: Some(peer.to_string()),
                         signal: Signal::EnvelopeCorrupt {
                             source: Some(source),
                             codec,
@@ -3260,10 +3296,11 @@ fn sender_of(envelope: &Envelope<'_>) -> String {
 /// `mesh://<machine>/<instance>` is the event's `_event.origin` and the
 /// address a reply is sent to (docs/adr/0113, D2). The link was held to the
 /// envelope on arrival ([`names_link`]).
-fn sender_name(envelope: &Envelope<'_>, peer: Option<&str>) -> String {
-    match peer.filter(|peer| instance_of(peer).is_some()) {
-        Some(instance) => instance.to_string(),
-        None => envelope.source.to_string(),
+fn sender_name(envelope: &Envelope<'_>, peer: &str) -> String {
+    if instance_of(peer).is_some() {
+        peer.to_string()
+    } else {
+        envelope.source.to_string()
     }
 }
 
@@ -3271,10 +3308,11 @@ fn sender_name(envelope: &Envelope<'_>, peer: Option<&str>) -> String {
 /// name ([`sender_name`]), and for an instance whose machine's instances act for persons the address
 /// that is good for `behind`, who stood there as its edge took the envelope in (docs/adr/0116, the
 /// amendment of 2026-12-28).
-fn origin_name(envelope: &Envelope<'_>, peer: Option<&str>, behind: Option<Behind>) -> String {
-    match peer.filter(|peer| instance_of(peer).is_some()) {
-        Some(instance) => addressed::sender_of_instance(instance, behind),
-        None => envelope.source.to_string(),
+fn origin_name(envelope: &Envelope<'_>, peer: &str, behind: Option<Behind>) -> String {
+    if instance_of(peer).is_some() {
+        addressed::sender_of_instance(peer, behind)
+    } else {
+        envelope.source.to_string()
     }
 }
 
@@ -3652,14 +3690,14 @@ fn param<'a>(request: &'a HostInvokeRequest, name: &str) -> Option<&'a str> {
 
 /// The event an admitted envelope raises, or §mesh-16.7 row 4 when its
 /// payload is not text the engine can be handed (see [`payload_text`]).
-/// `peer` is the binding it arrived on, when a receipt rather than a tick
-/// released it, and `behind` who the instance it is acts for ([`origin_name`]).
+/// `peer` is the binding it arrived on, and `behind` who the instance it is acts
+/// for ([`origin_name`]).
 ///
 /// The one place an envelope is handed toward the engine, which every path that
 /// releases one passes, a binding's receive and a causal route's alike. An
 /// envelope whose pattern reaches no engine ([`reaches_engine`]) is handed
 /// nothing here, whichever path released it.
-fn deliver(envelope: &Envelope<'_>, peer: Option<&str>, behind: Option<Behind>) -> Option<Effect> {
+fn deliver(envelope: &Envelope<'_>, peer: &str, behind: Option<Behind>) -> Option<Effect> {
     if !reaches_engine(envelope.pattern) {
         return None;
     }
@@ -3674,7 +3712,7 @@ fn deliver(envelope: &Envelope<'_>, peer: Option<&str>, behind: Option<Behind>) 
             invoke_id: request_invoke(envelope).map(|id| rpc::uuid_text(&id)),
         },
         Err(codec) => Effect::Raise {
-            peer: peer.map(str::to_string),
+            peer: Some(peer.to_string()),
             signal: Signal::EnvelopeCorrupt {
                 source: Some(envelope.source.to_string()),
                 codec,

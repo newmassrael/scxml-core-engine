@@ -1217,8 +1217,18 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     /// schedule; nothing else makes time pass for the core.
     pub fn tick(&mut self) {
         let now = self.environment.now_ms();
-        let effects = self.router.tick(now);
-        self.apply(effects);
+        // What waited behind a gap is judged as what its link delivers at once: a sender that
+        // leaves a number out has nothing more taken in for it.
+        match self.router.end_gaps(now) {
+            Ok(ended) => {
+                for (peer, effects) in ended {
+                    self.take_in(&peer, Ok(effects));
+                }
+            }
+            Err(error) => self.host_errors.push(error),
+        }
+        let effects = self.router.keep_time(now);
+        self.apply(Ok(effects));
         let (due, waiting) = core::mem::take(&mut self.retries)
             .into_iter()
             .partition::<Vec<_>, _>(|retry| retry.due_ms <= now);
@@ -2566,6 +2576,83 @@ mod tests {
         again.receive("ecu", go);
         assert_eq!(raised(&mut again).len(), 1);
         assert!(again.take_host_errors().is_empty());
+    }
+
+    /// SCE_MESH.md section 10.6.4: what waited behind a gap is released when the gap has waited out
+    /// its timeout, and the link may deliver no more then than it may at once: one of a forbidden
+    /// event, and one the admission refuses, are told to the host and not to the machine. Red if the
+    /// tick applies what it released without asking: a sender that leaves a number out would be past
+    /// both for all it sends after it.
+    #[test]
+    fn what_a_gap_held_is_judged_as_what_its_link_delivers() {
+        struct NoStop;
+        impl Admission for NoStop {
+            fn admit(
+                &mut self,
+                peer: &str,
+                event: &str,
+                _data: &str,
+            ) -> Result<Option<String>, String> {
+                assert_eq!(peer, "ecu");
+                match event {
+                    "stop" => Err("no stop".to_string()),
+                    _ => Ok(None),
+                }
+            }
+        }
+        let ordered = |machine: &str, peer: &'static str| {
+            let mut router = Router::new(machine, 8, 50).unwrap();
+            router.add_peer(
+                peer,
+                PeerConfig {
+                    stamp_sequence: true,
+                    delivery: Delivery {
+                        dedup: true,
+                        ordered: true,
+                    },
+                    ..config(peer, None)
+                },
+            );
+            let mut endpoint = Endpoint::new(router, Recorder::default(), Fixed::default());
+            endpoint.peer_ready(peer);
+            endpoint
+        };
+        let mut ecu = ordered("ecu", "hmi");
+        let mut hmi = ordered("hmi", "ecu");
+        hmi.forbid_events_from("ecu", &["go"]);
+        hmi.set_admission(Box::new(NoStop));
+        for event in ["lost", "go", "stop", "stay"] {
+            ecu.send(&send(event, "s"));
+        }
+        // The first is lost, and the rest wait for it.
+        let sent: Vec<Vec<u8>> = ecu.transport.sent.drain(..).map(|(_, b)| b).collect();
+        for bytes in &sent[1..] {
+            hmi.receive("ecu", bytes.clone());
+        }
+        assert!(raised(&mut hmi).is_empty());
+        assert!(hmi.take_host_errors().is_empty());
+
+        hmi.environment.now = 50;
+        hmi.tick();
+        let events = raised(&mut hmi);
+        assert_eq!(
+            events.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["stay", "error.communication"]
+        );
+        assert_eq!(
+            hmi.take_host_errors(),
+            vec![
+                RouterError::EventForbidden {
+                    peer: "ecu".to_string(),
+                    event: "go".to_string(),
+                },
+                RouterError::EventNotAdmitted {
+                    peer: "ecu".to_string(),
+                    event: "stop".to_string(),
+                    reason: "no stop".to_string(),
+                },
+            ]
+        );
     }
 
     /// docs/adr/0194, A1: the host says for whom each request the machine starts is asked, and it
