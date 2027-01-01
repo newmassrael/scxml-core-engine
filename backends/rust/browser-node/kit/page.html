@@ -46,6 +46,9 @@
         loseProof: async () => {
           await fetch("/kit/lose", { method: "POST" });
         },
+        spoil: async (words) => {
+          await fetch(`/kit/spoil?${new URLSearchParams(words)}`, { method: "POST" });
+        },
       },
     });
   } catch (error) {

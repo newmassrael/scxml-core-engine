@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The classes the page's script holds through wasm-bindgen: `Client`, [`BrowserClient`], and
-//! `Machine`, a [`PageMachine`] of any document.
+//! The classes the page's script holds through wasm-bindgen: `Client`, [`BrowserClient`];
+//! `Transfer`, [`BrowserTransfer`], which `Client` makes; and `Machine`, a [`PageMachine`] of any
+//! document.
 
 use core::mem::MaybeUninit;
 use std::sync::Once;
 
-use sce_rust_mesh::https::browser::{numbered, BrowserClient, BrowserError};
+use sce_rust_mesh::https::browser::{numbered, BrowserClient, BrowserError, BrowserTransfer};
 use sce_rust_mesh::page::{Page, PageError, PageMachine};
 use sce_rust_mesh::peers::Machine as PeerTable;
 use sce_rust_runtime::saved_state::PersistentPolicy;
@@ -62,6 +63,29 @@ impl Client {
         }
         // The check above holds the number to what a u64 holds exactly.
         numbered(envelope, number as u64).map_err(refused)
+    }
+
+    /// An upload, whose bytes are counted first (docs/adr/0153, D6).
+    pub fn uploading() -> Transfer {
+        Transfer::of(BrowserTransfer::upload())
+    }
+
+    /// A download of the blob `reference` (JSON) names.
+    pub fn downloading(reference: &str) -> Result<Transfer, JsError> {
+        BrowserTransfer::download(reference)
+            .map(Transfer::of)
+            .map_err(refused)
+    }
+
+    /// The end of the node's hold of `handle`.
+    pub fn releasing(handle: &str) -> Transfer {
+        Transfer::of(BrowserTransfer::release(handle))
+    }
+
+    /// The last value of the freshness step the server gave, for a transfer to sign; `undefined`
+    /// for none.
+    pub fn fresh(&self) -> Option<String> {
+        self.inner.fresh()
     }
 
     /// The `keyid` the node's requests are signed under.
@@ -164,6 +188,58 @@ impl Client {
 
     pub fn stopped(&self) -> bool {
         self.inner.stopped()
+    }
+}
+
+/// One transfer of a blob, which any page of the node makes, whether or not it speaks for it
+/// (docs/adr/0153, D6). Each method but `counted` and `at` answers what the page is asked next, or what
+/// the transfer came to, as JSON (`sce_rust_mesh::https::browser::BrowserTransfer`).
+#[wasm_bindgen]
+pub struct Transfer {
+    inner: BrowserTransfer,
+}
+
+impl Transfer {
+    fn of(inner: BrowserTransfer) -> Self {
+        report_panics();
+        Transfer { inner }
+    }
+}
+
+#[wasm_bindgen]
+impl Transfer {
+    /// Count `bytes`, the next of those to upload.
+    pub fn counted(&mut self, bytes: &[u8]) {
+        self.inner.counted(bytes);
+    }
+
+    /// How many bytes of a download are taken. A blob has at most 2^30, which a number holds.
+    pub fn at(&self) -> f64 {
+        self.inner.at() as f64
+    }
+
+    pub fn begin(&mut self, settings: &str, fresh: Option<String>) -> Result<String, JsError> {
+        self.inner.begin(settings, fresh).map_err(refused)
+    }
+
+    pub fn drawn(&mut self, random: &[u8], moment_ms: f64) -> Result<String, JsError> {
+        self.inner.drawn(random, moment_ms).map_err(refused)
+    }
+
+    pub fn signed(&mut self, signature: &[u8]) -> Result<String, JsError> {
+        self.inner.signed(signature).map_err(refused)
+    }
+
+    pub fn answered(&mut self, status: u16, headers: &str) -> Result<String, JsError> {
+        self.inner.answered(status, headers).map_err(refused)
+    }
+
+    pub fn take(&mut self, bytes: &[u8]) -> Result<String, JsError> {
+        self.inner.take(bytes).map_err(refused)
+    }
+
+    pub fn ended(&mut self) -> Result<String, JsError> {
+        self.inner.ended().map_err(refused)
     }
 }
 

@@ -11,7 +11,8 @@
 //! when it starts, as `kit`. It binds the instances of the open machine [`OPEN`] too
 //! (docs/adr/0113), each by its membership in a store in memory, so that a node that is an
 //! instance joins, is offered an incarnation and is fenced as a deployment's server does it
-//! (docs/adr/0117, D5). It listens on a loopback port without TLS and prints one line of JSON
+//! (docs/adr/0117, D5); and such an instance uploads and downloads blobs (docs/adr/0153, D6), which the
+//! same store keeps. It listens on a loopback port without TLS and prints one line of JSON
 //! before it serves: `{"port", "key_id", "public_key", "fresh_ms"}`, the public key in base64url
 //! without padding, for a client's `verify:`.
 //!
@@ -26,8 +27,9 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use sce_rust_crypto::blobs::HandleKey;
 use sce_rust_crypto::ed25519::KeyPair;
-use sce_rust_crypto::random::SystemRandom;
+use sce_rust_crypto::random::{RandomSource as _, SystemRandom};
 use sce_rust_mesh::endpoint::Transport;
 use sce_rust_mesh::https::server::{
     Authenticator, Durability, HttpsServer, Judgement, KeyPins, MailboxTransport,
@@ -36,11 +38,11 @@ use sce_rust_mesh::https::server::{
 use sce_rust_mesh::https::{is_path_segment, LinkEvent};
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::peers::{
-    instance_of, EdgeRates, HttpsAuthenticator, Instances, Machine, Members, OpenPeer, Peer,
-    PeerLink, Receipt,
+    instance_of, ClientBlobs, ClientUploads, EdgeRates, HttpsAuthenticator, Instances, Machine,
+    Members, OpenPeer, Peer, PeerLink, Receipt,
 };
 use sce_rust_mesh::router::{PeerConfig, Responders};
-use sce_rust_session_store::{MembershipStore, MemoryStore, Revocation};
+use sce_rust_session_store::{BlobStore, MembershipStore, MemoryStore, Revocation};
 use tokio::net::TcpListener;
 
 /// The freshness step every request is held to: short, so that a value a node signed goes stale
@@ -55,6 +57,19 @@ const SERVER: &str = "kit";
 
 /// The open machine whose instances it binds.
 const OPEN: &str = "phone";
+
+/// What an instance may do with blobs: an upload of a mebibyte, and room for a few of them.
+const BLOBS: ClientBlobs = ClientBlobs {
+    grant_ms: 600_000,
+    blob_timeout_ms: 30_000,
+    blob_streams: 8,
+    uploads: Some(ClientUploads {
+        bound: 1_048_576,
+        client_blobs: 16,
+        client_blob_bytes: 16_777_216,
+        new_blobs: None,
+    }),
+};
 
 /// The machine `kit` bound to the instances of [`OPEN`], proving their names under the `key`
 /// authenticator, whose memberships the server keeps (`HttpsServer::keep_members`).
@@ -92,7 +107,7 @@ fn machine() -> Machine {
                 fresh_ms: Some(FRESH_MS),
                 receipt: Receipt::Transport,
                 retain_ms: 60_000,
-                blobs: None,
+                blobs: Some(BLOBS),
             },
         },
         members: Members {
@@ -176,6 +191,13 @@ fn main() {
     .expect("a server");
     let store = Arc::new(MemoryStore::new());
     server.keep_members(Arc::clone(&store) as Arc<dyn MembershipStore>, &machine());
+    let mut handles = [0; 32];
+    assert!(SystemRandom.fill(&mut handles), "the random source");
+    server.keep_blobs(
+        Arc::clone(&store) as Arc<dyn BlobStore>,
+        &HandleKey::new(handles),
+        &machine(),
+    );
     let _ = mailboxes.set(server.transport());
     let listener = runtime
         .block_on(TcpListener::bind("127.0.0.1:0"))

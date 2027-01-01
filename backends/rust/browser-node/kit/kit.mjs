@@ -29,6 +29,8 @@
 //              provider of the chain's server gives for an address, answered by `person`, whom it
 //              asked `ago_ms` ago; { provider({ reached: 0 | 1 }) }: whether that server reaches it
 //              { loseProof() }: the server takes the next proof and its answer is lost
+//              { spoil({ after, how }) }: the next download of a blob is "cut" after so many bytes of
+//              its answer, or has the next one "change"d
 //
 // Each case answers nothing or throws why; `runKit` answers one row per case.
 
@@ -208,6 +210,29 @@ async function membershipOf(env, instance) {
     return await store.membership();
   } finally {
     store.close();
+  }
+}
+
+// ── Blobs (docs/adr/0153, D6) ───────────────────────────────────────────────────────────────────
+
+/** A file of `size` bytes, none like the one before it, and the bytes. */
+function fileOf(size) {
+  const bytes = Uint8Array.from({ length: size }, (_, at) => (at * 31 + (at >> 8)) & 0xff);
+  return { file: new File([bytes], "photo.png", { type: "image/png" }), bytes };
+}
+
+async function digestOf(env, bytes) {
+  const digest = await env.platform().crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** What a transfer threw, or null. */
+async function thrownBy(asked) {
+  try {
+    await asked();
+    return null;
+  } catch (error) {
+    return error;
   }
 }
 
@@ -695,6 +720,8 @@ const CASES = [
           `a request was accepted before the node was joined: ${refused}`,
         );
         check((await outboxOf(env, OPEN, instance)).length === 0, "the store kept a request it refused");
+        const upload = await refusalOf(() => started.node.upload(new Blob(["x"])));
+        check(upload === "unjoined", `a blob was uploaded before the node was joined: ${upload}`);
         await env.control.proxy(true);
         await started.seen.until(is("joined"), "incarnation the store took");
         await started.node.accept(envelope);
@@ -750,6 +777,89 @@ const CASES = [
         await env.control.proxy(true);
         await node.close();
       }
+    },
+  },
+  {
+    // docs/adr/0153, D6: the page that speaks and one that does not each send a file as the browser
+    // does, which writes its length, and are granted the one reference the blob has for this node; its
+    // bytes come back the same; and a hold that was ended is no longer there, by the server's word. Red
+    // if the module signs another length than the browser sends, or only one page has the node's key.
+    name: "a file goes up and comes back in any page of the node",
+    async run(env) {
+      const instance = unique(env);
+      const first = await speaking(env, OPEN, { instance });
+      const second = await start(env, OPEN, { instance });
+      try {
+        await first.seen.until(is("joined"), "incarnation the store took");
+        const { file, bytes } = fileOf(300_000);
+        const sha256 = await digestOf(env, bytes);
+        const granted = [];
+        for (const { node } of [first, second]) {
+          const reference = await node.upload(file);
+          check(
+            /^blob:[0-9a-f]{32}$/.test(reference.handle) &&
+              reference.size === "300000" &&
+              reference.sha256 === sha256,
+            `the file was granted as ${JSON.stringify(reference)}`,
+          );
+          granted.push(reference);
+          const blob = await node.download({ ...reference, media_type: "image/png" }).fetch();
+          check(same(new Uint8Array(await blob.arrayBuffer()), bytes), "the bytes came back as others");
+        }
+        check(granted[0].handle === granted[1].handle, "one node was granted one blob by two handles");
+        const empty = await first.node.upload(new Blob([]));
+        check(empty.size === "0", `a file of nothing was granted as ${JSON.stringify(empty)}`);
+        const nothing = await first.node.download(empty).fetch();
+        check(nothing.size === 0, "a file of nothing came back with bytes");
+
+        await second.node.release(granted[0].handle);
+        const gone = await thrownBy(() => first.node.download(granted[0]).fetch());
+        check(
+          gone?.code === "refused" && gone.status === 404 && gone.proved === true,
+          `a hold that was ended answers ${gone} (${gone?.status})`,
+        );
+      } finally {
+        await second.node.close();
+        await first.node.close();
+      }
+    },
+  },
+  {
+    // docs/adr/0153, D5 and D6: a download that broke off says so and goes on where it stands; one with
+    // a byte changed on its way is never shown, and stays refused; and a page stops a transfer by its
+    // own signal, or by closing the node. Red if a part of a blob is given for the whole.
+    name: "a download that broke off goes on, and one that changed is refused",
+    async run(env) {
+      const instance = unique(env);
+      const { node, seen } = await speaking(env, OPEN, { instance });
+      try {
+        await seen.until(is("joined"), "incarnation the store took");
+        const { file, bytes } = fileOf(300_000);
+        const reference = await node.upload(file);
+
+        await env.control.spoil({ after: 100_000, how: "cut" });
+        const download = node.download(reference);
+        const cut = await thrownBy(() => download.fetch());
+        check(cut?.code === "cut", `a download that broke off was told as ${cut}`);
+        check(download.at > 0 && download.at <= 100_000, `it stands at ${download.at}`);
+        const blob = await download.fetch();
+        check(same(new Uint8Array(await blob.arrayBuffer()), bytes), "it went on with other bytes");
+
+        await env.control.spoil({ after: 100_000, how: "change" });
+        const changed = node.download(reference);
+        for (const when of ["as it came", "asked again"]) {
+          const refused = await thrownBy(() => changed.fetch());
+          check(refused?.code === "changed", `${when}, other bytes were told as ${refused}`);
+        }
+
+        const word = new Error("the person changed their mind");
+        const stopped = await thrownBy(() => node.upload(file, { signal: AbortSignal.abort(word) }));
+        check(stopped === word, `a stopped upload threw ${stopped}`);
+      } finally {
+        await node.close();
+      }
+      const closed = await thrownBy(() => node.upload(new Blob(["x"])));
+      check(closed?.code === "closed", `a closed node took an upload: ${closed}`);
     },
   },
   {
@@ -903,6 +1013,8 @@ const CASES = [
         check(before === "unjoined", `an event was raised before anybody stood: ${before}`);
         const unsent = await refusalOf(() => first.node.accept(noteOf(1)));
         check(unsent === "unjoined", `an envelope was accepted before anybody stood: ${unsent}`);
+        const upload = await refusalOf(() => first.node.upload(new Blob(["x"])));
+        check(upload === "unjoined", `a blob was uploaded before anybody stood: ${upload}`);
         const address = await addressOf(first);
         const parameters = Object.fromEntries(address.searchParams);
         check(

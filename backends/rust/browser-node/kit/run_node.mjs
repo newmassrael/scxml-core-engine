@@ -65,6 +65,7 @@ try {
       end: async (member) => JSON.parse(await served.end(member)),
       provider: async (words) => JSON.parse(await served.provider(words)),
       loseProof: async () => served.loseProof(),
+      spoil: async (words) => served.spoil(words),
     },
   });
   status = printReport(report);

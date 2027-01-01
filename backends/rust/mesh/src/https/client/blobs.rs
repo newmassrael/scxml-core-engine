@@ -138,7 +138,8 @@ impl BlobClient {
     /// Give the server the bytes of `source` from where it stands to its end, and take the reference
     /// it grants the client, which the machine then names in an event. The source is read twice, once
     /// for the length and the digest the request declares and once to send, each through one piece.
-    /// Asked again, it is taken in again, under another handle; the bytes are kept once.
+    /// Asked again, it is taken in again, under the same handle, whose time begins anew; the bytes are
+    /// kept once.
     pub fn upload(&self, source: &mut (impl Read + Seek)) -> Result<Reference, BlobFailure> {
         let begin = source.stream_position().map_err(local)?;
         let (size, sha256) = read_through(source).map_err(local)?;

@@ -22,6 +22,9 @@
 //                              it from now on, or again
 //   POST /kit/lose             lose the answer of the next exchange that carries a proof the server
 //                              takes
+//   POST /kit/spoil?after=N&how=cut|change
+//                              the next download of a blob ends after N bytes of its answer, or has
+//                              the byte after them changed (docs/adr/0153, D5 and D6)
 //   GET  /kit/server           what the echo server printed when it started
 //   GET  /kit/chain            what the server of the chain printed when it started
 //   POST /kit/result           the page's report, which `result` resolves with
@@ -43,6 +46,37 @@ const TYPES = {
 
 /** The open machine whose exchanges go to the server of the chain (D11). */
 const CHAIN_OPEN = "viewer";
+
+/** How long a download that is cut stands still first, so that whoever reads it has what came. */
+const CUT_MS = 300;
+
+/**
+ * Hand on `answer`, a download, as `response`, spoiled as `how` says `after` so many bytes of it: cut
+ * there, or the next byte changed.
+ */
+function spoil(answer, request, response, { after, how }) {
+  let at = 0;
+  answer.on("data", (chunk) => {
+    const here = after - at;
+    at += chunk.length;
+    if (here < 0 || here >= chunk.length) {
+      // Past the cut nothing is handed on.
+      if (here >= 0 || how === "change") response.write(chunk);
+      return;
+    }
+    if (how === "change") {
+      const changed = Buffer.from(chunk);
+      changed[here] ^= 1;
+      response.write(changed);
+    } else {
+      response.write(chunk.subarray(0, here));
+      setTimeout(() => request.socket.destroy(), CUT_MS);
+    }
+  });
+  answer.on("end", () => {
+    if (how === "change") response.end();
+  });
+}
 
 /**
  * Start the server `binary`: what it printed when it started, `ask(line)`, which gives it the
@@ -107,6 +141,7 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
   let open = true;
   let answer = null;
   let losing = false;
+  let spoiling = null;
   let received;
   const result = new Promise((resolve) => {
     received = resolve;
@@ -150,6 +185,11 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
             return;
           }
           response.writeHead(answer.statusCode, answer.headers);
+          if (spoiling !== null && request.method === "GET" && pathname.includes("/blobs/")) {
+            spoil(answer, request, response, spoiling);
+            spoiling = null;
+            return;
+          }
           answer.pipe(response);
         },
       );
@@ -196,6 +236,11 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
     if (request.method === "GET" && pathname === "/kit/server") {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify(started));
+      return;
+    }
+    if (request.method === "POST" && pathname === "/kit/spoil") {
+      spoiling = { after: Number(searchParams.get("after")), how: searchParams.get("how") };
+      response.writeHead(204).end();
       return;
     }
     if (request.method === "GET" && pathname === "/kit/chain") {
@@ -247,6 +292,9 @@ export async function serveKit({ echo, chain, glue = null, surface = null }) {
     },
     loseProof() {
       losing = true;
+    },
+    spoil(how) {
+      spoiling = how;
     },
     end,
     provider: (words) => provider(new Map(Object.entries(words))),

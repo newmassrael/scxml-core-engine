@@ -6,7 +6,6 @@ use crate::https::blobs::{write_answer, BlobMethod, REPR_DIGEST_HEADER};
 use crate::https::freshness::FRESH_HEADER;
 use crate::https::signature::{
     content_digest, digest_field, RequestSigner, ResponseSigner, CONTENT_DIGEST_HEADER,
-    NONCE_HEADER,
 };
 use crate::https::{entity_tag, IF_MATCH_HEADER};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;

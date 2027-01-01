@@ -38,6 +38,15 @@
 // value the node presents). Every page of the origin has the port; a page that does not speak
 // hands what it raises to the page that does, and is told what that page's machine publishes.
 //
+// A page moves blobs (docs/adr/0153, D6) beside the node's exchanges, whether or not it speaks:
+// `node.upload(file)` gives the server a `File` and answers the reference an event then carries;
+// `node.download(reference).fetch()` answers the bytes of one as a `Blob`, and goes on where it stood
+// when it is asked again after a cut; `node.release(handle)` ends the node's hold of one. Each takes a
+// `signal`, by which the page bounds or stops it. It is refused as a `NodeRefused` whose `code` is
+// `refused` (with the server's `status`, `retry_after_ms` and whether its key `proved` it),
+// `unreachable`, `cut`, `changed` (the bytes are not the reference's), `unproved` (no answer of the
+// server's says so), `unjoined` or `no-handle`.
+//
 // What a node publishes reaches every page of the origin that opened it:
 //   { tell: "leading" }                       this page holds the lock and speaks (this page only)
 //   { tell: "persisted", value }              whether the store is persistent (null: no manager)
@@ -782,6 +791,82 @@ async function nodeKey(platform, store) {
   return pair;
 }
 
+// ── Blobs (docs/adr/0153, D6) ───────────────────────────────────────────────────────────────────
+
+/** Hand `take` each piece `reader` reads, to the end, unless `stop` is aborted or `take` throws. */
+async function eachPiece(reader, stop, take) {
+  const giveUp = () => reader.cancel(stop.reason).catch(() => {});
+  stop.addEventListener("abort", giveUp, { once: true });
+  try {
+    for (;;) {
+      stop.throwIfAborted();
+      const { done, value } = await reader.read();
+      stop.throwIfAborted();
+      if (done) return;
+      take(value);
+    }
+  } finally {
+    stop.removeEventListener("abort", giveUp);
+    // What was not read is not waited for.
+    giveUp();
+  }
+}
+
+/** Why a transfer came to nothing, as the module told it. */
+function transferRefused({ failed, words, status, retry_after_ms, proved }) {
+  const refused = new NodeRefused(failed, words);
+  return failed === "refused" ? Object.assign(refused, { status, retry_after_ms, proved }) : refused;
+}
+
+/**
+ * A download of one blob (`node.download`), over as many answers as it takes. What it took is kept
+ * as the platform's `Blob`s and not in the page's own memory.
+ */
+class BlobDownload {
+  #transfer;
+  #carry;
+  #parts = [];
+  #at = 0;
+  #blob = null;
+  #going = false;
+
+  constructor(transfer, carry) {
+    this.#transfer = transfer;
+    this.#carry = carry;
+  }
+
+  /** How many bytes are here. */
+  get at() {
+    return this.#at;
+  }
+
+  /**
+   * The blob, once every byte is here and they are the reference's: until then none is shown. Refused
+   * as `cut`, `unreachable` or `refused`, it may be asked again, and asks the server for what is not
+   * here yet; refused as `changed`, it is over. The type of the `Blob` is of bytes nobody knows: what a
+   * reference says they are is its sender's word, which a page that shows them judges.
+   */
+  async fetch({ signal = null } = {}) {
+    if (this.#blob !== null) return this.#blob;
+    if (this.#going) throw new NodeRefused("busy", "the download is under way");
+    this.#going = true;
+    try {
+      await this.#carry(this.#transfer, signal, (bytes) => this.#parts.push(bytes));
+      this.#blob = new Blob(this.#parts, { type: "application/octet-stream" });
+      this.#at = this.#blob.size;
+      this.#parts = [];
+      this.#transfer.free();
+      return this.#blob;
+    } catch (error) {
+      this.#at = this.#transfer.at();
+      if (error instanceof NodeRefused && error.code === "changed") this.#parts = [];
+      throw error;
+    } finally {
+      this.#going = false;
+    }
+  }
+}
+
 // ── The node ────────────────────────────────────────────────────────────────────────────────────
 
 const LANES = ["poll", "send"];
@@ -855,6 +940,8 @@ class BrowserNode {
   #asking = false;
   /** The last sign-out this page told, which is told once whoever says it. */
   #signedOut = null;
+  /** What gives up each transfer of a blob this page makes now. */
+  #transfers = new Set();
 
   leading = false;
   persisted = null;
@@ -998,6 +1085,52 @@ class BrowserNode {
     else this.#channel.postMessage({ kind: "subscribe", value, sessionKey, ends });
   }
 
+  /**
+   * Give the server `file`, a `File` or a `Blob`, and answer the reference it grants the node:
+   * `{ handle, size, sha256 }`, which an event then carries to the machine with what the page says of
+   * the bytes. The file is read twice, once to count it and once as the browser sends it, a piece at a
+   * time. Uploaded again, it is the same reference, whose time begins anew.
+   */
+  upload(file, { signal = null } = {}) {
+    return this.#transferring(signal, async (stop) => {
+      const transfer = this.#Client.uploading();
+      try {
+        await eachPiece(file.stream().getReader(), stop, (bytes) => transfer.counted(bytes));
+        return (await this.#move(transfer, stop, { body: file })).reference;
+      } finally {
+        transfer.free();
+      }
+    });
+  }
+
+  /** A download of the blob `reference` names, of which nothing is here yet (`BlobDownload`). */
+  download(reference) {
+    let transfer;
+    try {
+      transfer = this.#Client.downloading(JSON.stringify(reference));
+    } catch (error) {
+      throw new NodeRefused("no-reference", String(error?.message ?? error));
+    }
+    return new BlobDownload(transfer, (asked, signal, took) =>
+      this.#transferring(signal, (stop) => this.#move(asked, stop, { took })),
+    );
+  }
+
+  /**
+   * End the node's hold of the blob `handle` names: what the machine holds it holds on. Asked again it
+   * is no failure.
+   */
+  release(handle, { signal = null } = {}) {
+    return this.#transferring(signal, async (stop) => {
+      const transfer = this.#Client.releasing(handle);
+      try {
+        await this.#move(transfer, stop, {});
+      } finally {
+        transfer.free();
+      }
+    });
+  }
+
   /** The `keyid` of the node's key, once this page speaks. */
   keyId() {
     return this.#client ? this.#client.keyId() : null;
@@ -1034,6 +1167,7 @@ class BrowserNode {
     this.#closed = true;
     if (this.#standingTimer !== null) this.#platform.clearTimeout(this.#standingTimer);
     this.#standingTimer = null;
+    this.#endTransfers("closed", "the node was closed");
     for (const waiter of [...this.#waiters]) waiter.reject(new NodeRefused("closed", "the node was closed"));
     this.#endMachine();
     if (this.#client) {
@@ -1177,6 +1311,9 @@ class BrowserNode {
     } else if (message.kind === "snapshot" && !this.leading) this.#show(message.snapshot);
     else if (message.kind === "trip" && this.leading) this.#followTrip();
     else if (message.kind === "offered") this.#wakeWaiters({ tell: "offered" });
+    else if (message.kind === "freshen" && this.leading && this.#client) {
+      this.#channel.postMessage({ kind: "fresh", value: this.#client.fresh() ?? null });
+    } else if (message.kind === "fresh") this.#wakeWaiters({ tell: "fresh", value: message.value });
     else if (message.kind === "signed-out" && this.leading) {
       this.#storeTask(async () => this.#leave(message.out));
     } else if (message.kind === "who" && this.leading) this.#sayWhatIsShown();
@@ -1200,7 +1337,10 @@ class BrowserNode {
     }
     // This page's clock may have said so already, where the one that speaks was late to.
     if (event.tell === "person_ended" && event.by === "clock" && this.#standing === null) return;
-    if (ends) this.#showNothing();
+    if (ends) {
+      this.#showNothing();
+      this.#endTransfers("unjoined", "whoever the transfer was made for is there no more");
+    }
     if (event.tell === "persisted") this.persisted = event.value;
     // D11: the values the node presents are what the port gives the page of each.
     if (event.tell === "notified") this.#present(event.value, JSON.stringify(event.data));
@@ -2108,6 +2248,138 @@ class BrowserNode {
           this.#step(() => this.#client.failed(name, kind, `fetch failed: ${error?.message ?? error}`));
         },
       );
+  }
+
+  // ── Blobs (docs/adr/0153, D6) ──────────────────────────────────────────────────────────────
+
+  /** Run `move` with a signal that `signal`, the page's own, aborts, as the node's end does. */
+  async #transferring(signal, move) {
+    if (this.#closed) throw new NodeRefused("closed", "the node was closed");
+    const abort = new AbortController();
+    const given = () => abort.abort(signal.reason);
+    if (signal?.aborted) given();
+    else signal?.addEventListener("abort", given, { once: true });
+    this.#transfers.add(abort);
+    try {
+      abort.signal.throwIfAborted();
+      return await move(abort.signal);
+    } catch (error) {
+      abort.signal.throwIfAborted();
+      throw error;
+    } finally {
+      signal?.removeEventListener("abort", given);
+      this.#transfers.delete(abort);
+    }
+  }
+
+  #endTransfers(code, words) {
+    for (const abort of [...this.#transfers]) abort.abort(new NodeRefused(code, words));
+  }
+
+  /**
+   * What a transfer is made under now: the settings, with the membership the store holds. A page that
+   * does not speak reads the same store. Under a person's incarnation nothing is asked until the server
+   * answered for them, and nothing after their time, as the store accepts nothing.
+   */
+  async #transfersUnder() {
+    if (this.#settings.instance === undefined) return this.#settings;
+    const held = await this.#store.membership();
+    this.#watch();
+    const standing = this.#standing?.over === false ? this.#standing.incarnation : null;
+    if (held.person && held.incarnation !== standing) {
+      throw new NodeRefused("unjoined", "the server did not answer for the person since the node started");
+    }
+    return { ...this.#settings, kept: keptOf(held) };
+  }
+
+  /**
+   * The last value of the freshness step the server gave the page that speaks, or null. A transfer
+   * that signs it is not refused for it first, which for an upload would be a body sent in vain.
+   */
+  async #fresh() {
+    if (this.leading && this.#client) return this.#client.fresh() ?? null;
+    const said = this.#next(({ tell }) => tell === "fresh");
+    let late;
+    const nobody = new Promise((resolve) => {
+      late = this.#platform.setTimeout(() => resolve({ value: null }), SPEAKS_MS);
+    });
+    try {
+      this.#channel.postMessage({ kind: "freshen" });
+      return (await Promise.race([said.event, nobody])).value;
+    } finally {
+      this.#platform.clearTimeout(late);
+      said.cancel();
+    }
+  }
+
+  /**
+   * Carry out what `transfer` asks until it is made, and answer what it came to: `body` is what an
+   * upload sends, and `took` is given each piece of a download, a `Blob`, once it is counted in.
+   */
+  async #move(transfer, stop, { body = null, took = null }) {
+    const under = JSON.stringify(await this.#transfersUnder());
+    let told = JSON.parse(transfer.begin(under, (await this.#fresh()) ?? undefined));
+    let response = null;
+    for (;;) {
+      stop.throwIfAborted();
+      if (told.failed !== undefined) throw transferRefused(told);
+      if (told.done !== undefined) return told;
+      switch (told.ask) {
+        case "draw": {
+          const random = this.#platform.crypto.getRandomValues(new Uint8Array(told.bytes));
+          told = JSON.parse(transfer.drawn(random, this.#platform.now()));
+          break;
+        }
+        case "sign": {
+          const { subtle } = this.#platform.crypto;
+          const signature = await subtle.sign(KEY_ALGORITHM, this.#key.privateKey, fromBase64(told.base));
+          told = JSON.parse(transfer.signed(new Uint8Array(signature)));
+          break;
+        }
+        case "carry": {
+          response = await this.#request(told, body, stop);
+          told = JSON.parse(transfer.answered(response.status, JSON.stringify([...response.headers])));
+          // The body of an answer that says no more is not waited for.
+          if (told.ask !== "read") response.body?.cancel().catch(() => {});
+          break;
+        }
+        case "read":
+          told = await this.#receive(response, transfer, stop, took);
+          break;
+        default:
+          throw new Error(`the module asked for ${told.ask} of a transfer`);
+      }
+    }
+  }
+
+  /** The head of the answer to one request of a transfer. The browser says how long `body` is. */
+  async #request({ method, url, headers }, body, stop) {
+    const init = { ...this.#platform.fetchInit, method, headers, signal: stop, redirect: "error" };
+    if (method === "POST") init.body = body;
+    try {
+      return await this.#platform.fetch(url, init);
+    } catch (error) {
+      stop.throwIfAborted();
+      throw new NodeRefused("unreachable", `fetch failed: ${error?.message ?? error}`);
+    }
+  }
+
+  /** Give `transfer` what `response` carries, and answer what it says at the end, or where it broke off. */
+  async #receive(response, transfer, stop, took) {
+    const take = (bytes) => {
+      const part = took === null ? null : new Blob([bytes]);
+      const told = JSON.parse(transfer.take(bytes));
+      if (told.failed !== undefined) throw transferRefused(told);
+      took?.(part);
+    };
+    try {
+      if (response.body !== null) await eachPiece(response.body.getReader(), stop, take);
+    } catch (error) {
+      stop.throwIfAborted();
+      // The bytes before the break are counted, and the module says that they are not all.
+      if (error instanceof NodeRefused) throw error;
+    }
+    return JSON.parse(transfer.ended());
   }
 
   #wake(lane, { lane: name, ms, until_ms }) {
