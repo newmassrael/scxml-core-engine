@@ -229,25 +229,29 @@ fn an_entry_hides_no_local_of_the_decode_that_reads_it() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cbor_codec");
     let name = "codec_cbor_generator_names";
     let text = std::fs::read_to_string(fixtures.join(format!("{name}.scxml"))).expect("read");
-    // The end of the statement above the first binding, and the text on each side of a bound name.
-    for (lang, first, before, after) in [
+    // The end of the statement above the first binding, the text on each side of a bound name, and
+    // how the binding of `cursor`, the first one, opens.
+    for (lang, first, before, after, opens) in [
         (
             Language::Rust,
             "(&mut c)?;\n        ",
             "let mut held_",
             ": ",
+            "let mut held_cursor: ",
         ),
         (
             Language::Kotlin,
             "return _refused }\n            ",
             "var held_",
             ": ",
+            "var held_cursor: ",
         ),
         (
             Language::Cpp,
             "return count.error();\n        ",
             "> held_",
             ";\n",
+            "std::optional<",
         ),
     ] {
         let output = compile_forge_with_imports(
@@ -266,10 +270,7 @@ fn an_entry_hides_no_local_of_the_decode_that_reads_it() {
                 "{lang:?}: {entry}\n{code}"
             );
         }
-        let opening = match lang {
-            Language::Cpp => format!("{first}std::optional<"),
-            _ => format!("{first}{before}cursor{after}"),
-        };
+        let opening = format!("{first}{opens}");
         assert!(code.contains(&opening), "{lang:?}: {opening}\n{code}");
     }
 }
