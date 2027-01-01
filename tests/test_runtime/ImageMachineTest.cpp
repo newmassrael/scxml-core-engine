@@ -13,7 +13,9 @@
 #include <vector>
 
 #include "ScriptedComponents.h"
+#include "saved/SavedJson.h"
 #include "test/ImageMachine.h"
+#include "test/ImageSuite.h"
 
 namespace {
 
@@ -157,6 +159,64 @@ TEST(SuiteImageMachineTest, CreatesThePtcItsStateInvokesAndRemovesItAsItLeaves) 
         removed = removed || (record.component == "helper" && record.kind == LogKind::Kill);
     }
     EXPECT_TRUE(removed);
+}
+
+TEST(SuiteImageSuiteTest, SelectsByTheFeaturesOfTheImage) {
+    Image::SuiteImage image;
+    Image::Suite suite;
+    suite.features = {{"x", {}}, {"y", {}}};
+    Image::Selection x;
+    x.feature = 0;
+    Image::Selection y;
+    y.feature = 1;
+    Image::Selection both;
+    both.kind = 1;
+    both.parts = {x, y};
+    Image::Selection either;
+    either.kind = 2;
+    either.parts = {x, y};
+    suite.executes = {{0, std::nullopt, std::nullopt, both},
+                      {0, std::nullopt, std::nullopt, either},
+                      {0, std::nullopt, std::nullopt, std::nullopt}};
+    image.suite = suite;
+    const auto held = std::make_shared<const Image::SuiteImage>(std::move(image));
+
+    const SCE::Test::Features one{"x"};
+    const SCE::Test::Features two{"x", "y"};
+    EXPECT_FALSE(Image::selectionOf(held, 0)(one));
+    EXPECT_TRUE(Image::selectionOf(held, 0)(two));
+    EXPECT_TRUE(Image::selectionOf(held, 1)(one));
+    EXPECT_FALSE(Image::selectionOf(held, 1)({}));
+    EXPECT_FALSE(Image::selectionOf(held, 2)) << "an execution with no selection has none";
+}
+
+TEST(SuiteImageSuiteTest, ReadsAnInputByTheSystemPortsOfTheImage) {
+    Image::SuiteImage image;
+    Image::Type number;
+    number.kind = Image::TypeKind::Int;
+    number.integer = {32, false};
+    Image::Type record;
+    record.kind = Image::TypeKind::Record;
+    record.name = "reply";
+    record.fields = {{"n", 0}};
+    image.types = {number, record};
+    Image::Configuration configuration;
+    Image::SystemPort port;
+    port.id = "sut";
+    port.inputs = {{"reply", "job.reply", 1}};
+    configuration.systemPorts = {port};
+    image.configurations = {configuration};
+    const auto held = std::make_shared<const Image::SuiteImage>(std::move(image));
+
+    const SCE::Test::InputReader read = Image::inputsOf(held, 0);
+    const SCE::Test::TracePayload payload{SCE::Saved::parseJson(R"({"n":"7"})")};
+    const auto crossing = read("sut", "reply", payload);
+    const auto &message = std::get<SCE::Test::Message>(crossing);
+    EXPECT_EQ(message.event, "job.reply");
+    EXPECT_EQ(message.value.typeName(), "reply");
+    EXPECT_EQ(SCE::Saved::writeCanonical(message.value.canonical()), R"({"n":"7"})");
+    EXPECT_THROW(read("sut", "other", payload), SCE::Test::TraceRefusal);
+    EXPECT_THROW(read("none", "reply", payload), SCE::Test::TraceRefusal);
 }
 
 }  // namespace

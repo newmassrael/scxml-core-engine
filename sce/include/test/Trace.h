@@ -39,6 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -98,8 +99,8 @@ struct TracePayload {
 ///
 /// Generated as `input` in the unit of a test configuration, which names the
 /// records each of its system ports takes.
-using InputReader = Crossing (*)(const std::string &systemPort, const std::string &typeName,
-                                 const TracePayload &payload);
+using InputReader =
+    std::function<Crossing(const std::string &systemPort, const std::string &typeName, const TracePayload &payload)>;
 
 /// The reader of a configuration with no system port: it refuses every input,
 /// naming its port.

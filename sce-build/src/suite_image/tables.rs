@@ -32,7 +32,10 @@ pub struct ImageEndpoint {
 /// record's descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageMessage {
+    /// The record's name in the test log.
     pub name: String,
+    /// The event name the record's schema declares.
+    pub event: String,
     pub record: u32,
 }
 

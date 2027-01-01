@@ -1396,12 +1396,7 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
 /// its `type` in the test log (§12.5). A record read with no document falls
 /// back to the name the document gives itself.
 pub(super) fn log_type_name(record: &ScopedRecord) -> String {
-    let stem = std::path::Path::new(&record.identity)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .filter(|stem| !stem.is_empty())
-        .unwrap_or(&record.name);
-    unit_name(stem)
+    crate::suite_image::types::log_type_name(record)
 }
 
 /// The name the units of the document of file stem `stem` are named by on

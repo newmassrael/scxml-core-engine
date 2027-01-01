@@ -510,6 +510,7 @@ pub(crate) fn image_configuration(
                         .map_err(refused_for(kind, &m.name, at))?;
                     Ok(ImageMessage {
                         name: log_type_name(record),
+                        event: record.lineage.event.clone(),
                         record: number,
                     })
                 })

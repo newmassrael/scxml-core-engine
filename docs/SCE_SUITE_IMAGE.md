@@ -94,7 +94,7 @@ ports, list of (str port, `u32` capacity) and list of str timers; list of
 connections, each two endpoints (str component, str port); list of mappings, each
 an endpoint and a str system port; list of str module parameters; list of system
 ports, each str id, list of input messages and list of output messages (str name
-in the test log, `u32` record type), optional `u32` bound of the octets message
+in the test log, str event name, `u32` record type), optional `u32` bound of the octets message
 type in and out, and list of map parameters (str name, `u32` type, `u8` 0 with a
 str module parameter or 1 with a value).
 

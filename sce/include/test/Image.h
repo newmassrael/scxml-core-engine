@@ -366,7 +366,9 @@ struct Endpoint {
 };
 
 struct PortMessage {
+    /// The record's name in the test log, and the event its schema declares.
     std::string name;
+    std::string event;
     std::uint32_t record = 0;
 };
 
@@ -1096,6 +1098,7 @@ public:
         return list([](Reader &r) {
             PortMessage m;
             m.name = r.string();
+            m.event = r.string();
             m.record = r.u32();
             return m;
         });

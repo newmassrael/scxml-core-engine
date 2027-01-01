@@ -129,8 +129,9 @@ struct TestCase {
 };
 
 /// A selection (§11.8): whether a world of the suite's features runs a test
-/// case. A condition of ADR 0057's grammar, lowered to the features it names.
-using Selection = bool (*)(const Features &world);
+/// case. A condition of ADR 0057's grammar, lowered to the features it names: a
+/// function of the generated tables, or the selection a suite image holds.
+using Selection = std::function<bool(const Features &world)>;
 
 /// One `<sce:execute>` (§11.8, P11): a test case, its guard, and its selection.
 struct Execute {
@@ -145,7 +146,7 @@ struct Execute {
 
     /// Whether @p world selects the test case (P11).
     bool isSelected(const Features &world) const {
-        return selection == nullptr || selection(world);
+        return !selection || selection(world);
     }
 
     /// What the adapter of a run of it with @p parameters is made for, a run @p stop

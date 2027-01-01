@@ -307,6 +307,7 @@ impl Writer {
     fn messages(&mut self, messages: &[ImageMessage]) -> Result<(), ImageError> {
         self.list(messages, |w, message| {
             w.string(&message.name)?;
+            w.string(&message.event)?;
             w.u32(message.record);
             Ok(())
         })
@@ -642,6 +643,7 @@ impl<'a> Reader<'a> {
         self.list(|r| {
             Ok(ImageMessage {
                 name: r.string()?,
+                event: r.string()?,
                 record: r.u32()?,
             })
         })

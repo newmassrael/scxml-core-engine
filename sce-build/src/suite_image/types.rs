@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use crate::forge::model::SceType;
-use crate::forge::value_type::{TypeOf, TypeScope, ValueType};
+use crate::forge::value_type::{ScopedRecord, TypeOf, TypeScope, ValueType};
 
 use super::ImageError;
 
@@ -17,6 +17,18 @@ use super::ImageError;
 pub struct IntType {
     pub bits: u8,
     pub signed: bool,
+}
+
+/// The name the test log and the types module of a suite's TTCN-3 export give
+/// the record `record` (rule E1, docs/SCE_TEST_PROFILE.md §9.5): the unit name
+/// of its document's file stem.
+pub fn log_type_name(record: &ScopedRecord) -> String {
+    let stem = std::path::Path::new(&record.identity)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or(&record.name);
+    crate::letter_case::to_snake_case(stem.to_string())
 }
 
 /// One case of a union: the variant of the tag's enum it is for, by name and
@@ -138,7 +150,7 @@ impl TypeTable {
             .map(|(name, ty)| Ok((name.clone(), self.intern(ty, &declared.scope)?)))
             .collect::<Result<Vec<_>, ImageError>>()?;
         self.add(TypeDescriptor::Record {
-            name: declared.name.clone(),
+            name: log_type_name(declared),
             fields,
         })
     }
