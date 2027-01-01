@@ -788,6 +788,8 @@ pub(crate) fn non_overlap_class(code: DiagnosticCode) -> NonOverlapClass {
         | TestProfileTraceOctets
         | TestProfileOctetsMessage
         | TestProfileMapParameter
+        | TestProfileHostOperation
+        | TestProfileUnboundedMacrostep
         | ValidationMeshRpcReservedParam
         | ValidationMeshRpcMissingTarget
         | ValidationMeshRpcDuplicateTarget

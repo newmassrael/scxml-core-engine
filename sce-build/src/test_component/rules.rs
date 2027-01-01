@@ -51,6 +51,7 @@ use crate::forge::model::{
     TestTemplateModel, SCE_NAMESPACE,
 };
 use crate::forge::value_type::{TypeOf, TypeScope, ValueType};
+use crate::language::Language;
 use crate::model::SCXMLModel;
 
 // ── Placing a refusal ──────────────────────────────────────────
@@ -186,6 +187,8 @@ struct Component<'a> {
     port_types: Vec<String>,
     /// The aliases of the `test-template` imports.
     templates: Vec<String>,
+    /// The aliases of the `seam` imports.
+    seams: Vec<String>,
     /// The `id` of every `<data>` of the component.
     variables: Vec<String>,
     /// The `sce:type` of every `<data>` of the component, by its `id`.
@@ -316,6 +319,7 @@ pub(crate) fn check_document(
         profile,
         port_types: aliases(ForgeKind::TestPortType),
         templates: aliases(ForgeKind::TestTemplate),
+        seams: aliases(ForgeKind::Seam),
         variables: own_elements(*root)
             .filter(|n| is_scxml(n, "data"))
             .filter_map(|n| n.attribute("id").map(|id| id.trim().to_string()))
@@ -424,6 +428,7 @@ fn element(node: &roxmltree::Node, c: &Component) -> Result<(), Located<ForgeErr
         ));
     }
     native_condition(node, c)?;
+    host_operation(node, c)?;
     message_read(node, c)?;
     module_parameter_written(node, c)?;
     if is_scxml(node, "send") {
@@ -437,6 +442,30 @@ fn element(node: &roxmltree::Node, c: &Component) -> Result<(), Located<ForgeErr
     } else {
         Ok(())
     }
+}
+
+/// docs/adr/0242, D5: a test component calls a host operation only through a
+/// seam its host registered, and no runner registers a seam, so every
+/// `<sce:action>` is refused, the one that would call a seam of an import among
+/// them. Refused here so that every lane gives one refusal.
+fn host_operation(node: &roxmltree::Node, c: &Component) -> Result<(), Located<ForgeError>> {
+    if !is_sce(node, "action") {
+        return Ok(());
+    }
+    let name = node.attribute("name").map(str::trim).unwrap_or_default();
+    let why = if c.seams.is_empty() {
+        "it names no seam, and a test component calls a host operation only through a seam \
+         its host registered (docs/adr/0242, D5)"
+    } else {
+        "a test component calls a host operation only through a seam its host registered, \
+         and no runner registers one (docs/adr/0242, D5)"
+    };
+    Err(c.refused_element(
+        node,
+        TestProfileRule::HostOperation,
+        name,
+        format!("<sce:action name=\"{name}\">: {why}"),
+    ))
 }
 
 /// docs/adr/0091 §3: a `cond` of native code (`cpp:`, `kt:`), which one
@@ -1269,6 +1298,7 @@ pub(crate) fn read_imports(
         profile,
         port_types: Vec::new(),
         templates: Vec::new(),
+        seams: Vec::new(),
         variables: Vec::new(),
         types: BTreeMap::new(),
     };
@@ -2003,6 +2033,49 @@ pub(crate) fn refuse_script_engine(
         diag_label,
         at.and_then(|l| l.line),
         at.and_then(|l| l.col),
+    ))
+}
+
+/// docs/adr/0242, D6: a test component's macrostep ends by the structure of
+/// its document, so one whose length is not proven is refused, with the cause
+/// the analysis of the internal queue names. Read from the model the static
+/// lowering leaves, which knows which statement and which guard can fail; a
+/// document the lowering refuses is refused by it where it is generated.
+pub(crate) fn refuse_unbounded_macrostep(
+    root: &roxmltree::Node,
+    model: &SCXMLModel,
+    diag_label: &str,
+) -> Result<(), Located<ForgeError>> {
+    if model.test_component.is_none() {
+        return Ok(());
+    }
+    // The branches as the machine takes them, each a transition on the event
+    // of the round's snapshot: as written they name no event, and would read
+    // as eventless ones.
+    let Ok(branched) = super::snapshot::lower(model, Language::Rust) else {
+        return Ok(());
+    };
+    let Ok(lowered) = crate::internal_queue_bound::as_lowered(&branched) else {
+        return Ok(());
+    };
+    let Some((cause, reason)) = crate::internal_queue_bound::MacrostepLength::unproven(&lowered)
+    else {
+        return Ok(());
+    };
+    Err(at_element(
+        root,
+        diag_label,
+        ValidationError::TestProfile {
+            rule: TestProfileRule::UnboundedMacrostep,
+            kind: ForgeKind::TestComponent,
+            document: model.name.clone(),
+            actual: String::new(),
+            detail: format!(
+                "its macrostep is not proven to end ({cause}): {reason}; a test component's \
+                 macrostep ends by the structure of its document, on every lane alike \
+                 (docs/adr/0242, D6)"
+            ),
+        },
     ))
 }
 

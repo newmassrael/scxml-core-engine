@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: two eventless transitions that follow one another without end,
+     so no macrostep of the component is proven to end (docs/adr/0242, D6). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="refused_component_eventless_cycle"
+       datamodel="sce-static" initial="one">
+  <state id="one">
+    <transition target="other"/>
+  </state>
+  <state id="other">
+    <transition target="one"/>
+  </state>
+</scxml>

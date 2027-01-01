@@ -973,47 +973,6 @@ fn an_optional_enum_argument_is_refused_by_name() {
     );
 }
 
-/// docs/SCE_TEST_PROFILE.md §12.3: the component the runtime drives builds its
-/// machine itself, and a machine that declares `<sce:action>` is a policy over
-/// a host the component is given by nothing, so Rust refuses such a component
-/// by name.
-#[test]
-fn a_component_that_declares_a_host_action_is_refused_on_rust() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let component = r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="test-component" name="beeper"
-       datamodel="sce-static" initial="beeping">
-  <sce:test-timer id="pause" duration="1ms"/>
-  <datamodel>
-    <data id="beeps" sce:type="uint32" expr="1"/>
-  </datamodel>
-  <state id="beeping">
-    <onentry>
-      <sce:action name="showBeeps" effect="notice">
-        <sce:arg name="count" expr="beeps"/>
-      </sce:action>
-      <sce:start-timer timer="pause"/>
-    </onentry>
-    <transition sce:timeout="pause" target="done">
-      <sce:setverdict value="pass"/>
-    </transition>
-  </state>
-  <final id="done"/>
-</scxml>
-"#;
-    let path = dir.path().join("beeper.scxml");
-    std::fs::write(&path, component).expect("the component is written");
-    let Err(err) = generate(&path, Language::Rust) else {
-        panic!("a component that declares <sce:action> generated on Rust");
-    };
-    let detail = unsupported("beeper", err);
-    assert!(
-        detail.starts_with("test-component 'beeper' declares <sce:action>"),
-        "{detail}"
-    );
-}
-
 /// The component names its session by the component's name, `mtc` or the id
 /// of the `<invoke>` that creates it, which the runtime's session id holds to
 /// the Nmtoken rule. An `<invoke id>` that is not an XML Name is refused where

@@ -4985,6 +4985,9 @@ impl SCXMLParser {
         // docs/adr/0091 §3: a test component needs no script engine, by any
         // cause, so its manifest shows `needs_script_engine = false`.
         crate::test_component::rules::refuse_script_engine(&model, diag_label)?;
+        // docs/adr/0242, D6: a test component whose macrostep is not proven
+        // to end, judged once every statement and guard is read.
+        crate::test_component::rules::refuse_unbounded_macrostep(&root, &model, diag_label)?;
 
         // Beside the script-engine walk and for the same reason: both
         // answer "what does the host have to supply?", and both are

@@ -487,6 +487,10 @@ the amendment that adopted this document:
 | `<invoke>` whose type is not the test-component type | a component invokes only PTCs (P9) |
 | a transition with an `event` other than `done.invoke.<id>` of the state's own invocation, and a transition with more than one of `event`, `sce:receive`, `sce:timeout` | every branch is one of P2's kinds |
 | a done branch whose target keeps the invoking state active | the PTC stays in `DONE` (-4 §9.16), so such a branch would match again on every snapshot (P4) |
+| an `<sce:action>` (`test-profile/host-operation`) | a component calls a host operation only through a seam its host registered (docs/adr/0242, D5), and no runner registers one |
+| a macrostep the document's structure does not prove to end: an eventless cycle, an eventless transition with no target, a loop of the internal queue (`test-profile/unbounded-macrostep`) | an endless macrostep has no TTCN-3 form that stops, and the limit one lane would enforce would decide a verdict no test states (docs/adr/0242, D6) |
+
+Amended by: ADR 0242 (D5, D6).
 
 ## 9. The export and the equivalence theorem
 

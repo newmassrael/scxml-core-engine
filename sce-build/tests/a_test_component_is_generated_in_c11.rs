@@ -37,8 +37,7 @@
 
 use std::path::{Path, PathBuf};
 
-use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
-use sce_build::forge::error::{ForgeError, GenerateError, Located};
+use sce_build::forge::error::{ForgeError, Located};
 use sce_build::generator::Language;
 
 /// The directory of the components the runtime's end-to-end test runs.
@@ -128,32 +127,6 @@ fn at(haystack: &str, needle: &str) -> usize {
 /// The include of the generated header of the document `snake`.
 fn included(snake: &str) -> String {
     format!("\n#include \"{snake}.h\"\n")
-}
-
-/// The detail of a `generate/unsupported-feature` refusal.
-fn unsupported(name: &str, err: Located<ForgeError>) -> String {
-    assert!(
-        matches!(
-            err.error.to_diagnostics()[0].code,
-            DiagnosticCode::GenerateUnsupportedFeature
-        ),
-        "{name} on C11: {err:?}"
-    );
-    match err.error {
-        ForgeError::Generate(boxed) => match *boxed {
-            GenerateError::UnsupportedFeature { detail, .. } => detail,
-            other => panic!("{name} on C11: {other:?}"),
-        },
-        other => panic!("{name} on C11: {other:?}"),
-    }
-}
-
-/// The detail of the refusal by name of the document at `path`.
-fn refused(path: &Path, name: &str) -> String {
-    let Err(err) = generate(path) else {
-        panic!("{} generated on C11", path.display());
-    };
-    unsupported(name, err)
 }
 
 /// §12.3: each component is its machine's header and source, and beside the
@@ -1070,48 +1043,6 @@ fn an_enum_module_parameter_is_read_through_the_enums_saved_form() {
             "color_picker holds `{needle}`:\n{code}"
         );
     }
-}
-
-/// docs/SCE_TEST_PROFILE.md §12.3: the component the runtime drives starts
-/// its machine itself, and a C11 machine that declares `<sce:action>` is
-/// initialized with the table of acts its host gives, which the component is
-/// given by nothing, so C11 refuses such a component by name.
-#[test]
-fn a_component_that_declares_a_host_action_is_refused_on_c11() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let component = r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="test-component" name="beeper"
-       datamodel="sce-static" initial="beeping">
-  <sce:test-timer id="pause" duration="1ms"/>
-  <datamodel>
-    <data id="beeps" sce:type="uint32" expr="1"/>
-  </datamodel>
-  <state id="beeping">
-    <onentry>
-      <sce:action name="showBeeps" effect="notice">
-        <sce:arg name="count" expr="beeps"/>
-      </sce:action>
-      <sce:start-timer timer="pause"/>
-    </onentry>
-    <transition sce:timeout="pause" target="done">
-      <sce:setverdict value="pass"/>
-    </transition>
-  </state>
-  <final id="done"/>
-</scxml>
-"#;
-    let path = dir.path().join("beeper.scxml");
-    std::fs::write(&path, component).expect("the component is written");
-    let detail = refused(&path, "beeper");
-    assert!(
-        detail.starts_with("test-component 'beeper' declares <sce:action>"),
-        "{detail}"
-    );
-    assert!(
-        detail.contains("the table of acts `<machine>_init_with_actions` takes"),
-        "{detail}"
-    );
 }
 
 /// docs/adr/0092, section 7: a component whose template reaches a union is

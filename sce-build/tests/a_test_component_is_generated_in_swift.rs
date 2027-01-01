@@ -937,48 +937,6 @@ fn an_enum_module_parameter_is_read_through_the_enums_saved_form() {
     }
 }
 
-/// docs/SCE_TEST_PROFILE.md §12.3: the component the runtime drives builds its
-/// machine itself, and a Swift policy of a machine that declares
-/// `<sce:action>` is initialized with a host the component is given by
-/// nothing, so Swift refuses such a component by name.
-#[test]
-fn a_component_that_declares_a_host_action_is_refused_on_swift() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let component = r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="test-component" name="beeper"
-       datamodel="sce-static" initial="beeping">
-  <sce:test-timer id="pause" duration="1ms"/>
-  <datamodel>
-    <data id="beeps" sce:type="uint32" expr="1"/>
-  </datamodel>
-  <state id="beeping">
-    <onentry>
-      <sce:action name="showBeeps" effect="notice">
-        <sce:arg name="count" expr="beeps"/>
-      </sce:action>
-      <sce:start-timer timer="pause"/>
-    </onentry>
-    <transition sce:timeout="pause" target="done">
-      <sce:setverdict value="pass"/>
-    </transition>
-  </state>
-  <final id="done"/>
-</scxml>
-"#;
-    let path = dir.path().join("beeper.scxml");
-    std::fs::write(&path, component).expect("the component is written");
-    let detail = refused(&path, "beeper");
-    assert!(
-        detail.starts_with("test-component 'beeper' declares <sce:action>"),
-        "{detail}"
-    );
-    assert!(
-        detail.contains("a parameter of the Swift policy's initializer"),
-        "{detail}"
-    );
-}
-
 /// docs/adr/0092, section 7: Swift lowers a union (`UNION_BACKENDS`), so a
 /// component whose template reaches one is generated, its branch matched by the
 /// template's unit, where C++, Go, Python and C11 refuse it by the union's own

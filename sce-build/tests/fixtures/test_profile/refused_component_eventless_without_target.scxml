@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: an eventless transition with no target, which its condition
+     alone ends, so no macrostep of the component is proven to end
+     (docs/adr/0242, D6). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="refused_component_eventless_without_target"
+       datamodel="sce-static" initial="counting">
+  <datamodel>
+    <data id="left" sce:type="uint32" expr="3"/>
+  </datamodel>
+  <state id="counting">
+    <transition cond="left &gt; 0">
+      <assign location="left" expr="left - 1"/>
+    </transition>
+  </state>
+</scxml>

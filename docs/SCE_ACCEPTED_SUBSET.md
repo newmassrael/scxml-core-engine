@@ -1201,7 +1201,13 @@ statechart is asked of it. A native condition (`cpp:`, `kt:`) is
 `test-profile/script-engine`; `<parallel>`, `<history>`, `<script>`, `<donedata>`,
 `<raise>`, `<cancel>` and an `<sce:import kind="feature-model">` (feature conditions
 appear only on a suite's `<sce:execute>`, `docs/SCE_TEST_PROFILE.md` §11.8, §11.10) are
-`test-profile/component-construct`; `_event` read anywhere but in the executable content
+`test-profile/component-construct`; an `<sce:action>`, whether or not the component
+imports a seam, is `test-profile/host-operation`, since a component calls a host operation
+only through a seam its host registered and no runner registers one yet (docs/adr/0242,
+D5); a component whose macrostep the structure of its document does not prove to end (an
+eventless cycle, an eventless transition with no target, a loop of the internal queue) is
+`test-profile/unbounded-macrostep`, its message naming the cause the analysis gives (D6);
+`_event` read anywhere but in the executable content
 of a receive branch, a branch's `cond` among those places, or in a receive any branch,
 which stores no message (ES 201 873-1 §22.2.2, restriction d), is
 `test-profile/message-read`, as is a receive branch that reads the message of a record
@@ -16218,6 +16224,8 @@ Codes that the author can avoid by writing a better SCXML /
 | `test-profile/trace-octets` | Validation |
 | `test-profile/octets-message` | Validation |
 | `test-profile/map-parameter` | Validation |
+| `test-profile/host-operation` | Validation |
+| `test-profile/unbounded-macrostep` | Validation |
 | `validation/mesh-rpc-reserved-param` | Validation |
 | `validation/mesh-rpc-missing-target` | Validation |
 | `validation/mesh-rpc-duplicate-target` | Validation |

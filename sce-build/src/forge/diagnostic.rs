@@ -1314,6 +1314,14 @@ pub enum DiagnosticCode {
     /// does not declare (docs/adr/0247, D12).
     #[serde(rename = "test-profile/map-parameter")]
     TestProfileMapParameter,
+    /// An `<sce:action>` in a test component: a host operation is called only
+    /// through a seam the host registered (docs/adr/0242, D5).
+    #[serde(rename = "test-profile/host-operation")]
+    TestProfileHostOperation,
+    /// A test component whose macrostep is not proven to end (docs/adr/0242,
+    /// D6).
+    #[serde(rename = "test-profile/unbounded-macrostep")]
+    TestProfileUnboundedMacrostep,
     #[serde(rename = "validation/mesh-rpc-reserved-param")]
     ValidationMeshRpcReservedParam,
     #[serde(rename = "validation/mesh-rpc-missing-target")]
@@ -5357,6 +5365,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         TestProfileTraceOctets,
         TestProfileOctetsMessage,
         TestProfileMapParameter,
+        TestProfileHostOperation,
+        TestProfileUnboundedMacrostep,
         ValidationMeshRpcReservedParam,
         ValidationMeshRpcMissingTarget,
         ValidationMeshRpcDuplicateTarget,
@@ -6636,6 +6646,9 @@ impl DiagnosticCode {
             | TestProfileTraceOctets => Some("SCE TTCN-3 Lane §10.2"),
             TestProfileOctetsMessage => Some("SCE Test Profile §11.3"),
             TestProfileMapParameter => Some("SCE Test Profile §11.6"),
+            TestProfileHostOperation | TestProfileUnboundedMacrostep => {
+                Some("SCE Test Profile §8.2")
+            }
 
             // ── Mesh-RPC invoke reserved params (SCE_MESH.md §9.5) ──
             ValidationMeshRpcReservedParam
@@ -7741,6 +7754,8 @@ impl DiagnosticCode {
             | TestProfileTraceOctets
             | TestProfileOctetsMessage
             | TestProfileMapParameter
+            | TestProfileHostOperation
+            | TestProfileUnboundedMacrostep
             | ValidationMeshRpcReservedParam
             | ValidationMeshRpcMissingTarget
             | ValidationMeshRpcDuplicateTarget
@@ -8531,6 +8546,8 @@ impl DiagnosticCode {
             TestProfileTraceOctets => "test-profile/trace-octets",
             TestProfileOctetsMessage => "test-profile/octets-message",
             TestProfileMapParameter => "test-profile/map-parameter",
+            TestProfileHostOperation => "test-profile/host-operation",
+            TestProfileUnboundedMacrostep => "test-profile/unbounded-macrostep",
             ValidationMeshRpcReservedParam => "validation/mesh-rpc-reserved-param",
             ValidationMeshRpcMissingTarget => "validation/mesh-rpc-missing-target",
             ValidationMeshRpcDuplicateTarget => "validation/mesh-rpc-duplicate-target",
@@ -12406,6 +12423,10 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 TestProfileRule::ExportName => DiagnosticCode::TestProfileExportName,
                 TestProfileRule::OctetsMessage => DiagnosticCode::TestProfileOctetsMessage,
                 TestProfileRule::MapParameter => DiagnosticCode::TestProfileMapParameter,
+                TestProfileRule::HostOperation => DiagnosticCode::TestProfileHostOperation,
+                TestProfileRule::UnboundedMacrostep => {
+                    DiagnosticCode::TestProfileUnboundedMacrostep
+                }
             },
             stage: Stage::Validation,
             expected: None,
@@ -20560,6 +20581,34 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:b4c298c2f0b1420e","code":"test-profile/map-parameter","stage":"validation","spec":"SCE Test Profile §11.6","message":"test-configuration 'bench_configuration': the <sce:map> of the port 'sut' of the component 'mtc' gives the parameter 'vlan', which the type of the system port 'sut' does not declare as an <sce:map-parameter>: it declares 'device_address', 'opens_the_link'","actual":"vlan"}"#,
             ),
             (
+                // A host operation a test component calls (docs/adr/0242,
+                // D5): the action's name is `actual`.
+                "forge/test-profile-host-operation",
+                ValidationError::TestProfile {
+                    rule: TestProfileRule::HostOperation,
+                    kind: ForgeKind::TestComponent,
+                    document: "beeper".into(),
+                    actual: "showBeeps".into(),
+                    detail: "<sce:action name=\"showBeeps\">: it names no seam".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:f2d6f8aa221d22c1","code":"test-profile/host-operation","stage":"validation","spec":"SCE Test Profile §8.2","message":"test-component 'beeper': <sce:action name=\"showBeeps\">: it names no seam","actual":"showBeeps"}"#,
+            ),
+            (
+                // A test component whose macrostep is not proven to end
+                // (docs/adr/0242, D6): no text of the document is `actual`.
+                "forge/test-profile-unbounded-macrostep",
+                ValidationError::TestProfile {
+                    rule: TestProfileRule::UnboundedMacrostep,
+                    kind: ForgeKind::TestComponent,
+                    document: "spinner".into(),
+                    actual: String::new(),
+                    detail: "its macrostep is not proven to end (eventless-cycle)".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:ef712e78c05fb62f","code":"test-profile/unbounded-macrostep","stage":"validation","spec":"SCE Test Profile §8.2","message":"test-component 'spinner': its macrostep is not proven to end (eventless-cycle)"}"#,
+            ),
+            (
                 // A text that is no trace (docs/SCE_TTCN3_LANE.md §10.2): the
                 // reader names no place in it, so neither pointer nor `actual`.
                 "forge/test-profile-trace-text",
@@ -26863,6 +26912,8 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | TestProfileTraceOctets
             | TestProfileOctetsMessage
             | TestProfileMapParameter
+            | TestProfileHostOperation
+            | TestProfileUnboundedMacrostep
             | ValidationMeshRpcReservedParam
             | ValidationMeshRpcMissingTarget
             | ValidationMeshRpcDuplicateTarget

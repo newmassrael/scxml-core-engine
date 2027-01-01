@@ -878,6 +878,63 @@ fn each_rule_one_document_states_is_refused_with_its_own_code() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// docs/adr/0242, D5 and D6, and order step 2's acceptance: a component the
+/// rules both paths need refuse is refused by every lane with that code, since
+/// the rules are the parse's and no backend has a check of its own.
+#[test]
+fn every_lane_refuses_what_no_path_can_run() {
+    for (name, code) in [
+        (
+            "refused_component_host_operation.scxml",
+            DiagnosticCode::TestProfileHostOperation,
+        ),
+        (
+            "refused_component_eventless_cycle.scxml",
+            DiagnosticCode::TestProfileUnboundedMacrostep,
+        ),
+        (
+            "refused_component_eventless_without_target.scxml",
+            DiagnosticCode::TestProfileUnboundedMacrostep,
+        ),
+    ] {
+        for language in [
+            Language::Rust,
+            Language::Cpp,
+            Language::C11,
+            Language::Kotlin,
+            Language::Python,
+            Language::Go,
+            Language::Swift,
+        ] {
+            let path = fixture(name);
+            let Err(err) = sce_build::compile_scxml_lang_typed(
+                path.to_str().expect("a UTF-8 path"),
+                &sce_build::find_template_dir_for(language),
+                language,
+            ) else {
+                panic!("{name} generated on {language:?}");
+            };
+            assert_eq!(record(&err).0, code.as_str(), "{name} on {language:?}");
+        }
+    }
+}
+
+/// D6 names the cause the analysis of the internal queue gives.
+#[test]
+fn an_unbounded_macrostep_names_its_cause() {
+    for (name, cause) in [
+        ("refused_component_eventless_cycle.scxml", "eventless-cycle"),
+        (
+            "refused_component_eventless_without_target.scxml",
+            "eventless-without-target",
+        ),
+    ] {
+        let err = statechart(name).expect_err("refused");
+        let message = err.error.to_diagnostics()[0].message.clone();
+        assert!(message.contains(cause), "{name}: {message}");
+    }
+}
+
 /// Every refusal fixture in the directory is in the table, so a fixture whose
 /// row is lost cannot pass by not being read.
 #[test]
@@ -1097,6 +1154,22 @@ fn a_test_component_declares_the_static_data_model() {
 /// Each fixture is read from its directory, so the rules that read the port
 /// types, templates and components it names are asked too.
 const COMPONENT_REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
+    // docs/adr/0242, D5 and D6.
+    (
+        "refused_component_host_operation.scxml",
+        DiagnosticCode::TestProfileHostOperation,
+        Some("showBeeps"),
+    ),
+    (
+        "refused_component_eventless_cycle.scxml",
+        DiagnosticCode::TestProfileUnboundedMacrostep,
+        None,
+    ),
+    (
+        "refused_component_eventless_without_target.scxml",
+        DiagnosticCode::TestProfileUnboundedMacrostep,
+        None,
+    ),
     // §8.2: the elements a component does not hold.
     (
         "refused_component_parallel.scxml",

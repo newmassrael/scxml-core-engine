@@ -832,6 +832,15 @@ pub enum TestProfileRule {
     /// parameter the type of its system port declares, or gives one the type
     /// does not declare. Wire code `test-profile/map-parameter`.
     MapParameter,
+    /// docs/adr/0242, D5: an `<sce:action>` in a `test-component`: a
+    /// component calls a host operation only through a seam its host
+    /// registered, and no runner registers one. Wire code
+    /// `test-profile/host-operation`.
+    HostOperation,
+    /// docs/adr/0242, D6: a `test-component` whose macrostep's length the
+    /// structure of the document does not prove. Wire code
+    /// `test-profile/unbounded-macrostep`.
+    UnboundedMacrostep,
 }
 
 /// Why a recorded input trace does not fit the suite it is checked against

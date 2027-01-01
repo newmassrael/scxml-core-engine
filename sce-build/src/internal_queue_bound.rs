@@ -649,19 +649,35 @@ impl MacrostepLength {
     /// ([`InternalEvents`]), read by the one walk of the document the length
     /// is read by.
     pub fn with_events(model: &SCXMLModel) -> Result<(Self, InternalEvents), String> {
+        Self::measured(model).map_err(|stop| stop.reason)
+    }
+
+    /// Why a macrostep of `model`, a model the static lowering has lowered,
+    /// has no proven length: the cause as the analysis names it, and its
+    /// words. `None` where it has one. What a test component is refused for
+    /// (docs/adr/0242, D6).
+    pub(crate) fn unproven(model: &SCXMLModel) -> Option<(&'static str, String)> {
+        let stop = Self::measured(model).err()?;
+        let cause = match stop.kind {
+            Unproven::Loop => "internal-queue-loop",
+            Unproven::Uncounted(cause) => cause.name(),
+        };
+        Some((cause, stop.reason))
+    }
+
+    fn measured(model: &SCXMLModel) -> Result<(Self, InternalEvents), Stop> {
         let mut analysis = Analysis::new(model);
         let case = match analysis.run() {
             Ok(InternalQueueBound::Proven { case, .. }) => case,
-            Ok(InternalQueueBound::NotProven { reason, .. }) | Err(Stop { reason, .. }) => {
-                return Err(reason)
+            Ok(InternalQueueBound::NotProven { reason, kind }) => {
+                return Err(Stop { kind, reason })
             }
+            Err(stop) => return Err(stop),
         };
         let events = analysis.internal_events();
         // Asked again where nothing is raised, which the queue's bound does
         // not need and the length does.
-        let eventless_depth = Analysis::new(model)
-            .eventless_depth()
-            .map_err(|stop| stop.reason)?;
+        let eventless_depth = Analysis::new(model).eventless_depth()?;
         let first = |per_microstep: usize| (per_microstep as u128) * (1 + eventless_depth as u128);
         let internal_events = match case {
             ProvenCase::NothingRaises => 0,

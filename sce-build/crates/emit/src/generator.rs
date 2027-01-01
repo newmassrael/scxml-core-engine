@@ -5060,32 +5060,6 @@ fn answer_schemas_context(model: &SCXMLModel, lang: Language) -> minijinja::Valu
     minijinja::Value::from_serialize(&rows)
 }
 
-/// docs/SCE_TEST_PROFILE.md §12.3: the component the profile's runtime drives
-/// builds its machine itself when it starts, from its type alone
-/// (`MachineFactory`), and a machine that declares `<sce:action>`s
-/// (`declares_actions`) takes its host as `host`, a value the component is
-/// given by nothing. So such a component is refused by name rather than built
-/// around a host made up for it, on every backend whose machine takes its host
-/// so.
-fn refuse_a_test_component_host(
-    model: &SCXMLModel,
-    declares_actions: bool,
-    host: &str,
-) -> Result<(), GenerateError> {
-    if declares_actions && model.test_component.is_some() {
-        return Err(GenerateError::unsupported_at(
-            format!(
-                "test-component '{}' declares <sce:action>, whose host is {host} that the \
-                 component the profile's runtime builds has no value of \
-                 (docs/SCE_TEST_PROFILE.md §12.6)",
-                model.name
-            ),
-            model.source_location.clone(),
-        ));
-    }
-    Ok(())
-}
-
 fn readable_rust(
     env: &mut Environment,
     model: &SCXMLModel,
@@ -5136,8 +5110,6 @@ fn render_rust(
     // baseline (the generic `Policy<A>` never appears).
     let native =
         crate::forge::native_action::render(&mut model_lowered, &machine_name, Language::Rust);
-    // A Rust machine that declares `<sce:action>`s is a policy over its host.
-    refuse_a_test_component_host(model, native.any, "a type parameter of the Rust machine")?;
     // SCE Accepted Subset §2.15: a `sce-static` document's every expression
     // lowered to Rust — its variables as the policy's fields — before the
     // payload channel is built, since the events whose payload a lowered
@@ -6718,13 +6690,6 @@ fn render_c11(
         Language::C11,
         &csym_prefix,
     );
-    // A C11 machine that declares `<sce:action>`s takes its host where it is
-    // initialized (`<machine>_init_with_actions`, `c/state_machine.c.jinja2`).
-    refuse_a_test_component_host(
-        model,
-        native.any,
-        "the table of acts `<machine>_init_with_actions` takes",
-    )?;
     // The events whose typed payload a lowered expression reads are ones the
     // payload channel must carry, besides those a native action reads.
     let payload_events: std::collections::BTreeSet<String> = native
@@ -7315,13 +7280,6 @@ fn render_kotlin(
         &native_machine_name,
         Language::Kotlin,
     );
-    // A Kotlin machine that declares `<sce:action>`s is constructed with its
-    // host (`kotlin/state_machine.kt.jinja2`).
-    refuse_a_test_component_host(
-        model,
-        native.any,
-        "a constructor parameter of the Kotlin machine",
-    )?;
     // SCE Accepted Subset §2.15: a `sce-static` machine's expressions are
     // lowered to native Kotlin on this clone, into the slots the templates
     // already render natively; its variables come back as field
@@ -7943,13 +7901,6 @@ fn render_swift(env: &mut Environment, model: &SCXMLModel) -> Result<String, Gen
     // backend does, before the static lowering reads the rest of the document.
     let native =
         crate::forge::native_action::render(&mut model_lowered, &machine_name, Language::Swift);
-    // A Swift machine that declares `<sce:action>`s takes its host where its policy
-    // is constructed (`<Machine>Policy(actions:)`, `swift/state_machine.swift.jinja2`).
-    refuse_a_test_component_host(
-        model,
-        native.any,
-        "a parameter of the Swift policy's initializer",
-    )?;
     // SCE Accepted Subset §2.15: a `sce-static` document's every expression lowered
     // to Swift — its variables as properties of the policy. Nothing for any other
     // data model.
@@ -8366,14 +8317,6 @@ fn render_python(env: &mut Environment, model: &SCXMLModel) -> Result<String, Ge
     // dispatch (engine-free) — same call every backend makes.
     let native =
         crate::forge::native_action::render(&mut model_lowered, &machine_name, Language::Python);
-    // A Python machine that declares `<sce:action>`s takes its host where its
-    // policy is constructed (`<Machine>Policy(actions)`,
-    // `python/state_machine.py.jinja2`).
-    refuse_a_test_component_host(
-        model,
-        native.any,
-        "a parameter of the Python policy's constructor",
-    )?;
     // SCE Accepted Subset §2.15: a `sce-static` document's every expression
     // lowered to Python — its variables as attributes of the policy — before
     // the payload channel is built, as every backend that lowers one does.
@@ -8507,13 +8450,6 @@ fn render_go(
     // pre-feature baseline.
     let native =
         crate::forge::native_action::render(&mut model_lowered, &machine_name, Language::Go);
-    // A Go machine that declares `<sce:action>`s takes its host where its policy
-    // is constructed (`New<Machine>Policy(actions)`, `go/state_machine.go.jinja2`).
-    refuse_a_test_component_host(
-        model,
-        native.any,
-        "a parameter of the Go policy's constructor",
-    )?;
     // SCE Accepted Subset §2.15: a `sce-static` document's every expression
     // lowered to Go — its variables as fields of the policy — before the
     // payload channel is built, as every backend that lowers one does.

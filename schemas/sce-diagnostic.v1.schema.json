@@ -159,6 +159,8 @@
         "test-profile/trace-octets",
         "test-profile/octets-message",
         "test-profile/map-parameter",
+        "test-profile/host-operation",
+        "test-profile/unbounded-macrostep",
         "validation/mesh-rpc-reserved-param",
         "validation/mesh-rpc-missing-target",
         "validation/mesh-rpc-duplicate-target",

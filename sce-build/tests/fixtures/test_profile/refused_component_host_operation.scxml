@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: a bare <sce:action> in a test component, which calls a host
+     operation only through a seam its host registered (docs/adr/0242, D5). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="refused_component_host_operation"
+       datamodel="sce-static" initial="beeping">
+  <datamodel>
+    <data id="beeps" sce:type="uint32" expr="1"/>
+  </datamodel>
+  <state id="beeping">
+    <onentry>
+      <sce:action name="showBeeps" effect="notice">
+        <sce:arg name="count" expr="beeps"/>
+      </sce:action>
+    </onentry>
+    <transition target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>
