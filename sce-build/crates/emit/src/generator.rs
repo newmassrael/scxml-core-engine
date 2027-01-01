@@ -13378,16 +13378,16 @@ mod tests {
             "NONE = 0,",
             "Back = 1,",
             "Go = ",
-            "static constexpr std::array<sce_state_row_t, 4> ENGINE_STATES{ {",
+            "static constexpr std::array<::SCE::Engine::sce_state_row_t, 4> ENGINE_STATES{ {",
             "SCE_STATE_ROW(SCE_ENGINE_ABSENT_VALUE, SCE_STATE_KIND_ATOMIC, 0U, SCE_ENGINE_ABSENT_VALUE), /* zeta */",
             "SCE_STATE_ROW(1U, SCE_STATE_KIND_ATOMIC, 2U, SCE_ENGINE_ABSENT_VALUE), /* inner */",
             "ENGINE_STATES.data(),",
-            "static constexpr sce_document_tables_t ENGINE_TABLES = {",
+            "static constexpr ::SCE::Engine::sce_document_tables_t ENGINE_TABLES = {",
             "static_cast<std::uint16_t>(4U),",
-            "static_cast<sce_event_id_t>(Event::NONE),",
-            "return sce_tables_is_final(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));",
-            "const sce_state_id_t parent = sce_tables_parent(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));",
-            "return sce_tables_is_parallel(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));",
+            "static_cast<::SCE::Engine::sce_event_id_t>(Event::NONE),",
+            "return ::SCE::Engine::sce_tables_is_final(&ENGINE_TABLES, static_cast<::SCE::Engine::sce_state_id_t>(state));",
+            "const ::SCE::Engine::sce_state_id_t parent = ::SCE::Engine::sce_tables_parent(&ENGINE_TABLES, static_cast<::SCE::Engine::sce_state_id_t>(state));",
+            "return ::SCE::Engine::sce_tables_is_parallel(&ENGINE_TABLES, static_cast<::SCE::Engine::sce_state_id_t>(state));",
             "return static_cast<std::int32_t>(state);",
         ] {
             assert!(header.contains(written), "`{written}` in:\n{header}");
@@ -13450,7 +13450,7 @@ mod tests {
             "&::SCE::Engine::sce_engine_history,",
             "&::SCE::Engine::sce_engine_parallel,",
             "using EngineRun = ::SCE::Static::EngineRunStore<5, 1>;",
-            "bool guardHolds(sce_transition_id_t transition, [[maybe_unused]] Engine& engine) {",
+            "bool guardHolds(::SCE::Engine::sce_transition_id_t transition, [[maybe_unused]] Engine& engine) {",
             "U: {  // a1, transition 0",
         ] {
             assert!(header.contains(written), "`{written}` in:\n{header}");
@@ -13489,8 +13489,8 @@ mod tests {
         );
         for written in [
             "const bool result = named.has_value() && (stateId == getStateName(*named)) &&",
-            "engineRun_.contains(static_cast<sce_state_id_t>(*named));",
-            "if (engineRun_.isInFinalState(ENGINE_TABLES, static_cast<sce_state_id_t>(parallelState))) {",
+            "engineRun_.contains(static_cast<::SCE::Engine::sce_state_id_t>(*named));",
+            "if (engineRun_.isInFinalState(ENGINE_TABLES, static_cast<::SCE::Engine::sce_state_id_t>(parallelState))) {",
         ] {
             assert!(header.contains(written), "`{written}` in:\n{header}");
         }
