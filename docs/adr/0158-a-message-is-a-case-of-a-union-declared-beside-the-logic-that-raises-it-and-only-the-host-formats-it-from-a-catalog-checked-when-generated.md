@@ -543,6 +543,47 @@ Each amendment comes from the independent review of this record (2026-11-28); th
    language that takes it and refused where it is written. Without `languages:` the catalogs are held to each other
    alone; the unit of step 6, which needs the languages, is what asks for them.
 
+## Decided while building step 5
+
+1. **The check of a message is what compiles it.** `forge::message_catalog::compile` answers, for one language, the
+   plan of each case in the order of the set, and `check` is that with the plans dropped, so no rule of a message is
+   written twice. An argument is known to a plan by the place of its field in the case's record. The variants stand by
+   their keys, the value itself before its category before `*` and the first selector before the next, so the first
+   variant whose keys all choose is the specification's.
+2. **One crate holds what both sides decide a message by.** `sce-rust-text` without its feature `format` is the plan, the digits
+   a number is written with and the category it then has; the generator checks a catalog by those and carries no data
+   of a language's numbers and dates. With `format` it is the host's formatter.
+3. **Digits no option counts.** A decimal is written with its scale, an integer with none, and a real with as many as
+   it has up to three, as CLDR's decimal pattern has them; a real under a `roundingIncrement` has none, since an
+   increment rounds at one place. A NaN and the infinities are written by the root's names and select `*`.
+4. **A language counts alike in each script.** The compiled data is read along the parent locales, which lead from
+   `sr-Latn` to the root, so its rules are asked by the language, and by a region where that answers more than the
+   root's one category. CLDR gives no script rules that differ from the language's.
+5. **The compiled data leaves languages out.** Of the 227 languages CLDR has cardinal rules for, 73 with more than
+   `other` are not in ICU4X's compiled data (Swiss German, Malagasy and Manx among them), and a test names each. A
+   catalog in one is held to the root's one category, and the root writes its numbers and its dates.
+6. **A date is written in the calendar of the language's region** (CLDR's calendar preference), of the likely region
+   where the tag names none: the Buddhist calendar for `th` and the Persian for `fa`. ICU4X writes a year up to
+   999999 on either side.
+7. **A value with no text is an error, and never silent.** A date no calendar has, a year past those, an instant the
+   zone answers no offset for and an argument of another type make the formatter answer an error that holds the operand
+   and the message with the specification's fallback for it. What to show is the host's to decide.
+8. **The direction of a value** is unknown for a text, and the language's for a number, a date and a time, so a number
+   in an English message has no isolate and one in a Hebrew message has RLI. A particle is isolated with its word.
+9. **The digits of a clock are not read by `:sce:particle`.** `3:05` is read with a unit that is not written, so both
+   forms follow it, as they follow the point that ends a Korean date of digits.
+10. **Two rules of selection of step 4 were not the specification's**, which its published suite shows: `select` is
+    written as a literal on the function that selects and is not taken from a name, and a literal is compared with a
+    key in Normalization Form C. Of the suite's 222 messages of bidirectional text, fallback, `:string`, `:number`,
+    `:integer`, syntax and `u:` options, 103 are formatted as it says. The others are refused when the catalog is
+    read: those it expects an error of, and 49 more, each for a reason of D3 or D4 that the test counts.
+11. **The pin names the crates ICU4X numbers apart.** `icu_calendar` and `icu_time_data` have a patch release of their
+    own and `icu_pattern` a count of its own, so `unicode/pin.toml` names their versions beside the one of every other
+    `icu_*` crate (D6). CLDR's `plurals.xml` and `ordinals.xml`, whose samples the compiled data leaves out, are under
+    `unicode/cldr`, each at the digest the pin names.
+12. **A host carries the data of every language.** The compiled data is ICU4X's whole; trimming it to the languages a
+    build names (Consequences) is not done here.
+
 ## Sources
 
 - The Unicode Consortium, Unicode Technical Standard #35, Unicode Locale Data Markup Language (LDML), version 47,
