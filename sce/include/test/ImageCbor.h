@@ -280,7 +280,8 @@ inline Datum emptyRecord(const Type &type) {
 
 using Read = ::SCE::Forge::Decoded<Datum>;
 
-Read readShape(const CborShape &shape, const std::vector<Type> &types, std::uint32_t type, ::SCE::Forge::SceCursor &c);
+inline Read readShape(const CborShape &shape, const std::vector<Type> &types, std::uint32_t type,
+                      ::SCE::Forge::SceCursor &c);
 
 inline Read readNumber(std::uint64_t bits, bool isSigned, ::SCE::Forge::SceCursor &c) {
     if (!isSigned) {
