@@ -192,6 +192,7 @@ pub const MACHINE: Machine = Machine {
                 fresh_ms: {% if peer.link.fresh_ms is not none %}Some({{ peer.link.fresh_ms }}){% else %}None{% endif %},
                 receipt: {{ receipt(peer.link.receipt) }},
                 retain_ms: {{ peer.link.retain_ms }},
+                blobs: {% if peer.link.blobs is not none %}Some(sce_rust_mesh::peers::ClientBlobs { grant_ms: {{ peer.link.blobs.grant_ms }} }){% else %}None{% endif %},
             },
 {%- elif peer.link.kind == "store" %}
             link: PeerLink::Store {

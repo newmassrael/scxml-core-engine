@@ -92,6 +92,7 @@ fn machine() -> Machine {
                 fresh_ms: Some(FRESH_MS),
                 receipt: Receipt::Transport,
                 retain_ms: 60_000,
+                blobs: None,
             },
         },
         members: Members {

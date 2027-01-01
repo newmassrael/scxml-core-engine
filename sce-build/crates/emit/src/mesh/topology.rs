@@ -411,6 +411,11 @@ pub enum TransportState {
         /// (docs/adr/0109, D10, Open question 6). Read by the accepting side
         /// under `receipt: durable`.
         retain_ms: u64,
+        /// What a client of the binding holds of the blobs of the machine's store
+        /// (docs/adr/0153, D4). Read by the accepting side; `None` on the binding of a
+        /// machine that holds no reference to one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        blobs: Option<ClientBlobs>,
     },
     /// Zenoh binding of the host Mesh cores (§mesh-20). The
     /// binding carries no field: the peer is the `#peer` it is keyed by, the
@@ -2178,6 +2183,48 @@ pub fn refuse_references_out_of_reach(
     refused.map_or(Ok(()), Err)
 }
 
+/// Refuse an accepting `https` binding of the machine `machine_name`, whose document is
+/// `model`, that says nothing of what its client holds of the machine's blobs where the
+/// machine holds references to any, and one that says it where the machine holds none, which
+/// would silently do nothing (docs/adr/0153, D4). `targets` are the peers the deployment
+/// binds the machine to.
+pub fn judge_client_blobs(
+    model: &SCXMLModel,
+    targets: &[ResolvedTarget],
+    machine_name: &str,
+) -> Result<(), TopologyError> {
+    let keeps = crate::forge::static_lowering::blob_places::kept_in_tree(model);
+    for peer in targets {
+        let TransportState::Https {
+            listen: Some(_),
+            blobs,
+            ..
+        } = &peer.state
+        else {
+            continue;
+        };
+        let reason = match (keeps, blobs) {
+            (true, None) => {
+                "is required where the machine holds references to blobs: its `grant_ms` is how \
+                 long a client's grant of a blob stands unless the client names it again"
+            }
+            (false, Some(_)) => {
+                "is read only on a binding of a machine that holds references to blobs; this one \
+                 holds none"
+            }
+            (true, Some(_)) | (false, None) => continue,
+        };
+        return Err(TopologyError::InvalidBindingField {
+            machine: machine_name.to_string(),
+            target: peer.target.clone(),
+            transport: peer.state.transport_name().to_string(),
+            field: "blobs".to_string(),
+            reason: reason.to_string(),
+        });
+    }
+    Ok(())
+}
+
 /// Whether a peer bound as `state` can ask the store of the machine it is bound to
 /// for a blob (docs/adr/0153, D3): a client of an `https` binding, by the binding's
 /// own routes, and a machine of the same store.
@@ -3366,7 +3413,7 @@ pub(super) fn check_positive_u32(value: &serde_yaml_ng::Value) -> Result<(), Str
 /// The keys only the dialing side of an `https` binding reads.
 const HTTPS_DIAL_KEYS: [&str; 3] = ["url", "hold_ms", "verify"];
 /// The keys only the accepting side of an `https` binding reads.
-const HTTPS_ACCEPT_KEYS: [&str; 13] = [
+const HTTPS_ACCEPT_KEYS: [&str; 14] = [
     "listen",
     "max_hold_ms",
     "max_body_bytes",
@@ -3380,6 +3427,7 @@ const HTTPS_ACCEPT_KEYS: [&str; 13] = [
     "max_skew_ms",
     "fresh_ms",
     "retain_ms",
+    "blobs",
 ];
 
 /// Validate an `https` binding's fields (ADR 0107, D2).
@@ -3601,7 +3649,51 @@ fn validate_https_extras_partial(
             ));
         }
     }
+    if let Some(v) = pt.extra.get("blobs") {
+        client_blobs(v).map_err(|reason| invalid("blobs", reason))?;
+    }
     Ok(())
+}
+
+/// What a client of an accepting `https` binding holds of the blobs of the machine's store
+/// (docs/adr/0153, D4): the binding's `blobs:`. No key of it has a default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct ClientBlobs {
+    /// How long a client's grant of a blob stands from when it was given, or last named in an
+    /// exchange.
+    pub grant_ms: u64,
+}
+
+/// `blobs:` as an `https` binding writes it: a map of `grant_ms`, a positive integer.
+fn client_blobs(value: &serde_yaml_ng::Value) -> Result<ClientBlobs, String> {
+    let map = value.as_mapping().ok_or_else(|| {
+        format!(
+            "must be a map of `grant_ms` (got {})",
+            render_yaml_value(value)
+        )
+    })?;
+    let mut grant_ms = None;
+    for (key, entry) in map {
+        if key.as_str() != Some("grant_ms") {
+            return Err(format!(
+                "names `{}`; its one key is `grant_ms`",
+                render_yaml_value(key)
+            ));
+        }
+        let ms = entry.as_u64().filter(|ms| *ms > 0).ok_or_else(|| {
+            format!(
+                "`grant_ms` must be a positive integer (got {})",
+                render_yaml_value(entry)
+            )
+        })?;
+        grant_ms = Some(ms);
+    }
+    let grant_ms = grant_ms.ok_or_else(|| {
+        "names no `grant_ms`, how long a client's grant of a blob stands unless the client names \
+         it again, which has no default"
+            .to_string()
+    })?;
+    Ok(ClientBlobs { grant_ms })
 }
 
 /// Validate a store binding's one key (docs/adr/0182, D6): `window`, the most
@@ -3878,6 +3970,10 @@ fn https_state(pt: &PartialTarget) -> TransportState {
             .get("retain_ms")
             .and_then(|v| v.as_u64())
             .unwrap_or(HTTPS_DEFAULT_RETAIN_MS),
+        // docs/adr/0153, D4: no default, and none when the binding names none.
+        blobs: extra
+            .get("blobs")
+            .map(|v| client_blobs(v).expect("validate_https_extras_partial proved the blobs")),
     }
 }
 
@@ -8290,8 +8386,11 @@ topology:
                 fresh_ms,
                 receipt,
                 retain_ms,
+                blobs,
             } => {
                 assert_eq!(url.as_deref(), Some("https://cal.example:8443/api"));
+                // docs/adr/0153, D4: no lease of a client's grants unless named.
+                assert_eq!(*blobs, None);
                 // docs/adr/0109, D10: the transport's receipt unless the binding says
                 // `durable`, and the outbox's retain at its default.
                 assert_eq!(*receipt, crate::mesh::deploy::ReceiptMode::Transport);
@@ -8594,6 +8693,31 @@ topology:
             (
                 ", url: \"https://cal.example\", authenticator: key, fresh_ms: 60000",
                 "fresh_ms",
+                "other side",
+            ),
+            (
+                ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: 60000",
+                "blobs",
+                "a map of `grant_ms`",
+            ),
+            (
+                ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: {}",
+                "blobs",
+                "names no `grant_ms`",
+            ),
+            (
+                ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: { grant_ms: 0 }",
+                "blobs",
+                "positive integer",
+            ),
+            (
+                ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: { grants: 1 }",
+                "blobs",
+                "its one key is `grant_ms`",
+            ),
+            (
+                ", url: \"https://cal.example\", authenticator: key, blobs: { grant_ms: 1 }",
+                "blobs",
                 "other side",
             ),
             (

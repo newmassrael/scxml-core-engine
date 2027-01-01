@@ -299,6 +299,7 @@ impl Listening {
                 // (`HttpsServer::keep_outboxes`), not a bound of the server's own.
                 receipt: _,
                 retain_ms: _,
+                blobs: _,
             } = peer.link
             else {
                 continue;
@@ -3803,6 +3804,7 @@ mod tests {
                 fresh_ms: None,
                 receipt: crate::peers::Receipt::Transport,
                 retain_ms: 2_592_000_000,
+                blobs: None,
             },
         }
     }
@@ -6065,6 +6067,7 @@ mod tests {
                     fresh_ms: None,
                     receipt: crate::peers::Receipt::Transport,
                     retain_ms: 60_000,
+                    blobs: None,
                 },
             },
             members: Members {

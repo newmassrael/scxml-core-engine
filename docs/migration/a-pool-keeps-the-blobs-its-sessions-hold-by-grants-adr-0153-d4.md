@@ -9,6 +9,8 @@ a store that keeps blobs: `StorePart` gains `Blobs`, and `KeptIn` gains `blobs(h
 - A server written by hand whose machine holds a `BlobRef`, or that matches `StorePart` or `PoolError`. A generated server
   is generated anew; one whose machine holds a `BlobRef` needs a key-encryption key, in whose key ring it keeps the key
   the handles of its blobs are made under.
+- A deployment that binds a machine which holds a `BlobRef` to a client over `https`, and a peer table written by hand that
+  holds a `PeerLink::HttpsAccept`.
 - A program that builds a `JournalEntry` of `sce_rust_runtime` itself, or calls `saved_state::blobs_reached`.
 - A program that asks `sce_rust_crypto::blobs::HandleKey` for a handle.
 
@@ -20,6 +22,9 @@ a store that keeps blobs: `StorePart` gains `Blobs`, and `KeptIn` gains `blobs(h
 - `StorePart::needed_by` takes the places the machine holds references at beside its table: `P::BLOBS` of the generated
   policy, or `&BlobPlaces::NONE`.
 - A `SessionFactory` written by hand for a machine that holds references answers `blobs()` with the same places.
+- Write `blobs: { grant_ms: <ms> }` on the accepting side of each `https` binding of such a machine: how long a client's
+  grant of a blob stands unless the client names it again. It is refused on a machine that holds no reference.
+- Give `blobs: None` in a `PeerLink::HttpsAccept` written by hand, or `Some(ClientBlobs { grant_ms })`.
 - Match `PoolError::BlobCollected` as `Fenced` is matched: the session's write was not made and it is restored.
 - Give `blobs: Vec::new()` in a `JournalEntry` written out in full. `blobs_reached` hands each reference as a `BlobName`: by
   its handle, or in transit.

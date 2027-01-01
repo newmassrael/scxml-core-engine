@@ -121,6 +121,9 @@ pub enum PeerLink {
         /// deploy.yaml's `retain_ms`: how long an envelope is kept in the peer's outbox unless
         /// the peer acknowledges it (docs/adr/0109, D10); read under [`Receipt::Durable`].
         retain_ms: u64,
+        /// deploy.yaml's `blobs:`: what the peer holds of the blobs of this machine's store
+        /// (docs/adr/0153, D4); `None` for a machine that holds no reference to one.
+        blobs: Option<ClientBlobs>,
     },
     /// The HTTP API binding (docs/adr/0238, step 8; SCE_MESH.md section 23): a client that is no
     /// machine asks this one over HTTP, by the machine's own protocol. The peer's name is the
@@ -169,6 +172,15 @@ pub struct HttpRequestBounds {
     pub body_nodes: u32,
     pub body_name: u32,
     pub body_text: u32,
+}
+
+/// What a client of an accepting `https` binding holds of the blobs of the machine's store
+/// (docs/adr/0153, D4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientBlobs {
+    /// How long the client's grant of a blob stands from when it was given, or last named in an
+    /// exchange.
+    pub grant_ms: u64,
 }
 
 impl PeerLink {
@@ -1007,6 +1019,7 @@ mod tests {
                 fresh_ms: None,
                 receipt: Receipt::Transport,
                 retain_ms: 2_592_000_000,
+                blobs: None,
             },
         }],
         open_peers: &[],
@@ -1172,6 +1185,7 @@ mod tests {
                             retry_ms: 1_000,
                         },
                         retain_ms: 2_592_000_000,
+                        blobs: None,
                     },
                 },
                 members: Members {

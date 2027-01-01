@@ -2307,6 +2307,14 @@ name (`mesh/codegen-durable-receipt-unsupported`); and
 `persistence: checkpoint` on a document that saves nothing is refused
 (`mesh/codegen-persistence-without-saved-state`).
 
+What a client of an `https` binding holds of the blobs of the machine's store
+is declared by the binding's `blobs` (amended by ADR 0153, decision D4): a map
+whose one key, `grant_ms`, is a positive integer, how long a client's grant of
+a blob stands from when it was given or last named in an exchange. The
+accepting side takes it, where the machine or one it starts holds a
+`record:BlobRef`: it is required there, with no default, and refused anywhere
+else (`mesh/topology-invalid-binding-field`).
+
 - Amended by: ADR 0182 (D1, D2, D4, D5 and D6): `transport: store` and its
   `window` on a binding, and a pooled session's origin as a target, below;
   their codes (`mesh/deploy-invalid-store-binding`,

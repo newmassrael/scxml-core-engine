@@ -8737,6 +8737,7 @@ mod tests {
                         retry_ms: 1_000,
                     },
                     retain_ms,
+                    blobs: None,
                 },
             },
             ROOMS.peers[1],
@@ -9527,6 +9528,7 @@ mod tests {
                     retry_ms: 1_000,
                 },
                 retain_ms: 60_000,
+                blobs: None,
             },
         },
         members: crate::peers::Members {
@@ -10666,6 +10668,7 @@ mod tests {
                     fresh_ms: None,
                     receipt: crate::peers::Receipt::Transport,
                     retain_ms: 60_000,
+                    blobs: None,
                 },
                 ..PHONE.peer
             },

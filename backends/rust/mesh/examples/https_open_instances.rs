@@ -115,6 +115,7 @@ fn machine(authenticator: HttpsAuthenticator) -> Machine {
                 fresh_ms: matches!(authenticator, HttpsAuthenticator::Key).then_some(FRESH_MS),
                 receipt: Receipt::Transport,
                 retain_ms: 60_000,
+                blobs: None,
             },
         },
         members: Members {

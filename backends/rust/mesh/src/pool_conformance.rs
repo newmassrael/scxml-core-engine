@@ -188,6 +188,7 @@ const PHONES: OpenPeer = OpenPeer {
                 retry_ms: 1_000,
             },
             retain_ms: 60_000,
+            blobs: None,
         },
     },
     members: Members {

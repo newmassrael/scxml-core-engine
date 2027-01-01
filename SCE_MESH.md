@@ -4912,6 +4912,7 @@ A binding names it as `transport: https`. The side that posts the exchanges carr
 | accepting | `fresh_ms` | the freshness step a signed request of an instance signs a value of, on the binding of an open machine beside `authenticator: key` only, where it is required (§22.9) | none: required where it is read |
 | both | `receipt` | `transport`, or `durable`: the client's mailbox is a durable outbox in the server's store, and the client acknowledges only what a checkpoint of its own holds (§10.11, §22.3) | `transport` |
 | accepting | `retain_ms` | how long an outbox entry is kept unless the client acknowledges it, beside `receipt: durable` only and at least `absence_ms` (§22.3) | 2592000000 (thirty days) |
+| accepting | `blobs` | `{ grant_ms }`: how long a client's grant of a blob of the server's store stands from when it was given or last named in an exchange (ADR 0153, D4), on a binding of a machine that holds references to blobs only, where it is required | none: required where it is read |
 
 How to run a server of this binding (these keys and the server's own bounds, the session store behind a keyed pool and what a restart does, a standby process under the lease and the fence, the clients' trust store and proxies, backups, and a stuck session told from an idle one) is `docs/SCE_SERVER_DEPLOY.md`.
 

@@ -142,6 +142,7 @@ pub const HTTPS: Binding = Binding {
         fresh_ms: None,
         receipt: Receipt::Transport,
         retain_ms: 2_592_000_000,
+        blobs: None,
     },
 };
 
@@ -188,6 +189,7 @@ pub fn durable_https(mailbox: u32, retain_ms: u64) -> Binding {
                 retry_ms: 1_000,
             },
             retain_ms,
+            blobs: None,
         },
     }
 }

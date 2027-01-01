@@ -712,7 +712,12 @@ fn an_https_binding_that_signs_reaches_the_rust_peer_table_with_its_keys() {
     let out = run_with_deploy_for("rust", &scxml, &deploy, plain.path());
     assert!(out.status.success());
     let table = generated_file_under(plain.path(), "_mesh_peers.rs");
-    for line in ["sign: None,", "max_skew_ms: 300000,", "fresh_ms: None,"] {
+    for line in [
+        "sign: None,",
+        "max_skew_ms: 300000,",
+        "fresh_ms: None,",
+        "blobs: None,",
+    ] {
         assert!(table.contains(line), "missing `{line}`:\n{table}");
     }
 }
@@ -2209,8 +2214,9 @@ topology:
 /// docs/adr/0153, D3: a blob is in the store of the machine that holds it, so a send that carries
 /// a reference to one is refused where the machine is generated with a deployment that binds the
 /// peer over anything that cannot ask that store. A client of an `https` binding can, and a send
-/// of the same event that carries no reference is taken. Red if a transport is taken that cannot ask, if only a `<param>` is read
-/// for what a send carries, or if the event is judged and not the send.
+/// of the same event that carries no reference is taken. Red if a transport is taken that cannot
+/// ask, if only a `<param>` is read for what a send carries, if the event is judged and not the
+/// send, or if a binding whose client is given grants does not say for how long.
 #[test]
 fn a_reference_is_sent_to_no_peer_that_cannot_ask_for_the_blob() {
     let deploy = r##"version: "1.0"
@@ -2222,7 +2228,7 @@ topology:
         bindings:
           "#board": { transport: wss, url: "wss://board.example" }
           "#panel": { transport: zenoh_inbox }
-          "#phone": { transport: https, listen: "127.0.0.1:9443", authenticator: install }
+          "#phone": { transport: https, listen: "127.0.0.1:9443", authenticator: install, blobs: { grant_ms: 60000 } }
   lobby:
     machines:
       board: { source: board.scxml, bindings: { "#rooms": { transport: wss } } }
@@ -2274,16 +2280,18 @@ topology:
 "##
         )
     };
-    let generated = |send: &str| {
+    let generated_with = |deploy: &str, rooms: &str| {
         let dir = ScratchDir::new("mesh-blob-reference");
-        let machine = dir.write("rooms.scxml", &rooms(send));
+        let machine = dir.write("rooms.scxml", rooms);
         dir.write("photo_shown.scxml", shown);
         for name in ["board", "panel", "phone"] {
             dir.write(&format!("{name}.scxml"), &peer(name));
         }
         let deploy = dir.write("deploy.yaml", deploy);
-        run_with_deploy_for("rust", &machine, &deploy, dir.path())
+        let out = run_with_deploy_for("rust", &machine, &deploy, dir.path());
+        (out, dir)
     };
+    let generated = |send: &str| generated_with(deploy, &rooms(send)).0;
     const COVER: &str = r##"<param name="note" expr="note"/><param name="cover" expr="cover"/>"##;
 
     for (send, written, transport) in [
@@ -2337,6 +2345,42 @@ topology:
             taken.status.success(),
             "{send} is taken; stderr:\n{}",
             String::from_utf8_lossy(&taken.stderr)
+        );
+    }
+
+    // D4: how long the client's grants stand is the binding's to say, where the machine holds
+    // references and nowhere else, and its peer table says it.
+    let plain = rooms("");
+    let (taken, dir) = generated_with(deploy, &plain);
+    assert!(taken.status.success());
+    let table = generated_file_under(dir.path(), "_mesh_peers.rs");
+    let leased = "blobs: Some(sce_rust_mesh::peers::ClientBlobs { grant_ms: 60000 }),";
+    assert!(table.contains(leased), "{table}");
+    let unsaid = deploy.replace(", blobs: { grant_ms: 60000 }", "");
+    let blobless = plain
+        .lines()
+        .filter(|line| {
+            !["Photo", "Shown", "expr=\"null\""]
+                .iter()
+                .any(|of| line.contains(of))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (deploy, document, why) in [
+        (
+            unsaid.as_str(),
+            plain.as_str(),
+            "is required where the machine holds",
+        ),
+        (deploy, blobless.as_str(), "this one holds none"),
+    ] {
+        let refused = generated_with(deploy, document).0;
+        let stderr = String::from_utf8(refused.stderr).expect("stderr utf8");
+        let rec = sole_ndjson_record(&stderr);
+        assert_eq!(rec["code"], "mesh/topology-invalid-binding-field", "{rec}");
+        assert!(
+            rec["message"].as_str().expect("message").contains(why),
+            "record: {rec}"
         );
     }
 }

@@ -131,6 +131,7 @@ const CLOUD: Machine = Machine {
                 fresh_ms: None,
                 receipt: Receipt::Transport,
                 retain_ms: 60_000,
+                blobs: None,
             },
         },
         members: Members {

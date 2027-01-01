@@ -2746,6 +2746,9 @@ enum HostLinkContext {
         /// `receipt: transport`.
         receipt: Option<super::deploy::ReceiptConfig>,
         retain_ms: u64,
+        /// What a client holds of the blobs of the server's store (docs/adr/0153, D4); `None`
+        /// for a machine that holds no reference to one.
+        blobs: Option<crate::mesh::topology::ClientBlobs>,
     },
     /// The store binding (docs/adr/0182): the most envelopes its queue holds not yet taken in
     /// (D6), and the receiving pool's keying, which reads the key of each send (D2).
@@ -2971,6 +2974,7 @@ fn generate_host_mesh(
                     fresh_ms,
                     receipt,
                     retain_ms,
+                    blobs,
                     ..
                 } => HostLinkContext::HttpsAccept {
                     listen: listen.clone(),
@@ -2989,6 +2993,7 @@ fn generate_host_mesh(
                     receipt: (*receipt == super::deploy::ReceiptMode::Durable)
                         .then_some(machine_receipt),
                     retain_ms: *retain_ms,
+                    blobs: *blobs,
                 },
                 TransportState::Https { .. } => unreachable!(
                     "generate_host_mesh: an https binding with neither `url` nor `listen` passed \

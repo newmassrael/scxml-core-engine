@@ -332,6 +332,7 @@ fn push_transport(name: &str, state: &TransportState, out: &mut Vec<Fact>) {
             fresh_ms,
             receipt,
             retain_ms,
+            blobs,
         } => {
             // Which side this is: exactly one of `url` and `listen` is set
             // (ADR 0107, D2), and an absent one is not a default.
@@ -393,6 +394,12 @@ fn push_transport(name: &str, state: &TransportState, out: &mut Vec<Fact>) {
                 },
             ));
             out.push(Fact::new(at("retain-ms"), retain_ms.to_string()));
+            // docs/adr/0153, D4: how long a client's grant of a blob stands. An
+            // absent one is not a default: the machine holds no blob.
+            out.push(Fact::new(
+                at("blobs-grant-ms"),
+                blobs.map_or_else(|| "(none)".to_string(), |blobs| blobs.grant_ms.to_string()),
+            ));
         }
         // Nothing to settle: the binding names the peer and no more (the key
         // is derived from the two machine names, and the router endpoints
