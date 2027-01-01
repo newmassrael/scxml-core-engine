@@ -115,6 +115,17 @@ const UNREADABLE_OCTETS: Replayed = Replayed {
                hears_the_sign_behind_a_cut_carry pass\nleaves_a_cut_carry_at_the_head fail\n",
 };
 
+/// docs/adr/0242, D7 to D9: a send past a queue's capacity, an instant past
+/// its test case's rounds, and `error.execution` raised by an `<assign>` and by
+/// a `cond` of a component, each ending its test case with `error`.
+const LIMITS: Replayed = Replayed {
+    suite: "limits_suite",
+    runner: env!("CARGO_BIN_EXE_limits_suite_runner"),
+    world: "",
+    verdicts: "fills_a_queue error\nbounces_past_the_rounds error\noverflows_in_an_assign error\n\
+               overflows_in_a_cond error\n",
+};
+
 /// The directory of the runs of `suite`: its `traces/`, `expected_logs/` and
 /// `expected_records/`.
 fn runs_dir(suite: &str) -> PathBuf {
@@ -250,6 +261,11 @@ fn replays(replayed: &Replayed) {
 #[test]
 fn the_boundary_suite_replays_to_its_expected_logs() {
     replays(&BOUNDARY);
+}
+
+#[test]
+fn the_limits_suite_replays_to_its_expected_logs() {
+    replays(&LIMITS);
 }
 
 #[test]

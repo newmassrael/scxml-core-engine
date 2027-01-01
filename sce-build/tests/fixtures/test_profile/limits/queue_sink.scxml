@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A parallel test component whose port holds two messages and which takes
+     none of them (docs/adr/0242, D8). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="queue_sink"
+       datamodel="sce-static" initial="waiting">
+  <sce:import kind="test-port-type" src="limit_port.scxml" as="LimitPort"/>
+  <sce:test-port id="q" type="LimitPort" capacity="2"/>
+  <sce:test-timer id="never" duration="1s"/>
+  <state id="waiting">
+    <transition sce:timeout="never" target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>

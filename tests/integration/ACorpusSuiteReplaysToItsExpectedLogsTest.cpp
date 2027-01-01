@@ -29,6 +29,7 @@
 #include "integration/RuntimeSuiteExpectedLogs.h"
 #include "job_suite.h"
 #include "keepalive_suite.h"
+#include "limits_suite.h"
 #include "nested_suite.h"
 #include "orders_suite.h"
 #include "test/Runner.h"
@@ -124,6 +125,15 @@ TEST(TheCorpus, TheBoundarySuiteReplaysToItsExpectedLogs) {
 TEST(TheCorpus, TheJobSuiteReplaysToItsExpectedLogs) {
     replays(
         Replayed{"job_suite", SCE::Generated::JobSuite::suite(), "job-timeout,job-retry", "completes_in_time pass\n"});
+}
+
+/// docs/adr/0242, D7 to D9: a send past a queue's capacity, an instant past its
+/// test case's rounds, and `error.execution` raised by an `<assign>` and by a
+/// `cond` of a component, each ending its test case with `error`.
+TEST(TheCorpus, TheLimitsSuiteReplaysToItsExpectedLogs) {
+    replays(Replayed{"limits_suite", SCE::Generated::LimitsSuite::suite(), "",
+                     "fills_a_queue error\nbounces_past_the_rounds error\noverflows_in_an_assign error\n"
+                     "overflows_in_a_cond error\n"});
 }
 
 /// docs/SCE_TEST_PROFILE.md §9.5: an order of two lines, a customer and a card,

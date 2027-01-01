@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The main test component that sends three numbers to a port that holds
+     two, so the third ends the test case with `error` and nothing after it
+     happens (docs/adr/0242, D8). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="queue_flooder"
+       datamodel="sce-static" initial="running">
+  <sce:import kind="test-port-type" src="limit_port.scxml" as="LimitPort"/>
+  <sce:import kind="test-template" src="limit_number.scxml" as="LimitNumber"/>
+  <sce:test-port id="p" type="LimitPort"/>
+  <sce:test-timer id="start" duration="1ms"/>
+  <datamodel>
+    <data id="first" sce:type="uint32" expr="1"/>
+    <data id="second" sce:type="uint32" expr="2"/>
+    <data id="third" sce:type="uint32" expr="3"/>
+  </datamodel>
+  <state id="running" initial="starting">
+    <invoke type="http://sce.dev/ext/test-component" src="queue_sink.scxml" id="sink"/>
+    <state id="starting">
+      <onentry>
+        <sce:start-timer timer="start"/>
+      </onentry>
+      <transition sce:timeout="start">
+        <send type="http://sce.dev/ext/test-port" target="p" sce:test-template="LimitNumber" sce:template-args="first"/>
+        <send type="http://sce.dev/ext/test-port" target="p" sce:test-template="LimitNumber" sce:template-args="second"/>
+        <send type="http://sce.dev/ext/test-port" target="p" sce:test-template="LimitNumber" sce:template-args="third"/>
+        <sce:setverdict value="pass"/>
+      </transition>
+    </state>
+  </state>
+</scxml>

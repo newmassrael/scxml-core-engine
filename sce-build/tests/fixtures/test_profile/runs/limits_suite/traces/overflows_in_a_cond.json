@@ -1,0 +1,1 @@
+{"inputs":[{"at":"1000","port":"sut","type":"limit_value","value":{"n":"4294967295"}},{"at":"1000","port":"sut","type":"limit_value","value":{"n":"4294967295"}}],"schema":"sce-test-trace.v1","suite":"limits_suite","test_case":"overflows_in_a_cond"}

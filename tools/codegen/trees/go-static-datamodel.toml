@@ -110,6 +110,7 @@ arguments = [
     "sce-build/tests/fixtures/test_profile/trace_forms/replays_every_form.scxml",
     "sce-build/tests/fixtures/test_profile/boundary/boundary_suite.scxml",
     "sce-build/tests/fixtures/test_profile/job_suite.scxml",
+    "sce-build/tests/fixtures/test_profile/limits/limits_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/orders_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/nested_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/cookie_suite.scxml",

@@ -34,6 +34,7 @@ from integration.static_datamodel.generated import (  # noqa: E402 -- path inser
     cookie_suite,
     job_suite,
     keepalive_suite,
+    limits_suite,
     nested_suite,
     orders_suite,
 )
@@ -97,6 +98,25 @@ def test_the_boundary_suite_replays_to_its_expected_logs(tmp_path: Path) -> None
             "never_ends error",
             "sends_to_a_removed_ptc error",
             "takes_before_its_exits pass",
+        ],
+        tmp_path / "logs",
+    )
+
+
+def test_the_limits_suite_replays_to_its_expected_logs(tmp_path: Path) -> None:
+    """docs/adr/0242, D7 to D9: a send past a queue's capacity, an instant past
+    its test case's rounds, and ``error.execution`` raised by an ``<assign>``
+    and by a ``cond`` of a component, each ending its test case with ``error``."""
+    replays(
+        "limits_suite",
+        limits_suite.suite(),
+        limits_suite.module_parameter,
+        "",
+        [
+            "fills_a_queue error",
+            "bounces_past_the_rounds error",
+            "overflows_in_an_assign error",
+            "overflows_in_a_cond error",
         ],
         tmp_path / "logs",
     )

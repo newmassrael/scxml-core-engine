@@ -30,6 +30,7 @@
 #include "cookie_suite.h"
 #include "job_suite.h"
 #include "keepalive_suite.h"
+#include "limits_suite.h"
 #include "nested_suite.h"
 #include "orders_suite.h"
 
@@ -248,6 +249,7 @@ static void replays(const char *name, const sce_test_suite_t *suite, sce_test_pa
 
 static boundary_suite_storage_t boundary_storage;
 static job_suite_storage_t job_storage;
+static limits_suite_storage_t limits_storage;
 static orders_suite_storage_t orders_storage;
 static nested_suite_storage_t nested_storage;
 static cookie_suite_storage_t cookie_storage;
@@ -270,6 +272,15 @@ static void the_boundary_suite_replays_to_its_expected_logs(void) {
 static void the_job_suite_replays_to_its_expected_logs(void) {
     replays("job_suite", job_suite_suite(&job_storage), job_suite_module_parameter, "job-timeout,job-retry",
             "completes_in_time pass\n");
+}
+
+// docs/adr/0242, D7 to D9: a send past a queue's capacity, an instant past its
+// test case's rounds, and `error.execution` raised by an `<assign>` and by a
+// `cond` of a component, each ending its test case with `error`.
+static void the_limits_suite_replays_to_its_expected_logs(void) {
+    replays("limits_suite", limits_suite_suite(&limits_storage), limits_suite_module_parameter, "",
+            "fills_a_queue error\nbounces_past_the_rounds error\noverflows_in_an_assign error\n"
+            "overflows_in_a_cond error\n");
 }
 
 // docs/SCE_TEST_PROFILE.md §9.5: an order of two lines, a customer and a card,
@@ -311,6 +322,7 @@ int main(void) {
     the_boundary_suite_replays_to_its_expected_logs();
     the_job_suite_replays_to_its_expected_logs();
     the_orders_suite_replays_to_its_expected_logs();
+    the_limits_suite_replays_to_its_expected_logs();
     the_nested_suite_replays_to_its_expected_logs();
     the_cookie_suite_replays_to_its_expected_logs();
     the_keepalive_suite_replays_to_its_expected_logs();

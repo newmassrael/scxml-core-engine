@@ -33,6 +33,8 @@ import com.sce.generated.job_suite.moduleParameter as jobModuleParameter
 import com.sce.generated.job_suite.suite as jobSuite
 import com.sce.generated.keepalive_suite.moduleParameter as keepaliveModuleParameter
 import com.sce.generated.keepalive_suite.suite as keepaliveSuite
+import com.sce.generated.limits_suite.moduleParameter as limitsModuleParameter
+import com.sce.generated.limits_suite.suite as limitsSuite
 import com.sce.generated.nested_suite.moduleParameter as nestedModuleParameter
 import com.sce.generated.nested_suite.suite as nestedSuite
 import com.sce.generated.orders_suite.moduleParameter as ordersModuleParameter
@@ -142,6 +144,29 @@ class ACorpusSuiteReplaysToItsExpectedLogsTest {
                     "never_ends error",
                     "sends_to_a_removed_ptc error",
                     "takes_before_its_exits pass",
+                ),
+            ),
+        )
+    }
+
+    /**
+     * docs/adr/0242, D7 to D9: a send past a queue's capacity, an instant past
+     * its test case's rounds, and `error.execution` raised by an `<assign>` and
+     * by a `cond` of a component, each ending its test case with `error`.
+     */
+    @Test
+    fun `the limits suite replays to its expected logs`() {
+        replays(
+            Replayed(
+                name = "limits_suite",
+                suite = limitsSuite(),
+                parameter = ::limitsModuleParameter,
+                world = "",
+                verdicts = listOf(
+                    "fills_a_queue error",
+                    "bounces_past_the_rounds error",
+                    "overflows_in_an_assign error",
+                    "overflows_in_a_cond error",
                 ),
             ),
         )

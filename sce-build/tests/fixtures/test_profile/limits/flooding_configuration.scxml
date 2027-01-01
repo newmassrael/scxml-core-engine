@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.6: the flooder as the MTC, its port
+     connected to the port of the sink. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-configuration" name="flooding_configuration">
+  <sce:import kind="test-component" src="queue_flooder.scxml" as="Flooder"/>
+  <sce:import kind="test-port-type" src="limit_port.scxml" as="LimitPort"/>
+  <sce:import kind="test-component" src="queue_sink.scxml" as="Sink"/>
+  <sce:mtc type="Flooder"/>
+  <sce:ptc id="sink" type="Sink"/>
+  <sce:connect>
+    <sce:endpoint component="mtc" port="p"/>
+    <sce:endpoint component="sink" port="q"/>
+  </sce:connect>
+</scxml>

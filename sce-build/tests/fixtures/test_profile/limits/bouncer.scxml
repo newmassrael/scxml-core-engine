@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The main test component that exchanges a number with its echo for as
+     long as an instant takes rounds, which a test case bounds
+     (docs/adr/0242, D7). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="bouncer"
+       datamodel="sce-static" initial="running">
+  <sce:import kind="test-port-type" src="limit_port.scxml" as="LimitPort"/>
+  <sce:import kind="test-template" src="limit_number.scxml" as="LimitNumber"/>
+  <sce:import kind="test-template" src="limit_any.scxml" as="LimitAny"/>
+  <sce:test-port id="p" type="LimitPort"/>
+  <sce:test-timer id="start" duration="1ms"/>
+  <datamodel>
+    <data id="n" sce:type="uint32" expr="1"/>
+  </datamodel>
+  <state id="running" initial="starting">
+    <invoke type="http://sce.dev/ext/test-component" src="bounce_echo.scxml" id="echo"/>
+    <state id="starting">
+      <onentry>
+        <sce:start-timer timer="start"/>
+      </onentry>
+      <transition sce:timeout="start" target="bouncing">
+        <send type="http://sce.dev/ext/test-port" target="p" sce:test-template="LimitNumber" sce:template-args="n"/>
+      </transition>
+    </state>
+    <state id="bouncing">
+      <transition sce:receive="p" sce:test-template="LimitAny">
+        <send type="http://sce.dev/ext/test-port" target="p" sce:test-template="LimitNumber" sce:template-args="n"/>
+      </transition>
+    </state>
+  </state>
+</scxml>

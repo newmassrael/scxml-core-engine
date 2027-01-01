@@ -1138,6 +1138,28 @@ sce_add_algorithm(
     TARGET static_datamodel_generated_cpp_test
     SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/kind-examples/event-schema.scxml
 )
+# limits_suite (docs/adr/0242, D7 to D9): the ways a test case ends with
+# `error` that the profile adds, its record and templates, its components'
+# machines and its tables.
+foreach(_LIMITS_DOCUMENT limit_value limit_number limit_any)
+    sce_add_algorithm(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/test_profile/limits/${_LIMITS_DOCUMENT}.scxml
+    )
+endforeach()
+foreach(_LIMITS_COMPONENT queue_sink queue_flooder bounce_echo bouncer overflowing_adder overflowing_guard)
+    sce_add_state_machine(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/test_profile/limits/${_LIMITS_COMPONENT}.scxml
+    )
+endforeach()
+foreach(_LIMITS_DOCUMENT flooding_configuration bouncing_configuration adding_configuration guarding_configuration
+                         fills_a_queue bounces_past_the_rounds overflows_in_an_assign overflows_in_a_cond limits_suite)
+    sce_add_algorithm(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/test_profile/limits/${_LIMITS_DOCUMENT}.scxml
+    )
+endforeach()
 foreach(_JOB_COMPONENT job_tester helper)
     sce_add_state_machine(
         TARGET static_datamodel_generated_cpp_test

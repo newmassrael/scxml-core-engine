@@ -35,6 +35,8 @@
               # `test_a_corpus_suite_replays_to_its_expected_logs.py`
               # replays and reads at run time.
               "sce-build/tests/fixtures/test_profile/boundary/**",
+              # The documents of the corpus's limits_suite (docs/adr/0242).
+              "sce-build/tests/fixtures/test_profile/limits/**",
               "sce-build/tests/fixtures/test_profile/runs/**",
               # The documents of job_suite the same regeneration writes,
               # and the job's completion of the kind examples its port

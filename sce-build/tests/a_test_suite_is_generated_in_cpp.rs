@@ -939,3 +939,20 @@ fn refusal_of_twins(second: &str) -> String {
     );
     detail
 }
+
+/// docs/adr/0242, D7: a suite writes the rounds its test case allows an
+/// instant.
+#[test]
+fn a_suite_writes_the_rounds_its_test_case_allows() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/test_profile/limits/limits_suite.scxml");
+    let code = generate(&path)
+        .unwrap_or_else(|e| panic!("limits_suite generates: {e:?}"))
+        .into_iter()
+        .map(|(_, code)| code)
+        .collect::<Vec<_>>()
+        .join("\n");
+    for needle in [", 5});"] {
+        assert!(code.contains(needle), "{needle:?} is not in {code}");
+    }
+}

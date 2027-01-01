@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0242, D7 to D9: the ways a test case ends with `error` that the
+     profile adds: a full queue, an instant past its rounds and
+     `error.execution` in a component. It is replayed by every native lane,
+     and is no part of the TTCN-3 lane's corpus, which counts no round and no
+     queue of its own. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="limits_suite">
+  <sce:import kind="test-case" src="fills_a_queue.scxml" as="FillsAQueue"/>
+  <sce:import kind="test-case" src="bounces_past_the_rounds.scxml" as="BouncesPastTheRounds"/>
+  <sce:import kind="test-case" src="overflows_in_an_assign.scxml" as="OverflowsInAnAssign"/>
+  <sce:import kind="test-case" src="overflows_in_a_cond.scxml" as="OverflowsInACond"/>
+  <sce:execute test-case="FillsAQueue"/>
+  <sce:execute test-case="BouncesPastTheRounds" max-rounds="5"/>
+  <sce:execute test-case="OverflowsInAnAssign"/>
+  <sce:execute test-case="OverflowsInACond"/>
+</scxml>

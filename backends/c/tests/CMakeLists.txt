@@ -7097,6 +7097,18 @@ if("${_sce_c_runner_unmet}" STREQUAL "" AND NOT EMSCRIPTEN)
         list(APPEND _CS_HEADERS ${_CS_${_CS_DOCUMENT}_HEADERS})
         list(APPEND _CS_SOURCES ${_CS_${_CS_DOCUMENT}_SOURCES})
     endforeach()
+    # limits_suite (docs/adr/0242, D7 to D9): its record, templates,
+    # components' machines and tables.
+    foreach(_CS_DOCUMENT limit_value limit_number limit_any
+                         queue_sink queue_flooder bounce_echo bouncer overflowing_adder overflowing_guard
+                         flooding_configuration bouncing_configuration adding_configuration
+                         guarding_configuration fills_a_queue bounces_past_the_rounds overflows_in_an_assign
+                         overflows_in_a_cond limits_suite)
+        sce_c_integration_generation(_CS_${_CS_DOCUMENT} "${_TP_FIXTURE_DIR}/limits/${_CS_DOCUMENT}.scxml"
+            INPUT_ROOT "${_TP_FIXTURE_DIR}")
+        list(APPEND _CS_HEADERS ${_CS_${_CS_DOCUMENT}_HEADERS})
+        list(APPEND _CS_SOURCES ${_CS_${_CS_DOCUMENT}_SOURCES})
+    endforeach()
     foreach(_CS_DOCUMENT orders_tester orders_configuration orders_case orders_suite
                          nested_tester nested_configuration nested_case nested_suite
                          chunk_kind cookie_init chunk chunk_batch cookie_echo batch_with_init echo_changed

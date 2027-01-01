@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A parallel test component that sends back every number it takes
+     (docs/adr/0242, D7). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="bounce_echo"
+       datamodel="sce-static" initial="echoing">
+  <sce:import kind="test-port-type" src="limit_port.scxml" as="LimitPort"/>
+  <sce:import kind="test-template" src="limit_number.scxml" as="LimitNumber"/>
+  <sce:import kind="test-template" src="limit_any.scxml" as="LimitAny"/>
+  <sce:test-port id="q" type="LimitPort"/>
+  <datamodel>
+    <data id="n" sce:type="uint32" expr="1"/>
+  </datamodel>
+  <state id="echoing">
+    <transition sce:receive="q" sce:test-template="LimitAny">
+      <send type="http://sce.dev/ext/test-port" target="q" sce:test-template="LimitNumber" sce:template-args="n"/>
+    </transition>
+  </state>
+</scxml>

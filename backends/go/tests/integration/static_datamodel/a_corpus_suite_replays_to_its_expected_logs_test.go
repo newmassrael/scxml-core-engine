@@ -31,6 +31,7 @@ import (
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/cookie_suite"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/job_suite"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/keepalive_suite"
+	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/limits_suite"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/nested_suite"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/orders_suite"
 )
@@ -141,6 +142,20 @@ func TestTheCorpusReplaysToItsExpectedLogs_TheBoundarySuiteReplaysToItsExpectedL
 		world:     "",
 		verdicts: "exchanges_signed_numbers pass\nanswers_another_job fail\nsets_no_verdict none\n" +
 			"never_ends error\nsends_to_a_removed_ptc error\ntakes_before_its_exits pass\n",
+	})
+}
+
+// docs/adr/0242, D7 to D9: a send past a queue's capacity, an instant past its
+// test case's rounds, and `error.execution` raised by an `<assign>` and by a
+// `cond` of a component, each ending its test case with `error`.
+func TestTheCorpusReplaysToItsExpectedLogs_TheLimitsSuiteReplaysToItsExpectedLogs(t *testing.T) {
+	corpusReplays(t, corpusReplayed{
+		suite:     "limits_suite",
+		tables:    limits_suite.Suite(),
+		parameter: limits_suite.ModuleParameter,
+		world:     "",
+		verdicts: "fills_a_queue error\nbounces_past_the_rounds error\noverflows_in_an_assign error\n" +
+			"overflows_in_a_cond error\n",
 	})
 }
 

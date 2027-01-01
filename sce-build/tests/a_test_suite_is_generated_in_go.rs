@@ -995,3 +995,20 @@ fn the_kind_examples_generate_their_tables() {
         "{component}"
     );
 }
+
+/// docs/adr/0242, D7: a suite writes the rounds its test case allows an
+/// instant.
+#[test]
+fn a_suite_writes_the_rounds_its_test_case_allows() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/test_profile/limits/limits_suite.scxml");
+    let code = generate(&path)
+        .unwrap_or_else(|e| panic!("limits_suite generates: {e:?}"))
+        .into_iter()
+        .map(|(_, code)| code)
+        .collect::<Vec<_>>()
+        .join("\n");
+    for needle in ["MaxRounds: 5,"] {
+        assert!(code.contains(needle), "{needle:?} is not in {code}");
+    }
+}

@@ -126,6 +126,15 @@ final class ACorpusSuiteReplaysToItsExpectedLogsTests: XCTestCase {
     /// docs/SCE_TEST_PROFILE.md §11.8: a status every matcher of `every_matcher` accepts, at 1 ms,
     /// which the tester's branch reads as a composed message; the helper is told and passes, and the
     /// tester settles for the duration its start gives and passes at 501 ms.
+    func testTheLimitsSuiteReplaysToItsExpectedLogs() throws {
+        try replays(
+            CorpusReplayed(
+                name: "limits_suite", suite: LimitsSuite.suite(), parameter: LimitsSuite.moduleParameter(id:literal:),
+                world: "",
+                verdicts: "fills_a_queue error\nbounces_past_the_rounds error\noverflows_in_an_assign error\n"
+                    + "overflows_in_a_cond error\n"))
+    }
+
     func testTheJobSuiteReplaysToItsExpectedLogs() throws {
         try replays(
             CorpusReplayed(
