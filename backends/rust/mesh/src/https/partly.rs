@@ -7,12 +7,13 @@
 //! in ([`UNTAKEN_HEADER`]), which the client carries again after the wait it asks. Of a client that
 //! does not say so an exchange is taken whole or answered `503`.
 
+#[cfg(any(feature = "https", test))]
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::time::Duration;
 
 /// The request header by which an exchange that carries envelopes says it may be taken in part.
-/// Its one value is [`PARTIAL`].
+/// Its one value is `1`.
 pub const PARTIAL_HEADER: &str = "Sce-Mesh-Partial";
 /// The value of [`PARTIAL_HEADER`].
 pub(crate) const PARTIAL: &str = "1";
