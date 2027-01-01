@@ -124,17 +124,33 @@ fn the_vocabulary_is_lower_camel_and_each_value_names_its_event() {
     }
 }
 
-/// The names the generator hands `raise_execution_error`, read off its source:
-/// the first string literal of each call, since `machine` before it is a name.
+/// The names the generator raises `error.execution` for, read off its source. A
+/// call goes through one of two doors, `StaticTarget::raise_execution_error` or
+/// the walk's own `Rewrites::raise_error`, and names its code as the argument
+/// after the machine, if it takes one. Every call is judged: it names the code
+/// as a literal, or it is the walk's door handing on the `reason` it was given,
+/// whose callers are judged here too.
 #[test]
 fn every_code_the_generator_raises_is_declared_and_an_execution_code() {
     let codes = vocabulary();
     let path = repo_root().join("sce-build/src/forge/static_lowering.rs");
     let text = std::fs::read_to_string(&path).expect("read the static lowering");
-    let call = regex::Regex::new(r#"\.raise_execution_error\(\s*[^"]*?"([^"]*)""#).unwrap();
+    let call = regex::Regex::new(r"\.raise_(?:execution_)?error\(").unwrap();
+    let argument =
+        regex::Regex::new(r#"^\s*(?:(?:self\.|rewrites\.)?machine,\s*)?(?:"([^"]*)"|(reason),)"#)
+            .unwrap();
     let mut seen = 0;
-    for found in call.captures_iter(&text) {
-        let name = &found[1];
+    for at in call.find_iter(&text) {
+        let line = text[..at.start()].lines().count();
+        let found = argument.captures(&text[at.end()..]).unwrap_or_else(|| {
+            panic!(
+                "static_lowering.rs:{line}: a raise of error.execution names its code by \
+                 neither a literal nor the reason it was handed, so nothing checks it"
+            )
+        });
+        let Some(name) = found.get(1).map(|literal| literal.as_str()) else {
+            continue;
+        };
         seen += 1;
         let value = codes.get(name).unwrap_or_else(|| {
             panic!(
@@ -148,9 +164,9 @@ fn every_code_the_generator_raises_is_declared_and_an_execution_code() {
         );
     }
     assert!(
-        seen >= 3,
-        "expected the generator's three raise sites (two expressionFailed, one \
-         assignmentFailed), found {seen}: the scan no longer reaches them"
+        seen >= 6,
+        "expected the generator's six raise sites (three expressionFailed, two \
+         assignmentFailed, one payloadRefused), found {seen}: the scan no longer reaches them"
     );
 }
 
