@@ -10753,14 +10753,15 @@ def obligation_gates_held_out(gates: dict[str, dict]) -> list[str]:
                   if spec.get("discharges_obligations") and spec.get("ci_only"))
 
 
-def filtered_dump(reader, dump: bytes, include: str) -> tuple[int, str]:
+def filtered_dump(reader, dump: bytes, include: str, only=()) -> tuple[int, str]:
     """The exit status and the output of scripts/_embed_manifest_filter.py,
-    loaded as `reader`, given `dump` and the include directory `include`."""
+    loaded as `reader`, given `dump`, the include directory `include` and the
+    headers `only` it is to record, every one when there are none."""
     out, given = io.StringIO(), sys.stdin
     sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(dump))
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            return reader.main(["filter", include]), out.getvalue()
+            return reader.main(["filter", include, *only]), out.getvalue()
     finally:
         sys.stdin = given
 
@@ -10954,9 +10955,16 @@ EMBED_HEADERS = {
                          "struct Span {};\nvoid at(LAMBDA);\n", {"sce/forge/span.h"}),
     "sce/engine/tables.h": ("backends/c/runtime/include",
                             '#include "sce/portability.h"\nstruct Tables {};\n',
-                            {"sce/engine/tables.h"}),
+                            {"sce/engine/tables.h", "sce/engine/rows.h"}),
+    # C11's alone (`C11_HEADERS`): its scan records what it declares and nothing
+    # of what it includes, so a plan must not ask it for the declarations the
+    # manifest holds of those.
+    "sce/engine/rows.h": ("backends/c/runtime/include",
+                          '#include "sce/engine/tables.h"\nstruct Rows {};\n',
+                          {"sce/engine/rows.h"}),
     "sce/portability.h": ("backends/c/runtime/include", "#define SCE_API\n",
-                          {"sce/portability.h", "sce/engine/tables.h"}),
+                          {"sce/portability.h", "sce/engine/tables.h",
+                           "sce/engine/rows.h"}),
 }
 
 
@@ -11047,14 +11055,17 @@ def embed_manifest_failures(repo_root: Path) -> list[str]:
             manifest and the stamp of their scans written into it."""
             why = module.plan(package, work, 1, every_header)
             headers = (work / module.SCAN).read_text(encoding="utf-8").splitlines()
-            flags = module.clang_flags(module.include_roots(package))
+            roots = module.include_roots(package)
             for header in headers:
+                c11 = header in module.C11_HEADERS
                 _, dump, _ = clang["answer"](
-                    ["-ast-dump=json", *flags, str(package / "include" / header)])
+                    ["-ast-dump=json", *module.clang_flags(roots, c11=c11),
+                     str(package / "include" / header)])
                 gave = work / module.GAVE / f"{header}.jsonl"
                 gave.parent.mkdir(parents=True, exist_ok=True)
                 gave.write_text(
-                    filtered_dump(reader[0], dump.encode(), str(package / "include"))[1],
+                    filtered_dump(reader[0], dump.encode(), str(package / "include"),
+                                  module.C11_HEADERS if c11 else ())[1],
                     encoding="utf-8")
             module.write(package, work)
             return set(headers), why
@@ -11228,7 +11239,7 @@ def embed_manifest_failures(repo_root: Path) -> list[str]:
             scans("the Python of the tools", {}, every, "no recorded scan")
             module.platform = python
             flags, module.clang_flags = module.clang_flags, (
-                lambda roots: [*flags(roots), "-DEXTRA"])
+                lambda roots, c11=False: [*flags(roots, c11), "-DEXTRA"])
             scans("a flag clang is given", {}, every, "no recorded scan")
             module.clang_flags = flags
             with environment([], {module.ALWAYS_SCAN: "1"}):

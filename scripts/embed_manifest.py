@@ -135,6 +135,17 @@ NOT_SCANNED = {
     "EmscriptenFetchClient.h",  # Emscripten only, not part of the host API
 }
 
+#: The headers of the package that are C11's alone, by their paths below its
+#: include/. A scan reads each as C11 and every other header as C++17, so each
+#: still has to compile alone, in the language it is written for. Such a header
+#: refuses C++ with an `#error`: `sce/engine/rows.h` holds the row macros a
+#: C11 table is written with, which C++ has as functions of `tables.h`.
+#:
+#: The scan of one records its own declarations and no other header's: what it
+#: includes is listed as C++ reads it, by that header's own scan, and the same
+#: declarations under their C names would contradict that listing.
+C11_HEADERS = ("sce/engine/rows.h",)
+
 #: The tools that turn the inputs into the manifest. What else those scripts
 #: read decides how many headers are parsed at once (scripts/lib/
 #: sce_build_jobs.sh) or what the package holds beside its headers, and no byte
@@ -490,10 +501,10 @@ def include_roots(package: Path) -> dict[str, Path]:
     return roots
 
 
-def clang_flags(roots: dict[str, Path]) -> list[str]:
-    """What decides how clang reads a header: the language, and where an
-    include is searched for."""
-    flags = ["-std=c++17", "-x", "c++-header"]
+def clang_flags(roots: dict[str, Path], c11: bool = False) -> list[str]:
+    """What decides how clang reads a header: the language, C11's for one of
+    `C11_HEADERS` (`c11`), and where an include is searched for."""
+    flags = ["-std=c11", "-x", "c-header"] if c11 else ["-std=c++17", "-x", "c++-header"]
     for root in roots.values():
         flags += ["-I", str(root)]
     return flags
@@ -559,6 +570,7 @@ def readings(package: Path, jobs: int) -> tuple[str, dict[str, Reading], dict[st
     include = package / "include"
     roots = include_roots(package)
     flags = clang_flags(roots)
+    c11_flags = clang_flags(roots, c11=True)
     spelled = [(os.fsencode(root), name.encode()) for name, root in roots.items()]
 
     def named(text: bytes) -> bytes:
@@ -567,8 +579,9 @@ def readings(package: Path, jobs: int) -> tuple[str, dict[str, Reading], dict[st
         return text
 
     def preprocessed(header: Path) -> tuple[str, set[bytes]] | Unread:
+        c11 = header.relative_to(include).as_posix() in C11_HEADERS
         try:
-            text = run_clang("-E", "-dD", *flags, str(header)).stdout
+            text = run_clang("-E", "-dD", *(c11_flags if c11 else flags), str(header)).stdout
         except Unread as err:
             return err
         names = (name for name in set(_OPENED.findall(text)) if not name.startswith(b"<"))
@@ -582,7 +595,8 @@ def readings(package: Path, jobs: int) -> tuple[str, dict[str, Reading], dict[st
         alike.update(f"tool {content} {tool}\n".encode())
     for label, archive in sorted(dependencies(Snapshot()).items()):
         alike.update(f"archive {archive} {label}\n".encode())
-    alike.update(named(run_clang("-###", "-fsyntax-only", *flags, os.devnull).stderr))
+    for language in (flags, c11_flags):
+        alike.update(named(run_clang("-###", "-fsyntax-only", *language, os.devnull).stderr))
 
     headers = scanned_headers(package)
     with ThreadPoolExecutor(max_workers=max(jobs, 1)) as pool:
@@ -763,7 +777,10 @@ def plan(package: Path, work: Path, jobs: int, every_header: bool) -> str:
             scans = recorded.scans.get(header, {})
             if not shared and reading.opened.isdisjoint(changed):
                 known[header] = scans
-            given = [line for name in reading.opened for line in held.get(name, ())]
+            listed = reading.opened
+            if header in C11_HEADERS:
+                listed = listed.intersection(C11_HEADERS)
+            given = [line for name in listed for line in held.get(name, ())]
             if not scans:
                 unknown.append(header)
             elif reading.sha256 not in scans:
@@ -981,11 +998,14 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("include-dirs")
     sub.add_parser("copy-headers").add_argument("dir", type=Path)
+    sub.add_parser("c11-headers")
     for command in ("clang-flags", "plan", "write", "settle"):
         packaging = sub.add_parser(command)
         packaging.add_argument("package", type=Path)
         if command in ("plan", "write"):
             packaging.add_argument("work", type=Path)
+        if command == "clang-flags":
+            packaging.add_argument("--c11", action="store_true")
         if command == "plan":
             packaging.add_argument("--jobs", type=int, required=True)
             packaging.add_argument("--every-header", action="store_true")
@@ -1002,7 +1022,9 @@ def main() -> int:
     elif args.command == "copy-headers":
         copy_headers(args.dir)
     elif args.command == "clang-flags":
-        print("\n".join(clang_flags(include_roots(args.package))))
+        print("\n".join(clang_flags(include_roots(args.package), c11=args.c11)))
+    elif args.command == "c11-headers":
+        print("\n".join(C11_HEADERS))
     elif args.command == "plan":
         print(plan(args.package, args.work, args.jobs, args.every_header))
     elif args.command == "write":

@@ -208,3 +208,90 @@ fn the_engines_cases_pass_on_the_c_library_and_on_the_cpp_reading() {
         "the C++ program ran no case: {cpp_out}"
     );
 }
+
+/// The headers of the C runtime the embed package carries as C11's alone, as
+/// `scripts/embed_manifest.py` declares them to its scan.
+fn c11_headers() -> Vec<String> {
+    let script = repo_root().join("scripts/embed_manifest.py");
+    let text = std::fs::read_to_string(&script)
+        .unwrap_or_else(|e| panic!("read {}: {e}", script.display()));
+    let declared = text
+        .split_once("\nC11_HEADERS = (")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .unwrap_or_else(|| panic!("{} declares no C11_HEADERS", script.display()))
+        .0;
+    declared
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect()
+}
+
+/// The embed manifest is read off each header of the package parsed alone
+/// (`scripts/emit_embed_manifest.sh`), in the language the package declares
+/// it written for. Turns red where a header of the engine does not compile
+/// alone as C++ and is not declared C11's, where one declared so does not
+/// compile alone as C11, or where C++ takes one.
+#[test]
+fn each_engine_header_compiles_alone_in_the_language_it_is_declared_in() {
+    let include = include_dir();
+    let mut headers: Vec<String> = std::fs::read_dir(include.join("sce/engine"))
+        .expect("the directory of the engine's headers")
+        .map(|entry| {
+            let name = entry.expect("an entry of the directory").file_name();
+            format!("sce/engine/{}", name.to_string_lossy())
+        })
+        .filter(|name| name.ends_with(".h"))
+        .collect();
+    headers.push("sce/portability.h".to_string());
+    headers.sort();
+    let c11_alone = c11_headers();
+    for declared in &c11_alone {
+        assert!(
+            headers.contains(declared),
+            "{declared} is declared C11's and is no header of the engine"
+        );
+    }
+
+    // The scan is clang's, so clang reads them too where it is installed.
+    let clang = ["clang++-19", "clang++"].into_iter().find(|name| {
+        Command::new(name)
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success())
+    });
+    let mut compilers = vec![cpp_compiler()];
+    compilers.extend(clang.map(str::to_string));
+    for compiler in &compilers {
+        for header in &headers {
+            let parse = |standard: &str, language: &str| {
+                let mut command = Command::new(compiler);
+                command
+                    .args([standard, "-fsyntax-only"])
+                    .arg(format!("-I{}", include.display()))
+                    .args(["-x", language])
+                    .arg(include.join(header));
+                command
+            };
+            if c11_alone.contains(header) {
+                run(
+                    &mut parse("-std=c11", "c"),
+                    &format!("{header} alone as C11 by {compiler}"),
+                );
+                let as_cpp = parse("-std=c++17", "c++")
+                    .output()
+                    .unwrap_or_else(|e| panic!("{header} as C++: spawn: {e}"));
+                assert!(
+                    !as_cpp.status.success(),
+                    "{header} is declared C11's and {compiler} reads it as C++"
+                );
+            } else {
+                run(
+                    &mut parse("-std=c++17", "c++"),
+                    &format!("{header} alone as C++17 by {compiler}"),
+                );
+            }
+        }
+    }
+}

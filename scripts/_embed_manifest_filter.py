@@ -3,7 +3,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 """Filter a clang AST JSON dump into a public-symbol manifest line stream.
 
-Stdin: output of `clang++-19 -Xclang -ast-dump=json -fsyntax-only <header>`.
+Stdin: output of `clang++-19 -Xclang -ast-dump=json -fsyntax-only <header>`,
+read as C++, or as C11 for a header that is C11's alone, whose scan names the
+headers to record after the include dir.
 Stdout: one JSON object per line (compact, sort_keys=True) for each public
 declaration whose defining file lives inside the include dir passed as argv.
 
@@ -160,7 +162,7 @@ def _portable(value, include_dir):
     return value
 
 
-def _walk(node, include_dir, path, current_file, out):
+def _walk(node, include_dir, path, current_file, out, only):
     loc = node.get("loc") or {}
     if "file" in loc:
         current_file = loc["file"]
@@ -172,12 +174,14 @@ def _walk(node, include_dir, path, current_file, out):
     if kind == "NamespaceDecl" and name:
         new_path = path + [name]
         for child in node.get("inner", []) or []:
-            _walk(child, include_dir, new_path, current_file, out)
+            _walk(child, include_dir, new_path, current_file, out, only)
         return
 
     if in_target and kind in WANTED_TOP and name:
         qn = _qualified(path, name)
         rel_header = os.path.relpath(current_file, include_dir)
+        if only and rel_header not in only:
+            return
         emitted = None
         if kind == "FunctionDecl":
             emitted = _extract_function(node, qn, rel_header)
@@ -205,7 +209,7 @@ def _walk(node, include_dir, path, current_file, out):
         return
 
     for child in node.get("inner", []) or []:
-        _walk(child, include_dir, path, current_file, out)
+        _walk(child, include_dir, path, current_file, out, only)
 
 
 class NotADump(Exception):
@@ -256,9 +260,13 @@ def _top_level(stream):
 
 
 def main(argv):
-    if len(argv) != 2:
-        print("usage: _embed_manifest_filter.py <embed-include-dir>", file=sys.stderr)
+    if len(argv) < 2:
+        print("usage: _embed_manifest_filter.py <embed-include-dir> [<header> ...]",
+              file=sys.stderr)
         return 2
+    # Headers, by their paths below the include dir, whose declarations alone
+    # are recorded; none for a scan that records every header's.
+    only = set(argv[2:])
     include_dir = os.path.abspath(argv[1]).rstrip("/") + "/"
     # A declaration is walked from the files its own text places nodes in
     # (`_walk`), so one that places none in the include dir records nothing.
@@ -271,7 +279,7 @@ def main(argv):
             named = declaration.count(placed)
             if named > sum(1 for _ in included_from.finditer(declaration)):
                 _walk(json.loads(declaration), include_dir, path=[], current_file=None,
-                      out=sys.stdout)
+                      out=sys.stdout, only=only)
     except (NotADump, json.JSONDecodeError) as exc:
         print(f"ERROR: clang AST JSON parse failed: {exc}", file=sys.stderr)
         return 3

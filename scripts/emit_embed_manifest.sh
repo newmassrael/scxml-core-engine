@@ -112,6 +112,12 @@ fi
 CLANG_FLAGS_TEXT="$(python3 "${SCRIPT_DIR}/embed_manifest.py" clang-flags "${EMBED_DIR}")"
 mapfile -t CLANG_FLAGS <<< "${CLANG_FLAGS_TEXT}"
 
+# The headers that are C11's alone, and the flags clang reads those with, from
+# the same place. Exported, since each worker below is a shell of its own.
+C11_HEADERS_TEXT="$(python3 "${SCRIPT_DIR}/embed_manifest.py" c11-headers)"
+C11_FLAGS_TEXT="$(python3 "${SCRIPT_DIR}/embed_manifest.py" clang-flags --c11 "${EMBED_DIR}")"
+export C11_HEADERS_TEXT C11_FLAGS_TEXT
+
 # As many headers at once as this run may use of the machine: the cores a bx
 # action was granted, and otherwise what the machine has free
 # (scripts/lib/sce_build_jobs.sh). A header takes one core and up to half a
@@ -145,7 +151,7 @@ echo "Scanning ${#HEADERS[@]} header(s) with ${CLANG} (JOBS=${JOBS})..."
 # `embed_manifest.py write` takes the files of the headers planned for, sorts
 # their lines, and refuses a header whose file is not there.
 #
-# Its arguments are everything it reads: xargs starts a fresh `bash -c` for
+# Its arguments and the two C11 texts exported above are everything it reads: xargs starts a fresh `bash -c` for
 # each header, which inherits no variable that was not exported, and a path
 # read from the parent's would be empty there. That once left the quickjs -I
 # naming no tree, which passed where the system held the headers and failed
@@ -158,6 +164,13 @@ process_one() {
     local work_dir="$4"
     local clang_flags=("${@:5:$#-5}")
     local rel="${!#}"
+    # A C11 header is read as C11, and its scan records the declarations of
+    # the C11 headers alone (C11_HEADERS in scripts/embed_manifest.py).
+    local only=()
+    if grep -qxF -- "${rel}" <<< "${C11_HEADERS_TEXT}"; then
+        mapfile -t clang_flags <<< "${C11_FLAGS_TEXT}"
+        mapfile -t only <<< "${C11_HEADERS_TEXT}"
+    fi
 
     local header="${include_dir}/${rel}"
     local out_lines="${work_dir}/gave/${rel}.jsonl"
@@ -181,7 +194,7 @@ process_one() {
         -fsyntax-only \
         "${clang_flags[@]}" \
         "${header}" 2>"${clang_stderr}" \
-        | python3 "${filter}" "${include_dir}" > "${out_lines}"
+        | python3 "${filter}" "${include_dir}" ${only[@]+"${only[@]}"} > "${out_lines}"
     local pipe_status=("${PIPESTATUS[@]}")
     set -e
     if [[ "${pipe_status[1]}" != "0" ]]; then
