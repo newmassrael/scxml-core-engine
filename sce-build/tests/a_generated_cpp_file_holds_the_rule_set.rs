@@ -727,7 +727,8 @@ fn defines_a_function_like_macro(line: &str) -> bool {
 
 /// docs/adr/0256, on the machines of the corpus and on [`QUIET_MACHINE`]: no
 /// function-like macro is defined, each debug log stands under the switch, the
-/// run store is handed out by an lvalue-qualified member, and no row widens a
+/// run store is handed out by lvalue-qualified members with the rvalue one
+/// deleted, and no row widens a
 /// narrowed absent id.
 ///
 /// Turns red where `state_machine.jinja2` defines `AOT_DEBUG` again, or where
@@ -741,6 +742,7 @@ fn a_machine_defines_no_function_like_macro_and_widens_no_narrowed_id() {
     for needle in [
         "EngineRun&engineRun()&noexcept",
         "constEngineRun&engineRun()const&noexcept",
+        "constEngineRun&engineRun()const&&=delete;",
         "static_cast<std::uint32_t>(parent)==SCE_ENGINE_ABSENT_VALUE",
         "SCE_STATE_ROW(SCE_ENGINE_ABSENT_VALUE,",
         "#defineSCE_GENERATED_DEBUG_LOG1",
@@ -786,8 +788,8 @@ fn a_machine_defines_no_function_like_macro_and_widens_no_narrowed_id() {
     }
 }
 
-/// The machine of [`QUIET_MACHINE`] and one of the corpus that writes debug logs
-/// compile against the headers a source tree holds, with the debug log compiled
+/// The machines of [`QUIET_MACHINE`] and [`HELD_TEXTS`] and one of the corpus
+/// that writes debug logs compile against the headers a source tree holds, with the debug log compiled
 /// and without it (docs/adr/0256).
 ///
 /// Turns red where a debug site's `#if` leaves a statement half written.
@@ -810,9 +812,11 @@ fn a_machine_compiles_from_the_source_tree_with_and_without_its_debug_log() {
         .contains("#if SCE_GENERATED_DEBUG_LOG"),
         "the corpus machine writes a debug log"
     );
+    let held = held_texts_machine(&dir);
     let unit = dir.join("unit.cpp");
     for (header, generated) in [
         ("probe_quiet_sm.h", dir.join("out")),
+        ("probe_held_sm.h", held),
         ("static_forge_calls_sm.h", corpus_machine),
     ] {
         std::fs::write(&unit, format!("#include \"{header}\"\n")).expect("write the unit");
@@ -891,6 +895,107 @@ const RAISING_BLOCKS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <final id="b"/>
 </scxml>
 "#;
+
+/// A machine that reads every field of its event and invokes a child that sends
+/// to it, so its policy and the child's hold every text a policy holds, and each
+/// place that reads one is compiled.
+const HELD_TEXTS: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a" datamodel="ecmascript" name="probe_held">
+  <datamodel>
+    <data id="seen" expr="''"/>
+  </datamodel>
+  <state id="a">
+    <invoke type="scxml" id="child">
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="c" datamodel="ecmascript">
+          <state id="c">
+            <onentry>
+              <send target="#_parent" event="told"/>
+            </onentry>
+          </state>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="told" target="b">
+      <assign location="seen" expr="_event.name + _event.type + _event.sendid + _event.origin + _event.origintype + _event.invokeid + _event.data"/>
+    </transition>
+  </state>
+  <final id="b"/>
+</scxml>
+"##;
+
+/// [`HELD_TEXTS`] generated into `dir`: where its files are.
+fn held_texts_machine(dir: &Path) -> PathBuf {
+    let document = dir.join("probe_held.scxml");
+    std::fs::write(&document, HELD_TEXTS).expect("write the document");
+    let out = dir.join("held");
+    let output = Command::new(sce_codegen_bin())
+        .env("SCE_WORKSPACE_ROOT", repo_root())
+        .args(["generate", "-l", "cpp", "--with-imports", "-o"])
+        .arg(&out)
+        .arg(&document)
+        .output()
+        .expect("spawn sce-codegen");
+    assert!(
+        output.status.success(),
+        "generate -l cpp probe_held failed\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    out
+}
+
+/// Whether `line` declares a `std::string` data member of a policy: four
+/// columns in, as the policy's own members stand, and named as one.
+fn declares_a_string_member(line: &str) -> bool {
+    let Some(member) = line.strip_prefix("    ") else {
+        return false;
+    };
+    let member = member.strip_prefix("mutable ").unwrap_or(member);
+    let member = member.strip_prefix("::").unwrap_or(member);
+    member
+        .strip_prefix("std::string ")
+        .and_then(|rest| rest.split([';', ' ']).next())
+        .is_some_and(|name| name.ends_with('_'))
+}
+
+/// docs/adr/0256, on the machines of the corpus, [`QUIET_MACHINE`] and
+/// [`HELD_TEXTS`]: a policy declares no `std::string` of its own, so building
+/// one constructs none; each text it holds is a `HeldText`.
+///
+/// Turns red where `state_machine.jinja2` or `scriptengine_helpers.jinja2`
+/// declares a member as a `std::string` again.
+#[test]
+fn a_policy_declares_no_string_of_its_own() {
+    assert!(declares_a_string_member(
+        "    mutable ::std::string pendingEventData_;"
+    ));
+    assert!(declares_a_string_member("    std::string invokeId_;"));
+    assert!(!declares_a_string_member("        std::string sessionId;"));
+    let dir = scratch("strings");
+    let mut files = corpus(&dir);
+    files.extend(quiet_machine(&dir));
+    let held = held_texts_machine(&dir);
+    for path in cpp_files(&held) {
+        let text = std::fs::read_to_string(&path).expect("read a generated file");
+        files.push((path, text));
+    }
+    for member in ["pendingEventData_", "invokeId_", "childSessionId_"] {
+        let declared = format!("::SCE::Core::HeldText {member};");
+        assert!(
+            files.iter().any(|(_, text)| text.contains(&declared)),
+            "no machine declares {member}, so it is judged on nothing"
+        );
+    }
+    for (path, text) in &files {
+        for line in text.lines() {
+            assert!(
+                !declares_a_string_member(line),
+                "{} declares a string of its policy: {line}",
+                path.display()
+            );
+        }
+    }
+}
 
 /// The lines of `text` on which a directive shares its line with code: one
 /// behind other text, one with tokens after its `#endif`, and one a backslash

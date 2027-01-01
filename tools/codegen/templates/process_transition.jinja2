@@ -55,15 +55,15 @@ public:
             // member's when a name the document does not write was matched through a
             // prefix (§scxml-3.12.1).
             pendingEventName_ = pendingEventArrivalName_.empty() ? ::std::string({{ model.name }}Policy::getEventName(event))
-                                                                 : pendingEventArrivalName_;
+                                                                 : pendingEventArrivalName_.text();
 {% endif %}
 {% if model.needs_event_type %}
             // §scxml-5.10.1: typed by the queue the engine took the event from.
             pendingEventType_ =
-                ::SCE::EventTypeHelper::classifyEventType(pendingEventName_, engine.isCurrentEventExternal());
+                ::SCE::EventTypeHelper::classifyEventType(pendingEventName_.text(), engine.isCurrentEventExternal());
 {% endif %}
 #if SCE_GENERATED_DEBUG_LOG
-            SCE_LOG_DEBUG("AOT bindCurrentEvent: pendingEventName='{}', pendingEventType='{}'", pendingEventName_, pendingEventType_);
+            SCE_LOG_DEBUG("AOT bindCurrentEvent: pendingEventName='{}', pendingEventType='{}'", pendingEventName_.text(), pendingEventType_.text());
 #endif
         }
 {%- endif %}
@@ -73,9 +73,9 @@ public:
             // rather than dropped. This is the only frame that has both the
             // reading and the event it belongs to.
 {% if model.needs_event_data %}
-            const ::SCE::PayloadReading payloadReading = setCurrentEventInScriptEngine(pendingEventName_, pendingEventData_, pendingEventType_, pendingEventSendId_, pendingEventOrigin_, pendingEventInvokeId_, pendingEventTypedData_);
+            const ::SCE::PayloadReading payloadReading = setCurrentEventInScriptEngine(pendingEventName_.text(), pendingEventData_.text(), pendingEventType_.text(), pendingEventSendId_.text(), pendingEventOrigin_, pendingEventInvokeId_.text(), pendingEventTypedData_);
 {% else %}
-            const ::SCE::PayloadReading payloadReading = setCurrentEventInScriptEngine(pendingEventName_, pendingEventData_, pendingEventType_, pendingEventSendId_, pendingEventOrigin_, pendingEventInvokeId_);
+            const ::SCE::PayloadReading payloadReading = setCurrentEventInScriptEngine(pendingEventName_.text(), pendingEventData_.text(), pendingEventType_.text(), pendingEventSendId_.text(), pendingEventOrigin_, pendingEventInvokeId_.text());
 {% endif %}
             engine.notePayloadReading(event, payloadReading);
         }

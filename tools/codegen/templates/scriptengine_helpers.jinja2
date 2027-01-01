@@ -23,7 +23,7 @@
             if (childSessionId_.empty()) {
                 sessionId_ = ::SCE::SessionId::draw();
             } else {
-                sessionId_ = childSessionId_;
+                sessionId_ = childSessionId_.text();
                 if constexpr (::SCE::Core::HasMachineSessionIncarnationTrait<ParentStateMachine>::value) {
                     if (parent_ != nullptr) {
                         incarnation_ = parent_->getPolicy().sessionIncarnation();
@@ -96,7 +96,7 @@
     // §scxml-C-2-3: inbound BasicHTTP endpoint serving this machine, declared
     // by the deployment before initialize(). Empty means no such endpoint is
     // deployed, and no BasicHTTP entry is published.
-    mutable ::std::string basicHttpAccessUri_;
+    mutable ::SCE::Core::HeldText basicHttpAccessUri_;
 
     void setBasicHttpAccessUri(::std::string accessUri) const {
         basicHttpAccessUri_ = ::std::move(accessUri);
@@ -168,7 +168,7 @@
         // §scxml-C-1-1 / §scxml-C-2-3: the `_ioprocessors` entries come from the
         // same helper the Interpreter uses, so a machine reads the same entry
         // names and the same addresses whichever engine runs it.
-        auto ioProcessors = ::SCE::IOProcessorHelper::build(sessionId_.value(), basicHttpAccessUri_);
+        auto ioProcessors = ::SCE::IOProcessorHelper::build(sessionId_.value(), basicHttpAccessUri_.text());
         auto setupResult = scriptEngine.setupSystemVariables(sessionId_.value(), "{{ model.scxml_name | default('') | w3c_session_name(model.name) | escape_cpp }}", ioProcessors).get();
         if (!setupResult.isSuccess()) {
             SCE_LOG_ERROR("AOT initializeDataModel: Failed to setup system variables: {}", setupResult.getErrorMessage());

@@ -5,6 +5,7 @@
 - Requested by: a downstream consumer, which measured 30 findings left in the production headers of two generated
   machines.
 - Extends: ADR 0236 (D1 and D5).
+- Amended: 2027-01-01 (decisions 7 and 8, from the same consumer's next measurement).
 
 ## Decision
 
@@ -26,6 +27,18 @@
 6. **The deployment's read keeps its `std::make_unique`.** It reads into values as large as their bounds outside its
    own frame (ADR 0086 section 16.12) and leaves `out` as it was when it refuses, which its header documents. It runs
    before the machine is built, which D1 leaves free to allocate. Removing it would give up one of the two.
+
+## Amendment, 2027-01-01
+
+7. **A policy holds no `std::string` of its own.** The policy's defaulted constructor default constructed its strings
+   (the fields of the event being dealt with, the ids a parent gave it), which the consumer's analyser counts as an
+   allocation of that constructor, though the standard libraries in use allocate nothing there. Each is a
+   `SCE::Core::HeldText` (`sce/include/core/HeldText.h`), which holds a string only once one is written to it or read
+   from it. Clearing it keeps the string and its capacity, so a step allocates what it did before. A
+   `std::optional<std::string>` used bare would have been cleared by destroying the string, which allocates again on
+   the next long payload.
+8. **`engineRun() const &&` is deleted.** A `const &` member binds a temporary too, so the qualifier of decision 3
+   alone let a temporary policy hand out a reference to a store that ends with it.
 
 ## Consequences
 

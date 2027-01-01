@@ -47,6 +47,6 @@ PY
 
 mutation_case "the generated binding reads the member's name before the arrival name" <<'PY'
 edit("tools/codegen/templates/process_transition.jinja2",
-     "            pendingEventName_ = pendingEventArrivalName_.empty() ? ::std::string({{ model.name }}Policy::getEventName(event))\n                                                                 : pendingEventArrivalName_;",
+     "            pendingEventName_ = pendingEventArrivalName_.empty() ? ::std::string({{ model.name }}Policy::getEventName(event))\n                                                                 : pendingEventArrivalName_.text();",
      "            pendingEventName_ = ::std::string({{ model.name }}Policy::getEventName(event));")
 PY
