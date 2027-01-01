@@ -18,8 +18,10 @@ use std::fmt;
 use crate::document_tables::{DocumentTables, StateKind, TablesError, TargetRef};
 use crate::microstep_bounds::MicrostepBounds;
 use crate::model::SCXMLModel;
+use program::{ImageProgram, StateProgram, TransitionProgram};
 
 mod codec;
+pub mod program;
 pub mod tables;
 pub mod types;
 
@@ -147,6 +149,8 @@ pub struct ImageComponent {
     pub initial: u16,
     pub bounds: MicrostepBounds,
     pub selection: ImageTriggers,
+    /// What runs in each state and on each transition ([`program`]).
+    pub program: ImageProgram,
 }
 
 /// A suite image.
@@ -295,6 +299,11 @@ impl ImageComponent {
                 triggers,
                 trigger_events,
             },
+            program: ImageProgram {
+                variables: Vec::new(),
+                states: vec![StateProgram::default(); tables.states.len()],
+                transitions: vec![TransitionProgram::default(); tables.transitions.len()],
+            },
         })
     }
 }
@@ -336,6 +345,15 @@ impl ImageComponent {
                 )))
             }
         };
+
+        check(
+            self.program.states.len() == states,
+            "a program that is not one for each state",
+        )?;
+        check(
+            self.program.transitions.len() == transitions,
+            "a program that is not one for each transition",
+        )?;
 
         for row in &self.states {
             let initial = row.kind_initial & !(TOP_BIT | SECOND_BIT);

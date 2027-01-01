@@ -8,12 +8,16 @@
 use std::path::{Path, PathBuf};
 
 use sce_build::document_tables::{DocumentTables, StateKind, TargetRef};
+use sce_build::forge::expr::program_tree::{Class, Instr, Stmt, TimerStart};
 use sce_build::generator::Language;
 use sce_build::model::SCXMLModel;
+use sce_build::suite_image::program::Content;
 use sce_build::suite_image::{
     ImageComponent, ImageError, Provenance, SuiteImage, ABSENT, SECOND_BIT, SUITE_IMAGE_STATUS,
     TARGET_NONE, TOP_BIT,
 };
+use sce_build::test_component::snapshot::SnapshotBranch;
+use sce_build::test_component::Verdict;
 
 fn profile_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile")
@@ -288,6 +292,106 @@ fn the_tables_of_a_suite_are_the_tables_of_its_documents() {
         let mtc = &configuration.component_types[configuration.mtc as usize];
         assert!((mtc.component as usize) < image.components.len());
     }
+}
+
+/// The behaviour of job_tester is in its image: the values its variables start
+/// at, what its states and branches run, and what each branch matches.
+#[test]
+fn a_component_runs_what_its_document_says() {
+    let image = compiled(&profile_dir().join("job_suite.scxml")).expect("image");
+    let tester = image
+        .components
+        .iter()
+        .find(|component| component.name == "job_tester")
+        .expect("the suite's main component");
+    let program = &tester.program;
+
+    let variables: Vec<&str> = program
+        .variables
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .collect();
+    assert_eq!(variables, ["elapsed_limit", "elapsed"]);
+    assert_eq!(program.variables[0].1, None, "a module parameter");
+    assert_eq!(
+        program.variables[1].1,
+        Some(Instr::Int(
+            Class::Int {
+                signed: false,
+                bits: 32
+            },
+            0
+        ))
+    );
+
+    let state = |name: &str| {
+        tester
+            .states
+            .iter()
+            .position(|row| row.name == name)
+            .unwrap_or_else(|| panic!("the state {name}"))
+    };
+    let entry = &program.states[state("requesting")].entry[0];
+    assert!(
+        matches!(&entry[0], Content::Send { port, .. } if port == "sut"),
+        "{entry:?}"
+    );
+    assert_eq!(
+        entry[1],
+        Content::Statement(Stmt::StartTimer(
+            "deadline".to_string(),
+            TimerStart::Micros(2_000_000)
+        )),
+        "the lowering of §12.3 gives a start with no duration its timer's"
+    );
+    assert_eq!(
+        program.states[state("settling")].entry[0],
+        [Content::Statement(Stmt::StartTimer(
+            "settle".to_string(),
+            TimerStart::Micros(500_000)
+        ))]
+    );
+
+    let received = program
+        .transitions
+        .iter()
+        .find(|transition| {
+            matches!(
+                transition.branch,
+                Some(SnapshotBranch::Receive {
+                    template: Some(_),
+                    ..
+                })
+            )
+        })
+        .expect("the receive branch");
+    assert_eq!(
+        received.guard.matched,
+        Some(vec![Instr::Field("elapsed_limit".to_string())])
+    );
+    assert!(
+        matches!(
+            &received.content[..],
+            [
+                Content::Statement(Stmt::StopTimer(_)),
+                Content::Statement(Stmt::Assign(Instr::Field(_), _)),
+                Content::Send { .. }
+            ]
+        ),
+        "{:?}",
+        received.content
+    );
+
+    let verdicts: Vec<Verdict> = program
+        .transitions
+        .iter()
+        .flat_map(|transition| &transition.content)
+        .filter_map(|content| match content {
+            Content::Statement(Stmt::SetVerdict(verdict, _)) => Some(*verdict),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(verdicts, [Verdict::Fail, Verdict::Pass]);
 }
 
 /// Two emissions of the same components are the same bytes, and reading an

@@ -11,7 +11,9 @@
 //! the construct's own name. A construct no instruction is written for yet is a
 //! method this target leaves at its default.
 
-use super::{Callee, HeldPlace, ReceivedMessage, StaticCallee, StaticTarget, TurnSamplePlaces};
+use super::{
+    Callee, Crossing, HeldPlace, ReceivedMessage, StaticCallee, StaticTarget, TurnSamplePlaces,
+};
 use crate::forge::expr::program_tree::quoted_text;
 use crate::forge::expr::ExprTarget;
 use crate::forge::model::{EntrySchema, EnumModel, SceType};
@@ -78,6 +80,16 @@ impl StaticTarget for ProgramTarget {
     }
     fn enum_type(&self, _machine: &str, alias: &str) -> Option<String> {
         Some(alias.to_string())
+    }
+    // The image holds one type for an enum, so a value crosses as it is.
+    fn enum_crossing(
+        &self,
+        _ty: &str,
+        _model: &EnumModel,
+        value: &str,
+        _crossing: Crossing,
+    ) -> Option<String> {
+        Some(value.to_string())
     }
     fn enum_number_symbols(&self, ty: &str, _model: &EnumModel) -> (String, String) {
         (format!("sceToNumber_{ty}"), format!("sceFromNumber_{ty}"))

@@ -423,7 +423,7 @@ fn binary(
 }
 
 /// Every operator but `??`, which is written as `otherwise`.
-const BINARY_WORDS: [(BinOp, &str); 19] = [
+pub(crate) const BINARY_WORDS: [(BinOp, &str); 19] = [
     (BinOp::Add, "add"),
     (BinOp::Sub, "sub"),
     (BinOp::Mul, "mul"),
@@ -445,14 +445,14 @@ const BINARY_WORDS: [(BinOp, &str); 19] = [
     (BinOp::UShr, "ushr"),
 ];
 
-const UNARY_WORDS: [(UnaryOp, &str); 4] = [
+pub(crate) const UNARY_WORDS: [(UnaryOp, &str); 4] = [
     (UnaryOp::Neg, "neg"),
     (UnaryOp::Pos, "pos"),
     (UnaryOp::Not, "not"),
     (UnaryOp::BitNot, "bitnot"),
 ];
 
-const CHECKED_OPS: [CheckedOp; 11] = [
+pub(crate) const CHECKED_OPS: [CheckedOp; 11] = [
     CheckedOp::Add,
     CheckedOp::Sub,
     CheckedOp::Mul,
@@ -1244,6 +1244,46 @@ mod tests {
         ] {
             reads_back(text);
         }
+    }
+
+    /// Every form a target writes a statement, a guard or a message as is read
+    /// back as what it wrote.
+    #[test]
+    fn statements_guards_and_messages_are_read_back() {
+        let text = concat!(
+            r#"(assign (field "n") (bounded 4 (name "s")))"#,
+            r#" (append 8 (field "l") (record ("a" (int u8 1))) (seq (raise "r" "m")))"#,
+            r#" (clear (field "l")) (log "a") (log "a" (empty))"#,
+            r#" (setverdict pass) (setverdict fail (text "why"))"#,
+            r#" (start-timer "t") (start-timer "t" (micros 5))"#,
+            r#" (start-timer "t" (seconds (int i64 1) (int i64 2)))"#,
+            r#" (stop-timer "t") (dynamic-error "e") (bind-message)"#,
+            r#" (receiving (seq (assign (field "n") (null))) (seq)) (condition-failed 2)"#,
+        );
+        let read = Stmt::parse_all(text).expect("statements");
+        assert_eq!(read.len(), 15);
+        let written: Vec<String> = read.iter().map(Stmt::to_string).collect();
+        assert_eq!(written.join(" "), text);
+        assert_eq!(Stmt::parse_all(""), Some(Vec::new()));
+        assert_eq!(Stmt::parse_all("(assign (null))"), None);
+
+        assert_eq!(Guard::parse(""), Some(Guard::default()));
+        let guard = Guard::parse(r#"(then (bool true) (match (field "a")))"#).expect("a guard");
+        assert_eq!(guard.condition, Some(Instr::Bool(true)));
+        assert_eq!(guard.matched, Some(vec![Instr::Field("a".to_string())]));
+        assert_eq!(
+            Guard::parse("(match)").and_then(|g| g.matched),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            Guard::parse("(bool false)").and_then(|g| g.condition),
+            Some(Instr::Bool(false))
+        );
+        assert_eq!(Guard::parse("(then (bool true))"), None);
+
+        let message = Message::parse(r#"(message "u" "e" (field "a"))"#).expect("a message");
+        assert_eq!(message.to_string(), r#"(message "u" "e" (field "a"))"#);
+        assert_eq!(Message::parse("(bool true)"), None);
     }
 
     #[test]

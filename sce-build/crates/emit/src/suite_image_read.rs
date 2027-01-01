@@ -13,7 +13,10 @@ use crate::forge::error::{ForgeError, GenerateError, Located};
 use crate::forge::generator::suite_image::{image_configuration, image_suite, image_test_case};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{ForgeDocument, ForgeImport, ForgeKind, ParsedForge};
+use crate::forge::static_lowering::program::ProgramTarget;
 use crate::generator::Language;
+use crate::model::SCXMLModel;
+use crate::suite_image::program::ImageProgram;
 use crate::suite_image::tables::{ImageConfiguration, ImageTestCase};
 use crate::suite_image::types::TypeTable;
 use crate::suite_image::{ImageComponent, Provenance, SuiteImage};
@@ -44,6 +47,17 @@ fn refused(path: &Path, why: impl Into<String>) -> Refused {
         None,
         None,
     )
+}
+
+/// The behaviour of `model`, a test component as the lowering of §12.3 leaves it:
+/// lowered once more, its expressions and statements as forms of the
+/// instruction set, and read out of the slots the walk wrote.
+fn program(path: &Path, model: &SCXMLModel) -> Result<ImageProgram, Refused> {
+    let mut written = model.clone();
+    let machine = written.name.clone();
+    let lowering = crate::forge::static_lowering::lower(&mut written, &machine, &ProgramTarget)
+        .map_err(|e| Located::new(ForgeError::from(e), path.display().to_string(), None, None))?;
+    ImageProgram::of(&written, &lowering).map_err(|why| refused(path, why))
 }
 
 /// The document an import of the document at `path` names, as one file.
@@ -87,8 +101,9 @@ impl Closure<'_> {
         let mut lowered = None;
         crate::lower_statechart_component(path, self.options, &mut lowered)?;
         let model = lowered.ok_or_else(|| refused(path, "a configuration's component"))?;
-        let component =
+        let mut component =
             ImageComponent::of(&model.name, &model).map_err(|e| refused(path, e.to_string()))?;
+        component.program = program(path, &model)?;
         let number = Self::number(self.components.len(), path)?;
         if self
             .component_names
@@ -159,8 +174,8 @@ impl Closure<'_> {
 /// fragments resolve, and `provenance` says which generator and which documents
 /// the image is of.
 ///
-/// The image holds the tables and the structure of each component and no
-/// behaviour (docs/SCE_SUITE_IMAGE.md), so nothing runs it yet.
+/// The image holds each component's tables and behaviour program and no matcher
+/// trees yet (docs/SCE_SUITE_IMAGE.md), so nothing runs it yet.
 pub fn compile_suite_image(
     suite_path: &Path,
     include_dirs: &[PathBuf],

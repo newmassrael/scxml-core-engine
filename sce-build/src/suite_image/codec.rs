@@ -4,6 +4,8 @@
 //! The bytes of a suite image (docs/SCE_SUITE_IMAGE.md): the writer and the
 //! reader of the layout, and what a reader holds the numbers to.
 
+mod program;
+
 use std::collections::BTreeMap;
 
 use crate::microstep_bounds::MicrostepBounds;
@@ -288,7 +290,8 @@ impl Writer {
         }
         self.words(&component.selection.first_written)?;
         self.words(&component.selection.triggers)?;
-        self.words(&component.selection.trigger_events)
+        self.words(&component.selection.trigger_events)?;
+        self.program(&component.program)
     }
 
     fn endpoint(&mut self, endpoint: &ImageEndpoint) -> Result<(), ImageError> {
@@ -610,6 +613,7 @@ impl<'a> Reader<'a> {
                 triggers: self.words()?,
                 trigger_events: self.words()?,
             },
+            program: self.program()?,
         };
         component.check()?;
         Ok(component)

@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The behaviour program of a component in a suite image (docs/adr/0242, D3):
+//! the values its variables start at and, for each block of executable content
+//! and each transition, the instructions the evaluator runs. The rows of
+//! [`super::ImageComponent`] say what selects a transition and what it leaves
+//! and enters; this says what runs.
+//!
+//! [`ImageProgram::of`] reads the model the static lowering wrote for
+//! [`ProgramTarget`](crate::forge::static_lowering::program::ProgramTarget), in
+//! whose slots every statement and condition stands as a form of the
+//! instruction set. Anything it finds no form for refuses the component by
+//! name.
+
+use crate::document_tables::{DocumentTables, TransitionOrigin};
+use crate::forge::expr::program_tree::{Guard, Instr, Message, Stmt};
+use crate::forge::static_lowering::StaticLowering;
+use crate::model::{Action, SCXMLModel};
+use crate::test_component::snapshot::SnapshotBranch;
+
+/// One step of a block of executable content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content {
+    Statement(Stmt),
+    /// An `<if>`: its conditions in order, each with its block, and the block of
+    /// its `<else>`.
+    If {
+        arms: Vec<(Instr, Vec<Content>)>,
+        otherwise: Vec<Content>,
+    },
+    /// A `<send>` of the template's value to a port.
+    Send {
+        port: String,
+        message: Message,
+    },
+}
+
+/// A block of executable content.
+pub type Block = Vec<Content>;
+
+/// What runs in one state.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StateProgram {
+    pub entry: Vec<Block>,
+    pub exit: Vec<Block>,
+}
+
+/// What runs on one transition, by its number in the component's rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TransitionProgram {
+    pub guard: Guard,
+    /// What the round's snapshot must show and taking removes.
+    pub branch: Option<SnapshotBranch>,
+    /// Run as the branch is taken, before any state is left.
+    pub take: Vec<Stmt>,
+    pub content: Block,
+}
+
+/// A component's behaviour.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImageProgram {
+    /// Each variable, in declaration order, with the value it starts at, `None`
+    /// for a module parameter, which the suite's value starts.
+    pub variables: Vec<(String, Option<Instr>)>,
+    /// One per state, in the order of the component's state rows.
+    pub states: Vec<StateProgram>,
+    /// One per transition, in the order of its transition rows.
+    pub transitions: Vec<TransitionProgram>,
+}
+
+fn unwritten(what: &str, text: &str) -> String {
+    format!("{what} `{text}` is not a form of the instruction set of a suite image")
+}
+
+fn instr(what: &str, text: &str) -> Result<Instr, String> {
+    Instr::parse(text).ok_or_else(|| unwritten(what, text))
+}
+
+fn statements(what: &str, text: &str) -> Result<Vec<Stmt>, String> {
+    Stmt::parse_all(text).ok_or_else(|| unwritten(what, text))
+}
+
+fn block(actions: &[Action]) -> Result<Block, String> {
+    let mut out = Vec::with_capacity(actions.len());
+    for action in actions {
+        match action.action_type.as_str() {
+            "if" => {
+                let mut arms = vec![(
+                    instr("the condition", &action.native_cond)?,
+                    block(&action.then_actions)?,
+                )];
+                for branch in &action.elseif_branches {
+                    arms.push((
+                        instr("the condition", &branch.native_cond)?,
+                        block(&branch.actions)?,
+                    ));
+                }
+                out.push(Content::If {
+                    arms,
+                    otherwise: block(&action.else_actions)?,
+                });
+            }
+            "send" if !action.native_message.is_empty() => {
+                let message = Message::parse(&action.native_message)
+                    .ok_or_else(|| unwritten("the message", &action.native_message))?;
+                out.push(Content::Send {
+                    port: action.target.clone(),
+                    message,
+                });
+            }
+            other => {
+                if action.native_code.is_empty() {
+                    return Err(format!(
+                        "a <{other}> has no instruction in a suite image yet"
+                    ));
+                }
+                out.extend(
+                    statements("the statement", &action.native_code)?
+                        .into_iter()
+                        .map(Content::Statement),
+                );
+            }
+        }
+    }
+    Ok(out)
+}
+
+impl ImageProgram {
+    /// The program of `model`, lowered in place for `ProgramTarget`, whose
+    /// `lowering` holds its variables' starting values. The error names what
+    /// has no instruction.
+    pub fn of(model: &SCXMLModel, lowering: &StaticLowering) -> Result<Self, String> {
+        let tables = DocumentTables::of(model).map_err(|e| e.to_string())?;
+        let variables = lowering
+            .fields
+            .iter()
+            .map(|field| {
+                let init = if field.init.is_empty() {
+                    None
+                } else {
+                    Some(instr("the starting value", &field.init)?)
+                };
+                Ok((field.id.clone(), init))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+
+        let state = |id: u16| &model.states[&tables.states[usize::from(id)].id];
+        let states = (0..tables.states.len())
+            .map(|number| {
+                let held = &model.states[&tables.states[number].id];
+                let blocks = |list: &[Vec<Action>]| {
+                    list.iter()
+                        .map(|actions| block(actions))
+                        .collect::<Result<Vec<_>, _>>()
+                };
+                Ok(StateProgram {
+                    entry: blocks(&held.on_entry_blocks)?,
+                    exit: blocks(&held.on_exit_blocks)?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+
+        let transitions = tables
+            .transitions
+            .iter()
+            .map(|row| {
+                Ok(match row.origin {
+                    TransitionOrigin::Written { index_in_source } => {
+                        let source = row.source.ok_or("a written transition of no state")?;
+                        let written = &state(source).transitions[usize::from(index_in_source)];
+                        TransitionProgram {
+                            guard: Guard::parse(&written.native_guard)
+                                .ok_or_else(|| unwritten("the guard", &written.native_guard))?,
+                            branch: written.snapshot_branch.clone(),
+                            take: statements("the taking", &written.native_take)?,
+                            content: block(&written.actions)?,
+                        }
+                    }
+                    TransitionOrigin::Initial => {
+                        let source = row.source.ok_or("an initial transition of no state")?;
+                        TransitionProgram {
+                            content: block(&state(source).initial_transition_actions)?,
+                            ..TransitionProgram::default()
+                        }
+                    }
+                    TransitionOrigin::HistoryDefault(_) => {
+                        return Err("a <history> has no instruction in a suite image".to_string())
+                    }
+                    TransitionOrigin::Document => TransitionProgram::default(),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+
+        Ok(Self {
+            variables,
+            states,
+            transitions,
+        })
+    }
+}
