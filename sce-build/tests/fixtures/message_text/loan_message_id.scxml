@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What a library tells a reader of a loan (docs/adr/0158, D1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="loan_message_id" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="nothing" value="0"/>
+      <sce:variant name="lent" value="1"/>
+      <sce:variant name="due" value="2"/>
+      <sce:variant name="fee" value="3"/>
+      <sce:variant name="held" value="4"/>
+    </data>
+  </datamodel>
+</scxml>

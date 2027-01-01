@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The messages of a loan in Hebrew, which runs from right to left. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="loan_messages_he" xml:lang="he">
+  <sce:import kind="union" src="loan_messages.scxml" as="Messages"/>
+  <sce:messages of="Messages">
+    <sce:message case="nothing">אין לך ספרים מושאלים.</sce:message>
+    <sce:message case="lent">.input {$copies :integer}
+.match $copies
+one {{{$title} מושאל לך.}}
+two {{שני עותקים של {$title} מושאלים לך.}}
+*   {{{$copies} עותקים של {$title} מושאלים לך.}}</sce:message>
+    <sce:message case="due">מושאל מאז {$since :sce:datetime length=short}. איסוף הבא ב-{$collect :sce:date length=long} בשעה {$collect :sce:time precision=second}. להחזיר עד {$until}.</sce:message>
+    <sce:message case="fee">החוב שלך הוא {$amount}, {$change :integer signDisplay=always} משבוע שעבר, לפי {$rate :number maximumFractionDigits=2} ליום על {$weight} ק״ג.</sce:message>
+    <sce:message case="held">.input {$shelf :string}
+.match $shelf
+front {{מקומך בתור בדלפק הוא {$place}.}}
+*     {{הספר שלך במחסן.}}</sce:message>
+  </sce:messages>
+</scxml>

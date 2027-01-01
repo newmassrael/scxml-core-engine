@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The messages of a loan in Korean, whose particles follow the sound of the value before them. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="loan_messages_ko" xml:lang="ko">
+  <sce:import kind="union" src="loan_messages.scxml" as="Messages"/>
+  <sce:messages of="Messages">
+    <sce:message case="nothing">대출 중인 책이 없습니다.</sce:message>
+    <sce:message case="lent">{$title :sce:particle pair=topic} {$copies}권 대출 중입니다.</sce:message>
+    <sce:message case="due">{$since :sce:datetime length=short}부터 대출 중입니다. 다음 책은 {$collect :sce:date length=long} {$collect :sce:time precision=second}에 받고 {$until}까지 반납하세요.</sce:message>
+    <sce:message case="fee">연체료는 {$amount}원으로 지난주보다 {$change :integer signDisplay=always}원이며, {$weight}kg에 하루 {$rate :number maximumFractionDigits=2}원입니다.</sce:message>
+    <sce:message case="held">.input {$shelf :string}
+.match $shelf
+front {{안내 데스크의 대기 순서는 {$place :sce:particle pair=with} 같습니다.}}
+*     {{책이 서고에 있습니다.}}</sce:message>
+  </sce:messages>
+</scxml>

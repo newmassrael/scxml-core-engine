@@ -28,12 +28,14 @@ use sce_gen_commands::action::build_script::{
 /// view with a viewer, built with the `max_viewers` it keeps (docs/adr/0151,
 /// D8). Beside them the machines that answer the requests for the pages of a
 /// view (docs/adr/0194, D7), each in a module of its own, since they share the
-/// names of their records.
+/// names of their records, and `message_text`, the messages of a deployment's
+/// catalogs (docs/adr/0158, D5).
 const MOUNTED: &str = "backends/rust/scenarios/src/integration";
 
 /// The modules the replay names, each a directory the tree places in
 /// [`MOUNTED`].
-const MODULES: [&str; 7] = [
+const MODULES: [&str; 8] = [
+    "message_text",
     "readable_by_kind",
     "readable_by_members",
     "readable_by_person",

@@ -49,7 +49,9 @@ sce-rust-runtime = { path = "../runtime", default-features = false, features = [
 # `portable` re-exports. Generated code names no crate but the runtimes
 # (docs/adr/0053, amendment of 2026-12-07), so this crate declares neither
 # crate itself.
-sce-forge-runtime = { path = "../forge-runtime", features = ["grammar-text", "regexp", "view-maintenance"] }
+# `message-text`: the messages of a deployment's catalogs are shown by the
+# runtime's formatter (docs/adr/0158, D5), natively and on wasm32.
+sce-forge-runtime = { path = "../forge-runtime", features = ["grammar-text", "message-text", "regexp", "view-maintenance"] }
 # `float_roundtrip` makes a JSON real parse to the nearest double, as the
 # conformance harness's own parse does (backends/rust/forge-conformance).
 serde_json = { version = "1", features = ["float_roundtrip"] }

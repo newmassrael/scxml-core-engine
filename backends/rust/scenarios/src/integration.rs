@@ -46,5 +46,7 @@
 // view with a viewer, built with its `max_viewers`, docs/adr/0151, D8), and of
 // the machines that answer the requests for the pages of a view
 // (`readable_view`, `readable_by_person`, `readable_by_kind` and
-// `readable_by_members`, docs/adr/0194, D7), each read from its `mod.rs` there.
+// `readable_by_members`, docs/adr/0194, D7), and of `message_text`, the messages
+// of a deployment's catalogs (docs/adr/0158, D5), each read from its `mod.rs`
+// there.
 include!(concat!(env!("OUT_DIR"), "/static_datamodel.rs"));

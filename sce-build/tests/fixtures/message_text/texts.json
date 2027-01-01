@@ -1,0 +1,98 @@
+{
+  "nothing": {
+    "en": "You have no books on loan.",
+    "en-AU": "You've no books out.",
+    "he": "אין לך ספרים מושאלים.",
+    "ko": "대출 중인 책이 없습니다."
+  },
+  "lent, 1": {
+    "en": "\u20681984\u2069 is on loan to you.",
+    "en-AU": "\u20681984\u2069 is on loan to you.",
+    "he": "\u20681984\u2069 מושאל לך.",
+    "ko": "\u20681984는\u2069 1권 대출 중입니다."
+  },
+  "lent, 2": {
+    "en": "2 copies of \u2068Station 11\u2069 are on loan to you.",
+    "en-AU": "2 copies of \u2068Station 11\u2069 are on loan to you.",
+    "he": "שני עותקים של \u2068Station 11\u2069 מושאלים לך.",
+    "ko": "\u2068Station 11은\u2069 2권 대출 중입니다."
+  },
+  "lent, 1234": {
+    "en": "1,234 copies of \u2068Persuasion\u2069 are on loan to you.",
+    "en-AU": "1,234 copies of \u2068Persuasion\u2069 are on loan to you.",
+    "he": "\u20671,234\u2069 עותקים של \u2068Persuasion\u2069 מושאלים לך.",
+    "ko": "\u2068Persuasion은(는)\u2069 1,234권 대출 중입니다."
+  },
+  "due, in standard time": {
+    "en": "On loan since 3/28/27, 12:30\u202fAM. Collect the next at 9:05:00\u202fAM on April 1, 2027. Due by Apr 30, 2027.",
+    "en-AU": "On loan since 28/3/27, 12:30\u202fam. Collect the next at 9:05:00\u202fam on 1 April 2027. Due by 30 Apr 2027.",
+    "he": "מושאל מאז \u206728.3.2027, 0:30\u2069. איסוף הבא ב-\u20671 באפריל 2027\u2069 בשעה \u20679:05:00\u2069. להחזיר עד \u206730 באפר׳ 2027\u2069.",
+    "ko": "27. 3. 28. 오전 12:30부터 대출 중입니다. 다음 책은 2027년 4월 1일 오전 9:05:00에 받고 2027. 4. 30.까지 반납하세요."
+  },
+  "due, in summer time": {
+    "en": "On loan since 3/28/27, 3:00\u202fAM. Collect the next at 3:04:05\u202fPM on December 31, 2026. Due by Feb 29, 2028.",
+    "en-AU": "On loan since 28/3/27, 3:00\u202fam. Collect the next at 3:04:05\u202fpm on 31 December 2026. Due by 29 Feb 2028.",
+    "he": "מושאל מאז \u206728.3.2027, 3:00\u2069. איסוף הבא ב-\u206731 בדצמבר 2026\u2069 בשעה \u206715:04:05\u2069. להחזיר עד \u206729 בפבר׳ 2028\u2069.",
+    "ko": "27. 3. 28. 오전 3:00부터 대출 중입니다. 다음 책은 2026년 12월 31일 오후 3:04:05에 받고 2028. 2. 29.까지 반납하세요."
+  },
+  "fee, up": {
+    "en": "You owe 1,234.50, +3 since last week, at 0.13 a day for 0.3 kg.",
+    "en-AU": "You owe 1,234.50, +3 since last week, at 0.13 a day for 0.3 kg.",
+    "he": "החוב שלך הוא \u20671,234.50\u2069, \u2067\u200e+3\u2069 משבוע שעבר, לפי \u20670.13\u2069 ליום על \u20670.3\u2069 ק״ג.",
+    "ko": "연체료는 1,234.50원으로 지난주보다 +3원이며, 0.3kg에 하루 0.13원입니다."
+  },
+  "fee, down": {
+    "en": "You owe 0.05, -12 since last week, at 2 a day for 1.5 kg.",
+    "en-AU": "You owe 0.05, -12 since last week, at 2 a day for 1.5 kg.",
+    "he": "החוב שלך הוא \u20670.05\u2069, \u2067\u200e-12\u2069 משבוע שעבר, לפי \u20672\u2069 ליום על \u20671.5\u2069 ק״ג.",
+    "ko": "연체료는 0.05원으로 지난주보다 -12원이며, 1.5kg에 하루 2원입니다."
+  },
+  "held at the front, 1": {
+    "en": "You are 1st in the queue at the front desk.",
+    "en-AU": "You are 1st in the queue at the front desk.",
+    "he": "מקומך בתור בדלפק הוא \u20671\u2069.",
+    "ko": "안내 데스크의 대기 순서는 1과 같습니다."
+  },
+  "held at the front, 2": {
+    "en": "You are 2nd in the queue at the front desk.",
+    "en-AU": "You are 2nd in the queue at the front desk.",
+    "he": "מקומך בתור בדלפק הוא \u20672\u2069.",
+    "ko": "안내 데스크의 대기 순서는 2와 같습니다."
+  },
+  "held at the front, 3": {
+    "en": "You are 3rd in the queue at the front desk.",
+    "en-AU": "You are 3rd in the queue at the front desk.",
+    "he": "מקומך בתור בדלפק הוא \u20673\u2069.",
+    "ko": "안내 데스크의 대기 순서는 3과 같습니다."
+  },
+  "held at the front, 11": {
+    "en": "You are 11th in the queue at the front desk.",
+    "en-AU": "You are 11th in the queue at the front desk.",
+    "he": "מקומך בתור בדלפק הוא \u206711\u2069.",
+    "ko": "안내 데스크의 대기 순서는 11과 같습니다."
+  },
+  "held in the stacks": {
+    "en": "You are 4th in the queue at the stacks.",
+    "en-AU": "You are 4th in the queue at the stacks.",
+    "he": "הספר שלך במחסן.",
+    "ko": "책이 서고에 있습니다."
+  },
+  "waiting": {
+    "en": "Waiting",
+    "en-AU": "Waiting",
+    "he": "בהמתנה",
+    "ko": "대기 중"
+  },
+  "on loan": {
+    "en": "On loan",
+    "en-AU": "On loan",
+    "he": "מושאל",
+    "ko": "대출 중"
+  },
+  "returned": {
+    "en": "Returned",
+    "en-AU": "Returned",
+    "he": "הוחזר",
+    "ko": "반납됨"
+  }
+}

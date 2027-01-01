@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Where a book is held, and the place in the queue for it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="held"
+       sce:event-name="loan.held">
+  <sce:import kind="enum" src="shelf.scxml" as="Shelf"/>
+  <datamodel>
+    <data id="shelf" sce:type="enum:Shelf" sce:direction="in"/>
+    <data id="place" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

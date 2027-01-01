@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The messages of a loan, each with its arguments. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="union" name="loan_messages">
+  <sce:import kind="enum" src="loan_message_id.scxml" as="LoanMessageId"/>
+  <sce:import kind="event-schema" src="lent.scxml" as="Lent"/>
+  <sce:import kind="event-schema" src="due.scxml" as="Due"/>
+  <sce:import kind="event-schema" src="fee.scxml" as="Fee"/>
+  <sce:import kind="event-schema" src="held.scxml" as="Held"/>
+  <datamodel>
+    <data id="message" sce:type="enum:LoanMessageId">
+      <sce:case variant="nothing"/>
+      <sce:case variant="lent" record="Lent"/>
+      <sce:case variant="due" record="Due"/>
+      <sce:case variant="fee" record="Fee"/>
+      <sce:case variant="held" record="Held"/>
+    </data>
+  </datamodel>
+</scxml>

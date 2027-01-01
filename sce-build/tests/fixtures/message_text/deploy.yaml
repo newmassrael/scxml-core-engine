@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# An application that shows two message sets in four languages (docs/adr/0158, D5). Australian English
+# has a catalog of one set and takes the other's from English. The tree `rust-static-datamodel`
+# generates the sets from here, and backends/rust/scenarios/src/message_text.rs shows them.
+version: "1.0"
+topology: {}
+languages:
+  supported: [en, en-AU, he, ko]
+  default: en

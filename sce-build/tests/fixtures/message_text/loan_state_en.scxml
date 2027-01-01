@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- How a loan stands, in English. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="loan_state_en" xml:lang="en">
+  <sce:import kind="enum" src="loan_state.scxml" as="Messages"/>
+  <sce:messages of="Messages">
+    <sce:message case="waiting">Waiting</sce:message>
+    <sce:message case="lent">On loan</sce:message>
+    <sce:message case="returned">Returned</sce:message>
+  </sce:messages>
+</scxml>

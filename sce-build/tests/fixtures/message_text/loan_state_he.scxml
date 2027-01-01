@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- How a loan stands, in Hebrew. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="loan_state_he" xml:lang="he">
+  <sce:import kind="enum" src="loan_state.scxml" as="Messages"/>
+  <sce:messages of="Messages">
+    <sce:message case="waiting">בהמתנה</sce:message>
+    <sce:message case="lent">מושאל</sce:message>
+    <sce:message case="returned">הוחזר</sce:message>
+  </sce:messages>
+</scxml>

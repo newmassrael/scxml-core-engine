@@ -212,6 +212,26 @@ const THE_SCRIPT_IS_THE_SUBJECT: &[(&str, &str)] = &[
          so an escape would hide the one thing the assertion compares",
     ),
     (
+        "sce-build/tests/fixtures/message_text/loan_messages_ko.scxml",
+        "a catalog of messages in Korean: each sentence IS what the build \
+         compiles for a Korean reader, its particles chosen by the sound \
+         before them, which no other script has; an escape would hide the \
+         sentence a translator checks",
+    ),
+    (
+        "sce-build/tests/fixtures/message_text/loan_state_ko.scxml",
+        "the Korean catalog of the application's other message set, so that \
+         one choice of language is seen to hold for both: the words ARE the \
+         texts compared",
+    ),
+    (
+        "sce-build/tests/fixtures/message_text/texts.json",
+        "the texts those catalogs are shown as, the Korean ones with their \
+         particles, dates and times: a reader checks a text by reading it, \
+         which an escape would hide, and the characters that do not show are \
+         escaped in it",
+    ),
+    (
         "docs/adr/0156-a-system-is-written-as-documents-and-thin-seams-its-code-models-and-proof-obligations-are-generated-from-them-and-one-command-judges-it-under-the-assumptions-it-names.md",
         "quotes word for word the owner's sentences that set the record's \
          goal and accept it, each beside an English reading: an acceptance \

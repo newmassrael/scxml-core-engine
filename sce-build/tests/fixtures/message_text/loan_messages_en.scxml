@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The messages of a loan in English. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="loan_messages_en" xml:lang="en">
+  <sce:import kind="union" src="loan_messages.scxml" as="Messages"/>
+  <sce:messages of="Messages">
+    <sce:message case="nothing">You have no books on loan.</sce:message>
+    <sce:message case="lent">.input {$copies :integer}
+.match $copies
+one {{{$title} is on loan to you.}}
+*   {{{$copies} copies of {$title} are on loan to you.}}</sce:message>
+    <sce:message case="due">On loan since {$since :sce:datetime length=short}. Collect the next at {$collect :sce:time precision=second} on {$collect :sce:date length=long}. Due by {$until}.</sce:message>
+    <sce:message case="fee">You owe {$amount}, {$change :integer signDisplay=always} since last week, at {$rate :number maximumFractionDigits=2} a day for {$weight} kg.</sce:message>
+    <sce:message case="held">.input {$shelf :string}
+.input {$place :integer select=ordinal}
+.match $shelf $place
+front one {{You are {$place}st in the queue at the front desk.}}
+front two {{You are {$place}nd in the queue at the front desk.}}
+front few {{You are {$place}rd in the queue at the front desk.}}
+front *   {{You are {$place}th in the queue at the front desk.}}
+*     one {{You are {$place}st in the queue at the stacks.}}
+*     two {{You are {$place}nd in the queue at the stacks.}}
+*     few {{You are {$place}rd in the queue at the stacks.}}
+*     *   {{You are {$place}th in the queue at the stacks.}}</sce:message>
+  </sce:messages>
+</scxml>

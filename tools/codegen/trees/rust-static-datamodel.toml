@@ -28,6 +28,7 @@ roots = [
     "backends/rust/scenarios/src/integration/static_datamodel",
     "backends/rust/scenarios/src/integration/static_datamodel_ap",
     "backends/rust/scenarios/src/integration/static_datamodel_large",
+    "backends/rust/scenarios/src/integration/message_text",
     "backends/rust/scenarios/src/integration/readable_view",
     "backends/rust/scenarios/src/integration/readable_by_person",
     "backends/rust/scenarios/src/integration/readable_by_kind",
@@ -350,6 +351,26 @@ arguments = [
 place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
+# docs/adr/0158, D5: two message sets and the units of their texts in the
+# languages of one deployment, whose catalogs are written together and not one by
+# one. No machine is among them, and a lane that writes no catalog refuses one by
+# name, so a module of its own; backends/rust/scenarios/src/message_text.rs shows
+# every message in every language, run as the decimals' checks are.
+[[generation]]
+arguments = [
+    "orchestrate", "--with-imports",
+    "--document", "sce-build/tests/fixtures/message_text/loan_messages_en.scxml",
+    "--document", "sce-build/tests/fixtures/message_text/loan_messages_en_au.scxml",
+    "--document", "sce-build/tests/fixtures/message_text/loan_messages_he.scxml",
+    "--document", "sce-build/tests/fixtures/message_text/loan_messages_ko.scxml",
+    "--document", "sce-build/tests/fixtures/message_text/loan_state_en.scxml",
+    "--document", "sce-build/tests/fixtures/message_text/loan_state_he.scxml",
+    "--document", "sce-build/tests/fixtures/message_text/loan_state_ko.scxml",
+    "--deploy", "sce-build/tests/fixtures/message_text/deploy.yaml", "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/scenarios/src/integration/message_text"
+keep = ["*.rs"]
+
 # docs/adr/0188, D5 and D8: the machines that normalise a text by the pinned
 # Unicode data, a lane only Rust serves (every other lane refuses the five
 # operations by name), so their own directory, apart from the static_datamodel
@@ -503,6 +524,12 @@ entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
 
 [[index]]
 directories = "backends/rust/scenarios/src/integration/static_datamodel_large"
+file = "mod.rs"
+header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-static-datamodel)\n\n"
+entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
+
+[[index]]
+directories = "backends/rust/scenarios/src/integration/message_text"
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-static-datamodel)\n\n"
 entries = [{ files = "*.rs", line = "pub mod {module};\n" }]

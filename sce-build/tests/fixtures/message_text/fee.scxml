@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What a late book costs, in a number of each type a message writes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="fee"
+       sce:event-name="loan.fee">
+  <datamodel>
+    <data id="amount" sce:type="decimal(10, 2)" sce:direction="in"/>
+    <data id="change" sce:type="int32" sce:direction="in"/>
+    <data id="rate" sce:type="float64" sce:direction="in"/>
+    <data id="weight" sce:type="float32" sce:direction="in"/>
+  </datamodel>
+</scxml>

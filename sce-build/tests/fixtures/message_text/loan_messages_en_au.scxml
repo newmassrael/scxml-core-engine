@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The message Australian English words otherwise; the rest are English's, written in the dates
+     and the times of Australia. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="loan_messages_en_au" xml:lang="en-AU">
+  <sce:import kind="union" src="loan_messages.scxml" as="Messages"/>
+  <sce:import kind="message-catalog" src="loan_messages_en.scxml" as="Inherited"/>
+  <sce:messages of="Messages">
+    <sce:message case="nothing">You've no books out.</sce:message>
+  </sce:messages>
+</scxml>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- How a loan stands, in Korean. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="loan_state_ko" xml:lang="ko">
+  <sce:import kind="enum" src="loan_state.scxml" as="Messages"/>
+  <sce:messages of="Messages">
+    <sce:message case="waiting">대기 중</sce:message>
+    <sce:message case="lent">대출 중</sce:message>
+    <sce:message case="returned">반납됨</sce:message>
+  </sce:messages>
+</scxml>

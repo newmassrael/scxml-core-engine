@@ -14,7 +14,9 @@ use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState};
 use sce_rust_runtime::{Engine, StatePolicy};
 use serde_json::Value;
 
-use crate::{blob, decimal, decimal_order, decimal_quote, decimal_split, graph, pages};
+use crate::{
+    blob, decimal, decimal_order, decimal_quote, decimal_split, graph, message_text, pages,
+};
 
 /// The session id a machine is built under: `wasm32-unknown-unknown` has no
 /// source of randomness to draw one from, so its host gives it
@@ -32,7 +34,7 @@ pub struct Checks {
 }
 
 /// Every table of this crate, in the order a host runs them.
-const TABLES: [Checks; 7] = [
+const TABLES: [Checks; 8] = [
     graph::CHECKS,
     pages::CHECKS,
     decimal::CHECKS,
@@ -40,6 +42,7 @@ const TABLES: [Checks; 7] = [
     decimal_quote::CHECKS,
     decimal_split::CHECKS,
     blob::CHECKS,
+    message_text::CHECKS,
 ];
 
 impl Checks {

@@ -31,7 +31,8 @@
 // ones that compute with decimals, carry them in their events, take them from a
 // host and hand them to a child (`decimal`, `decimal_order`, `decimal_quote`,
 // `decimal_split`, docs/adr/0162), and the one that holds references to blobs
-// (`blob`, docs/adr/0153).
+// (`blob`, docs/adr/0153); and the messages of a deployment's catalogs, which no machine
+// writes (`message_text`, docs/adr/0158).
 pub mod blob;
 pub mod checks;
 pub mod child_mesh;
@@ -43,6 +44,7 @@ pub mod graph;
 pub mod hosts;
 pub mod integration;
 pub mod machines;
+pub mod message_text;
 pub mod pages;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
