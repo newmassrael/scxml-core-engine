@@ -161,6 +161,7 @@ fn record(name: &str, fields: &[(&str, &str)], scope: TypeScope) -> ScopedRecord
         scope,
         added: Default::default(),
         lineage: Default::default(),
+        blobs: Default::default(),
     }
 }
 

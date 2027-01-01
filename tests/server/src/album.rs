@@ -341,7 +341,7 @@ impl Photos {
         store.queue_depth(queue).is_ok_and(|depth| depth == 0)
             && albums.iter().all(|key| {
                 checkpoint::load(&store, key).is_ok_and(|album| {
-                    album.map_or(true, |album| {
+                    album.is_none_or(|album| {
                         let state = album.checkpoint.state;
                         state.pending.is_empty() && state.invokes.ids().is_empty()
                     })

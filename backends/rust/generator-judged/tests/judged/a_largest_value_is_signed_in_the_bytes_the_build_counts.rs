@@ -193,6 +193,7 @@ fn scope() -> TypeScope {
             scope: item_scope,
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         },
     );
     let mut outer = batch_scope.clone();
@@ -205,6 +206,7 @@ fn scope() -> TypeScope {
             scope: batch_scope,
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         },
     );
     outer
