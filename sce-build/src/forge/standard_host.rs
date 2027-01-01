@@ -707,6 +707,7 @@ pub const BOUND_RELATIONS: &[BoundRelation] = &[
 /// does not: the answer schema of a model's generation, written from
 /// `sce:answer` (docs/adr/0087, section 4.1, item 2), and the marks of an
 /// audit entry's schema, written from `sce:entry` (docs/adr/0109, D14), and the
+/// parts of a form, written from `sce:form` (docs/adr/0150, D4), and the
 /// stream a page of the event journal is read from, written from `sce:journal`
 /// or `sce:stream` (docs/adr/0114, D5). Empty for every other type, standard or
 /// not.
@@ -715,6 +716,8 @@ pub fn written_by_build(invoke_type: &str) -> &'static [&'static str] {
         &[crate::forge::model_answer::ANSWER_SCHEMA_FIELD]
     } else if invoke_type == crate::forge::audit_entry::AUDIT_APPEND {
         &[crate::forge::audit_entry::SENSITIVITY_FIELD]
+    } else if invoke_type == HTTP_EXCHANGE {
+        &[crate::forge::http_form::PARTS_FIELD]
     } else if invoke_type == crate::forge::journal::JOURNAL_READ {
         crate::forge::journal::READ_FIELDS_BY_BUILD
     } else {

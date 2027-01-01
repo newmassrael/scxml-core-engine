@@ -5535,6 +5535,7 @@ fn parse_scxml_invoke(
     let mut result_schema = String::new();
     let mut answer_schema = String::new();
     let mut entry_schema = String::new();
+    let mut form_schema = String::new();
     let mut payload_schema = String::new();
     // A call of a seam: the operation it names, the stream it observes and the
     // journal whose entry it is made for.
@@ -5581,6 +5582,7 @@ fn parse_scxml_invoke(
             "result" => result_schema = undo(value, k.number)?,
             "answer" => answer_schema = undo(value, k.number)?,
             "entry" => entry_schema = undo(value, k.number)?,
+            "form" => form_schema = undo(value, k.number)?,
             "payload-record" => payload_schema = undo(value, k.number)?,
             "candidates" => {
                 let written = undo(value, k.number)?;
@@ -5735,6 +5737,8 @@ fn parse_scxml_invoke(
             answer_schema_at: None,
             entry_schema,
             entry_schema_at: None,
+            form_schema,
+            form_schema_at: None,
             payload_schema,
             payload_schema_at: None,
             seam_call,

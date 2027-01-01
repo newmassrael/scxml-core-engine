@@ -1177,7 +1177,8 @@ struct RecordParam<'a> {
 
 /// The record `param` is, if it is one: the `entry` of an audit append that
 /// names its entry's schema (docs/adr/0109, D14), which crosses as its JSON
-/// payload, or the `payload` of a signing or the `plaintext` of a seal that
+/// payload, as the `form` of an exchange that names its schema does
+/// (docs/adr/0150, D4), or the `payload` of a signing or the `plaintext` of a seal that
 /// names its record (docs/adr/0109, D9), which crosses as its deterministic
 /// CBOR.
 fn record_param_of<'a>(
@@ -1192,6 +1193,17 @@ fn record_param_of<'a>(
             alias: &info.entry_schema,
             attribute: "sce:entry",
             what: "the entry of an audit append",
+            form: "JSON payload",
+        });
+    }
+    if info.invoke_type == crate::forge::standard_host::HTTP_EXCHANGE
+        && !info.form_schema.is_empty()
+        && param.name == crate::forge::http_form::FORM_FIELD
+    {
+        return Some(RecordParam {
+            alias: &info.form_schema,
+            attribute: "sce:form",
+            what: "the form of an exchange",
             form: "JSON payload",
         });
     }
@@ -7916,19 +7928,32 @@ impl<'a> Judge<'a> {
         let held = crate::forge::expr::written_place(written)
             .filter(|_| !wire.is_static_literal)
             .and_then(|path| ctx.value_of(&path));
-        let holds_the_record = held.is_some_and(|place| {
-            place.scope.is_empty()
-                && matches!(&place.ty, ValueType::Record { alias: of } if of == alias)
-        });
-        if holds_the_record {
+        let held = held
+            .filter(|place| place.scope.is_empty())
+            .map(|place| place.ty);
+        let is_the_record =
+            |ty: &ValueType| matches!(ty, ValueType::Record { alias: of } if of == alias);
+        if held.as_ref().is_some_and(is_the_record) {
             return Ok(());
         }
+        // A record that may be absent is no value of the schema, and what a
+        // variable of the record itself needs is that each field has a start.
+        let may_be_absent =
+            matches!(&held, Some(ValueType::Optional { elem }) if is_the_record(elem));
+        let repair = if may_be_absent {
+            format!(
+                ": it may be absent. Declare `record:{alias}`, each composed field of whose \
+                 schema is optional or a list of no lower count"
+            )
+        } else {
+            String::new()
+        };
         let at = wire.source_location;
         Err(self.rule_at(
             format!("<param name=\"{}\"> of {element}", param.name),
             &format!(
                 "{} is a variable, or a field of a record variable, of the record {} names \
-                 (`record:{alias}`), which crosses as its {}, and `{}` is no such place",
+                 (`record:{alias}`), which crosses as its {}, and `{}` is no such place{repair}",
                 named.what,
                 named.attribute,
                 named.form,

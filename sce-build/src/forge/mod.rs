@@ -102,6 +102,7 @@ pub mod graph;
 pub mod held_kinds;
 pub mod host_handle;
 pub mod host_invoker_interface;
+pub mod http_form;
 // An import of a forge document as every backend reads it, resolved.
 pub mod import_context;
 // What an import is named by in each language, from the document it names.

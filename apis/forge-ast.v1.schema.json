@@ -8105,6 +8105,10 @@
               "description": "The identifier every name generated for this invoke is built from — [`invoke_identifier`] of [`Self::invoke_id`], and nothing else: the fields, wrappers and counters of each backend (`child_{field_suffix}`, `childEngineWrapper…_{Pascal}`), the host operations a child's acts take (`actions_for_{field_suffix}`), the typed host-invoke interface, and the name of a child the invoke carries (`<parent>__sce_synth_invoke__{field_suffix}`). Distinct ids of one document have distinct identifiers, in every case each backend writes them in.",
               "type": "string"
             },
+            "form_schema": {
+              "description": "`sce:form` — the alias of the imported event schema whose fields are the parts of the multipart form an invoke of `sce-host-http-exchange` sends (docs/adr/0150, D4): the request's `form` is a value of that record, and the build writes its `form_parts` from the schema. Empty when the invoke names none.",
+              "type": "string"
+            },
             "host_served": {
               "default": false,
               "description": "`true` when the host has declared it serves [`Self::invoke_type`] (§scxml-6.4.1 leaves the set of invokable types to the platform, exactly as §scxml-6.2.5 does for `<send>`).\n\nThe variant stays `Unsupported` rather than becoming a third kind: what a declaration changes is not the classification but the lowering. Both shapes ride the same deferred-invoke queue and the same entry chain; only the execute step differs — a raise for one, a dispatch into the host's invoker for the other. Set by [`crate::host_processor_analyzer::declare_host_processors`].",

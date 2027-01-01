@@ -1801,12 +1801,162 @@ fn blobs_are_served_on_rust_and_refused_elsewhere() {
             "http_exchange_result",
             r#"sce:max-size="http_stream_body=67108864""#,
         ),
+        (
+            "http_exchange_request",
+            r#"sce:type="string[http_form=16384]""#,
+        ),
     ] {
         assert!(
             library_record(record).contains(spelled),
             "{record}: {spelled}"
         );
     }
+}
+
+/// The text of `name`, a document of the machine that sends a form.
+fn form_document(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/blob_machine")
+        .join(format!("{name}.scxml"));
+    std::fs::read_to_string(path).expect("a document of the machine")
+}
+
+/// `document` with its one `old` written `new`.
+fn rewritten(document: &str, old: &str, new: &str) -> String {
+    assert_eq!(document.matches(old).count(), 1, "{old}");
+    document.replacen(old, new, 1)
+}
+
+/// The judgement of the machine that sends a form, its own text `machine` and its
+/// form's schema `upload`.
+fn judge_form(machine: &str, upload: &str) -> (bool, String) {
+    let put = form_document("blob_form_put");
+    let siblings = [
+        ("blob_form_upload.scxml", upload),
+        ("blob_form_put.scxml", put.as_str()),
+    ];
+    run(&["check", "-l", "rust"], machine, &siblings)
+}
+
+/// docs/adr/0150, D4: the form an exchange sends is a record of the schema its
+/// `sce:form` names, each field of which is a text, an integer, a decimal or a
+/// reference to a blob, any of them optional, or a list of references; a machine that names none sends none and
+/// says nothing of it. Each refusal is `validation/typed-invoke-request`. Red if a
+/// record reached the host with a field it can write as no part, or one that the
+/// request's bounds do not hold.
+#[test]
+fn a_form_is_a_record_whose_every_field_is_a_part() {
+    let machine = form_document("blob_form");
+    let upload = form_document("blob_form_upload");
+    let (ok, text) = judge_form(&machine, &upload);
+    assert!(ok, "{text}");
+    let title = r#"<data id="title" sce:type="string[16]" sce:direction="in"/>"#;
+    let priced =
+        r#"<data id="price" sce:type="optional&lt;decimal(6, 2)&gt;" sce:direction="in"/>"#;
+    let set = r#"<sce:set name="title" expr="''"/>"#;
+    let (ok, text) = judge_form(
+        &rewritten(&machine, set, ""),
+        &rewritten(&upload, title, priced),
+    );
+    assert!(ok, "{text}");
+
+    let form = r#" sce:form="Upload""#;
+    let given = r#"<param name="form" expr="upload"/>"#;
+    for (old, new, why) in [
+        (form, "", r#"write sce:form=\"alias\""#),
+        (
+            form,
+            r#" sce:form="Parcel""#,
+            "names no event schema this document imports",
+        ),
+        (
+            form,
+            r#" sce:form="""#,
+            "names no event schema this document imports",
+        ),
+        (given, "", "no <param> supplies form of"),
+        (
+            given,
+            r#"<param name="form" expr="upload"/><param name="form_parts" expr="''"/>"#,
+            "sce:form",
+        ),
+        (
+            r#"<invoke type="sce-host-http-exchange""#,
+            r#"<invoke type="scxml""#,
+            "only sce-host-http-exchange sends a form",
+        ),
+        (
+            r#"<invoke type="sce-host-http-exchange""#,
+            r#"<invoke type="sce-host-http-fetch""#,
+            "only sce-host-http-exchange sends a form",
+        ),
+    ] {
+        let (ok, text) = judge_form(&rewritten(&machine, old, new), &upload);
+        assert!(
+            !ok && text.contains("validation/typed-invoke-request") && text.contains(why),
+            "{old} as {new}: {text}"
+        );
+    }
+    let (ok, text) = judge_form(
+        &rewritten(&machine, given, r#"<param name="form" expr="'a text'"/>"#),
+        &upload,
+    );
+    assert!(
+        !ok && text.contains("scxml/static-datamodel-rule") && text.contains("record:Upload"),
+        "{text}"
+    );
+
+    let built = machine
+        .find(r#"<data id="upload" sce:type="record:Upload">"#)
+        .expect("the form the machine holds");
+    let end = built + machine[built..].find("</data>").expect("its end") + "</data>".len();
+    let absent = r#"<data id="upload" sce:type="optional&lt;record:Upload&gt;" expr="null"/>"#;
+    let (ok, text) = judge_form(&rewritten(&machine, &machine[built..end], absent), &upload);
+    assert!(!ok && text.contains("it may be absent"), "{text}");
+
+    let many: String = (0..40)
+        .map(|number| {
+            title
+                .replace("title", &format!("a_field_of_a_long_name_{number}"))
+                .replace("string[16]", "uint8")
+        })
+        .collect();
+    for (fields, why) in [
+        (
+            r#"<data id="title" sce:type="bool" sce:direction="in"/>"#,
+            "whose field `title` is `bool`",
+        ),
+        (&*title.replace("[16]", "[9000]"), "`http_form`"),
+        (&many, "`http_form_parts`"),
+    ] {
+        let (ok, text) = judge_form(&machine, &rewritten(&upload, title, fields));
+        assert!(
+            !ok && text.contains("validation/typed-invoke-request") && text.contains(why),
+            "{fields}: {text}"
+        );
+    }
+}
+
+/// A page of a machine that sends a form names its schema, and reads back as the page.
+#[test]
+fn a_page_says_the_schema_of_a_form() {
+    use sce_build::forge::{model::ForgeDocument, pseudo, unpseudo};
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blob_machine");
+    let label = sce_build::DocumentLabel {
+        identifier: "blob_form",
+        diagnostic_label: "blob_form.scxml",
+    };
+    let model = sce_build::parser::SCXMLParser::new()
+        .parse_string_with_label(&form_document("blob_form"), label, Some(&dir))
+        .expect("the machine parses");
+    let document = ForgeDocument::Statechart(Box::new(model));
+    let page = pseudo::render(&document).expect("a page");
+    assert!(
+        page.lines().any(|line| line.trim() == "form Upload"),
+        "{page}"
+    );
+    let read = unpseudo::parse(&page).expect("the page reads");
+    assert_eq!(pseudo::render(&read).expect("the page again"), page);
 }
 
 /// A probe of `sce-host-http-fetch` ([`host_operation`]), its request given

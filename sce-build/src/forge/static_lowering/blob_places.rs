@@ -18,6 +18,7 @@ use std::path::Path;
 
 use super::{records_held, starts_child, SavedHeldStep};
 use crate::forge::blob_ref::BLOB_REF_DOCUMENT;
+use crate::forge::http_form::FORM_FIELD;
 use crate::forge::standard_host::{self, host_invokes};
 use crate::forge::typed_invoke::completion_of;
 use crate::forge::value_path::{statechart_scope, variable_place};
@@ -103,7 +104,13 @@ fn own(model: &SCXMLModel) -> StaticBlobPlaces {
     // Two invocations of one type may ask with two records, as one whose schema the
     // document names does. A field no `<param>` supplies names nothing.
     let mut requests: BTreeSet<(&str, &str, &str)> = BTreeSet::new();
+    let mut forms: BTreeSet<(&str, &str)> = BTreeSet::new();
     for info in host_invokes(model) {
+        // The form an exchange sends is a record of its own schema in the
+        // request's one field (docs/adr/0150, D4).
+        if model.imported_records.contains_key(&info.form_schema) {
+            forms.insert((info.invoke_type.as_str(), info.form_schema.as_str()));
+        }
         if model.imported_records.contains_key(info.request_record()) {
             requests.extend(info.base.params.iter().map(|param| {
                 (
@@ -133,6 +140,17 @@ fn own(model: &SCXMLModel) -> StaticBlobPlaces {
             let of_param =
                 matches!(place.path.first(), Some(SavedHeldStep::Field { id }) if id == param);
             if of_param && !asked.contains(&place) {
+                asked.push(place);
+            }
+        }
+    }
+    for (invoke_type, alias) in forms {
+        for mut place in below_record(invoke_type, alias) {
+            let form = SavedHeldStep::Field {
+                id: FORM_FIELD.to_string(),
+            };
+            place.path.insert(0, form);
+            if !asked.contains(&place) {
                 asked.push(place);
             }
         }

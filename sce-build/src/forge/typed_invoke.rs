@@ -380,6 +380,10 @@ fn check_request(
     // names, by construction.
     let by_build = crate::forge::standard_host::written_by_build(&info.invoke_type);
     let mut supplied: BTreeSet<&str> = by_build.iter().copied().collect();
+    // An exchange that names no form sends none, which the build writes.
+    let unnamed_form = (info.invoke_type == crate::forge::standard_host::HTTP_EXCHANGE
+        && info.form_schema.is_empty())
+    .then_some(crate::forge::http_form::FORM_FIELD);
     for param in &info.base.params {
         if param.name == HOST_INVOKE_DEADLINE_PARAM {
             continue;
@@ -387,6 +391,8 @@ fn check_request(
         if by_build.contains(&param.name.as_str()) {
             let from = if info.invoke_type == crate::forge::audit_entry::AUDIT_APPEND {
                 "sce:entry"
+            } else if info.invoke_type == crate::forge::standard_host::HTTP_EXCHANGE {
+                "sce:form"
             } else if info.invoke_type == crate::forge::journal::JOURNAL_READ {
                 "sce:journal or sce:stream"
             } else {
@@ -397,6 +403,17 @@ fn check_request(
                 format!(
                     "<param name=\"{}\"> is written by the build from {from}, so the \
                      document does not give it",
+                    param.name
+                ),
+                &param.name,
+            ));
+        }
+        if unnamed_form == Some(param.name.as_str()) {
+            return Err(refuse(
+                &param.source_location,
+                format!(
+                    "<param name=\"{}\"> is a record whose fields are the parts of a form, and \
+                     the invoke names no schema of one: write sce:form=\"alias\"",
                     param.name
                 ),
                 &param.name,
@@ -448,6 +465,7 @@ fn check_request(
         }
     }
     supplied.extend(references);
+    supplied.extend(unnamed_form);
     let missing: Vec<&str> = fields.difference(&supplied).copied().collect();
     if !missing.is_empty() {
         return Err(refuse(

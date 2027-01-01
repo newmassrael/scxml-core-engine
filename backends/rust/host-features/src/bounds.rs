@@ -65,6 +65,9 @@ pub struct NamedBounds {
     /// `http_stream_body`: the most bytes of a response's body
     /// `sce-host-http-exchange` streams into a blob (docs/adr/0150, D1 and D3).
     pub http_stream_body: usize,
+    /// `http_form`: the JSON of the record `sce-host-http-exchange` sends the
+    /// fields of as a form (docs/adr/0150, D4).
+    pub http_form: usize,
     /// `blob_put`: the bytes `sce-host-blob-put` keeps as a blob (docs/adr/0150,
     /// D2).
     pub blob_put: usize,
@@ -92,6 +95,7 @@ impl NamedBounds {
         http_response_body: 16384,
         http_response_head: 65536,
         http_stream_body: 67_108_864,
+        http_form: 16384,
         blob_put: 16384,
         blob_read: 16384,
     };

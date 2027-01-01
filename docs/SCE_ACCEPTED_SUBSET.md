@@ -4786,6 +4786,10 @@ driven on the six AOT channels.
   `entry` is a record of the schema it names, crossing as its JSON payload, and
   `sce:sensitivity` on a field of an event schema, whose marks the build writes
   into the request's `sensitivity`; `validation/audit-entry-schema`.
+- Amended by: ADR 0150 (D4): `sce:form` on an `sce-host-http-exchange`, whose
+  `form` is a record of the schema it names, each field one part of a multipart
+  form, and whose `form_parts` the build writes (§2.15, "The form of an
+  exchange").
 - Amended by: ADR 0109 (Open question 9): a mark of `sce:sensitivity` holds in
   a `<log>` too, which writes `sce-secret` or `sce-personal` in place of a
   value read from a marked field (§2.15, "What a `<log>` shows").
@@ -7667,6 +7671,26 @@ serve the operation (docs/adr/0109, D0); every other lane refuses it as
 every lane: a `<log>` of a marked value writes `sce-secret` or `sce-personal` in its
 place, and a statechart of another data model that imports a marked schema is
 refused (docs/adr/0109, Open question 9; "What a `<log>` shows" above).
+
+**The form of an exchange: `sce:form`** (docs/adr/0150, D4;
+docs/SCE_HOST_FEATURES.md, section 5). `<invoke type="sce-host-http-exchange"
+sce:form="Upload">` names the imported event schema whose fields are the parts of
+the multipart form the exchange sends; the `<param name="form">` is a variable or a
+field of that very record type, which crosses to the host as the record's JSON
+payload, its references to blobs in transit, and nothing else is admitted there. Each
+field of the schema is a `string[N]`, an integer, a `decimal`, a `record` of
+`sce:std/host/blob_ref.scxml`, an `optional` of one of these, or a `list` of references;
+a machine holds the record with a reference or a decimal optional, since a record
+variable holds no such field that has no value before something writes one. A real
+has no one spelling, and any other type none a form reads, so neither is a part. The
+build writes the request's `form_parts` from the schema and, where the invoke names
+none, an empty `form`.
+`validation/typed-invoke-request` refuses a `<param name="form_parts">`, a
+`<param name="form">` on an invoke that names no `sce:form`, an invoke that names
+one and gives no `form`, the attribute on an invoke of another type, one naming no
+event schema the document imports, a schema with a field of another type, one whose
+JSON may be longer than `form` holds (`http_form`, which `--limit` moves) and one
+whose parts are longer than `form_parts` holds (`http_form_parts`).
 
 - Amended by: ADR 0114 (D1 and D5, step 3 of its order of work):
   `<send type="sce:journal">`, `sce:valid-time`, `sce-host-journal-read` and

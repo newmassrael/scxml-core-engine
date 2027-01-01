@@ -11,7 +11,13 @@
   `http_request_headers` and `http_request_body`, which a build moves
   (docs/adr/0150, D1). `body_blob` is a reference to a blob the session holds,
   which is sent as the body from the store, a chunk at a time, and names
-  nothing where it is left out; a request has one of the two at the most.
+  nothing where it is left out. `form` is a record of the schema the invoke's
+  `sce:form` names, each field of it one part of the multipart form the host
+  sends as the body (docs/adr/0150, D4), under the named bound `http_form`;
+  `form_parts` is the build's, never the document's: each part's name and
+  whether it is a text or the blobs a reference names. A request has one of
+  the three at the most, and an invoke that names no `sce:form` gives no
+  `form`.
 
   `response_to_blob` has the body of the response streamed into a new blob, of
   at most `http_stream_body` bytes, whatever they are; the result then names it
@@ -45,6 +51,8 @@
     <data id="headers" sce:type="string[http_request_headers=2048]" sce:direction="in"/>
     <data id="body" sce:type="string[http_request_body=16384]" sce:direction="in"/>
     <data id="body_blob" sce:type="record:BlobRef" sce:max-size="blob_named=1073741824" sce:direction="in"/>
+    <data id="form" sce:type="string[http_form=16384]" sce:direction="in"/>
+    <data id="form_parts" sce:type="string[http_form_parts=1024]" sce:direction="in"/>
     <data id="response_to_blob" sce:type="bool" sce:direction="in"/>
     <data id="retry_max" sce:type="uint8" sce:direction="in"/>
     <data id="retry_initial_ms" sce:type="uint32" sce:direction="in"/>

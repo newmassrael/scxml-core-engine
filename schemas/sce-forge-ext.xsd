@@ -673,6 +673,15 @@
        none), each `validation/audit-entry-schema`. -->
   <xs:attribute name="entry" type="xs:string"/>
 
+  <!-- docs/adr/0150, D4: the event schema whose fields are the parts of the
+       multipart form an `<invoke>` of `sce-host-http-exchange` sends, an
+       imported schema's alias. Global for the reason `request` is.
+       `xs:string` and not `use`-constrained: the parser and the build own
+       the refusals (on an invoke of another type, empty, naming no imported
+       schema, a schema with a field that is no part, one whose form or parts
+       pass their bounds), each `validation/typed-invoke-request`. -->
+  <xs:attribute name="form" type="xs:string"/>
+
   <!-- docs/adr/0109, D14: how a field of an event schema is redacted where a
        record of the schema is written to a durable log: `secret`, never
        written, or `personal`, written as its keyed digest. `xs:string` and

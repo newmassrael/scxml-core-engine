@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- What blob_form is given: the form it is to send. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="blob_form_put"
+       sce:event-name="form.put">
+  <sce:import kind="event-schema" src="blob_form_upload.scxml" as="Upload"/>
+  <datamodel>
+    <data id="upload" sce:type="record:Upload" sce:direction="in"/>
+  </datamodel>
+</scxml>

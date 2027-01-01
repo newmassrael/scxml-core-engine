@@ -54,8 +54,11 @@
 //!   and the kept result the one it made, so a start under an identity that has
 //!   a kept result is answered with it, whatever a server would say now. Each
 //!   attempt streams anew: what an attempt made that is sent again is no blob.
+//! - **A form is a record whose fields are its parts** (docs/adr/0150, D4; module
+//!   `form`): its texts and its boundary are kept with the request, and its files
+//!   are streamed as a body is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use sce_rust_crypto::idempotency::{idempotency_key, operation_of, IDEMPOTENCY_KEY_FIELD};
 use sce_rust_mesh::generated::retry_jittered::retry_jittered;
@@ -68,8 +71,9 @@ use serde_json::{json, Value};
 use zeroize::Zeroize;
 
 use crate::blobs::{self, InHand, Sink, Source, TimedSink, UNAVAILABLE, UNKNOWN_BLOB};
+use crate::form::{Form, Stretch};
 use crate::http::{
-    acceptable, answered, header_lines, Answer, HttpRequest, HttpResponse, RequestBody,
+    acceptable, answered, header_lines, Answer, BodyEnded, HttpRequest, HttpResponse, RequestBody,
     ResponseBody, TransportFailure, NOT_IDEMPOTENT,
 };
 use crate::outbound::{
@@ -79,6 +83,9 @@ use crate::{record, Ask, NamedBounds, Outcome, Params, ReferenceHost, Transport}
 
 /// The type of an exchange retried under its invocation's key.
 pub const HTTP_EXCHANGE: &str = "sce-host-http-exchange";
+
+/// The field the host writes for a form, whose boundary it draws.
+const CONTENT_TYPE: &str = "Content-Type";
 
 /// The most times a request states it is sent again.
 pub const RETRY_MAX: u8 = 10;
@@ -130,6 +137,8 @@ enum Body {
     /// The blob whose bytes have this digest, in lowercase hexadecimal; the empty
     /// text for a reference that names a handle, which no host may ask by.
     Blob(String),
+    /// The parts of a form (docs/adr/0150, D4).
+    Form(Form),
 }
 
 impl Body {
@@ -139,6 +148,7 @@ impl Body {
         match self {
             Body::Text(text) => json!(text),
             Body::Blob(sha256) => json!({ "blob": sha256 }),
+            Body::Form(form) => json!({ "form": form.kept() }),
         }
     }
 
@@ -146,17 +156,48 @@ impl Body {
     fn of_kept(kept: &Value) -> Option<Self> {
         match kept {
             Value::String(text) => Some(Body::Text(text.clone())),
-            other => Some(Body::Blob(other.get("blob")?.as_str()?.to_string())),
+            other => match other.get("form") {
+                Some(form) => Form::of_kept(form).map(Body::Form),
+                None => Some(Body::Blob(other.get("blob")?.as_str()?.to_string())),
+            },
         }
     }
 
-    /// The address of the blob it is streamed from; `unknown_blob` for a reference
-    /// that names none.
-    fn streamed(&self) -> Result<Option<Address>, &'static str> {
+    /// It as it is sent, in its order.
+    fn stretches(&self) -> Vec<Stretch<'_>> {
         match self {
-            Body::Text(_) => Ok(None),
-            Body::Blob(sha256) => address_named(sha256).map(Some).ok_or(UNKNOWN_BLOB),
+            Body::Text(text) => vec![Stretch::Text(text.clone())],
+            Body::Blob(sha256) => vec![Stretch::File(sha256)],
+            Body::Form(form) => form.stretches(),
         }
+    }
+
+    /// Whether any of it is streamed from the store.
+    fn is_streamed(&self) -> bool {
+        match self {
+            Body::Text(_) => false,
+            Body::Blob(_) => true,
+            Body::Form(form) => form.files().next().is_some(),
+        }
+    }
+
+    /// The address of each blob it is streamed from, once each; `unknown_blob` for
+    /// a reference that names none.
+    fn blobs(&self) -> Result<Vec<Address>, &'static str> {
+        let mut blobs = Vec::new();
+        let mut name = |sha256: &str| -> Result<(), &'static str> {
+            let address = address_named(sha256).ok_or(UNKNOWN_BLOB)?;
+            if !blobs.contains(&address) {
+                blobs.push(address);
+            }
+            Ok(())
+        };
+        match self {
+            Body::Text(_) => {}
+            Body::Blob(sha256) => name(sha256)?,
+            Body::Form(form) => form.files().try_for_each(name)?,
+        }
+        Ok(blobs)
     }
 }
 
@@ -219,7 +260,7 @@ impl Request {
 
     /// Whether it is sent or answered by way of the store's blobs.
     fn streams(&self) -> bool {
-        self.response_to_blob || matches!(self.body, Body::Blob(_))
+        self.response_to_blob || self.body.is_streamed()
     }
 }
 
@@ -240,7 +281,9 @@ struct Retry {
 /// wait is made from; a `POST` or a `PATCH` sent again without a key, which
 /// a server may apply twice; a keyed request whose document writes the key's
 /// field itself, which the host writes; a `body_blob` that is no reference, or
-/// one that names a blob beside a `body`; a credential's name longer than
+/// one that names a blob beside a `body`; a `form` that is none ([`Form::given`]),
+/// or one beside either or beside a `Content-Type` of the document, which the host
+/// writes for a form; a credential's name longer than
 /// [`CREDENTIAL_NAME_MAX`]; and a header line the host writes for a
 /// credential, whichever the request names (`Authorization`,
 /// `Proxy-Authorization`, `Cookie`, and the field of the `header` credential
@@ -270,11 +313,23 @@ fn arguments(
         return None;
     }
     let streamed = blobs::reference_in(params, "body_blob")?;
-    let body = match (body, streamed.names_nothing()) {
-        (text, true) => Body::Text(text.to_string()),
-        ("", false) => Body::Blob(streamed.blob().map(|blob| blob.sha256).unwrap_or_default()),
-        (_, false) => return None,
+    let form = Form::given(params, bounds).ok()?;
+    let body = match (body, streamed.names_nothing(), form) {
+        (text, true, None) => Body::Text(text.to_string()),
+        ("", false, None) => {
+            Body::Blob(streamed.blob().map(|blob| blob.sha256).unwrap_or_default())
+        }
+        ("", true, Some(form)) => Body::Form(form),
+        (_, false, _) | (_, true, Some(_)) => return None,
     };
+    let writes = |field: &str| {
+        lines
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(field))
+    };
+    if matches!(body, Body::Form(_)) && writes(CONTENT_TYPE) {
+        return None;
+    }
     let flag = |name: &str, unsaid: &str| match params.get(name).map_or(unsaid, String::as_str) {
         "true" => Some(true),
         "false" => Some(false),
@@ -298,11 +353,7 @@ fn arguments(
     if retry.max > 0 && NOT_IDEMPOTENT.contains(&method) && !keyed {
         return None;
     }
-    if keyed
-        && lines
-            .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case(IDEMPOTENCY_KEY_FIELD))
-    {
+    if keyed && writes(IDEMPOTENCY_KEY_FIELD) {
         return None;
     }
     Some((
@@ -462,10 +513,77 @@ fn unkept(why: &Failure) -> &'static str {
     }
 }
 
+/// The body of an attempt, what of it is in hand between the blobs it is streamed
+/// from.
+struct Pieces<'a> {
+    left: VecDeque<Piece<'a>>,
+    length: u64,
+    /// Why it gave less than the whole, if it did.
+    failed: Option<&'static str>,
+}
+
+enum Piece<'a> {
+    Text(String),
+    Blob(Source<'a>),
+}
+
+impl<'a> Pieces<'a> {
+    /// Those of `body`, each blob opened under the request `in_hand` keeps.
+    fn of(body: &Body, in_hand: &'a InHand<'_>, now_ms: u64) -> Result<Self, &'static str> {
+        let (mut left, mut length) = (VecDeque::new(), 0);
+        for stretch in body.stretches() {
+            let piece = match stretch {
+                Stretch::Text(text) => {
+                    length += text.len() as u64;
+                    Piece::Text(text)
+                }
+                Stretch::File(sha256) => {
+                    let address = address_named(sha256).ok_or(UNKNOWN_BLOB)?;
+                    let source = in_hand.source(&address, now_ms)?;
+                    length += source.length();
+                    Piece::Blob(source)
+                }
+            };
+            left.push_back(piece);
+        }
+        Ok(Self {
+            left,
+            length,
+            failed: None,
+        })
+    }
+}
+
+impl RequestBody for Pieces<'_> {
+    fn length(&self) -> u64 {
+        self.length
+    }
+
+    fn next_piece(&mut self) -> Result<Option<Vec<u8>>, BodyEnded> {
+        while let Some(piece) = self.left.front_mut() {
+            let bytes = match piece {
+                Piece::Text(text) => Some(std::mem::take(text).into_bytes()),
+                Piece::Blob(source) => match source.next_piece() {
+                    Ok(bytes) => bytes,
+                    Err(ended) => {
+                        self.failed = source.failed();
+                        return Err(ended);
+                    }
+                },
+            };
+            match bytes {
+                Some(bytes) if !bytes.is_empty() => return Ok(Some(bytes)),
+                _ => drop(self.left.pop_front()),
+            }
+        }
+        Ok(None)
+    }
+}
+
 /// What the streams of one attempt are: both are opened before it is sent, and
 /// neither is used by another.
 struct Streams<'a> {
-    source: Option<Source<'a>>,
+    source: Option<Pieces<'a>>,
     sink: Option<Sink<'a>>,
 }
 
@@ -485,9 +603,10 @@ fn streams<'a>(
         });
     }
     let (in_hand, now_ms) = in_hand.zip(now_ms).ok_or(UNAVAILABLE)?;
-    let source = match request.body.streamed()? {
-        Some(address) => Some(in_hand.source(&address, now_ms)?),
-        None => None,
+    let source = if request.body.is_streamed() {
+        Some(Pieces::of(&request.body, in_hand, now_ms)?)
+    } else {
+        None
     };
     let sink = if request.response_to_blob && request.method != "HEAD" {
         Some(in_hand.sink(u64::try_from(bound).unwrap_or(u64::MAX), now_ms)?)
@@ -529,7 +648,7 @@ fn send<T: Transport>(
     };
     let ended = source
         .as_ref()
-        .and_then(Source::failed)
+        .and_then(|source| source.failed)
         .or_else(|| sink.as_ref().and_then(Sink::failed));
     ended.map_or(Ok(answer), Err)
 }
@@ -553,7 +672,8 @@ pub(crate) fn perform<T: Transport>(
     let policy = host
         .exchange_policy
         .expect("a host that serves the exchange holds its policy");
-    let Some((given, retry)) = arguments(params, &host.bounds, &host.outbound_credentials) else {
+    let Some((mut given, retry)) = arguments(params, &host.bounds, &host.outbound_credentials)
+    else {
         unreachable!("the arguments were accepted")
     };
     let Some(began) = host.clock.read() else {
@@ -610,10 +730,19 @@ pub(crate) fn perform<T: Transport>(
                 );
                 return failed(UNAVAILABLE, 0);
             }
-            let named = match given.body.streamed() {
+            let named = match given.body.blobs() {
                 Ok(named) => named,
                 Err(code) => return failed(code, 0),
             };
+            if let Body::Form(form) = given.body {
+                let Some(form) = form.bounded(&mut *host.random) else {
+                    sce_rust_runtime::sce_log_info!(
+                        "{HTTP_EXCHANGE} {id}: the random source gave no boundary of the form"
+                    );
+                    return failed(UNAVAILABLE, 0);
+                };
+                given.body = Body::Form(form);
+            }
             if given.keyed {
                 match key_of(host, identity, id, now_ms) {
                     Some(made) => key = Some(made),
@@ -625,16 +754,13 @@ pub(crate) fn perform<T: Transport>(
                 kept_ms: now_ms,
             };
             let store = &*host.exchanges;
-            let kept = match (identity, &named) {
-                (OperationIdentity::Invocation(invocation), Some(address)) => {
-                    let blobs = std::slice::from_ref(address);
-                    match tenure {
-                        Some(tenure) => {
-                            tenure.keep_request_holding(store, invocation, &keeping, blobs)
-                        }
-                        None => store.keep_request_holding(invocation, None, &keeping, blobs),
+            let kept = match identity {
+                OperationIdentity::Invocation(invocation) if !named.is_empty() => match tenure {
+                    Some(tenure) => {
+                        tenure.keep_request_holding(store, invocation, &keeping, &named)
                     }
-                }
+                    None => store.keep_request_holding(invocation, None, &keeping, &named),
+                },
                 _ => match tenure {
                     Some(tenure) => tenure.keep_request(store, identity, &keeping),
                     None => store.keep_request(identity, None, &keeping),
@@ -689,13 +815,25 @@ pub(crate) fn perform<T: Transport>(
     if let Some(key) = key {
         headers.push((IDEMPOTENCY_KEY_FIELD.to_string(), key));
     }
+    if let Body::Form(form) = &request.body {
+        headers.push((CONTENT_TYPE.to_string(), form.content_type()));
+    }
     let sent = HttpRequest {
         method: request.method.clone(),
         url: request.url.clone(),
         headers,
-        body: match &request.body {
-            Body::Text(text) => text.clone(),
-            Body::Blob(_) => String::new(),
+        body: if request.body.is_streamed() {
+            String::new()
+        } else {
+            let whole = request
+                .body
+                .stretches()
+                .into_iter()
+                .map(|stretch| match stretch {
+                    Stretch::Text(text) => text,
+                    Stretch::File(_) => unreachable!("a body with a file is streamed"),
+                });
+            whole.collect()
         },
     };
     let deadline_at = deadline_ms.map(|ms| {

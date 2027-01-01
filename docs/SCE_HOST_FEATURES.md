@@ -115,6 +115,8 @@
 - Amended by: ADR 0150 (D2 and D3) on the store of ADR 0153 (D9, step 7 of its
   order of work): section 18, a machine puts, reads and releases a blob;
   section 5, an exchange streams its body from a blob and its response into one.
+- Amended by: ADR 0150 (D4, step 8 of its order of work): section 5, a record
+  sent as a multipart form, `sce:form`.
 - Amended by: ADR 0150 (D5, step 6 of its order of work): section 5, an
   exchange names a credential the deployment configured, which the host
   presents only to its origins and refreshes, and a document writes no header
@@ -398,7 +400,7 @@ what it saved.
 | Operation | `type` | Request | Result |
 |---|---|---|---|
 | One exchange | `sce-host-http-fetch` | `http_fetch_request`: `method` (8), `url` (`http_url`=2048), `headers` (`http_request_headers`=2048), `body` (`http_request_body`=16384) | `http_fetch_result`: `status` uint16, `headers` string (`http_response_headers`=4096), `body` string (`http_response_body`=16384) |
-| An exchange retried under its invocation's key | `sce-host-http-exchange` | `http_exchange_request`: those of `http_fetch_request`, and `retry_max` uint8, `retry_initial_ms` uint32, `retry_max_ms` uint32, `retry_multiplier_milli` uint16, `idempotent` bool, `credential` (64), `body_blob` a reference to a blob (`blob_named`=1073741824), `response_to_blob` bool | `http_exchange_result`: those of `http_fetch_result`, and `attempts` uint8, `body_blob` a reference to a blob (`http_stream_body`=67108864) |
+| An exchange retried under its invocation's key | `sce-host-http-exchange` | `http_exchange_request`: those of `http_fetch_request`, and `retry_max` uint8, `retry_initial_ms` uint32, `retry_max_ms` uint32, `retry_multiplier_milli` uint16, `idempotent` bool, `credential` (64), `body_blob` a reference to a blob (`blob_named`=1073741824), `form` the record `sce:form` names (`http_form`=16384), `form_parts` (`http_form_parts`=1024, written by the build), `response_to_blob` bool | `http_exchange_result`: those of `http_fetch_result`, and `attempts` uint8, `body_blob` a reference to a blob (`http_stream_body`=67108864) |
 
 Failure codes: `network` (no response was received: name resolution, connection,
 TLS, a timeout, or the connection ended), `response_too_large` (the headers or the
@@ -554,6 +556,26 @@ transient outcome is sent again. It is served on Rust (section 7).
   The result that names a blob is kept with its grant in one write, and a repeat of
   the exchange is answered with it, nothing sent: a server asked again could answer
   other bytes, and the first ones are what the session may have gone on with.
+- **A record sent as a multipart form** (docs/adr/0150, D4). The invoke names an
+  imported event schema, `sce:form="Upload"`, and its `form` is a value of that
+  record; each field of it is one part of a `multipart/form-data` body (RFC
+  7578), in the order the schema declares them. A text is its part, an integer
+  and a decimal their digits; a reference to a blob is a file, its bytes streamed
+  from the store as a `body_blob` is, its `Content-Type` the reference's
+  `media_type` (`application/octet-stream` where it names none) and its
+  `filename` the reference's `name` (the field's where it has none); a list of
+  references is a file for each, all under the field's name. A reference that
+  names nothing is no part, and neither is a field that is absent: a machine that
+  holds the record declares a reference or a decimal in it `optional`, which
+  starts absent, since a record variable holds no such field that has no value
+  before something writes one. A schema with a field of any other type is refused
+  by the build, which writes `form_parts` from the schema, each field and what
+  its part is (`title=text;photo=blob;pages=blobs`), and refuses a document that
+  writes it. The host writes the `Content-Type` of the request, whose boundary
+  is the base64url of 32 bytes it draws before the request is kept: every
+  attempt and every repeat sends the bytes of the first. A name's `"` and `\`
+  are percent-encoded (RFC 7578, section 2). A form of no blob is sent by a host
+  that keeps none.
 - **The credential** (docs/adr/0150, D5). `credential` names one the
   deployment configured, empty for none; a document holds the name, never a
   secret. Its kind is one of five: `bearer` (a static token, `Authorization:
@@ -592,8 +614,9 @@ transient outcome is sent again. It is served on Rust (section 7).
   `Authentication-Info` and `Proxy-Authentication-Info`.
 
 Failure codes besides a fetch's: `unavailable` (the store of kept requests or
-the clock could not be read, the key ring made no key, the process holds the
-session no more, or the exchange names a blob and the host has none or its
+the clock could not be read, the key ring made no key, the random source gave no
+boundary of a form or one whose delimiter a text of the form holds, the process
+holds the session no more, or the exchange names a blob and the host has none or its
 transport streams none, before anything was sent); `unknown_blob`, `corrupt` and
 `quota_exceeded` (section 18); `credential_refused` (no credential of the name is configured, or the
 URL's origin is not one it names; nothing was sent); and
@@ -604,8 +627,11 @@ a `retry_multiplier_milli` below 1000; with `retry_max` above 0, a
 `retry_initial_ms` of 0, a `retry_max_ms` below it, or a `POST` or a `PATCH`
 with `idempotent` false; a request with `idempotent` true whose header lines
 write `Idempotency-Key`, which the host writes; a `credential` longer than 64
-bytes; header lines that write a field a credential carries (above); and a
-`body_blob` that names a blob beside a `body` that is not empty.
+bytes; header lines that write a field a credential carries (above); more than
+one of a `body` that is not empty, a `body_blob` that names a blob and a
+`form`; a `form` past its bound or that is no record of the parts `form_parts`
+names; header lines that write `Content-Type` beside a `form`; and a reference
+of a form whose `media_type` or `name` holds a control character.
 
 **Destination policy** (docs/adr/0109, D4). A transport that reaches the network
 for a server, where the URL a document fetches may come from a client, is built

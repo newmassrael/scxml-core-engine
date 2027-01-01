@@ -105,6 +105,8 @@ fn order_with(body: &str, credential: &str) -> String {
         "headers": "Content-Type: text/plain",
         "body": body,
         "body_blob": {"handle": "", "size": 0, "sha256": "", "media_type": "", "name": ""},
+        "form": "",
+        "form_parts": "",
         "response_to_blob": false,
         "retry_max": 3,
         "retry_initial_ms": 100,

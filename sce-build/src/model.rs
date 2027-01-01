@@ -2889,6 +2889,17 @@ pub struct UnsupportedInvokeInfo {
     /// [`Self::request_schema_at`] gives.
     #[serde(skip)]
     pub entry_schema_at: Option<SourceLocation>,
+    /// `sce:form` — the alias of the imported event schema whose fields are the
+    /// parts of the multipart form an invoke of `sce-host-http-exchange` sends
+    /// (docs/adr/0150, D4): the request's `form` is a value of that record, and
+    /// the build writes its `form_parts` from the schema. Empty when the invoke
+    /// names none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub form_schema: String,
+    /// Where `sce:form`'s value is spelled, for the reason
+    /// [`Self::request_schema_at`] gives.
+    #[serde(skip)]
+    pub form_schema_at: Option<SourceLocation>,
     /// `sce:payload` — the alias of the imported event schema whose record a
     /// COSE operation of the standard host signs or seals, or reads back from
     /// what it verified or opened (docs/adr/0107, Open question 1; docs/adr/0109,

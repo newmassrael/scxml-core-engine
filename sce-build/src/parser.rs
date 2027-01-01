@@ -2277,6 +2277,10 @@ struct TypedInvokeAttrs {
     /// (`crate::forge::audit_entry::resolve`).
     entry: String,
     entry_at: Option<crate::forge::error::SourceLocation>,
+    /// `sce:form` (docs/adr/0150, D4), judged where the imports resolve
+    /// (`crate::forge::http_form::resolve`).
+    form: String,
+    form_at: Option<crate::forge::error::SourceLocation>,
     /// `sce:payload` (docs/adr/0109, D9), judged where the imports resolve
     /// (`crate::forge::payload_record::resolve`).
     payload: String,
@@ -2376,6 +2380,38 @@ fn collect_typed_invoke_attrs(
             }
             attrs.entry = attribute.value().to_string();
             attrs.entry_at = Some(crate::forge::error::SourceLocation {
+                file: artifact_label(source_name),
+                line: Some(pos.row),
+                col: Some(pos.col),
+            });
+            continue;
+        }
+        if attribute.name() == "form" {
+            // A form's schema names the record an exchange sends, and only an
+            // invoke the host runs sends one. Whether its type is the exchange
+            // and its alias an import is judged where the imports resolve.
+            crate::sce_attr::note(node, &attribute);
+            let pos = node.document().place_at(attribute.range_value().start);
+            if !host_runnable {
+                return Err(Located::new(
+                    ValidationError::TypedInvokeRequest {
+                        invoke_id: node.attribute("id").unwrap_or("").to_string(),
+                        alias: String::new(),
+                        detail: format!(
+                            "sce:form is written on an <invoke> of type \"{invoke_type}\", which \
+                             SCE runs itself or resolves at run time, and only {} sends a form",
+                            crate::forge::standard_host::HTTP_EXCHANGE
+                        ),
+                        observed: attribute.value().to_string(),
+                    }
+                    .into(),
+                    source_name,
+                    Some(pos.row),
+                    Some(pos.col),
+                ));
+            }
+            attrs.form = attribute.value().to_string();
+            attrs.form_at = Some(crate::forge::error::SourceLocation {
                 file: artifact_label(source_name),
                 line: Some(pos.row),
                 col: Some(pos.col),
@@ -4777,6 +4813,10 @@ impl SCXMLParser {
             // imported schema too, judged against the same map before the
             // request it writes a field of is judged.
             crate::forge::audit_entry::resolve(&model, diag_label)?;
+            // The schema of the form an exchange sends (docs/adr/0150, D4) is an
+            // imported schema too, judged against the same map before the
+            // request it fills a field of is judged.
+            crate::forge::http_form::resolve(&model, diag_label)?;
             // The record a COSE operation signs, seals, verifies or opens by
             // name (docs/adr/0109, D9) is an imported schema too, judged
             // against the same map before the request it fills a field of is
@@ -8059,6 +8099,8 @@ impl SCXMLParser {
                 answer_schema_at: typed.answer_at,
                 entry_schema: typed.entry,
                 entry_schema_at: typed.entry_at,
+                form_schema: typed.form,
+                form_schema_at: typed.form_at,
                 payload_schema: typed.payload,
                 payload_schema_at: typed.payload_at,
                 journal: (typed.journal_stream_at.is_some() || typed.journal_entries_at.is_some())

@@ -14,8 +14,9 @@ use sce_rust_crypto::keyring::{Keyring, MemoryKeys};
 use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_host_features::{
     Answer, ExchangePolicy, ExchangeStore, HostBlobs, HttpRequest, HttpResponse, Invocation,
-    MemoryStore, NamedBounds, Outcome, Params, Reading, ReferenceHost, RequestBody, ResponseBody,
-    ScriptedClock, Transport, TransportFailure, BLOB_PUT, BLOB_READ, BLOB_RELEASE, HTTP_EXCHANGE,
+    MemoryStore, NamedBounds, Outcome, Params, RandomSource, Reading, ReferenceHost, RequestBody,
+    ResponseBody, ScriptedClock, ScriptedRandom, Transport, TransportFailure, BLOB_PUT, BLOB_READ,
+    BLOB_RELEASE, HTTP_EXCHANGE,
 };
 use sce_rust_runtime::{BlobDoor, BlobInTransit, BlobRef, SessionBlobs};
 use sce_rust_session_store::blob::{invocation, named_by, Holder, HolderKind, CHUNK_BYTES};
@@ -490,6 +491,168 @@ fn a_request_body_is_streamed_from_its_blob_by_every_attempt() {
         assert_eq!(seen.length, Some(whole.len() as u64));
         assert_eq!(seen.request.body, "");
     }
+}
+
+/// The record of a form: a title, a number, a photo and a list of photos.
+fn form(title: &str, photo: &BlobRef, pages: &[&BlobRef]) -> String {
+    let named = |blob: &BlobRef| -> Value { serde_json::from_str(&blob.wire()).expect("JSON") };
+    json!({
+        "title": title, "copies": 2, "photo": named(photo),
+        "pages": pages.iter().map(|page| named(page)).collect::<Vec<_>>(),
+    })
+    .to_string()
+}
+
+/// What the build writes of the schema of [`form`].
+const FORM_PARTS: (&str, &str) = (
+    "form_parts",
+    "title=text;copies=text;photo=blob;pages=blobs",
+);
+
+/// The base64url of 32 bytes of 7, the boundary of a host that draws them.
+const BOUNDARY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
+
+/// A source of bytes that gives none.
+struct Dry;
+
+impl RandomSource for Dry {
+    fn fill(&mut self, _: &mut [u8]) -> bool {
+        false
+    }
+}
+
+/// docs/adr/0150, D4 (RFC 7578): a record is sent as one part for each field in the
+/// order of its schema, its photos streamed from the store with the type and the
+/// name their references say, a list one part for each under one name and a
+/// reference that names nothing none, under the length of the whole. The boundary
+/// is drawn once, so the attempt after a lost response and a start made again by
+/// another process send the same bytes. Red if a part is out of place, a file is
+/// read into the request's text, or a repeat draws another boundary.
+#[test]
+fn a_form_is_sent_as_rfc_7578_multipart_with_its_blob_streamed() {
+    let world = World::new();
+    let whole = bytes(CHUNK_BYTES + 7);
+    let photo = world.held(&whole);
+    let page = BlobRef {
+        media_type: String::new(),
+        name: String::new(),
+        ..world.held(b"a page")
+    };
+    let none = BlobRef {
+        sha256: String::new(),
+        size: 0,
+        ..photo.clone()
+    };
+    world.script([
+        Step::Lose(b"created".to_vec()),
+        Step::Answer(201, b"created".to_vec()),
+        Step::Answer(201, b"created".to_vec()),
+    ]);
+    let sent = |form: &str| exchange("POST", &[("form", form), FORM_PARTS]);
+    let mut host = world.host();
+    let mut random = ScriptedRandom::new();
+    random.set(&[7; 32]);
+    host.set_random_source(Box::new(random));
+    let given = sent(&form("the sea", &photo, &[&page, &none, &page]));
+    let answer = world.ask(&mut host, HTTP_EXCHANGE, "post", &given);
+    assert_eq!(
+        (&answer["status"], &answer["attempts"]),
+        (&json!(201), &json!(2))
+    );
+    let other = sent(&form("another", &none, &[]));
+    let again = world.ask(&mut world.host(), HTTP_EXCHANGE, "post", &other);
+    assert_eq!(again["status"], 201);
+
+    let mut expected = format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nthe sea\r\n\
+         --{BOUNDARY}\r\nContent-Disposition: form-data; name=\"copies\"\r\n\r\n2\r\n\
+         --{BOUNDARY}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"sea.png\"\r\n\
+         Content-Type: image/png\r\n\r\n"
+    )
+    .into_bytes();
+    expected.extend_from_slice(&whole);
+    let page = format!(
+        "\r\n--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"pages\"; filename=\"pages\"\r\n\
+         Content-Type: application/octet-stream\r\n\r\na page"
+    );
+    expected.extend_from_slice(format!("{page}{page}\r\n--{BOUNDARY}--\r\n").as_bytes());
+    let server = world.server.lock().expect("the server");
+    assert_eq!(server.seen.len(), 3);
+    for seen in &server.seen {
+        assert!(seen.body == expected, "{}", text(&seen.body));
+        assert_eq!(seen.length, Some(expected.len() as u64));
+        assert_eq!(seen.request.body, "");
+        let typed: Vec<_> = seen
+            .request
+            .headers
+            .iter()
+            .filter(|(name, _)| name == "Content-Type")
+            .map(|(_, value)| value.as_str())
+            .collect();
+        assert_eq!(typed, [format!("multipart/form-data; boundary={BOUNDARY}")]);
+    }
+}
+
+/// A form that names no blob is the text of its request, which a host that keeps no
+/// blobs sends; one that names a blob is not, and one the host has no boundary for,
+/// or that is no form, or stands beside another body or the document's own
+/// `Content-Type`, sends nothing. Red if a form of texts asked for a store, or the
+/// header the host writes stood beside the document's.
+#[test]
+fn a_form_that_cannot_be_sent_is_told_apart() {
+    let world = World::new();
+    let photo = world.held(b"photo");
+    let none = BlobRef {
+        sha256: String::new(),
+        size: 0,
+        ..photo.clone()
+    };
+    let texts = form("the sea", &none, &[]);
+    let files = form("the sea", &photo, &[]);
+    let sent = |form: &str| exchange("POST", &[("form", form), FORM_PARTS]);
+    world.script([Step::Answer(201, Vec::new())]);
+    let mut host = world.bare(false);
+    let answer = world.ask(&mut host, HTTP_EXCHANGE, "texts", &sent(&texts));
+    assert_eq!(answer["status"], 201);
+    {
+        let server = world.server.lock().expect("the server");
+        assert_eq!(server.seen[0].length, None);
+        assert!(server.seen[0].request.body.ends_with("--\r\n"));
+    }
+    let answer = world.ask(&mut host, HTTP_EXCHANGE, "files", &sent(&files));
+    assert_eq!(answer["error"], "unavailable");
+
+    let unknown = BlobRef {
+        sha256: "ab".repeat(32),
+        ..photo.clone()
+    };
+    let mut host = world.host();
+    let named = sent(&form("the sea", &photo, &[&unknown]));
+    let answer = world.ask(&mut host, HTTP_EXCHANGE, "unknown", &named);
+    assert_eq!(answer["error"], "unknown_blob");
+    host.set_random_source(Box::new(Dry));
+    let answer = world.ask(&mut host, HTTP_EXCHANGE, "dry", &sent(&texts));
+    assert_eq!(answer["error"], "unavailable");
+
+    let wire = photo.wire();
+    for more in [
+        ("body", "text"),
+        ("body_blob", wire.as_str()),
+        ("headers", "content-type: text/plain"),
+        ("form", "no record"),
+        ("form", "{}"),
+    ] {
+        let mut given = sent(&texts);
+        given.extend(params(&[more]));
+        assert!(
+            matches!(
+                host.start(HTTP_EXCHANGE, &start("refused"), &given),
+                Some(Outcome::Refuse(_))
+            ),
+            "{more:?}"
+        );
+    }
+    assert_eq!(world.bodies().len(), 1);
 }
 
 /// A request that names a blob its session has not, one under a handle, which is

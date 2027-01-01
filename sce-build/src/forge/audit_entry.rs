@@ -268,7 +268,11 @@ fn value_json_max(ty: &ValueType, record: &ScopedRecord) -> u64 {
 /// The bound of the text field `name` of the request the invoke's
 /// `sce:request` names; `None` when the alias names none of this document's
 /// records, which the typed request's own judgement refuses.
-fn request_text_bound(model: &SCXMLModel, info: &UnsupportedInvokeInfo, name: &str) -> Option<u32> {
+pub(crate) fn request_text_bound(
+    model: &SCXMLModel,
+    info: &UnsupportedInvokeInfo,
+    name: &str,
+) -> Option<u32> {
     model
         .imported_records
         .get(&info.request_schema)?

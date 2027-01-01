@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0150, D4; docs/SCE_HOST_FEATURES.md, section 5):
+  a machine that sends a record as the multipart form of an HTTP exchange, a text,
+  a number, a photo and a list of photos among its fields.
+
+  `form.put` gives it the form and `form.send` has it sent. The exchange is handed
+  the record under `sce:form`, its photos in transit as any reference a host is
+  asked with, and the build's own `form_parts`, which says what each part is. `status` is the server's;
+  `errors` counts what was refused, a photo the session holds no grant of among it.
+
+  A machine of the Rust lane alone, the lane that serves a reference to a blob:
+  tools/codegen/trees/rust-static-datamodel.toml generates it, and
+  backends/rust/scenarios/tests/blob.rs drives it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="blob_form">
+  <sce:import kind="event-schema" src="sce:std/host/http_exchange_request.scxml" as="HttpExchangeRequest"/>
+  <sce:import kind="event-schema" src="sce:std/host/http_exchange_result.scxml" as="HttpExchangeResult"/>
+  <sce:import kind="event-schema" src="blob_form_upload.scxml" as="Upload"/>
+  <sce:import kind="event-schema" src="blob_form_put.scxml" as="Put"/>
+  <datamodel>
+    <data id="upload" sce:type="record:Upload">
+      <sce:set name="title" expr="''"/>
+      <sce:set name="copies" expr="0"/>
+    </data>
+    <data id="status" sce:type="uint16" expr="0"/>
+    <data id="errors" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="form.put" type="internal">
+      <assign location="upload" expr="_event.data.upload"/>
+    </transition>
+    <transition event="form.send" target="sending"/>
+  </state>
+  <state id="sending">
+    <invoke type="sce-host-http-exchange" id="post" sce:form="Upload" sce:request="HttpExchangeRequest" sce:result="HttpExchangeResult">
+      <param name="method" expr="'POST'"/>
+      <param name="url" expr="'https://api.example.com/photos'"/>
+      <param name="headers" expr="''"/>
+      <param name="body" expr="''"/>
+      <param name="form" expr="upload"/>
+      <param name="response_to_blob" expr="false"/>
+      <param name="retry_max" expr="0"/>
+      <param name="retry_initial_ms" expr="0"/>
+      <param name="retry_max_ms" expr="0"/>
+      <param name="retry_multiplier_milli" expr="1000"/>
+      <param name="idempotent" expr="true"/>
+      <param name="credential" expr="''"/>
+    </invoke>
+    <transition event="done.invoke.post" target="idle">
+      <assign location="status" expr="_event.data.status"/>
+    </transition>
+    <transition event="error.execution" target="idle">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+</scxml>

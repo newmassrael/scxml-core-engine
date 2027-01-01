@@ -206,6 +206,25 @@ fn an_exchange_names_its_blobs_where_its_document_lets_it() {
     }
 }
 
+/// docs/adr/0150, D4: the blobs of the form an exchange sends are places of the
+/// request, below its one field, at every depth of the form's record. Red if the
+/// request's places are read off the library's record alone, where a form is a
+/// text: a saved state would then name no blob of an exchange that is under way.
+#[test]
+fn an_exchange_names_the_blobs_of_its_form() {
+    let unit = unit(&fixture("blob_machine/blob_form.scxml"));
+    assert_eq!(
+        places(&unit, "requests"),
+        named(&[
+            ("sce-host-http-exchange", r#"Field("form"), Field("photo")"#),
+            (
+                "sce-host-http-exchange",
+                r#"Field("form"), Field("pages"), Items"#
+            ),
+        ])
+    );
+}
+
 /// A machine whose types reach no reference, and whose child's reach none, is
 /// printed as it was before there were any.
 #[test]

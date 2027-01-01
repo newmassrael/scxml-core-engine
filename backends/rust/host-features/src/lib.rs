@@ -44,6 +44,7 @@ pub mod cose;
 pub mod credentials;
 pub mod destination;
 mod exchange;
+mod form;
 pub mod generation;
 mod http;
 pub mod journal;

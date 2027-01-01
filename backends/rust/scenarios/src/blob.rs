@@ -6,7 +6,8 @@
 //! `sce-build/tests/fixtures/blob_machine/`, and how the references a saved
 //! state reaches are listed, each under what holds it (D4), and pass the door its
 //! host opened where they cross from one session to another (D3), `blob_shelf` of
-//! the same directory, and to a host and back from it, `blob_print`. They are fixtures of the Rust lane alone, the lane that serves
+//! the same directory, and to a host and back from it, `blob_print`, below the record
+//! of a form among it, `blob_form` (docs/adr/0150, D4). They are fixtures of the Rust lane alone, the lane that serves
 //! a reference ([`crate::checks`] says how such a machine is held to what it
 //! does): `tests/blob.rs` runs each check as a test of its name, and the wasm32
 //! module runs each by its name.
@@ -23,6 +24,10 @@ use serde_json::{json, Value};
 
 use crate::checks::{ask, held, save, send, Checks, INCARNATION, SESSION_ID};
 use crate::integration::static_datamodel::blob_album_sm::BlobAlbumPolicy as Policy;
+use crate::integration::static_datamodel::blob_form_sm::{
+    BlobFormHostInvokers, BlobFormPolicy as Form, BlobFormPostRequest as Posted,
+    BlobFormPostResult as Response, BlobFormSceHostHttpExchangeInvoker,
+};
 use crate::integration::static_datamodel::blob_print_sm::{
     BlobPrintHostInvokers, BlobPrintPolicy as Print, BlobPrintPrintRequest as Asked,
     BlobPrintPrintResult as Answered, BlobPrintXSceHostInvoker,
@@ -567,6 +572,92 @@ pub fn a_host_is_not_asked_with_a_blob_the_session_does_not_hold() {
     assert_eq!(held(&engine)["errors"], json!(1));
 }
 
+/// What the exchange of a form was asked, in order.
+type Posts = Arc<Mutex<Vec<Posted>>>;
+
+/// A host that answers later: it keeps what it was asked.
+struct Post(Posts);
+
+impl BlobFormSceHostHttpExchangeInvoker for Post {
+    fn start_post(&mut self, request: Posted, _token: u64) -> Option<Response> {
+        self.0.lock().expect("the posts").push(request);
+        None
+    }
+
+    fn cancel_post(&mut self, _token: u64) {}
+}
+
+fn built_form(slot: &mut MaybeUninit<Form>) -> Result<&mut Form, StateRefusal> {
+    Ok(
+        Form::new_with_identity_in_place(slot, SESSION_ID, INCARNATION)
+            .expect("the session id is an Nmtoken"),
+    )
+}
+
+/// A started machine that holds a form of two photos, `sea` by `blob:sea` and
+/// `page` by `blob:page`, its references through the door of the ledger, and what
+/// its host is asked.
+fn form_with_a_door() -> (Box<Engine<Form>>, Arc<Ledger>, Posts) {
+    let (ledger, posts) = (Arc::new(Ledger::default()), Posts::default());
+    ledger.give(SESSION_ID, "blob:sea", "sea");
+    ledger.give(SESSION_ID, "blob:page", "page");
+    let mut engine = Engine::new_boxed_with(built_form)
+        .unwrap_or_else(|refusal| panic!("the machine is built: {refusal}"));
+    engine.register_invoker_of_sce_host_http_exchange(Post(Arc::clone(&posts)));
+    engine.open_blob_door(ledger.clone());
+    assert!(engine.initialize().is_ok(), "the machine starts");
+    let form = json!({ "upload": {
+        "title": "the sea", "copies": 2, "photo": grant("blob:sea"),
+        "pages": [grant("blob:page")],
+    } });
+    send(&mut engine, "form.put", &form.to_string());
+    (engine, ledger, posts)
+}
+
+/// The form of an exchange is handed to its host as the record's JSON, each of its
+/// photos in transit at every depth, with what the build says each part is; the
+/// state names them while the exchange runs.
+pub fn a_form_names_its_blobs_in_transit() {
+    let (mut engine, _, posts) = form_with_a_door();
+    ask(&mut engine, "form.send");
+    let asked = posts.lock().expect("the posts").pop().expect("a start");
+    assert_eq!(
+        asked.form_parts.as_str(),
+        "title=text;copies=text;photo=blob;pages=blobs"
+    );
+    let handed: Value = serde_json::from_str(asked.form.as_str()).expect("a record is JSON");
+    assert_eq!(
+        (&handed["title"], &handed["copies"]),
+        (&json!("the sea"), &json!(2))
+    );
+    for (photo, sha256) in [(&handed["photo"], "sea"), (&handed["pages"][0], "page")] {
+        assert_eq!(
+            (&photo["handle"], &photo["sha256"]),
+            (&json!(""), &json!(sha256))
+        );
+    }
+    assert!(asked.body_blob.names_nothing());
+    assert_eq!(
+        reached(&engine),
+        [
+            format!("{SESSION_ID}: blob:sea"),
+            format!("{SESSION_ID}: blob:page"),
+            format!("{SESSION_ID}: 7 bytes of sea"),
+            format!("{SESSION_ID}: 7 bytes of page"),
+        ]
+    );
+}
+
+/// A form that holds a photo the session has no grant of is asked of no host:
+/// `error.execution` is raised where the exchange would start.
+pub fn a_form_is_not_sent_with_a_blob_the_session_does_not_hold() {
+    let (mut engine, ledger, posts) = form_with_a_door();
+    ledger.end(SESSION_ID, "blob:page");
+    ask(&mut engine, "form.send");
+    assert!(posts.lock().expect("the posts").is_empty());
+    assert_eq!(held(&engine)["errors"], json!(1));
+}
+
 /// The checks, each by its name.
 pub const CHECKS: Checks = Checks::new(
     "the machines that hold references to blobs",
@@ -622,6 +713,14 @@ pub const CHECKS: Checks = Checks::new(
         (
             "a_host_is_not_asked_with_a_blob_the_session_does_not_hold",
             a_host_is_not_asked_with_a_blob_the_session_does_not_hold as fn(),
+        ),
+        (
+            "a_form_names_its_blobs_in_transit",
+            a_form_names_its_blobs_in_transit as fn(),
+        ),
+        (
+            "a_form_is_not_sent_with_a_blob_the_session_does_not_hold",
+            a_form_is_not_sent_with_a_blob_the_session_does_not_hold as fn(),
         ),
     ],
 );

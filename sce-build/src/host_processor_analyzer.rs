@@ -548,6 +548,9 @@ pub fn declare_host_surfaces(
         // An audit append carries the marks of its entry's schema, which the
         // build writes and the document does not (docs/adr/0109, D14).
         crate::forge::audit_entry::write_requests(model);
+        // An exchange carries the parts of the form it sends, which the build
+        // writes and the document does not (docs/adr/0150, D4).
+        crate::forge::http_form::write_requests(model);
         // A signing or a seal that names a record crosses it as its
         // deterministic CBOR, and a verification or an opening reads it back:
         // the build writes the description of the record's type each reads it
