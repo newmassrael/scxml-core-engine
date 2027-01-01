@@ -11,7 +11,6 @@
 #include "integration/static_scenarios/StaticScenarioReplay.h"
 #include "static_lease_sm.h"
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <utility>
 
@@ -38,12 +37,8 @@ template <> struct ScenarioHosts<::SCE::Generated::static_lease::static_lease> {
         return std::make_unique<Machine>(host);
     }
 
-    std::optional<json> hostCalls() {
+    json hostCalls() {
         return std::exchange(host.calls, json::array());
-    }
-
-    std::optional<json> childHosts() {
-        return std::nullopt;
     }
 
     bool setInput(const std::string &name, const json &value) {

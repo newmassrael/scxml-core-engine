@@ -39,12 +39,8 @@ template <> struct ScenarioHosts<::SCE::Generated::static_host_call::static_host
         return std::make_unique<Machine>(host);
     }
 
-    std::optional<json> hostCalls() {
+    json hostCalls() {
         return std::exchange(host.calls, json::array());
-    }
-
-    std::optional<json> childHosts() {
-        return std::nullopt;
     }
 
     Host host;

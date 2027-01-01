@@ -18,7 +18,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 
@@ -57,22 +56,16 @@ template <> struct ScenarioHosts<::SCE::Generated::static_deployed_frames::stati
     using Machine = ::SCE::Generated::static_deployed_frames::static_deployed_frames;
     using Deployment = ::SCE::Generated::static_deployed_frames::static_deployed_framesDeployment;
 
-    void deploy(const json &deployment) {
-        const ::SCE::Common::EventPayloadRefusal refusal = Deployment::read(deployment.dump(), values);
-        EXPECT_TRUE(refusal.empty()) << "the scenario's deployment is no configuration of the machine: "
-                                     << refusal.reason();
+    std::string deploy(const json &deployment) {
+        return Deployment::read(deployment.dump(), values).reason();
     }
 
     std::unique_ptr<Machine> make() {
         return std::make_unique<Machine>(values, host, ::SCE::SimulatedHost::Accept);
     }
 
-    std::optional<json> hostCalls() {
+    json hostCalls() {
         return host.take();
-    }
-
-    std::optional<json> childHosts() {
-        return std::nullopt;
     }
 
     Deployment values;

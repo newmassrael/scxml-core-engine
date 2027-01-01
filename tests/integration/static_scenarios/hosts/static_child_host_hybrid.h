@@ -61,11 +61,7 @@ template <> struct ScenarioHosts<::SCE::Generated::static_child_host_hybrid::sta
         return std::make_unique<Machine>(host);
     }
 
-    std::optional<json> hostCalls() {
-        return std::nullopt;
-    }
-
-    std::optional<json> childHosts() {
+    json childHosts() {
         return host.book.take();
     }
 

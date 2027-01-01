@@ -12,7 +12,7 @@
 #include "integration/static_scenarios/StaticScenarioReplay.h"
 #include "static_deployed_table_sm.h"
 #include <memory>
-#include <optional>
+#include <string>
 
 namespace SCE::Tests::StaticScenario {
 
@@ -20,22 +20,12 @@ template <> struct ScenarioHosts<::SCE::Generated::static_deployed_table::static
     using Machine = ::SCE::Generated::static_deployed_table::static_deployed_table;
     using Deployment = ::SCE::Generated::static_deployed_table::static_deployed_tableDeployment;
 
-    void deploy(const json &deployment) {
-        const ::SCE::Common::EventPayloadRefusal refusal = Deployment::read(deployment.dump(), values);
-        EXPECT_TRUE(refusal.empty()) << "the scenario's deployment is no configuration of the machine: "
-                                     << refusal.reason();
+    std::string deploy(const json &deployment) {
+        return Deployment::read(deployment.dump(), values).reason();
     }
 
     std::unique_ptr<Machine> make() {
         return std::make_unique<Machine>(values);
-    }
-
-    std::optional<json> hostCalls() {
-        return std::nullopt;
-    }
-
-    std::optional<json> childHosts() {
-        return std::nullopt;
     }
 
     Deployment values;

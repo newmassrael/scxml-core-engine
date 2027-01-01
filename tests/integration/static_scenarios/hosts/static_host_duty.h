@@ -58,12 +58,8 @@ template <> struct ScenarioHosts<::SCE::Generated::static_host_duty::static_host
         return std::make_unique<Machine>(host, ::SCE::SimulatedHost::Accept);
     }
 
-    std::optional<json> hostCalls() {
+    json hostCalls() {
         return host.take();
-    }
-
-    std::optional<json> childHosts() {
-        return std::nullopt;
     }
 
     DutyHost host{::SCE::ActionRealization::Simulates};
