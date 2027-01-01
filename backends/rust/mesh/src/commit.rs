@@ -332,6 +332,13 @@ enum HeldGrant {
         by: Option<ActorName>,
         sealed: Vec<u8>,
     },
+    Lease {
+        address: Address,
+        holder: (HolderKind, String),
+        handle: String,
+        until_ms: u64,
+        sealed: Vec<u8>,
+    },
     End {
         holder: (HolderKind, String),
         handle: String,
@@ -352,6 +359,19 @@ impl HeldGrant {
                 until_ms: grant.until_ms,
                 by: grant.by.map(|by| by.to_name()),
                 sealed: grant.sealed.to_vec(),
+            },
+            GrantChange::Lease {
+                address,
+                holder,
+                handle,
+                until_ms,
+                sealed,
+            } => HeldGrant::Lease {
+                address: **address,
+                holder: held(holder),
+                handle: handle.to_string(),
+                until_ms: *until_ms,
+                sealed: sealed.to_vec(),
             },
             GrantChange::End { holder, handle } => HeldGrant::End {
                 holder: held(holder),
@@ -385,6 +405,19 @@ impl HeldGrant {
                     by: by.as_ref().map(ActorName::actor),
                     sealed,
                 },
+            },
+            HeldGrant::Lease {
+                address,
+                holder,
+                handle,
+                until_ms,
+                sealed,
+            } => GrantChange::Lease {
+                address,
+                holder: of(holder),
+                handle,
+                until_ms: *until_ms,
+                sealed,
             },
             HeldGrant::End { holder, handle } => GrantChange::End {
                 holder: of(holder),
@@ -2215,6 +2248,13 @@ mod tests {
                                 sealed: b"beside",
                             },
                         },
+                        GrantChange::Lease {
+                            address: &address,
+                            holder: client,
+                            handle: "j",
+                            until_ms: 5,
+                            sealed: b"leased",
+                        },
                     ],
                     ..Write::put(b"k", None, 0, k.fence)
                 },
@@ -2230,6 +2270,7 @@ mod tests {
             [
                 HolderKind::Session,
                 HolderKind::Client,
+                HolderKind::Client,
                 HolderKind::JournalEntry,
                 HolderKind::OutboxEnvelope,
                 HolderKind::SessionEnvelope,
@@ -2241,8 +2282,11 @@ mod tests {
         assert_eq!(given[0].by.as_ref().map(ActorName::actor), Some(person));
         assert_eq!(given[0].sealed, b"beside");
         let left = store.blob_grants_of(client).expect("its grants");
-        assert_eq!(left.len(), 1);
+        assert_eq!(left.len(), 2);
         assert_eq!(left[0].place.handle, "i");
+        assert_eq!(left[1].place.handle, "j");
+        assert_eq!(left[1].until_ms, Some(5));
+        assert_eq!(left[1].sealed, b"leased");
     }
 
     /// docs/adr/0152, D2: what a write does to the changelogs of the session's values reaches the

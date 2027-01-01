@@ -348,6 +348,32 @@ fn give(connection: &Connection, blob: u64, grant: &Grant<'_>) -> rusqlite::Resu
     Ok(())
 }
 
+/// Have the grant of `blob` its holder has under the handle stand until the end `grant` has, when that
+/// is later than its own: `false`, and nothing written, when it has none of it there.
+fn lease(connection: &Connection, blob: u64, grant: &Grant<'_>) -> rusqlite::Result<bool> {
+    let (kind, holder) = (grant.holder.kind.number(), grant.holder.id);
+    let held: Option<Option<u64>> = connection
+        .prepare_cached(
+            "SELECT until_ms FROM blob_grants \
+             WHERE kind = ?1 AND holder = ?2 AND handle = ?3 AND blob = ?4",
+        )?
+        .query_row((kind, holder, grant.handle, blob), |row| row.get(0))
+        .optional()?;
+    let Some(held) = held else {
+        return Ok(false);
+    };
+    let until_ms = rules::renewed(held, grant.until_ms.map(moment));
+    if until_ms != held {
+        connection
+            .prepare_cached(
+                "UPDATE blob_grants SET until_ms = ?4 \
+                 WHERE kind = ?1 AND holder = ?2 AND handle = ?3",
+            )?
+            .execute((kind, holder, grant.handle, until_ms))?;
+    }
+    Ok(true)
+}
+
 /// End the grant the holder has under `handle`, if there is one.
 fn end(connection: &Connection, kind: u64, holder: &str, handle: &str) -> rusqlite::Result<()> {
     let named: Option<u64> = connection
@@ -442,6 +468,27 @@ pub(super) fn change_in(
                     return Ok(false);
                 };
                 give(connection, blob, grant)?;
+            }
+            GrantChange::Lease {
+                address,
+                holder,
+                handle,
+                until_ms,
+                sealed,
+            } => {
+                let Some((blob, _)) = kept_at(connection, address)? else {
+                    return Ok(false);
+                };
+                let grant = Grant {
+                    holder: *holder,
+                    handle,
+                    until_ms: Some(*until_ms),
+                    by: None,
+                    sealed,
+                };
+                if !lease(connection, blob, &grant)? {
+                    give(connection, blob, &grant)?;
+                }
             }
             GrantChange::End { holder, handle } => {
                 end(connection, holder.kind.number(), holder.id, handle)?;

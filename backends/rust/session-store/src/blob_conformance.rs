@@ -27,6 +27,7 @@
 //! * [`a_grant_is_its_holders_alone`]: another holder, another kind of the same id and another handle
 //!   are answered alike, as is a store that never had the bytes.
 //! * [`a_leased_grant_ends_by_itself_and_is_renewed_by_giving_it_again`]: and a renewal shortens none.
+//! * [`a_lease_moves_the_end_of_a_grant_and_nothing_else`]: and gives one where there is none.
 //! * [`a_holder_is_charged_whole_for_what_it_holds`]: whoever else holds it, and for its uploads at
 //!   their bound.
 //! * [`a_row_is_sealed_again_only_from_what_it_holds`]: every row is listed a page at a time, and
@@ -986,6 +987,80 @@ pub fn a_leased_grant_ends_by_itself_and_is_renewed_by_giving_it_again(harness: 
         "what ended is not charged, swept or not"
     );
     swept(&store, 200);
+    assert_empty(&store);
+}
+
+/// D4 and D8: a client that names a blob has its lease begun again, by whoever serves it, and who the
+/// blob was uploaded for stays said. Red if a renewal writes nobody over them, shortens what stands,
+/// gives an end to a grant that has none, or leaves out a client that has no grant yet.
+pub fn a_lease_moves_the_end_of_a_grant_and_nothing_else(harness: &impl BlobHarness) {
+    let store = harness.handle();
+    let by = Actor {
+        instance: "phone/alice",
+        issuer: "https://id.example",
+        subject: "alice",
+        proved_ms: 50,
+        method: "pwd",
+    };
+    let lease = |address, holder, handle, until_ms| {
+        store
+            .change_grants(&[GrantChange::Lease {
+                address,
+                holder,
+                handle,
+                until_ms,
+                sealed: b"lease",
+            }])
+            .expect("a lease")
+    };
+    let row = |holder: Holder<'_>, handle: &str| {
+        let place = GrantPlace {
+            kind: holder.kind,
+            holder: holder.id.to_string(),
+            handle: handle.to_string(),
+        };
+        let row = harness.handle().blob_grant(&place).expect("a read")?;
+        Some((row.address, row.until_ms, row.by, row.sealed))
+    };
+    let upload = staged(&store, ALICE, 7, 0);
+    let uploaded = Grant {
+        until_ms: Some(100),
+        by: Some(by),
+        sealed: b"upload",
+        ..grant(ALICE, "h")
+    };
+    assert!(finished(&store, upload, &A, &form(7), uploaded, 0));
+    for (until_ms, ends) in [(200, 200), (150, 200), (300, 300)] {
+        assert!(lease(&A, ALICE, "h", until_ms));
+        let held = Some((A, Some(ends), Some(by.to_name()), b"upload".to_vec()));
+        assert_eq!(row(ALICE, "h"), held, "the later end, and nothing else");
+    }
+
+    let bob = Holder {
+        id: "phone/bob",
+        ..ALICE
+    };
+    assert!(lease(&A, bob, "b", 250));
+    let given = Some((A, Some(250), None, b"lease".to_vec()));
+    assert_eq!(row(bob, "b"), given, "one that had none");
+
+    assert!(store
+        .change_grants(&[GrantChange::Give {
+            address: &A,
+            grant: grant(ROOM, "r"),
+        }])
+        .expect("a grant"));
+    assert!(lease(&A, ROOM, "r", 250));
+    assert_eq!(row(ROOM, "r"), Some((A, None, None, Vec::new())));
+
+    assert!(!lease(&B, ALICE, "other", 250), "of a blob nobody keeps");
+    assert_eq!(row(ALICE, "other"), None);
+    for holder in [ALICE, bob, ROOM] {
+        assert!(store
+            .change_grants(&[GrantChange::EndAll { holder }])
+            .expect("the end of its grants"));
+    }
+    swept(&store, 0);
     assert_empty(&store);
 }
 

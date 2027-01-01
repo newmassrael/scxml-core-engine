@@ -238,6 +238,17 @@ pub enum GrantChange<'a> {
         address: &'a Address,
         grant: Grant<'a>,
     },
+    /// Have the holder have the blob kept at `address` under the handle until `until_ms`: the grant it
+    /// has of it stands until the later of the two ends and is otherwise left as it is, who it was
+    /// given for among it, which a call that gives one again ([`GrantChange::Give`]) would replace.
+    /// Where it has none, it is given one for nobody, `sealed` beside it ([`Grant::sealed`]).
+    Lease {
+        address: &'a Address,
+        holder: Holder<'a>,
+        handle: &'a str,
+        until_ms: u64,
+        sealed: &'a [u8],
+    },
     /// End the grant the holder has under the handle, if it has one.
     End { holder: Holder<'a>, handle: &'a str },
     /// End every grant the holder has.
@@ -542,7 +553,9 @@ pub(crate) mod rules {
         changes.iter().try_for_each(|change| {
             admit_holder(match change {
                 GrantChange::Give { grant, .. } => grant.holder.kind,
-                GrantChange::End { holder, .. } | GrantChange::EndAll { holder } => holder.kind,
+                GrantChange::Lease { holder, .. }
+                | GrantChange::End { holder, .. }
+                | GrantChange::EndAll { holder } => holder.kind,
             })
         })
     }

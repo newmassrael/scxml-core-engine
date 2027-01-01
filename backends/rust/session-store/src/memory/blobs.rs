@@ -129,6 +129,24 @@ impl BlobRecords {
         );
     }
 
+    /// Have `place` name `blob` until `until_ms` ([`GrantChange::Lease`]).
+    fn lease(&mut self, blob: u64, place: GrantPlace, until_ms: u64, sealed: &[u8]) {
+        if let Some(held) = self.grants.get_mut(&place).filter(|held| held.blob == blob) {
+            held.until_ms = rules::renewed(held.until_ms, Some(until_ms));
+            return;
+        }
+        self.end(&place);
+        self.keep(
+            place,
+            Given {
+                blob,
+                until_ms: Some(until_ms),
+                by: None,
+                sealed: sealed.to_vec(),
+            },
+        );
+    }
+
     /// Keep `given` at `place`, where there is none, and count it.
     fn keep(&mut self, place: GrantPlace, given: Given) {
         if let Some(blob) = self.blobs.get_mut(&given.blob) {
@@ -250,6 +268,17 @@ impl BlobRecords {
                         self.give(blob, grant);
                     }
                 }
+                GrantChange::Lease {
+                    address,
+                    holder,
+                    handle,
+                    until_ms,
+                    sealed,
+                } => {
+                    if let Some(blob) = self.kept.get(*address).copied() {
+                        self.lease(blob, place_of(*holder, handle), moment(*until_ms), sealed);
+                    }
+                }
                 GrantChange::End { holder, handle } => self.end(&place_of(*holder, handle)),
                 GrantChange::EndAll { holder } => {
                     for place in self.places_of(*holder) {
@@ -363,7 +392,9 @@ impl BlobStore for MemoryStore {
         rules::admit_changes(changes)?;
         let blobs = &mut self.records().blobs;
         let gives_of_none = changes.iter().any(|change| match change {
-            GrantChange::Give { address, .. } => !blobs.keeps(address),
+            GrantChange::Give { address, .. } | GrantChange::Lease { address, .. } => {
+                !blobs.keeps(address)
+            }
             GrantChange::End { .. } | GrantChange::EndAll { .. } => false,
         });
         if gives_of_none {

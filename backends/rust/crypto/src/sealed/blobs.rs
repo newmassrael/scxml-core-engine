@@ -203,6 +203,12 @@ pub(super) enum Changed {
         until_ms: Option<u64>,
         record: Vec<u8>,
     },
+    Lease {
+        entry: Address,
+        place: GrantPlace,
+        until_ms: u64,
+        record: Vec<u8>,
+    },
     End(GrantPlace),
     EndAll {
         kind: HolderKind,
@@ -234,6 +240,18 @@ impl Changed {
                     by: None,
                     sealed: record,
                 },
+            },
+            Self::Lease {
+                entry,
+                place,
+                until_ms,
+                record,
+            } => GrantChange::Lease {
+                address: entry,
+                holder: holder(place),
+                handle: &place.handle,
+                until_ms: *until_ms,
+                sealed: record,
             },
             Self::End(place) => GrantChange::End {
                 holder: holder(place),
@@ -289,6 +307,29 @@ impl<S> Sealed<S> {
                             entry,
                             place,
                             until_ms: grant.until_ms,
+                            record,
+                        }
+                    }
+                    GrantChange::Lease {
+                        address,
+                        holder,
+                        handle,
+                        until_ms,
+                        sealed,
+                    } => {
+                        let entry = self.blob_entry(address);
+                        let grant = Grant {
+                            holder: *holder,
+                            handle,
+                            until_ms: Some(*until_ms),
+                            by: None,
+                            sealed,
+                        };
+                        let (place, record) = self.seal_grant(address, &entry, &grant)?;
+                        Changed::Lease {
+                            entry,
+                            place,
+                            until_ms: *until_ms,
                             record,
                         }
                     }

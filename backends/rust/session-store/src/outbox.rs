@@ -302,7 +302,9 @@ impl<'a> Write<'a> {
     /// observations, its envelopes and its rows name.
     pub(crate) fn named_blobs(&self) -> impl Iterator<Item = &'a Address> {
         let given = self.blobs.iter().filter_map(|change| match change {
-            GrantChange::Give { address, .. } => Some(*address),
+            GrantChange::Give { address, .. } | GrantChange::Lease { address, .. } => {
+                Some(*address)
+            }
             GrantChange::End { .. } | GrantChange::EndAll { .. } => None,
         });
         let facts = self
