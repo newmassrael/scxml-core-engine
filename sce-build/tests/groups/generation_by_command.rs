@@ -7,9 +7,6 @@
 #[path = "../common/mod.rs"]
 mod common;
 
-#[path = "../a_rust_library_of_a_document_is_what_the_generator_writes.rs"]
-mod a_rust_library_of_a_document_is_what_the_generator_writes;
-
 #[path = "../a_carried_child_the_generator_refuses_refuses_its_parent.rs"]
 mod a_carried_child_the_generator_refuses_refuses_its_parent;
 #[path = "../a_checkout_without_the_generators_sources_is_served_by_the_linked_generator.rs"]
@@ -32,6 +29,8 @@ mod a_generated_cpp_file_holds_the_rule_set;
 mod a_generator_without_its_templates_is_refused_by_a_diagnostic;
 #[path = "../a_plan_names_the_machine_a_hyphenated_stem_spells.rs"]
 mod a_plan_names_the_machine_a_hyphenated_stem_spells;
+#[path = "../a_rust_library_of_a_document_is_what_the_generator_writes.rs"]
+mod a_rust_library_of_a_document_is_what_the_generator_writes;
 #[path = "../a_server_program_is_generated_for_its_deployment.rs"]
 mod a_server_program_is_generated_for_its_deployment;
 #[path = "../a_swift_integration_exemption_still_holds.rs"]
