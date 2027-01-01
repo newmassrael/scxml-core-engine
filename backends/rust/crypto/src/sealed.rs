@@ -21,7 +21,8 @@
 //! present of D5 (`OutboundCredentialStore`), each kept under the entry of its name, the changelogs
 //! of published values of ADR 0152 (`ValueStore`), whose rows are kept under the entries of their
 //! keys with a digest the wrapped store compares, and the subscriptions to them
-//! (`SubscriptionStore`), whose sessions and viewers are kept as entries.
+//! (`SubscriptionStore`), whose sessions and viewers are kept as entries, and the blobs of ADR 0153
+//! (`BlobStore`), each chunk sealed for its place and the address kept as an entry.
 //!
 //! - **Every value is a sealed record** ([`seal_record`]): `SCE-SEALED-1`, the id of the key that
 //!   sealed it, a 192-bit random nonce and the XChaCha20-Poly1305 ciphertext with its tag. The
@@ -41,14 +42,14 @@
 //!   [`Sealed::reseal_audit`], [`Sealed::reseal_journal`], [`Sealed::reseal_members`],
 //!   [`Sealed::reseal_queues`], [`Sealed::reseal_requests`],
 //!   [`Sealed::reseal_outbound_credentials`], [`Sealed::reseal_changelogs`],
-//!   [`Sealed::reseal_subscriptions`]) writes the rows sealed under any other key again through the
-//!   store's ordinary write: a session's versioned and fenced put, under a lease the pass takes; a
-//!   pin's, a token's, a value's, an outbox envelope's, a note's, an audit entry's, a checkpoint
-//!   signature's, a journal entry's, a queued envelope's, a kept request's, a credential's
-//!   secrets', a published row's, a subscription's or a person's replacement from the bytes it
-//!   read, every other column kept, an audit row's chain, a credential's generation and a published
-//!   row's version included. Once every pass leaves nothing, a retired key opens nothing and may be
-//!   destroyed.
+//!   [`Sealed::reseal_subscriptions`], [`Sealed::reseal_blobs`]) writes the rows sealed under any
+//!   other key again through the store's ordinary write: a session's versioned and fenced put, under
+//!   a lease the pass takes; a pin's, a token's, a value's, an outbox envelope's, a note's, an audit
+//!   entry's, a checkpoint signature's, a journal entry's, a queued envelope's, a kept request's, a
+//!   credential's secrets', a published row's, a subscription's, a blob's, a chunk's, the grant of a
+//!   blob's or a person's replacement from the bytes it read, every other column kept, an audit
+//!   row's chain, a credential's generation and a published row's version included. Once every pass
+//!   leaves nothing, a retired key opens nothing and may be destroyed.
 //! - **The keys** ([`SealingKeys`]) are keys of a key ring ([`Keyring`]) kept in the store's own key
 //!   store, wrapped under the key-encryption key the program holds apart from the store: the index
 //!   key [`INDEX_KEY_ID`], the sealing keys `sealing:<hex>` and the digest key of each,
@@ -82,6 +83,7 @@ use crate::mac::{hmac_sha256, TAG_BYTES as DIGEST_BYTES};
 use crate::random::{RandomSource, SystemRandom};
 
 mod audit;
+mod blobs;
 mod credentials;
 mod exchanges;
 mod journal;
@@ -97,6 +99,7 @@ mod tables;
 mod values;
 
 pub use audit::{STORE_AUDIT_CHECKPOINTS, STORE_AUDIT_ROWS};
+pub use blobs::{STORE_BLOBS, STORE_BLOB_CHUNKS, STORE_BLOB_DIGESTS, STORE_BLOB_GRANTS};
 pub use exchanges::STORE_EXCHANGE_REQUESTS;
 pub use journal::STORE_JOURNAL;
 pub use kv::STORE_KV_VALUES;

@@ -64,6 +64,17 @@ fn place_of(holder: Holder<'_>, handle: &str) -> GrantPlace {
 }
 
 impl BlobRecords {
+    /// The row of `grant`, kept at `place`.
+    fn row(&self, place: &GrantPlace, grant: &Given) -> Option<GrantRow> {
+        self.blobs.get(&grant.blob).map(|blob| GrantRow {
+            place: place.clone(),
+            address: blob.address,
+            until_ms: grant.until_ms,
+            by: grant.by.clone(),
+            sealed: grant.sealed.clone(),
+        })
+    }
+
     /// The places of the chunks kept under `chunks`, at most `limit` of them.
     fn places(&self, chunks: u64, limit: usize) -> Vec<ChunkPlace> {
         let all = ChunkPlace { chunks, index: 0 }..=ChunkPlace {
@@ -462,17 +473,15 @@ impl BlobStore for MemoryStore {
         Ok(blobs
             .grants
             .range::<GrantPlace, _>((from, Bound::Unbounded))
-            .filter_map(|(place, grant)| {
-                blobs.blobs.get(&grant.blob).map(|blob| GrantRow {
-                    place: place.clone(),
-                    address: blob.address,
-                    until_ms: grant.until_ms,
-                    by: grant.by.clone(),
-                    sealed: grant.sealed.clone(),
-                })
-            })
+            .filter_map(|(place, grant)| blobs.row(place, grant))
             .take(limit)
             .collect())
+    }
+
+    fn blob_grant(&self, place: &GrantPlace) -> Result<Option<GrantRow>, Failure> {
+        let blobs = &self.records().blobs;
+        let grant = blobs.grants.get(place);
+        Ok(grant.and_then(|grant| blobs.row(place, grant)))
     }
 
     fn reseal_blob_grant(

@@ -21,6 +21,7 @@ use sce_rust_crypto::sealed::{
 };
 use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_session_store::audit_conformance::{self, AuditHarness};
+use sce_rust_session_store::blob_conformance::{self, BlobHarness};
 use sce_rust_session_store::conformance::{self, Harness};
 use sce_rust_session_store::credential_conformance::{self, CredentialHarness};
 use sce_rust_session_store::exchange_conformance::{self, ExchangeHarness};
@@ -511,6 +512,22 @@ impl SubscriptionHarness for SealedOnSqlite {
     }
 }
 
+impl BlobHarness for SealedInMemory {
+    type Store = Sealed<MemoryStore>;
+
+    fn handle(&self) -> Sealed<MemoryStore> {
+        Sealed::new(self.sessions.clone(), first_keys())
+    }
+}
+
+impl BlobHarness for SealedOnSqlite {
+    type Store = Sealed<SqliteStore>;
+
+    fn handle(&self) -> Sealed<SqliteStore> {
+        self.sealed()
+    }
+}
+
 /// A test per function of a kit, each on a store of its own the harness `$made` makes.
 macro_rules! kit {
     ($kit:ident, $made:ident, [$($case:ident),* $(,)?]) => {
@@ -521,6 +538,50 @@ macro_rules! kit {
             }
         )*
     };
+}
+
+mod blobs_in_memory {
+    use super::blob_conformance;
+    kit!(
+        blob_conformance,
+        in_memory,
+        [
+            an_upload_is_found_by_nobody_until_one_write_makes_it_a_blob,
+            an_upload_past_its_lease_keeps_nothing_and_is_swept,
+            a_finish_over_a_kept_blob_gives_that_one,
+            a_finish_over_a_corrupt_blob_gives_it_the_uploads_chunks,
+            a_blob_is_kept_while_any_holder_has_it_and_collected_after_the_last,
+            an_upload_of_a_blob_that_is_being_swept_is_another_blob,
+            changes_of_grants_are_one_write,
+            a_grant_is_its_holders_alone,
+            a_leased_grant_ends_by_itself_and_is_renewed_by_giving_it_again,
+            a_holder_is_charged_whole_for_what_it_holds,
+            a_row_is_sealed_again_only_from_what_it_holds,
+            every_step_is_kept_by_another_handle,
+        ]
+    );
+}
+
+mod blobs_on_sqlite {
+    use super::blob_conformance;
+    kit!(
+        blob_conformance,
+        on_sqlite,
+        [
+            an_upload_is_found_by_nobody_until_one_write_makes_it_a_blob,
+            an_upload_past_its_lease_keeps_nothing_and_is_swept,
+            a_finish_over_a_kept_blob_gives_that_one,
+            a_finish_over_a_corrupt_blob_gives_it_the_uploads_chunks,
+            a_blob_is_kept_while_any_holder_has_it_and_collected_after_the_last,
+            an_upload_of_a_blob_that_is_being_swept_is_another_blob,
+            changes_of_grants_are_one_write,
+            a_grant_is_its_holders_alone,
+            a_leased_grant_ends_by_itself_and_is_renewed_by_giving_it_again,
+            a_holder_is_charged_whole_for_what_it_holds,
+            a_row_is_sealed_again_only_from_what_it_holds,
+            every_step_is_kept_by_another_handle,
+        ]
+    );
 }
 
 mod sessions_in_memory {

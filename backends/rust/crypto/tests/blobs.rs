@@ -15,14 +15,15 @@ use sce_rust_crypto::blobs::{
 };
 use sce_rust_crypto::keyring::Keyring;
 use sce_rust_crypto::random::{ScriptedRandom, SystemRandom};
+use sce_rust_crypto::sealed::{Resealed, Sealed, SealingKey, SealingKeys};
 use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_session_store::blob::{
-    Chunk, ChunkDigest, ChunkPlace, Finishing, GrantChange, GrantPlace, GrantRow, Holder,
+    Chunk, ChunkDigest, ChunkPlace, Finishing, Grant, GrantChange, GrantPlace, GrantRow, Holder,
     HolderKind, CHUNK_BYTES, MAX_BYTES,
 };
 use sce_rust_session_store::{
-    Address, BlobForm, BlobRow, BlobStore, BlobUsage, Failure, HeldBlob, MemoryKeys, MemoryStore,
-    SqliteStore,
+    Actor, Address, BlobForm, BlobRow, BlobStore, BlobUsage, Failure, HeldBlob, MemoryKeys,
+    MemoryStore, SqliteStore,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -57,6 +58,15 @@ impl Scratch {
 
     fn database(&self) -> PathBuf {
         self.0.join("blobs.db")
+    }
+
+    /// Every byte of every file in the directory: the database, its log and its index.
+    fn every_byte(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for entry in std::fs::read_dir(&self.0).expect("the scratch directory") {
+            bytes.extend(std::fs::read(entry.expect("an entry").path()).expect("a file"));
+        }
+        bytes
     }
 }
 
@@ -233,6 +243,10 @@ impl BlobStore for Watched {
         self.inner.blob_grants_after(after, limit)
     }
 
+    fn blob_grant(&self, place: &GrantPlace) -> Result<Option<GrantRow>, Failure> {
+        self.inner.blob_grant(place)
+    }
+
     fn reseal_blob_grant(
         &self,
         place: &GrantPlace,
@@ -269,12 +283,50 @@ impl Bench for Plain {
     }
 }
 
+/// The id and the key of the sealing key every sealed store begins with.
+const SEALING: (&str, [u8; 32]) = ("sealing:01", [0x31; 32]);
+
+/// The keys of a store that seals under the first of `held`, each with a digest key of its own.
+fn sealing_keys(held: &[(&str, [u8; 32])]) -> SealingKeys {
+    SealingKeys::new(
+        [0x30; 32],
+        held[0].0,
+        held.iter()
+            .map(|(id, key)| (id.to_string(), SealingKey::new(*key, key.map(|byte| !byte)))),
+    )
+    .expect("the active key is one of the keys held")
+}
+
+/// Blobs in a store that seals what it keeps: the medium is under the seal, and what a test changes
+/// there is the records.
+struct UnderSeal(Medium);
+
+impl UnderSeal {
+    /// The store as a process given `keys` has it.
+    fn given(&self, keys: SealingKeys) -> Blobs<Sealed<Watched>> {
+        let sealed = Sealed::new(self.0.open(), keys);
+        Blobs::new(sealed, HandleKey::new([1; 32]), LEASES)
+    }
+}
+
+impl Bench for UnderSeal {
+    type Store = Sealed<Watched>;
+
+    fn blobs(&self) -> Blobs<Sealed<Watched>> {
+        self.given(sealing_keys(&[SEALING]))
+    }
+
+    fn medium(blobs: &Blobs<Sealed<Watched>>) -> &Watched {
+        blobs.store().inner()
+    }
+}
+
 /// Run each of the tests over every kind of store.
 macro_rules! on_each_store {
     ($($test:ident),+ $(,)?) => {
         $(
             mod $test {
-                use super::{Medium, Plain};
+                use super::{Medium, Plain, UnderSeal};
 
                 #[test]
                 fn in_memory() {
@@ -284,6 +336,16 @@ macro_rules! on_each_store {
                 #[test]
                 fn in_a_file() {
                     super::$test(&Plain(Medium::in_a_file()));
+                }
+
+                #[test]
+                fn sealed_in_memory() {
+                    super::$test(&UnderSeal(Medium::in_memory()));
+                }
+
+                #[test]
+                fn sealed_in_a_file() {
+                    super::$test(&UnderSeal(Medium::in_a_file()));
                 }
             }
         )+
@@ -512,13 +574,24 @@ fn a_changed_byte_is_never_handed_on<B: Bench>(bench: &B) {
 fn a_blob_that_lost_a_chunk_is_corrupt<B: Bench>(bench: &B) {
     let blobs = bench.blobs();
     let medium = B::medium(&blobs);
-    let damages: [fn(&Watched, u64); 4] = [
+    let damages: [fn(&Watched, u64); 6] = [
         |medium, chunks| medium.lose(place(chunks, 2)),
         |medium, chunks| medium.lose(place(chunks, 0)),
         // Cut short at a chunk that says it is the last.
         |medium, chunks| {
             medium.lose(place(chunks, 2));
             medium.change(place(chunks, 1), |chunk| chunk.last = true);
+        },
+        // The first in the place of the second too.
+        |medium, chunks| {
+            let first = medium.chunk(place(chunks, 0)).expect("a read");
+            medium.change(place(chunks, 1), |chunk| *chunk = first.expect("a chunk"));
+        },
+        // The last of another blob in the place of its own.
+        |medium, chunks| {
+            let other = medium.places()[2];
+            let last = medium.chunk(other).expect("a read").expect("a chunk");
+            medium.change(place(chunks, 2), |chunk| *chunk = last);
         },
         // The first two in each other's places.
         |medium, chunks| {
@@ -530,6 +603,7 @@ fn a_blob_that_lost_a_chunk_is_corrupt<B: Bench>(bench: &B) {
             medium.change(place(chunks, 1), |chunk| *chunk = first);
         },
     ];
+    put(&blobs, BOB, &stream(29, THREE_CHUNKS), 0);
     for (seed, damage) in (30..).zip(damages) {
         let bytes = stream(seed, THREE_CHUNKS);
         let handle = put(&blobs, ALICE, &bytes, 0).handle;
@@ -784,10 +858,10 @@ fn a_gibibyte_passes_through_one_chunk() {
 }
 
 /// D3: one holder and one address give one handle for the life of the store: in a process started
-/// again over its key store, and though the operator retires the key. Red if the key is drawn
-/// again, or read as one that makes something new.
+/// again over its key store, after the sealing keys are rotated, and though the operator retires the
+/// key. Red if the key is drawn again, or read as one that makes something new.
 #[test]
-fn a_handle_is_the_same_after_a_restart() {
+fn a_handle_is_the_same_after_a_restart_and_a_rotation() {
     let keys = MemoryKeys::new();
     let kek = || KeyEncryptionKey::new([9; 32]);
     let ring = || Keyring::new(Box::new(keys.clone()), Box::new(kek()));
@@ -804,6 +878,203 @@ fn a_handle_is_the_same_after_a_restart() {
         first,
         HandleKey::new([7; 32]).handle(ALICE, &digest(b"a file"))
     );
+    let sealing = |keyring: &Keyring| {
+        SealingKeys::from_keyring(keyring, 0, &mut SystemRandom).expect("the sealing keys")
+    };
+    let before = sealing(&ring());
+    SealingKeys::rotate(&ring(), 1, &mut SystemRandom).expect("a rotation");
+    assert_ne!(sealing(&ring()).active(), before.active());
+    assert_eq!(handle(&ring()), first);
     assert!(ring().retire(HANDLE_KEY_ID).expect("a retirement"));
     assert_eq!(handle(&ring()), first);
+}
+
+/// D3: a grant a writer of the medium makes name another blob is none, since its handle was made for
+/// the one it was given of. Red if a reader follows the grant alone.
+#[test]
+fn a_grant_changed_to_name_another_blob_is_none() {
+    let blobs = Plain(Medium::in_memory()).blobs();
+    let mine = put(&blobs, ALICE, b"mine", 0);
+    let other = put(&blobs, BOB, b"another's", 0);
+    assert!(blobs
+        .store()
+        .change_grants(&[GrantChange::Give {
+            address: &other.sha256,
+            grant: Grant {
+                holder: ALICE,
+                handle: &mine.handle,
+                until_ms: None,
+                by: None,
+                sealed: &[],
+            },
+        }])
+        .expect("the change"));
+    for asked in [
+        blobs.reference(ALICE, &mine.handle, 0).err(),
+        blobs.open(ALICE, &mine.handle, 0).err(),
+    ] {
+        assert!(matches!(asked, Some(BlobError::Unknown)));
+    }
+}
+
+/// D8: a file read without the keys holds neither a blob's address, a chunk's digest or the root in
+/// the clear, in bytes or in text, nor any of the bytes, nor who holds it by what handle or for whom
+/// it was given. Red if a column is given as it came. The same search of a file
+/// in the clear finds each of them as it is kept there.
+#[test]
+fn a_sealed_store_shows_no_digest() {
+    let bytes = stream(50, THREE_CHUNKS);
+    let holder = Holder {
+        kind: HolderKind::Client,
+        id: "phone/of-a-person",
+    };
+    let by = Actor {
+        instance: "the-instance-of-a-person",
+        issuer: "https://id.example/issuer",
+        subject: "the-subject-of-a-person",
+        proved_ms: 5,
+        method: "the-method-of-a-proof",
+    };
+    let shown = |medium: &Medium, blobs: &dyn Fn() -> String| {
+        let handle = blobs();
+        let Medium::File(scratch) = medium else {
+            panic!("a store in a file");
+        };
+        let kept = scratch.every_byte();
+        let digests = [
+            digest(&bytes),
+            digest(&bytes[..CHUNK_BYTES]),
+            digest(&bytes[2 * CHUNK_BYTES..]),
+        ];
+        let mut secrets: Vec<Vec<u8>> = Vec::new();
+        for digest in digests {
+            secrets.push(digest.to_vec());
+            secrets.push(sce_rust_crypto::hex(&digest).into_bytes());
+        }
+        secrets.push(bytes[100..132].to_vec());
+        for text in [
+            holder.id,
+            &handle,
+            by.instance,
+            by.issuer,
+            by.subject,
+            by.method,
+        ] {
+            secrets.push(text.as_bytes().to_vec());
+        }
+        secrets
+            .iter()
+            .map(|secret| kept.windows(secret.len()).any(|at| at == secret.as_slice()))
+            .collect::<Vec<bool>>()
+    };
+    fn given<S: BlobStore>(
+        blobs: &Blobs<S>,
+        holder: Holder<'_>,
+        by: Actor<'_>,
+        bytes: &[u8],
+    ) -> String {
+        let mut upload = blobs.upload(holder, MAX_BYTES, 0).expect("an upload");
+        upload.write(bytes, 0).expect("a write");
+        let finished = upload.finish(Declared::default(), Some(by), 0);
+        finished.expect("the finish").handle
+    }
+    let sealed = UnderSeal(Medium::in_a_file());
+    assert_eq!(
+        shown(&sealed.0, &|| given(&sealed.blobs(), holder, by, &bytes)),
+        [false; 13]
+    );
+    let clear = Plain(Medium::in_a_file());
+    // The three digests are kept as bytes and not as text.
+    let mut found = [true; 13];
+    for text in [1, 3, 5] {
+        found[text] = false;
+    }
+    assert_eq!(
+        shown(&clear.0, &|| given(&clear.blobs(), holder, by, &bytes)),
+        found
+    );
+}
+
+/// D8: a re-seal pass writes the blob's row, both records of each chunk and the grants again under
+/// the active key, an upload's in progress among them, after which the key before opens nothing and
+/// is not needed; what does not open is counted and left. A store that does not hold a row's key
+/// fails and takes nothing for corrupt. Red if a record is left out of the pass.
+#[test]
+fn a_reseal_pass_moves_every_blob_to_the_active_key() {
+    const NEXT: (&str, [u8; 32]) = ("sealing:02", [0x32; 32]);
+    for medium in [Medium::in_memory(), Medium::in_a_file()] {
+        let bench = UnderSeal(medium);
+        let bytes = stream(51, THREE_CHUNKS);
+        let first = bench.blobs();
+        let handle = put(&first, ALICE, &bytes, 0).handle;
+        let mut staged = first.upload(BOB, MAX_BYTES, 0).expect("an upload");
+        staged.write(&bytes, 0).expect("a write");
+
+        let after = || bench.given(sealing_keys(&[NEXT]));
+        for asked in [
+            after().open(ALICE, &handle, 0).err(),
+            after().reference(ALICE, &handle, 0).err(),
+        ] {
+            assert!(matches!(asked, Some(BlobError::Store(_))), "{asked:?}");
+        }
+        let both = bench.given(sealing_keys(&[NEXT, SEALING]));
+        assert_eq!(read(&both, ALICE, &handle).expect("a read"), bytes);
+        let pass = || both.store().reseal_blobs().expect("a pass");
+        let resealed = Resealed {
+            // The blob, its three chunks, the two of the upload, and the grant.
+            resealed: 7,
+            ..Resealed::default()
+        };
+        assert_eq!(pass(), resealed);
+        assert_eq!(pass(), Resealed::default());
+        assert_eq!(read(&after(), ALICE, &handle).expect("a read"), bytes);
+
+        let chunks = only_chunks(UnderSeal::medium(&both));
+        UnderSeal::medium(&both).change(place(chunks, 0), |chunk| chunk.bytes[90] ^= 1);
+        assert_eq!(
+            pass(),
+            Resealed::default(),
+            "a current record is not opened"
+        );
+        let back = bench.given(sealing_keys(&[SEALING, NEXT]));
+        assert_eq!(
+            back.store().reseal_blobs().expect("a pass back"),
+            Resealed {
+                resealed: 6,
+                left: 0,
+                refused: 1,
+            }
+        );
+    }
+}
+
+/// D5, D8: a blob whose own row does not open is corrupt, by every way it is asked for, and an upload
+/// of its bytes writes the row again. Red if it is answered as a failure of the store, which nothing
+/// repairs.
+#[test]
+fn a_sealed_row_that_was_changed_is_repaired_as_a_chunk_is() {
+    let bench = UnderSeal(Medium::in_memory());
+    let blobs = bench.blobs();
+    let medium = UnderSeal::medium(&blobs);
+    let bytes = stream(52, CHUNK_BYTES + 1);
+    let handle = put(&blobs, ALICE, &bytes, 0).handle;
+    let row = medium.blobs_after(None, 1).expect("the blobs").remove(0);
+    let root = BlobForm::Clear {
+        chunk_bytes: CHUNK_BYTES as u32,
+        root: [0; 32],
+    };
+    for changed in [BlobForm::Sealed(b"no record".to_vec()), root] {
+        let row = medium.blobs_after(None, 1).expect("the blobs").remove(0);
+        assert!(medium
+            .reseal_blob(row.blob, &row.form, &changed)
+            .expect("the change"));
+        let asked = blobs.reference(ALICE, &handle, 0);
+        assert!(matches!(asked, Err(BlobError::Corrupt)));
+        let opened = blobs.open(ALICE, &handle, 0);
+        assert!(matches!(opened, Err(BlobError::Corrupt)));
+        put(&blobs, BOB, &bytes, 0);
+        assert_eq!(read(&blobs, ALICE, &handle).expect("a read"), bytes);
+    }
+    let now = medium.blobs_after(None, 1).expect("the blobs").remove(0);
+    assert_eq!(now.blob, row.blob, "the blob it was, by its number");
 }

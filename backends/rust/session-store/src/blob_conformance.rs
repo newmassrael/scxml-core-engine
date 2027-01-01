@@ -689,8 +689,16 @@ pub fn a_row_is_sealed_again_only_from_what_it_holds(harness: &impl BlobHarness)
             store.blob_grants_after(after.as_ref(), 1).expect("a page"),
             std::slice::from_ref(row)
         );
+        let found = store.blob_grant(&row.place).expect("a read");
+        assert_eq!(found.as_ref(), Some(row));
         after = Some(row.place.clone());
     }
+    let none = GrantPlace {
+        kind: ALICE.kind,
+        holder: ROOM.id.to_string(),
+        handle: "r".to_string(),
+    };
+    assert_eq!(store.blob_grant(&none).expect("a read"), None);
     assert_eq!(grants.len(), 3);
     let of_room = grants
         .iter()

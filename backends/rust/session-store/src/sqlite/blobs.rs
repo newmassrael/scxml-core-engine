@@ -116,6 +116,55 @@ type GrantColumns = (
     Vec<u8>,
 );
 
+/// The grants, in the columns [`GrantColumns`] names.
+const GRANT_ROWS: &str = "SELECT kind, holder, handle, address, until_ms, actor_instance, \
+     actor_issuer, actor_subject, actor_proved_ms, actor_method, blob_grants.sealed \
+     FROM blob_grants JOIN blobs ON blobs.blob = blob_grants.blob";
+
+/// What names a grant, as its three columns hold it.
+fn place_columns(place: &GrantPlace) -> (u64, &str, &str) {
+    (place.kind.number(), &place.holder, &place.handle)
+}
+
+fn grant_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<GrantColumns> {
+    let instance: Option<String> = row.get(5)?;
+    let by = instance
+        .map(|instance| {
+            Ok::<_, rusqlite::Error>(ActorName {
+                instance,
+                person: Person {
+                    issuer: row.get(6)?,
+                    subject: row.get(7)?,
+                    proved_ms: row.get(8)?,
+                    method: row.get(9)?,
+                },
+            })
+        })
+        .transpose()?;
+    Ok((
+        (row.get(0)?, row.get(1)?, row.get(2)?),
+        row.get(3)?,
+        row.get(4)?,
+        by,
+        row.get(10)?,
+    ))
+}
+
+fn grant_row(columns: GrantColumns) -> Result<GrantRow, Failure> {
+    let ((kind, holder, handle), address, until_ms, by, sealed) = columns;
+    Ok(GrantRow {
+        place: GrantPlace {
+            kind: kind_of(kind)?,
+            holder,
+            handle,
+        },
+        address: address_of(address)?,
+        until_ms,
+        by,
+        sealed,
+    })
+}
+
 /// The columns [`BlobColumns`] names, read in the order `blob, address, size, chunks, chunk_bytes,
 /// root, sealed`.
 fn blob_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<BlobColumns> {
@@ -727,61 +776,27 @@ impl BlobStore for SqliteStore {
     ) -> Result<Vec<GrantRow>, Failure> {
         let connection = self.reading()?;
         // No holder is before the empty name of the first kind, and no handle is empty.
-        let (kind, holder, handle) = after.map_or((0, "", ""), |place| {
-            (
-                place.kind.number(),
-                place.holder.as_str(),
-                place.handle.as_str(),
-            )
-        });
+        let (kind, holder, handle) = after.map_or((0, "", ""), place_columns);
         let rows = connection
-            .prepare_cached(
-                "SELECT kind, holder, handle, address, until_ms, actor_instance, actor_issuer, \
-                 actor_subject, actor_proved_ms, actor_method, blob_grants.sealed \
-                 FROM blob_grants JOIN blobs ON blobs.blob = blob_grants.blob \
-                 WHERE kind >= ?1 AND (kind > ?1 OR holder > ?2 \
+            .prepare_cached(&format!(
+                "{GRANT_ROWS} WHERE kind >= ?1 AND (kind > ?1 OR holder > ?2 \
                      OR (holder = ?2 AND handle > ?3)) \
-                 ORDER BY kind, holder, handle LIMIT ?4",
-            )?
-            .query_map((kind, holder, handle, at_most(limit)), |row| {
-                let instance: Option<String> = row.get(5)?;
-                let by = instance
-                    .map(|instance| {
-                        Ok::<_, rusqlite::Error>(ActorName {
-                            instance,
-                            person: Person {
-                                issuer: row.get(6)?,
-                                subject: row.get(7)?,
-                                proved_ms: row.get(8)?,
-                                method: row.get(9)?,
-                            },
-                        })
-                    })
-                    .transpose()?;
-                Ok((
-                    (row.get(0)?, row.get(1)?, row.get(2)?),
-                    row.get(3)?,
-                    row.get(4)?,
-                    by,
-                    row.get(10)?,
-                ))
-            })?
+                 ORDER BY kind, holder, handle LIMIT ?4"
+            ))?
+            .query_map((kind, holder, handle, at_most(limit)), grant_columns)?
             .collect::<rusqlite::Result<Vec<GrantColumns>>>()?;
-        rows.into_iter()
-            .map(|((kind, holder, handle), address, until_ms, by, sealed)| {
-                Ok(GrantRow {
-                    place: GrantPlace {
-                        kind: kind_of(kind)?,
-                        holder,
-                        handle,
-                    },
-                    address: address_of(address)?,
-                    until_ms,
-                    by,
-                    sealed,
-                })
-            })
-            .collect()
+        rows.into_iter().map(grant_row).collect()
+    }
+
+    fn blob_grant(&self, place: &GrantPlace) -> Result<Option<GrantRow>, Failure> {
+        let connection = self.reading()?;
+        let row = connection
+            .prepare_cached(&format!(
+                "{GRANT_ROWS} WHERE kind = ?1 AND holder = ?2 AND handle = ?3"
+            ))?
+            .query_row(place_columns(place), grant_columns)
+            .optional()?;
+        row.map(grant_row).transpose()
     }
 
     fn reseal_blob_grant(

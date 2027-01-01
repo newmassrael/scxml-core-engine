@@ -159,6 +159,12 @@ pub enum GrantChange<'a> {
 
 /// What a blob's row says of its chunks beside their number: in the clear, or as a store that
 /// seals what it keeps gives it.
+///
+/// A store that seals answers a row that is not what it wrote, which its record does not open for, by
+/// the record as it is kept: nothing of it can be read, and who reads the blob has it marked corrupt
+/// ([`BlobStore::mark_corrupt`]), so that an upload repairs it. It answers a chunk of which that is
+/// so as one that is not there, for the same end. A record sealed under a key it does not hold is a
+/// failure of the call and says nothing of the blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlobForm {
     Clear {
@@ -361,6 +367,9 @@ pub trait BlobStore: Send + Sync {
         after: Option<&GrantPlace>,
         limit: usize,
     ) -> Result<Vec<GrantRow>, Failure>;
+
+    /// The grant at `place`, whether or not it stands, or `None` when there is none.
+    fn blob_grant(&self, place: &GrantPlace) -> Result<Option<GrantRow>, Failure>;
 
     /// Replace what a sealing store gave beside the grant at `place` ([`Grant::sealed`]), every other
     /// column kept: `false`, and nothing written, unless it holds `held`.

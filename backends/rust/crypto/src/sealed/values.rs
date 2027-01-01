@@ -248,8 +248,8 @@ impl<S> Sealed<S> {
         self.keyed(&log.naming(&[key, bytes]))
     }
 
-    /// What a grant of the blob at `address` is kept under.
-    fn blob_entry(&self, address: &Address) -> Address {
+    /// What the blob at `address`, and each grant of it, is kept under.
+    pub(super) fn blob_entry(&self, address: &Address) -> Address {
         self.keyed(&encoded(address.len() + 11, |w| {
             put(write_array_head(w, 1));
             put(write_bytes(w, address));

@@ -40,7 +40,7 @@ use sce_forge_runtime::cbor::{
     read_array_len, read_bytes, read_int_within, read_text, read_uint, read_uint_upto, take_null,
     write_array_head, write_bytes, write_int, write_null, write_text, write_uint,
 };
-use sce_forge_runtime::codec::{CodecError, SceCursor};
+use sce_forge_runtime::codec::{CodecError, SceCursor, VecSink};
 use sce_rust_session_store::{
     Actor, ActorName, AsOf, AsOfCursor, AsOfError, AtPosition, Fact, FactData, Failure, Journal,
     JournalEntry, JournalPage, JournalStore, Observation, Observed, Person, Read, SessionStore,
@@ -151,14 +151,7 @@ fn payload(
             None => {}
         }
         match actor {
-            Some(actor) => {
-                put(write_array_head(w, 5));
-                put(write_text(w, actor.instance));
-                put(write_text(w, actor.issuer));
-                put(write_text(w, actor.subject));
-                put(write_uint(w, actor.proved_ms));
-                put(write_text(w, actor.method));
-            }
+            Some(actor) => write_actor(w, actor),
             None if items >= 9 => put(write_null(w)),
             None => {}
         }
@@ -176,8 +169,19 @@ fn payload(
     })
 }
 
-/// Who a fact was said for, as a payload holds it: `[instance, issuer, subject, proved_ms, method]`.
-fn actor_of(c: &mut SceCursor<'_>) -> Result<ActorName, CodecError> {
+/// Who a fact was said for, or a grant of a blob given, as a payload holds it:
+/// `[instance, issuer, subject, proved_ms, method]`.
+pub(super) fn write_actor(w: &mut VecSink<'_>, actor: Actor<'_>) {
+    put(write_array_head(w, 5));
+    put(write_text(w, actor.instance));
+    put(write_text(w, actor.issuer));
+    put(write_text(w, actor.subject));
+    put(write_uint(w, actor.proved_ms));
+    put(write_text(w, actor.method));
+}
+
+/// What [`write_actor`] wrote.
+pub(super) fn actor_of(c: &mut SceCursor<'_>) -> Result<ActorName, CodecError> {
     if read_array_len(c)? != 5 {
         return Err(CodecError::CborWrongLength);
     }

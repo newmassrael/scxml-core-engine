@@ -99,6 +99,11 @@ the store named in the second column with the row's entry:
 | Keys of the rows of a published value (`ValueStore`, ADR 0152 D2) | `value_keys` | the CBOR array `[machine: text, session: text, value: text, viewer: text, entry: bytes]` of the changelog's names, its session and its viewer as their entries, and the row's entry | `[key: bytes, sealed: bytes]`, `sealed` what the write gave beside the key, empty unless its writer is itself a sealing store | the names of the machine and of the value, the session's entry and the viewer's, the generation, the floor and the version; for a removal's marker, which keeps this record alone, the moment of the removal |
 | Values of those rows (`ValueStore`, ADR 0152 D2) | `value_rows` | as the key's | `[bytes: bytes, blobs: [address: bytes, ...], sealed: bytes]` | the digest of the bytes and the entries of the addresses (section 2). The digest is the row's own, so the medium shows that a row was given a value it held before, and not that two rows hold one value; an address has one entry, which the grants of a blob are counted by, so the medium shows which rows name one blob, and not which |
 | Subscriptions to published values (`SubscriptionStore`, ADR 0152 D3) | `subscriptions` | the incarnation that made it and its number, each as an unsigned 64-bit big-endian integer | `[machine: text, key: text, value: text, viewer: text, sealed: bytes]` | the incarnation, the number, the names of the machine and of the value, the entries of the session's key and of the viewer |
+| Blobs (`BlobStore`, ADR 0153 D8) | `blobs` | the blob's entry (section 2), then its size and the number its chunks are kept under, each as an unsigned 64-bit big-endian integer | `[address: bytes, chunk length: uint, root: bytes]`, the root the Merkle root over the digests of its chunks; `[address: bytes, record: bytes]` for the row another sealing store gives | the blob's entry, its number, its size, the number its chunks are kept under, how many grants name it, and whether it is collected or corrupt |
+| The bytes of their chunks (`BlobStore`, ADR 0153 D8) | `blob_chunks` | the number the chunk is kept under, as an unsigned 64-bit big-endian integer, its index as one of 32 bits, and one byte, 1 for the last chunk and 0 for every other | the bytes of the chunk, at most 2^20 | the three parts of the entry, and so how many chunks a blob or an upload has |
+| The digests of their chunks (`BlobStore`, ADR 0153 D8) | `blob_digests` | as the chunk's | the SHA-256 of the chunk's bytes | as the chunk's |
+| Grants of blobs (`BlobStore`, ADR 0153 D3) | `blob_grants` | the CBOR array `[kind: uint, holder: text, handle: text, blob: bytes]`, the holder's id, the handle and the blob as their entries | `[address: bytes, holder: text, handle: text, actor, sealed: bytes]`, `actor` the person it was given for as a journal entry's is, or `null`, and `sealed` what the write gave beside it, empty unless its writer is itself a sealing store | the kind of the holder, the entries of its id, of the handle and of the blob, and the end of the grant's lease |
+| Uploads in progress (`BlobStore`, ADR 0153 D2) | none: no record | none | none | the upload's number, the kind of its holder and the entry of its id, the most bytes it may hold and the end of its lease; the chunks it wrote are records as a blob's are |
 
 A journal entry's position is given inside the transaction that writes it, so its record is made there. A store that
 holds no valid time cannot order by one: an answer as of a moment over a sealed journal opens every entry of the
@@ -107,6 +112,12 @@ stream at or below the position asked, for each page (`backends/rust/crypto/src/
 What a record of a published value's row opens to is held to the row it was read from: its key to the row's entry, its
 bytes to the digest and its addresses to their entries, and a subscription's names to those it is kept under. One that
 differs is refused as a record that does not open is.
+
+A blob's row, a chunk's bytes or a chunk's digest that does not open for its place is what the medium changed, and not a
+failure of the store: the blob is answered as corrupt until an upload of its bytes writes
+it again (ADR 0153, D5). The address is not known while the chunks of an upload are written, so a chunk is bound to the
+number it is kept under, which no other upload is ever given, and the blob's record binds that number to the address. A
+record that names a key the store does not hold is a failure, since another process may open it.
 
 A generation of a key is kept under the entry of its identity, naming the entry of its key. What the wrapped store
 keeps in the clear is what it compares or sets: a write's version and fence, the index of dues, a revocation, a key's
@@ -128,15 +139,19 @@ key-encryption key protects them. `SealingKeys::from_keyring` draws the index ke
 store's first use, and the digest key of every sealing key that has none, as one an earlier build made has; of the active sealing keys, the latest made seals what is written (the greatest id among two made
 at one moment).
 
+The key the handles of blobs are made under (ADR 0153, D3), `handle:blobs`, a MAC key of 32 bytes, is kept beside them
+whether or not the store seals, its row sealed as any other key's is. It is drawn at the store's first use and never
+rotated, since a handle made under another key is another handle.
+
 **Rotation.** `SealingKeys::rotate` makes a new sealing key with its digest key, and retires every other active one with
 the digest key of each; a retired key still opens what it sealed, and a retired digest key still counts it. A store given the new keys writes under the new one, and a **re-seal pass** of each contract
 writes every row sealed under any other key again through the store's ordinary write: a session's versioned and
 fenced put, under a lease the pass takes and gives back (a session another process holds is left for a later pass;
 `Sealed::reseal_sessions`); a pin's, a token's, a value's, an outbox envelope's, a note's, an audit entry's, a
-checkpoint signature's, a journal entry's, a queued envelope's, a person's, the secret for addresses', a published row's or a subscription's replacement from the
+checkpoint signature's, a journal entry's, a queued envelope's, a person's, the secret for addresses', a published row's, a subscription's, a blob's, a chunk's or a grant's replacement from the
 bytes it read, every other column kept, so a row another process changed in between is left (`reseal_credentials`,
 `reseal_values`, `reseal_outboxes`, `reseal_audit`, `reseal_journal`, `reseal_members`, `reseal_queues`,
-`reseal_changelogs`, `reseal_subscriptions`); a key's rewrap (`reseal_keys`). `reseal_sessions` and
+`reseal_changelogs`, `reseal_subscriptions`, `reseal_blobs`); a key's rewrap (`reseal_keys`). `reseal_sessions` and
 `reseal_changelogs` are of the machine the store's handle names, and are run for each. An audit row keeps its chain, which is over the entry the record holds and not over the record, so a
 re-sealed stream verifies as before. Once every pass leaves nothing and refuses nothing, no row names the retired
 key, and it may be destroyed with its digest key.

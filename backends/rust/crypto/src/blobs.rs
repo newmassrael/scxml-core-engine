@@ -290,15 +290,35 @@ impl<S: BlobStore> Blobs<S> {
         handle: &str,
         now_ms: u64,
     ) -> Result<Reference, BlobError> {
+        let held = self.held(holder, handle, now_ms)?;
+        let (size, sha256) = match held.form {
+            BlobForm::Clear { .. } => (held.size, held.address),
+            // The row itself is changed, so there is no name to answer.
+            BlobForm::Sealed(_) => {
+                let found = self.find(holder, handle, now_ms)?;
+                (found.size, found.address)
+            }
+        };
+        Ok(Reference {
+            handle: handle.to_string(),
+            size,
+            sha256,
+        })
+    }
+
+    /// The blob the grant of `holder` under `handle` names. A handle says of which blob it was made,
+    /// so a grant that was changed on the medium to name another is none.
+    fn held(&self, holder: Holder<'_>, handle: &str, now_ms: u64) -> Result<HeldBlob, BlobError> {
         let held = self
             .store
             .held_blob(holder, handle, now_ms)?
             .ok_or(BlobError::Unknown)?;
-        Ok(Reference {
-            handle: handle.to_string(),
-            size: held.size,
-            sha256: held.address,
-        })
+        match held.form {
+            BlobForm::Clear { .. } if self.handle(holder, &held.address) != handle => {
+                Err(BlobError::Unknown)
+            }
+            BlobForm::Clear { .. } | BlobForm::Sealed(_) => Ok(held),
+        }
     }
 
     /// Give `to` the blob `from` has under `handle`, and answer the reference that is the receiver's:
@@ -366,10 +386,7 @@ impl<S: BlobStore> Blobs<S> {
     fn find(&self, holder: Holder<'_>, handle: &str, now_ms: u64) -> Result<Found, BlobError> {
         let mut refused = None;
         loop {
-            let held = self
-                .store
-                .held_blob(holder, handle, now_ms)?
-                .ok_or(BlobError::Unknown)?;
+            let held = self.held(holder, handle, now_ms)?;
             if held.corrupt || refused == Some(held.chunks) {
                 return Err(BlobError::Corrupt);
             }
