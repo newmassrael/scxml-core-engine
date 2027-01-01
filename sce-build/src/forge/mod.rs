@@ -49,6 +49,7 @@ pub mod codec_failure;
 pub mod codec_format;
 pub mod codec_roles;
 pub mod codec_size;
+pub mod codec_table;
 // Which constructs of a codec each backend prints.
 pub mod codec_support;
 pub mod codec_totality;

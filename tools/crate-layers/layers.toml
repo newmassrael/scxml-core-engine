@@ -344,6 +344,7 @@ modules = [
     "forge::chain_scan",
     "forge::chain_tables",
     "forge::codec_failure",
+    "forge::codec_table",
     "forge::composed_lowering",
     "forge::content_line_codec",
     "forge::cross_plan",

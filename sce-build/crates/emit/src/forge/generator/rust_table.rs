@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The table of a Rust codec's value's layout (docs/adr/0180, D3): one row per
-//! field, in wire order, each saying where the field is in the value
-//! (`offset_of!`), how it is on the wire, what gates it, which number it keeps
-//! for the rows after it and what the encode derives into it. The rows are
-//! lowered from the codec's plan ([`EncodePlan`]), the one the printed form is
-//! printed from, so the two forms read and write the same frames.
+//! The table of a Rust codec's value's layout (docs/adr/0180, D3): the Rust
+//! spelling of the rows [`codec_table`] lowers, each saying where its field is
+//! in the value (`offset_of!`) besides how it is on the wire. What a codec's
+//! frames are is decided there (docs/adr/0242, D3).
 //!
 //! A variant is a row over the value's enum, each arm's body read by its own
 //! table at its offset in the enum ([`VariantOf`], docs/adr/0180, D4). A codec
@@ -27,21 +25,16 @@
 //! views and its lists as spans of the frame (docs/adr/0180, D2).
 
 use super::*;
-use crate::forge::codec_constraints::{flag_bits, DispatchBits, TagPartition, UseSite};
-use crate::forge::codec_roles::ElementId;
-use crate::forge::codec_totality::{magnitude_bits, RefusalKind};
-use crate::forge::encode_plan::{Absent, Derive, EncodePlan, Measured, NumberInto};
+use crate::forge::codec_table::{
+    self, Bits, Count, DerivedFrom, Form, TableTarget, TagSource, CALLER_TAG_MASK,
+};
+use crate::forge::codec_totality::RefusalKind;
+use crate::forge::encode_plan::EncodePlan;
+
+pub(crate) use crate::forge::codec_table::NotATable;
 
 /// Where a generated unit names the runtime's tables.
 pub(super) const RUNTIME_TABLE: &str = "::sce_forge_runtime::table";
-
-/// The most numbers a table keeps for the rows after the one that reads them:
-/// the runtime's `KEPT_NUMBERS`.
-const KEPT_NUMBERS: usize = 16;
-
-/// Why a codec's value states no layout, said as the generated unit says it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NotATable(pub(crate) String);
 
 /// A field of a codec's value, the type its row's form writes at its offset.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,56 +119,6 @@ pub(crate) struct ViewStated<'t> {
     /// The type of each field as the view's declaration names it, by the
     /// field's name, an `Option` where it is gated.
     pub(crate) declared: &'t dyn Fn(&str) -> Option<String>,
-}
-
-/// What a row of a field reads, before the field's gate, keep and derivations.
-enum RowRead {
-    /// A number of `bytes` bytes in `order`, held as a value of `scalar`.
-    Fixed {
-        bytes: u32,
-        order: &'static str,
-        signed: bool,
-        scalar: String,
-    },
-    /// A ZInt of `bits`, held as a value of `scalar`.
-    ZInt { bits: u32, scalar: String },
-    /// A QUIC variable-length integer of `bits`, held as a value of `scalar`
-    /// (docs/adr/0198).
-    QuicVarint { bits: u32, scalar: String },
-    /// A byte string or a text, `held` as the profile states it.
-    String {
-        text: bool,
-        bound: String,
-        held: String,
-    },
-    /// A byte string a sender lends as a run of slices, which the parts
-    /// hold it as (docs/adr/0180, D5), or a text the parts hold as the run of
-    /// the pieces a sender gathers it from, laid out as that run of bytes
-    /// (docs/adr/0180, amendment of 2026-12-17).
-    Run { bound: String },
-    /// The body of a codec, of the table `table`, read within the length its
-    /// count says where it has one.
-    Nested { table: String },
-    /// A list of the entries of the table `entry`, `held` as the profile
-    /// states it.
-    List {
-        entry: String,
-        bound: String,
-        held: String,
-    },
-    /// A chain of the entries of the table `entry`, `held` as the profile
-    /// states it, scanned by the constant `scan` the template prints from
-    /// `rule`, judged by the constant `admit` where the read judges what it
-    /// admits, and keeping the entries of known identities at the places the
-    /// constant `kept` names where the view keeps any (docs/adr/0180, D6).
-    Chain {
-        entry: String,
-        held: String,
-        scan: String,
-        admit: Option<String>,
-        kept: Option<String>,
-        rule: serde_json::Value,
-    },
 }
 
 /// The table of the Rust value of the positional codec `m`, whose imports are
@@ -269,6 +212,64 @@ pub(crate) fn why_not_a_table(m: &CodecModel, imports: &[ImportContext]) -> Opti
     .err()
 }
 
+/// The names of the Rust value a table states, as its lowering asks them.
+struct RustTarget<'a, 't> {
+    m: &'a CodecModel,
+    imports: &'a [ImportContext],
+    held: &'a dyn Fn(&str) -> bool,
+    stated: &'a TypeStated<'t>,
+    l: &'a LangCtx,
+    /// The plan whose roles the owned type's fields are typed by, made when a
+    /// field is first asked for.
+    plan: Option<EncodePlan<'a>>,
+    /// The type of each field's place where the field is present, by the
+    /// field, empty for one the value holds no place for.
+    inners: Vec<String>,
+}
+
+impl TableTarget for RustTarget<'_, '_> {
+    fn type_name(&self, ty: &SceType) -> String {
+        self.l.type_name(ty).into_owned()
+    }
+
+    fn laid_out(&self, alias: &str) -> bool {
+        (self.held)(alias)
+    }
+
+    fn place(&mut self, _at: usize, f: &CodecField) -> Result<bool, NotATable> {
+        let (m, imports) = (self.m, self.imports);
+        let id = self.l.codec_field_id(&f.id);
+        let declared = match self.stated {
+            TypeStated::Owned => {
+                let plan = self.plan.get_or_insert_with(|| EncodePlan::of(m, imports));
+                Some(
+                    rust_owned_field_keys(f, m, &plan.roles, imports, self.l, false, None)
+                        .map_err(|e| {
+                            NotATable(format!("the field `{}` has no owned type: {e}", f.id))
+                        })?
+                        .0,
+                )
+            }
+            TypeStated::View(view) => Some(
+                (view.declared)(&id)
+                    .ok_or_else(|| NotATable(format!("the view holds no field `{}`", f.id)))?,
+            ),
+            TypeStated::Parts(declared) => declared(&id),
+        };
+        let inner = match &declared {
+            Some(declared) if f.present_if.is_some() => declared
+                .strip_prefix("Option<")
+                .and_then(|held| held.strip_suffix('>'))
+                .unwrap_or(declared)
+                .to_string(),
+            Some(declared) => declared.clone(),
+            None => String::new(),
+        };
+        self.inners.push(inner);
+        Ok(declared.is_some())
+    }
+}
+
 /// [`lower`] of the type `stated`, a codec it holds, by its alias, read by
 /// its table where `held` says its value states its layout, and each chain of it
 /// by what `shares` names for it.
@@ -279,273 +280,222 @@ fn lower_with(
     stated: &TypeStated<'_>,
     shares: &SetShares<'_>,
 ) -> Result<Layout, NotATable> {
-    let no = |why: String| Err(NotATable(why));
-    if m.encoding != CodecEncoding::Positional {
-        return no("its encoding is not positional, and a table states a positional codec".into());
-    }
-    // docs/adr/0232: a table writes a value whose layout it states, and a
-    // consumer's own type states none, so a codec whose writer reads that
-    // value where it lies is printed.
-    if m.source.is_in_place() {
-        return no(
-            "it reads a consumer's value where it lies (sce:source=\"in-place\"), whose \
-             layout no table states"
-                .into(),
-        );
-    }
-    if !m.flag_inputs.is_empty() {
-        return no("its caller hands it flag inputs, which no table reads".into());
-    }
-    let plan = EncodePlan::of(m, imports);
-    if !plan.groups().is_empty() {
-        return no("a gate decides a group of its fields, which no table states".into());
-    }
     let l = LangCtx::new(crate::generator::Language::Rust, imports);
-    let index = |id: &str| m.fields.iter().position(|f| f.id == id);
-    // The fields whose number a later row reads: a gate's carrier, a count, a
-    // body's length. Each keeps it at a slot of the walker's frame.
-    let mut kept: Vec<usize> = Vec::new();
-    let mut reads: Vec<RowRead> = Vec::new();
-    let mut gates: Vec<Option<Vec<GateClause>>> = Vec::new();
-    let mut counts: Vec<Option<Counted>> = Vec::new();
-    let mut places: Vec<Option<Place>> = Vec::new();
-    let mut static_offset = Some(0u32);
-    let mut pads: Vec<u32> = Vec::new();
-    for (at, f) in m.fields.iter().enumerate() {
-        // A frame that lays its fields out by byte pads a fixed field to its
-        // offset past a byte no field holds, and its payload, the last field,
-        // to its offset where a field is aligned for DMA: the decode reads the
-        // padding past and the encode writes it as zeros (docs/adr/0095 §2).
-        let padded = m.positional_layout_is_valid()
-            && (matches!(f.bit_size, BitSize::Fixed { .. })
-                || (f.is_variable_length() && m.has_dma_aligned_fields()));
-        let pad = match static_offset {
-            Some(offset) if f.byte_offset == offset => 0,
-            Some(offset) if padded && f.byte_offset > offset => f.byte_offset - offset,
-            Some(_) => {
-                return no(format!(
-                    "the field `{}` is not at the byte after the field before it",
-                    f.id
-                ))
-            }
-            None => 0,
-        };
-        let gate = match &f.present_if {
-            Some(predicate) => Some(clauses(m, at, predicate)?),
-            None => None,
-        };
-        // The type of the field's place, or `None` where the parts do not
-        // hold the field: its row writes the number the encode derives.
-        let declared = match stated {
-            TypeStated::Owned => Some(
-                rust_owned_field_keys(f, m, &plan.roles, imports, &l, false, None)
-                    .map_err(|e| NotATable(format!("the field `{}` has no owned type: {e}", f.id)))?
-                    .0,
-            ),
-            TypeStated::View(view) => Some(
-                (view.declared)(&l.codec_field_id(&f.id))
-                    .ok_or_else(|| NotATable(format!("the view holds no field `{}`", f.id)))?,
-            ),
-            TypeStated::Parts(declared) => declared(&l.codec_field_id(&f.id)),
-        };
-        let inner = match &declared {
-            Some(declared) if gate.is_some() => declared
-                .strip_prefix("Option<")
-                .and_then(|held| held.strip_suffix('>'))
-                .unwrap_or(declared)
-                .to_string(),
-            Some(declared) => declared.clone(),
-            None => String::new(),
-        };
-        if declared.is_none()
-            && !matches!(
-                f.bit_size,
-                BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::QuicVarint { .. }
-            )
-        {
-            return no(format!(
-                "the parts hold no field `{}`, which is no number the encode derives",
-                f.id
-            ));
-        }
-        let (read, counted) = read_of(
-            FieldOf {
-                m,
-                imports,
-                plan: &plan,
-                l: &l,
-                f,
-            },
-            &inner,
-            held,
-            stated,
-            shares,
-        )?;
-        if let Some(counted) = &counted {
-            let Some(carrier) = index(&counted.field) else {
-                return no(format!("the count of `{}` names no field", f.id));
-            };
-            let carrier_field = &m.fields[carrier];
-            if carrier >= at || carrier_field.present_if.is_some() {
-                return no(format!(
-                    "the count of `{}` is read off `{}`, which is not a field always read before it",
-                    f.id, carrier_field.id
-                ));
-            }
-            keep(&mut kept, carrier);
-        }
-        for clause in gate.iter().flatten() {
-            keep(&mut kept, clause.carrier);
-        }
-        static_offset = match (static_offset, &read, &gate) {
-            (Some(offset), RowRead::Fixed { bytes, .. }, None) => Some(offset + pad + bytes),
-            _ => None,
-        };
-        places.push(declared.is_some().then(|| Place {
-            id: l.codec_field_id(&f.id),
-            ty: if gate.is_some() {
-                format!("{RUNTIME_CODEC}::Maybe<{inner}>")
-            } else {
-                inner.clone()
-            },
-        }));
-        reads.push(read);
-        gates.push(gate);
-        counts.push(counted);
-        pads.push(pad);
-    }
-    // A variant is the row after the fields, over the value's enum: its tag a
-    // range of a field read before it, or its caller's, and each arm's body
-    // read by its own table (docs/adr/0180, D4).
-    let variant = variant_of(m, imports, &plan, &reads, held, stated)?;
-    for carrier in variant.iter().flat_map(VariantOf::carriers) {
-        keep(&mut kept, carrier);
-    }
-    if kept.len() > KEPT_NUMBERS {
-        return no(format!(
-            "{} of its fields are read by a field after them, past the {KEPT_NUMBERS} numbers a table keeps",
-            kept.len()
-        ));
-    }
-    kept.sort_unstable();
-    let slot = |at: usize| kept.iter().position(|k| *k == at).unwrap_or_default();
-    let mut derive = derivations(m, &plan)?;
-    // The encode writes the tag of the arm the value holds into the bits its
-    // variant's tag reads, the holes its mask leaves kept.
-    if let Some(VariantOf {
-        tag:
-            TagFrom::Field {
-                field,
-                shift,
-                width,
-                ..
-            },
-        ..
-    }) = &variant
-    {
-        derive.push((
-            *field,
-            RowDerivation {
-                shift: *shift,
-                width: *width,
-                from: "Tag",
-                from_row: m.fields.len(),
-            },
-        ));
-    }
-    // Every count the decode reads off a number is a number the encode
-    // derives, or a value could state a count its field does not hold.
-    for (at, counted) in counts.iter().enumerate() {
-        let Some(counted) = counted else { continue };
-        let carrier = index(&counted.field).unwrap_or_default();
-        let range = if counted.whole {
-            magnitude_bits(&m.fields[carrier]).map(|width| (0, width))
-        } else {
-            Some((counted.shift, counted.width))
-        };
-        let derived = derive.iter().any(|(row, d)| {
-            *row == carrier && d.from_row == at && Some((d.shift, d.width)) == range
-        });
-        if !derived {
-            return no(format!(
-                "the count of `{}` is not a number the encode derives from it",
-                m.fields[at].id
-            ));
-        }
-    }
+    let mut target = RustTarget {
+        m,
+        imports,
+        held,
+        stated,
+        l: &l,
+        plan: None,
+        inners: Vec::with_capacity(m.fields.len()),
+    };
+    let table = codec_table::lower(m, imports, &mut target)?;
+    let RustTarget { plan, inners, .. } = target;
     let mut rows = Vec::with_capacity(m.fields.len());
+    let mut places = Vec::with_capacity(m.fields.len());
     let mut chains = Vec::new();
-    for (at, read) in reads.iter().enumerate() {
-        let f = &m.fields[at];
-        let place = places[at].as_ref();
-        let count = |counted: &Option<Counted>, plus: i64| match counted {
-            Some(c) => format!(
-                "{RUNTIME_TABLE}::Count::Kept {{ of: {}, plus: {plus} }}",
-                bits(
-                    slot(index(&c.field).unwrap_or_default()),
-                    c.shift,
-                    if c.whole { 64 } else { c.width }
-                )
-            ),
-            None => format!("{RUNTIME_TABLE}::Count::Rest"),
-        };
-        let form = match read {
-            RowRead::Fixed {
+    for ((row, f), inner) in table.rows.iter().zip(&m.fields).zip(&inners) {
+        // The type of the field's place, where the value holds one.
+        let place = row.placed.then(|| Place {
+            id: l.codec_field_id(&f.id),
+            ty: if row.gate.is_empty() {
+                inner.clone()
+            } else {
+                format!("{RUNTIME_CODEC}::Maybe<{inner}>")
+            },
+        });
+        let form = match &row.form {
+            Form::Fixed {
                 bytes,
                 order,
                 signed,
-                scalar,
-            } => format!(
-                "{RUNTIME_TABLE}::Form::Fixed {{ bytes: {bytes}, order: {RUNTIME_TABLE}::Order::{order}, signed: {signed}, into: {} }}",
-                stated_scalar(scalar)
-            ),
-            RowRead::ZInt { bits, scalar } => format!(
+            } => {
+                let order = match order {
+                    Endian::Big => "Big",
+                    Endian::Little => "Little",
+                    Endian::Native => "Native",
+                };
+                format!(
+                    "{RUNTIME_TABLE}::Form::Fixed {{ bytes: {bytes}, order: {RUNTIME_TABLE}::Order::{order}, signed: {signed}, into: {} }}",
+                    stated_scalar(inner)
+                )
+            }
+            Form::ZInt { bits } => format!(
                 "{RUNTIME_TABLE}::Form::ZInt {{ bits: {bits}, into: {} }}",
-                stated_scalar(scalar)
+                stated_scalar(inner)
             ),
-            RowRead::QuicVarint { bits, scalar } => format!(
+            Form::QuicVarint { bits } => format!(
                 "{RUNTIME_TABLE}::Form::QuicVarint {{ bits: {bits}, into: {} }}",
-                stated_scalar(scalar)
+                stated_scalar(inner)
             ),
-            RowRead::String { text, bound, held } => {
-                let plus = f.length_arith.map_or(0, i64::from);
-                format!(
-                    "{RUNTIME_TABLE}::Form::{} {{ count: {}, bound: {bound}, held: {held} }}",
-                    if *text { "Text" } else { "Bytes" },
-                    count(&counts[at], plus)
-                )
+            Form::String {
+                text,
+                count,
+                bound: limit,
+            } => {
+                let (count, limit) = (count_of(count), bound(*limit));
+                // The owned type holds it as its profile states it; a view
+                // holds the frame's, which states itself. The parts hold a
+                // byte string as the run of slices a sender lends
+                // (docs/adr/0180, D5), and a text as the run of the pieces it
+                // is gathered from, each a whole `str` and laid out as the run
+                // of their bytes, so one row writes both (docs/adr/0180,
+                // amendment of 2026-12-17).
+                let held = match stated {
+                    TypeStated::Parts(_) => None,
+                    TypeStated::Owned => {
+                        let tag = rust_storage_tag(&m.name, &f.id);
+                        let (states, constant) = if *text {
+                            ("StatesStr", "STR")
+                        } else {
+                            ("StatesBytes", "BYTES")
+                        };
+                        Some(format!(
+                            "<{STORAGE_PARAM} as {RUNTIME_TABLE}::{states}<{tag}>>::{constant}"
+                        ))
+                    }
+                    TypeStated::View(_) => Some(format!(
+                        "<{inner} as {RUNTIME_TABLE}::StatedString>::HELD"
+                    )),
+                };
+                match held {
+                    None => format!(
+                        "{RUNTIME_TABLE}::Form::Run {{ count: {count}, bound: {limit} }}"
+                    ),
+                    Some(held) => format!(
+                        "{RUNTIME_TABLE}::Form::{} {{ count: {count}, bound: {limit}, held: {held} }}",
+                        if *text { "Text" } else { "Bytes" },
+                    ),
+                }
             }
-            RowRead::Run { bound } => {
-                let plus = f.length_arith.map_or(0, i64::from);
-                format!(
-                    "{RUNTIME_TABLE}::Form::Run {{ count: {}, bound: {bound} }}",
-                    count(&counts[at], plus)
-                )
-            }
-            RowRead::Nested { table } => format!(
-                "{RUNTIME_TABLE}::Form::Nested {{ table: {table}, length: {}, inputs: &[] }}",
-                match &counts[at] {
-                    Some(_) => format!("Some({})", count(&counts[at], 0)),
+            Form::Nested { alias, length } => format!(
+                "{RUNTIME_TABLE}::Form::Nested {{ table: {}, length: {}, inputs: &[] }}",
+                table_of(imports, alias, stated),
+                match length {
+                    Some(count) => format!("Some({})", count_of(count)),
                     None => "None".to_string(),
                 }
             ),
-            RowRead::List { entry, bound, held } => format!(
-                "{RUNTIME_TABLE}::Form::List {{ entry: {entry}, count: {}, bound: {bound}, held: {held}, inputs: &[] }}",
-                count(&counts[at], 0)
+            Form::List {
+                alias,
+                count,
+                bound: limit,
+            } => format!(
+                "{RUNTIME_TABLE}::Form::List {{ entry: {}, count: {}, bound: {}, held: {}, inputs: &[] }}",
+                table_of(imports, alias, stated),
+                count_of(count),
+                bound(*limit),
+                list_held(m, f, inner, stated)
             ),
-            RowRead::Chain {
-                entry,
-                held,
-                scan,
-                admit,
-                kept,
-                rule,
-            } => {
+            Form::Chain { alias, scan } => {
+                let (entry, held) = (
+                    table_of(imports, alias, stated),
+                    list_held(m, f, inner, stated),
+                );
+                // A view judges each entry by what the chain admits before its hook
+                // is shown it; the eager read of an owned value reads what the peer
+                // sent, as an observer does (docs/adr/0173 decision 5).
+                // The parts are written alone, and a write judges no entry.
+                let scan = match stated {
+                    TypeStated::Owned | TypeStated::Parts(_) => scan.clone().observed(),
+                    TypeStated::View(_) => scan.clone(),
+                };
+                let name = format!("LAYOUT_{}_SCAN", filters::to_upper_snake_case(f.id.clone()));
+                // docs/adr/0225, D3, amendment of 2026-12-17: a chain whose set
+                // shares its rule is scanned by that one `static`, which its view's
+                // printed read names too, and the table states no rule of its own.
+                let shared_scan = (shares.scan)(&f.id);
+                // docs/adr/0225, D1, and docs/adr/0229, D9: a chain whose set
+                // shares its admission is judged by that one constant, which its
+                // view's printed read names too, and the table states no
+                // admission or rules of its own.
+                let shared = match stated {
+                    TypeStated::View(_) if scan.admits() => (shares.admission)(&f.id),
+                    _ => None,
+                };
+                let admit = scan.admits().then(|| match &shared {
+                    Some(path) => format!("&{path}"),
+                    None => format!(
+                        "Self::LAYOUT_{}_ADMIT",
+                        filters::to_upper_snake_case(f.id.clone())
+                    ),
+                });
+                let mut rule = scan.context(&name, (m.name.as_str(), f.id.as_str()));
+                if let Some(admitted) = rule
+                    .get_mut("admit")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    if let Some(path) = &shared {
+                        admitted.insert("name".into(), path.clone().into());
+                        admitted.insert("shared".into(), true.into());
+                    }
+                    // Where the numbers of the codecs a view reads the bodies of
+                    // the chain's ranks by start in the table of its bodies, which
+                    // the admission holds; the owned and the parts' tables read no
+                    // body.
+                    let bodies_at = match stated {
+                        TypeStated::View(_) => (shares.admission_reading)(&f.id),
+                        TypeStated::Owned | TypeStated::Parts(_) => None,
+                    };
+                    admitted.insert("bodies_at".into(), bodies_at.into());
+                }
+                if let Some(path) = &shared_scan {
+                    rule["shared"] = path.clone().into();
+                }
+                // docs/adr/0199, D2: the rules the chain's admission is ruled by
+                // are a constant of the value's table, as its admission is, which
+                // the admission names through `Self`.
+                if let Some(rules) = rule
+                    .get_mut("admit")
+                    .and_then(|admit| admit.get_mut("rules"))
+                    .filter(|rules| rules.is_object())
+                {
+                    let at = format!("Self::{}", rules["name"].as_str().unwrap_or_default());
+                    rules["at"] = at.into();
+                }
+                // The view keeps the entry of each known identity the document
+                // names a field for (docs/adr/0180, D6), at the place of that
+                // field, which its chain's row names; the owned type keeps none.
+                let kept = match stated {
+                    TypeStated::View(_) => rust_view::kept_fields(f, imports),
+                    TypeStated::Owned | TypeStated::Parts(_) => Vec::new(),
+                };
+                let kept_name = format!("LAYOUT_{}_KEPT", filters::to_upper_snake_case(f.id.clone()));
+                if let (true, false, Some(admitted)) =
+                    (scan.admits(), kept.is_empty(), rule.get_mut("admit"))
+                {
+                    let fields: Vec<serde_json::Value> = kept
+                        .iter()
+                        .map(|k| {
+                            serde_json::json!({
+                                "id": format!("{:#x}", k.identity),
+                                "field": k.id,
+                                "ty": k.ty(),
+                            })
+                        })
+                        .collect();
+                    admitted["kept"] = serde_json::Value::Array(fields);
+                    admitted["kept_name"] = kept_name.clone().into();
+                    // The admission makes the table of the fields by rank, an
+                    // identity this build leaves out kept in none (docs/adr/0199,
+                    // D3; docs/adr/0229, D8).
+                    admitted["kept_by"] = admit
+                        .as_deref()
+                        .unwrap_or_default()
+                        .trim_start_matches('&')
+                        .into();
+                }
+                let kept = (scan.admits() && !kept.is_empty()).then(|| format!("Self::{kept_name}"));
                 chains.push(rule.clone());
                 // The site the chain's entries are shown to a hook at is the
                 // row's, no part of its rule (docs/adr/0225), and so are the
                 // places its view keeps entries in, no part of what it admits
                 // (docs/adr/0229, amendment of 2026-12-15).
+                let scan = match &shared_scan {
+                    Some(path) => format!("&{path}"),
+                    None => format!("Self::{name}"),
+                };
                 format!(
                     "{RUNTIME_TABLE}::Form::Chain {{ scan: {scan}, site: {site}, admit: {}, kept: {}, entry: {entry}, held: {held} }}",
                     admit
@@ -559,65 +509,75 @@ fn lower_with(
         };
         // A field the parts do not hold is a row of no place: the number the
         // encode derives into it, which no place is read for.
-        let mut row = match place {
+        let mut printed = match &place {
             Some(place) => format!(
                 "{RUNTIME_TABLE}::CodecRow::new(::core::mem::offset_of!(Self, {}), {form})",
                 place.id
             ),
             None => format!("{RUNTIME_TABLE}::CodecRow::new(0, {form})"),
         };
-        if let Some(gate) = &gates[at] {
-            let value_at = match place {
-                Some(place) => {
-                    let inner = place
-                        .ty
-                        .strip_prefix(&format!("{RUNTIME_CODEC}::Maybe<"))
-                        .and_then(|held| held.strip_suffix('>'))
-                        .unwrap_or(&place.ty);
-                    format!("{RUNTIME_CODEC}::Maybe::<{inner}>::VALUE_OFFSET")
-                }
+        if !row.gate.is_empty() {
+            let value_at = match &place {
+                Some(_) => format!("{RUNTIME_CODEC}::Maybe::<{inner}>::VALUE_OFFSET"),
                 None => "0".to_string(),
             };
-            row.push_str(&format!(".gated({}, {value_at})", gate_of(gate, &slot)));
+            let mut gates: Vec<String> = row
+                .gate
+                .iter()
+                .map(|clause| {
+                    format!(
+                        "{RUNTIME_TABLE}::Gate::{}({})",
+                        if clause.negate { "Clear" } else { "Set" },
+                        bits_of(clause.of)
+                    )
+                })
+                .collect();
+            let gate = if gates.len() == 1 {
+                gates.remove(0)
+            } else {
+                format!("{RUNTIME_TABLE}::Gate::Any(&[{}])", gates.join(", "))
+            };
+            printed.push_str(&format!(".gated({gate}, {value_at})"));
         }
-        if pads[at] > 0 {
-            row.push_str(&format!(".padded({})", pads[at]));
+        if row.pad > 0 {
+            printed.push_str(&format!(".padded({})", row.pad));
         }
-        if kept.contains(&at) {
-            row.push_str(&format!(".keeping({})", slot(at)));
+        if let Some(slot) = row.keep {
+            printed.push_str(&format!(".keeping({slot})"));
         }
-        let into: Vec<String> = derive
+        let into: Vec<String> = row
+            .derive
             .iter()
-            .filter(|(row_at, _)| *row_at == at)
-            .map(|(_, d)| {
+            .map(|d| {
+                let from = match d.from {
+                    DerivedFrom::Count => "Count",
+                    DerivedFrom::Length => "Length",
+                    DerivedFrom::Present => "Present",
+                    DerivedFrom::Absent => "Absent",
+                    DerivedFrom::Tag => "Tag",
+                };
                 format!(
-                    "{RUNTIME_TABLE}::Derivation {{ shift: {}, width: {}, from: {RUNTIME_TABLE}::DerivedFrom::{}({}) }}",
-                    d.shift, d.width, d.from, d.from_row
+                    "{RUNTIME_TABLE}::Derivation {{ shift: {}, width: {}, from: {RUNTIME_TABLE}::DerivedFrom::{from}({}) }}",
+                    d.shift, d.width, d.from_row
                 )
             })
             .collect();
         if !into.is_empty() {
-            row.push_str(&format!(".deriving(&[{}])", into.join(", ")));
+            printed.push_str(&format!(".deriving(&[{}])", into.join(", ")));
         }
-        rows.push(row);
+        rows.push(printed);
+        places.extend(place);
     }
-    // The refusals the rows make, each where the analysis names it; a refusal
-    // no row makes is one the table cannot write, and the codec is no table.
-    let gated: Vec<bool> = gates
-        .iter()
-        .zip(&places)
-        .map(|(gate, place)| gate.is_some() && place.is_some())
-        .collect();
-    let refusals = row_refusals(m, &plan, &reads, &gated, &derive, variant.is_some())?;
-    let mut places: Vec<Place> = places.into_iter().flatten().collect();
-    let consts = match &variant {
-        Some(variant) => {
-            rows.push(variant.row(&slot));
+    let consts = match &table.variant {
+        Some(found) => {
+            let plan = plan.unwrap_or_else(|| EncodePlan::of(m, imports));
+            let variant = VariantOf::of(m, imports, &plan, found, stated);
+            rows.push(variant.row());
             places.push(Place {
                 id: "body".to_string(),
                 ty: variant.enum_type.clone(),
             });
-            variant.consts(&slot)
+            variant.consts()
         }
         None => Vec::new(),
     };
@@ -639,91 +599,8 @@ fn lower_with(
         places,
         chains,
         consts,
-        refusals,
+        refusals: table.refusals,
     })
-}
-
-/// Each refusal the totality analysis of `plan` names (docs/adr/0065 §2), as
-/// the row of the table of `m` that makes it, or why no row makes one: the
-/// runtime's one write refuses a gated field whose presence disagrees with its
-/// gate where the row holds the field (`gated`), a number past the bits a
-/// derivation writes it into, two derivations of one range that disagree, a
-/// length less the offset its count adds that would be negative, and a body,
-/// a list's entry or an arm's body its own table refuses. `reads` and
-/// `derive` are the rows' reads and derivations; `variant` says a row
-/// writes the codec's variant.
-fn row_refusals(
-    m: &CodecModel,
-    plan: &EncodePlan<'_>,
-    reads: &[RowRead],
-    gated: &[bool],
-    derive: &[(usize, RowDerivation)],
-    variant: bool,
-) -> Result<Vec<(RefusalKind, String)>, NotATable> {
-    let row_of = |field: &str| m.fields.iter().position(|f| f.id == field);
-    // The derivations written into what `element` names: a field's number,
-    // or the bits of a flag of its carrier.
-    let derivations_into = |element: &str| -> usize {
-        let named = match element.split_once('.') {
-            Some((field, flag)) => row_of(field).and_then(|at| {
-                m.fields[at]
-                    .flags
-                    .iter()
-                    .find(|def| def.name == flag)
-                    .map(|def| (at, Some((def.bit, def.width))))
-            }),
-            None => row_of(element).map(|at| (at, None)),
-        };
-        named.map_or(0, |(at, bits)| {
-            derive
-                .iter()
-                .filter(|(row, d)| *row == at && bits.is_none_or(|b| (d.shift, d.width) == b))
-                .count()
-        })
-    };
-    let mut out = Vec::new();
-    for refusal in plan.totality.refusals() {
-        let element = refusal.element.as_str();
-        let made = match refusal.kind {
-            RefusalKind::PresentIfMismatch => {
-                plan.gate_checks.iter().any(|f| f.id == element)
-                    && row_of(element).is_some_and(|at| gated.get(at).copied().unwrap_or(false))
-            }
-            RefusalKind::LengthOutOfRange => {
-                derivations_into(element) > 0
-                    || row_of(element)
-                        .is_some_and(|at| m.fields[at].length_arith.is_some_and(|plus| plus != 0))
-            }
-            RefusalKind::InconsistentSource => derivations_into(element) > 1,
-            // A value past what a 64-bit QUIC integer carries, which its row
-            // refuses as it writes it (docs/adr/0198 D5).
-            RefusalKind::VarintOutOfRange => row_of(element)
-                .is_some_and(|at| matches!(reads.get(at), Some(RowRead::QuicVarint { .. }))),
-            RefusalKind::Child => {
-                row_of(element).is_some_and(|at| {
-                    matches!(
-                        reads.get(at),
-                        Some(RowRead::Nested { .. } | RowRead::List { .. } | RowRead::Chain { .. })
-                    )
-                }) || (variant
-                    && m.variant.iter().any(|v| {
-                        v.arms
-                            .iter()
-                            .chain(v.default_arm.iter())
-                            .any(|arm| arm.body_alias == element)
-                    }))
-            }
-            _ => false,
-        };
-        if !made {
-            return Err(NotATable(format!(
-                "its encode refuses at `{element}` ({}), which no row of a table makes",
-                refusal.kind
-            )));
-        }
-        out.push((refusal.kind, refusal.element.clone()));
-    }
-    Ok(out)
 }
 
 /// The scalar a number's place holds, as a row's `into` names it: `None` for
@@ -737,124 +614,10 @@ fn stated_scalar(scalar: &str) -> String {
     }
 }
 
-/// The number a count is read off: a field whole, or a range of its bits.
-struct Counted {
-    /// The field.
-    field: String,
-    /// Whether the count is the field whole.
-    whole: bool,
-    /// The lowest bit of the range, where it is not the field whole.
-    shift: u32,
-    /// How many bits the range is, where it is not the field whole.
-    width: u32,
-}
-
-/// Keep the number of the field at `at` for the rows after it.
-fn keep(kept: &mut Vec<usize>, at: usize) {
-    if !kept.contains(&at) {
-        kept.push(at);
-    }
-}
-
-impl Counted {
-    /// The number `reference` names, `field` or `field.flag`, of the fields
-    /// of `m`.
-    fn of(m: &CodecModel, reference: &str) -> Result<Self, NotATable> {
-        match reference.split_once('.') {
-            None => Ok(Self {
-                field: reference.trim().to_string(),
-                whole: true,
-                shift: 0,
-                width: 0,
-            }),
-            Some((field, flag)) => {
-                let def = m
-                    .fields
-                    .iter()
-                    .find(|f| f.id == field.trim())
-                    .and_then(|f| f.flags.iter().find(|d| d.name == flag.trim()))
-                    .ok_or_else(|| NotATable(format!("the count `{reference}` names no flag")))?;
-                Ok(Self {
-                    field: field.trim().to_string(),
-                    whole: false,
-                    shift: def.bit,
-                    width: def.width,
-                })
-            }
-        }
-    }
-}
-
-/// One clause of a gate: the flag of the carrier at `carrier`, open where it
-/// is set, or where it is clear where `negate`.
-struct GateClause {
-    carrier: usize,
-    bit: u32,
-    width: u32,
-    negate: bool,
-}
-
-/// The clauses of the gate `predicate` of the field at `at` of `m`: each a
-/// flag of a carrier always read before it.
-fn clauses(
-    m: &CodecModel,
-    at: usize,
-    predicate: &PresentIfPredicate,
-) -> Result<Vec<GateClause>, NotATable> {
-    let field = &m.fields[at];
-    let mut out = Vec::new();
-    // A table spells a disjunction of clauses (docs/adr/0100, Landing order
-    // step 1); any other formula is refused by name before a table is asked
-    // for (`codec_construct_refusal`), and is no table here either.
-    let Some(clauses) = predicate.clauses() else {
-        return Err(NotATable(format!(
-            "the gate of `{}` is a formula that is no disjunction of clauses",
-            field.id
-        )));
-    };
-    for p in clauses {
-        if p.scope != PresentIfScope::Local {
-            return Err(NotATable(format!(
-                "the gate of `{}` reads no flag of a field of the codec's own",
-                field.id
-            )));
-        }
-        let carrier = m
-            .fields
-            .iter()
-            .position(|f| f.id == p.field_id)
-            .filter(|c| *c < at && m.fields[*c].present_if.is_none())
-            .ok_or_else(|| {
-                NotATable(format!(
-                    "the gate of `{}` reads `{}`, which is not a field always read before it",
-                    field.id, p.field_id
-                ))
-            })?;
-        let def = m.fields[carrier]
-            .flags
-            .iter()
-            .find(|d| d.name == p.flag_name)
-            .ok_or_else(|| {
-                NotATable(format!(
-                    "the gate of `{}` names no flag of `{}`",
-                    field.id, p.field_id
-                ))
-            })?;
-        out.push(GateClause {
-            carrier,
-            bit: def.bit,
-            width: def.width,
-            negate: p.negate,
-        });
-    }
-    Ok(out)
-}
-
-/// The runtime's `Bits` of the `width` bits from `shift` of the number kept
-/// at `slot`, as a literal, so a slice of them is promoted.
-fn bits(slot: usize, shift: u32, width: u32) -> String {
-    let mask = flag_bits(0, width);
-    bits_at(&format!("Row({slot})"), shift, mask)
+/// The runtime's `Bits` of `bits`, as a literal, so a slice of them is
+/// promoted.
+fn bits_of(bits: Bits) -> String {
+    bits_at(&format!("Row({})", bits.slot), bits.shift, bits.mask)
 }
 
 /// The runtime's `Bits` of the bits `mask` from `shift` of the number
@@ -871,493 +634,30 @@ fn bits_at(source: &str, shift: u32, mask: u64) -> String {
     )
 }
 
-/// The runtime's `Gate` of `clauses`, the slot of each carrier by `slot`.
-fn gate_of(clauses: &[GateClause], slot: &dyn Fn(usize) -> usize) -> String {
-    let one = |c: &GateClause| {
-        format!(
-            "{RUNTIME_TABLE}::Gate::{}({})",
-            if c.negate { "Clear" } else { "Set" },
-            bits(slot(c.carrier), c.bit, c.width)
-        )
-    };
-    match clauses {
-        [only] => one(only),
-        many => format!(
-            "{RUNTIME_TABLE}::Gate::Any(&[{}])",
-            many.iter().map(one).collect::<Vec<_>>().join(", ")
+/// The runtime's `Count` of `count`.
+fn count_of(count: &Count) -> String {
+    match count {
+        Count::Kept { of, plus } => format!(
+            "{RUNTIME_TABLE}::Count::Kept {{ of: {}, plus: {plus} }}",
+            bits_of(*of)
         ),
+        Count::Rest => format!("{RUNTIME_TABLE}::Count::Rest"),
     }
 }
 
-/// A field of a codec, with what its row is lowered from: the codec, its
-/// imports, its plan and the language's names.
-#[derive(Clone, Copy)]
-struct FieldOf<'r, 'm> {
-    m: &'r CodecModel,
-    imports: &'r [ImportContext],
-    plan: &'r EncodePlan<'m>,
-    l: &'r LangCtx,
-    f: &'r CodecField,
+/// The table of the codec imported as `alias`, as the type `stated` holds it.
+fn table_of(imports: &[ImportContext], alias: &str, stated: &TypeStated<'_>) -> String {
+    // The lowering names a codec this build imports, so a type is there.
+    let ty = held_type(imports, alias, stated).unwrap_or_default();
+    format!("<{ty} as {RUNTIME_TABLE}::TableType>::TABLE")
 }
 
-/// How the row of the field `at.f`, whose place in the type `stated` holds
-/// `inner` where the field is present, reads the field, and the number its
-/// count is read off; a codec the field holds, by its alias, is read by its
-/// table where `laid_out` says its value states its layout, and a chain by what
-/// `shares` names for it.
-fn read_of(
-    at: FieldOf<'_, '_>,
-    inner: &str,
-    laid_out: &dyn Fn(&str) -> bool,
-    stated: &TypeStated<'_>,
-    shares: &SetShares<'_>,
-) -> Result<(RowRead, Option<Counted>), NotATable> {
-    let FieldOf {
-        m,
-        imports,
-        plan: _,
-        l,
-        f,
-    } = at;
-    let no = |why: String| Err(NotATable(why));
-    match &f.bit_size {
-        BitSize::Fixed { bits } => {
-            let bits = *bits;
-            if f.bit_offset.is_some() || !matches!(bits, 8 | 16 | 32 | 64) {
-                return no(format!(
-                    "the field `{}` is {bits} bits within a byte, which no table states",
-                    f.id
-                ));
-            }
-            let Some((width, signed)) = number(&f.sce_type) else {
-                return no(format!(
-                    "the field `{}` holds a {}, which no table states",
-                    f.id,
-                    l.type_name(&f.sce_type)
-                ));
-            };
-            if width != bits {
-                return no(format!(
-                    "the field `{}` is {bits} bits held in a number of {width}",
-                    f.id
-                ));
-            }
-            let order = match f.effective_endian(m.default_endian) {
-                Endian::Big => "Big",
-                Endian::Little => "Little",
-                Endian::Native => "Native",
-            };
-            Ok((
-                RowRead::Fixed {
-                    bytes: bits / 8,
-                    order,
-                    signed,
-                    scalar: inner.to_string(),
-                },
-                None,
-            ))
-        }
-        BitSize::Vle { width_bits } => {
-            let unsigned = matches!(
-                (&f.sce_type, width_bits),
-                (SceType::Uint16, 16) | (SceType::Uint32, 32) | (SceType::Uint64, 64)
-            );
-            if !unsigned {
-                return no(format!(
-                    "the field `{}` is a ZInt of {width_bits} bits held in a {}, which no table states",
-                    f.id,
-                    l.type_name(&f.sce_type)
-                ));
-            }
-            Ok((
-                RowRead::ZInt {
-                    bits: *width_bits,
-                    scalar: inner.to_string(),
-                },
-                None,
-            ))
-        }
-        BitSize::QuicVarint { width_bits } => {
-            let unsigned = matches!(
-                (&f.sce_type, width_bits),
-                (SceType::Uint8, 8)
-                    | (SceType::Uint16, 16)
-                    | (SceType::Uint32, 32)
-                    | (SceType::Uint64, 64)
-            );
-            if !unsigned {
-                return no(format!(
-                    "the field `{}` is a QUIC integer of {width_bits} bits held in a {}, which no table states",
-                    f.id,
-                    l.type_name(&f.sce_type)
-                ));
-            }
-            Ok((
-                RowRead::QuicVarint {
-                    bits: *width_bits,
-                    scalar: inner.to_string(),
-                },
-                None,
-            ))
-        }
-        BitSize::LengthRef { .. } | BitSize::Tail => {
-            let text = match f.sce_type {
-                SceType::String => true,
-                SceType::Bytes => false,
-                _ => {
-                    return no(format!(
-                        "the field `{}` has a length and holds no byte string or text",
-                        f.id
-                    ))
-                }
-            };
-            let counted = match f.length_field() {
-                Some(reference) => Some(Counted::of(m, reference)?),
-                None => {
-                    if m.fields.last().map(|last| last.id.as_str()) != Some(f.id.as_str()) {
-                        return no(format!(
-                            "the field `{}` takes the frame's rest before another field",
-                            f.id
-                        ));
-                    }
-                    None
-                }
-            };
-            if f.length_arith
-                .is_some_and(|arith| i8::try_from(arith).is_err())
-            {
-                return no(format!("the length of `{}` is offset past a byte", f.id));
-            }
-            let bound = bound(crate::forge::encode_plan::byte_bound(f, &m.fields));
-            // The owned type holds it as its profile states it; a view holds
-            // the frame's, which states itself. The parts hold a byte string
-            // as the run of slices a sender lends (docs/adr/0180, D5), and a
-            // text as the run of the pieces it is gathered from, each a whole
-            // `str` and laid out as the run of their bytes, so one row writes
-            // both (docs/adr/0180, amendment of 2026-12-17).
-            let held = match stated {
-                TypeStated::Parts(_) => return Ok((RowRead::Run { bound }, counted)),
-                TypeStated::Owned => {
-                    let tag = rust_storage_tag(&m.name, &f.id);
-                    let (states, constant) = if text {
-                        ("StatesStr", "STR")
-                    } else {
-                        ("StatesBytes", "BYTES")
-                    };
-                    format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::{states}<{tag}>>::{constant}")
-                }
-                TypeStated::View(_) => {
-                    format!("<{inner} as {RUNTIME_TABLE}::StatedString>::HELD")
-                }
-            };
-            Ok((RowRead::String { text, bound, held }, counted))
-        }
-        BitSize::Embed => {
-            let alias = f.embed_body_alias.as_deref().unwrap_or_default();
-            if !laid_out(alias) {
-                return no(format!(
-                    "the field `{}` holds `{alias}`, whose value states no layout",
-                    f.id
-                ));
-            }
-            if caller_tagged(imports, alias) {
-                return no(format!(
-                    "the field `{}` holds `{alias}`, a body its caller's tag dispatches, which the row of a body hands nothing",
-                    f.id
-                ));
-            }
-            let counted = match &f.embed_length_from {
-                Some(reference) => Some(Counted::of(m, reference)?),
-                None => None,
-            };
-            let body = held_type(imports, alias, stated).ok_or_else(|| {
-                NotATable(format!(
-                    "the field `{}` holds `{alias}`, which names no codec it imports",
-                    f.id
-                ))
-            })?;
-            Ok((
-                RowRead::Nested {
-                    table: format!("<{body} as {RUNTIME_TABLE}::TableType>::TABLE"),
-                },
-                counted,
-            ))
-        }
-        BitSize::Repeat { count_ref } => {
-            let (entry, held) = list_entry(at, inner, laid_out, stated)?;
-            let counted = match count_ref {
-                CountRef::LengthField(reference) => Some(Counted::of(m, reference)?),
-                CountRef::UntilEof => {
-                    if m.fields.last().map(|last| last.id.as_str()) != Some(f.id.as_str()) {
-                        return no(format!(
-                            "the list `{}` takes the frame's rest before another field",
-                            f.id
-                        ));
-                    }
-                    None
-                }
-                // docs/adr/0100 §5.1: where such a list ends is decided by its
-                // element's arms, which no row of the table reads.
-                CountRef::UntilUnmatched => {
-                    return no(format!(
-                        "the list `{}` ends before a byte its element names no arm for",
-                        f.id
-                    ));
-                }
-            };
-            Ok((
-                RowRead::List {
-                    entry,
-                    bound: bound(crate::forge::encode_plan::list_bound(f, &m.fields)),
-                    held,
-                },
-                counted,
-            ))
-        }
-        // docs/adr/0180, D6, amendment of 2026-12-22: a view that keeps the
-        // body of an identity as its view keeps it where the walk reads the
-        // body, in a place of the sum its set's bodies state
-        // (`ChainBodies::Keeps`), which the table's walker, generic over no
-        // view, is handed none of: the codec is printed, its unit saying why,
-        // and no build keeps the entry where another keeps the body.
-        BitSize::TlvChain {
-            admission: Some(admission),
-            ..
-        } if admission.known.iter().any(TlvKnown::keeps_its_body) => {
-            let kept: Vec<String> = admission
-                .known
-                .iter()
-                .filter(|known| known.keeps_its_body())
-                .map(|known| {
-                    format!(
-                        "the identity `{}` as its view (keep=\"{}\")",
-                        known.id_text,
-                        known.keep.as_deref().unwrap_or_default()
-                    )
-                })
-                .collect();
-            no(format!(
-                "the chain `{}` keeps the body of {}, which no table's walker reads",
-                f.id,
-                kept.join(" and of ")
-            ))
-        }
-        // docs/adr/0199, D7: a table writes a list of the parts by the run
-        // it is laid out as, and a chain placed by identity holds a place for
-        // each identity, which no row states: the codec is written printed.
-        BitSize::TlvChain {
-            admission: Some(admission),
-            ..
-        } if admission.place_by_identity => no(format!(
-            "the chain `{}` places its parts by identity, which no table writes",
-            f.id
-        )),
-        // docs/adr/0180, amendment of 2026-12-18: a chain whose kept
-        // identities are written from fields of their own writes each before
-        // its tail with a header the document fixes, which no row states: the
-        // codec is written printed.
-        BitSize::TlvChain {
-            admission: Some(admission),
-            ..
-        } if admission.tail.is_some() => no(format!(
-            "the chain `{}` writes its kept identities from fields of their own, which no \
-             table writes",
-            f.id
-        )),
-        BitSize::TlvChain { .. } => {
-            let (entry, held) = list_entry(at, inner, laid_out, stated)?;
-            let alias = crate::forge::codec_totality::child_alias(f).unwrap_or_default();
-            let entry_fields = imports
-                .iter()
-                .find(|i| i.alias == alias && i.kind == "codec")
-                .map(|i| i.codec_fields.as_slice())
-                .unwrap_or_default();
-            // The scan reads the chain's rule as data, a range of a carrier its
-            // entry answers; a rule its entry answers by no carrier is read as
-            // a type, which no row names. A chain that carries a test of the
-            // entry before it to the next (`<sce:entry-flag-bind>`) hands its
-            // entries a flag input, so its entry states no layout and
-            // `list_entry` has refused it above: no row rewrites an input.
-            let scan = rust_view::chain_scan_plan(f, entry_fields, 0).map_err(|why| {
-                NotATable(format!(
-                    "the chain `{}` is scanned by no table: {why}",
-                    f.id
-                ))
-            })?;
-            // The rule's ranges are bits of a number every entry holds, which
-            // the walker reads off the entry's row of that place.
-            let carrier = entry_fields.get(usize::from(scan.carrier()));
-            let numbered = carrier.is_some_and(|c| {
-                c.present_if.is_none()
-                    && matches!(
-                        c.bit_size,
-                        BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::QuicVarint { .. }
-                    )
-            });
-            if !numbered {
-                return no(format!(
-                    "the chain `{}` reads its rule off a field of its entry that is no number every entry holds",
-                    f.id
-                ));
-            }
-            // A view judges each entry by what the chain admits before its hook
-            // is shown it; the eager read of an owned value reads what the peer
-            // sent, as an observer does (docs/adr/0173 decision 5).
-            // The parts are written alone, and a write judges no entry.
-            let scan = match stated {
-                TypeStated::Owned | TypeStated::Parts(_) => scan.observed(),
-                TypeStated::View(_) => scan,
-            };
-            let name = format!("LAYOUT_{}_SCAN", filters::to_upper_snake_case(f.id.clone()));
-            // docs/adr/0225, D3, amendment of 2026-12-17: a chain whose set
-            // shares its rule is scanned by that one `static`, which its view's
-            // printed read names too, and the table states no rule of its own.
-            let shared_scan = (shares.scan)(&f.id);
-            // docs/adr/0225, D1, and docs/adr/0229, D9: a chain whose set
-            // shares its admission is judged by that one constant, which its
-            // view's printed read names too, and the table states no
-            // admission or rules of its own.
-            let shared = match stated {
-                TypeStated::View(_) if scan.admits() => (shares.admission)(&f.id),
-                _ => None,
-            };
-            let admit = scan.admits().then(|| match &shared {
-                Some(path) => format!("&{path}"),
-                None => format!(
-                    "Self::LAYOUT_{}_ADMIT",
-                    filters::to_upper_snake_case(f.id.clone())
-                ),
-            });
-            let mut rule = scan.context(&name, (m.name.as_str(), f.id.as_str()));
-            if let Some(admitted) = rule
-                .get_mut("admit")
-                .and_then(serde_json::Value::as_object_mut)
-            {
-                if let Some(path) = &shared {
-                    admitted.insert("name".into(), path.clone().into());
-                    admitted.insert("shared".into(), true.into());
-                }
-                // Where the numbers of the codecs a view reads the bodies of
-                // the chain's ranks by start in the table of its bodies, which
-                // the admission holds; the owned and the parts' tables read no
-                // body.
-                let bodies_at = match stated {
-                    TypeStated::View(_) => (shares.admission_reading)(&f.id),
-                    TypeStated::Owned | TypeStated::Parts(_) => None,
-                };
-                admitted.insert("bodies_at".into(), bodies_at.into());
-            }
-            if let Some(path) = &shared_scan {
-                rule["shared"] = path.clone().into();
-            }
-            // docs/adr/0199, D2: the rules the chain's admission is ruled by
-            // are a constant of the value's table, as its admission is, which
-            // the admission names through `Self`.
-            if let Some(rules) = rule
-                .get_mut("admit")
-                .and_then(|admit| admit.get_mut("rules"))
-                .filter(|rules| rules.is_object())
-            {
-                let at = format!("Self::{}", rules["name"].as_str().unwrap_or_default());
-                rules["at"] = at.into();
-            }
-            // The view keeps the entry of each known identity the document
-            // names a field for (docs/adr/0180, D6), at the place of that
-            // field, which its chain's row names; the owned type keeps none.
-            let kept = match stated {
-                TypeStated::View(_) => rust_view::kept_fields(f, imports),
-                TypeStated::Owned | TypeStated::Parts(_) => Vec::new(),
-            };
-            let kept_name = format!("LAYOUT_{}_KEPT", filters::to_upper_snake_case(f.id.clone()));
-            if let (true, false, Some(admitted)) =
-                (scan.admits(), kept.is_empty(), rule.get_mut("admit"))
-            {
-                let fields: Vec<serde_json::Value> = kept
-                    .iter()
-                    .map(|k| {
-                        serde_json::json!({
-                            "id": format!("{:#x}", k.identity),
-                            "field": k.id,
-                            "ty": k.ty(),
-                        })
-                    })
-                    .collect();
-                admitted["kept"] = serde_json::Value::Array(fields);
-                admitted["kept_name"] = kept_name.clone().into();
-                // The admission makes the table of the fields by rank, an
-                // identity this build leaves out kept in none (docs/adr/0199,
-                // D3; docs/adr/0229, D8).
-                admitted["kept_by"] = admit
-                    .as_deref()
-                    .unwrap_or_default()
-                    .trim_start_matches('&')
-                    .into();
-            }
-            let kept = (scan.admits() && !kept.is_empty()).then(|| format!("Self::{kept_name}"));
-            Ok((
-                RowRead::Chain {
-                    entry,
-                    held,
-                    scan: match &shared_scan {
-                        Some(path) => format!("&{path}"),
-                        None => format!("Self::{name}"),
-                    },
-                    admit,
-                    kept,
-                    rule,
-                },
-                None,
-            ))
-        }
-    }
-}
-
-/// The table of the entries of the list or the chain `at.f`, whose place in
-/// the type `stated` holds `inner`, and how that place holds them; a codec
-/// the entries are, by its alias, is read by its table where `laid_out` says
-/// its value states its layout.
-fn list_entry(
-    at: FieldOf<'_, '_>,
-    inner: &str,
-    laid_out: &dyn Fn(&str) -> bool,
-    stated: &TypeStated<'_>,
-) -> Result<(String, String), NotATable> {
-    let FieldOf {
-        m,
-        imports,
-        plan,
-        f,
-        ..
-    } = at;
-    let alias = crate::forge::codec_totality::child_alias(f).unwrap_or_default();
-    if !rust_source::list_laws(&plan.roles, &f.id).is_empty() {
-        return Err(NotATable(format!(
-            "the list `{}` holds its entries to a law, which no table states",
-            f.id
-        )));
-    }
-    if !laid_out(alias) {
-        return Err(NotATable(format!(
-            "the list `{}` holds `{alias}`, whose value states no layout",
-            f.id
-        )));
-    }
-    if caller_tagged(imports, alias) {
-        return Err(NotATable(format!(
-            "the list `{}` holds `{alias}`, a body its caller's tag dispatches, which the row of a list hands nothing",
-            f.id
-        )));
-    }
-    // The owned type holds its entries owned, in the list its profile states;
-    // a view holds them as the span of the frame they were read from, each
-    // read again as its entry's view.
-    let entry = held_type(imports, alias, stated).ok_or_else(|| {
-        NotATable(format!(
-            "the list `{}` holds `{alias}`, which names no codec it imports",
-            f.id
-        ))
-    })?;
-    let held = match stated {
+/// How the place of the list or the chain `f`, which holds `inner` in the type
+/// `stated`, holds its entries: the owned type holds them owned, in the list its
+/// profile states; a view holds them as the span of the frame they were read
+/// from, each read again as its entry's view.
+fn list_held(m: &CodecModel, f: &CodecField, inner: &str, stated: &TypeStated<'_>) -> String {
+    match stated {
         TypeStated::Owned => {
             let tag = rust_storage_tag(&m.name, &f.id);
             format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::StatesList<{tag}>>::LIST")
@@ -1365,11 +665,7 @@ fn list_entry(
         TypeStated::View(_) | TypeStated::Parts(_) => {
             format!("<{inner} as {RUNTIME_TABLE}::StatedContainer>::HELD")
         }
-    };
-    Ok((
-        format!("<{entry} as {RUNTIME_TABLE}::TableType>::TABLE"),
-        held,
-    ))
+    }
 }
 
 /// The type of the value of the codec imported as `alias`, as the type
@@ -1390,23 +686,10 @@ fn held_type(imports: &[ImportContext], alias: &str, stated: &TypeStated<'_>) ->
     Some(format!("{}::{ty}", import.module))
 }
 
-/// Whether the codec imported as `alias` is a body its caller's tag
-/// dispatches: a variant with no tag of its own, read handed the tag.
-fn caller_tagged(imports: &[ImportContext], alias: &str) -> bool {
-    imports
-        .iter()
-        .any(|i| i.alias == alias && i.codec_variant_is_caller_tag)
-}
-
-/// The bits of the tag a caller hands a body it dispatches: a byte.
-const CALLER_TAG_MASK: u64 = 0xff;
-
-/// The variant of a codec as its table states it (docs/adr/0180, D4): where
-/// its tag is read from, its arms in the order the value's enum declares them,
-/// the default arm last, and the arm a value made by default holds.
+/// The variant of a codec as its Rust table states it (docs/adr/0180, D4).
 struct VariantOf {
     /// Where the tag is read from.
-    tag: TagFrom,
+    tag: TagSource,
     /// The arms, each at its discriminant in the enum.
     arms: Vec<ArmOf>,
     /// The discriminant of the arm a value made by default holds.
@@ -1420,20 +703,6 @@ struct VariantOf {
     pair: Option<String>,
 }
 
-/// Where a variant's tag is read from.
-enum TagFrom {
-    /// The bits `mask` from `shift` of the number of the field at `field`,
-    /// into whose `width` bits from `shift` the encode derives the tag.
-    Field {
-        field: usize,
-        shift: u32,
-        mask: u64,
-        width: u32,
-    },
-    /// The tag the caller hands the codec, its one input.
-    Caller,
-}
-
 /// One arm of a variant as its table states it.
 struct ArmOf {
     /// The tag that names it; `None` for the default arm.
@@ -1443,241 +712,64 @@ struct ArmOf {
     /// The type of its body, as the type stated names it.
     body: String,
     /// The bits of a field read before it that its body is handed as its
-    /// caller's tag: the field, the lowest bit and the width.
-    handed: Option<(usize, u32, u32)>,
-}
-
-/// The variant of `m`, whose imports are `imports` and whose plan is `plan`,
-/// over the reads of its fields `reads`, as the type `stated` holds it, each
-/// arm's body by its alias read by its table where `laid_out` says its value
-/// states its layout; `None` for a codec with no variant, and why no table
-/// states it where none does.
-fn variant_of(
-    m: &CodecModel,
-    imports: &[ImportContext],
-    plan: &EncodePlan<'_>,
-    reads: &[RowRead],
-    laid_out: &dyn Fn(&str) -> bool,
-    stated: &TypeStated<'_>,
-) -> Result<Option<VariantOf>, NotATable> {
-    let Some(v) = &m.variant else {
-        return Ok(None);
-    };
-    let no = |why: String| Err(NotATable(why));
-    if v.peek_byte.is_some() {
-        return no(
-            "its variant's tag is a byte its arm's body reads again, which no table states".into(),
-        );
-    }
-    if v.crosses_any() {
-        return no(
-            "a build crosses an arm of its variant (docs/adr/0072, amendment of 2026-12-15), \
-             whose bytes no table's row reads"
-                .into(),
-        );
-    }
-    if !v.refusals.is_empty() {
-        return no(
-            "its variant refuses tags by rule (docs/adr/0100 §2), which no table's row states"
-                .into(),
-        );
-    }
-    let tag = match &v.tag_field {
-        None => TagFrom::Caller,
-        Some(id) => {
-            let field = m
-                .fields
-                .iter()
-                .position(|f| &f.id == id)
-                .filter(|at| {
-                    m.fields[*at].present_if.is_none()
-                        && matches!(
-                            reads.get(*at),
-                            Some(
-                                RowRead::Fixed { .. }
-                                    | RowRead::ZInt { .. }
-                                    | RowRead::QuicVarint { .. }
-                            )
-                        )
-                })
-                .ok_or_else(|| {
-                    NotATable(format!(
-                        "the tag of its variant is read off `{id}`, which is no number always read"
-                    ))
-                })?;
-            match &v.tag_flag {
-                None => {
-                    let partition = TagPartition::of(m).ok_or_else(|| {
-                        NotATable(format!(
-                            "the tag of its variant leaves flags of `{id}` out that resolve to no bits"
-                        ))
-                    })?;
-                    TagFrom::Field {
-                        field,
-                        shift: 0,
-                        mask: partition.mask,
-                        width: partition.width,
-                    }
-                }
-                Some(flag) => {
-                    let def = m.fields[field]
-                        .flags
-                        .iter()
-                        .find(|d| &d.name == flag)
-                        .ok_or_else(|| {
-                            NotATable(format!("the tag of its variant names no flag of `{id}`"))
-                        })?;
-                    let width = def.width.max(1);
-                    TagFrom::Field {
-                        field,
-                        shift: def.bit,
-                        mask: crate::forge::codec_constraints::flag_bits(0, width),
-                        width,
-                    }
-                }
-            }
-        }
-    };
-    let mask = match tag {
-        TagFrom::Field { mask, .. } => mask,
-        TagFrom::Caller => CALLER_TAG_MASK,
-    };
-    if plan.arms.len() > usize::from(u8::MAX) {
-        return no(format!(
-            "its variant has {} arms, past the {} a table's enum names by a byte",
-            plan.arms.len(),
-            u8::MAX
-        ));
-    }
-    let mut arms = Vec::with_capacity(plan.arms.len());
-    for arm in &plan.arms {
-        let held = arm.held();
-        let (named, site) = match arm.tag {
-            Some(tag) => (format!("the arm {tag:#x}"), UseSite::Arm { tag }),
-            None => ("the default arm".to_string(), UseSite::Default),
-        };
-        if arm.tag.is_some_and(|tag| tag & !mask != 0) {
-            return no(format!(
-                "{named} is a tag past the bits its variant's tag reads"
-            ));
-        }
-        // The arm's codec and the one it holds both state their layouts: the
-        // view's hook answers the table through the arm's codec's hook.
-        if let Some(alias) = [arm.codec, held].into_iter().find(|alias| !laid_out(alias)) {
-            return no(format!(
-                "{named} holds `{alias}`, whose value states no layout"
-            ));
-        }
-        if arm.by_default && arm.feature.is_some() {
-            return no(format!(
-                "{named}, which a value made by default holds, is compiled under a build feature"
-            ));
-        }
-        // A body its caller's tag dispatches is handed the bits of the flag
-        // its import names where they are the default arm's tag's; a known
-        // arm whose tag fixes them holds the one arm of the body they name
-        // (`encode_plan::Arm::held`), which is handed nothing.
-        let handed = match plan.arm_dispatches.iter().find(|d| d.site == site) {
-            None => None,
-            Some(dispatch) => match dispatch.bits {
-                DispatchBits::Derived => {
-                    return no(format!(
-                        "{named} hands its body bits the encode derives from the body's arm, which no table derives"
-                    ))
-                }
-                DispatchBits::Known { .. } => None,
-                DispatchBits::Held => {
-                    let carrier = m
-                        .fields
-                        .iter()
-                        .position(|f| f.id == dispatch.carrier.id)
-                        .filter(|c| m.fields[*c].present_if.is_none())
-                        .ok_or_else(|| {
-                            NotATable(format!(
-                                "{named} hands its body bits of `{}`, which is not a field always read",
-                                dispatch.carrier.id
-                            ))
-                        })?;
-                    Some((carrier, dispatch.flag.bit, dispatch.flag.width.max(1)))
-                }
-            },
-        };
-        if handed.is_none() && caller_tagged(imports, held) {
-            return no(format!(
-                "{named} holds `{held}`, a body its caller's tag dispatches, with a tag no row hands it"
-            ));
-        }
-        let body = held_type(imports, held, stated).ok_or_else(|| {
-            NotATable(format!(
-                "{named} holds `{held}`, which names no codec it imports"
-            ))
-        })?;
-        arms.push(ArmOf {
-            tag: arm.tag,
-            feature: arm.feature.map(str::to_string),
-            body,
-            handed,
-        });
-    }
-    let p = filters::to_pascal_case(m.name.clone());
-    let enum_type = match stated {
-        TypeStated::Owned if codec_self_borrowed(m, imports) => format!(
-            "{p}VariantIn{}",
-            if codec_variant_body_borrowed(m, imports) {
-                format!("<{STORAGE_PARAM}>")
-            } else {
-                String::new()
-            }
-        ),
-        TypeStated::Owned => format!("{p}Variant"),
-        TypeStated::View(_) => format!(
-            "{p}ViewVariant{}",
-            rust_view::view_lifetime(codec_variant_view_borrowed(m, imports))
-        ),
-        TypeStated::Parts(_) => rust_source::parts_body_type(m, imports),
-    };
-    let pair = rust_source::held_default(plan)
-        .filter(|d| imports.iter().any(|i| i.alias == d.codec))
-        .map(|_| rust_source::default_arm_type(&p));
-    Ok(Some(VariantOf {
-        tag,
-        arms,
-        made: plan
-            .arms
-            .iter()
-            .position(|arm| arm.by_default)
-            .unwrap_or_default(),
-        enum_type,
-        unknown: rust_source::unknown_tag_type(&p),
-        pair,
-    }))
+    /// caller's tag.
+    handed: Option<Bits>,
 }
 
 impl VariantOf {
-    /// The fields whose number the variant's row reads: its tag's and each
-    /// one whose bits an arm's body is handed.
-    fn carriers(&self) -> Vec<usize> {
-        let tag = match self.tag {
-            TagFrom::Field { field, .. } => Some(field),
-            TagFrom::Caller => None,
+    /// The variant `found` of `m`, named as the type `stated` holds it.
+    fn of(
+        m: &CodecModel,
+        imports: &[ImportContext],
+        plan: &EncodePlan<'_>,
+        found: &codec_table::Variant,
+        stated: &TypeStated<'_>,
+    ) -> Self {
+        let arms = found
+            .arms
+            .iter()
+            .map(|arm| ArmOf {
+                tag: arm.tag,
+                feature: arm.feature.clone(),
+                body: held_type(imports, &arm.body, stated).unwrap_or_default(),
+                handed: arm.handed,
+            })
+            .collect();
+        let p = filters::to_pascal_case(m.name.clone());
+        let enum_type = match stated {
+            TypeStated::Owned if codec_self_borrowed(m, imports) => format!(
+                "{p}VariantIn{}",
+                if codec_variant_body_borrowed(m, imports) {
+                    format!("<{STORAGE_PARAM}>")
+                } else {
+                    String::new()
+                }
+            ),
+            TypeStated::Owned => format!("{p}Variant"),
+            TypeStated::View(_) => format!(
+                "{p}ViewVariant{}",
+                rust_view::view_lifetime(codec_variant_view_borrowed(m, imports))
+            ),
+            TypeStated::Parts(_) => rust_source::parts_body_type(m, imports),
         };
-        tag.into_iter()
-            .chain(
-                self.arms
-                    .iter()
-                    .filter_map(|arm| arm.handed.map(|(field, _, _)| field)),
-            )
-            .collect()
+        let pair = rust_source::held_default(plan)
+            .filter(|d| imports.iter().any(|i| i.alias == d.codec))
+            .map(|_| rust_source::default_arm_type(&p));
+        Self {
+            tag: found.tag,
+            arms,
+            made: found.made,
+            enum_type,
+            unknown: rust_source::unknown_tag_type(&p),
+            pair,
+        }
     }
 
-    /// The variant's row, at the value's `body`, each number it reads at the
-    /// slot `slot` keeps it at.
-    fn row(&self, slot: &dyn Fn(usize) -> usize) -> String {
+    /// The variant's row, at the value's `body`.
+    fn row(&self) -> String {
         let tag = match self.tag {
-            TagFrom::Field {
-                field, shift, mask, ..
-            } => bits_at(&format!("Row({})", slot(field)), shift, mask),
-            TagFrom::Caller => bits_at("Input(0)", 0, CALLER_TAG_MASK),
+            TagSource::Kept(bits) => bits_of(bits),
+            TagSource::Caller => bits_at("Input(0)", 0, CALLER_TAG_MASK),
         };
         format!(
             "{RUNTIME_TABLE}::CodecRow::new(::core::mem::offset_of!(Self, body), {RUNTIME_TABLE}::Form::Variant {{ tag: {tag}, arms: Self::LAYOUT_ARMS }})"
@@ -1689,7 +781,7 @@ impl VariantOf {
     /// off the enum's `#[repr(C, u8)]` layout (the arms' union at the enum's
     /// alignment, past the discriminant), the known arms by ascending tag, and
     /// the arms as rows.
-    fn consts(&self, slot: &dyn Fn(usize) -> usize) -> Vec<String> {
+    fn consts(&self) -> Vec<String> {
         let t = RUNTIME_TABLE;
         let e = &self.enum_type;
         let u = &self.unknown;
@@ -1714,10 +806,7 @@ impl VariantOf {
                     )
                 }
             };
-            let inputs = arm
-                .handed
-                .map(|(field, shift, width)| bits(slot(field), shift, width))
-                .unwrap_or_default();
+            let inputs = arm.handed.map(bits_of).unwrap_or_default();
             let built = format!(
                 "{t}::ArmBody::Built({t}::BuiltArm {{ discriminant: {discriminant}, at: {at}, table: <{b} as {t}::TableType>::TABLE, inputs: &[{inputs}] }})"
             );
@@ -1794,24 +883,6 @@ fn arm_const(discriminant: Option<usize>) -> String {
     }
 }
 
-/// The width of a number of the type `ty` and whether it is signed, or
-/// `None` for a type that is no integer or float.
-fn number(ty: &SceType) -> Option<(u32, bool)> {
-    Some(match ty {
-        SceType::Uint8 => (8, false),
-        SceType::Uint16 => (16, false),
-        SceType::Uint32 => (32, false),
-        SceType::Uint64 => (64, false),
-        SceType::Int8 => (8, true),
-        SceType::Int16 => (16, true),
-        SceType::Int32 => (32, true),
-        SceType::Int64 => (64, true),
-        SceType::Float32 => (32, false),
-        SceType::Float64 => (64, false),
-        _ => return None,
-    })
-}
-
 /// The runtime's `Bound` of `bound`, a bound past which a frame states none
 /// held as the most a `u64` says.
 ///
@@ -1825,136 +896,6 @@ fn bound(bound: crate::forge::encode_plan::Bound) -> String {
             .map_or_else(|| "u64::MAX".to_string(), |most| most.to_string()),
     };
     format!("{RUNTIME_TABLE}::Bound::new({}, {most})", bound.least)
-}
-
-/// One derivation the encode writes into a row.
-struct RowDerivation {
-    /// The lowest bit of the range it is written into.
-    shift: u32,
-    /// How many bits the range is.
-    width: u32,
-    /// The runtime's `DerivedFrom` variant it is.
-    from: &'static str,
-    /// The row it is derived from.
-    from_row: usize,
-}
-
-/// Each derivation of the plan of `m`, by the row it is written into: a
-/// count, a length or a body's encoded length, into a field or a flag of a
-/// carrier, and a flag set where the fields it gates are present.
-fn derivations(
-    m: &CodecModel,
-    plan: &EncodePlan<'_>,
-) -> Result<Vec<(usize, RowDerivation)>, NotATable> {
-    let row = |id: &str| m.fields.iter().position(|f| f.id == id);
-    let range = |element: &ElementId| -> Option<(usize, u32, u32)> {
-        match element {
-            ElementId::Field(id) => {
-                let at = row(id)?;
-                Some((at, 0, magnitude_bits(&m.fields[at])?))
-            }
-            ElementId::Flag { field, flag } => {
-                let at = row(field)?;
-                let def = m.fields[at].flags.iter().find(|d| &d.name == flag)?;
-                Some((at, def.bit, def.width))
-            }
-            ElementId::Variant => None,
-        }
-    };
-    let mut out = Vec::new();
-    for derived in &plan.derivations {
-        let located = || {
-            range(&derived.element).ok_or_else(|| {
-                NotATable(format!(
-                    "the encode derives `{}`, which no row of a table holds",
-                    derived.element
-                ))
-            })
-        };
-        match &derived.by {
-            Derive::Number(number) => {
-                let (at, shift, width) = located()?;
-                let [measure] = number.measures.as_slice() else {
-                    return Err(NotATable(format!(
-                        "the number `{}` measures {} fields, which no table derives",
-                        derived.element,
-                        number.measures.len()
-                    )));
-                };
-                if let NumberInto::Field { absent, .. } = &number.into {
-                    if matches!(absent, Absent::Group | Absent::Stated) {
-                        return Err(NotATable(format!(
-                            "the number `{}` is stated by the value where its content is absent",
-                            derived.element
-                        )));
-                    }
-                }
-                let (from, of) = match &measure.of {
-                    Measured::Bytes { field, .. } => ("Count", field.id.as_str()),
-                    Measured::Entries { list } => ("Count", list.id.as_str()),
-                    Measured::Encoded { body, .. } => ("Length", body.id.as_str()),
-                    Measured::Says { .. } | Measured::Start { .. } | Measured::ArmSays { .. } => {
-                        return Err(NotATable(format!(
-                            "the number `{}` is an input a held codec says, which no table derives",
-                            derived.element
-                        )))
-                    }
-                };
-                let from_row = row(of).unwrap_or_default();
-                out.push((
-                    at,
-                    RowDerivation {
-                        shift,
-                        width,
-                        from,
-                        from_row,
-                    },
-                ));
-            }
-            Derive::Presence(presence) => {
-                let (at, shift, width) = located()?;
-                if presence.together {
-                    return Err(NotATable(format!(
-                        "the flag `{}` decides a group, which no table states",
-                        derived.element
-                    )));
-                }
-                for (gated, clear) in &presence.of {
-                    out.push((
-                        at,
-                        RowDerivation {
-                            shift,
-                            width,
-                            from: if *clear { "Absent" } else { "Present" },
-                            from_row: row(&gated.id).unwrap_or_default(),
-                        },
-                    ));
-                }
-            }
-            // The flag that says another entry of a chain follows is set on
-            // each entry but the last by the chain's row, in place of what the
-            // entry holds (docs/adr/0065 §6 R7).
-            Derive::ChainContinuation => {}
-            // The tag is derived once, into the bits the variant's tag reads,
-            // by the variant's row, whichever flags of its field it covers.
-            Derive::VariantTag => {}
-            // A value the document fixes is checked against the frame by the
-            // decode (docs/adr/0100 §3), a refusal no row of a table makes.
-            Derive::Fixed { .. } => {
-                return Err(NotATable(format!(
-                    "the document fixes `{}`, and no row of a table holds a frame to a value",
-                    derived.element
-                )))
-            }
-            Derive::ParentTag(_) | Derive::ArmFlag { .. } => {
-                return Err(NotATable(format!(
-                    "the encode derives `{}` from the arm a body or a group holds, which no table states",
-                    derived.element
-                )))
-            }
-        }
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
