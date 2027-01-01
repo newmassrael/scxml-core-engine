@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "6e488e7",
+  "embed_version": "c44b910",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 1035,
+  "symbol_count": 1036,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -1450,6 +1450,12 @@
         "CollectionRejected",
         "BodyFailed"
       ]
+    },
+    {
+      "header": "core/HeldText.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Core::HeldText"
     },
     {
       "header": "core/HierarchicalStateHelper.h",
