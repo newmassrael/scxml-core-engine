@@ -155,6 +155,27 @@ fn a_refused_write_keeps_nothing_of_any_part() {
 }
 
 #[test]
+fn a_client_names_blobs_by_its_own_handles_alone() {
+    kit::a_client_names_blobs_by_its_own_handles_alone(&in_memory);
+    kit::a_client_names_blobs_by_its_own_handles_alone(&in_file);
+    kit::a_client_names_blobs_by_its_own_handles_alone(&sealed_file);
+}
+
+#[test]
+fn a_blob_collected_under_a_run_is_held_by_nobody() {
+    kit::a_blob_collected_under_a_run_is_held_by_nobody(&in_memory);
+    kit::a_blob_collected_under_a_run_is_held_by_nobody(&in_file);
+    kit::a_blob_collected_under_a_run_is_held_by_nobody(&sealed_file);
+}
+
+#[test]
+fn the_end_of_a_session_ends_what_it_held() {
+    kit::the_end_of_a_session_ends_what_it_held(&in_memory);
+    kit::the_end_of_a_session_ends_what_it_held(&in_file);
+    kit::the_end_of_a_session_ends_what_it_held(&sealed_file);
+}
+
+#[test]
 fn a_machine_that_needs_more_than_its_store_keeps_is_refused_by_every_part_missing() {
     kit::a_machine_that_needs_more_than_the_store_keeps_is_refused(&in_memory);
     kit::a_machine_that_needs_more_than_the_store_keeps_is_refused(&in_file);

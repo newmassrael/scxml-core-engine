@@ -1594,7 +1594,10 @@ mod tests {
         let ends = [UPLOADER, KIOSK].map(|holder| GrantChange::EndAll { holder });
         assert!(store.change_grants(&ends).expect("their ends"));
         let collected = page(UPLOADER.id, &of_room).expect_err("nobody keeps it");
-        assert!(collected.to_string().contains("collected"), "{collected}");
+        assert!(
+            collected.to_string().contains("kept no more"),
+            "{collected}"
+        );
         assert_ne!(of_phone, of_kiosk);
     }
 

@@ -2878,6 +2878,101 @@ mod tests {
         );
     }
 
+    /// docs/adr/0153, D3: each reference to a blob is written as the party its event goes to, or comes
+    /// from, has it. An event that names a blob its sender does not hold never reaches the machine:
+    /// the host is told why, and where it is a request its sender is too, by the request's one answer,
+    /// which a repeat of the request is given again. Red if the machine is told of it, if its sender
+    /// waits for an answer that no one makes, or if the crossing is not told that the answer goes again.
+    #[test]
+    fn an_event_that_names_a_blob_its_sender_does_not_hold_is_refused() {
+        #[derive(Default)]
+        struct Names {
+            repeated: Mutex<Vec<(String, Vec<u8>)>>,
+        }
+        impl BlobCrossing for Names {
+            fn leaves(&self, peer: &str, _event: &str, data: &str) -> Option<String> {
+                data.contains("own")
+                    .then(|| data.replace("own", &alloc::format!("of {peer}")))
+            }
+            fn arrives(
+                &self,
+                peer: &str,
+                _event: &str,
+                data: &str,
+            ) -> Result<Option<String>, &'static str> {
+                assert_eq!(peer, "ecu");
+                if data.contains("another's") {
+                    return Err("unknown_blob");
+                }
+                let named = data.contains("of hmi");
+                Ok(named.then(|| data.replace("of hmi", "in transit")))
+            }
+            fn repeats(&self, peer: &str, envelope: &[u8]) {
+                let mut repeated = self.repeated.lock().unwrap();
+                repeated.push((peer.to_string(), envelope.to_vec()));
+            }
+        }
+        let names = Arc::new(Names::default());
+        let mut ecu = endpoint("ecu", "hmi", None);
+        ecu.hold_blobs_by(names.clone());
+        let mut hmi = endpoint("hmi", "ecu", None);
+        hmi.hold_blobs_by(names.clone());
+        let told = |photo: &str| HostSendRequest {
+            event_data: alloc::format!(r#"{{"photo":"{photo}"}}"#),
+            ..send("go", "")
+        };
+        for photo in ["own", "another's", "none"] {
+            ecu.send(&told(photo));
+            let (_, bytes) = ecu.transport.sent.pop().unwrap();
+            hmi.receive("ecu", bytes);
+        }
+        let events = raised(&mut hmi);
+        let data: Vec<&str> = events.iter().map(|e| e.metadata.data.as_str()).collect();
+        assert_eq!(data, [r#"{"photo":"in transit"}"#, r#"{"photo":"none"}"#]);
+        let refused = |event: &str| RouterError::EventNotAdmitted {
+            peer: "ecu".to_string(),
+            event: event.to_string(),
+            reason: "unknown_blob".to_string(),
+        };
+        assert_eq!(hmi.take_host_errors(), [refused("go")]);
+
+        let mut params = std::collections::HashMap::new();
+        params.insert(
+            crate::rpc::MESH_EVENT_PARAM.to_string(),
+            vec!["service.request.look".to_string()],
+        );
+        let started = ecu.invoke(&HostInvokeRequest {
+            processor_type: MESH_RPC_INVOKE_TYPE.to_string(),
+            invoke_id: "look".to_string(),
+            src: "#hmi".to_string(),
+            params,
+            event_data: told("another's").event_data,
+            token: 1,
+            ..HostInvokeRequest::default()
+        });
+        assert!(started.refusal.is_none(), "{started:?}");
+        let (_, request) = ecu.transport.sent.pop().unwrap();
+        hmi.receive("ecu", request.clone());
+        assert!(raised(&mut hmi).is_empty());
+        assert_eq!(hmi.take_host_errors(), [refused("service.request.look")]);
+        let (_, answer) = hmi.transport.sent.pop().expect("its answer");
+        assert_eq!(*names.repeated.lock().unwrap(), []);
+
+        hmi.receive("ecu", request);
+        assert!(raised(&mut hmi).is_empty());
+        assert_eq!(hmi.take_host_errors(), []);
+        let again = hmi.transport.sent.pop().expect("its answer again");
+        assert_eq!(again, ("ecu".to_string(), answer.clone()));
+        assert_eq!(*names.repeated.lock().unwrap(), [again]);
+
+        ecu.receive("hmi", answer);
+        let ended = ecu.take_calls();
+        assert_eq!(ended.len(), 1, "{ended:?}");
+        let ended = alloc::format!("{ended:?}");
+        assert!(ended.contains("unknown_blob"), "{ended}");
+        assert!(ecu.is_quiet(), "its request ended");
+    }
+
     #[test]
     fn a_send_without_an_id_arrives_without_one() {
         let mut ecu = endpoint("ecu", "hmi", None);

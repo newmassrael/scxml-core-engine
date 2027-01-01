@@ -80,7 +80,7 @@ pub struct PoolStores {
     pub(super) values: Option<Arc<dyn PublishingStore>>,
     pub(super) queues: Option<(Arc<dyn QueueStore>, Arc<Queues>)>,
     pub(super) journal: Option<Arc<dyn JournalStore>>,
-    pub(super) blobs: Option<(Arc<dyn BlobStore>, Arc<dyn BlobHandles>)>,
+    pub(crate) blobs: Option<(Arc<dyn BlobStore>, Arc<dyn BlobHandles>)>,
 }
 
 impl PoolStores {

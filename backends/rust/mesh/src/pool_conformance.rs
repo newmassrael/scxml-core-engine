@@ -7,17 +7,24 @@
 //!
 //! The machine of the kit is a tally: it keeps the name of everything it is told, in the order it
 //! was told it. It is told by a client, and, as the combination says, by an instance of an open
-//! machine, by a machine bound over the store, which it answers for each name, and by an entry of
-//! a journal; it publishes how many names it holds; and it keeps the blob a name comes with, from
-//! the store alone, which its answer for the name carries on.
+//! machine and by a machine bound over the store, each of which it answers for each name, and by an
+//! entry of a journal; it publishes how many names it holds; and it keeps the blob a name comes with,
+//! from the store or from the instance that uploaded it, which its answer for the name carries on.
 //!
 //! * [`every_combination_serves_as_it_is_killed`]: the process that serves the tally is killed
 //!   after each of its steps in turn, and another serves on from what the store keeps: every name
 //!   is taken in once, and at every step of either the parts of the store agree: the names the
-//!   checkpoint holds, the answers in the queue, the number published, how far the journal and the
-//!   queue were read, and who holds which blob are of one write. [`serves_as_it_is_killed`] does so for one combination.
+//!   checkpoint holds, the answers in the queue and in the instance's outbox, the number published,
+//!   how far the journal and the queue were read, and who holds which blob are of one write.
+//!   [`serves_as_it_is_killed`] does so for one combination.
 //! * [`a_refused_write_keeps_nothing_of_any_part`]: a write the store refuses, since an incarnation
 //!   it was made under ended, keeps none of that, and what it took in is taken in once by a later one.
+//! * [`a_client_names_blobs_by_its_own_handles_alone`]: a blob an instance names is the one its own
+//!   handle is of, and it names none by what another holder was given.
+//! * [`a_blob_collected_under_a_run_is_held_by_nobody`]: a run that took in a blob its uploader let go
+//!   of meanwhile keeps nothing, and is not made for ever.
+//! * [`the_end_of_a_session_ends_what_it_held`]: the blobs a session held go with it, and what it sent
+//!   holds its own.
 //! * [`a_machine_that_needs_more_than_the_store_keeps_is_refused`]: the pool is not made, and the
 //!   refusal names every part that is missing.
 //!
@@ -37,7 +44,7 @@ use sce_rust_runtime::{BlobInTransit, HostSendRequest};
 use sce_rust_session_store::blob::{
     named_by, session_envelope, BlobStore, GrantChange, Holder, HolderKind,
 };
-use sce_rust_session_store::blob_conformance::keep_one;
+use sce_rust_session_store::blob_conformance::{holders_of, keep_one};
 use sce_rust_session_store::{
     Address, Admission, Cursor, Enqueue, Fact, FactData, JournalStore, MembershipStore, Owed,
     Published, Queue, QueueStore, SessionStore, Tenure, Write,
@@ -51,15 +58,15 @@ use crate::generated::pattern_kind::PatternKind;
 use crate::generated::payload_codec::PayloadCodec;
 use crate::inbound::{Delivery, Standing};
 use crate::peers::{
-    EdgeRates, FollowedEntry, Follows, HttpsAuthenticator, Instances, KeyFrom, Machine, Members,
-    OpenPeer, Peer, PeerLink, Receipt as Receives, Sessions, Subscribable,
+    ClientBlobs, EdgeRates, FollowedEntry, Follows, HttpsAuthenticator, Instances, KeyFrom,
+    Machine, Members, OpenPeer, Peer, PeerLink, Receipt as Receives, Sessions, Subscribable,
 };
 use crate::pool::{
     Fate, Pool, PoolConfig, PoolConfigError, PoolError, PoolStores, Receipt, SessionEndpoint,
     SessionFactory, SessionMachine, StorePart,
 };
 use crate::queues::Queues;
-use crate::router::{within, PeerConfig, Responders};
+use crate::router::{within, PeerConfig, Responders, RouterError};
 use crate::session_conformance::{KitClock, KitWire};
 
 /// The kit's machine.
@@ -80,6 +87,8 @@ const TOLD: &str = "told";
 /// The value it publishes: how many names it holds.
 const COUNT: &str = "count";
 const COUNT_RECORD: &str = r#"{"uint":32}"#;
+/// The name that ends the tally once it is taken in.
+const LAST: &str = "last";
 /// The session every name of a run is told to, and the session of the feeder that tells it some.
 const ROOM: &str = "r1";
 const FEEDING: &str = "f1";
@@ -110,6 +119,18 @@ static BLOBS: BlobPlaces = BlobPlaces {
 const UPLOADER: Holder<'static> = Holder {
     kind: HolderKind::Client,
     id: "kit-uploader",
+};
+
+/// The instance, as it holds a blob.
+const OF_INSTANCE: Holder<'static> = Holder {
+    kind: HolderKind::Client,
+    id: MEMBER,
+};
+
+/// The tally, as it holds a blob.
+const OF_TALLY: Holder<'static> = Holder {
+    kind: HolderKind::Session,
+    id: TALLY,
 };
 
 /// The blob `name` comes with.
@@ -188,7 +209,7 @@ const PHONES: OpenPeer = OpenPeer {
                 retry_ms: 1_000,
             },
             retain_ms: 60_000,
-            blobs: None,
+            blobs: Some(ClientBlobs { grant_ms: 60_000 }),
         },
     },
     members: Members {
@@ -297,7 +318,12 @@ fn text_in(data: &str, name: &str) -> String {
 /// The data that tells the session of the kit `name`, with `blob`, where it comes with one, in
 /// transit.
 fn telling(name: &str, blob: Option<&BlobInTransit>) -> String {
-    let blob = blob.map_or_else(|| "null".to_string(), |blob| reference("", blob));
+    telling_by("", name, blob)
+}
+
+/// [`telling`], the blob by the handle of who tells it.
+fn telling_by(handle: &str, name: &str, blob: Option<&BlobInTransit>) -> String {
+    let blob = blob.map_or_else(|| "null".to_string(), |blob| reference(handle, blob));
     alloc::format!(
         r#"{{"blob":{blob},"name":{},"room":{}}}"#,
         json::quote(name),
@@ -331,6 +357,7 @@ struct Tally {
     /// The references it holds, as its state is saved with them.
     blobs: Vec<Value>,
     endpoint: SessionEndpoint<KitWire, KitClock>,
+    meanwhile: Meanwhile,
 }
 
 impl Tally {
@@ -382,22 +409,28 @@ impl SessionMachine for Tally {
             assert_eq!(event.name, TELL, "{event:?}");
             let name = text_in(&event.metadata.data, "name");
             let blob = self.keep_blob(&event.metadata.data);
-            if event
-                .metadata
-                .origin_address()
-                .starts_with("mesh://feeder/")
-            {
+            let origin = event.metadata.origin_address();
+            let answered = if origin.starts_with("mesh://feeder/") {
+                Some(alloc::format!("#{FEEDER}"))
+            } else {
+                // The instance's own address.
+                origin
+                    .starts_with("mesh://phone/")
+                    .then(|| origin.to_string())
+            };
+            if let Some(target) = answered {
                 self.endpoint
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .send(&HostSendRequest {
                         processor_type: MESH_PROCESSOR_TYPE.to_string(),
                         event_name: TOLD.to_string(),
-                        target: alloc::format!("#{FEEDER}"),
+                        target,
                         event_data: telling(&name, blob.as_ref()),
                         ..HostSendRequest::default()
                     });
             }
+            (self.meanwhile)(&name);
             self.names.push(name);
         }
         stepped
@@ -437,14 +470,18 @@ impl SessionMachine for Tally {
     }
 
     fn finished(&self) -> bool {
-        false
+        self.names.iter().any(|name| name == LAST)
     }
 }
+
+/// What else happens while a tally takes in a name.
+type Meanwhile = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// The factory of tallies.
 struct Tallies {
     /// Where its machine holds references to blobs.
     places: &'static BlobPlaces,
+    meanwhile: Meanwhile,
 }
 
 impl SessionFactory<KitWire, KitClock> for Tallies {
@@ -464,6 +501,7 @@ impl SessionFactory<KitWire, KitClock> for Tallies {
             names: Vec::new(),
             blobs: Vec::new(),
             endpoint: Arc::clone(endpoint),
+            meanwhile: Arc::clone(&self.meanwhile),
         })
     }
 
@@ -481,6 +519,7 @@ impl SessionFactory<KitWire, KitClock> for Tallies {
                 other => return Err(alloc::format!("its blobs are {other:?}")),
             },
             endpoint: Arc::clone(endpoint),
+            meanwhile: Arc::clone(&self.meanwhile),
         })
     }
 }
@@ -510,9 +549,13 @@ struct Run<O: PooledStore> {
     /// How many envelopes were made, each numbered by it.
     made: u32,
     outstanding: Vec<Outstanding>,
+    /// The names the instance tells, in order.
+    of_instance: Vec<String>,
     /// The position each name was put at in the queue, and in the journal, in order.
     queued: Vec<(u64, String)>,
     observed: Vec<(u64, String)>,
+    /// What else happens while the tally takes in a name.
+    meanwhile: Meanwhile,
 }
 
 /// One process serving the run's store.
@@ -529,8 +572,10 @@ impl<O: PooledStore> Run<O> {
             clock: KitClock::new(),
             made: 0,
             outstanding: Vec::new(),
+            of_instance: Vec::new(),
             queued: Vec::new(),
             observed: Vec::new(),
+            meanwhile: Arc::new(|_| ()),
         }
     }
 
@@ -557,6 +602,7 @@ impl<O: PooledStore> Run<O> {
                 } else {
                     &BlobPlaces::NONE
                 },
+                meanwhile: Arc::clone(&self.meanwhile),
             },
             self.store.stores(Arc::clone(handle), Queues::new()),
             KitWire::default(),
@@ -615,15 +661,16 @@ impl<O: PooledStore> Run<O> {
         }
     }
 
-    /// An envelope of `source`, by its instance if it is one's, that tells `name`, with `blob` where it
-    /// comes with one.
-    fn envelope(
-        &mut self,
-        source: &str,
-        instance: Option<&str>,
-        name: &str,
-        blob: Option<&BlobInTransit>,
-    ) -> Vec<u8> {
+    /// The handle the instance has the blob `name` comes with by: what a server answers its upload.
+    fn handle_of(&self, name: &str) -> String {
+        let handle = Arc::new(self.store.open(TALLY));
+        let stores = self.store.stores(handle, Queues::new());
+        let (_, handles) = stores.blobs.expect("the combination keeps blobs");
+        handles.handle(OF_INSTANCE, &blob_of(name))
+    }
+
+    /// An envelope of `source`, by its instance if it is one's, that is told `data`.
+    fn envelope(&mut self, source: &str, instance: Option<&str>, data: &str) -> Vec<u8> {
         self.made += 1;
         let mut id = [0x11; 16];
         id[12..].copy_from_slice(&self.made.to_be_bytes());
@@ -635,7 +682,7 @@ impl<O: PooledStore> Run<O> {
             event_type: within(TELL).expect("an event's name within its bound"),
             pattern: PatternKind::FireForget,
             datacontenttype: PayloadCodec::Json,
-            data: within(telling(name, blob).as_bytes()).expect("data within its bound"),
+            data: within(data.as_bytes()).expect("data within its bound"),
             sequence_no: instance.map(|_| u64::from(self.made)),
             ..Envelope::new()
         }
@@ -644,7 +691,7 @@ impl<O: PooledStore> Run<O> {
 
     /// The client tells `name`.
     fn client_tells(&mut self, name: &str) {
-        let bytes = self.envelope(CLIENT, None, name, None);
+        let bytes = self.envelope(CLIENT, None, &telling(name, None));
         self.outstanding.push(Outstanding {
             name: name.to_string(),
             under: None,
@@ -652,9 +699,38 @@ impl<O: PooledStore> Run<O> {
         });
     }
 
-    /// The instance tells `name` under the incarnation `under`.
+    /// The instance tells `name` under the incarnation `under`, with a blob it uploaded itself, and
+    /// names by the handle it was answered, where the combination keeps blobs.
     fn instance_tells(&mut self, name: &str, under: u64) {
-        let bytes = self.envelope(PHONE, Some(INSTANCE), name, None);
+        let (mut handle, mut blob) = (String::new(), None);
+        if self.needs(StorePart::Blobs) {
+            handle = self.handle_of(name);
+            let store = self.store.open(TALLY);
+            (blob, _) = self.uploaded(&store, name);
+            self.leased_to_the_instance(&store, name);
+            self.let_go(&store, name);
+        }
+        self.instance_names(name, &telling_by(&handle, name, blob.as_ref()), under);
+    }
+
+    /// The instance has the blob `name` comes with, which `store` keeps, for a while.
+    fn leased_to_the_instance(&self, store: &O::Handle, name: &str) {
+        let lease = GrantChange::Lease {
+            address: &blob_of(name),
+            holder: OF_INSTANCE,
+            handle: &self.handle_of(name),
+            until_ms: self.clock.at() + 4 * LEASE_TTL_MS,
+            sealed: &[],
+        };
+        assert!(store
+            .change_grants(&[lease])
+            .unwrap_or_else(|failure| panic!("the store does not answer: {failure}")));
+    }
+
+    /// The instance sends `data`, which tells `name`, under the incarnation `under`.
+    fn instance_names(&mut self, name: &str, data: &str, under: u64) {
+        self.of_instance.push(name.to_string());
+        let bytes = self.envelope(PHONE, Some(INSTANCE), data);
         self.outstanding.push(Outstanding {
             name: name.to_string(),
             under: Some(under),
@@ -679,7 +755,7 @@ impl<O: PooledStore> Run<O> {
     fn feeder_tells(&mut self, name: &str) {
         let (store, now) = (self.store.open(FEEDER), self.clock.at());
         let (blob, held) = self.uploaded(&store, name);
-        let bytes = self.envelope(FEEDER, None, name, blob.as_ref());
+        let bytes = self.envelope(FEEDER, None, &telling(name, blob.as_ref()));
         let lease = store
             .acquire(FEEDING, "kit-feeder", LEASE_TTL_MS, now)
             .unwrap_or_else(|error| panic!("no lease on {FEEDING}: {error:?}"));
@@ -884,15 +960,25 @@ impl<O: PooledStore> Run<O> {
                 self.needs
             );
         }
+        let of_instance: Vec<String> = self
+            .of_instance
+            .iter()
+            .filter(|name| names.contains(name))
+            .cloned()
+            .collect();
+        if self.needs(StorePart::Members) {
+            assert_eq!(
+                self.answers_for_the_instance(process),
+                of_instance,
+                "{:?}: each name of the instance's is answered by the write that keeps it",
+                self.needs
+            );
+        }
         if self.needs(StorePart::Blobs) {
             let (queued, observed) = (held(&self.queued), held(&self.observed));
-            let brought = queued.iter().chain(&observed);
-            let tally = Holder {
-                kind: HolderKind::Session,
-                id: TALLY,
-            };
+            let brought = queued.iter().chain(&observed).chain(&of_instance);
             assert_eq!(
-                self.held_by(process, tally),
+                self.held_by(process, OF_TALLY),
                 brought.map(|name| blob_of(name)).collect(),
                 "{:?}: the tally holds the blob of each name its state holds, and no other",
                 self.needs
@@ -936,6 +1022,44 @@ impl<O: PooledStore> Run<O> {
                     assert_eq!(
                         self.held_by(process, answer),
                         BTreeSet::from([blob_of(&name)]),
+                        "{:?}: an answer holds the blob it carries on",
+                        self.needs
+                    );
+                }
+                name
+            })
+            .collect()
+    }
+
+    /// The names the tally answered the instance, as its outbox holds the answers.
+    fn answers_for_the_instance(&self, process: &Process<O>) -> Vec<String> {
+        let outbox = process
+            .handle
+            .outbox(MEMBER)
+            .unwrap_or_else(|failure| panic!("the outbox does not read: {failure}"));
+        let entries = outbox.map_or_else(Vec::new, |outbox| outbox.entries);
+        entries
+            .into_iter()
+            .map(|entry| {
+                let envelope = Envelope::decode(&mut SceCursor::new(&entry.envelope))
+                    .unwrap_or_else(|error| panic!("an entry that is no envelope: {error:?}"));
+                assert_eq!(envelope.event_type.to_string(), TOLD);
+                let data = String::from_utf8_lossy(envelope.data.as_slice());
+                let name = text_in(&data, "name");
+                if self.needs(StorePart::Blobs) {
+                    let data = json::parse(&data).expect("an answer is JSON");
+                    let blob = data.member("blob").expect("its blob");
+                    let (handle, blob) = referred(&json::write(blob));
+                    assert_eq!(handle, self.handle_of(&name), "by the instance's handle");
+                    assert_eq!(blob.sha256, named_by(&blob_of(&name)));
+                    // No two names come with one blob.
+                    let holders = holders_of(&*process.handle, &blob_of(&name));
+                    let answers = holders
+                        .iter()
+                        .filter(|place| place.kind == HolderKind::OutboxEnvelope);
+                    assert_eq!(
+                        answers.count(),
+                        1,
                         "{:?}: an answer holds the blob it carries on",
                         self.needs
                     );
@@ -1112,6 +1236,142 @@ pub fn a_refused_write_keeps_nothing_of_any_part<O: PooledStore>(make: &dyn Fn()
         run.holds(&process, &told);
     }
     assert!(held_to_it > 0, "the store keeps members");
+}
+
+/// The parts of a machine whose instances bring and are told blobs.
+const WITH_BLOBS: [StorePart; 2] = [StorePart::Members, StorePart::Blobs];
+
+/// A run of a tally whose instance brings blobs, over a store of `make`, the process that serves it,
+/// and the incarnation the instance has joined under.
+fn with_blobs<O: PooledStore>(make: &dyn Fn() -> O, meanwhile: Meanwhile) -> (Run<O>, u64) {
+    let mut run = Run::new(make(), &WITH_BLOBS);
+    run.meanwhile = meanwhile;
+    let under = run.joined("n1");
+    (run, under)
+}
+
+/// What the host was told that `errors` are: each an event of the instance that names a blob the
+/// instance does not hold.
+fn named_what_it_does_not_hold(errors: &[PoolError]) -> bool {
+    errors.iter().all(|error| {
+        matches!(error, PoolError::Endpoint { error: RouterError::EventNotAdmitted { reason, .. }, .. }
+            if reason.contains("unknown_blob"))
+    })
+}
+
+/// docs/adr/0153, D3: an instance names a blob by the handle the instance was given for it, and by
+/// nothing else: a name that comes with the handle of another holder, with the address of the blob in
+/// place of a handle, or with a handle that its lease ended for, is not taken in, and the host is told
+/// why. Red if the store is asked for what the event says in place of what its sender holds.
+pub fn a_client_names_blobs_by_its_own_handles_alone<O: PooledStore>(make: &dyn Fn() -> O) {
+    let (mut run, under) = with_blobs(make, Arc::new(|_| ()));
+    let store = run.store.open(TALLY);
+    let (blob, _) = run.uploaded(&store, "another's");
+    let blob = blob.expect("the combination keeps blobs");
+    // The uploader's own handle is good for the uploader, and the instance's is that of no grant.
+    let none = run.handle_of("another's");
+    for handle in ["another's", "", blob.sha256.as_str(), none.as_str()] {
+        run.instance_names(
+            "another's",
+            &telling_by(handle, "another's", Some(&blob)),
+            under,
+        );
+    }
+    let process = run.process("p1");
+    let keys = run.hand(&process).0;
+    assert_eq!(keys.into_iter().collect::<Vec<_>>(), [ROOM]);
+    process.pool.run(ROOM);
+    let errors = process.pool.take_errors();
+    assert_eq!(errors.len(), 4, "{errors:?}");
+    assert!(named_what_it_does_not_hold(&errors), "{errors:?}");
+    assert_eq!(run.agree(&process), Vec::<String>::new());
+
+    // Once the instance has the blob its handle brings it, and no longer than its lease.
+    run.outstanding.clear();
+    run.of_instance.clear();
+    run.leased_to_the_instance(&store, "another's");
+    run.instance_names(
+        "another's",
+        &telling_by(&none, "another's", Some(&blob)),
+        under,
+    );
+    run.hand(&process);
+    process.pool.run(ROOM);
+    assert_eq!(run.agree(&process), ["another's"]);
+    let errors = process.pool.take_errors();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// docs/adr/0153, D4: a blob whose last grant ended after a run took its reference in is no blob the run
+/// can keep: nothing of the run is written, the host is told, and what brought the reference, carried
+/// again, names nothing. Red if the tally is kept with a reference to what the store gave up, or if the
+/// run is made again and again.
+pub fn a_blob_collected_under_a_run_is_held_by_nobody<O: PooledStore + 'static>(
+    make: &dyn Fn() -> O,
+) {
+    // The store the tally's run ends the instance's grants in, once there is one.
+    let ends: Arc<std::sync::OnceLock<O::Handle>> = Arc::default();
+    let as_it_runs = Arc::clone(&ends);
+    let (mut run, under) = with_blobs(
+        make,
+        Arc::new(move |_| {
+            let end = GrantChange::EndAll {
+                holder: OF_INSTANCE,
+            };
+            let store = as_it_runs.get().expect("the store of the run");
+            assert!(store
+                .change_grants(&[end])
+                .unwrap_or_else(|failure| panic!("the store does not answer: {failure}")));
+        }),
+    );
+    assert!(ends.set(run.store.open(TALLY)).is_ok());
+    run.instance_tells("gone", under);
+    let process = run.process("p1");
+    let (_, receipts) = run.hand(&process);
+    process.pool.run(ROOM);
+    assert_eq!(run.agree(&process), Vec::<String>::new());
+    let errors = process.pool.take_errors();
+    assert!(
+        matches!(errors.as_slice(), [PoolError::BlobCollected { key }] if key == ROOM),
+        "{errors:?}"
+    );
+    assert_eq!(receipts[0].1.fate(), Fate::Lost);
+
+    let (_, receipts) = run.hand(&process);
+    process.pool.run(ROOM);
+    assert_eq!(
+        receipts[0].1.fate(),
+        Fate::Settled,
+        "it is not carried for ever"
+    );
+    assert_eq!(run.agree(&process), Vec::<String>::new());
+    let errors = process.pool.take_errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(named_what_it_does_not_hold(&errors), "{errors:?}");
+}
+
+/// docs/adr/0153, D4: the write that removes a session ends the grants it has, and what the session sent
+/// in the same run holds the blob it names by then. Red if the blobs of a session that ended are kept
+/// for ever, or if its last answer names one that is gone.
+pub fn the_end_of_a_session_ends_what_it_held<O: PooledStore>(make: &dyn Fn() -> O) {
+    let (mut run, under) = with_blobs(make, Arc::new(|_| ()));
+    run.instance_tells("first", under);
+    let process = run.process("p1");
+    run.hand(&process);
+    process.pool.run(ROOM);
+    assert_eq!(run.agree(&process), ["first"]);
+    run.outstanding.clear();
+
+    run.instance_tells(LAST, under);
+    run.hand(&process);
+    process.pool.run(ROOM);
+    let errors = process.pool.take_errors();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(checkpoint::load(&*process.handle, ROOM)
+        .unwrap_or_else(|error| panic!("the checkpoint does not read: {error}"))
+        .is_none());
+    assert_eq!(run.held_by(&process, OF_TALLY), BTreeSet::new());
+    assert_eq!(run.answers_for_the_instance(&process), ["first", LAST]);
 }
 
 /// A machine that needs parts the store of `make` does not keep is refused as its pool is made, by
