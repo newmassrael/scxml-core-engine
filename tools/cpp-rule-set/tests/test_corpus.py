@@ -80,7 +80,7 @@ class Told(OverATree):
         self.assertEqual(self.tree.told(f"{self.root}/sce/include/common/../core/Engine.h"), ENGINE)
 
     def test_a_file_the_rule_set_does_not_hold_is_told_by_nothing(self):
-        for path in ("/usr/include/stdio.h", f"{self.root}/backends/c/runtime/include/sce_link.h",
+        for path in ("/usr/include/stdio.h", f"{self.root}/backends/c/forge-runtime/include/sce_link.h",
                      f"{self.build}/tests/generated_elsewhere/a.h"):
             with self.subTest(path):
                 self.assertIsNone(self.tree.told(path))
@@ -115,7 +115,7 @@ class Compiled(OverATree):
             f"{ENGINE}:4: g++-9: error: expected ';'"])
 
     def test_a_warning_of_a_header_the_rule_set_does_not_hold_is_none_of_its(self):
-        elsewhere = self.write(self.root / "backends/c/runtime/include/sce_link.h", "SCE_LINK_H",
+        elsewhere = self.write(self.root / "backends/c/forge-runtime/include/sce_link.h", "SCE_LINK_H",
                                "link")
         reading = self.compiled(f"{elsewhere}:3:5: warning: may change the sign "
                                 "[-Wsign-conversion]\n")

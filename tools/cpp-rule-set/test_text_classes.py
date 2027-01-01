@@ -175,6 +175,27 @@ class HeldHeaders(unittest.TestCase):
             "sce/include/static/Engine.h",
             "tests/forge/expected/a.h"])
 
+    def test_a_header_of_the_c11_runtime_is_reached_through_what_cpp_prints(self):
+        tree = {
+            "tools/codegen/templates/state_machine.jinja2": '#include "sce/engine/run.h"',
+            "tools/codegen/templates/forge/c/seam.h.jinja2": '#include <sce/seam.h>',
+            "sce/include/static/Engine.h": '#include <sce/store.h>',
+            "sce-build/src/forge/names.rs": '"static/Engine.h" "sce/rust_named.h"',
+            "backends/c/runtime/include/sce/engine/run.h": '#include <sce/tables.h>',
+            "backends/c/runtime/include/sce/tables.h": "",
+            "backends/c/runtime/include/sce/seam.h": "",
+            "backends/c/runtime/include/sce/store.h": "",
+            "backends/c/runtime/include/sce/rust_named.h": "",
+        }
+        self.assertEqual(tool.held_headers(list(tree), tree.__getitem__), [
+            "backends/c/runtime/include/sce/engine/run.h",
+            "backends/c/runtime/include/sce/store.h",
+            "backends/c/runtime/include/sce/tables.h",
+            "sce/include/static/Engine.h"])
+
+    def test_a_header_of_the_c11_runtime_keeps_its_own_guard(self):
+        self.assertIsNone(tool.guard_of("backends/c/runtime/include/sce/engine/tables.h"))
+
     def test_a_header_named_where_a_run_does_not_read_is_told_with_who_names_it(self):
         beside = {
             "sce-build/src/forge/late.rs": 'const LATE: &str = "events/Late.h"; // "static/Engine.h"',
@@ -185,7 +206,7 @@ class HeldHeaders(unittest.TestCase):
             "sce/src/runtime/Unnamed.h": "",
             "sce/src/core/Beside.h": "",
             "sce/src/static/Engine.h": "",
-            "backends/c/runtime/include/events/Late.h": "",
+            "backends/c/mcu/events/Late.h": "",
         }
         tree = {**self.TREE, **beside}
         self.assertEqual(tool.passed_over(list(self.TREE), self.TREE.__getitem__), [])

@@ -19,6 +19,8 @@
   16.12 holds the storage of C++ values, the refusal of a payload past the stack, and the count of what it refuses).
 - Amended: 2026-12-28 (D6: `cpp-rule-set` lands before its baseline, and its first run fails and makes it;
   `cpp-rule-set-cases` stays with hosted CI).
+- Amended: 2027-01-01 (D2: the headers of the C11 runtime that C++ includes are held, and how a header that is also
+  C11 holds the rules; ADR 0064 decision 8 and ADR 0242 have C++ read the engine's headers).
 
 ## Context
 
@@ -102,8 +104,8 @@ engine or a runtime type that owns a resource, declares all five.
 - Every file the generator writes for a C++ statechart or a forge kind: a machine's `_sm.h`, which holds its
   policy's methods, and its saved unit (D3), each imported unit's header, and each generated test header
   (`*_test.h`), which a consumer's test build compiles with the rest.
-- Every header under `sce/include/` and `backends/cpp/forge-runtime/include/` that any of those files includes,
-  directly or through another. The closure is the compiler's (`-MM` of each generated file), not a list kept by
+- Every header under `sce/include/`, `backends/cpp/forge-runtime/include/` and `backends/c/runtime/include/` that
+  any of those files includes, directly or through another (the third by the amendment of 2027-01-01). The closure is the compiler's (`-MM` of each generated file), not a list kept by
   hand, so a new include widens it in the same commit.
 - Nothing else: an SCE source file a consumer never compiles (the interpreter, the CLI) is held by ADR 0059 alone.
 
@@ -287,6 +289,40 @@ baseline it made beside what it found. That file is committed as it is, and the 
   machine would fetch and keep for a change of the tool or of a query. A landing asks what is fast on every machine it
   may run on (ADR 0196). What a wrong query costs is one more commit: `cpp-rule-set-cases.yml` runs on the push that
   brings it.
+
+### Amendment of 2027-01-01 to D2: a header that is also C11
+
+A C++ machine reads the one engine through the headers of the C11 runtime (`sce/engine/tables.h`, `engine.h` and the
+procedures), and a machine with links or a byte pool reads the table of a link's instances and the lent view
+(`sce/link_table.h`, `sce/lent_bytes.h` and what they include). D2 named the two C++ include directories, so none of
+these was held, and a consumer that counts every header of its build found them. They are held as every other runtime
+header is, by both gates: the directory is one of the include roots the text gate and the corpus gate read.
+
+Such a header is one file that a C11 compiler and a C++ compiler each read. The rules are written for C++, so they
+hold what the C++ compiler reads, and the C11 reading keeps what C11 needs. Where the two languages spell a thing
+differently, the header spells it twice, under `__cplusplus`:
+
+- **Names.** In C++ every declaration of the engine stands in `SCE::Engine`, with no language linkage and no name in
+  the global namespace. C has no namespace and keeps its names.
+- **Conversions.** A conversion is a function (`sce_u8`, `sce_u16`, `sce_u32`): in C++ a template of the type it
+  converts from, which converts with `static_cast`; in C a `static inline` function. No cast stands in a shared line.
+- **Constants and enumerations.** C keeps a macro, which a static initializer needs to be a constant expression. C++
+  has the same name as an `inline constexpr` object or a scoped enumeration, or a macro whose expansion is a
+  `static_cast`.
+- **Rows.** The macros that write a row are C's alone and stand in `sce/engine/rows.h`, which C++ refuses with
+  `#error`; C++ has `constexpr` functions of the same names, so the rows a generator prints read the same in both.
+- **A file's parts.** A header that C++ reads in parts includes them above every declaration, and what the parts
+  share is a header of its own (`procedures_shared.h`), so no include follows code.
+
+What the C compiler alone reads is held by the C11 lane (its warnings, its goldens and its cases), not by this rule
+set. No class is set aside for a header because it is C11:
+
+- **Owed, not exempted.** The headers of links and of the byte pool (`link_table.h`, `slot_index.h`,
+  `lent_bytes.h`, `text.h`, `mem.h`, `contract.h` and the `portability.h` they include) are held from this
+  amendment and are not yet rewritten. The text gate's classes stand at zero in them; what the corpus gate finds
+  there is a line of its baseline, and step 7 of the order of work rewrites one header at a time.
+- **The guard's name.** A header of the C11 runtime keeps the guard name its C consumers have, not one of its path:
+  D1 asks for one guard, and that is held.
 
 ## Order of work
 
