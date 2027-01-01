@@ -7,10 +7,9 @@
 //! variable a message reads is a field of its case, is asked where the message
 //! set is read ([`crate::forge::message_catalog::check`]).
 
-use icu_locale_core::LanguageIdentifier;
-
 use crate::document_source::DocumentLabel;
 use crate::forge::error::{ForgeError, Located, ValidationError};
+use crate::forge::language_tag;
 use crate::forge::model::{CatalogMessage, ForgeKind, MessageCatalogModel, TextRun};
 
 use super::{
@@ -106,13 +105,13 @@ fn read_language(root: &roxmltree::Node, doc: &str, catalog: &str) -> Result<Str
             },
         ));
     };
-    let detail = match LanguageIdentifier::normalize(written) {
-        Ok(canonical) if canonical == written => return Ok(canonical.into_owned()),
-        Ok(canonical) => format!(
+    let detail = match language_tag::canonical(written) {
+        Some(canonical) if canonical == written => return Ok(canonical),
+        Some(canonical) => format!(
             "the language is written '{written}', whose canonical form is '{canonical}'; a \
              catalog's language is written in its canonical form"
         ),
-        Err(_) => format!(
+        None => format!(
             "'{written}' is no language; write the language, and where the text is of one the \
              script, the region and the variants, as a BCP 47 tag with no extension (en, en-GB, \
              zh-Hant)"

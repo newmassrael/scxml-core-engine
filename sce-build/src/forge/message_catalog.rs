@@ -16,12 +16,21 @@
 //!   and values it accepts, and each key one its selector can choose
 //!   (`validation/message-argument`, D3 and D4).
 //!
-//! The plural categories a language has are CLDR's, which nothing here reads: a category is held to
-//! be one of the six names there are, and a key a selector of `select=exact` can choose is a number.
+//! A case with no message in the catalog takes the one the nearest catalog it inherits from holds
+//! ([`inherited`]), which is then held to the language that inherits it.
+//!
+//! The plural categories a language has are CLDR's ([`plural`]): a key names one its numbers have,
+//! and a choice writes a variant for each one they have. A key a selector of `select=exact` can
+//! choose is a number.
+
+mod inherited;
+mod plural;
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
+
+use fixed_decimal::{RoundingIncrement, SignedRoundingMode, UnsignedRoundingMode};
 
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::import_source::type_scope;
@@ -33,6 +42,8 @@ use crate::forge::model::{
     CatalogMessage, ForgeDocument, MessageCatalogModel, ParsedForge, SceType,
 };
 use crate::forge::value_type::{DecimalType, ScopedRecord, TypeScope, ValueType};
+
+use plural::{Digits, Numbers, Priority, CATEGORIES};
 
 /// Why a backend does not generate a message catalog, as every refusal of one says it.
 pub const NOT_GENERATED: &str =
@@ -98,21 +109,73 @@ pub fn check(
         };
         paired.push((message, case));
     }
+    let inherited = inherited::inherited(catalog, &parsed.imports, base_dir)
+        .map_err(|held| refused(&held.subject, held.detail, held.line))?;
+    let mut taken = Vec::new();
     for case in &cases {
-        if !catalog.messages.iter().any(|held| held.case == case.name) {
+        if catalog.messages.iter().any(|held| held.case == case.name) {
+            continue;
+        }
+        let nearest = inherited
+            .iter()
+            .find_map(|held| Some((held, held.message(case.name)?)));
+        let Some((from, message)) = nearest else {
+            let names: Vec<String> = inherited
+                .iter()
+                .map(|held| format!("'{}'", held.catalog.name))
+                .collect();
+            let chain = if names.is_empty() {
+                String::new()
+            } else {
+                format!(", and {} it inherits from has none", names.join(" nor "))
+            };
             return Err(refused(
                 case.name,
-                format!("the case '{}' has no message", case.name),
+                format!("the case '{}' has no message{chain}", case.name),
                 root,
             ));
-        }
+        };
+        taken.push((from, message, case));
     }
     for (message, case) in paired {
-        check_message(catalog, message, case).map_err(|(error, at)| {
+        let told = Told {
+            catalog: &catalog.name,
+            language: &catalog.language,
+            from: None,
+        };
+        check_message(&told, message, case).map_err(|(error, at)| {
             Located::new(error.into(), document, message.line_at(at), None)
         })?;
     }
+    for (from, message, case) in taken {
+        let told = Told {
+            catalog: &catalog.name,
+            language: &catalog.language,
+            from: Some(&from.catalog),
+        };
+        check_message(&told, message, case)
+            .map_err(|(error, _)| Located::new(error.into(), document, from.line, None))?;
+    }
     Ok(())
+}
+
+/// The catalog a refusal of a message names, and the one the message is inherited from.
+struct Told<'c> {
+    catalog: &'c str,
+    language: &'c str,
+    from: Option<&'c MessageCatalogModel>,
+}
+
+impl Told<'_> {
+    fn detail(&self, detail: String) -> String {
+        match self.from {
+            None => detail,
+            Some(from) => format!(
+                "{detail}; the message is inherited from the catalog '{}' in '{}'",
+                from.name, from.language
+            ),
+        }
+    }
 }
 
 // ── The message set ─────────────────────────────────────────────
@@ -614,16 +677,16 @@ struct Resolved {
 /// One message held to the grammar and then to the arguments of its case, each refusal with the
 /// byte of the text it is about.
 fn check_message(
-    catalog: &MessageCatalogModel,
+    told: &Told<'_>,
     message: &CatalogMessage,
     case: &Case<'_>,
 ) -> Result<(), (ValidationError, usize)> {
     let syntax = |error: &str, detail: String| ValidationError::MessageSyntax {
-        catalog: catalog.name.clone(),
-        language: catalog.language.clone(),
+        catalog: told.catalog.into(),
+        language: told.language.into(),
         case: message.case.clone(),
         error: error.into(),
-        detail,
+        detail: told.detail(detail),
     };
     let read = match message_format::read(&message.text) {
         Ok(read) => read,
@@ -648,18 +711,18 @@ fn check_message(
         ));
     }
     Checker {
-        language: &catalog.language,
+        language: told.language,
         case,
         declared: BTreeMap::new(),
     }
     .message(&read)
     .map_err(|refusal| {
         let error = ValidationError::MessageArgument {
-            catalog: catalog.name.clone(),
-            language: catalog.language.clone(),
+            catalog: told.catalog.into(),
+            language: told.language.into(),
             case: message.case.clone(),
             subject: refusal.subject,
-            detail: refusal.detail,
+            detail: told.detail(refusal.detail),
         };
         (error, refusal.at)
     })
@@ -913,9 +976,10 @@ impl Checker<'_> {
         Ok(resolved)
     }
 
-    /// The selectors of a `.match`, each by a function that selects, and each key one of its
-    /// selector's.
+    /// The selectors of a `.match`, each by a function that selects, each key one of its
+    /// selector's, and each plural category a selector's numbers have given a variant.
     fn select(&self, select: &Select) -> Result<(), Refusal> {
+        let mut classes = Vec::new();
         for (place, selector) in select.selectors.iter().enumerate() {
             let resolved = self.variable_of(selector, None)?;
             let named = format!("${}", selector.name);
@@ -929,18 +993,154 @@ impl Checker<'_> {
                     subject: named,
                 });
             }
+            let reached = resolved.categories(self.language);
+            let mut written: Vec<&str> = Vec::new();
             for variant in &select.variants {
                 let Some(Key::Literal(key)) = variant.keys.get(place) else {
                     continue;
                 };
-                resolved.chosen_by(key).map_err(|why| Refusal {
-                    at: variant.at,
-                    subject: key.clone(),
-                    detail: format!("the key '{key}' of the selector {named} {why}"),
-                })?;
+                resolved
+                    .chosen_by(key, self.language, reached.as_deref())
+                    .map_err(|why| Refusal {
+                        at: variant.at,
+                        subject: key.clone(),
+                        detail: format!("the key '{key}' of the selector {named} {why}"),
+                    })?;
+                if !written.contains(&key.as_str()) {
+                    written.push(key);
+                }
             }
+            classes.push(match reached {
+                Some(reached) => reached.into_iter().map(Class::Category).collect(),
+                None => resolved.classes(&written),
+            });
+        }
+        self.covered(select, &classes)
+    }
+
+    /// Whether each combination of what the selectors read, one of its `classes` of each, is
+    /// written for: the variant it chooses has, at each selector of a plural category, that
+    /// category for its key, or `*` for `other`.
+    fn covered(&self, select: &Select, classes: &[Vec<Class<'_>>]) -> Result<(), Refusal> {
+        let plural = |class: &Class<'_>| matches!(class, Class::Category(_));
+        if !classes.iter().flatten().any(plural) {
+            return Ok(());
+        }
+        let count = classes
+            .iter()
+            .try_fold(1usize, |count, held| count.checked_mul(held.len()));
+        let Some(count) = count.filter(|count| *count <= MOST_COMBINATIONS) else {
+            return Err(Refusal {
+                at: select.selectors[0].at,
+                subject: format!("${}", select.selectors[0].name),
+                detail: format!(
+                    "its selectors read more than {MOST_COMBINATIONS} combinations of values, which \
+                     no check of its variants counts; part it in messages"
+                ),
+            });
+        };
+        for combination in 0..count {
+            let mut left = combination;
+            let chosen: Vec<&Class<'_>> = classes
+                .iter()
+                .rev()
+                .map(|held| {
+                    let class = &held[left % held.len()];
+                    left /= held.len();
+                    class
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let variant = select
+                .variants
+                .iter()
+                .filter_map(|variant| {
+                    let ranks: Option<Vec<u8>> = variant
+                        .keys
+                        .iter()
+                        .zip(&chosen)
+                        .map(|(key, class)| class.rank(key))
+                        .collect();
+                    Some((ranks?, variant))
+                })
+                .min_by(|(left, _), (right, _)| left.cmp(right))
+                .map(|(_, variant)| variant);
+            let unwritten = chosen.iter().enumerate().find_map(|(place, class)| {
+                let Class::Category(category) = class else {
+                    return None;
+                };
+                let key = variant.and_then(|variant| variant.keys.get(place));
+                let held = match key {
+                    Some(Key::Literal(_)) => true,
+                    Some(Key::Any) => *category == "other",
+                    None => false,
+                };
+                (!held).then_some((place, *category))
+            });
+            let Some((place, category)) = unwritten else {
+                continue;
+            };
+            let selector = &select.selectors[place];
+            let categories: Vec<String> = classes[place].iter().map(Class::to_string).collect();
+            let beside = if chosen.len() > 1 {
+                let values: Vec<String> = chosen.iter().map(|class| class.to_string()).collect();
+                format!(" where the selectors read {}", values.join(", "))
+            } else {
+                String::new()
+            };
+            return Err(Refusal {
+                at: selector.at,
+                subject: category.into(),
+                detail: format!(
+                    "no variant is written for '{category}' of the selector ${}{beside}; the \
+                     categories its numbers have in '{}' are {}, and a number of one chooses a \
+                     variant of its own",
+                    selector.name,
+                    self.language,
+                    categories.join(", ")
+                ),
+            });
         }
         Ok(())
+    }
+}
+
+/// The most combinations of values a choice is held to write a variant for.
+const MOST_COMBINATIONS: usize = 100_000;
+
+/// The values of a selector that one key chooses alike.
+enum Class<'k> {
+    /// The numbers of a plural category.
+    Category(&'static str),
+    /// The value a key names.
+    Value(&'k str),
+    /// Every value no key names.
+    Rest,
+}
+
+impl Class<'_> {
+    /// How near `key` is to a value of it, nearest first; `None` for a key that does not choose it.
+    fn rank(&self, key: &Key) -> Option<u8> {
+        match key {
+            Key::Any => Some(1),
+            Key::Literal(key) => match self {
+                Class::Category(name) => (name == key).then_some(0),
+                Class::Value(value) => (value == key).then_some(0),
+                Class::Rest => None,
+            },
+        }
+    }
+}
+
+impl fmt::Display for Class<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Class::Category(name) => f.write_str(name),
+            Class::Value(value) => write!(f, "|{value}|"),
+            Class::Rest => f.write_str("any other value"),
+        }
     }
 }
 
@@ -1009,13 +1209,21 @@ fn option_value(function: Function, option: &NamedOption) -> Result<String, Refu
     }
 }
 
-/// The names of the plural categories (UTS #35 Part 3, "Language Plural Rules").
-const CATEGORIES: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
-
 impl Resolved {
     /// The count a digit size option is given.
     fn count(&self, option: &str) -> Option<u32> {
         self.options.get(option).and_then(|held| held.parse().ok())
+    }
+
+    /// The least and the most digits after the point it writes, `unwritten` of a number where
+    /// neither option counts them.
+    fn fraction_digits(&self, unwritten: u32) -> (u32, u32) {
+        match (self.count(LEAST_FRACTION), self.count(MOST_FRACTION)) {
+            (Some(least), Some(most)) => (least, most),
+            (Some(least), None) => (least, least.max(unwritten)),
+            (None, Some(most)) => (most.min(unwritten), most),
+            (None, None) => (unwritten, unwritten),
+        }
     }
 
     /// Whether its counts of digits are of one number: a least past its most is of none, and an
@@ -1055,12 +1263,7 @@ impl Resolved {
             Operand::Decimal(ty) => u32::from(ty.scale()),
             _ => 0,
         };
-        let (least, most) = match (self.count(LEAST_FRACTION), self.count(MOST_FRACTION)) {
-            (Some(least), Some(most)) => (least, most),
-            (Some(least), None) => (least, least.max(unwritten)),
-            (None, Some(most)) => (most.min(unwritten), most),
-            (None, None) => (unwritten, unwritten),
-        };
+        let (least, most) = self.fraction_digits(unwritten);
         if least == most {
             return Ok(());
         }
@@ -1073,8 +1276,103 @@ impl Resolved {
         ))
     }
 
-    /// Whether a value of it can choose the key `key`, or why none does.
-    fn chosen_by(&self, key: &str) -> Result<(), String> {
+    /// The plural categories its numbers have in `language`, where it selects by them: the cardinal
+    /// ones, or the ordinal ones under `select=ordinal`. `None` for a selector of another value.
+    fn categories(&self, language: &str) -> Option<Vec<&'static str>> {
+        let numbers = match (self.function, &self.argument.operand) {
+            (Function::Integer, _) => Numbers::Integers,
+            (Function::Number, Operand::Decimal(ty)) => Numbers::Decimals(*ty, self.digits(*ty)),
+            (Function::Number, _) => Numbers::Any,
+            (
+                Function::String
+                | Function::Date
+                | Function::Time
+                | Function::DateTime
+                | Function::Particle,
+                _,
+            ) => return None,
+        };
+        match self.options.get(SELECT).map(String::as_str) {
+            Some("exact") => None,
+            select => Some(plural::reached(
+                language,
+                select == Some("ordinal"),
+                &numbers,
+            )),
+        }
+    }
+
+    /// How its options write a decimal of `ty`.
+    fn digits(&self, ty: DecimalType) -> Digits {
+        let places = |count: u32| i16::try_from(count).expect("a count of at most 99 digits");
+        let (least, most) = self.fraction_digits(ty.scale().into());
+        let significant = match (self.count(LEAST_SIGNIFICANT), self.count(MOST_SIGNIFICANT)) {
+            (None, None) => None,
+            (least, most) => Some((
+                places(least.unwrap_or(1)),
+                places(most.unwrap_or(MOST_DIGITS)),
+            )),
+        };
+        let option = |name: &str| self.options.get(name).map(String::as_str);
+        let unsigned = SignedRoundingMode::Unsigned;
+        Digits {
+            least_fraction: places(least),
+            most_fraction: places(most),
+            significant,
+            priority: match option("roundingPriority") {
+                Some("morePrecision") => Priority::More,
+                Some("lessPrecision") => Priority::Less,
+                _ => Priority::Auto,
+            },
+            increment: match option(ROUNDING_INCREMENT) {
+                Some("2") => (RoundingIncrement::MultiplesOf2, 0),
+                Some("5") => (RoundingIncrement::MultiplesOf5, 0),
+                Some("10") => (RoundingIncrement::MultiplesOf1, 1),
+                Some("20") => (RoundingIncrement::MultiplesOf2, 1),
+                Some("25") => (RoundingIncrement::MultiplesOf25, 0),
+                Some("50") => (RoundingIncrement::MultiplesOf5, 1),
+                Some("100") => (RoundingIncrement::MultiplesOf1, 2),
+                Some("200") => (RoundingIncrement::MultiplesOf2, 2),
+                Some("250") => (RoundingIncrement::MultiplesOf25, 1),
+                Some("500") => (RoundingIncrement::MultiplesOf5, 2),
+                Some("1000") => (RoundingIncrement::MultiplesOf1, 3),
+                Some("2000") => (RoundingIncrement::MultiplesOf2, 3),
+                Some("2500") => (RoundingIncrement::MultiplesOf25, 2),
+                Some("5000") => (RoundingIncrement::MultiplesOf5, 3),
+                _ => (RoundingIncrement::MultiplesOf1, 0),
+            },
+            mode: match option("roundingMode") {
+                Some("ceil") => SignedRoundingMode::Ceil,
+                Some("floor") => SignedRoundingMode::Floor,
+                Some("expand") => unsigned(UnsignedRoundingMode::Expand),
+                Some("trunc") => unsigned(UnsignedRoundingMode::Trunc),
+                Some("halfCeil") => SignedRoundingMode::HalfCeil,
+                Some("halfFloor") => SignedRoundingMode::HalfFloor,
+                Some("halfTrunc") => unsigned(UnsignedRoundingMode::HalfTrunc),
+                Some("halfEven") => unsigned(UnsignedRoundingMode::HalfEven),
+                _ => unsigned(UnsignedRoundingMode::HalfExpand),
+            },
+            strips_zeros_of_an_integer: option("trailingZeroDisplay") == Some("stripIfInteger"),
+        }
+    }
+
+    /// The values a selector of no plural category tells apart by the keys `written` for it.
+    fn classes<'k>(&self, written: &[&'k str]) -> Vec<Class<'k>> {
+        let rest = match &self.argument.operand {
+            Operand::Enum(variants) => variants.len() > written.len(),
+            Operand::Literal(_) => written.is_empty(),
+            _ => true,
+        };
+        written
+            .iter()
+            .map(|key| Class::Value(key))
+            .chain(rest.then_some(Class::Rest))
+            .collect()
+    }
+
+    /// Whether a value of it can choose the key `key`, or why none does, `reached` the plural
+    /// categories its numbers have in `language`.
+    fn chosen_by(&self, key: &str, language: &str, reached: Option<&[&str]>) -> Result<(), String> {
         match self.function {
             Function::String => match &self.argument.operand {
                 Operand::Enum(variants) if !variants.iter().any(|held| held == key) => {
@@ -1089,26 +1387,34 @@ impl Resolved {
                 }
                 _ => Ok(()),
             },
-            Function::Integer | Function::Number => self.chosen_by_number(key),
+            Function::Integer | Function::Number => self.chosen_by_number(key, language, reached),
             Function::Date | Function::Time | Function::DateTime | Function::Particle => {
                 unreachable!("a selector is read by a function that selects")
             }
         }
     }
 
-    fn chosen_by_number(&self, key: &str) -> Result<(), String> {
-        let exact = self.options.get(SELECT).is_some_and(|held| held == "exact");
+    fn chosen_by_number(
+        &self,
+        key: &str,
+        language: &str,
+        reached: Option<&[&str]>,
+    ) -> Result<(), String> {
         if CATEGORIES.contains(&key) {
-            return if exact {
-                Err(format!(
+            return match reached {
+                None => Err(format!(
                     "is a plural category, and {SELECT}=exact selects by the number alone"
-                ))
-            } else {
-                Ok(())
+                )),
+                Some(held) if held.contains(&key) => Ok(()),
+                Some(held) => Err(format!(
+                    "is a plural category no number it reads has in '{language}'; the ones they \
+                     have are {}",
+                    held.join(", ")
+                )),
             };
         }
         let Some(number) = Number::read(key) else {
-            return Err(if exact {
+            return Err(if reached.is_none() {
                 "is no number".into()
             } else {
                 format!(

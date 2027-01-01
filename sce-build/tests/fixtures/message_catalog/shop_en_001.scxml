@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The messages international English words otherwise than English does. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="shop_en_001" xml:lang="en-001">
+  <sce:import kind="union" src="shop_messages.scxml" as="Messages"/>
+  <sce:import kind="message-catalog" src="shop_en.scxml" as="Inherited"/>
+  <sce:messages of="Messages">
+    <sce:message case="cartEmpty">Your basket is empty.</sce:message>
+  </sce:messages>
+</scxml>

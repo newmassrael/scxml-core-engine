@@ -177,6 +177,8 @@ fn a_catalog_is_of_one_language_in_its_canonical_form() {
     }
     for (language, words) in [
         ("EN-gb", "canonical form is 'en-GB'"),
+        // An alias CLDR replaces is no canonical form, however well-formed.
+        ("iw", "canonical form is 'he'"),
         ("zh_Hant", "zh_Hant"),
         ("english language", "is no language"),
         ("en-u-nu-latn", "with no extension"),
@@ -598,7 +600,7 @@ fn a_key_is_one_its_selector_can_choose() {
         ),
         (
             "cartItems",
-            ".input {$count :integer select=ordinal} .match $count few {{a}} * {{b}}",
+            ".input {$count :integer select=ordinal} .match $count one {{a}} two {{b}} few {{c}} * {{d}}",
         ),
         (
             "cartItems",
@@ -610,7 +612,7 @@ fn a_key_is_one_its_selector_can_choose() {
         ),
         (
             "total",
-            ".input {$ratio :number} .match $ratio 0.125 {{a}} * {{b}}",
+            ".input {$ratio :number} .match $ratio 0.125 {{a}} one {{b}} * {{c}}",
         ),
         (
             "sent",
@@ -708,6 +710,201 @@ fn a_key_is_one_its_selector_can_choose() {
                 "selects by none",
             ),
         ],
+    );
+}
+
+/// A plural selector is checked both ways: a key names a category its numbers have in the
+/// catalog's language, and every category they have has a variant. A decimal's are those of the
+/// digits it is written with (docs/adr/0162, D9).
+#[test]
+fn a_plural_selector_has_a_variant_for_each_category_and_no_other() {
+    for (language, case, text) in [
+        (
+            "ko",
+            "cartItems",
+            ".input {$count :integer} .match $count 0 {{a}} * {{b}}",
+        ),
+        (
+            "pl",
+            "cartItems",
+            ".input {$count :integer} .match $count one {{a}} few {{b}} many {{c}} * {{d}}",
+        ),
+        (
+            "en",
+            "total",
+            ".input {$amount :number} .match $amount * {{a}}",
+        ),
+        (
+            "en",
+            "total",
+            ".input {$amount :number maximumFractionDigits=0} .match $amount one {{a}} * {{b}}",
+        ),
+        (
+            "en",
+            "total",
+            ".input {$amount :number trailingZeroDisplay=stripIfInteger} .match $amount one {{a}} \
+             * {{b}}",
+        ),
+        // Each channel has its own variants, so nothing chooses `* one`.
+        (
+            "en",
+            "sent",
+            ".input {$channel :string} .local $n = {1 :integer} .match $channel $n \
+             mail one {{a}} mail * {{b}} courier one {{c}} courier * {{d}} * * {{e}}",
+        ),
+    ] {
+        checked(&shop(language, case, text)).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+    }
+    each_is_refused(
+        DiagnosticCode::ValidationMessageArgument,
+        &[
+            (
+                "ko",
+                "cartItems",
+                ".input {$count :integer} .match $count one {{a}} * {{b}}",
+                "one",
+                "no number it reads has in 'ko'; the ones they have are other",
+            ),
+            (
+                "en",
+                "total",
+                ".input {$amount :number} .match $amount one {{a}} * {{b}}",
+                "one",
+                "no number it reads has in 'en'",
+            ),
+            (
+                "pl",
+                "cartItems",
+                ".input {$count :integer} .match $count one {{a}} many {{b}} * {{c}}",
+                "few",
+                "no variant is written for 'few' of the selector $count",
+            ),
+            (
+                "en",
+                "cartItems",
+                ".input {$count :integer select=ordinal} .match $count one {{a}} few {{b}} * {{c}}",
+                "two",
+                "are one, two, few, other",
+            ),
+            // A number names no category.
+            (
+                "en",
+                "cartItems",
+                ".input {$count :integer} .match $count 1 {{a}} * {{b}}",
+                "one",
+                "no variant is written for 'one'",
+            ),
+            (
+                "en",
+                "sent",
+                ".input {$channel :string} .local $n = {1 :integer} .match $channel $n \
+                 mail one {{a}} mail * {{b}} * * {{c}}",
+                "one",
+                "where the selectors read any other value, one",
+            ),
+            // `mail *` is nearer a parcel sent by mail than `* one` is.
+            (
+                "en",
+                "sent",
+                ".input {$channel :string} .local $n = {1 :integer} .match $channel $n \
+                 mail * {{a}} * one {{b}} * * {{c}}",
+                "one",
+                "where the selectors read |mail|, one",
+            ),
+        ],
+    );
+}
+
+// ── The chain (D2) ─────────────────────────────────────────────────────────
+
+/// The shop's catalog in `language` that holds `messages` and imports `parents`.
+fn inheriting(language: &str, parents: &[&str], messages: &[(&str, &str)]) -> String {
+    let imports: String = parents
+        .iter()
+        .map(|parent| {
+            format!("<sce:import kind=\"message-catalog\" src=\"{parent}.scxml\" as=\"{parent}\"/>")
+        })
+        .collect();
+    catalog_of("union", "shop_messages.scxml", language, messages).replace(
+        "  <sce:messages of=",
+        &format!("  {imports}\n  <sce:messages of="),
+    )
+}
+
+/// A catalog holds what its language words otherwise than the catalog it inherits from.
+#[test]
+fn a_catalog_inherits_along_the_parent_locales_of_its_language() {
+    for (language, parents, messages) in [
+        (
+            "en-GB",
+            "shop_en",
+            vec![("cartEmpty", "Your basket is empty.")],
+        ),
+        // ... and the one that one inherits from, where neither holds a case.
+        ("en-GB", "shop_en_001", vec![]),
+        ("en-AU", "shop_en_001", vec![("sent", "It is on its way.")]),
+    ] {
+        let text = inheriting(language, &[parents], &messages);
+        checked(&text).unwrap_or_else(|e| panic!("{language}: {e:?}"));
+    }
+    for (language, parents, about, words) in [
+        (
+            "en-GB",
+            vec![],
+            "cartEmpty",
+            "the case 'cartEmpty' has no message (",
+        ),
+        (
+            "fr",
+            vec!["shop_en"],
+            "shop_en",
+            "its parent locales are fr, und",
+        ),
+        ("en", vec!["shop_en"], "shop_en", "is not inherited from"),
+        (
+            "en-GB",
+            vec!["channel_en"],
+            "channel_en",
+            "one of its own message set",
+        ),
+        (
+            "en-GB",
+            vec!["shop_en_001", "shop_en"],
+            "shop_en",
+            "imports two catalogs",
+        ),
+        ("en-GB", vec!["shop_none"], "shop_none", "cannot be read"),
+    ] {
+        let (code, actual, message) = refusal(&inheriting(language, &parents, &[]));
+        assert_eq!(code, DiagnosticCode::ValidationMessageCatalog, "{message}");
+        assert_eq!(actual, about, "{message}");
+        assert!(message.contains(words), "{message}");
+    }
+}
+
+/// A message is held to each language that reaches it: an amount below two is `one` in Portuguese
+/// and `other` in European Portuguese, whose refusal names where the message is written.
+#[test]
+fn an_inherited_message_is_held_to_the_language_that_inherits_it() {
+    let brazil = inheriting("pt-BR", &["shop_pt"], &[]);
+    checked(&brazil).unwrap_or_else(|e| panic!("{e:?}"));
+    let text = inheriting("pt-PT", &["shop_pt"], &[]);
+    let (code, actual, message) = refusal(&text);
+    assert_eq!(code, DiagnosticCode::ValidationMessageArgument, "{message}");
+    assert_eq!(actual, "one", "{message}");
+    for words in ["in 'pt-PT'", "inherited from the catalog 'shop_pt' in 'pt'"] {
+        assert!(message.contains(words), "{message}");
+    }
+    let refused = checked(&text).expect_err("refused");
+    let row = text
+        .lines()
+        .position(|line| line.contains("shop_pt"))
+        .expect("the import")
+        + 1;
+    assert_eq!(
+        refused.location.line,
+        u32::try_from(row).ok(),
+        "{refused:?}"
     );
 }
 

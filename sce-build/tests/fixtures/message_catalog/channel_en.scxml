@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A catalog of another message set, in the language the shop's varieties inherit from. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="channel_en" xml:lang="en">
+  <sce:import kind="enum" src="channel.scxml" as="Messages"/>
+  <sce:messages of="Messages">
+    <sce:message case="mail">By mail</sce:message>
+    <sce:message case="courier">By courier</sce:message>
+  </sce:messages>
+</scxml>

@@ -167,6 +167,10 @@ sha2 = "0.10"
 icu_properties = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
 icu_normalizer = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
 icu_locale_core = { version = "=2.2.0", default-features = false, features = ["alloc"] }
+icu_locale = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+icu_plurals = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+# What `icu_plurals` counts the digits of a number in, at the version ICU4X 2.2.0 was released with.
+fixed_decimal = { version = "=0.7.2", default-features = false }
 
 # Release profile optimized for W3C test throughput
 [profile.release]

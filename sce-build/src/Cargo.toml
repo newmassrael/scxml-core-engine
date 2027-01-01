@@ -67,6 +67,11 @@ sce-rust-regexp = { path = "../../backends/rust/regexp", features = ["build"] }
 # The language a message catalog is written in (docs/adr/0158, D2): the reader of a language tag
 # and its canonical form, of the pinned ICU4X.
 icu_locale_core = { workspace = true }
+# The parent locales a catalog inherits along, the languages a tag has another name of, and the
+# plural categories a language has (docs/adr/0158, D2, D3), of the same pinned data.
+icu_locale = { workspace = true }
+icu_plurals = { workspace = true }
+fixed_decimal = { workspace = true }
 # Where a program of others the generator runs is found: `clang-format`, which formats what is
 # written in C and C++ (`formatter` of `sce-gen-emit`), and the compilers the unit tests compile
 # that with. Given on at the root of this crate, so a consumer names it by `sce_build::toolchain`.

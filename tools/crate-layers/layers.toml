@@ -43,6 +43,7 @@ modules = [
     "forge::expression_site",
     "forge::intrinsic_registry",
     "forge::js_names",
+    "forge::language_tag",
     "forge::limits",
     "forge::local_spelling",
     "forge::namespace",

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A catalog in Portuguese, whose amounts below two are of the category `one`; those of
+     European Portuguese, which inherits from it, are of none but `other`. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="shop_pt" xml:lang="pt">
+  <sce:import kind="union" src="shop_messages.scxml" as="Messages"/>
+  <sce:messages of="Messages">
+    <sce:message case="cartEmpty">-</sce:message>
+    <sce:message case="cartItems">{$count}</sce:message>
+    <sce:message case="paidTo">{$name}</sce:message>
+    <sce:message case="total">.input {$amount :number}
+.match $amount
+one {{{$amount}: one}}
+*   {{{$amount}: other}}</sce:message>
+    <sce:message case="visit">{$at}</sce:message>
+    <sce:message case="sent">-</sce:message>
+  </sce:messages>
+</scxml>

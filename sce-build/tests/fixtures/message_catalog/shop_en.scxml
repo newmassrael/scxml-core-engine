@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The shop's messages in English, which the varieties of it inherit. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="shop_en" xml:lang="en">
+  <sce:import kind="union" src="shop_messages.scxml" as="Messages"/>
+  <sce:messages of="Messages">
+    <sce:message case="cartEmpty">Your cart is empty.</sce:message>
+    <sce:message case="cartItems">.input {$count :integer}
+.match $count
+one {{You have {$count} item in your cart.}}
+*   {{You have {$count} items in your cart.}}</sce:message>
+    <sce:message case="paidTo">You paid {$name}.</sce:message>
+    <sce:message case="total">Your total is {$amount}.</sce:message>
+    <sce:message case="visit">Your visit is on {$at}.</sce:message>
+    <sce:message case="sent">Your parcel is on its way.</sce:message>
+  </sce:messages>
+</scxml>

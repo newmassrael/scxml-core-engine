@@ -124,6 +124,7 @@ pub mod kind_basis;
 pub mod kind_catalog;
 // A type and a value as one language spells them, the imports of a document known.
 pub mod lang_ctx;
+pub mod language_tag;
 pub mod lent;
 pub mod lift;
 pub mod limit_term;

@@ -125,7 +125,10 @@ rust_library(
         "//backends/rust/view-reference:sce_view_reference",
         "//sce-build/crates/toolchain:sce_gen_toolchain",
     ] + crate_deps([
+        "fixed_decimal",
+        "icu_locale",
         "icu_locale_core",
+        "icu_plurals",
         "libxml",
         "minijinja",
         "proc-macro2",
