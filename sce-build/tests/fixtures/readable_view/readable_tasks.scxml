@@ -12,8 +12,8 @@
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="running" datamodel="sce-static" name="readable_tasks">
   <sce:import kind="enum" src="task_state.scxml" as="TaskState"/>
-  <sce:import kind="event-schema" src="task.scxml" as="Task"/>
-  <sce:import kind="event-schema" src="task_line.scxml" as="TaskLine"/>
+  <sce:import kind="event-schema" src="task_said.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="task_row.scxml" as="TaskLine"/>
   <sce:import kind="event-schema" src="task_put.scxml" as="TaskPut"/>
   <sce:import kind="event-schema" src="list_tasks.scxml" as="ListTasks"/>
   <sce:import kind="event-schema" src="task_page.scxml" as="TaskPage"/>

@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- A task of the machine readable_tasks, of a project. -->
+<!-- A row of a page of tasks. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0"
        sce:kind="event-schema"
-       name="task"
-       sce:event-name="task.said">
+       name="task_row"
+       sce:event-name="task.line">
   <sce:import kind="enum" src="task_state.scxml" as="TaskState"/>
   <datamodel>
-    <data id="project" sce:type="uint8" sce:direction="in"/>
+    <data id="task" sce:type="uint64" sce:direction="in"/>
     <data id="state" sce:type="enum:TaskState" sce:direction="in"/>
     <data id="due" sce:type="uint32" sce:direction="in"/>
     <data id="title" sce:type="string[16]" sce:direction="in"/>

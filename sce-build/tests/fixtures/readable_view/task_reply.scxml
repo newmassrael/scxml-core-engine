@@ -7,7 +7,7 @@
        sce:kind="event-schema"
        name="task_reply"
        sce:event-name="service.response.list.tasks">
-  <sce:import kind="event-schema" src="task_line.scxml" as="Line"/>
+  <sce:import kind="event-schema" src="task_row.scxml" as="Line"/>
   <sce:import kind="event-schema" src="task_after.scxml" as="After"/>
   <datamodel>
     <data id="rows" sce:type="list&lt;record:Line&gt;[task_rows=2]" sce:direction="in"/>
