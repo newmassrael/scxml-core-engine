@@ -76,7 +76,7 @@ TEST(AStandardHostReportsToItsMetrics, EveryTypeItServesIsOneOperationOfTheRegis
         EXPECT_EQ(SCE::Metrics::hostFailureOf(SCE::Metrics::value(code)), code);
     }
     EXPECT_EQ(SCE::Metrics::hostFailureOf("a client's name"), HostFailure::Other);
-    EXPECT_STREQ(SCE::Metrics::kRegistry, "sce-metrics-1");
+    EXPECT_STREQ(SCE::Metrics::kRegistry, "sce-metrics-2");
 }
 
 // A series carries the labels its family fixes and no other, each a value of a

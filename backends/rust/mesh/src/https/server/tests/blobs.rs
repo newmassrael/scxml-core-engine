@@ -236,8 +236,8 @@ impl Album {
         }
     }
 
-    fn counted(&self, transfer: BlobTransfer, outcome: BlobOutcome) -> u64 {
-        let counter = Counter::BlobTransfers { transfer, outcome };
+    fn counted(&self, transfer: BlobTransfer, status: BlobOutcome) -> u64 {
+        let counter = Counter::BlobTransfers { transfer, status };
         self.proving.recording.counted(counter)
     }
 }

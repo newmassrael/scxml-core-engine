@@ -31,7 +31,7 @@ pub mod recording;
 /// The name of the registry of names this crate holds: what the exposition's `sce_metrics_info`
 /// series names, so that a dashboard or an alert written against one registry tells another.
 /// A change that renames or removes a family, a label or a label value names a new registry.
-pub const REGISTRY: &str = "sce-metrics-1";
+pub const REGISTRY: &str = "sce-metrics-2";
 
 /// What a component reports to: the port its host implements (docs/adr/0109, D16).
 ///
@@ -152,9 +152,9 @@ pub static SERVER_BLOB_TRANSFERS: Family = Family {
     kind: Kind::Counter,
     unit: "",
     help: "Uploads, downloads and releases of blobs the https server was asked for, by what each \
-           came to: the status of its answer, cut for a download that ended before its end, and \
-           corrupt for one whose stored bytes did not pass their check.",
-    labels: &["transfer", "outcome"],
+           came to: the status of its answer, cut for one whose connection ended before it did, and \
+           corrupt for a blob whose stored bytes did not pass their check.",
+    labels: &["transfer", "status"],
     buckets: &[],
 };
 
@@ -586,8 +586,8 @@ label_set! {
 
 label_set! {
     /// What a transfer of a blob came to (docs/adr/0153, D5 and D6): the status it was answered
-    /// (RFC 9110 section 15), or, of a download whose answer began, how it ended short of its
-    /// length. Each is counted once, a download when it ends.
+    /// (RFC 9110 section 15), or what ended it short, in an upload before any answer reached the
+    /// client and in a download after its answer began. Each is counted once, when it ends.
     BlobOutcome {
         /// Taken in, or handed on whole.
         Ok => "200",
@@ -609,7 +609,7 @@ label_set! {
         ServiceUnavailable => "503",
         /// The client holds as much as it may.
         InsufficientStorage => "507",
-        /// The connection went, or the transfer took longer than it may.
+        /// The connection went, or the download took longer than it may.
         Cut => "cut",
         /// A chunk of the blob did not pass its check, so the download ended before it.
         Corrupt => "corrupt",
@@ -924,7 +924,7 @@ pub enum Counter {
     /// came to.
     BlobTransfers {
         transfer: BlobTransfer,
-        outcome: BlobOutcome,
+        status: BlobOutcome,
     },
     /// An exchange the `https` server shed, a request the `http_api` door did, or a connection
     /// either closed at accept.
@@ -994,8 +994,8 @@ impl Counter {
                 ("answered_by", answered_by.value()),
                 ("status", status.value()),
             ),
-            Counter::BlobTransfers { transfer, outcome } => {
-                Labels::two(("transfer", transfer.value()), ("outcome", outcome.value()))
+            Counter::BlobTransfers { transfer, status } => {
+                Labels::two(("transfer", transfer.value()), ("status", status.value()))
             }
             Counter::ClientExchanges { status } => Labels::one("status", status.value()),
             Counter::ServerSheds { reason } => Labels::one("reason", reason.value()),
@@ -1126,10 +1126,10 @@ mod tests {
             }
         }
         for transfer in BlobTransfer::ALL {
-            for outcome in BlobOutcome::ALL {
+            for status in BlobOutcome::ALL {
                 all.push(Counter::BlobTransfers {
                     transfer: *transfer,
-                    outcome: *outcome,
+                    status: *status,
                 });
             }
         }

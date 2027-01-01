@@ -292,7 +292,7 @@ impl Drop for Counting {
         self.metrics.count(
             Counter::BlobTransfers {
                 transfer: self.transfer,
-                outcome: self.came_to,
+                status: self.came_to,
             },
             1,
         );

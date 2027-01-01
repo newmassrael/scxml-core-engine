@@ -10,7 +10,7 @@
 // Fixed names, closed label sets. Every series is a Counter or a Histogram built only by the named
 // functions below, from the enums of this header, so a caller cannot hand a label a text of its
 // own: no series carries a client's name, a session's key or anything a client chose. The names,
-// their labels and their values are the registry `sce-metrics-1` of docs/SCE_SERVER_DEPLOY.md
+// their labels and their values are the registry `sce-metrics-2` of docs/SCE_SERVER_DEPLOY.md
 // section 10, which the Rust crate `sce-rust-metrics` holds too, value for value; this header
 // holds the families the C++ side reports: `sce_client_exchanges`, `sce_host_operation_failures`,
 // `sce_host_operation_duration_seconds` and `sce_host_audit_appends`. It reports no level, so it
@@ -31,7 +31,7 @@
 namespace SCE::Metrics {
 
 /// The registry of names this header follows (SCE_WIRE_CONTRACTS.md, "Server metrics").
-inline constexpr const char *kRegistry = "sce-metrics-1";
+inline constexpr const char *kRegistry = "sce-metrics-2";
 
 /// What an exchange a client made came to: the status its server answered (each status an SCE
 /// `https` server answers), `other` for a status no SCE server answers (an intermediary's), and

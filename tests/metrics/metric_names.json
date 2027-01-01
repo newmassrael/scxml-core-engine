@@ -1,12 +1,12 @@
 {
-  "note": "The registry of the names an SCE server's parts report through the metrics port (docs/adr/0109, D16; docs/SCE_SERVER_DEPLOY.md section 10; SCE_WIRE_CONTRACTS.md, Server metrics): every family's name as the exposition names it before its suffix, its type, its unit, its labels in order and each label's closed set of values, and the lanes that report it. The Rust crate sce-rust-metrics (backends/rust/metrics/tests/metric_names.rs) and the C++ header host/Metrics.h (tests/integration/AStandardHostMetricsTest.cpp) are each held to every family listed for their lane, and to no family more. Each label's set holds only the values its family's events produce: the server's `status` is each status it answers, that of a request each status registered with IANA with `other` for any else, since the machine's document answers it, and a client's adds `other`, a status no SCE server answers, and `none`, an exchange that got no response.",
-  "registry": "sce-metrics-1",
+  "note": "The registry of the names an SCE server's parts report through the metrics port (docs/adr/0109, D16; docs/SCE_SERVER_DEPLOY.md section 10; SCE_WIRE_CONTRACTS.md, Server metrics): every family's name as the exposition names it before its suffix, its type, its unit, its labels in order and each label's closed set of values, and the lanes that report it. The Rust crate sce-rust-metrics (backends/rust/metrics/tests/metric_names.rs) and the C++ header host/Metrics.h (tests/integration/AStandardHostMetricsTest.cpp) are each held to every family listed for their lane, and to no family more. Each label's set holds only the values its family's events produce: the server's `status` is each status it answers, that of a request each status registered with IANA with `other` for any else, since the machine's document answers it, a client's adds `other`, a status no SCE server answers, and `none`, an exchange that got no response, and a blob transfer's adds `cut`, a transfer whose connection ended before it did, and `corrupt`, a blob whose stored bytes did not pass their check.",
+  "registry": "sce-metrics-2",
   "families": [
     {
       "name": "sce_metrics",
       "type": "info",
       "unit": "",
-      "labels": [{"name": "registry", "values": ["sce-metrics-1"]}],
+      "labels": [{"name": "registry", "values": ["sce-metrics-2"]}],
       "lanes": ["rust"]
     },
     {
@@ -27,7 +27,7 @@
       "name": "sce_server_blob_transfers",
       "type": "counter",
       "unit": "",
-      "labels": [{"name": "transfer", "values": ["upload", "download", "release"]}, {"name": "outcome", "values": ["200", "206", "400", "401", "404", "408", "411", "412", "413", "416", "429", "503", "507", "cut", "corrupt"]}],
+      "labels": [{"name": "transfer", "values": ["upload", "download", "release"]}, {"name": "status", "values": ["200", "206", "400", "401", "404", "408", "411", "412", "413", "416", "429", "503", "507", "cut", "corrupt"]}],
       "lanes": ["rust"]
     },
     {

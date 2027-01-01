@@ -1838,9 +1838,10 @@ label value is a variant of a closed enum of the port (`ResponseStatus`, `Exchan
 `RequestStatus`, `BlobTransfer`, `BlobOutcome`, `ServerShed`, `PoolShed`, `AuthenticatorKind`, `RestoredFrom`, `Eviction`, `HostOperation`,
 `HostFailure` in Rust, and their counterparts in C++), so no series carries a client's name, a session's key or any
 other text a client chose: a caller has no way to hand a label a text of its own. Each enum holds only the values its
-family's events produce: the `https` server builds every response from a `ResponseStatus`, and a client's
-`ExchangeOutcome` adds the two outcomes only a client meets. A machine asked over `http_api` answers whatever status
-its document says, so a `RequestStatus` is each status registered with IANA, and `other`. The registry is a wire surface, `sce-metrics-1` (SCE_WIRE_CONTRACTS.md, "Server
+family's events produce: the `https` server builds every response from a `ResponseStatus`, a client's
+`ExchangeOutcome` adds the two outcomes only a client meets, and a
+`BlobOutcome` the two ways a transfer ends short. A machine asked over `http_api` answers whatever status its
+document says, so a `RequestStatus` is each status registered with IANA, and `other`. The registry is a wire surface, `sce-metrics-2` (SCE_WIRE_CONTRACTS.md, "Server
 metrics"), `pre-release`: a dashboard or an alert written against it reads the registry's name from
 `sce_metrics_info`, and a change that renames or removes a family, a label or a value names a new registry. In Rust
 the registry is `sce_rust_metrics::FAMILIES`; `host/Metrics.h` holds the families the C++ side reports, value for
@@ -1848,10 +1849,10 @@ value.
 
 | Family (as exposed) | Type | Labels and their values | Moved by |
 |---|---|---|---|
-| `sce_metrics_info` | info | `registry`: `sce-metrics-1` | always 1, rendered by the reference adapter |
+| `sce_metrics_info` | info | `registry`: `sce-metrics-2` | always 1, rendered by the reference adapter |
 | `sce_server_exchanges_total` | counter | `status`: `200`, `400`, `401`, `404`, `405`, `408`, `412`, `413`, `415`, `429`, `503` | each exchange the server answered, by the status of its answer |
 | `sce_server_requests_total` | counter | `answered_by`: `server`, `machine`; `status`: each status registered with IANA from `200` on, and `other` | each request the door of `http_api` answered, by whether the answer is the machine's or the server's own (SCE_MESH.md section 23.4), and its status |
-| `sce_server_blob_transfers_total` | counter | `transfer`: `upload`, `download`, `release`; `outcome`: `200`, `206`, `400`, `401`, `404`, `408`, `411`, `412`, `413`, `416`, `429`, `503`, `507`, `cut`, `corrupt` | each transfer of a blob a client asked for (ADR 0153, D6), once, when it came to its end: by the status of its answer, and of a download that began and did not reach its end, `cut` where its connection went or it took longer than `blob_timeout_ms`, `corrupt` where a chunk did not pass its check |
+| `sce_server_blob_transfers_total` | counter | `transfer`: `upload`, `download`, `release`; `status`: `200`, `206`, `400`, `401`, `404`, `408`, `411`, `412`, `413`, `416`, `429`, `503`, `507`, `cut`, `corrupt` | each transfer of a blob a client asked for (ADR 0153, D6), once, when it came to its end: by the status of its answer; or `cut`, where its connection went before its end or a download took longer than `blob_timeout_ms`, and `corrupt`, where a stored chunk did not pass its check |
 | `sce_server_held_exchanges` | gauge | none | an exchange held open while its client's mailbox is empty, from its first wait until it is answered or its connection drops |
 | `sce_server_sheds_total` | counter | `reason`: `rate`, `concurrency`, `max_clients`, `max_connections`, `max_connections_per_address`, `durability`, `unanswered`, `store`, `stopping`, `random_source`, `max_instances`, `identity_provider` | each `429` and each `503` a server answered of its own, and each connection it closed at accept, by why (below) |
 | `sce_server_authentication_failures_total` | counter | `authenticator`: `bearer`, `install`, `mtls`, `key` | each `401`, by the authenticator that refused it |
@@ -1947,7 +1948,7 @@ the same names, and chooses its own buckets.
   again after its sign-in was used; `not_fresh` is a provider that answered for an authentication older than it was
   asked for without asking the person again, which the server's log says too: where it goes on, the provider does not
   heed `prompt` and `max_age`, and the way out is to sign out there.
-- **A blob whose stored bytes changed**: `sce_server_blob_transfers_total{outcome="corrupt"}` above zero. The server hands
+- **A blob whose stored bytes changed**: `sce_server_blob_transfers_total{status="corrupt"}` above zero. The server hands
   on nothing past the chunk that did not pass its check, and nothing of the blob again until somebody uploads the same
   bytes, which repairs it: check the store's medium, and restore the file from a backup where the bytes have no other
   copy (section 8).

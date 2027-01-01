@@ -39,10 +39,10 @@ fn every_counter() -> Vec<Counter> {
         }
     }
     for transfer in BlobTransfer::ALL {
-        for outcome in BlobOutcome::ALL {
+        for status in BlobOutcome::ALL {
             all.push(Counter::BlobTransfers {
                 transfer: *transfer,
-                outcome: *outcome,
+                status: *status,
             });
         }
     }

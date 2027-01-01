@@ -988,7 +988,7 @@ is not observed) and the code of each failure and refusal
 (`sce_host_operation_failures_total`, a code no operation names counted as
 `other`), and each entry appended to the audit log
 (`sce_host_audit_appends_total`; a repeat under one identity appends none). A
-host given none reports nothing. The names are a registry, `sce-metrics-1`,
+host given none reports nothing. The names are a registry, `sce-metrics-2`,
 which `docs/SCE_SERVER_DEPLOY.md` section 10 lists.
 
 Three things differ by lane and are not hidden:
