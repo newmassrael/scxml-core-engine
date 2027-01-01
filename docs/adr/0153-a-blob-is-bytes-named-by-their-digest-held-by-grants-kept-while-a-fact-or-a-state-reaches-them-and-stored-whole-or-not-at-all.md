@@ -608,7 +608,7 @@ What building the order of work decided that the decisions above leave open, eac
 9. **An upload that is dropped is left to its lease.** The contract has no write that gives one up: the sweep takes it
    as it takes one whose process stopped, which is the case that must be right anyway.
 10. **The grants of changelog rows** (ADR 0152 D2, which landed before this record, counts them beside the rows) are not
-    yet grants of this store. Step 5 joins the two, before any row can name a blob that is kept.
+    yet grants of this store. Step 5 joins the two, before any row can name a blob that is kept (its item 1).
 
 **Step 4, the build** (`forge/blob_ref.rs` and `forge/static_lowering/blob_places.rs` of `sce-build`;
 `saved_state/blobs.rs` of `sce-rust-runtime`):
@@ -640,11 +640,68 @@ What building the order of work decided that the decisions above leave open, eac
    named `https` alone. An event is not refused for what its schema could hold: a send that leaves out a field a later
    revision added is taken. A computed target of a `sce-static` document names a session or an instance of an open
    machine, which is bound over `https` alone, so it needs no rule. Which store the other end of an `https` binding
-   asks is not seen here: a handle it does not hold is `unknown_blob` there.
+   asks is seen for a server that dials another (item 12 of step 5); past that, a handle it does not hold is
+   `unknown_blob` there.
 8. **The binding's upload bound is printed in step 6**, with the route that reads it: a constant nothing reads proves
    nothing.
 9. **The arguments of a host operation in flight** are not in the walk: none holds a reference until step 7 gives an
    operation one, and that step adds them.
+
+**Step 5, the host and the pool** (`blob_door.rs` of `sce-rust-runtime`; `pool/blobs.rs` and `values.rs` of
+`sce-rust-mesh`; `GrantChange`, `Fact::blobs`, `Append::blobs`, `Enqueue::blobs` and `Row::blobs` of
+`sce-rust-session-store`):
+
+1. **What the store numbers, it names as a holder.** An entry of the journal, an envelope of an outbox or of a queue and
+   a changelog's row get their number in the write that keeps them, so nobody can name such a holder before. The write
+   lists the addresses, and the store gives each its grant, under an id made of its own numbers and a handle that is the
+   address in hexadecimal, and ends it where it deletes what held it. No caller gives, ends or asks for one. The grants
+   of changelog rows stand in the one table with the rest (`value_blobs` ends with layout 30), which closes item 10 of
+   step 3.
+2. **The other carriers are held under their session.** A waiting send of a session and, under the root, the kept
+   replies and the completion records are each one holder by their kind and the session's id, holding what all of that
+   kind in the checkpoint name. They live and end with the checkpoint, so an id for each would say nothing more.
+3. **`Write::blobs` is changes and not a list.** The pool holds what its sessions' grants are, works out from the state
+   it saves what they are to be, and writes the difference: a grant given, ended, or leased again. Every address a write
+   names has to be kept: one that was collected refuses the whole write (`Conflict::Collected`), its session is restored
+   and its run is made again on what the store has. A blob's collection is marked once, where the transaction ends, so
+   the order of the changes in a write does not matter.
+4. **A reference on its way has no handle.** Where a reference waits between two holders its `handle` is empty and its
+   `size` and `sha256` are the store's, so that what a carrier holds cannot be asked for by anybody who reads it. The
+   machine's own door (`Engine::open_blob_door`) turns a session's handle into one in transit at every send, and one in
+   transit into the session's handle as the event is taken from its queue; a refusal there is `error.execution` at its
+   place in the queue. The binding's crossing does the same with a client's handles, so a machine never sees one.
+5. **A client is told after its grant is in the store.** Its handle is written into the envelope as the envelope leaves
+   the session, and its grant is given by the write that keeps the session; what is sent leaves after that write. Under
+   `receipt: durable` a client's lease is `grant_ms` and `retain_ms` together, since its outbox may keep the envelope so
+   long before it is read. A repeat is answered with the same handle, and its lease is begun again by the session's
+   next write. Such a write moves the end alone: who a grant was given for stays (D8).
+6. **Who a client names a blob to is not told why it is refused.** An event that names a handle its client does not hold
+   is not handed to the machine. A request is answered `InvalidArgument` with `unknown_blob`, which is kept as its one
+   answer; an event nobody answers is dropped and told to the host, as is the request.
+7. **An event between a parent and its child crosses no write, unless it waits.** What one sends the other is taken in
+   by the same run, and the run's grants are those of the state it leaves; only a delayed one is a carrier, and it is
+   one of item 2. The done data of a `<final>`, the `<param>`s of an `<invoke>` and those of a Mesh request hold no
+   record, so no reference crosses there: a child is given one by an event.
+8. **A value publishes a reference in transit, and a subscriber is told it by a handle of its own.** The row's bytes
+   name no handle, and its grant lasts while the row is what the value is. As a row leaves for a subscriber the server
+   gives that client a lease and writes its handle in, without the session. It tells only the blobs the row's write
+   named, whatever the bytes say, and reads the value again where the row was replaced between the two, up to eight
+   times. An exchange in which a client says that it holds a value leases again every blob the value names now. What is
+   published stays a record, a table or a view (ADR 0152): a variable that is itself an optional reference is refused,
+   and one that is a field of a record is not.
+9. **The end of a membership ends the client's grants** in the write that forgets the member, as its outbox ends.
+10. **Over a sealed store a carrier's grant says nothing of itself.** The wrapped store names it, so its `sealed` is
+    empty and its address is read from the blob's own record; only the kinds a caller names have a sealed grant.
+11. **What the tests hold.** The kit of a pool's store (`pool_conformance.rs`) gives a hand-written machine a blob by
+    every part a store keeps and kills its process after each step in turn, and holds the grants to the checkpoint, the
+    queues, the outbox, the journal and the rows after each. The server suite does it with a generated machine
+    (`tests/server/deployments/album`): `the_blobs_of_a_pool_are_kept_by_grants.rs` has the first four tests the order
+    of work names, without done data, by item 7, and without the changelog row, which never holds a blob alone: its
+    session publishes what it holds. `a_subscriber_reads_the_photo_a_value_names.rs` is the row's, and
+    `a_killed_server_keeps_every_referenced_blob_and_no_other.rs` works the grants out of what a killed server kept.
+12. **A server sends no reference to a server it dials.** A client's references are of its server's store, so it sends
+    them back over the `https` binding it dials. A machine that keeps its sessions in a store has references of that
+    one, and a server it dials reads its own, so such a send is refused as one over a transport without a store is.
 
 ## Open questions
 
