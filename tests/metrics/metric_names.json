@@ -83,7 +83,7 @@
       "name": "sce_pool_sheds",
       "type": "counter",
       "unit": "",
-      "labels": [{"name": "reason", "values": ["max_live", "max_inbox", "stopping"]}],
+      "labels": [{"name": "reason", "values": ["max_live", "max_inbox", "waiting_reads", "stopping"]}],
       "lanes": ["rust"]
     },
     {

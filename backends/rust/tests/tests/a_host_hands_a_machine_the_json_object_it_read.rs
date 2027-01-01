@@ -87,8 +87,9 @@ fn a_host_makes_no_value_its_type_does_not_hold() {
     assert_eq!(refused("[1]"), Some(Refusal::WrongKind));
 }
 
-/// Red if a trace writes the object as a string, in the spelling it arrived in, or
-/// says the event's data, whose type the document's model holds no value of.
+/// Red if a trace writes the object as a string or in the spelling it arrived in, or
+/// says no data of the event, whose type the document's model holds (docs/adr/0163,
+/// amendment of 2026-12-27).
 #[test]
 fn a_trace_says_the_object_a_variable_holds() {
     let told: Arc<Mutex<Vec<TraceStep>>> = Arc::default();
@@ -107,7 +108,11 @@ fn a_trace_says_the_object_a_variable_holds() {
         .find(|step| step.kind == StepKind::External)
         .expect("the step that took the event");
     assert_eq!(taken.event.as_deref(), Some("item.changed"));
-    assert_eq!(taken.data, None, "the model gives the data no type");
+    assert_eq!(
+        taken.data,
+        Some(format!(r#"{{"extra":{CANONICAL}}}"#)),
+        "the data of the event, which the model holds"
+    );
     let datamodel = taken.datamodel.as_deref().expect("the variables after it");
     assert!(
         datamodel.starts_with(&format!(r#"{{"held":{CANONICAL},"#)),
