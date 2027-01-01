@@ -949,6 +949,9 @@ impl ComposedSpelling for RustComposed<'_> {
     fn read_optional(&self, value: &str, elem: &str, _elem_ty: &str) -> String {
         format!("{value}.optional(|v| {elem})")
     }
+    fn read_blob_size(&self, max: u32, value: &str) -> Option<String> {
+        Some(format!("{value}.blob_size({max})"))
+    }
     // The runtime's reader answers the `BoundedList<T, N>` the machine holds;
     // a lower count is held by the reader too, since no Rust type holds it
     // (docs/adr/0086, section 15.6).

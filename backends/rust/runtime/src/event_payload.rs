@@ -1147,6 +1147,22 @@ impl<'a> PayloadValue<'a> {
         text.parse().map_err(|_| self.past_width(text))
     }
 
+    /// The size of a blob a reference names, a 64-bit unsigned value of at most
+    /// `bound`, the most bytes the place the reference stands in holds one of
+    /// (docs/adr/0153, D7): past it the reference is refused as a text past its
+    /// bound is.
+    pub fn blob_size(&self, bound: u32) -> Result<u64, PayloadRefusal> {
+        let size = self.unsigned64()?;
+        if size <= u64::from(bound) {
+            return Ok(size);
+        }
+        let refusal = self.refuse(
+            RefusalCode::TooLong,
+            &format!("is the size of a blob of {size} bytes, past the {bound} its place holds"),
+        );
+        Err(refusal.with_bound(usize::try_from(bound).unwrap_or(usize::MAX)))
+    }
+
     /// The refusal of a number past the width its type declares.
     fn past_width(&self, text: &str) -> PayloadRefusal {
         self.refuse(
@@ -2293,6 +2309,28 @@ mod tests {
             .field("t")
             .and_then(|v| v.text::<4, sce_portable_bytes::Inline>())
             .is_ok());
+    }
+
+    /// docs/adr/0153, D7: the size of a blob is held to the bound of the place the
+    /// reference stands in, and refused past it as a text past its bound is.
+    #[test]
+    fn the_size_of_a_blob_is_held_to_the_bound_of_its_place() {
+        let fields = PayloadFields::decode(r#"{"size": "1000", "no": "x"}"#).expect("reads");
+        let size = |name, bound| fields.field(name).and_then(|v| v.blob_size(bound));
+        assert_eq!(size("size", 1000), Ok(1000));
+        assert_eq!(
+            size("size", 999),
+            Err(PayloadRefusal::new(
+                RefusalCode::TooLong,
+                "/size",
+                "'size' is the size of a blob of 1000 bytes, past the 999 its place holds"
+            )
+            .with_bound(999))
+        );
+        assert_eq!(
+            size("no", 1000).map_err(|r| r.code()),
+            Err(RefusalCode::BadNumber)
+        );
     }
 
     /// A payload's own text field, which a lift reads into the engine's text, is

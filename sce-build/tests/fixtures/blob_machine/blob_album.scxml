@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0153, D7): a machine whose references to blobs
+  stand in places of two bounds.
+
+  `photo.added` carries a photo of at most `photo_bytes`, the one it replaces and
+  others, and the machine keeps the photo. `cover.chosen` takes the photo for the
+  cover, whose bound is the smaller `cover_bytes`: the assignment compares the
+  size the reference states, and one past the bound raises error.execution and
+  ends its block, so `chosen` counts the covers that were taken. The cover is then
+  sent in a field of its own bound, which `seen` keeps the size of.
+
+  A delivery that names a blob past the bound of its field is refused whole where
+  it is read: none of the content runs, and `errors` counts the error.execution.
+
+  A machine of the Rust lane alone, the lane that serves a reference to a blob:
+  tools/codegen/trees/rust-static-datamodel.toml generates it and
+  backends/rust/scenarios/tests/blob.rs drives it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="blob_album">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+  <sce:import kind="event-schema" src="blob_album_added.scxml" as="Added"/>
+  <sce:import kind="event-schema" src="blob_album_shown.scxml" as="Shown"/>
+  <datamodel>
+    <data id="photo" sce:type="optional&lt;record:Photo&gt;" sce:max-size="photo_bytes=1000" expr="null"/>
+    <data id="cover" sce:type="optional&lt;record:Photo&gt;" sce:max-size="cover_bytes=100" expr="null"/>
+    <data id="most" sce:type="uint32" expr="0"/>
+    <data id="added" sce:type="uint32" expr="0"/>
+    <data id="chosen" sce:type="uint32" expr="0"/>
+    <data id="seen" sce:type="uint64" expr="0"/>
+    <data id="errors" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="open">
+    <onentry>
+      <assign location="most" expr="_x.limits.photo_bytes"/>
+    </onentry>
+    <transition event="photo.added" type="internal">
+      <assign location="photo" expr="_event.data.photo"/>
+      <assign location="added" expr="saturatingAdd(added, 1)"/>
+    </transition>
+    <transition event="cover.chosen" type="internal">
+      <assign location="cover" expr="photo"/>
+      <assign location="chosen" expr="saturatingAdd(chosen, 1)"/>
+      <send event="cover.shown">
+        <param name="cover" expr="cover"/>
+      </send>
+    </transition>
+    <transition event="cover.shown" cond="_event.data.cover !== null" type="internal">
+      <assign location="seen" expr="_event.data.cover.value.size"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+</scxml>

@@ -733,6 +733,15 @@ pub trait ComposedSpelling {
     fn read_decimal(&self, _ty: DecimalType, _value: &str) -> Option<String> {
         None
     }
+    /// The reader of the `size` of a reference to a blob, a 64-bit unsigned value
+    /// of at most `max`, the bound of the field the reference stands in
+    /// (docs/adr/0153, D7): one past it is refused as a text past its
+    /// `sce:max-size` is. `None`, the default, for a backend that holds no
+    /// reference ([`crate::forge::blob_ref::BLOB_LANES`]), whose document is
+    /// refused before it is lowered.
+    fn read_blob_size(&self, _max: u32, _value: &str) -> Option<String> {
+        None
+    }
     /// The reader of a value that may be absent, `elem` the reader of its
     /// present value bound to [`Self::read_binding`], and `elem_ty` the type the
     /// machine holds that present value in, which a backend whose function
@@ -2335,6 +2344,20 @@ pub fn reader(
     spelling: &dyn ComposedSpelling,
     value: &str,
 ) -> Result<String, String> {
+    reader_in(ty, None, within, records, enums, spelling, value)
+}
+
+/// [`reader`] of a value in a place whose references to blobs, where `ty` names
+/// the record of one, name one of at most `blob` bytes (docs/adr/0153, D7).
+fn reader_in(
+    ty: &ValueType,
+    blob: Option<u32>,
+    within: Option<&str>,
+    records: &dyn RecordEnv,
+    enums: &BTreeMap<String, MachineEnum>,
+    spelling: &dyn ComposedSpelling,
+    value: &str,
+) -> Result<String, String> {
     let bound = spelling.read_binding();
     // The type the machine holds a part in, which a backend whose function
     // literals name their types spells the reader of the part with.
@@ -2356,14 +2379,14 @@ pub fn reader(
             .ok_or_else(|| json_object_unspelled(ty))?,
         ValueType::Optional { elem } => spelling.read_optional(
             value,
-            &reader(elem, within, records, enums, spelling, bound)?,
+            &reader_in(elem, blob, within, records, enums, spelling, bound)?,
             &typed(elem)?,
         ),
         ValueType::List { elem, max } => spelling.read_list(
             value,
             max.min,
             max.max,
-            &reader(elem, within, records, enums, spelling, bound)?,
+            &reader_in(elem, blob, within, records, enums, spelling, bound)?,
             &typed(elem)?,
         ),
         ValueType::Decimal(decimal) => spelling
@@ -2382,7 +2405,16 @@ pub fn reader(
         }
         ValueType::Record { alias } => {
             let held = records.record(within, alias)?;
-            let fields = field_readers(held, records, enums, spelling)?;
+            let mut fields = field_readers(held, records, enums, spelling)?;
+            if let Some(max) = blob {
+                for (id, read) in &mut fields {
+                    if id == "size" {
+                        *read = spelling.read_blob_size(max, bound).ok_or_else(|| {
+                            format!("`{ty}`: a reference to a blob is held by no such backend")
+                        })?;
+                    }
+                }
+            }
             spelling.read_record(
                 value,
                 crate::forge::schema_revision::composed_defaults_wire(held.schema).as_deref(),
@@ -2459,10 +2491,19 @@ pub fn field_readers(
         .fields
         .iter()
         .map(|field| {
+            // Of the fields that hold a record, one that names a blob alone
+            // states a bound in bytes, which its schema's reader held it to.
+            let blob = match &field.sce_type {
+                ValueType::Record { .. } | ValueType::List { .. } | ValueType::Optional { .. } => {
+                    field.max_size
+                }
+                _ => None,
+            };
             Ok((
                 field.id.clone(),
-                reader(
+                reader_in(
                     &field.sce_type,
+                    blob,
                     Some(held.alias),
                     records,
                     enums,

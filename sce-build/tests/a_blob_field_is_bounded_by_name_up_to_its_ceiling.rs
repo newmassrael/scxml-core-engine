@@ -245,6 +245,163 @@ fn a_lane_that_holds_no_blob_refuses_the_document() {
     }
 }
 
+/// `name` of `tests/fixtures/blob_machine`, the machine the Rust scenarios drive.
+fn fixture(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/blob_machine")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|why| panic!("{}: {why}", path.display()))
+}
+
+/// The machine holds each bound by its name at the number the build gives it, in
+/// its limits, in the reader of the field and in the assignment that narrows.
+#[test]
+fn a_build_moves_the_bound_of_a_reference_by_its_name() {
+    for (moved, photo, cover) in [
+        (&[][..], 1000, 100),
+        (&["--limit", "photo_bytes=2000"], 2000, 100),
+        (&["--limit", "cover_bytes=7"], 1000, 7),
+    ] {
+        let out = tempdir().expect("tempdir");
+        let place = out.path().to_str().expect("a UTF-8 path").to_string();
+        let mut args = vec!["generate", "--with-imports", "-l", "rust", "-o", &place];
+        args.extend(moved);
+        let added = fixture("blob_album_added.scxml");
+        let shown = fixture("blob_album_shown.scxml");
+        let siblings = [
+            ("blob_album_added.scxml", added.as_str()),
+            ("blob_album_shown.scxml", shown.as_str()),
+        ];
+        let (ok, wrote) = run(&args, &fixture("blob_album.scxml"), &siblings);
+        assert!(ok, "{moved:?}: {wrote}");
+        let unit = std::fs::read_to_string(out.path().join("probe_sm.rs")).expect("the unit");
+        for needle in [
+            format!("PHOTO_BYTES: u32 = {photo};"),
+            format!("COVER_BYTES: u32 = {cover};"),
+            format!(".blob_size({photo})"),
+            format!(".blob_size({cover})"),
+            format!("past the {cover} bytes the place holds ('cover_bytes')"),
+        ] {
+            assert!(
+                unit.contains(&needle),
+                "{moved:?}: no {needle:?} in:\n{unit}"
+            );
+        }
+    }
+}
+
+/// A reference taken from a place of a larger bound is refused where it is
+/// written, naming both bounds, and so is one read through an index by the
+/// assignment that would narrow it. The same build that gives both places one
+/// bound takes it.
+#[test]
+fn a_reference_is_not_written_to_a_place_of_a_smaller_bound() {
+    let album = fixture("blob_album.scxml");
+    let added = fixture("blob_album_added.scxml");
+    let shown = fixture("blob_album_shown.scxml");
+    let siblings = [
+        ("blob_album_added.scxml", added.as_str()),
+        ("blob_album_shown.scxml", shown.as_str()),
+    ];
+    let take = r#"<assign location="photo" expr="_event.data.photo"/>"#;
+    let with = |variable: &str, action: &str| {
+        let held = format!("{variable}\n    <data id=\"most\"");
+        album
+            .replacen("<data id=\"most\"", &held, 1)
+            .replacen(take, action, 1)
+    };
+    let covers = r#"<data id="covers" sce:type="list&lt;record:Photo&gt;[2]" sce:max-size="cover_bytes=100"/>"#;
+    let by_number = r#"<data id="covers" sce:type="map&lt;uint32, record:Photo&gt;[2]" sce:max-size="cover_bytes=100"/>"#;
+    for (place, doc) in [
+        (
+            "a param",
+            album.replacen(
+                r#"<param name="cover" expr="cover"/>"#,
+                r#"<param name="cover" expr="photo"/>"#,
+                1,
+            ),
+        ),
+        (
+            "an element of a list",
+            with(
+                covers,
+                r#"<foreach array="_event.data.others" item="other">
+        <sce:append target="covers" expr="other"/>
+      </foreach>"#,
+            ),
+        ),
+        (
+            "a value of a map",
+            with(
+                by_number,
+                r#"<foreach array="_event.data.others" item="other">
+        <sce:put target="covers" key="1" expr="other"/>
+      </foreach>"#,
+            ),
+        ),
+        (
+            "a list taken whole",
+            with(
+                covers,
+                r#"<assign location="covers" expr="_event.data.others"/>"#,
+            ),
+        ),
+    ] {
+        assert_ne!(doc, album, "{place} is written");
+        refused(
+            RUST,
+            &doc,
+            &siblings,
+            &[
+                r#""code":"scxml/static-datamodel-rule""#,
+                "names a blob of at most 1000 bytes ('photo_bytes')",
+                "holds one of at most 100 bytes ('cover_bytes')",
+            ],
+        );
+        let even = [RUST, &["--limit", "cover_bytes=1000"]].concat();
+        let (ok, wrote) = run(&even, &doc, &siblings);
+        assert!(ok, "{place}: {wrote}");
+    }
+    // A value chosen between references is taken from no one place, so no bound
+    // is read off it: it is no value a place of a reference takes.
+    for chosen in ["photo ?? cover", "added &gt; 0 ? photo : null"] {
+        let doc = album.replacen(
+            r#"<assign location="cover" expr="photo"/>"#,
+            &format!(r#"<assign location="cover" expr="{chosen}"/>"#),
+            1,
+        );
+        assert_ne!(doc, album, "{chosen} is written");
+        let (ok, wrote) = run(RUST, &doc, &siblings);
+        assert!(!ok, "{chosen}: accepted past its bound:\n{wrote}");
+    }
+}
+
+/// A text grants nothing, so no reference is read off one.
+#[test]
+fn a_reference_is_not_read_off_a_text() {
+    let doc = machine(
+        "sce-static",
+        BLOB_REF_DOCUMENT,
+        r#"<data id="said" sce:type="string[999]" expr="''"/>
+    <data id="photo" sce:type="optional&lt;record:Photo&gt;" sce:max-size="photo_bytes=10" expr="null"/>
+    <data id="why" sce:type="optional&lt;record:Refusal&gt;" expr="null"/>"#,
+    )
+    .replacen(
+        "  <datamodel>",
+        r#"  <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="Refusal"/>
+  <datamodel>"#,
+        1,
+    )
+    .replacen(
+        r#"<transition event="go" target="done"/>"#,
+        r#"<transition event="go" target="done">
+      <sce:lift text="said" schema="Photo" location="photo" refusal="why"/>
+    </transition>"#,
+        1,
+    );
+    refused(RUST, &doc, &[], &[CODE, "<sce:lift>", "a text grants none"]);
+}
+
 /// A page of the machine says the variable's bound, and reads back as the page.
 #[test]
 fn a_page_says_the_bound_of_a_variable() {

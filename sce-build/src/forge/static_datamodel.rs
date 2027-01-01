@@ -4092,6 +4092,28 @@ impl<'a> Judge<'a> {
         };
         let location = action.location.trim();
         let schema = action.lift_schema.trim();
+        // docs/adr/0153, D3: a text grants nothing, so a handle read off one
+        // names no blob its reader holds.
+        let taken = variable(location).and_then(crate::forge::value_path::variable_place);
+        if let Some(place) = taken {
+            if crate::forge::blob_ref::reaches(&self.scope.type_scope, &place.ty) {
+                return Err(located(
+                    ValidationError::BlobReference {
+                        element: "<sce:lift>".into(),
+                        attr: "location".into(),
+                        value: location.into(),
+                        rule: format!(
+                            "its type {} reaches a reference, and a text grants none: a machine \
+                             holds a reference a client, a host operation or another session \
+                             handed it",
+                            place.ty
+                        ),
+                    }
+                    .into(),
+                    "location",
+                ));
+            }
+        }
         if let Some(imported) = text_codec {
             // The location: a variable of the type the codec reads, or of an
             // optional one, that type named in the codec's own document and

@@ -30,7 +30,9 @@
 // answer the requests for the pages of a view (`pages`, docs/adr/0194) and the
 // ones that compute with decimals, carry them in their events, take them from a
 // host and hand them to a child (`decimal`, `decimal_order`, `decimal_quote`,
-// `decimal_split`, docs/adr/0162).
+// `decimal_split`, docs/adr/0162), and the one that holds references to blobs
+// (`blob`, docs/adr/0153).
+pub mod blob;
 pub mod checks;
 pub mod child_mesh;
 pub mod decimal;
