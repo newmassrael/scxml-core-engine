@@ -29,6 +29,21 @@
 namespace SCE {
 namespace {
 
+// The rows and the types of the one engine, which stand in `SCE::Engine`.
+using Engine::sce_document_tables_t;
+using Engine::sce_event_id_t;
+using Engine::sce_state_id_t;
+using Engine::SCE_STATE_KIND_ATOMIC;
+using Engine::SCE_STATE_KIND_COMPOUND;
+using Engine::SCE_STATE_KIND_FINAL;
+using Engine::SCE_STATE_KIND_PARALLEL;
+using Engine::SCE_STATE_ROW;
+using Engine::sce_state_row_t;
+using Engine::SCE_TARGET_STATE;
+using Engine::sce_transition_id_t;
+using Engine::SCE_TRANSITION_ROW;
+using Engine::sce_transition_row_t;
+
 // run (parallel)
 //   form > filling, formDone (final)
 //   checks (parallel)

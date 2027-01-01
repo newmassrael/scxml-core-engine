@@ -62,8 +62,8 @@ mutation_oracles tests/integration/AiLoopAotTest.cpp
 
 mutation_case "shallow history records no state at all" <<'PY'
 edit("backends/c/runtime/include/sce/engine/procedures_history.h",
-     "        const bool records = deep ? sce_tables_is_atomic(tables, state) : sce_tables_parent(tables, state) == parent;",
-     "        const bool records = deep ? sce_tables_is_atomic(tables, state) : false;")
+     "            deep ? sce_tables_is_atomic(tables, state) : (sce_u32(sce_tables_parent(tables, state)) == sce_u32(parent));",
+     "            deep ? sce_tables_is_atomic(tables, state) : false;")
 PY
 
 # ── Shallow history records the wrong states ───────────────────────
@@ -77,6 +77,6 @@ PY
 
 mutation_case "shallow history records everything but the direct children" <<'PY'
 edit("backends/c/runtime/include/sce/engine/procedures_history.h",
-     "        const bool records = deep ? sce_tables_is_atomic(tables, state) : sce_tables_parent(tables, state) == parent;",
-     "        const bool records = deep ? sce_tables_is_atomic(tables, state) : sce_tables_parent(tables, state) != parent;")
+     "            deep ? sce_tables_is_atomic(tables, state) : (sce_u32(sce_tables_parent(tables, state)) == sce_u32(parent));",
+     "            deep ? sce_tables_is_atomic(tables, state) : (sce_u32(sce_tables_parent(tables, state)) != sce_u32(parent));")
 PY

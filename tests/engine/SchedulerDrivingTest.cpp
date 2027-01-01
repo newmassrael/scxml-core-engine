@@ -44,6 +44,19 @@ enum class TinyState { Waiting, Done };
 enum class TinyEvent { NONE, Timeout };
 enum class TinyHistory {};
 
+// The engine's names, which the rows below are written with.
+using ::SCE::Engine::sce_document_tables_t;
+using ::SCE::Engine::sce_event_id_t;
+using ::SCE::Engine::sce_selection_rows_t;
+using ::SCE::Engine::SCE_STATE_KIND_ATOMIC;
+using ::SCE::Engine::SCE_STATE_KIND_FINAL;
+using ::SCE::Engine::SCE_STATE_ROW;
+using ::SCE::Engine::sce_state_row_t;
+using ::SCE::Engine::SCE_TARGET_STATE;
+using ::SCE::Engine::sce_transition_id_t;
+using ::SCE::Engine::SCE_TRANSITION_ROW;
+using ::SCE::Engine::sce_transition_row_t;
+
 /// The shape every policy below shares: two states, one event, no actions.
 struct TinyPolicyBase {
     using State = TinyState;

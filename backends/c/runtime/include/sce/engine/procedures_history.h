@@ -11,7 +11,7 @@
 #ifndef SCE_ENGINE_PROCEDURES_HISTORY_H
 #define SCE_ENGINE_PROCEDURES_HISTORY_H
 
-#include <sce/engine/procedures.h>
+#include <sce/engine/procedures_shared.h>
 
 SCE_ENGINE_BEGIN
 
@@ -21,13 +21,13 @@ SCE_ENGINE_LOCAL const sce_state_word_t *history_value(const sce_run_store_t *st
     if (!store->recorded[history]) {
         return SCE_ENGINE_NULL;
     }
-    return store->records + SCE_ENGINE_CAST(uint32_t, history) * store->words;
+    return store->records + (sce_u32(history) * sce_u32(store->words));
 }
 
 /* Whether `history` recorded a state: recorded, and not empty. */
 SCE_ENGINE_LOCAL bool recorded_a_state(const sce_run_store_t *store, sce_history_id_t history) {
     const sce_state_word_t *const recorded = history_value(store, history);
-    return recorded != SCE_ENGINE_NULL && sce_set_first_from(recorded, store->words, 0u) != SCE_ENGINE_ABSENT;
+    return (recorded != SCE_ENGINE_NULL) && !sce_is_absent(sce_set_first_from(recorded, store->words, 0u));
 }
 
 /* getEffectiveTargetStates of the <history> target `history`, added to
@@ -38,15 +38,16 @@ SCE_ENGINE_LOCAL sce_state_id_t effective_history_targets(const sce_document_tab
                                                           const sce_workspace_t *workspace) {
     sce_state_id_t first = SCE_ENGINE_ABSENT;
     sce_walk_stack_t stack = sce_walk_stack(workspace);
-    sce_walk_push(&stack, sce_walk_step(SCE_WALK_EFFECTIVE_TARGET, SCE_TARGET_HISTORY(history), 0u, 0u));
-    sce_walk_step_t step;
+    sce_walk_push(&stack,
+                  sce_walk_step(SCE_WALK_EFFECTIVE_TARGET, sce_target_of_history(history), sce_u16(0u), sce_u8(0u)));
+    sce_walk_step_t step = sce_walk_step(SCE_WALK_EFFECTIVE_TARGET, sce_u16(0u), sce_u16(0u), sce_u8(0u));
     while (sce_walk_pop(&stack, &step)) {
-        if (step.kind == SCE_WALK_EFFECTIVE_TARGET) {
+        if (sce_u32(step.kind) == sce_u32(SCE_WALK_EFFECTIVE_TARGET)) {
             const sce_target_t target = step.a;
             if (!sce_target_is_history(target)) {
                 const sce_state_id_t state = sce_target_id(target);
-                (void)sce_set_insert(effective, state);
-                if (first == SCE_ENGINE_ABSENT) {
+                sce_set_add(effective, state);
+                if (sce_is_absent(first)) {
                     first = state;
                 }
                 continue;
@@ -59,24 +60,25 @@ SCE_ENGINE_LOCAL sce_state_id_t effective_history_targets(const sce_document_tab
             if (recorded_a_state(store, named)) {
                 const sce_state_word_t *const recorded = history_value(store, named);
                 sce_state_id_t state = sce_set_first_from(recorded, store->words, 0u);
-                while (state != SCE_ENGINE_ABSENT) {
-                    (void)sce_set_insert(effective, state);
-                    if (first == SCE_ENGINE_ABSENT) {
+                while (!sce_is_absent(state)) {
+                    sce_set_add(effective, state);
+                    if (sce_is_absent(first)) {
                         first = state;
                     }
-                    state = sce_set_first_from(recorded, store->words, SCE_ENGINE_CAST(uint32_t, state) + 1u);
+                    state = sce_set_first_from(recorded, store->words, sce_u32(state) + 1u);
                 }
             } else {
-                sce_walk_push(&stack, sce_walk_step(SCE_WALK_EFFECTIVE_DEFAULTS, named, 0u, 0u));
+                sce_walk_push(&stack, sce_walk_step(SCE_WALK_EFFECTIVE_DEFAULTS, named, sce_u16(0u), sce_u8(0u)));
             }
-        } else if (step.kind == SCE_WALK_EFFECTIVE_DEFAULTS) {
-            uint16_t count;
+        } else if (sce_u32(step.kind) == sce_u32(SCE_WALK_EFFECTIVE_DEFAULTS)) {
+            uint16_t count = 0u;
             const sce_target_t *const defaults =
                 sce_tables_targets(tables, sce_tables_history_default(tables, step.a), &count);
-            if (step.b < count) {
-                sce_walk_push(&stack, sce_walk_step(SCE_WALK_EFFECTIVE_DEFAULTS, step.a,
-                                                    SCE_ENGINE_CAST(uint16_t, step.b + 1u), 0u));
-                sce_walk_push(&stack, sce_walk_step(SCE_WALK_EFFECTIVE_TARGET, defaults[step.b], 0u, 0u));
+            if (sce_u32(step.b) < sce_u32(count)) {
+                sce_walk_push(&stack, sce_walk_step(SCE_WALK_EFFECTIVE_DEFAULTS, step.a, sce_u16(sce_u32(step.b) + 1u),
+                                                    sce_u8(0u)));
+                sce_walk_push(&stack,
+                              sce_walk_step(SCE_WALK_EFFECTIVE_TARGET, defaults[step.b], sce_u16(0u), sce_u8(0u)));
             }
         } else {
             /* The walk puts down steps of its own kind only. */
@@ -94,26 +96,27 @@ SCE_ENGINE_LOCAL uint8_t descend_into_history(const sce_document_tables_t *table
        configuration enters it, with the ancestors between it and the
        history's parent. */
     if (recorded_a_state(store, history)) {
-        return SCE_ENGINE_CAST(uint8_t, SCE_LISTED_RECORDED);
+        return SCE_LISTED_RECORDED;
     }
     /* Appendix D's addDescendantStatesToEnter: nothing recorded, so the default
        transition is taken, and its content is owed once the parent is
        entered, keyed by the parent: a later history of the same parent
        replaces it. */
     const sce_state_id_t parent = sce_tables_history_parent(tables, history);
-    for (uint16_t i = 0u; i < entry->default_history_count; ++i) {
-        if (entry->default_history_content[i].parent == parent) {
+    const uint32_t owed = sce_u32(entry->default_history_count);
+    for (uint32_t i = 0u; i < owed; ++i) {
+        if (sce_u32(entry->default_history_content[i].parent) == sce_u32(parent)) {
             entry->default_history_content[i].history = history;
-            return SCE_ENGINE_CAST(uint8_t, SCE_LISTED_DEFAULTS);
+            return SCE_LISTED_DEFAULTS;
         }
     }
-    if (entry->default_history_count >= entry->default_history_capacity) {
+    if (sce_u32(entry->default_history_count) >= sce_u32(entry->default_history_capacity)) {
         sce_engine_fault();
     }
     entry->default_history_content[entry->default_history_count].parent = parent;
     entry->default_history_content[entry->default_history_count].history = history;
-    entry->default_history_count = SCE_ENGINE_CAST(uint16_t, entry->default_history_count + 1u);
-    return SCE_ENGINE_CAST(uint8_t, SCE_LISTED_DEFAULTS);
+    entry->default_history_count = sce_u16(sce_u32(entry->default_history_count) + 1u);
+    return SCE_LISTED_DEFAULTS;
 }
 
 /* The first state `history` recorded from `from` on, in document order. */
@@ -123,7 +126,7 @@ SCE_ENGINE_LOCAL sce_state_id_t history_recorded_from(const sce_run_store_t *sto
     if (recorded == SCE_ENGINE_NULL) {
         return SCE_ENGINE_ABSENT;
     }
-    return sce_set_first_from(recorded, store->words, from);
+    return sce_set_first_from(recorded, store->words, sce_u32(from));
 }
 
 /* What a <history> of `parent` records as `parent` is exited, read off the
@@ -133,33 +136,36 @@ SCE_ENGINE_LOCAL void recorded_history(const sce_document_tables_t *tables, sce_
                                        const sce_state_word_t *configuration, sce_state_word_t *recorded,
                                        uint16_t words) {
     sce_set_clear(recorded, words);
-    const uint32_t last = SCE_ENGINE_CAST(uint32_t, sce_tables_last_descendant(tables, parent));
-    sce_state_id_t state = sce_set_first_from(configuration, words, SCE_ENGINE_CAST(uint32_t, parent) + 1u);
-    while (state != SCE_ENGINE_ABSENT && SCE_ENGINE_CAST(uint32_t, state) <= last) {
+    const uint32_t last = sce_u32(sce_tables_last_descendant(tables, parent));
+    sce_state_id_t state = sce_set_first_from(configuration, words, sce_u32(parent) + 1u);
+    while (!sce_is_absent(state) && (sce_u32(state) <= last)) {
         /* Appendix D's exitStates: `isAtomicState(s0) and isDescendant(s0, s)`
            for a deep history, `s0.parent == s` for a shallow one. */
-        const bool records = deep ? sce_tables_is_atomic(tables, state) : sce_tables_parent(tables, state) == parent;
+        const bool records =
+            deep ? sce_tables_is_atomic(tables, state) : (sce_u32(sce_tables_parent(tables, state)) == sce_u32(parent));
         if (records) {
-            (void)sce_set_insert(recorded, state);
+            sce_set_add(recorded, state);
         }
-        state = sce_set_first_from(configuration, words, SCE_ENGINE_CAST(uint32_t, state) + 1u);
+        state = sce_set_first_from(configuration, words, sce_u32(state) + 1u);
     }
 }
 
 /* exitStates' history half: each <history> whose parent is in `exited`
    records what it records. */
-SCE_ENGINE_LOCAL void record_histories(const sce_document_tables_t *tables, sce_run_store_t *store,
+SCE_ENGINE_LOCAL void record_histories(const sce_document_tables_t *tables, const sce_run_store_t *store,
                                        const sce_state_word_t *exited) {
     /* Appendix D's exitStates: every history of every state exited is recorded
        from the configuration as it stood before the first exit. */
-    for (uint16_t history = 0u; history < tables->history_count; ++history) {
+    const uint32_t histories = sce_u32(tables->history_count);
+    for (uint32_t index = 0u; index < histories; ++index) {
+        const sce_history_id_t history = sce_u16(index);
         const sce_state_id_t parent = sce_tables_history_parent(tables, history);
         if (!sce_set_contains(exited, parent)) {
             continue;
         }
         store->recorded[history] = true;
         recorded_history(tables, parent, sce_tables_history_deep(tables, history), store->configuration,
-                         store->records + SCE_ENGINE_CAST(uint32_t, history) * store->words, store->words);
+                         store->records + (sce_u32(history) * sce_u32(store->words)), store->words);
     }
 }
 

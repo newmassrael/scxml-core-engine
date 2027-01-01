@@ -213,7 +213,7 @@
     bool isStateActive(const std::string& stateId) const {
         const std::optional<State> named = getStateFromName(stateId.c_str());
         const bool result = named.has_value() && (stateId == getStateName(*named)) &&
-            engineRun_.contains(static_cast<sce_state_id_t>(*named));
+            engineRun_.contains(static_cast<::SCE::Engine::sce_state_id_t>(*named));
         SCE_LOG_TRACE("AOT isStateActive: '{}' {} in the configuration", stateId, result ? "found" : "not found");
         return result;
     }

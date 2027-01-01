@@ -12,21 +12,19 @@
 #ifndef SCE_ENGINE_PROCEDURES_FINAL_STATE_H
 #define SCE_ENGINE_PROCEDURES_FINAL_STATE_H
 
-#include <sce/engine/procedures.h>
+#include <sce/engine/procedures_shared.h>
 
 SCE_ENGINE_BEGIN
 
 SCE_ENGINE_PROC bool sce_engine_in_final_child(const sce_document_tables_t *tables, sce_state_id_t state,
                                                const sce_state_word_t *configuration) {
-    const uint32_t last = SCE_ENGINE_CAST(uint32_t, sce_tables_last_descendant(tables, state));
-    uint32_t child = SCE_ENGINE_CAST(uint32_t, state) + 1u;
+    const uint32_t last = sce_u32(sce_tables_last_descendant(tables, state));
+    uint32_t child = sce_u32(state) + 1u;
     while (child <= last) {
-        if (sce_tables_is_final(tables, SCE_ENGINE_CAST(sce_state_id_t, child)) &&
-            sce_set_contains(configuration, SCE_ENGINE_CAST(sce_state_id_t, child))) {
+        if (sce_tables_is_final(tables, sce_u16(child)) && sce_set_contains(configuration, sce_u16(child))) {
             return true;
         }
-        child =
-            SCE_ENGINE_CAST(uint32_t, sce_tables_last_descendant(tables, SCE_ENGINE_CAST(sce_state_id_t, child))) + 1u;
+        child = sce_u32(sce_tables_last_descendant(tables, sce_u16(child))) + 1u;
     }
     return false;
 }

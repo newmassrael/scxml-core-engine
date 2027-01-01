@@ -40,14 +40,14 @@ mutation_oracles sce-repository-tests/tests/the_engine_is_one_body_c_and_cpp_com
 
 mutation_case "an ancestor on the way to the target takes its default child" <<'PY'
 edit("backends/c/runtime/include/sce/engine/procedures_general_walk.h",
-     """                call = sce_walk_step(SCE_WALK_REGIONS, from, SCE_ENGINE_CAST(uint16_t, from + 1u), 0u);
+     """                call = sce_walk_step(SCE_WALK_REGIONS, from, sce_u16(sce_u32(from) + 1u), sce_u8(0u));
                 calls = true;
             }
             break;""",
-     """                call = sce_walk_step(SCE_WALK_REGIONS, from, SCE_ENGINE_CAST(uint16_t, from + 1u), 0u);
+     """                call = sce_walk_step(SCE_WALK_REGIONS, from, sce_u16(sce_u32(from) + 1u), sce_u8(0u));
                 calls = true;
             } else {
-                call = sce_walk_step(SCE_WALK_DESCENDANTS, SCE_TARGET_STATE(from), 0u, 0u);
+                call = sce_walk_step(SCE_WALK_DESCENDANTS, sce_target_of_state(from), sce_u16(0u), sce_u8(0u));
                 calls = true;
             }
             break;""")

@@ -42,27 +42,93 @@
 #ifndef SCE_ENGINE_TABLES_H
 #define SCE_ENGINE_TABLES_H
 
+/*
+ * This header is read by C11 and by C++, and holds the rule set of
+ * docs/adr/0236 (D1) for the C++ that reads it (the amendment of 2027-01-01
+ * on headers that are also C11). In C++ every declaration stands in the
+ * namespace `SCE::Engine` and none in the global one, the fixed-width types
+ * come from `<cstdint>`, and no macro takes arguments: a conversion is a
+ * function that names its destination, and a row is built by a `constexpr`
+ * function. In C the declarations stand where they are written, the
+ * conversions are `static inline` functions, and the row macros, which a
+ * static initializer needs, are in `sce/engine/rows.h`, a header no C++
+ * file includes.
+ */
+#ifdef __cplusplus
+#include <cstddef>
+#include <cstdint>
+#else
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
-/*
- * The conversions this header writes, in its macros and its procedures: a cast
- * in C, and a `static_cast` in C++, which compiles this header for the
- * machines whose policies hold their rows in it (docs/adr/0236, D1). The bits
- * of a field are combined in `SCE_ENGINE_WIDE`, `unsigned` in C and a type of
- * a fixed width in C++; each field's bits fit in 16, so the two agree.
- */
-#ifdef __cplusplus
-#define SCE_ENGINE_CAST(type, value) (static_cast<type>(value))
-#define SCE_ENGINE_WIDE(value) (static_cast<uint32_t>(value))
-#else
-#define SCE_ENGINE_CAST(type, value) ((type)(value))
-#define SCE_ENGINE_WIDE(value) ((unsigned)(value))
 #endif
 
+/*
+ * SCE_ENGINE_BEGIN and SCE_ENGINE_END open and close the scope the engine's
+ * declarations are in: the unit's in C, `SCE::Engine` in C++.
+ * SCE_ENGINE_HELPER marks a function of these headers, inline in both;
+ * SCE_ENGINE_CONSTEXPR one that C++ also evaluates in a constant expression.
+ * SCE_ENGINE_NULL is the null pointer.
+ */
 #ifdef __cplusplus
-extern "C" {
+#define SCE_ENGINE_BEGIN                                                                                               \
+    namespace SCE {                                                                                                    \
+    namespace Engine {
+#define SCE_ENGINE_END                                                                                                 \
+    }                                                                                                                  \
+    }
+#define SCE_ENGINE_HELPER inline
+#define SCE_ENGINE_CONSTEXPR constexpr
+#define SCE_ENGINE_NULL nullptr
+#else
+#define SCE_ENGINE_BEGIN
+#define SCE_ENGINE_END
+#define SCE_ENGINE_HELPER static inline
+#define SCE_ENGINE_CONSTEXPR static inline
+#define SCE_ENGINE_NULL NULL
+#endif
+
+SCE_ENGINE_BEGIN
+
+#ifdef __cplusplus
+using std::size_t;
+using std::uint16_t;
+using std::uint32_t;
+using std::uint8_t;
+#endif
+
+/*
+ * The conversions these headers write: to 8, 16 and 32 unsigned bits, each
+ * named for its destination. C++ takes the source's own type, so no argument
+ * is converted on its way in; C takes `uint32_t`, which holds every value
+ * the engine converts.
+ */
+#ifdef __cplusplus
+template <typename From> constexpr uint8_t sce_u8(From value) {
+    return static_cast<uint8_t>(value);
+}
+
+template <typename From> constexpr uint16_t sce_u16(From value) {
+    return static_cast<uint16_t>(value);
+}
+
+template <typename From> constexpr uint32_t sce_u32(From value) {
+    return static_cast<uint32_t>(value);
+}
+#else
+/* C converts a value of any narrower type to `int64_t` with no warning, a
+   signed one included, so one function serves every operand. */
+static inline uint8_t sce_u8(int64_t value) {
+    return (uint8_t)value;
+}
+
+static inline uint16_t sce_u16(int64_t value) {
+    return (uint16_t)value;
+}
+
+static inline uint32_t sce_u32(int64_t value) {
+    return (uint32_t)value;
+}
 #endif
 
 /** A `<state>`, `<parallel>` or `<final>`, by its position in document order. */
@@ -75,12 +141,20 @@ typedef uint16_t sce_transition_id_t;
 typedef uint16_t sce_event_id_t;
 
 /** The bits of a field that hold an id. */
-#define SCE_ENGINE_ID_BITS SCE_ENGINE_CAST(uint16_t, 0x3FFFu)
+#ifdef __cplusplus
+#define SCE_ENGINE_ID_BITS (static_cast<std::uint16_t>(0x3FFFu))
+#else
+#define SCE_ENGINE_ID_BITS ((uint16_t)0x3FFFu)
+#endif
 /** The id a field or an answer holds where a state, a history or a transition is absent. */
-#define SCE_ENGINE_ABSENT SCE_ENGINE_CAST(uint16_t, SCE_ENGINE_ABSENT_VALUE)
+#ifdef __cplusplus
+#define SCE_ENGINE_ABSENT (static_cast<std::uint16_t>(SCE_ENGINE_ABSENT_VALUE))
+#else
+#define SCE_ENGINE_ABSENT ((uint16_t)SCE_ENGINE_ABSENT_VALUE)
+#endif
 /**
- * The number `SCE_ENGINE_ABSENT` is, not narrowed: what a row macro is handed
- * and what a wider value is compared with, so an id that is already narrow is
+ * The number `SCE_ENGINE_ABSENT` is, not narrowed: what a row builder is handed
+ * and what a widened id is compared with, so an id that is already narrow is
  * never widened again (docs/adr/0256).
  */
 #define SCE_ENGINE_ABSENT_VALUE 0x3FFFu
@@ -88,12 +162,25 @@ typedef uint16_t sce_event_id_t;
 #define SCE_ENGINE_MAX_IDS 0x3FFFu
 
 /** What kind of state a row is, in the top two bits of its initial transition. */
+#ifdef __cplusplus
+enum class sce_state_kind_t : uint8_t {
+    atomic = 0,     /**< a <state> with no child states */
+    compound = 1,   /**< a <state> with child states */
+    parallel = 2,   /**< a <parallel> */
+    final_state = 3 /**< a <final> */
+};
+inline constexpr sce_state_kind_t SCE_STATE_KIND_ATOMIC = sce_state_kind_t::atomic;
+inline constexpr sce_state_kind_t SCE_STATE_KIND_COMPOUND = sce_state_kind_t::compound;
+inline constexpr sce_state_kind_t SCE_STATE_KIND_PARALLEL = sce_state_kind_t::parallel;
+inline constexpr sce_state_kind_t SCE_STATE_KIND_FINAL = sce_state_kind_t::final_state;
+#else
 typedef enum sce_state_kind {
     SCE_STATE_KIND_ATOMIC = 0,   /**< a <state> with no child states */
     SCE_STATE_KIND_COMPOUND = 1, /**< a <state> with child states */
     SCE_STATE_KIND_PARALLEL = 2, /**< a <parallel> */
     SCE_STATE_KIND_FINAL = 3     /**< a <final> */
 } sce_state_kind_t;
+#endif
 
 /**
  * One state, in 6 bytes: its parent (`SCE_ENGINE_ABSENT` for a child of the
@@ -106,13 +193,12 @@ typedef struct sce_state_row {
     uint16_t kind_initial;
 } sce_state_row_t;
 
-/** A state row, as the generator writes one. */
-#define SCE_STATE_ROW(parent, kind, last_descendant, initial)                                                          \
-    {SCE_ENGINE_CAST(uint16_t, parent), SCE_ENGINE_CAST(uint16_t, last_descendant),                                    \
-     SCE_ENGINE_CAST(uint16_t, (SCE_ENGINE_WIDE(kind) << 14u) | SCE_ENGINE_WIDE(initial))}
-
 /** The bit of a history row's parent that says the history is deep. */
-#define SCE_ENGINE_DEEP_BIT SCE_ENGINE_CAST(uint16_t, 0x8000u)
+#ifdef __cplusplus
+#define SCE_ENGINE_DEEP_BIT (static_cast<std::uint16_t>(0x8000u))
+#else
+#define SCE_ENGINE_DEEP_BIT ((uint16_t)0x8000u)
+#endif
 
 /** One `<history>`, in 4 bytes: whether it is deep in the top bit of its parent, and its default transition. */
 typedef struct sce_history_row {
@@ -120,14 +206,17 @@ typedef struct sce_history_row {
     uint16_t default_transition;
 } sce_history_row_t;
 
-/** A history row, as the generator writes one; `deep` is 0 or 1. */
-#define SCE_HISTORY_ROW(parent, default_transition, deep)                                                              \
-    {SCE_ENGINE_CAST(uint16_t, SCE_ENGINE_WIDE(parent) | (SCE_ENGINE_WIDE(deep) << 15u)),                              \
-     SCE_ENGINE_CAST(uint16_t, default_transition)}
-
 /** The bits of a transition row's source that say it is internal and that it has content. */
-#define SCE_ENGINE_INTERNAL_BIT SCE_ENGINE_CAST(uint16_t, 0x8000u)
-#define SCE_ENGINE_CONTENT_BIT SCE_ENGINE_CAST(uint16_t, 0x4000u)
+#ifdef __cplusplus
+#define SCE_ENGINE_INTERNAL_BIT (static_cast<std::uint16_t>(0x8000u))
+#else
+#define SCE_ENGINE_INTERNAL_BIT ((uint16_t)0x8000u)
+#endif
+#ifdef __cplusplus
+#define SCE_ENGINE_CONTENT_BIT (static_cast<std::uint16_t>(0x4000u))
+#else
+#define SCE_ENGINE_CONTENT_BIT ((uint16_t)0x4000u)
+#endif
 
 /**
  * A target as the document wrote it: a state, or a `<history>` when its top
@@ -137,18 +226,32 @@ typedef struct sce_history_row {
  */
 typedef uint16_t sce_target_t;
 
-#define SCE_ENGINE_HISTORY_BIT SCE_ENGINE_CAST(uint16_t, 0x8000u)
-#define SCE_ENGINE_LIST_BIT SCE_ENGINE_CAST(uint16_t, 0x4000u)
-/** A target that names a state. */
-#define SCE_TARGET_STATE(state) SCE_ENGINE_CAST(sce_target_t, state)
-/** A target that names a `<history>`. */
-#define SCE_TARGET_HISTORY(history) SCE_ENGINE_CAST(sce_target_t, SCE_ENGINE_WIDE(history) | 0x8000u)
-/** A row's targets when they are the list at `position` of the pool. */
-#define SCE_TARGET_LIST(position) SCE_ENGINE_CAST(sce_target_t, SCE_ENGINE_WIDE(position) | 0x4000u)
-/** The first entry of a list in the pool: how many targets follow it. */
-#define SCE_TARGET_COUNT(count) SCE_ENGINE_CAST(sce_target_t, count)
+#ifdef __cplusplus
+#define SCE_ENGINE_HISTORY_BIT (static_cast<std::uint16_t>(0x8000u))
+#else
+#define SCE_ENGINE_HISTORY_BIT ((uint16_t)0x8000u)
+#endif
+#ifdef __cplusplus
+#define SCE_ENGINE_LIST_BIT (static_cast<std::uint16_t>(0x4000u))
+#else
+#define SCE_ENGINE_LIST_BIT ((uint16_t)0x4000u)
+#endif
 /** A row's targets when it has none: a list at the absent position. */
-#define SCE_TARGET_NONE SCE_ENGINE_CAST(sce_target_t, 0x7FFFu)
+#ifdef __cplusplus
+#define SCE_TARGET_NONE (static_cast<std::uint16_t>(0x7FFFu))
+#else
+#define SCE_TARGET_NONE ((uint16_t)0x7FFFu)
+#endif
+
+/** A target that names the state `state`, made at run time by a walk. */
+SCE_ENGINE_CONSTEXPR sce_target_t sce_target_of_state(uint16_t state) {
+    return state;
+}
+
+/** A target that names the `<history>` `history`. */
+SCE_ENGINE_CONSTEXPR sce_target_t sce_target_of_history(uint16_t history) {
+    return sce_u16(sce_u32(history) | 0x8000u);
+}
 
 /** One transition, in 4 bytes: internal and has-content in the top bits of its source, and its targets. */
 typedef struct sce_transition_row {
@@ -156,17 +259,63 @@ typedef struct sce_transition_row {
     sce_target_t targets;
 } sce_transition_row_t;
 
-/** A transition row, as the generator writes one; `internal` and `has_content` are 0 or 1. */
-#define SCE_TRANSITION_ROW(source, targets, internal, has_content)                                                     \
-    {SCE_ENGINE_CAST(uint16_t, SCE_ENGINE_WIDE(source) | (SCE_ENGINE_WIDE(internal) << 15u) |                          \
-                                   (SCE_ENGINE_WIDE(has_content) << 14u)),                                             \
-     SCE_ENGINE_CAST(sce_target_t, targets)}
-
 /** The bit of an entry step that says its state is entered by default. */
-#define SCE_ENGINE_DEFAULT_ENTRY_BIT SCE_ENGINE_CAST(uint16_t, 0x8000u)
-/** One state of an entry path (docs/adr/0125), as the generator writes one; `by_default` is 0 or 1. */
-#define SCE_ENTRY_STEP(state, by_default)                                                                              \
-    SCE_ENGINE_CAST(uint16_t, SCE_ENGINE_WIDE(state) | (SCE_ENGINE_WIDE(by_default) << 15u))
+#ifdef __cplusplus
+#define SCE_ENGINE_DEFAULT_ENTRY_BIT (static_cast<std::uint16_t>(0x8000u))
+#else
+#define SCE_ENGINE_DEFAULT_ENTRY_BIT ((uint16_t)0x8000u)
+#endif
+/*
+ * The rows as the generator writes one in C++: each a `constexpr` function
+ * with the name and the arguments of the macro C has in `sce/engine/rows.h`,
+ * so a table reads the same in both prints and its numbers are made one way.
+ * An argument keeps its own type and is widened by name.
+ */
+#ifdef __cplusplus
+/** A state row: `parent`, the kind, `last_descendant` and the initial transition. */
+template <typename Parent, typename Last, typename Initial>
+constexpr sce_state_row_t SCE_STATE_ROW(Parent parent, sce_state_kind_t kind, Last last_descendant, Initial initial) {
+    return {sce_u16(parent), sce_u16(last_descendant), sce_u16((sce_u32(kind) << 14U) | sce_u32(initial))};
+}
+
+/** A history row; `deep` is 0 or 1. */
+template <typename Parent, typename Default, typename Deep>
+constexpr sce_history_row_t SCE_HISTORY_ROW(Parent parent, Default default_transition, Deep deep) {
+    return {sce_u16(sce_u32(parent) | (sce_u32(deep) << 15U)), sce_u16(default_transition)};
+}
+
+/** A transition row; `internal` and `has_content` are 0 or 1. */
+template <typename Source, typename Targets, typename Internal, typename Content>
+constexpr sce_transition_row_t SCE_TRANSITION_ROW(Source source, Targets targets, Internal internal,
+                                                  Content has_content) {
+    return {sce_u16(sce_u32(source) | (sce_u32(internal) << 15U) | (sce_u32(has_content) << 14U)), sce_u16(targets)};
+}
+
+/** A target that names a state. */
+template <typename Id> constexpr sce_target_t SCE_TARGET_STATE(Id state) {
+    return sce_u16(state);
+}
+
+/** A target that names a `<history>`. */
+template <typename Id> constexpr sce_target_t SCE_TARGET_HISTORY(Id history) {
+    return sce_u16(sce_u32(history) | 0x8000U);
+}
+
+/** A row's targets when they are the list at `position` of the pool. */
+template <typename Position> constexpr sce_target_t SCE_TARGET_LIST(Position position) {
+    return sce_u16(sce_u32(position) | 0x4000U);
+}
+
+/** The first entry of a list in the pool: how many targets follow it. */
+template <typename Count> constexpr sce_target_t SCE_TARGET_COUNT(Count count) {
+    return sce_u16(count);
+}
+
+/** One state of an entry path (docs/adr/0125); `by_default` is 0 or 1. */
+template <typename Id, typename Default> constexpr uint16_t SCE_ENTRY_STEP(Id state, Default by_default) {
+    return sce_u16(sce_u32(state) | (sce_u32(by_default) << 15U));
+}
+#endif
 
 /**
  * What enables each written transition (docs/adr/0127): for each state, and
@@ -256,107 +405,115 @@ typedef struct sce_document_tables {
 } sce_document_tables_t;
 
 /** `state`'s parent; `SCE_ENGINE_ABSENT` when it is the `<scxml>` element. */
-static inline sce_state_id_t sce_tables_parent(const sce_document_tables_t *tables, sce_state_id_t state) {
+SCE_ENGINE_HELPER sce_state_id_t sce_tables_parent(const sce_document_tables_t *tables, sce_state_id_t state) {
     return tables->states[state].parent;
 }
 
 /** The largest id of `state`'s subtree, its own when it has no child states. */
-static inline sce_state_id_t sce_tables_last_descendant(const sce_document_tables_t *tables, sce_state_id_t state) {
+SCE_ENGINE_HELPER sce_state_id_t sce_tables_last_descendant(const sce_document_tables_t *tables, sce_state_id_t state) {
     return tables->states[state].last_descendant;
 }
 
 /** What kind of state `state` is. */
-static inline sce_state_kind_t sce_tables_kind(const sce_document_tables_t *tables, sce_state_id_t state) {
-    return SCE_ENGINE_CAST(sce_state_kind_t, SCE_ENGINE_WIDE(tables->states[state].kind_initial) >> 14u);
+SCE_ENGINE_HELPER sce_state_kind_t sce_tables_kind(const sce_document_tables_t *tables, sce_state_id_t state) {
+    const uint32_t bits = sce_u32(tables->states[state].kind_initial) >> 14u;
+#ifdef __cplusplus
+    return static_cast<sce_state_kind_t>(bits);
+#else
+    return (sce_state_kind_t)bits;
+#endif
 }
 
 /** A compound state's initial transition; `SCE_ENGINE_ABSENT` for every other state. */
-static inline sce_transition_id_t sce_tables_initial(const sce_document_tables_t *tables, sce_state_id_t state) {
-    return SCE_ENGINE_CAST(sce_transition_id_t, tables->states[state].kind_initial & SCE_ENGINE_ID_BITS);
+SCE_ENGINE_HELPER sce_transition_id_t sce_tables_initial(const sce_document_tables_t *tables, sce_state_id_t state) {
+    return sce_u16(sce_u32(tables->states[state].kind_initial) & sce_u32(SCE_ENGINE_ID_BITS));
 }
 
 /** Appendix D's isCompoundState: a `<state>` with child states, which a `<parallel>` is not. */
-static inline bool sce_tables_is_compound(const sce_document_tables_t *tables, sce_state_id_t state) {
+SCE_ENGINE_HELPER bool sce_tables_is_compound(const sce_document_tables_t *tables, sce_state_id_t state) {
     return sce_tables_kind(tables, state) == SCE_STATE_KIND_COMPOUND;
 }
 
 /** Whether `state` is a `<parallel>`. */
-static inline bool sce_tables_is_parallel(const sce_document_tables_t *tables, sce_state_id_t state) {
+SCE_ENGINE_HELPER bool sce_tables_is_parallel(const sce_document_tables_t *tables, sce_state_id_t state) {
     return sce_tables_kind(tables, state) == SCE_STATE_KIND_PARALLEL;
 }
 
 /** Whether `state` is a `<final>`. */
-static inline bool sce_tables_is_final(const sce_document_tables_t *tables, sce_state_id_t state) {
+SCE_ENGINE_HELPER bool sce_tables_is_final(const sce_document_tables_t *tables, sce_state_id_t state) {
     return sce_tables_kind(tables, state) == SCE_STATE_KIND_FINAL;
 }
 
 /** Appendix D's isAtomicState: no child states, which a `<final>` never has. */
-static inline bool sce_tables_is_atomic(const sce_document_tables_t *tables, sce_state_id_t state) {
+SCE_ENGINE_HELPER bool sce_tables_is_atomic(const sce_document_tables_t *tables, sce_state_id_t state) {
     const sce_state_kind_t kind = sce_tables_kind(tables, state);
-    return kind == SCE_STATE_KIND_ATOMIC || kind == SCE_STATE_KIND_FINAL;
+    return (kind == SCE_STATE_KIND_ATOMIC) || (kind == SCE_STATE_KIND_FINAL);
 }
 
 /** Appendix D's isDescendant: whether `state` lies strictly below `ancestor`, two comparisons. */
-static inline bool sce_tables_is_descendant(const sce_document_tables_t *tables, sce_state_id_t state,
-                                            sce_state_id_t ancestor) {
-    return ancestor < state && state <= tables->states[ancestor].last_descendant;
+SCE_ENGINE_HELPER bool sce_tables_is_descendant(const sce_document_tables_t *tables, sce_state_id_t state,
+                                                sce_state_id_t ancestor) {
+    return (sce_u32(ancestor) < sce_u32(state)) &&
+           (sce_u32(state) <= sce_u32(tables->states[ancestor].last_descendant));
 }
 
 /** The state a `<history>` is declared in. */
-static inline sce_state_id_t sce_tables_history_parent(const sce_document_tables_t *tables, sce_history_id_t history) {
-    return SCE_ENGINE_CAST(sce_state_id_t, tables->histories[history].deep_parent & SCE_ENGINE_ID_BITS);
+SCE_ENGINE_HELPER sce_state_id_t sce_tables_history_parent(const sce_document_tables_t *tables,
+                                                           sce_history_id_t history) {
+    return sce_u16(sce_u32(tables->histories[history].deep_parent) & sce_u32(SCE_ENGINE_ID_BITS));
 }
 
 /** Whether a `<history>` is `type="deep"`. */
-static inline bool sce_tables_history_deep(const sce_document_tables_t *tables, sce_history_id_t history) {
-    return (tables->histories[history].deep_parent & SCE_ENGINE_DEEP_BIT) != 0u;
+SCE_ENGINE_HELPER bool sce_tables_history_deep(const sce_document_tables_t *tables, sce_history_id_t history) {
+    return (sce_u32(tables->histories[history].deep_parent) & sce_u32(SCE_ENGINE_DEEP_BIT)) != 0u;
 }
 
 /** A `<history>`'s default transition. */
-static inline sce_transition_id_t sce_tables_history_default(const sce_document_tables_t *tables,
-                                                             sce_history_id_t history) {
+SCE_ENGINE_HELPER sce_transition_id_t sce_tables_history_default(const sce_document_tables_t *tables,
+                                                                 sce_history_id_t history) {
     return tables->histories[history].default_transition;
 }
 
 /** A transition's source; `SCE_ENGINE_ABSENT` for the document's initial transition. */
-static inline sce_state_id_t sce_tables_source(const sce_document_tables_t *tables, sce_transition_id_t transition) {
-    return SCE_ENGINE_CAST(sce_state_id_t, tables->transitions[transition].flags_source & SCE_ENGINE_ID_BITS);
+SCE_ENGINE_HELPER sce_state_id_t sce_tables_source(const sce_document_tables_t *tables,
+                                                   sce_transition_id_t transition) {
+    return sce_u16(sce_u32(tables->transitions[transition].flags_source) & sce_u32(SCE_ENGINE_ID_BITS));
 }
 
 /** Whether a transition is `type="internal"`, as the analyser left it. */
-static inline bool sce_tables_is_internal(const sce_document_tables_t *tables, sce_transition_id_t transition) {
-    return (tables->transitions[transition].flags_source & SCE_ENGINE_INTERNAL_BIT) != 0u;
+SCE_ENGINE_HELPER bool sce_tables_is_internal(const sce_document_tables_t *tables, sce_transition_id_t transition) {
+    return (sce_u32(tables->transitions[transition].flags_source) & sce_u32(SCE_ENGINE_INTERNAL_BIT)) != 0u;
 }
 
 /** Whether a transition has executable content. */
-static inline bool sce_tables_has_content(const sce_document_tables_t *tables, sce_transition_id_t transition) {
-    return (tables->transitions[transition].flags_source & SCE_ENGINE_CONTENT_BIT) != 0u;
+SCE_ENGINE_HELPER bool sce_tables_has_content(const sce_document_tables_t *tables, sce_transition_id_t transition) {
+    return (sce_u32(tables->transitions[transition].flags_source) & sce_u32(SCE_ENGINE_CONTENT_BIT)) != 0u;
 }
 
 /** Whether a target names a `<history>`. */
-static inline bool sce_target_is_history(sce_target_t target) {
-    return (target & SCE_ENGINE_HISTORY_BIT) != 0u;
+SCE_ENGINE_HELPER bool sce_target_is_history(sce_target_t target) {
+    return (sce_u32(target) & sce_u32(SCE_ENGINE_HISTORY_BIT)) != 0u;
 }
 
 /** The state or the `<history>` a target names. */
-static inline uint16_t sce_target_id(sce_target_t target) {
-    return SCE_ENGINE_CAST(uint16_t, target &SCE_ENGINE_ID_BITS);
+SCE_ENGINE_HELPER uint16_t sce_target_id(sce_target_t target) {
+    return sce_u16(sce_u32(target) & sce_u32(SCE_ENGINE_ID_BITS));
 }
 
 /**
  * A transition's targets as written, with how many there are in `*count`:
  * the row's own target, none, or its list in the pool after the list's length.
  */
-static inline const sce_target_t *sce_tables_targets(const sce_document_tables_t *tables,
-                                                     sce_transition_id_t transition, uint16_t *count) {
+SCE_ENGINE_HELPER const sce_target_t *sce_tables_targets(const sce_document_tables_t *tables,
+                                                         sce_transition_id_t transition, uint16_t *count) {
     const sce_target_t *const own = &tables->transitions[transition].targets;
-    if ((*own & SCE_ENGINE_LIST_BIT) == 0u) {
-        *count = 1u;
+    if ((sce_u32(*own) & sce_u32(SCE_ENGINE_LIST_BIT)) == 0u) {
+        *count = sce_u16(1u);
         return own;
     }
-    const uint16_t position = SCE_ENGINE_CAST(uint16_t, *own &SCE_ENGINE_ID_BITS);
-    if (position == SCE_ENGINE_ABSENT) {
-        *count = 0u;
+    const uint32_t position = sce_u32(*own) & sce_u32(SCE_ENGINE_ID_BITS);
+    if (position == SCE_ENGINE_ABSENT_VALUE) {
+        *count = sce_u16(0u);
         return own;
     }
     *count = tables->targets[position];
@@ -364,13 +521,13 @@ static inline const sce_target_t *sce_tables_targets(const sce_document_tables_t
 }
 
 /** The state of an entry step. */
-static inline sce_state_id_t sce_entry_step_state(uint16_t step) {
-    return SCE_ENGINE_CAST(sce_state_id_t, step & SCE_ENGINE_ID_BITS);
+SCE_ENGINE_HELPER sce_state_id_t sce_entry_step_state(uint16_t step) {
+    return sce_u16(sce_u32(step) & sce_u32(SCE_ENGINE_ID_BITS));
 }
 
 /** Whether an entry step's state is entered by default. */
-static inline bool sce_entry_step_by_default(uint16_t step) {
-    return (step & SCE_ENGINE_DEFAULT_ENTRY_BIT) != 0u;
+SCE_ENGINE_HELPER bool sce_entry_step_by_default(uint16_t step) {
+    return (sce_u32(step) & sce_u32(SCE_ENGINE_DEFAULT_ENTRY_BIT)) != 0u;
 }
 
 /**
@@ -378,15 +535,15 @@ static inline bool sce_entry_step_by_default(uint16_t step) {
  * in `*count`: none for a transition with no target, and for every
  * transition of tables whose walk reads no rows.
  */
-static inline const uint16_t *sce_tables_entry_path(const sce_document_tables_t *tables, sce_transition_id_t transition,
-                                                    uint16_t *count) {
-    *count = 0u;
-    if (tables->entry_rows == NULL) {
-        return NULL;
+SCE_ENGINE_HELPER const uint16_t *sce_tables_entry_path(const sce_document_tables_t *tables,
+                                                        sce_transition_id_t transition, uint16_t *count) {
+    *count = sce_u16(0u);
+    if (tables->entry_rows == SCE_ENGINE_NULL) {
+        return SCE_ENGINE_NULL;
     }
-    const uint16_t position = tables->entry_rows[transition];
-    if (position == SCE_ENGINE_ABSENT) {
-        return NULL;
+    const uint32_t position = sce_u32(tables->entry_rows[transition]);
+    if (position == SCE_ENGINE_ABSENT_VALUE) {
+        return SCE_ENGINE_NULL;
     }
     *count = tables->entry_paths[position];
     return &tables->entry_paths[position + 1u];
@@ -400,19 +557,17 @@ static inline const uint16_t *sce_tables_entry_path(const sce_document_tables_t 
  * transition observer name a transition by. Asked only of a transition a
  * selection returned, which is always a written one.
  */
-static inline uint16_t sce_tables_position_in_source(const sce_document_tables_t *tables,
-                                                     sce_transition_id_t transition, sce_state_id_t *source) {
+SCE_ENGINE_HELPER uint16_t sce_tables_position_in_source(const sce_document_tables_t *tables,
+                                                         sce_transition_id_t transition, sce_state_id_t *source) {
     const sce_state_id_t own = sce_tables_source(tables, transition);
-    sce_transition_id_t first = transition;
-    while (first > 0u && sce_tables_source(tables, SCE_ENGINE_CAST(sce_transition_id_t, first - 1u)) == own) {
-        first = SCE_ENGINE_CAST(sce_transition_id_t, first - 1u);
+    uint32_t first = sce_u32(transition);
+    while ((first > 0u) && (sce_u32(sce_tables_source(tables, sce_u16(first - 1u))) == sce_u32(own))) {
+        first = first - 1u;
     }
     *source = own;
-    return SCE_ENGINE_CAST(uint16_t, transition - first);
+    return sce_u16(sce_u32(transition) - first);
 }
 
-#ifdef __cplusplus
-}
-#endif
+SCE_ENGINE_END
 
 #endif /* SCE_ENGINE_TABLES_H */

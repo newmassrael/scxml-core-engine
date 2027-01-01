@@ -104,7 +104,7 @@ fn run(command: &mut Command, what: &str) -> String {
 /// Turns red where a part of the body is written in C that is not C++ (a
 /// C-style cast, a `NULL`, a `_Noreturn`), where a procedure's name is
 /// declared twice in the C++ reading, or where a conversion narrows without
-/// `SCE_ENGINE_CAST`.
+/// `sce_u8`, `sce_u16` or `sce_u32`.
 #[test]
 fn the_cpp_reading_compiles_under_the_flags_of_the_rule_set() {
     let dir = tempfile::tempdir().expect("tempdir");

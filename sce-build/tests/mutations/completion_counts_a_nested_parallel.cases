@@ -47,9 +47,8 @@ PY
 
 mutation_case "a compound state counts as final with any child active" <<'PY'
 edit("backends/c/runtime/include/sce/engine/procedures_final_state.h",
-     """        if (sce_tables_is_final(tables, SCE_ENGINE_CAST(sce_state_id_t, child)) &&
-            sce_set_contains(configuration, SCE_ENGINE_CAST(sce_state_id_t, child))) {""",
-     """        if (sce_set_contains(configuration, SCE_ENGINE_CAST(sce_state_id_t, child))) {""")
+     "        if (sce_tables_is_final(tables, sce_u16(child)) && sce_set_contains(configuration, sce_u16(child))) {",
+     "        if (sce_set_contains(configuration, sce_u16(child))) {")
 PY
 
 # ── One region short of final passed over ──────────────────────────
@@ -62,6 +61,6 @@ edit("backends/c/runtime/include/sce/engine/procedures_parallel.h",
      """            if (!sce_engine_in_final_child(tables, region, configuration)) {
                 return false;
             }
-            next = SCE_ENGINE_CAST(uint32_t, sce_tables_last_descendant(tables, region)) + 1u;""",
-     """            next = SCE_ENGINE_CAST(uint32_t, sce_tables_last_descendant(tables, region)) + 1u;""")
+            next = sce_u32(sce_tables_last_descendant(tables, region)) + 1u;""",
+     """            next = sce_u32(sce_tables_last_descendant(tables, region)) + 1u;""")
 PY

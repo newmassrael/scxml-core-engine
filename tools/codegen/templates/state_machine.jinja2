@@ -466,6 +466,22 @@ struct SavedState;
    `SCE::Generated::<machine>` shape used by every existing consumer. #}
 namespace SCE::Generated::{{ cpp_ns_prefix }}{{ model.name }}{% if model.partition_self_name %}::P_{{ model.partition_self_name }}{% endif %} {
 
+{# The rows of this machine's tables are written with the names C writes them
+   with (`sce/engine/tables.h`, docs/adr/0236, D1), which are the engine's. #}
+using ::SCE::Engine::SCE_ENTRY_STEP;
+using ::SCE::Engine::SCE_HISTORY_ROW;
+using ::SCE::Engine::SCE_STATE_KIND_ATOMIC;
+using ::SCE::Engine::SCE_STATE_KIND_COMPOUND;
+using ::SCE::Engine::SCE_STATE_KIND_FINAL;
+using ::SCE::Engine::SCE_STATE_KIND_PARALLEL;
+using ::SCE::Engine::SCE_STATE_ROW;
+using ::SCE::Engine::SCE_TARGET_COUNT;
+using ::SCE::Engine::SCE_TARGET_HISTORY;
+using ::SCE::Engine::SCE_TARGET_LIST;
+using ::SCE::Engine::SCE_TARGET_STATE;
+using ::SCE::Engine::SCE_TRANSITION_ROW;
+using ::SCE::Engine::sce_event_id_t;
+
 {# Forward declaration. The parent parameter's default is given here, once, as
    C++ requires: `::SCE::Common::NoParent` is the parent of a session its host
    started (W3C SCXML C.1), so a host writes `{{ model.name }}<> sm;` and an
@@ -1332,7 +1348,7 @@ struct {{ model.name }}Policy {
        the document's structure read them. #}
     // docs/adr/0224: one row for each state, by its enumerator, which is its
     // position in document order.
-    static constexpr std::array<sce_state_row_t, {{ engine.states | length }}> ENGINE_STATES{ {
+    static constexpr std::array<::SCE::Engine::sce_state_row_t, {{ engine.states | length }}> ENGINE_STATES{ {
 {% for state in engine.states %}
         {{ state.row }}, /* {{ state.id }} */
 {% endfor %}
@@ -1340,7 +1356,7 @@ struct {{ model.name }}Policy {
 {% if engine.histories %}
 
     // One row for each <history>, by its enumerator.
-    static constexpr std::array<sce_history_row_t, {{ engine.histories | length }}> ENGINE_HISTORIES{ {
+    static constexpr std::array<::SCE::Engine::sce_history_row_t, {{ engine.histories | length }}> ENGINE_HISTORIES{ {
 {% for history in engine.histories %}
         {{ history.row }}, /* {{ history.id }} */
 {% endfor %}
@@ -1351,7 +1367,7 @@ struct {{ model.name }}Policy {
     // order and within a source in the order they are written, then each
     // compound state's initial transition, each <history>'s default transition
     // and the document's own initial transition.
-    static constexpr std::array<sce_transition_row_t, {{ engine.transitions | length }}> ENGINE_TRANSITIONS{ {
+    static constexpr std::array<::SCE::Engine::sce_transition_row_t, {{ engine.transitions | length }}> ENGINE_TRANSITIONS{ {
 {% for transition in engine.transitions %}
         {{ transition.row }}, /* {{ loop.index0 }}: {{ transition.origin }} */
 {% endfor %}
@@ -1363,7 +1379,7 @@ struct {{ model.name }}Policy {
 {% if engine.targets %}
 
     // The targets of each transition that names more than one, its count first.
-    static constexpr std::array<sce_target_t, {{ engine.targets | length }}> ENGINE_TARGETS{ {
+    static constexpr std::array<::SCE::Engine::sce_target_t, {{ engine.targets | length }}> ENGINE_TARGETS{ {
         {{ engine.targets | join(', ') }}
     } };
 {% endif %}
@@ -1396,7 +1412,7 @@ struct {{ model.name }}Policy {
         {{ engine.selection.trigger_events | join(', ') }}
     } };
 {% endif %}
-    static constexpr sce_selection_rows_t ENGINE_SELECTION = {
+    static constexpr ::SCE::Engine::sce_selection_rows_t ENGINE_SELECTION = {
         ENGINE_FIRST_WRITTEN.data(),
         ENGINE_TRIGGERS.data(),
         {{ 'ENGINE_TRIGGER_EVENTS.data()' if engine.selection.trigger_events else 'nullptr' }},
@@ -1410,14 +1426,14 @@ struct {{ model.name }}Policy {
         {{ engine.candidates.first_cell | join(', ') }}
     } };
 {% if engine.candidates.cells %}
-    static constexpr std::array<sce_candidate_cell_t, {{ engine.candidates.cells | length }}> ENGINE_CELLS{ {
+    static constexpr std::array<::SCE::Engine::sce_candidate_cell_t, {{ engine.candidates.cells | length }}> ENGINE_CELLS{ {
         {{ engine.candidates.cells | join(', ') }}
     } };
     static constexpr std::array<std::uint16_t, {{ engine.candidates.candidates | length }}> ENGINE_CANDIDATE_LISTS{ {
         {{ engine.candidates.candidates | join(', ') }}
     } };
 {% endif %}
-    static constexpr sce_candidate_rows_t ENGINE_CANDIDATES = {
+    static constexpr ::SCE::Engine::sce_candidate_rows_t ENGINE_CANDIDATES = {
         ENGINE_FIRST_CELL.data(),
         {{ 'ENGINE_CELLS.data()' if engine.candidates.cells else 'nullptr' }},
         {{ 'ENGINE_CANDIDATE_LISTS.data()' if engine.candidates.cells else 'nullptr' }},
@@ -1429,7 +1445,7 @@ struct {{ model.name }}Policy {
     // procedures of a <history> and of a <parallel> where the document has one,
     // the choice the C11 machine of the same document makes (`engine_tables`,
     // sce-build/crates/emit/src/generator.rs).
-    static constexpr sce_document_tables_t ENGINE_TABLES = {
+    static constexpr ::SCE::Engine::sce_document_tables_t ENGINE_TABLES = {
         ENGINE_STATES.data(),
         {{ 'ENGINE_HISTORIES.data()' if engine.histories else 'nullptr' }},
         ENGINE_TRANSITIONS.data(),
@@ -1437,8 +1453,8 @@ struct {{ model.name }}Policy {
         static_cast<std::uint16_t>({{ engine.states | length }}U),
         static_cast<std::uint16_t>({{ engine.histories | length }}U),
         static_cast<std::uint16_t>({{ engine.transitions | length }}U),
-        static_cast<sce_transition_id_t>({{ engine.initial }}U),
-        static_cast<sce_event_id_t>(Event::NONE),
+        static_cast<::SCE::Engine::sce_transition_id_t>({{ engine.initial }}U),
+        static_cast<::SCE::Engine::sce_event_id_t>(Event::NONE),
         &::SCE::Engine::{{ engine.walk }},
         {{ 'ENGINE_ENTRY_ROWS.data()' if engine.entry_rows else 'nullptr' }},
         {{ 'ENGINE_ENTRY_PATHS.data()' if engine.entry_paths else 'nullptr' }},
@@ -1462,13 +1478,13 @@ struct {{ model.name }}Policy {
 
     // Whether `state` is a <final>, as its row says.
     [[nodiscard]] static bool isFinalState(State state) noexcept {
-        return sce_tables_is_final(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));
+        return ::SCE::Engine::sce_tables_is_final(&ENGINE_TABLES, static_cast<::SCE::Engine::sce_state_id_t>(state));
     }
 
     // W3C SCXML 3.3: Parent state mapping, as each state's row names it; none
     // for a child of the <scxml> element.
     [[nodiscard]] static std::optional<State> getParent(State state) noexcept {
-        const sce_state_id_t parent = sce_tables_parent(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));
+        const ::SCE::Engine::sce_state_id_t parent = ::SCE::Engine::sce_tables_parent(&ENGINE_TABLES, static_cast<::SCE::Engine::sce_state_id_t>(state));
         if (static_cast<std::uint32_t>(parent) == SCE_ENGINE_ABSENT_VALUE) {
             return std::nullopt;
         }

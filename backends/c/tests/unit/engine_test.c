@@ -20,6 +20,7 @@
 using namespace SCE::Engine;
 #else
 #include <sce/engine/engine.h>
+#include <sce/engine/rows.h>
 #endif
 #include <sce/engine/texts.h>
 

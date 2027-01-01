@@ -56,7 +56,7 @@
                              static_cast<int>(parallelState), "{{ state.parent }}");
 #endif
 
-                    if (engineRun_.isInFinalState(ENGINE_TABLES, static_cast<sce_state_id_t>(parallelState))) {
+                    if (engineRun_.isInFinalState(ENGINE_TABLES, static_cast<::SCE::Engine::sce_state_id_t>(parallelState))) {
 #if SCE_GENERATED_DEBUG_LOG
                         SCE_LOG_DEBUG("All regions of parallel state {} are complete, generating done.state event",
                                  static_cast<int>(parallelState));

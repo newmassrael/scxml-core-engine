@@ -98,7 +98,7 @@ public:
     // state's transitions are written, until one holds. A transition with no
     // guard is never asked.
     template <typename Engine>
-    SCE_HOT bool guardHolds(sce_transition_id_t transition, [[maybe_unused]] Engine& engine) {
+    SCE_HOT bool guardHolds(::SCE::Engine::sce_transition_id_t transition, [[maybe_unused]] Engine& engine) {
         switch (transition) {
 {% for written in engine.written %}
 {% set trans = model.states[written.source].transitions[written.index] %}

@@ -52,6 +52,8 @@
    one body a machine's cold texts are read through. */
 #include <sce/engine/engine.h>
 #include <sce/engine/loop.h>
+/* The row macros the document's tables are written with, which C alone reads. */
+#include <sce/engine/rows.h>
 #include <sce/engine/texts.h>
 
 {% if (model.invokes | scxml_family) or (model.invokes | unsupported) %}

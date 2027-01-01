@@ -42,14 +42,14 @@ namespace SCE::Static {
 template <std::size_t StateCount, std::size_t HistoryCount> class EngineRunStore {
 public:
     /// The words one set of states takes.
-    static constexpr std::uint16_t WORDS = static_cast<std::uint16_t>(SCE_ENGINE_STATE_WORDS(StateCount));
+    static constexpr std::uint16_t WORDS = static_cast<std::uint16_t>(::SCE::Engine::sce_state_words(StateCount));
 
     /// States of the document, each at most once: `State` is its enumeration.
     template <typename State> using States = ::SCE::Forge::InlineList<State, StateCount>;
 
     /// The store as the engine's procedures are handed it.
-    sce_run_store_t view() noexcept {
-        sce_run_store_t store{};
+    ::SCE::Engine::sce_run_store_t view() noexcept {
+        ::SCE::Engine::sce_run_store_t store{};
         store.configuration = configuration_.data();
         if constexpr (HistoryCount > 0U) {
             store.records = records_.data();
@@ -63,14 +63,15 @@ public:
     }
 
     /// Whether the state of id `state` is in the configuration.
-    bool contains(sce_state_id_t state) const noexcept {
+    bool contains(::SCE::Engine::sce_state_id_t state) const noexcept {
         return ::SCE::Engine::sce_set_contains(configuration_.data(), state);
     }
 
     /// Whether `state`, of the document whose rows are `tables`, is in a final
     /// state: Appendix D's isInFinalState over the configuration, as the
     /// engine's own procedure answers it for every machine.
-    bool isInFinalState(const sce_document_tables_t &tables, sce_state_id_t state) const noexcept {
+    bool isInFinalState(const ::SCE::Engine::sce_document_tables_t &tables,
+                        ::SCE::Engine::sce_state_id_t state) const noexcept {
         return ::SCE::Engine::sce_engine_is_in_final_state(&tables, state, configuration_.data());
     }
 
@@ -84,13 +85,14 @@ public:
     template <typename State> void enter(::SCE::Forge::Span<const State> configuration) noexcept {
         ::SCE::Engine::sce_set_clear(configuration_.data(), WORDS);
         for (const State state : configuration) {
-            ::SCE::Engine::sce_set_insert(configuration_.data(), static_cast<sce_state_id_t>(state));
+            ::SCE::Engine::sce_set_add(configuration_.data(), static_cast<::SCE::Engine::sce_state_id_t>(state));
         }
     }
 
     /// What the `<history>` of id `history` recorded, in document order; none
     /// before its parent was ever exited.
-    template <typename State> std::optional<States<State>> record(sce_history_id_t history) const noexcept {
+    template <typename State>
+    std::optional<States<State>> record(::SCE::Engine::sce_history_id_t history) const noexcept {
         if constexpr (HistoryCount > 0U) {
             if (!recorded_[history]) {
                 return std::nullopt;
@@ -104,12 +106,12 @@ public:
 
     /// Set what the `<history>` of id `history` recorded, as a restore does.
     template <typename State>
-    void setRecord(sce_history_id_t history, ::SCE::Forge::Span<const State> listed) noexcept {
+    void setRecord(::SCE::Engine::sce_history_id_t history, ::SCE::Forge::Span<const State> listed) noexcept {
         if constexpr (HistoryCount > 0U) {
-            sce_state_word_t *const words = records_.data() + recordAt(history);
+            ::SCE::Engine::sce_state_word_t *const words = records_.data() + recordAt(history);
             ::SCE::Engine::sce_set_clear(words, WORDS);
             for (const State state : listed) {
-                ::SCE::Engine::sce_set_insert(words, static_cast<sce_state_id_t>(state));
+                ::SCE::Engine::sce_set_add(words, static_cast<::SCE::Engine::sce_state_id_t>(state));
             }
             recorded_[history] = true;
         } else {
@@ -127,15 +129,15 @@ public:
     }
 
 private:
-    static std::size_t recordAt(sce_history_id_t history) noexcept {
+    static std::size_t recordAt(::SCE::Engine::sce_history_id_t history) noexcept {
         return static_cast<std::size_t>(history) * WORDS;
     }
 
     /// The states of `set`, ascending, which is document order.
-    template <typename State> static States<State> members(const sce_state_word_t *set) noexcept {
+    template <typename State> static States<State> members(const ::SCE::Engine::sce_state_word_t *set) noexcept {
         States<State> found;
         for (std::size_t id = 0U; id < StateCount; ++id) {
-            if (::SCE::Engine::sce_set_contains(set, static_cast<sce_state_id_t>(id))) {
+            if (::SCE::Engine::sce_set_contains(set, static_cast<::SCE::Engine::sce_state_id_t>(id))) {
                 // Each state is met once, and there is room for every one.
                 static_cast<void>(found.push(static_cast<State>(id)));
             }
@@ -143,8 +145,8 @@ private:
         return found;
     }
 
-    std::array<sce_state_word_t, WORDS> configuration_{};
-    std::array<sce_state_word_t, static_cast<std::size_t>(WORDS) * HistoryCount> records_{};
+    std::array<::SCE::Engine::sce_state_word_t, WORDS> configuration_{};
+    std::array<::SCE::Engine::sce_state_word_t, static_cast<std::size_t>(WORDS) * HistoryCount> records_{};
     std::array<bool, HistoryCount> recorded_{};
 };
 
@@ -163,8 +165,8 @@ private:
 template <std::size_t Words, std::size_t Walk, std::size_t HistoryDefaults> class EngineWorkspace {
 public:
     /// The workspace as the engine's procedures are handed it.
-    sce_workspace_t view() noexcept {
-        sce_workspace_t workspace{};
+    ::SCE::Engine::sce_workspace_t view() noexcept {
+        ::SCE::Engine::sce_workspace_t workspace{};
         workspace.sets = sets_.data();
         workspace.walk = walk_.data();
         workspace.history_defaults = historyDefaults_.data();
@@ -174,9 +176,9 @@ public:
     }
 
 private:
-    std::array<sce_state_word_t, static_cast<std::size_t>(SCE_ENGINE_STATE_SETS) * Words> sets_{};
-    std::array<sce_walk_step_t, Walk> walk_{};
-    std::array<sce_history_default_t, HistoryDefaults> historyDefaults_{};
+    std::array<::SCE::Engine::sce_state_word_t, static_cast<std::size_t>(SCE_ENGINE_STATE_SETS) * Words> sets_{};
+    std::array<::SCE::Engine::sce_walk_step_t, Walk> walk_{};
+    std::array<::SCE::Engine::sce_history_default_t, HistoryDefaults> historyDefaults_{};
 };
 
 }  // namespace SCE::Static
