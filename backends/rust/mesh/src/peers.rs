@@ -231,6 +231,46 @@ impl PeerLink {
     }
 }
 
+/// What a party that the machine exchanges events with does with a reference to a blob.
+pub(crate) enum BlobReach {
+    /// The sessions of a pool over the same store, which take it in from where it waits in transit.
+    Store,
+    /// A client that asks the store by handles of its own, each leased for so long.
+    Client { lease_ms: u64 },
+    /// Nothing: it cannot ask the store, and the build refused to send it one.
+    Nothing,
+}
+
+impl PeerLink {
+    /// What the party at the far end of this link does with a reference to a blob.
+    pub(crate) fn blob_reach(&self) -> BlobReach {
+        match self {
+            PeerLink::Store { .. } => BlobReach::Store,
+            PeerLink::HttpsAccept {
+                blobs: Some(blobs),
+                receipt,
+                retain_ms,
+                ..
+            } => {
+                // What names the blob may wait in the client's outbox before the client has it.
+                let waits = match receipt {
+                    Receipt::Durable { .. } => *retain_ms,
+                    Receipt::Transport => 0,
+                };
+                BlobReach::Client {
+                    lease_ms: blobs.grant_ms.saturating_add(waits),
+                }
+            }
+            PeerLink::HttpsAccept { blobs: None, .. }
+            | PeerLink::WssDial { .. }
+            | PeerLink::WssAccept { .. }
+            | PeerLink::ZenohInbox
+            | PeerLink::HttpsDial { .. }
+            | PeerLink::HttpApi { .. } => BlobReach::Nothing,
+        }
+    }
+}
+
 /// Which of SCE_MESH.md section 10.11's two receipt guarantees a binding gets: deploy.yaml's
 /// `receipt:` (docs/adr/0109, D10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

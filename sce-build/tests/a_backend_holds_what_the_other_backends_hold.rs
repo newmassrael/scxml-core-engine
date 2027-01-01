@@ -526,6 +526,11 @@ const ACCEPTED: &[(Language, &str, Why)] = &[
 /// the other hand-written table, checked both ways against the derived rows.
 const HELD_BY_NONE: &[(&str, &str)] = &[
     (
+        "forge kind `message-catalog`",
+        "a catalog is read and checked when generated, and no backend generates a formatter from \
+         one yet (docs/adr/0158)",
+    ),
+    (
         "forge kind `inductive`",
         "an inductive document is read and checked on every backend, and none lowers one yet \
          (`codegen_matrix::INDUCTIVE_BACKENDS`, docs/adr/0164, D13)",

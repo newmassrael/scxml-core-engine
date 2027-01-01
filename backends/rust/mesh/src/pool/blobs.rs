@@ -52,7 +52,7 @@ use super::{lock, Pool, SessionFactory};
 use crate::checkpoint::Checkpoint;
 use crate::endpoint::{BlobCrossing, Environment, Told, Transport};
 use crate::generated::envelope::Envelope;
-use crate::peers::{instance_of, Machine, PeerLink, Receipt, Subscribable};
+use crate::peers::{instance_of, BlobReach, Machine, PeerLink, Subscribable};
 use crate::router::payload_text;
 use crate::values::RowBlobs;
 
@@ -80,45 +80,6 @@ impl Blob {
 /// Why an event is refused that names a blob its sender does not hold: the same words whether or not
 /// the store has the blob.
 const UNKNOWN: &str = "it names a blob its sender does not hold (unknown_blob)";
-
-/// What a party that the machine exchanges events with does with a reference to a blob.
-enum Reach {
-    /// The sessions of a pool over the same store, which take it in from where it waits in transit.
-    Store,
-    /// A client that asks the store by handles of its own, each leased for so long.
-    Client { lease_ms: u64 },
-    /// Nothing: it cannot ask the store, and the build refused to send it one.
-    Nothing,
-}
-
-impl Reach {
-    fn of(link: &PeerLink) -> Self {
-        match link {
-            PeerLink::Store { .. } => Reach::Store,
-            PeerLink::HttpsAccept {
-                blobs: Some(blobs),
-                receipt,
-                retain_ms,
-                ..
-            } => {
-                // What names the blob may wait in the client's outbox before the client has it.
-                let waits = match receipt {
-                    Receipt::Durable { .. } => *retain_ms,
-                    Receipt::Transport => 0,
-                };
-                Reach::Client {
-                    lease_ms: blobs.grant_ms.saturating_add(waits),
-                }
-            }
-            PeerLink::HttpsAccept { blobs: None, .. }
-            | PeerLink::WssDial { .. }
-            | PeerLink::WssAccept { .. }
-            | PeerLink::ZenohInbox
-            | PeerLink::HttpsDial { .. }
-            | PeerLink::HttpApi { .. } => Reach::Nothing,
-        }
-    }
-}
 
 /// What a pool keeps the blobs of its sessions by.
 pub(super) struct BlobSide {
@@ -162,7 +123,7 @@ impl BlobSide {
 
     /// What `peer`, as the router names it, does with a reference: what its binding says, or that of
     /// the machine whose instance or session it is.
-    fn reach(&self, peer: &str) -> Reach {
+    fn reach(&self, peer: &str) -> BlobReach {
         let bound = |name: &str| {
             let peers = self.machine.peers;
             peers.iter().find(|bound| bound.name == name)
@@ -178,7 +139,7 @@ impl BlobSide {
         bound(peer)
             .or_else(of_instance)
             .or_else(of_session)
-            .map_or(Reach::Nothing, |bound| Reach::of(&bound.link))
+            .map_or(BlobReach::Nothing, |bound| bound.link.blob_reach())
     }
 
     /// The reference `peer` is told `blob` by, and `named` the grant it is leased; one that names
@@ -189,7 +150,7 @@ impl BlobSide {
         blob: Option<Blob>,
         named: &mut BTreeMap<GrantPlace, Blob>,
     ) -> NamedBlob {
-        let (Some(blob), Reach::Client { .. }) = (blob, self.reach(peer)) else {
+        let (Some(blob), BlobReach::Client { .. }) = (blob, self.reach(peer)) else {
             return NamedBlob::nothing();
         };
         let handle = self.handle(client(peer), &blob.address);
@@ -207,7 +168,7 @@ impl BlobSide {
         now: u64,
     ) -> impl Iterator<Item = Moved> + 'k {
         named.iter().filter_map(move |(place, blob)| {
-            let Reach::Client { lease_ms } = self.reach(&place.holder) else {
+            let BlobReach::Client { lease_ms } = self.reach(&place.holder) else {
                 return None;
             };
             Some(Moved::Leased {
@@ -557,7 +518,7 @@ impl Ledger {
     /// a handle the client has at `now` is one it brings. The store is asked here, where the caller can
     /// leave the envelope to its sender, and not where its event is judged ([`BlobCrossing::arrives`]).
     pub(super) fn arriving(&self, peer: &str, envelope: &[u8], now: u64) -> Result<(), Failure> {
-        let Reach::Client { .. } = self.side.reach(peer) else {
+        let BlobReach::Client { .. } = self.side.reach(peer) else {
             return Ok(());
         };
         for handle in self.side.handles_in(envelope) {
@@ -856,7 +817,7 @@ impl BlobDoor for Ledger {
 impl BlobCrossing for Ledger {
     fn leaves(&self, peer: &str, event: &str, data: &str) -> Option<String> {
         // Its envelope waits in the queue of the two, in transit.
-        if let Reach::Store = self.side.reach(peer) {
+        if let BlobReach::Store = self.side.reach(peer) {
             return None;
         }
         let mut known = lock(&self.known);
@@ -877,7 +838,7 @@ impl BlobCrossing for Ledger {
 
     fn arrives(&self, peer: &str, event: &str, data: &str) -> Result<Option<String>, &'static str> {
         // What the envelope held was told apart when it was read ([`BlobSide::brought`]).
-        if let Reach::Store = self.side.reach(peer) {
+        if let BlobReach::Store = self.side.reach(peer) {
             return Ok(None);
         }
         let mut known = lock(&self.known);
@@ -907,7 +868,7 @@ impl BlobCrossing for Ledger {
     }
 
     fn repeats(&self, peer: &str, envelope: &[u8]) {
-        let Reach::Client { .. } = self.side.reach(peer) else {
+        let BlobReach::Client { .. } = self.side.reach(peer) else {
             return;
         };
         let addresses = self.side.said_in(envelope);
@@ -1023,6 +984,7 @@ mod tests {
     use crate::inbound::Delivery;
     use crate::peers::{
         ClientBlobs, EdgeRates, HttpsAuthenticator, Instances, KeyFrom, Members, OpenPeer, Peer,
+        Receipt,
     };
     use crate::router::{within, PeerConfig, Responders};
     use alloc::format;
