@@ -207,6 +207,12 @@ pub enum RustDeriveCategory {
     /// integers per graph output, so compared and hashed exactly, and copied as
     /// its arrays are.
     TensorGraphOutputs,
+    /// `languages.rs.jinja2` — `pub enum Language`, the languages a deployment
+    /// supports (docs/adr/0158, D5). An application holds the one it shows and
+    /// keys what it keeps of each by it, so `Copy`, `Eq` and `Hash`; no
+    /// `Default`, since the one shown where no preference reaches another is
+    /// `Languages::DEFAULT`, which a lookup answers.
+    SupportedLanguage,
 }
 
 impl RustDeriveCategory {
@@ -257,7 +263,9 @@ impl RustDeriveCategory {
             Self::SeamAbstractState => &["Debug", "Clone", "PartialEq", "Eq"],
             Self::ViewValue => &["Debug", "Clone", "PartialEq"],
             Self::ViewCircuit => &["Debug", "Clone"],
-            Self::TensorGraphOutputs => &["Debug", "Clone", "Copy", "PartialEq", "Eq", "Hash"],
+            Self::TensorGraphOutputs | Self::SupportedLanguage => {
+                &["Debug", "Clone", "Copy", "PartialEq", "Eq", "Hash"]
+            }
         }
     }
 

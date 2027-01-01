@@ -417,6 +417,14 @@ pub struct ForgeCompileOptions {
     /// naming the log and what is missing rather than guessing a number.
     pub broadcast_log_resolutions:
         Option<std::collections::HashMap<String, BroadcastLogResolution>>,
+    /// Whether the compile writes the message sets of its catalogs beside the
+    /// documents (docs/adr/0158, D5): true of each document of a set whose
+    /// deployment states `languages:`, and of no other. A catalog's text is
+    /// written in the unit of its message set, which holds every language the
+    /// application supports, so a catalog itself writes no file where this is
+    /// true and is refused where it is not
+    /// ([`crate::forge::error::GenerateError::InvalidConfig`]).
+    pub writes_message_sets: bool,
     /// SCE Protocol-Synthesis RFC §synth-5-P — the machine of the deploy a
     /// document set is generated for. A document-set compile that is given a
     /// deploy and this name resolves every queue document in the set against

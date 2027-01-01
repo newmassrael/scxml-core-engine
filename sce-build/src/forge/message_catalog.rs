@@ -31,7 +31,11 @@ mod inherited;
 mod plural;
 mod set;
 
-pub use set::{check_set, Member, SetRefusal};
+/// The Unicode version of the data a catalog is checked by, which the unit of its message set
+/// declares beside CLDR's ([`text::CLDR_VERSION`]).
+pub use sce_rust_regexp::UNICODE_VERSION;
+pub use sce_rust_text as text;
+pub use set::{message_sets, Member, MessageSet, SetCase, SetRefusal, SetType};
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -70,6 +74,19 @@ pub fn document_ungenerated(m: &MessageCatalogModel) -> GenerateError {
         format!("message catalog '{}': {NOT_GENERATED}", m.name),
         m.source_location.clone(),
     )
+}
+
+/// The refusal of a message catalog generated alone: its message set is written in every language the
+/// application supports, which its deployment states, so the unit is of the set and not of the
+/// catalog (`generate/invalid-config`).
+pub fn document_alone(m: &MessageCatalogModel) -> GenerateError {
+    GenerateError::InvalidConfig(format!(
+        "message catalog '{}': the text of a message is generated in the languages the application \
+         supports, which the `languages:` of its deployment states, from the catalogs of every \
+         language together. Generate the set of them with the deployment: `sce-codegen orchestrate \
+         --deploy`, or `check` with `--deploy`.",
+        m.name
+    ))
 }
 
 /// Refuse a message catalog whose messages and the cases of its message set are not one to one, a
@@ -236,6 +253,8 @@ impl Told<'_> {
 /// One message a program raises: a case of a union, or a variant of an enum.
 struct Case<'s> {
     name: &'s str,
+    /// Whether the case holds a record.
+    record: bool,
     /// The fields of the case's record, none where it holds no record.
     arguments: BTreeMap<&'s str, Argument>,
 }
@@ -270,6 +289,7 @@ fn message_set<'s>(of: &str, scope: &'s TypeScope) -> Result<Vec<Case<'s>>, Stri
                 };
                 Ok(Case {
                     name: &case.variant.name,
+                    record: case.record.is_some(),
                     arguments,
                 })
             })
@@ -286,6 +306,7 @@ fn message_set<'s>(of: &str, scope: &'s TypeScope) -> Result<Vec<Case<'s>>, Stri
         .iter()
         .map(|variant| Case {
             name: &variant.name,
+            record: false,
             arguments: BTreeMap::new(),
         })
         .collect())
@@ -310,12 +331,28 @@ fn arguments_of(record: &ScopedRecord) -> BTreeMap<&str, Argument> {
                 id.as_str(),
                 Argument {
                     operand: Operand::of(ty, &record.scope),
-                    spelled: ty.to_string(),
+                    spelled: spelled(ty, &record.scope),
                     read: plan::Operand::Argument(place),
                 },
             )
         })
         .collect()
+}
+
+/// A type as a refusal names it, and of an open enum why no message selects by it.
+fn spelled(ty: &ValueType, scope: &TypeScope) -> String {
+    let open = match ty {
+        ValueType::Scalar(SceType::Enum(reference)) => scope
+            .enums
+            .get(&reference.alias)
+            .is_some_and(|held| !held.strict),
+        _ => false,
+    };
+    if open {
+        format!("{ty}, an open enum, which holds numbers no variant names")
+    } else {
+        ty.to_string()
+    }
 }
 
 // ── Arguments ───────────────────────────────────────────────────
@@ -339,15 +376,40 @@ enum Operand {
         least: i128,
         most: i128,
     },
-    Real,
+    /// A real number of 64 bits, or of 32 where it is `single`.
+    Real {
+        single: bool,
+    },
     Decimal(DecimalType),
-    /// A value of an enum, by the names of its variants.
+    /// A value of a closed enum, by the names of its variants.
     Enum(Vec<String>),
     CivilDate,
     CivilDateTime,
     Instant,
     /// A value no function takes.
     Other,
+}
+
+/// What the field of a case's record holds, as a unit hands it to the host's formatter
+/// ([`sce_rust_text::Value`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    Text,
+    Integer,
+    Real,
+    /// A real number of 32 bits.
+    Single,
+    Decimal {
+        scale: u8,
+    },
+    /// A value of a closed enum, read by the name its variant declares.
+    Enum,
+    /// A `record:<alias>` of `sce:std/time/civil_date.scxml`.
+    CivilDate,
+    /// A `record:<alias>` of `sce:std/time/civil_date_time.scxml`.
+    CivilDateTime,
+    /// A `record:<alias>` of `sce:std/time/instant.scxml`.
+    Instant,
 }
 
 /// The records of the standard library the date and time functions take (docs/adr/0158, D4).
@@ -397,13 +459,33 @@ impl Operand {
                 Some((least, most)) => Self::Integer { least, most },
                 None => Self::Other,
             },
-            SceType::Float32 | SceType::Float64 => Self::Real,
+            SceType::Float32 => Self::Real { single: true },
+            SceType::Float64 => Self::Real { single: false },
             SceType::String => Self::Text,
             SceType::Enum(reference) => match scope.enums.get(&reference.alias) {
-                Some(held) => Self::Enum(held.variants.iter().map(|v| v.name.clone()).collect()),
-                None => Self::Other,
+                Some(held) if held.strict => {
+                    Self::Enum(held.variants.iter().map(|v| v.name.clone()).collect())
+                }
+                Some(_) | None => Self::Other,
             },
             SceType::Bool | SceType::Bytes => Self::Other,
+        }
+    }
+
+    /// What a unit reads of a value of it: none of a value no function takes, and of a literal,
+    /// which the plan holds.
+    fn held(&self) -> Option<Held> {
+        match self {
+            Self::Text => Some(Held::Text),
+            Self::Integer { .. } => Some(Held::Integer),
+            Self::Real { single: false } => Some(Held::Real),
+            Self::Real { single: true } => Some(Held::Single),
+            Self::Decimal(ty) => Some(Held::Decimal { scale: ty.scale() }),
+            Self::Enum(_) => Some(Held::Enum),
+            Self::CivilDate => Some(Held::CivilDate),
+            Self::CivilDateTime => Some(Held::CivilDateTime),
+            Self::Instant => Some(Held::Instant),
+            Self::Literal(_) | Self::Other => None,
         }
     }
 
@@ -412,7 +494,7 @@ impl Operand {
         match self {
             Self::Text | Self::Literal(_) | Self::Enum(_) => Some(Function::String),
             Self::Integer { .. } => Some(Function::Integer),
-            Self::Real | Self::Decimal(_) => Some(Function::Number),
+            Self::Real { .. } | Self::Decimal(_) => Some(Function::Number),
             Self::CivilDate => Some(Function::Date),
             Self::CivilDateTime | Self::Instant => Some(Function::DateTime),
             Self::Other => None,
@@ -585,7 +667,7 @@ impl Function {
                 _ => false,
             },
             Self::Number => match operand {
-                Operand::Integer { .. } | Operand::Real | Operand::Decimal(_) => true,
+                Operand::Integer { .. } | Operand::Real { .. } | Operand::Decimal(_) => true,
                 Operand::Literal(text) => Number::read(text).is_some(),
                 _ => false,
             },
@@ -603,7 +685,7 @@ impl Function {
     /// What it takes, as a refusal says it.
     fn taken(self) -> &'static str {
         match self {
-            Self::String => "a text, and an enum where it selects",
+            Self::String => "a text, and a closed enum where it selects",
             Self::Integer => "an integer",
             Self::Number => "an integer, a real number or a decimal",
             Self::Date => {
@@ -680,7 +762,7 @@ impl Number {
                         .parse::<i128>()
                         .is_ok_and(|value| (*least..=*most).contains(&value))
             }
-            Operand::Real => true,
+            Operand::Real { .. } => true,
             Operand::Decimal(ty) => {
                 let scale = usize::from(ty.scale());
                 self.fraction.len() <= scale

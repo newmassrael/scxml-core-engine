@@ -1,0 +1,36 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{#- The languages of a deployment (docs/adr/0158, D5): one type, which the unit
+    of every message set of the build is written in, so an application chooses
+    its language once. #}
+// SCE Forge: Auto-generated languages of a deployment
+// Runtime: sce_forge_runtime, feature `message-text`
+// Do not edit — regenerate from deploy.yaml.
+
+/// A language the application shows its messages in: one of `languages.supported`
+/// of its deployment. A host chooses one by the languages a person prefers
+/// (`message_text::language::lookup`, or `message_text::Presentation::preferred`).
+#[allow(dead_code)]
+{{ supported_language_derives_attr }}
+pub enum Language {
+{% for language in languages %}
+    /// `{{ language.tag }}`{% if language.default %}, the default{% endif %}.
+    {{ language.ident }},
+{% endfor %}
+}
+
+impl ::sce_forge_runtime::message_text::Languages for Language {
+    const SUPPORTED: &'static [Self] = &[{% for language in languages %}Self::{{ language.ident }}{% if not loop.last %}, {% endif %}{% endfor %}];
+{% for language in languages if language.default %}
+    const DEFAULT: Self = Self::{{ language.ident }};
+{% endfor %}
+
+    fn tag(self) -> &'static str {
+        match self {
+{% for language in languages %}
+            Self::{{ language.ident }} => "{{ language.tag }}",
+{% endfor %}
+        }
+    }
+}

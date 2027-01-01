@@ -5,18 +5,17 @@
 //! D4): every case has a message and every message a case, each message is one of MessageFormat 2,
 //! and what it reads is an argument of its case, by a function that takes it. Each refusal is
 //! held by its code, what it is about and the row it is on, beside the catalogs that are
-//! accepted, and every backend refuses to generate one by name.
+//! accepted, and every backend refuses to generate one alone.
 //!
 //! The message sets are under `sce-build/tests/fixtures/message_catalog/`; each catalog is
 //! written here.
 
 use std::path::{Path, PathBuf};
 
-use sce_build::forge::codegen_matrix::{self, EmitOutcome};
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
-use sce_build::forge::error::{ForgeError, GenerateError, Located};
+use sce_build::forge::error::{ForgeError, Located};
 use sce_build::forge::message_catalog;
-use sce_build::forge::model::{ForgeDocument, ForgeKind};
+use sce_build::forge::model::ForgeDocument;
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
@@ -301,6 +300,13 @@ fn a_message_reads_the_arguments_of_its_case() {
                 "{$channel :string}",
                 "$channel",
                 "select by it",
+            ),
+            (
+                "en",
+                "sent",
+                ".input {$returned :string} .match $returned mail {{a}} * {{b}}",
+                ":string",
+                "an open enum, which holds numbers no variant names",
             ),
             (
                 "en",
@@ -984,9 +990,10 @@ fn a_message_holds_no_element_and_a_catalog_one_message_set() {
 
 // ── Generation (D5, D8) ────────────────────────────────────────────────────
 
-/// Every backend asks a catalog the same and then refuses to generate it by name.
+/// Every backend asks a catalog the same and then refuses to generate it alone: Rust for want of the
+/// languages it is written in, every other by name.
 #[test]
-fn every_backend_checks_a_catalog_and_refuses_it_by_name() {
+fn every_backend_checks_a_catalog_and_refuses_it_alone() {
     let options = ForgeCompileOptions {
         go_module_prefix: Some("example.com/generated".to_string()),
         ..Default::default()
@@ -1010,23 +1017,33 @@ fn every_backend_checks_a_catalog_and_refuses_it_by_name() {
     let mistyped = dir.path().join("probe.scxml");
     std::fs::write(&mistyped, shop("en", "paidTo", "{$name :integer}")).expect("write a catalog");
     for language in Language::ALL.iter().copied() {
-        assert_eq!(
-            codegen_matrix::lookup(ForgeKind::MessageCatalog, language),
-            EmitOutcome::RuntimeMissing,
-            "{language:?}"
-        );
-        match compiled(&example, language).error {
-            ForgeError::Generate(boxed) => match *boxed {
-                GenerateError::UnsupportedFeature { detail, .. } => {
-                    assert!(
-                        detail.starts_with("message catalog 'message-catalog'"),
-                        "{language:?}: {detail}"
-                    );
-                    assert!(detail.contains(message_catalog::NOT_GENERATED), "{detail}");
-                }
-                other => panic!("{language:?}: {other:?}"),
-            },
-            other => panic!("{language:?}: {other:?}"),
+        let (code, words) = match language {
+            // A unit is of a message set, in the languages of a deployment.
+            Language::Rust => (
+                DiagnosticCode::GenerateInvalidConfig,
+                "`languages:` of its deployment",
+            ),
+            Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::C11
+            | Language::Swift => (
+                DiagnosticCode::GenerateUnsupportedFeature,
+                message_catalog::NOT_GENERATED,
+            ),
+        };
+        let refused = compiled(&example, language)
+            .error
+            .to_diagnostics()
+            .remove(0);
+        assert_eq!(refused.code, code, "{language:?}: {}", refused.message);
+        for words in ["message catalog 'message-catalog'", words] {
+            assert!(
+                refused.message.contains(words),
+                "{language:?}: {}",
+                refused.message
+            );
         }
         let refused = compiled(&mistyped, language);
         assert_eq!(

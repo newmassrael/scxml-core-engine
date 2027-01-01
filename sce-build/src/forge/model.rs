@@ -698,8 +698,9 @@ impl ForgeKind {
             // failure; one that checks nothing computes on arrays alone
             // (`ForgeDocument::runtime_dep`).
             Self::TensorGraph => RuntimeDep::ForgeRuntime,
-            // No backend generates a message catalog yet (docs/adr/0158).
-            Self::MessageCatalog => RuntimeDep::None,
+            // docs/adr/0158, D5: the unit of a message set holds plans the forge
+            // runtime's `message_text` writes a text by.
+            Self::MessageCatalog => RuntimeDep::ForgeRuntime,
         }
     }
 

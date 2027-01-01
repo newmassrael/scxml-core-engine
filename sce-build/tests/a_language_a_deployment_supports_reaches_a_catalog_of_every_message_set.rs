@@ -4,8 +4,9 @@
 //! The catalogs of one build and the languages its deployment supports (docs/adr/0158, D2, D3 and
 //! D5): a message set has one catalog to a language, each inheriting from the nearest of them, and
 //! every language `languages:` supports reaches one of every message set, each of whose messages is
-//! held to that language.
+//! held to that language, and is written for it in the unit of its set.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::diagnostic::{Diagnostic, DiagnosticCode, ToDiagnostics};
@@ -27,50 +28,172 @@ fn deployment(supported: &str, default: &str) -> String {
     )
 }
 
-/// The first refusal of the build of `catalogs` under `deployment`. No backend generates a catalog yet,
-/// so one the checks accept is refused for that alone.
-fn built(catalogs: &[&str], deployment: Option<&DeployConfig>) -> Located<ForgeError> {
+/// The files of the build of `catalogs` in `language` under `deployment`, each by its name.
+fn written(
+    catalogs: &[&str],
+    deployment: Option<&DeployConfig>,
+    language: Language,
+) -> Result<BTreeMap<String, String>, Located<ForgeError>> {
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
     let paths: Vec<PathBuf> = catalogs.iter().map(|name| fixture(name)).collect();
     let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     compile_scxml_with_imports(
         &[],
         &paths,
         &sce_build::find_template_dir(),
-        Language::Rust,
-        &ForgeCompileOptions::default(),
+        language,
+        &options,
         deployment,
     )
-    .expect_err("no backend generates a catalog")
+    .map(|outputs| {
+        outputs
+            .into_iter()
+            .flat_map(|(_, output)| output.files)
+            .collect()
+    })
+}
+
+/// The first refusal of the build of `catalogs` in Rust under `deployment`.
+fn built(catalogs: &[&str], deployment: Option<&DeployConfig>) -> Located<ForgeError> {
+    written(catalogs, deployment, Language::Rust).expect_err("the build is refused")
 }
 
 fn record(refused: &Located<ForgeError>) -> Diagnostic {
     refused.error.to_diagnostics().swap_remove(0)
 }
 
+/// The catalogs of a build are written together, a unit for each message set and one for the
+/// languages all of them are in.
 #[test]
 fn each_language_reaches_the_nearest_catalog_of_every_message_set() {
-    for (catalogs, supported) in [
-        (&["shop_en", "shop_en_001", "shop_pt"][..], None),
-        (&["shop_en", "shop_en_gb"], None),
+    for (catalogs, supported, default, units) in [
         // A language with a catalog, one that takes another's whole, and the default.
         (
-            &["shop_en", "shop_en_001", "shop_pt"],
-            Some(("en, en-AU, pt-BR", "en")),
+            &["shop_en", "shop_en_001", "shop_pt"][..],
+            "en, en-AU, pt-BR",
+            "en",
+            &["languages.rs", "shop_messages_text.rs"][..],
         ),
         // Two message sets, each with a catalog of the one language.
-        (&["shop_en", "channel_en"], Some(("en-US", "en-US"))),
+        (
+            &["shop_en", "channel_en"],
+            "en-US",
+            "en-US",
+            &["channel_text.rs", "languages.rs", "shop_messages_text.rs"],
+        ),
     ] {
-        let deployment = supported.map(|(supported, default)| {
-            parse_deploy_str(&deployment(supported, default)).expect("the deployment is read")
-        });
-        let refused = built(catalogs, deployment.as_ref());
-        let record = record(&refused);
-        assert_eq!(
-            record.code,
+        let config = parse_deploy_str(&deployment(supported, default)).expect("read");
+        let files = written(catalogs, Some(&config), Language::Rust)
+            .unwrap_or_else(|refused| panic!("{catalogs:?}: {refused:?}"));
+        assert_eq!(files.keys().collect::<Vec<_>>(), units, "{catalogs:?}");
+    }
+}
+
+/// A case's message is the one its language reaches: Australian English takes the basket of
+/// international English and the rest of English's own, and a text every language shares is written
+/// once.
+#[test]
+fn the_unit_of_a_message_set_writes_each_case_in_each_language() {
+    let config = parse_deploy_str(&deployment("en, en-AU, pt-BR", "en-AU")).expect("read");
+    let files = written(
+        &["shop_en", "shop_en_001", "shop_pt"],
+        Some(&config),
+        Language::Rust,
+    )
+    .unwrap_or_else(|refused| panic!("{refused:?}"));
+    let languages = &files["languages.rs"];
+    for words in [
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum Language {",
+        "const SUPPORTED: &'static [Self] = &[Self::En, Self::EnAu, Self::PtBr];",
+        "const DEFAULT: Self = Self::EnAu;",
+        "Self::PtBr => \"pt-BR\",",
+    ] {
+        assert!(languages.contains(words), "{words}\n{languages}");
+    }
+    let unit = &files["shop_messages_text.rs"];
+    let of = |case: &str| {
+        let start = unit
+            .find(&format!("Self::{case} => match language"))
+            .or_else(|| unit.find(&format!("Self::{case}(_) => match language")))
+            .unwrap_or_else(|| panic!("{case}\n{unit}"));
+        unit[start..]
+            .split("\n            }")
+            .next()
+            .expect("a part")
+    };
+    for (case, held) in [
+        (
+            "CartEmpty",
+            &[
+                ("Language::En => {", "Your cart is empty."),
+                ("Language::EnAu => {", "Your basket is empty."),
+                ("Language::PtBr => {", "Borrowed(\"-\")"),
+            ][..],
+        ),
+        (
+            "Sent",
+            &[
+                (
+                    "Language::En | Language::EnAu => {",
+                    "Your parcel is on its way.",
+                ),
+                ("Language::PtBr => {", "Borrowed(\"-\")"),
+            ],
+        ),
+    ] {
+        let mut rest = of(case);
+        for (languages, text) in held {
+            for words in [languages, text] {
+                let at = rest
+                    .find(words)
+                    .unwrap_or_else(|| panic!("{case}: {words}\n{unit}"));
+                rest = &rest[at..];
+            }
+        }
+    }
+    // What a case's record holds and some language reads, and nothing for the cases that read none.
+    for words in [
+        "Self::PaidTo(record) => vec![",
+        "text::Value::Text(&record.name),",
+        "Self::CartEmpty => Vec::new(),",
+        "Self::Sent(_) => Vec::new(),",
+    ] {
+        assert!(unit.contains(words), "{words}\n{unit}");
+    }
+    assert!(!unit.contains("record.ratio"), "{unit}");
+}
+
+/// Without the languages to write them in, and on a backend with no formatter, the catalogs a build
+/// accepts are refused where each is generated.
+#[test]
+fn catalogs_of_no_deployment_and_of_another_backend_are_not_written() {
+    let config = parse_deploy_str(&deployment("en", "en")).expect("read");
+    for (catalogs, deployment, language, code) in [
+        (
+            &["shop_en", "shop_en_001", "shop_pt"][..],
+            None,
+            Language::Rust,
+            DiagnosticCode::GenerateInvalidConfig,
+        ),
+        (
+            &["shop_en", "shop_en_gb"],
+            None,
+            Language::Rust,
+            DiagnosticCode::GenerateInvalidConfig,
+        ),
+        (
+            &["shop_en"],
+            Some(&config),
+            Language::Kotlin,
             DiagnosticCode::GenerateUnsupportedFeature,
-            "{catalogs:?}: {}",
-            record.message
-        );
+        ),
+    ] {
+        let refused = written(catalogs, deployment, language).expect_err("refused");
+        let record = record(&refused);
+        assert_eq!(record.code, code, "{catalogs:?}: {}", record.message);
     }
 }
 

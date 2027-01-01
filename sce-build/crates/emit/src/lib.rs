@@ -6822,7 +6822,7 @@ fn compile_document_set(
     // a message set has one catalog to a language, and each language the
     // deployment supports reaches one of every message set (docs/adr/0158, D2
     // and D5).
-    validate_message_catalogs(&catalogs, deploy)?;
+    let message_sets = validate_message_catalogs(&catalogs, deploy)?;
 
     // ── Deploy-aware cross-doc link validators ──
     //
@@ -7272,7 +7272,8 @@ fn compile_document_set(
         let base_dir = forge_path.parent().unwrap_or_else(|| Path::new("."));
         let seeds = output_reads::unit_seeds(forge_path, &written);
         let mut read = std::collections::BTreeSet::new();
-        let unit_options = facts.options_for(options, &seeds, &mut read);
+        let mut unit_options = facts.options_for(options, &seeds, &mut read);
+        unit_options.writes_message_sets = !message_sets.is_empty();
         let out = compile_forge_with_imports(
             &positions.expanded,
             label,
@@ -7283,6 +7284,13 @@ fn compile_document_set(
         let generated_from = output_reads::generated_from(seeds, read, &options.include_dirs);
         outputs.add(basename, path_str, out, generated_from)?;
     }
+    write_message_sets(
+        &mut outputs,
+        &message_sets,
+        deploy,
+        language,
+        &options.include_dirs,
+    )?;
     // docs/adr/0166, D6: each instance a document of the set imports, once,
     // generated as its generic given the arguments that make it, as a root is
     // given the command line's, under its unit's name, and generated from what
@@ -9735,13 +9743,14 @@ struct CatalogSource {
 }
 
 /// Holds the message catalogs of a set to each other, and to the languages
-/// `deploy` supports (docs/adr/0158, D2 and D5). A catalog's refusal is placed
-/// in the catalog, and a language that reaches none at the language.
+/// `deploy` supports, and answers the message sets they are of in those
+/// languages (docs/adr/0158, D2 and D5). A catalog's refusal is placed in the
+/// catalog, and a language that reaches none at the language.
 fn validate_message_catalogs(
     catalogs: &[CatalogSource],
     deploy: Option<&mesh::deploy::DeployConfig>,
-) -> Result<(), CompileError> {
-    use forge::message_catalog::{check_set, Member, SetRefusal};
+) -> Result<Vec<forge::message_catalog::MessageSet>, CompileError> {
+    use forge::message_catalog::{message_sets, Member, SetRefusal};
     let members: Vec<Member<'_>> = catalogs
         .iter()
         .map(|source| Member {
@@ -9753,7 +9762,7 @@ fn validate_message_catalogs(
         .collect();
     let stated = deploy.and_then(|deploy| Some((deploy, deploy.languages.as_ref()?)));
     let supported = stated.map_or(&[][..], |(_, languages)| &languages.supported);
-    check_set(&members, supported).map_err(|refusal| match (refusal, stated) {
+    message_sets(&members, supported).map_err(|refusal| match (refusal, stated) {
         (SetRefusal::Catalog(refusal), _) => *refusal,
         (SetRefusal::Unwritten { language, detail }, Some((deploy, _))) => deploy_refusal(
             deploy,
@@ -9768,6 +9777,58 @@ fn validate_message_catalogs(
             unreachable!("with no language supported, none is unwritten")
         }
     })
+}
+
+/// The units of the message sets `sets` in the languages the deployment states
+/// (docs/adr/0158, D5), added to `outputs`: the type of the languages, and of
+/// each set its messages. Nothing for a build of no catalog, or of a backend
+/// that generates none, which has refused each catalog by then.
+fn write_message_sets(
+    outputs: &mut ProducedArtifacts,
+    sets: &[forge::message_catalog::MessageSet],
+    deploy: Option<&mesh::deploy::DeployConfig>,
+    language: generator::Language,
+    include_dirs: &[PathBuf],
+) -> Result<(), CompileError> {
+    use forge::error::Located;
+    let stated = deploy.and_then(|deploy| Some((deploy, deploy.languages.as_ref()?)));
+    let Some((deploy, languages)) = stated else {
+        return Ok(());
+    };
+    if sets.is_empty() || !forge::codegen_matrix::MESSAGE_CATALOG_BACKENDS.contains(&language) {
+        return Ok(());
+    }
+    let refused = |refusal| Located::new(refusal, deploy.label(), None, None);
+    let generated_from = |catalogs: &mut dyn Iterator<Item = &String>| {
+        let mut catalogs = catalogs.map(PathBuf::from);
+        let seeds = catalogs.next().into_iter().collect();
+        output_reads::generated_from(seeds, catalogs, include_dirs)
+    };
+    let template_base = locate_template_base()
+        .map_err(|missing| refused(forge::error::GenerateError::from(missing).into()))?;
+    let printer =
+        forge::generator::rust_message_text::Printer::new(&template_base).map_err(refused)?;
+    let mut add = |file: (String, String), source: &str, read: Vec<PathBuf>| {
+        let name = file.0.clone();
+        let output = generator::GeneratedOutput {
+            files: vec![file],
+            ..Default::default()
+        };
+        outputs.add(&name, source, output, read)
+    };
+    add(
+        printer.languages(languages).map_err(refused)?,
+        deploy.label(),
+        generated_from(&mut sets.iter().flat_map(|set| &set.catalogs)),
+    )?;
+    for set in sets {
+        add(
+            printer.message_set(set).map_err(refused)?,
+            &set.catalogs[0],
+            generated_from(&mut set.catalogs.iter()),
+        )?;
+    }
+    Ok(())
 }
 
 /// A refusal of a fact the deployment `deploy` states, placed in it: its

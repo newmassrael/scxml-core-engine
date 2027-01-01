@@ -38,6 +38,7 @@ name = "print-rust"
 step = 8
 modules = [
     "forge::generator::rust_codec_door",
+    "forge::generator::rust_message_text",
     "forge::generator::rust_source",
     "forge::generator::rust_table",
     "forge::generator::rust_test_tables",

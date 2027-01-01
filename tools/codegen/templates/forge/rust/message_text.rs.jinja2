@@ -1,0 +1,63 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{#- The messages of a message set in every language of a deployment
+    (docs/adr/0158, D5): each case's text, which the build compiled from the
+    catalogs to a constant the host's formatter writes it by. #}
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="message-catalog"), the
+// messages of `{{ set_name }}`
+// Runtime: sce_forge_runtime, feature `message-text`
+// Do not edit — regenerate from the catalogs and deploy.yaml.
+
+use ::sce_forge_runtime::message_text as text;
+
+use super::languages::Language;
+use super::{{ module }};
+
+/// The Unicode version of the data these messages were checked by.
+#[allow(dead_code)]
+pub const UNICODE_VERSION: &str = "{{ unicode_version }}";
+/// The CLDR version of the data these messages were checked by.
+#[allow(dead_code)]
+pub const CLDR_VERSION: &str = "{{ cldr_version }}";
+const _: () = assert!(
+    text::is_unicode_version(UNICODE_VERSION) && text::is_cldr_version(CLDR_VERSION),
+    "the messages were checked by other Unicode or CLDR data than the formatter writes them by: \
+     generate this unit again with the generator of the runtime's release (docs/adr/0158, D6)"
+);
+
+impl{% if storage %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %} text::Message<Language> for {{ set_type }}{% if storage %}<SceStorage>{% endif %} {
+    fn plan(&self, language: Language) -> &'static text::Plan {
+        match self {
+{% for case in cases %}
+            Self::{{ case.ident }}{% if case.record %}(_){% endif %} => match language {
+{% for plan in case.plans %}
+                {% for language in plan.languages %}Language::{{ language }}{% if not loop.last %} | {% endif %}{% endfor %} => {
+                    static PLAN: text::Plan = {{ plan.text }};
+                    &PLAN
+                }
+{% endfor %}
+            },
+{% endfor %}
+        }
+    }
+
+    fn arguments(&self) -> Vec<text::Value<'_>> {
+{% if cases | selectattr("arguments") | list %}
+        match self {
+{% for case in cases if case.arguments %}
+            Self::{{ case.ident }}(record) => vec![
+{% for argument in case.arguments %}
+                {{ argument }},
+{% endfor %}
+            ],
+{% endfor %}
+{% for case in cases if not case.arguments %}
+            Self::{{ case.ident }}{% if case.record %}(_){% endif %} => Vec::new(),
+{% endfor %}
+        }
+{% else %}
+        Vec::new()
+{% endif %}
+    }
+}

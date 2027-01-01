@@ -194,6 +194,7 @@ mod python_source;
 mod python_test_tables;
 mod python_test_template;
 mod rust_codec_door;
+pub(crate) mod rust_message_text;
 mod rust_source;
 mod rust_table;
 mod rust_test_tables;
@@ -35956,11 +35957,14 @@ pub fn generate_rust_with_imports_and_externs(
             options,
             crate::generator::Language::Rust,
         )?,
-        // docs/adr/0158, D5 and D8: a message catalog is read and checked, and
-        // refused by name on a backend not in
-        // `codegen_matrix::MESSAGE_CATALOG_BACKENDS`.
+        // docs/adr/0158, D5: a catalog's texts are in the unit of its message
+        // set, in each language of the deployment, which the compile of the
+        // whole set writes (`rust_message_text`); the catalog writes no file.
         ForgeDocument::MessageCatalog(m) => {
-            return Err(crate::forge::message_catalog::document_ungenerated(m).into())
+            if options.writes_message_sets {
+                return Ok(GeneratedOutput::default());
+            }
+            return Err(crate::forge::message_catalog::document_alone(m).into());
         }
         // docs/adr/0092, section 7: Rust lowers a union to an enum, one
         // variant per variant of its tag's enum.

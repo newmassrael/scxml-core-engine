@@ -1336,8 +1336,9 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  (validation/message-argument)",
                 "a moment is a record:<alias> of sce:std/time/instant.scxml and a wall clock's \
                  date and time one of sce:std/time/civil_date_time.scxml, never an int64",
-                "a catalog is read and checked, and no backend generates one yet (docs/adr/0158, \
-                 D5)",
+                "the catalogs of a build are generated together, in Rust alone: one unit for each \
+                 message set, in every language the `languages:` of the deployment supports \
+                 (docs/adr/0158, D5)",
             ],
             example: Example::Document(checkout_file!("sce-build/kind-examples/message-catalog.scxml")),
         },
