@@ -191,7 +191,7 @@ impl BlobRecords {
         }
     }
 
-    /// End every grant of `holder`, an entry the store deletes.
+    /// End every grant of `holder`, an entry the store deletes or a client whose membership ended.
     pub(super) fn put_down(&mut self, kind: HolderKind, holder: &str) {
         for place in self.places_of(Holder { kind, id: holder }) {
             self.end(&place);

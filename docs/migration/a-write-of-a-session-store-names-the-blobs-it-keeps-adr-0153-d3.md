@@ -16,4 +16,5 @@ A program that calls a session store itself or has one of its own. A server gene
 - Answer `Conflict::Collected` where a `Conflict` is matched: nothing of the write was kept, and another try of the same
   write is refused alike.
 - A store of your own that keeps no blob fails a write that names one with `NoBlobs`; one that keeps them is held to the
-  histories `blob_conformance` gained. Its rows answer their blobs in the order of the addresses, each once.
+  histories `blob_conformance` gained. Its rows answer their blobs in the order of the addresses, each once, and
+  `MembershipStore::end_expired` ends the grants a client of each removed member's name has.

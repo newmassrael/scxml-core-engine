@@ -2299,13 +2299,16 @@ fn end_outbox(connection: &Connection, client: &str) -> rusqlite::Result<Vec<Exp
 }
 
 /// Remove the member `name` held under `incarnation`, in the transaction `connection` holds, and
-/// with it what ends with its incarnation: its subscriptions and the outbox of a client of its name.
+/// with it what ends with its incarnation: its subscriptions, and the outbox and the grants of a
+/// client of its name.
 fn end_member(connection: &Connection, name: String, incarnation: u64) -> rusqlite::Result<Ended> {
     connection
         .prepare_cached("DELETE FROM members WHERE member = ?1")?
         .execute((&name,))?;
     end_subscriptions(connection, incarnation)?;
     let undelivered = end_outbox(connection, &name)?;
+    blobs::put_down(connection, HolderKind::Client, &name, &name)?;
+    blobs::settle(connection)?;
     Ok(Ended {
         member: name,
         incarnation,

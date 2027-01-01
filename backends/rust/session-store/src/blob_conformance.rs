@@ -37,6 +37,7 @@
 //!   that deletes it, with no moment between the grant it takes over from and its own.
 //! * [`a_sessions_grants_change_with_its_state_or_not_at_all`]: a refused write changes none.
 //! * [`a_write_that_names_a_collected_blob_is_refused_whole`]: wherever it names it.
+//! * [`the_end_of_a_membership_ends_the_grants_of_its_client`]: in the write that removes the member.
 //! * [`every_step_is_kept_by_another_handle`]: after each write of an upload, a repair and a sweep, a
 //!   store opened again finds every blob a grant names with all its chunks.
 //!
@@ -48,7 +49,7 @@ use crate::blob::{
     GrantChange, GrantPlace, HeldBlob, Holder, HolderKind,
 };
 use crate::journal::{Actor, Fact, FactData, Journal, JournalStore, Observed};
-use crate::membership::Addressee;
+use crate::membership::{Addressee, MembershipStore, Terms};
 use crate::outbox::{Append, Write};
 use crate::queue::{Enqueue, Queue, QueueStore};
 use crate::values::{Address, Edit, Published, Row, ValueWrite};
@@ -895,6 +896,60 @@ pub fn a_grant_is_its_holders_alone(harness: &impl BlobHarness) {
             .expect("an end"));
     }
     assert!(held(&store, ALICE, "h").is_some(), "nobody else ended it");
+}
+
+/// D4: what a client holds ends with its membership, in the write that removes the member, and
+/// nobody else's of its blob does. Red if an instance that joins again is charged for what the one
+/// before it held, or if a blob nobody can ask for stays until a lease of days runs out.
+pub fn the_end_of_a_membership_ends_the_grants_of_its_client<S>(
+    harness: &impl BlobHarness<Store = S>,
+) where
+    S: BlobStore + MembershipStore,
+{
+    const TERMS: Terms = Terms {
+        lease_ms: 1_000,
+        provisional_ms: 1_000,
+        max_members: 2,
+        proof_required: false,
+    };
+    const BOB: Holder<'static> = Holder {
+        kind: HolderKind::Client,
+        id: "phone/bob",
+    };
+    let store = harness.handle();
+    for (holder, now_ms) in [(ALICE, 0), (BOB, 500)] {
+        let offered = store
+            .offer(holder.id, "n", TERMS.provisional_ms, now_ms)
+            .expect("a join");
+        store
+            .admit(holder.id, offered.incarnation, 1, TERMS, now_ms)
+            .expect("a member");
+    }
+    let of_a = kept(&store, &A, 7, ALICE, "h");
+    let of_b = kept(&store, &B, 8, ALICE, "i");
+    // A session of the client's name is another holder.
+    let namesake = Holder {
+        kind: HolderKind::Session,
+        ..ALICE
+    };
+    let given = [(BOB, "b"), (namesake, "s")].map(|(holder, handle)| GrantChange::Give {
+        address: &B,
+        grant: grant(holder, handle),
+    });
+    assert!(store
+        .change_grants(&given)
+        .expect("the grants of two others"));
+
+    let ended = store.end_expired(1_000, 9).expect("a sweep");
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    let other = harness.handle();
+    assert_eq!(held(&other, ALICE, "h"), None);
+    assert_eq!(held(&other, ALICE, "i"), None);
+    assert_eq!(held(&other, BOB, "b"), Some(of_b.clone()));
+    assert_eq!(kinds(&other, &B), [HolderKind::Session, HolderKind::Client]);
+    swept(&store, 0);
+    assert_eq!(fills(&store, of_a.chunks), [0_u8; 0], "nobody has it");
+    assert_eq!(fills(&store, of_b.chunks), [8, 8]);
 }
 
 /// D4: a client's grant is leased.

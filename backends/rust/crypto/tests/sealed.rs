@@ -561,6 +561,7 @@ mod blobs_in_memory {
             what_the_store_keeps_holds_the_blobs_it_names,
             a_sessions_grants_change_with_its_state_or_not_at_all,
             a_write_that_names_a_collected_blob_is_refused_whole,
+            the_end_of_a_membership_ends_the_grants_of_its_client,
             every_step_is_kept_by_another_handle,
         ]
     );
@@ -587,6 +588,7 @@ mod blobs_on_sqlite {
             what_the_store_keeps_holds_the_blobs_it_names,
             a_sessions_grants_change_with_its_state_or_not_at_all,
             a_write_that_names_a_collected_blob_is_refused_whole,
+            the_end_of_a_membership_ends_the_grants_of_its_client,
             every_step_is_kept_by_another_handle,
         ]
     );

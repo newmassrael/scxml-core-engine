@@ -626,7 +626,8 @@ pub trait MembershipStore: SessionStore {
     /// The outbox the store keeps for a client of a removed member's name ends in the same write,
     /// what it still owes let go and answered with the member ([`Ended::undelivered`]) and the outbox
     /// closed, so that nothing of it stands once another incarnation of the member can be
-    /// confirmed (ADR 0116, D1). No further member is removed once the members removed owed
+    /// confirmed (ADR 0116, D1). So do the grants a client of that name has of blobs, in a store that
+    /// keeps them (ADR 0153, D4). No further member is removed once the members removed owed
     /// `limit` envelopes between them: a later call removes the rest.
     fn end_expired(&self, before_ms: u64, limit: usize) -> Result<Vec<Ended>, Failure>;
 

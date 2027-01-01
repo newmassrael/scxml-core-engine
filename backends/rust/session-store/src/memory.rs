@@ -544,11 +544,13 @@ impl Records {
     }
 
     /// Remove the member `name` held under `incarnation`, and with it what ends with its
-    /// incarnation: its subscriptions and the outbox of a client of its name.
+    /// incarnation: its subscriptions, and the outbox and the grants of a client of its name.
     fn end_member(&mut self, name: String, incarnation: u64) -> Ended {
         self.members.remove(&name);
         self.end_subscriptions(incarnation);
         let undelivered = self.end_outbox(&name);
+        self.blobs.put_down(HolderKind::Client, &name);
+        self.blobs.settle();
         Ended {
             member: name,
             incarnation,
