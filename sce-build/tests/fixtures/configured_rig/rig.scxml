@@ -25,7 +25,7 @@
           <sce:action name="forgot" effect="notice"/>
         </transition>
       </history>
-      <state id="l0">
+      <state id="l0" sce:unhandled="back finish ping">
         <onexit>
           <sce:action name="rose" effect="notice"/>
         </onexit>
@@ -44,7 +44,7 @@
           <assign location="seen" expr="true"/>
         </transition>
       </state>
-      <state id="l1">
+      <state id="l1" sce:unhandled="go flip">
         <onentry>
           <sce:action name="came" effect="notice"/>
         </onentry>
@@ -59,7 +59,7 @@
       <final id="lf"/>
     </state>
     <state id="right" initial="r0">
-      <state id="r0">
+      <state id="r0" sce:unhandled="back ping">
         <transition cond="seen &amp;&amp; rounds === 1" target="r1"/>
         <transition event="go" cond="armed" target="r1">
           <assign location="armed" expr="false"/>
@@ -68,7 +68,7 @@
         <transition event="leave" cond="armed" target="r1"/>
         <transition event="finish" target="rf"/>
       </state>
-      <state id="r1">
+      <state id="r1" sce:unhandled="go leave">
         <onexit>
           <sce:action name="rose" effect="notice"/>
         </onexit>
