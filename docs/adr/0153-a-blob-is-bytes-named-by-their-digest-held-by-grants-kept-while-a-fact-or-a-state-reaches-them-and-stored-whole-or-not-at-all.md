@@ -573,6 +573,43 @@ What building the order of work decided that the decisions above leave open, eac
    the check of a chunk and the last chunk's mark, or a chunk changed together with its digest, which the model's one
    check of a chunk stands for. The tests of step 3 hold both.
 
+**Step 3, the store** (`blob.rs`, `blob_conformance.rs`, `memory/blobs.rs` and `sqlite/blobs.rs` of
+`sce-rust-session-store`; `blobs.rs` and `sealed/blobs.rs` of `sce-rust-crypto`):
+
+1. **The contract is the rows, and the streams are over it.** `sce-rust-session-store` holds no cryptography: whatever
+   a store compares, its caller computed. So `BlobStore` keeps chunks, blobs, uploads and grants and decides what one
+   write is, and `sce_rust_crypto::blobs` (`Blobs`, `Upload`, `BlobReader`) has the buffer of one chunk, the digests,
+   the root, the handles and the checks, once for every store. The kit holds the stores to the writes; the tests that
+   the order of work names run over the streams, in `backends/rust/crypto/tests/blobs.rs`, in memory and in a file, in the
+   clear and sealed.
+2. **A chunk is its bytes, its digest and whether it is the last.** A reader takes every digest of the blob first and
+   holds them to the root, which is each chunk's path checked at once: at the ceiling 1 024 digests, 32 KiB. So a chunk
+   changed with its digest, moved, missing or too many is found before a byte is handed on, and a range needs no more
+   than the chunks it covers. An empty blob is one empty chunk.
+3. **The last chunk is known at the finish.** A full chunk is kept once a byte after it came, so an upload's buffer is
+   one chunk and no chunk is written twice.
+4. **A commit of a chunk does not sync the log in the reference store.** The finish's does, and with it every chunk
+   before it, since the log is one file: D2's order holds, and a gibibyte is not a thousand syncs of it. A loss of
+   power takes chunks of an upload that is not finished, which is torn either way.
+5. **Each sealed chunk is two records**, its bytes for the store name `blob_chunks` and its digest for `blob_digests`,
+   so that the digests are read without the chunks. Both are bound to the number of the upload, the index and the last
+   mark, and not to the blob's address, which nobody knows while the chunks are written: the blob's own record, for the
+   store name `blobs`, binds that number to the address, and no number is given twice. A grant's record
+   (`blob_grants`) holds the address, the holder, the handle and who it was given for.
+6. **What does not open is corrupt.** A sealing store answers a chunk that does not open for its place as one that is
+   not there, and a blob's row as one it cannot read, so that the blob is marked and an upload repairs it, as in the
+   clear. A record that names a sealing key the process was not given is a failure of the store instead and marks
+   nothing: another process may hold the key.
+7. **A reader outlives a repair.** Where a check fails and the mark finds that the blob has other chunks by now, the
+   handle is resolved again and the read goes on from the same byte in those; where no grant is left it ends as
+   unknown.
+8. **A grant is held to its handle.** The handle is made of the address, so a reader computes it again from the blob it
+   is led to: a grant that was changed on the medium to name another blob is no grant.
+9. **An upload that is dropped is left to its lease.** The contract has no write that gives one up: the sweep takes it
+   as it takes one whose process stopped, which is the case that must be right anyway.
+10. **The grants of changelog rows** (ADR 0152 D2, which landed before this record, counts them beside the rows) are not
+    yet grants of this store. Step 5 joins the two, before any row can name a blob that is kept.
+
 ## Open questions
 
 Decided here, each with its reason, and settled on acceptance as "Amended on acceptance" lists.
