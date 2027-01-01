@@ -687,6 +687,9 @@ def asks_for(asked, check):
 
 _RUNNING = re.compile(r"^\s*Running (?:unittests )?(\S+) \((?:.*/)?([\w-]+)-[0-9a-f]{16}\)")
 _TEST = re.compile(r"^test (\S+)(?: - should panic)? \.\.\. (ok|FAILED)\b")
+# A test that writes while it runs puts its verdict on a later line, which may
+# be any line it writes. The name is kept and the program's own summary says it.
+_STARTED = re.compile(r"^test (\S+)(?: - should panic)? \.\.\. (?!ignored\b)")
 _UNCOMPILED = re.compile(r"could not compile `([^`]+)`")
 _WARNED = re.compile(r"^warning: `([^`]+)` \(.*\) generated \d+ warning")
 
@@ -716,7 +719,7 @@ class Run:
             return self
         self._read = True
         self.programs, self.failed_to_compile, self.warned = [], set(), set()
-        program = None
+        program, started = None, set()
         try:
             text = Path(self.path).read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -733,10 +736,17 @@ class Run:
             elif found := _RUNNING.match(line):
                 program = {"path": found[1], "name": found[2], "tests": {}, "ended": False}
                 self.programs.append(program)
+                started = set()
             elif program and (found := _TEST.match(line)):
                 program["tests"][found[1]] = found[2]
+            elif program and (found := _STARTED.match(line)):
+                started.add(found[1])
             elif program and line.startswith("test result: "):
                 program["ended"] = True
+                # No test of a summary that is ok failed, wherever its line ended.
+                if line.startswith("test result: ok."):
+                    for test in started:
+                        program["tests"].setdefault(test, "ok")
             elif found := _UNCOMPILED.search(line):
                 self.failed_to_compile.add(found[1])
             elif found := _WARNED.match(line):
@@ -1363,6 +1373,13 @@ def self_test():
         # A filter that matched nothing, a program that never ended, and no exit.
         holds(told([ran(2, whole, passed.replace("depth::", "deep::"), 0)], 0), None)
         holds(told([ran(2, whole, passed.replace("test result", "killed"), 137)], 0), None)
+        # A test that wrote while it ran has its verdict on a line of its own.
+        wrote = ("     Running tests/groups/queues.rs (target/debug/deps/queues-0123456789abcdef)\n"
+                 "test depth::is_full ... \nwhat it wrote\nok\n")
+        holds(told([ran(2, whole, wrote + "test result: ok. 1 passed; 0 failed\n", 0)], 0),
+              "green")
+        # Without the summary that says no test failed, it says nothing.
+        holds(told([ran(2, whole, wrote, 137)], 0), None)
         # A crate that does not compile.
         holds(told([ran(2, whole, "error: could not compile `probe` (test \"queues\")\n",
                         101)], 0), "red")
