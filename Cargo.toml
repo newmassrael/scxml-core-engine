@@ -177,6 +177,8 @@ icu_datetime = { version = "=2.2.0", default-features = false, features = ["comp
 icu_time = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
 # The patch release of 2.2 that ICU4X made of this crate alone, as of `icu_time_data`.
 icu_calendar = { version = "=2.2.1", default-features = false, features = ["compiled_data"] }
+# How the data of a language is asked for, by which a test reads which languages it holds.
+icu_provider = { version = "=2.2.0", default-features = false }
 # What `icu_plurals` counts the digits of a number in, at the version ICU4X 2.2.0 was released with.
 fixed_decimal = { version = "=0.7.2", default-features = false }
 

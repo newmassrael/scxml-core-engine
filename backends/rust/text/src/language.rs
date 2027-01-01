@@ -55,6 +55,35 @@ pub fn on_chain(language: &str) -> String {
     chain(language).swap_remove(0)
 }
 
+/// The languages the compiled data holds the names of the months of, and the plural rules wherever
+/// CLDR has more than one category for them, each as [`on_chain`] names it. One whose chain reaches
+/// another of these is left out: `en-GB` is written from `en`, while `zh-Hant` inherits from the root
+/// alone. A test holds the list to the data of `unicode/pin.toml`.
+const HELD: &[&str] = &[
+    "af", "ak", "am", "ar", "as", "ast", "az", "ba", "be", "bg", "bgc", "bho", "blo", "bn", "br",
+    "brx", "bs", "bs-Cyrl", "bua", "ca", "ceb", "chr", "cs", "csw", "cv", "cy", "da", "de", "doi",
+    "dsb", "ee", "el", "en", "eo", "es", "et", "eu", "fa", "fi", "fil", "fo", "fr", "fy", "ga",
+    "gaa", "gd", "gl", "gu", "ha", "he", "hi", "hr", "hsb", "hu", "hy", "ia", "id", "ie", "ig",
+    "ii", "is", "it", "ja", "jv", "ka", "kea", "kgp", "kk", "kk-Arab", "km", "kn", "ko", "kok",
+    "kok-Latn", "ks", "ks-Deva", "ku", "kxv", "kxv-Deva", "kxv-Orya", "kxv-Telu", "ky", "lb",
+    "lij", "lmo", "lo", "lt", "lv", "mai", "mi", "mk", "ml", "mn", "mni", "mr", "ms", "mt", "my",
+    "nds", "ne", "nl", "no", "nqo", "nso", "oc", "om", "or", "pa", "pcm", "pl", "pms", "ps", "pt",
+    "qu", "raj", "rm", "ro", "ru", "rw", "sa", "sah", "sat", "sc", "scn", "sd", "sd-Deva", "shn",
+    "si", "sk", "sl", "so", "sq", "sr", "sr-Latn", "st", "su", "sv", "sw", "syr", "szl", "ta",
+    "te", "tg", "th", "ti", "tk", "tn", "to", "tr", "tt", "tyv", "ug", "uk", "ur", "uz", "uz-Cyrl",
+    "vec", "vi", "vmw", "wo", "xh", "xnr", "yo", "yrl", "yue", "yue-Hans", "za", "zh", "zh-Hant",
+    "zu",
+];
+
+/// Whether the compiled data holds `language`, a canonical identifier, or a language it inherits
+/// from. A number and a date of any other are written as the root writes them, a month as `M01`, and
+/// its plurals are counted by the root's one category, which is the text of no language. The root is
+/// itself, and held.
+pub fn is_held(language: &str) -> bool {
+    let chain = chain(language);
+    chain[0] == ROOT || chain.iter().any(|name| HELD.contains(&name.as_str()))
+}
+
 /// The languages an application supports, as its deployment declares them: a build writes one type of
 /// them, which every message set it holds is written in.
 pub trait Languages: Copy + Eq + 'static {

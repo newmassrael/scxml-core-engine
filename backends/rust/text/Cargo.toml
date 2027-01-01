@@ -51,6 +51,9 @@ sce-rust-regexp = { path = "../regexp", optional = true }
 [dev-dependencies]
 # The reader of CLDR's plural rules, whose samples the test of them asks (unicode/cldr).
 roxmltree = "0.20"
+# What a test reads the languages of the compiled data by, and the names of the scripts.
+icu_properties.workspace = true
+icu_provider.workspace = true
 
 [lints]
 workspace = true

@@ -4869,6 +4869,8 @@ dependencies = [
  "icu_locale",
  "icu_locale_core",
  "icu_plurals",
+ "icu_properties",
+ "icu_provider",
  "icu_time",
  "roxmltree",
  "sce-rust-regexp",
