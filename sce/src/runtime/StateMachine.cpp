@@ -111,7 +111,7 @@ std::string readAtTheDoor(IScriptEngine &engine, const std::string &sessionId, c
  */
 struct StateMachine::EngineRun {
     explicit EngineRun(const InterpreterDocument &document)
-        : words(static_cast<uint16_t>(SCE_ENGINE_STATE_WORDS(document.tables().state_count))),
+        : words(static_cast<uint16_t>(sce_state_words(document.tables().state_count))),
           histories(document.tables().history_count), configuration(words, 0U),
           records(static_cast<size_t>(words) * histories, 0U), recorded(new bool[histories > 0U ? histories : 1U]()) {}
 
@@ -138,7 +138,7 @@ struct StateMachine::EngineRun {
         for (const auto &state : states) {
             const sce_state_id_t number = document.stateNumber(state);
             if (number != SCE_ENGINE_ABSENT) {
-                static_cast<void>(::SCE::Engine::sce_set_insert(configuration.data(), number));
+                ::SCE::Engine::sce_set_add(configuration.data(), number);
             }
         }
     }
@@ -178,7 +178,7 @@ namespace {
 class EngineWorkspace {
 public:
     explicit EngineWorkspace(const InterpreterDocument &document)
-        : sets_(static_cast<size_t>(SCE_ENGINE_STATE_SETS) * SCE_ENGINE_STATE_WORDS(document.tables().state_count)),
+        : sets_(static_cast<size_t>(SCE_ENGINE_STATE_SETS) * sce_state_words(document.tables().state_count)),
           walk_(document.walkCapacity()), historyDefaults_(document.historyDefaultsCapacity()) {}
 
     sce_workspace_t view() {

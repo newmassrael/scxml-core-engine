@@ -28,7 +28,7 @@
 
     // W3C SCXML 3.4: whether `state` is a <parallel>, as its row says
     [[nodiscard]] static bool isParallelState(State state) noexcept {
-        return sce_tables_is_parallel(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));
+        return ::SCE::Engine::sce_tables_is_parallel(&ENGINE_TABLES, static_cast<::SCE::Engine::sce_state_id_t>(state));
     }
 
     // W3C SCXML 3.13: document order, which is also entry order, as a number of a
@@ -41,7 +41,7 @@
     // §scxml-3.10: the state a <history> is declared in, as its row names it
     static State getHistoryParent([[maybe_unused]] History history) {
 {% if engine.histories %}
-        return static_cast<State>(sce_tables_history_parent(&ENGINE_TABLES, static_cast<sce_history_id_t>(history)));
+        return static_cast<State>(::SCE::Engine::sce_tables_history_parent(&ENGINE_TABLES, static_cast<::SCE::Engine::sce_history_id_t>(history)));
 {% else %}
         // Unreachable: a document with no <history> has no History enumerator.
         return initialState();
@@ -53,7 +53,7 @@
     // in a list that holds its states in itself; nullopt before that ever
     // happened
     ::std::optional<EngineRun::States<State>> historyValue(History history) const {
-        return engineRun_.template record<State>(static_cast<sce_history_id_t>(history));
+        return engineRun_.template record<State>(static_cast<::SCE::Engine::sce_history_id_t>(history));
     }
 
 {% if model.has_parallel_states %}

@@ -69,6 +69,6 @@ edit("sce/include/static/StaticExecutionEngine.h",
             return EventOutcome{};
         }
         sce_behaviour_t doubled = engineBehaviour();
-        ::SCE::Engine::sce_engine_exit_one(&doubled, static_cast<sce_state_id_t>(oldState));
+        ::SCE::Engine::sce_engine_exit_one(&doubled, static_cast<::SCE::Engine::sce_state_id_t>(oldState));
         policy_.executeEntryActions(currentState_, *this, false);""")
 PY

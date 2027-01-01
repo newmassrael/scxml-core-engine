@@ -27,6 +27,7 @@
 #pragma once
 
 #include "core/EntrySetHelper.h"
+#include "sce/engine/engine.h"
 #include "sce/engine/tables.h"
 #include "types.h"
 
@@ -40,6 +41,40 @@ namespace SCE {
 
 class IStateNode;
 class SCXMLModel;
+
+// The rows and the procedures of the one engine stand in `SCE::Engine`
+// (docs/adr/0236, D1); the Interpreter names the ones it builds and reads.
+using Engine::sce_behaviour_ops_t;
+using Engine::sce_behaviour_t;
+using Engine::sce_document_tables_t;
+using Engine::sce_event_id_t;
+using Engine::sce_history_default_t;
+using Engine::sce_history_id_t;
+using Engine::SCE_HISTORY_ROW;
+using Engine::sce_history_row_t;
+using Engine::sce_run_store_t;
+using Engine::sce_state_id_t;
+using Engine::SCE_STATE_KIND_ATOMIC;
+using Engine::SCE_STATE_KIND_COMPOUND;
+using Engine::SCE_STATE_KIND_FINAL;
+using Engine::SCE_STATE_KIND_PARALLEL;
+using Engine::sce_state_kind_t;
+using Engine::SCE_STATE_ROW;
+using Engine::sce_state_row_t;
+using Engine::sce_state_word_t;
+using Engine::sce_state_words;
+using Engine::sce_tables_history_deep;
+using Engine::SCE_TARGET_COUNT;
+using Engine::SCE_TARGET_HISTORY;
+using Engine::SCE_TARGET_LIST;
+using Engine::SCE_TARGET_STATE;
+using Engine::sce_target_t;
+using Engine::sce_transition_id_t;
+using Engine::sce_transition_list_t;
+using Engine::SCE_TRANSITION_ROW;
+using Engine::sce_transition_row_t;
+using Engine::sce_walk_step_t;
+using Engine::sce_workspace_t;
 
 class InterpreterDocument {
 public:

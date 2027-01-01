@@ -476,13 +476,21 @@ impl Image {
 }
 
 /// What a C compiler reads for each macro of the body's dialect that says a
-/// procedure's linkage (`sce/engine/procedures.h`, its C branch): a
+/// procedure's linkage (the C branch of each header named in [`DIALECT`]): a
 /// procedure of one part is local to the unit that compiles the part, and one
-/// of the shared header is inline in every unit.
-const C_LINKAGE: [(&str, &str); 2] = [
+/// of the shared headers is inline in every unit.
+const C_LINKAGE: [(&str, &str); 3] = [
     ("SCE_ENGINE_LOCAL", "static"),
     ("SCE_ENGINE_HELPER", "static inline"),
+    ("SCE_ENGINE_CONSTEXPR", "static inline"),
 ];
+
+/// The headers of the body that define the dialect.
+const DIALECT: [&str; 2] = ["tables.h", SHARED_PART];
+
+/// What the parts of the body share: a header every file that includes a part
+/// holds, and no part itself.
+const SHARED_PART: &str = "procedures_shared.h";
 
 /// The directory of the engine's public headers, the parts of its body among
 /// them.
@@ -551,14 +559,19 @@ fn as_compiled(text: &str) -> String {
 /// the body is read in the unit that includes it and not as a header, whose
 /// inline procedures every file that includes it holds.
 fn engine() -> Vec<Source> {
-    let dialect_path = public_headers().join("procedures.h");
-    let dialect = std::fs::read_to_string(&dialect_path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", dialect_path.display()));
+    let dialect: String = DIALECT
+        .iter()
+        .map(|header| {
+            let path = public_headers().join(header);
+            std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+        })
+        .collect();
     for (name, spelling) in C_LINKAGE {
         assert!(
             dialect.contains(&format!("#define {name} {spelling}\n")),
-            "{} spells {name} in C as something other than `{spelling}`, which this reader reads it as",
-            dialect_path.display()
+            "{DIALECT:?} spell {name} in C as something other than `{spelling}`, which this \
+             reader reads it as"
         );
     }
     let mut sources = Vec::new();
@@ -580,7 +593,7 @@ fn engine() -> Vec<Source> {
             let is_part = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("procedures_"));
+                .is_some_and(|name| name.starts_with("procedures_") && name != SHARED_PART);
             if path.extension().is_some_and(|extension| extension == "h") && !is_part {
                 headers.push(path);
             }

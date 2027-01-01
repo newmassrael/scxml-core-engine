@@ -36,14 +36,28 @@
 
 #include <sce/engine/tables.h>
 
+#ifdef __cplusplus
+#include <cstdint>
+#else
 #include <stdbool.h>
 #include <stdint.h>
+#endif
+
+SCE_ENGINE_BEGIN
 
 /** One word of a set of states: bit `id % 32` of word `id / 32` holds the state `id`. */
 typedef uint32_t sce_state_word_t;
 
 /** The words a set of `states` states takes. */
-#define SCE_ENGINE_STATE_WORDS(states) ((SCE_ENGINE_WIDE(states) + 31u) / 32u)
+#ifdef __cplusplus
+template <typename Count> constexpr uint32_t sce_state_words(Count states) {
+    return (sce_u32(states) + 31u) / 32u;
+}
+#else
+static inline uint32_t sce_state_words(uint32_t states) {
+    return (states + 31u) / 32u;
+}
+#endif
 
 /** How many sets of states a call's workspace holds: the most one procedure has in use at once. */
 #define SCE_ENGINE_STATE_SETS 3u
@@ -117,7 +131,7 @@ typedef struct sce_behaviour {
  * between the calls it makes. `kind` says which step it is, and `a`,
  * `b` and `flags` hold its operands.
  */
-typedef struct sce_walk_step {
+typedef struct sce_walk_step_tag {
     uint16_t a;
     uint16_t b;
     uint8_t kind;
@@ -218,5 +232,7 @@ bool sce_engine_is_in_final_state(const sce_document_tables_t *tables, sce_state
                                   const sce_state_word_t *configuration);
 
 #endif /* !__cplusplus */
+
+SCE_ENGINE_END
 
 #endif /* SCE_ENGINE_ENGINE_H */
