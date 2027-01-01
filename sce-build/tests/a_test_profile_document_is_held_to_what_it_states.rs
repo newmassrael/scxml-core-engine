@@ -969,15 +969,7 @@ fn every_lane_refuses_what_no_path_can_run() {
             DiagnosticCode::TestProfileUnboundedMacrostep,
         ),
     ] {
-        for language in [
-            Language::Rust,
-            Language::Cpp,
-            Language::C11,
-            Language::Kotlin,
-            Language::Python,
-            Language::Go,
-            Language::Swift,
-        ] {
+        for &language in Language::ALL {
             let path = fixture(name);
             let Err(err) = sce_build::compile_scxml_lang_typed(
                 path.to_str().expect("a UTF-8 path"),
