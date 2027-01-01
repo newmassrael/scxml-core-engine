@@ -45,9 +45,9 @@
 #include "common/SceClock.h"
 #include "core/StatePolicyConcepts.h"
 #include "core/TracePort.h"
-#include "integration/ScenarioBytes.h"
 #include "integration/static_scenarios/AllocationCount.h"
 #include "saved/SavedState.h"
+#include "scenario/Format.h"
 #include "static/StaticExecutionEngine.h"
 
 namespace SCE::Tests::StaticScenario {
@@ -55,7 +55,7 @@ namespace SCE::Tests::StaticScenario {
 using json = nlohmann::json;
 
 /// The scenario of that name, read from its file, every byte string it states outside its
-/// `deployment` written as the machine's wire writes one (integration/ScenarioBytes.h).
+/// `deployment` written as the machine's wire writes one (scenario/Format.h).
 json readScenario(const std::string &scenario);
 
 /// Whether a saved value is the scenario's. A saved state writes a 64-bit integer as its
@@ -456,7 +456,7 @@ template <typename Machine> void replay(const std::string &name, ::SCE::Core::Tr
             machine.give(step["inputs"]);
         }
         // The step's wait, in whichever unit it states it, as its microseconds.
-        if (const auto wait = ::SCE::Tests::Scenario::stepWaitUs(step)) {
+        if (const auto wait = ::SCE::Scenario::stepWaitUs(step)) {
             machine.advance(*wait);
         }
         if (step.contains("event")) {

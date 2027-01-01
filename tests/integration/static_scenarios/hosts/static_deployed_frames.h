@@ -6,14 +6,14 @@
 // records what the machine asked of it, by the name the document gives the action. The machine
 // states a duty (docs/adr/0038) and this host only records, so it says it simulates and the machine
 // is built through the opt-in. A frame the duty is handed is written as the machine's wire writes a
-// byte string (integration/ScenarioBytes.h), the text of its bytes, as the scenario's `{"hex": ...}`
+// byte string (scenario/Format.h), the text of its bytes, as the scenario's `{"hex": ...}`
 // is read.
 
 #pragma once
 
-#include "integration/ScenarioBytes.h"
 #include "integration/static_scenarios/StaticScenarioReplay.h"
 #include "runtime/SimulatedHost.h"
+#include "scenario/Format.h"
 #include "static_deployed_frames_sm.h"
 #include <cstdint>
 #include <cstdio>
@@ -37,7 +37,7 @@ struct FramesHost : ::SCE::Generated::static_deployed_frames::StaticDeployedFram
             (void)std::snprintf(pair, sizeof(pair), "%02x", static_cast<unsigned>(byte));
             digits += pair;
         }
-        calls.push_back({{"action", "txFrame"}, {"args", json::array({::SCE::Tests::Scenario::wireText(digits)})}});
+        calls.push_back({{"action", "txFrame"}, {"args", json::array({::SCE::Scenario::wireText(digits)})}});
     }
 
     void stopTx() override {

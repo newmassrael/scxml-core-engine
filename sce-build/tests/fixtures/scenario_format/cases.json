@@ -1,0 +1,777 @@
+{
+ "about": "Cases every reader of a replay scenario must answer alike (docs/adr/0254, D4): the Rust reader of sce-build/crates/emit/src/scenario_replay.rs and the C++ one of sce/include/scenario/Format.h. `problems` is each finding as its JSON pointer and code, in no order. `refused_texts` are texts no reader reads as a scenario.",
+ "cases": [
+  {
+   "name": "every member a reader takes",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "note": "n",
+      "event": "e",
+      "data": {
+       "k": {
+        "hex": "0A"
+       }
+      },
+      "inputs": {
+       "i": 1
+      },
+      "expect": {
+       "state": "s",
+       "configuration": [
+        "s"
+       ],
+       "variables": {
+        "v": {
+         "hex": ""
+        }
+       },
+       "host_calls": [
+        {
+         "action": "a",
+         "args": []
+        }
+       ],
+       "child_hosts": [
+        {
+         "invoke": "w",
+         "start": 1,
+         "candidate": "c",
+         "host_calls": []
+        }
+       ],
+       "sent": [
+        {
+         "target": "#p",
+         "event": "e",
+         "data": {},
+         "invoke": "w/x",
+         "start": 2
+        }
+       ]
+      }
+     },
+     {
+      "restore": true,
+      "advance_ms": 5,
+      "expect": {}
+     },
+     {
+      "advance_us": 5,
+      "expect": {
+       "ended": true,
+       "donedata": {},
+       "host_calls": []
+      }
+     }
+    ],
+    "about": "a",
+    "router": true,
+    "inputs": {
+     "i": true
+    },
+    "deployment": {
+     "d": 1
+    },
+    "open": {
+     "o": 1
+    }
+   },
+   "problems": []
+  },
+  {
+   "name": "a scenario that is no object",
+   "scenario": [
+    1
+   ],
+   "problems": [
+    [
+     "",
+     "not-an-object"
+    ]
+   ]
+  },
+  {
+   "name": "a misspelt member at every level",
+   "scenario": {
+    "machine": "m",
+    "abuot": 1,
+    "steps": [
+     {
+      "evnt": 1,
+      "expect": {
+       "hostcalls": []
+      }
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/abuot",
+     "unknown-member"
+    ],
+    [
+     "/steps/0/evnt",
+     "unknown-member"
+    ],
+    [
+     "/steps/0/expect/hostcalls",
+     "unknown-member"
+    ]
+   ]
+  },
+  {
+   "name": "a pointer token is escaped",
+   "scenario": {
+    "machine": "m",
+    "a/b~c": 1,
+    "steps": [
+     {
+      "expect": {}
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/a~1b~0c",
+     "unknown-member"
+    ]
+   ]
+  },
+  {
+   "name": "no machine and no steps",
+   "scenario": {},
+   "problems": [
+    [
+     "",
+     "missing-member"
+    ],
+    [
+     "",
+     "missing-member"
+    ]
+   ]
+  },
+  {
+   "name": "a machine that is no name and steps that are no list",
+   "scenario": {
+    "machine": "",
+    "steps": {}
+   },
+   "problems": [
+    [
+     "/machine",
+     "wrong-type"
+    ],
+    [
+     "/steps",
+     "wrong-type"
+    ]
+   ]
+  },
+  {
+   "name": "an empty list of steps",
+   "scenario": {
+    "machine": "m",
+    "steps": []
+   },
+   "problems": [
+    [
+     "/steps",
+     "no-steps"
+    ]
+   ]
+  },
+  {
+   "name": "a step that is no object",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     7
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0",
+     "not-an-object"
+    ]
+   ]
+  },
+  {
+   "name": "a step that expects nothing",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "event": "e"
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0",
+     "missing-member"
+    ]
+   ]
+  },
+  {
+   "name": "values of the wrong type",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "note": 1,
+      "event": "",
+      "dropped": 1,
+      "restore": false,
+      "inputs": {
+       "i": 1.5
+      },
+      "expect": {
+       "state": 1,
+       "configuration": [
+        1
+       ],
+       "variables": [],
+       "ended": "y"
+      }
+     }
+    ],
+    "about": 1,
+    "router": "no",
+    "deployment": [],
+    "open": 1,
+    "inputs": []
+   },
+   "problems": [
+    [
+     "/about",
+     "wrong-type"
+    ],
+    [
+     "/router",
+     "wrong-type"
+    ],
+    [
+     "/inputs",
+     "wrong-type"
+    ],
+    [
+     "/deployment",
+     "wrong-type"
+    ],
+    [
+     "/open",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/note",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/inputs",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/restore",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/event",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/dropped",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/expect/state",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/expect/configuration",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/expect/variables",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/expect/ended",
+     "wrong-type"
+    ]
+   ]
+  },
+  {
+   "name": "a wait that is no count",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "advance_ms": -1,
+      "expect": {}
+     },
+     {
+      "advance_us": 1.5,
+      "expect": {}
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0/advance_ms",
+     "wrong-type"
+    ],
+    [
+     "/steps/1/advance_us",
+     "wrong-type"
+    ]
+   ]
+  },
+  {
+   "name": "a wait stated twice",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "advance_ms": 1,
+      "advance_us": 1000,
+      "expect": {}
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0",
+     "time-in-two-units"
+    ]
+   ]
+  },
+  {
+   "name": "an event and a wait",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "event": "e",
+      "advance_ms": 1,
+      "expect": {}
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0",
+     "event-and-time"
+    ]
+   ]
+  },
+  {
+   "name": "members of an event with no event",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "data": {},
+      "dropped": true,
+      "invoke": "w",
+      "expect": {}
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0/data",
+     "needs-an-event"
+    ],
+    [
+     "/steps/0/dropped",
+     "needs-an-event"
+    ],
+    [
+     "/steps/0/invoke",
+     "needs-an-event"
+    ],
+    [
+     "/steps/0/dropped",
+     "dropped-child-event"
+    ]
+   ]
+  },
+  {
+   "name": "a dropped event of a child",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "event": "e",
+      "invoke": "w",
+      "dropped": true,
+      "expect": {}
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0/dropped",
+     "dropped-child-event"
+    ]
+   ]
+  },
+  {
+   "name": "an invoke path with an empty id",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "event": "e",
+      "invoke": "w//x",
+      "expect": {}
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0/invoke",
+     "invoke-path"
+    ]
+   ]
+  },
+  {
+   "name": "what cannot be read after the end",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "expect": {
+       "ended": true,
+       "state": "s",
+       "variables": {}
+      }
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0/expect/state",
+     "read-after-end"
+    ],
+    [
+     "/steps/0/expect/variables",
+     "read-after-end"
+    ]
+   ]
+  },
+  {
+   "name": "done data without an end",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "expect": {
+       "donedata": {}
+      }
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0/expect/donedata",
+     "donedata-without-end"
+    ]
+   ]
+  },
+  {
+   "name": "sends that name no peer or no child",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "expect": {
+       "sent": [
+        {
+         "event": "e"
+        },
+        {
+         "target": "#_internal",
+         "event": "e"
+        },
+        {
+         "target": "#p"
+        },
+        {
+         "target": "#p",
+         "event": 1
+        },
+        {
+         "target": "#p",
+         "event": "e",
+         "invoke": "w"
+        },
+        {
+         "target": "#p",
+         "event": "e",
+         "invoke": "w",
+         "start": 0
+        },
+        1
+       ]
+      }
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0/expect/sent/0",
+     "missing-member"
+    ],
+    [
+     "/steps/0/expect/sent/1/target",
+     "send-target"
+    ],
+    [
+     "/steps/0/expect/sent/2",
+     "missing-member"
+    ],
+    [
+     "/steps/0/expect/sent/3/event",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/expect/sent/4",
+     "send-child"
+    ],
+    [
+     "/steps/0/expect/sent/5/start",
+     "start-from-one"
+    ],
+    [
+     "/steps/0/expect/sent/6",
+     "not-an-object"
+    ]
+   ]
+  },
+  {
+   "name": "lists that are no lists",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "expect": {
+       "host_calls": 1,
+       "child_hosts": 1,
+       "sent": 1
+      }
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0/expect/host_calls",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/expect/child_hosts",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/expect/sent",
+     "wrong-type"
+    ]
+   ]
+  },
+  {
+   "name": "host calls that say too little",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "expect": {
+       "host_calls": [
+        {},
+        {
+         "action": "a",
+         "args": [],
+         "extra": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0/expect/host_calls/0",
+     "missing-member"
+    ],
+    [
+     "/steps/0/expect/host_calls/0",
+     "missing-member"
+    ],
+    [
+     "/steps/0/expect/host_calls/1/extra",
+     "unknown-member"
+    ]
+   ]
+  },
+  {
+   "name": "child hosts that say too little or twice",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "expect": {
+       "child_hosts": [
+        {
+         "start": 0,
+         "candidate": ""
+        },
+        {
+         "invoke": "w",
+         "start": 1,
+         "host_calls": []
+        },
+        {
+         "invoke": "w",
+         "start": 1,
+         "host_calls": []
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "problems": [
+    [
+     "/steps/0/expect/child_hosts/0",
+     "missing-member"
+    ],
+    [
+     "/steps/0/expect/child_hosts/0",
+     "start-from-one"
+    ],
+    [
+     "/steps/0/expect/child_hosts/0/candidate",
+     "candidate-stem"
+    ],
+    [
+     "/steps/0/expect/child_hosts/0",
+     "missing-member"
+    ],
+    [
+     "/steps/0/expect/child_hosts/2",
+     "child-twice"
+    ]
+   ]
+  },
+  {
+   "name": "what a machine with no router cannot state",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "event": "e",
+      "invoke": "w",
+      "expect": {
+       "sent": []
+      }
+     }
+    ],
+    "router": false
+   },
+   "problems": [
+    [
+     "/steps/0/invoke",
+     "no-router"
+    ],
+    [
+     "/steps/0/expect/sent",
+     "no-router"
+    ]
+   ]
+  },
+  {
+   "name": "byte strings that are not two digits a byte",
+   "scenario": {
+    "machine": "m",
+    "steps": [
+     {
+      "event": "e",
+      "data": {
+       "a": {
+        "hex": "0"
+       },
+       "b": [
+        {
+         "hex": "0g"
+        }
+       ]
+      },
+      "inputs": {
+       "i": {
+        "hex": 1
+       }
+      },
+      "expect": {
+       "variables": {
+        "v": {
+         "hex": "zz"
+        }
+       }
+      }
+     }
+    ],
+    "inputs": {
+     "i": {
+      "hex": "a"
+     }
+    }
+   },
+   "problems": [
+    [
+     "/inputs",
+     "wrong-type"
+    ],
+    [
+     "/inputs/i/hex",
+     "bytes-hex"
+    ],
+    [
+     "/steps/0/inputs",
+     "wrong-type"
+    ],
+    [
+     "/steps/0/data/a/hex",
+     "bytes-hex"
+    ],
+    [
+     "/steps/0/data/b/0/hex",
+     "bytes-hex"
+    ],
+    [
+     "/steps/0/inputs/i/hex",
+     "bytes-hex"
+    ],
+    [
+     "/steps/0/expect/variables/v/hex",
+     "bytes-hex"
+    ]
+   ]
+  }
+ ],
+ "refused_texts": [
+  {
+   "name": "a key stated twice",
+   "text": "{\"machine\":\"m\",\"steps\":[],\"steps\":[]}"
+  },
+  {
+   "name": "a key stated twice inside a step",
+   "text": "{\"machine\":\"m\",\"steps\":[{\"expect\":{},\"expect\":{}}]}"
+  },
+  {
+   "name": "a text that is not JSON",
+   "text": "{\"machine\":"
+  }
+ ]
+}

@@ -24,7 +24,7 @@
 #pragma once
 
 #include "host/StandardHost.h"
-#include "integration/ScenarioBytes.h"
+#include "scenario/Format.h"
 
 #if defined(SCE_HOST_COSE)
 #include "host/AuditHost.h"
@@ -62,12 +62,12 @@ inline std::filesystem::path scenarioDirectory() {
 }
 
 /// The scenario of @p machine, `<machine>.json`, every byte string it states written as the
-/// machine's wire writes one (integration/ScenarioBytes.h).
+/// machine's wire writes one (scenario/Format.h).
 inline json readScenario(const std::string &machine) {
     const auto path = scenarioDirectory() / (machine + ".json");
     std::ifstream in(path);
     EXPECT_TRUE(in.good()) << "the scenario is not readable: " << path;
-    return ::SCE::Tests::Scenario::asReplayed(json::parse(in));
+    return ::SCE::Scenario::asReplayed(json::parse(in));
 }
 
 /// The stem of every scenario of the directory, sorted.
@@ -506,7 +506,7 @@ inline void replay(const json &scenario, Rig &rig, const HostScenarioDriver &dri
             driver.restore();
         }
         // The step's wait, in whichever unit it states it, as its microseconds.
-        if (const auto wait = ::SCE::Tests::Scenario::stepWaitUs(step)) {
+        if (const auto wait = ::SCE::Scenario::stepWaitUs(step)) {
             driver.advance(*wait);
         }
         if (step.contains("event")) {

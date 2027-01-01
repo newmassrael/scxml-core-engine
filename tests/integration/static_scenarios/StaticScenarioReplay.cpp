@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "common/ForwardedEvent.h"
-#include "integration/ScenarioBytes.h"
+#include "scenario/Format.h"
 
 #ifndef SCE_PROJECT_ROOT
 #error "SCE_PROJECT_ROOT names the repository root; the build defines it"
@@ -25,7 +25,7 @@ json readScenario(const std::string &scenario) {
                       (scenario + ".json");
     std::ifstream in(path);
     EXPECT_TRUE(in.is_open()) << "not readable: " << path;
-    return in.is_open() ? ::SCE::Tests::Scenario::asReplayed(json::parse(in)) : json::object();
+    return in.is_open() ? ::SCE::Scenario::asReplayed(json::parse(in)) : json::object();
 }
 
 bool holds(const json &saved, const json &expected) {

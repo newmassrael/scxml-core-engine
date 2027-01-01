@@ -137,23 +137,23 @@ pub const EXPECT: &[&str] = &[
 /// What a step that expects the machine ended may still state: a machine that
 /// ended in a top-level `<final>` has no saved state, so no state, configuration
 /// or variable can be read from it.
-const AFTER_END: &[&str] = &["ended", "donedata", "host_calls", "child_hosts", "sent"];
+pub const AFTER_END: &[&str] = &["ended", "donedata", "host_calls", "child_hosts", "sent"];
 
 /// The members of one entry of `host_calls`.
-const HOST_CALL: &[&str] = &["action", "args"];
+pub const HOST_CALL: &[&str] = &["action", "args"];
 
 /// The members of one entry of `child_hosts`: the child host the machine's own
 /// host was asked for, told by the invoke that started the child (`invoke`) and
 /// how many children that invoke had started (`start`, from 1), the document it
 /// started when the invoke names one of several (`candidate`), and what the child
 /// asked of that host in the step (`host_calls`, as a machine's own are).
-const CHILD_HOST: &[&str] = &["invoke", "start", "candidate", "host_calls"];
+pub const CHILD_HOST: &[&str] = &["invoke", "start", "candidate", "host_calls"];
 
 /// The members of one entry of `sent`. `invoke` and `start` say which child
 /// session sent it, told as `child_hosts` tells a child: the path of invoke ids
 /// that started it, and how many children that path had started, from 1. An
 /// entry without them is the machine's own.
-const SENT: &[&str] = &["target", "event", "data", "invoke", "start"];
+pub const SENT: &[&str] = &["target", "event", "data", "invoke", "start"];
 
 /// The members of a scenario of the standard host features
 /// ([`Dialect::HostFeatures`]): their drivers give the machine the reference host

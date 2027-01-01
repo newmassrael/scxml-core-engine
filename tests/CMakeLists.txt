@@ -638,6 +638,7 @@ if(SCE_TEST_FAMILY_STATIC_DATAMODEL)
 add_executable(static_datamodel_generated_cpp_test
     integration/static_scenarios/StaticScenarioReplay.cpp
     integration/static_scenarios/AllocationCount.cpp
+    integration/AScenarioFormatIsReadAsTheProductReadsItTest.cpp
     integration/AStaticHttpSendTest.cpp
     integration/AStaticHostDutyTest.cpp
     integration/AStaticHostIsHandedTypedValuesTest.cpp

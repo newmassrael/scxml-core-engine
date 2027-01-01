@@ -32,12 +32,12 @@
 #include "events/EventSchedulerImpl.h"
 #include "events/EventTargetFactoryImpl.h"
 #include "host/StandardHost.h"
-#include "integration/ScenarioBytes.h"
 #include "integration/StandardHostScenarioReplay.h"
 #include "runtime/EventRaiserImpl.h"
 #include "runtime/IChildMeshRouter.h"
 #include "runtime/INativeActionHost.h"
 #include "runtime/StateMachine.h"
+#include "scenario/Format.h"
 #include "scripting/ScriptDialect.h"
 #include "scripting/ScriptEngineProvider.h"
 #include "scripting/ScriptResultUtils.h"
@@ -768,7 +768,7 @@ protected:
             // A step that moves the machine's time on, for a scenario of a delayed
             // send: the scheduler's logical clock moves on by exactly that much and
             // what fell due in the span is delivered, in the order of its deadlines.
-            if (const auto wait = ::SCE::Tests::Scenario::stepWaitUs(step)) {
+            if (const auto wait = ::SCE::Scenario::stepWaitUs(step)) {
                 scheduler->advanceTime(std::chrono::microseconds(static_cast<int64_t>(*wait)));
                 eventRaiser->processQueuedEvents();
             }
@@ -889,7 +889,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
         SCOPED_TRACE(name);
         const auto text = nlohmann::json::parse(slurp(entry.path()), nullptr, false);
         ASSERT_FALSE(text.is_discarded()) << "a scenario is JSON";
-        const auto scenario = ::SCE::Tests::Scenario::asReplayed(text);
+        const auto scenario = ::SCE::Scenario::asReplayed(text);
         const std::string machine = scenario.at("machine").get<std::string>();
 
         // A step that restores the machine from a saved state (`restore`,
@@ -1172,7 +1172,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
 TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AUnionIsReadBuiltWrittenAndLiftedAsTheWireObject) {
     const auto text = nlohmann::json::parse(slurp(kFixtures / "scenarios" / "static_union.json"), nullptr, false);
     ASSERT_FALSE(text.is_discarded()) << "a scenario is JSON";
-    const auto scenario = ::SCE::Tests::Scenario::asReplayed(text);
+    const auto scenario = ::SCE::Scenario::asReplayed(text);
     nlohmann::json carried = scenario;
     std::size_t restores = 0;
     for (auto &step : carried.at("steps")) {
@@ -1205,7 +1205,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest,
        ACodeBitsWordPastTheDataModelFailsTheAssignmentItLeavesTheCallFor) {
     const auto text = nlohmann::json::parse(slurp(kFixtures / "scenarios" / "static_code_bits.json"), nullptr, false);
     ASSERT_FALSE(text.is_discarded()) << "a scenario is JSON";
-    nlohmann::json carried = ::SCE::Tests::Scenario::asReplayed(text);
+    nlohmann::json carried = ::SCE::Scenario::asReplayed(text);
     auto &steps = carried.at("steps");
     ASSERT_GE(steps.size(), 2u) << "the scenario has a step past the data model and one before it";
     // The last step is the one past the data model, and the only one.
@@ -1280,7 +1280,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AnAppendDoesWhatItDec
         const auto text =
             nlohmann::json::parse(slurp(fixtures / "scenarios" / (std::string(name) + ".json")), nullptr, false);
         ASSERT_FALSE(text.is_discarded()) << "a scenario is JSON";
-        const auto scenario = ::SCE::Tests::Scenario::asReplayed(text);
+        const auto scenario = ::SCE::Scenario::asReplayed(text);
         ASSERT_EQ(scenario.value("machine", std::string()), name);
         const auto dir =
             std::filesystem::temp_directory_path() / ("sce-" + std::string(name) + "-" + std::to_string(::getpid()));
@@ -2972,12 +2972,12 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AChildSendsThroughThe
 }
 
 // A step's wait is its microseconds whichever member states it, by the one reading every C++
-// replay of a scenario shares (integration/ScenarioBytes.h): `advance_us` as written,
+// replay of a scenario shares (scenario/Format.h): `advance_us` as written,
 // `advance_ms` a thousand to one and held at the largest count, nothing for a step that moves
 // no time, and a refusal for a step that states both. Red if `advance_us` is read as
 // milliseconds, or `advance_ms` as microseconds.
 TEST(AScenarioStepsWait, IsItsMicrosecondsFromEitherMember) {
-    using ::SCE::Tests::Scenario::stepWaitUs;
+    using ::SCE::Scenario::stepWaitUs;
     const std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
 
     const auto inUs = stepWaitUs(nlohmann::json{{"advance_us", 199999}});
