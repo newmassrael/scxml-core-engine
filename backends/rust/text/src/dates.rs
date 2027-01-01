@@ -209,6 +209,24 @@ mod tests {
     }
 
     #[test]
+    fn a_date_is_in_the_calendar_of_the_region_the_language_names_or_is_likely_in() {
+        use icu_datetime::preferences::CalendarAlgorithm::{Buddhist, Gregory, Persian};
+        for (language, calendar) in [
+            ("en", Gregory),
+            ("th", Buddhist),
+            ("th-US", Gregory),
+            ("en-TH", Buddhist),
+            ("fa", Persian),
+            ("ar", Gregory),
+            ("und", Gregory),
+        ] {
+            let tag = LanguageIdentifier::try_from_str(language).expect("a language");
+            let chosen = preferences(&tag).calendar_algorithm;
+            assert_eq!(chosen, Some(calendar), "{language}");
+        }
+    }
+
+    #[test]
     fn the_zone_is_asked_of_the_second_the_instant_is_in() {
         let asked = std::cell::Cell::new(None);
         date_time_at(-1, |utc| {
