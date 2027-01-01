@@ -345,8 +345,8 @@ fn is_name_char(c: char) -> bool {
     is_name_start(c) || c.is_ascii_digit() || matches!(c, '-' | '.')
 }
 
-/// `text` in Normalization Form C.
-fn nfc(text: &str) -> String {
+/// `text` in Normalization Form C, in which two texts of a message are compared.
+pub(crate) fn nfc(text: &str) -> String {
     let mut formed = String::with_capacity(text.len());
     match sce_rust_regexp::nfc(text, &mut formed) {
         Ok(()) => formed,

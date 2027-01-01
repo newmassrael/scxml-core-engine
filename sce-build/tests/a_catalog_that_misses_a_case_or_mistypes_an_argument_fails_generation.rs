@@ -527,6 +527,13 @@ fn an_option_is_a_literal_its_function_accepts() {
             (
                 "en",
                 "cartItems",
+                ".local $n = {$count :integer select=exact} {{{$n :number}}}",
+                "select",
+                "write select on :number",
+            ),
+            (
+                "en",
+                "cartItems",
                 "{$count :integer signDisplay=plus}",
                 "signDisplay",
                 "is given 'plus'",
@@ -594,6 +601,17 @@ fn an_option_is_a_literal_its_function_accepts() {
 #[test]
 fn a_key_is_one_its_selector_can_choose() {
     for (case, text) in [
+        // Two texts are compared in Normalization Form C.
+        (
+            "cartEmpty",
+            ".local $x = {|e\u{301}| :string} .match $x \u{e9} {{a}} * {{b}}",
+        ),
+        // How a number selects is written on the function it selects by.
+        (
+            "cartItems",
+            ".local $n = {$count :integer select=ordinal} .local $m = {$n :integer select=exact} \
+             .match $m 1 {{a}} * {{b}}",
+        ),
         (
             "cartItems",
             ".input {$count :integer} .match $count 0 {{a}} one {{b}} * {{c}}",

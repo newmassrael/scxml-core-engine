@@ -972,6 +972,21 @@ impl Checker<'_> {
             )));
         }
         let mut options = held.map(|held| held.options.clone()).unwrap_or_default();
+        let chooses = matches!(function, Function::Integer | Function::Number);
+        let own = |option: &NamedOption| option.name.to_string() == SELECT;
+        if let Some(select) = options.get(SELECT).filter(|_| chooses) {
+            if !written.options.iter().any(own) {
+                return Err(Refusal {
+                    at: written.at,
+                    subject: SELECT.into(),
+                    detail: format!(
+                        "{subject} has the option {SELECT}={select}, which {function} does not \
+                         take from it: how a number selects is written on the function it selects \
+                         by; write {SELECT} on {function}"
+                    ),
+                });
+            }
+        }
         if function == Function::Integer {
             for dropped in [LEAST_FRACTION, MOST_FRACTION, LEAST_SIGNIFICANT] {
                 options.remove(dropped);
@@ -1408,7 +1423,7 @@ impl Resolved {
                         variants.join(", ")
                     ))
                 }
-                Operand::Literal(text) if text != key => {
+                Operand::Literal(text) if message_format::nfc(text) != key => {
                     Err(format!("is not {}", self.argument.spelled))
                 }
                 _ => Ok(()),
