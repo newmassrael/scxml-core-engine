@@ -6186,9 +6186,9 @@ pub struct SCXMLModel {
 
     /// docs/adr/0249, D1: whether the deployment keeps the tables of the
     /// machine this model is generated for by their rows
-    /// (`sessions.tables: rows`), so that the machine holds each table
-    /// ([`Self::tables`]) in the storage that records what moved in it and
-    /// saves it apart from the rest of its state. Set beside
+    /// (`sessions.tables: rows`), so that the machine holds each table in the
+    /// storage that records what moved in it and saves it apart from the rest
+    /// of its state. Set beside
     /// [`Self::platform_class`], and `false` with no deployment.
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]

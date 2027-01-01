@@ -14,6 +14,7 @@ RUST_STATIC_DATAMODEL = json.decode(r"""
     "committed": false,
     "given": [
         "sce-build/kind-examples/**",
+        "sce-build/tests/fixtures/blob_machine/**",
         "sce-build/tests/fixtures/decimal_machine/**",
         "sce-build/tests/fixtures/formal_properties/**",
         "sce-build/tests/fixtures/graph_machine/**",
