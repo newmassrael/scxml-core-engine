@@ -693,7 +693,7 @@ deployment supports reaches one (SCE_MESH.md section 14), or the build is refuse
 deployment that states its languages, together, and refuses one generated alone
 (`generate/invalid-config`). Every other backend, C++ among them, refuses to generate a catalog by
 name (`codegen/text-facility-not-served`, docs/adr/0158, D8); a catalog's own refusals come first on
-each.
+each. Amended by: ADR 0158 (D2, D3, D4 and D8).
 
 `properties` and `exploration` are the documents of a formal judgement of one machine
 (docs/adr/0115, D15), declarations that emit nothing on any backend and are read by

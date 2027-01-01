@@ -434,7 +434,8 @@ Each a reading of the record where it left the form open; none changes what a te
    the data it expanded the classes with; that crate's `UNICODE_VERSION` is held to `unicode/pin.toml` by a test. A
    unit that tests no text declares none. The last sentence of D4, the source hash of such a unit covering the pin
    file, is not built in this step: ADR 0094's closure is read from the files before a generation decides whether a
-   unit reads Unicode data, and the entry ADR 0158 D6 adds to it is that record's to build.
+   unit reads Unicode data, and the entry ADR 0158 D6 adds to it is that record's to build. Amended by: ADR 0158
+   ("Decided while building step 6", item 6): it is built there, by the words a document writes.
 5. **The printed parts are checked when the unit is compiled.** `Table::printed` (for each of `u8`, `u16` and `u32`,
    the narrowest that numbers the states, ADR 0067) and `Thompson::printed` are `const fn`s, called in a constant of
    the block: a table whose parts disagree, or an automaton whose states go to no state or whose classes' ranges are

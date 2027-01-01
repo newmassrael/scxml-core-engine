@@ -122,6 +122,10 @@
   presents only to its origins and refreshes, and a document writes no header
   that carries one nor reads one a server hands back; section 9, the host's
   store of outbound credentials.
+- Amended by: ADR 0158 (D5, D7 and D8): new section 19 (formatting at the
+  edge), what a host writes a message for a person by, on Rust; section 9, the
+  lanes without it, and the order of a list for a reader
+  (`docs/adr/0158-a-message-is-a-case-of-a-union-declared-beside-the-logic-that-raises-it-and-only-the-host-formats-it-from-a-catalog-checked-when-generated.md`).
 
 A statechart that runs under `datamodel="sce-static"` has no operating system to
 call. What it needs of one (the time, a place to keep a small value, a
@@ -1113,6 +1117,12 @@ These are not built, and nothing here stands in for them:
   gains the operations in the change that lands its host (libsodium's
   `crypto_pwhash` for C++) and the test that holds it, and until then a build
   for it refuses a machine that asks for either, by name (section 7).
+- **The text of a message on the lanes other than Rust** (section 19;
+  docs/adr/0158, D8). A machine of every lane raises a message, a value that
+  crosses as any other; a build for another lane refuses a catalog by name.
+- **The order of a list for a reader** in the rules of their language, on every
+  lane (docs/adr/0158, D7). A machine orders texts by their bytes, which is an
+  order for lookup and no alphabet's.
 - **The import of a key on the lanes other than Rust** (section 13;
   docs/adr/0193, D7). The one consumer verifies a second factor on its server
   alone. C++ joins in the change that lands its HMAC-SHA-1, which libsodium does
@@ -2100,3 +2110,62 @@ Refusal (`invalid_argument`): `bytes`, a `media_type` or a `name` past its bound
   names it; a reference left behind reads `unknown_blob`.
 - A host serves them once it is given the blobs of its sessions' store and the most
   bytes one session may have (Rust `ReferenceHost::set_blobs`).
+
+## 19. Formatting at the edge
+
+A machine that has something to say to a person raises a message, a case of a
+union or a variant of an enum with its values, and never a sentence. The host
+writes the sentence where it is shown (docs/adr/0158, D5). It is the one feature
+here that no machine asks for: it has no `type`, no request and no result, and
+nothing it does reaches a machine. No expression reads a language, no operation
+answers a text written for a person, and a saved state holds the message, so a
+person who changes their language sees the same state in the new one with no event.
+
+The texts are `message-catalog` documents, one to a language (SCE Accepted
+Subset §2.1), and the deployment names the languages (`languages:`,
+SCE_SERVER_DEPLOY.md section 2.10). The build writes them as Rust, and the host
+turns on the feature `message-text` of `sce-forge-runtime`:
+
+```rust
+use sce_forge_runtime::message_text::Presentation;
+
+let shown = Presentation::<Language, _>::preferred(&preferred, utc_offset_at);
+let sentence = shown.text(&message)?;
+```
+
+- **One language, chosen once.** `Language` is the type of the supported
+  languages, which the build writes beside the message sets, and every set is
+  written in each of them, so no screen holds two. `preferred` takes the
+  languages the platform says the person prefers, the first most, and looks each
+  up in turn: as itself, along its parent locales in CLDR, and then with its last
+  subtag taken off until one is supported (RFC 4647 section 3.4). `zh-TW` is
+  shown in `zh-Hant` where that is supported and not in `zh`, whose script is
+  another. With none reached it is the deployment's `default`. `new` takes a
+  language the person chose in the application.
+- **One zone, which the host gives** as a function from an instant to the seconds
+  the zone is ahead of UTC then. Both are in seconds, as the transitions of a zone
+  are (`sce:std/time/utc_offset_at`), and not in the milliseconds of an
+  `Instant`. It answers for each instant written, past and future, so the one
+  offset in force now (`sce-host-clock-zone`, section 2) is not enough. A civil
+  date or time is written as it stands.
+- **A value with no text** makes `text` answer an error, `BadOperand`: a date no
+  calendar has, a year past 999999 on either side, an instant the zone function
+  answers no offset for. It holds the operand, and the message with the operand in
+  braces in its place, which the host may show, log, or keep from the person.
+- **The text holds marks of direction.** A value stands between isolates (U+2066
+  to U+2069) unless it is known to run from left to right in a message that does,
+  as a number in an English one, so that a right-to-left name does not reorder the
+  sentence around it. They show as nothing where text is laid out by the Unicode
+  Bidirectional Algorithm. A host compares
+  and keeps messages, and never their texts.
+- **The data is pinned.** Numbers, dates and plurals are of the CLDR version
+  `unicode/pin.toml` names, compiled in for every language it holds. A catalog in
+  any other language is refused when it is generated, and a unit checked against
+  another version does not compile.
+
+**Served on Rust**, on native targets and `wasm32-unknown-unknown`. `generate` and
+`check` for any other lane refuse a catalog as `codegen/text-facility-not-served`.
+Both targets are held to one file of texts,
+`sce-build/tests/fixtures/message_text/texts.json`, by
+`the_same_catalog_gives_the_same_text_on_native_and_wasm32`
+(`backends/rust/scenarios/tests/message_text.rs`, and the `wasm32-scenarios` gate).

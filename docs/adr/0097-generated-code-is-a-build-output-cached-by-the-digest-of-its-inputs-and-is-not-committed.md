@@ -228,6 +228,9 @@ committed where they are.
   - the input closure of the document: the documents it imports, starts or reads and their `deploy.yaml`, which ADR
     0094 defines and which `--reads` (named `--plan-reads` until landing 0 let a real run state it too) and the
     depfile already list (`ARCHITECTURE.md:370-376`);
+  - `unicode/pin.toml`, the versions of the Unicode and CLDR data the generator checks a catalog and a regular
+    expression against (amended by ADR 0158, D6): an input of the action that builds the generator and of each that
+    generates, so the cache key digests it;
   - the flags, the language, and the formatter when one runs (clang-format major 19 for C++,
     `docs/SCE_CODEGEN_DETERMINISM.md:361-372`).
   The input set of a document is computed by the generator's plan, not written as globs: a glob list "enumerates the

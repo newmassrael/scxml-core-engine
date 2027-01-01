@@ -13,12 +13,13 @@
 - Amends (each amended document gains an "Amended by: ADR 0158" line in the landing that moves it):
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.1 (a new kind, `message-catalog`, counted when it lands) and its appendix (the
     codes of D3 and D8);
-  - `SCE_ERROR_CONTRACT.md` (the same codes);
-  - `docs/SCE_HOST_FEATURES.md` (a new section, formatting at the edge, D5, numbered when it lands: section 16 is the
-    event journal's);
-  - `docs/SCE_SERVER_DEPLOY.md` §2 (deploy.yaml gains `languages:`, D5);
+  - `SCE_ERROR_CONTRACT.md` (the same codes, whose rows name the record they are of in place of such a line);
+  - `docs/SCE_HOST_FEATURES.md` (section 19, formatting at the edge, D5);
+  - `docs/SCE_SERVER_DEPLOY.md` §2 (section 2.10, deploy.yaml gains `languages:`, D5);
   - ADR 0094 §1 (a third entry of the input closure that is not a document: the pin file, D6);
   - ADR 0097 §2 (the pin file among an action's inputs, so the cache key digests it, D6);
+  - ADR 0149, "Decided while building step 5", item 4 (the source hash of a unit that reads Unicode data covers the pin, D6);
+  - ADR 0218 D3 (the key of that entry among the members the command prints, D6);
   - the comment of `stdlib/text/utf8_length.scxml` that says Unicode's tables are carried into no backend (D6).
 - Scope: the contract names no language. Built under the owner's scope rule of 2026-11-22 (a new facility is built
   only on the backends a consumer needs, Rust by default; ADR 0117 and ADR 0151 to ADR 0153 are written under it),
@@ -305,7 +306,7 @@ not register one at run time, so every catalog of a build is checked against one
   model holds the value of the message set it raises, as it holds any union or enum value; the catalogs, the plans
   and the formatter are below the seam where text meets a person, and no judgement of a machine reads them.
 
-SCE_HOST_FEATURES.md gains a new section, "Formatting at the edge", numbered when it lands, that states this, beside
+SCE_HOST_FEATURES.md gains a new section, "Formatting at the edge" (19), that states this, beside
 the operations a statechart invokes: it is the one feature a host performs without being asked by a machine.
 
 ### D6. Unicode and CLDR are one pinned input of the build

@@ -73,8 +73,8 @@ Each line is one JSON object:
 - `source_hash`, 64 lowercase hex characters, byte-equal to the header's `source-hash`;
 - `seeds`, the header's `source:` lines;
 - `members`, every entry the digest folds, in the order it folds them, each a `key` (the name the fold gives it: a
-  path relative to the closure's anchor, an `sce:std/...` name, `deploy.yaml`, `limits` or `platform-class`) and
-  the `sha256` of its bytes;
+  path relative to the closure's anchor, an `sce:std/...` name, `deploy.yaml`, `limits`, `platform-class` or, as
+  ADR 0158 D6 adds, `unicode-pin`) and the `sha256` of its bytes;
 - `files`, the files on disk whose bytes fed the digest, as a depfile of the same generation names them.
 
 `members` is the fold's whole input, so two lines whose hashes differ show which entry moved; `files` is what a

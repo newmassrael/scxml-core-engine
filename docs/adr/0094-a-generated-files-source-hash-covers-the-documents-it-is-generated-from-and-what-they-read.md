@@ -169,6 +169,12 @@ Two entries that are not documents are added, as today: `deploy.yaml` when the r
 the options every document of the run is generated under: queue capacities, codec capacities, the Mesh topology),
 and the limits when the build moves any (`crate::limits`).
 
+Amended by: ADR 0158 (D6). A third entry that is no document is added, under the key `unicode-pin`: the digest of
+`unicode/pin.toml`, the versions of Unicode, CLDR and ICU4X the generator is compiled with. It is in the closure of a
+document that holds a message catalog or a grammar, writes the type `regexp` or calls a function that reads Unicode
+data, and of no other. The generator stays out of the closure; the data it checks such a document against does not,
+since a change of it changes the unit with no document changed.
+
 What the closure does not cover, as today: the generator, its templates, and the command-line options other than
 the limits (the language, the output directory, the Go module and Kotlin package prefixes, `--parent-stem`). Those
 change content without being inputs a document names, and the content judge is what answers for them (section 6).
@@ -182,7 +188,7 @@ Each member is an entry `(key, sha256 of its raw bytes)`, pre-expansion, as toda
 - A **member** is keyed by its canonical path relative to the anchor, with a leading `..` for each step it lies
   outside it.
 - A **standard document** is keyed by its library name (`sce:std/...`), as today.
-- `deploy.yaml` and `limits` keep their canonical keys.
+- `deploy.yaml` and `limits` keep their canonical keys, and `unicode-pin` is one beside them (ADR 0158, D6).
 
 The entries are folded by `hash_btreemap`, unchanged. A closure's digest is therefore a function of the files' bytes
 and of where they lie relative to each other, and nothing else: not where the checkout sits, not the working

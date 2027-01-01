@@ -79,6 +79,9 @@ Amended by ADR 0153
 and by ADR 0150, D2 to D4: the store keeps blobs by grants, a client uploads and downloads those its machine handed it
 (sections 0, 1, 2.1 and 3), and the host of a session keeps, reads and releases them and streams its exchanges from one
 and into one, within the bytes its deployment lets a session have (sections 1 and 2.6).
+Amended by ADR 0158
+(`docs/adr/0158-a-message-is-a-case-of-a-union-declared-beside-the-logic-that-raises-it-and-only-the-host-formats-it-from-a-catalog-checked-when-generated.md`),
+D5: the languages an application's messages are written in (section 2.10).
 
 SCE builds the parts of a server, as libraries of the Rust host core, and generates the program that joins them from
 the deployment: `sce-codegen orchestrate --deploy <deploy.yaml> --server <name> --language rust` writes it, and section
@@ -993,6 +996,28 @@ ADR 0194, "Measured", gives the bytes a row takes and the time a coming viewer t
 `read_hold_ms` finds its index kept. The pool lets go of the viewers whose time is over where it lets go of idle sessions
 (`Pool::evict_idle`, which a generated server's clock calls); a session nobody else needs leaves memory after `idle_ms`
 though viewers are kept in it, and the next read builds theirs again.
+
+### 2.10 The languages an application speaks: `languages:`
+
+An application whose build holds message catalogs names the languages it shows its messages in, and the one a person
+is shown who prefers none of them (ADR 0158, D5; SCE_MESH.md section 14):
+
+```yaml
+languages:
+  supported: [en, en-GB, ko]
+  default: en
+```
+
+- **Every message is there in every one of them, or the build is refused.** Each supported language reaches a catalog of
+  each message set the build holds, its own or one it inherits from, as `en-GB` does `en`, and the numbers, dates and
+  plurals of its messages are checked in that language (`validation/message-catalog`, `validation/message-argument`).
+  A language the pinned Unicode data does not hold is refused by its name.
+- **It is a key of the build, and not of the running program.** To add a language, write its catalogs, add it here and
+  build again; a server or a client that runs already speaks the languages it was built with. A checkpoint holds a
+  message and never its text, so a session stored under the old build is shown in the new language.
+- **The choice among them is made where the text is shown**, by each host for its reader (`docs/SCE_HOST_FEATURES.md`
+  section 19): a client by the platform's preferences, and a server that writes to a person, as in a mail, by what it
+  knows of them. Rust alone writes the texts.
 
 ## 3. The session store
 
