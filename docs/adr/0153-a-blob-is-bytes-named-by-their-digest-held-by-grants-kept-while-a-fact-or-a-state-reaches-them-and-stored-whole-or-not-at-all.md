@@ -541,6 +541,38 @@ Each step lands with a test that fails without it.
 7. ADR 0150's steps that use blobs, on this store, with `a_blob_put_repeated_under_one_identity_is_stored_once`
    answering a repeat whose streamed response differs with the first reference; the documents named in "Amends".
 
+## Decided while building
+
+What building the order of work decided that the decisions above leave open, each with its reason, by step.
+
+**Step 2, the model** (`docs/formal/BlobStore.tla`, declared in `docs/formal/models.json` and judged by the gate
+`formal-models`, its module read by SANY in `formal-parse`):
+
+1. **Each row of D10's table is a part**, a constant `TRUE` in the protocol whose run with it `FALSE` names the
+   violation: `Staged` and `LastMarked` (`WholeOrAbsent`); `Generation`, `CountInWrite`, `ChunksFirst` and
+   `CarrierHolds` (`NoDangling`); `Leased` (`Collected`); `CheckedFirst` (`CheckedOnly`); and `Repairs` (`Repaired`).
+   A tenth, `OneChunk`, a stream that takes its next chunk once it has let go of the one it holds, is there because
+   `Bounded` needs a run that breaks it too: the judge refuses an invariant no run breaks.
+2. **Three configurations hold, and a fourth under fairness**: `BlobStore.cfg` (two uploads of one content and two
+   holders), `BlobStore_two_contents.cfg`, `BlobStore_three_uploads.cfg` (contents of one chunk, so that an upload
+   comes after a blob was mended and while another is collected) and `BlobStore_live.cfg`, which checks `Collected`.
+   Each has a carrier, one fault of the medium and one stop.
+3. **`NoDangling` reads a reference on its way as a name** beside the grants. With a carrier's own grant taken out no
+   grant is left that could dangle: what is lost is the blob a reference still names.
+4. **A chunk is written without the rows being asked.** On two media the two cannot be one write, so an upload whose
+   lease ended may write a chunk after the sweep took its row. So the sweep removes the chunks of an id whose row is
+   gone as well, which is D4's "chunks no row names", and an id is never given twice: a chunk so late is never the
+   chunk of another upload. In the reference store the write of a chunk reads its upload's row, and refuses.
+5. **A repair exchanges the chunks of two rows in one write**: the blob keeps its id and every grant that names it, and
+   the damaged chunks are the upload's, which the sweep takes as it takes any other's.
+6. **A finish answers by the mark and not by a read.** Where a chunk of the kept blob has changed and no reader has met
+   it, the upload is answered with that blob, and the next read finds the chunk and marks it; an upload after that
+   repairs it. To read the kept blob at each duplicate would find it sooner, and would make a duplicate take longer
+   than a new blob, which tells the putter that the content was there (D2; Harnik, Pinkas and Shulman-Peleg 2010).
+7. **The Merkle root and the digest of the whole are not modelled.** Each finds again what the model's two checks find,
+   the check of a chunk and the last chunk's mark, or a chunk changed together with its digest, which the model's one
+   check of a chunk stands for. The tests of step 3 hold both.
+
 ## Open questions
 
 Decided here, each with its reason, and settled on acceptance as "Amended on acceptance" lists.

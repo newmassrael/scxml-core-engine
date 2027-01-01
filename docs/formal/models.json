@@ -5086,6 +5086,109 @@
           "why": "the count of the rows, which the session's record holds, finds the rows that went, so the session is refused and nothing false is given; the promise does not say that a restore is answered"
         }
       ]
+    },
+    {
+      "module": "BlobStore",
+      "decision": "docs/adr/0153",
+      "parts": {
+        "Staged": "TRUE",
+        "Generation": "TRUE",
+        "CountInWrite": "TRUE",
+        "ChunksFirst": "TRUE",
+        "Leased": "TRUE",
+        "CheckedFirst": "TRUE",
+        "LastMarked": "TRUE",
+        "Repairs": "TRUE",
+        "CarrierHolds": "TRUE",
+        "OneChunk": "TRUE"
+      },
+      "progress": [
+        "Collected"
+      ],
+      "runs": [
+        {
+          "config": "BlobStore.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "BlobStore_two_contents.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "BlobStore_three_uploads.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "BlobStore_live.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "BlobStore_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Collected",
+          "against": "the fairness of LiveSpec"
+        },
+        {
+          "config": "BlobStore_without_staged.cfg",
+          "expect": "violates",
+          "invariant": "WholeOrAbsent",
+          "without": "Staged"
+        },
+        {
+          "config": "BlobStore_without_generation.cfg",
+          "expect": "violates",
+          "invariant": "NoDangling",
+          "without": "Generation"
+        },
+        {
+          "config": "BlobStore_without_count_in_write.cfg",
+          "expect": "violates",
+          "invariant": "NoDangling",
+          "without": "CountInWrite"
+        },
+        {
+          "config": "BlobStore_without_chunks_first.cfg",
+          "expect": "violates",
+          "invariant": "NoDangling",
+          "without": "ChunksFirst"
+        },
+        {
+          "config": "BlobStore_without_leased.cfg",
+          "expect": "violates",
+          "property": "Collected",
+          "without": "Leased"
+        },
+        {
+          "config": "BlobStore_without_checked_first.cfg",
+          "expect": "violates",
+          "invariant": "CheckedOnly",
+          "without": "CheckedFirst"
+        },
+        {
+          "config": "BlobStore_without_last_marked.cfg",
+          "expect": "violates",
+          "invariant": "WholeOrAbsent",
+          "without": "LastMarked"
+        },
+        {
+          "config": "BlobStore_without_repairs.cfg",
+          "expect": "violates",
+          "invariant": "Repaired",
+          "without": "Repairs"
+        },
+        {
+          "config": "BlobStore_without_carrier_holds.cfg",
+          "expect": "violates",
+          "invariant": "NoDangling",
+          "without": "CarrierHolds"
+        },
+        {
+          "config": "BlobStore_without_one_chunk.cfg",
+          "expect": "violates",
+          "invariant": "Bounded",
+          "without": "OneChunk"
+        }
+      ]
     }
   ]
 }
