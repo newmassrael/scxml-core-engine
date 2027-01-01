@@ -12,7 +12,10 @@
 #include <string>
 #include <vector>
 
+#include "saved/SavedJson.h"
 #include "test/Image.h"
+#include "test/ImageValue.h"
+#include "test/TraceRefusal.h"
 
 namespace {
 
@@ -133,6 +136,65 @@ TEST(SuiteImageTest, RefusesAnotherVersionAndAnotherMagic) {
 
 TEST(SuiteImageTest, RefusesANumberThatNamesWhatIsNotThere) {
     EXPECT_THROW(Image::read(oneTemplate(1)), Image::ImageError);
+}
+
+/// The types of a record of a closed enum, an open enum, an integer, an
+/// optional byte string and a list of optional integers.
+std::vector<Image::Type> recordTypes() {
+    std::vector<Image::Type> types(8);
+    types[0].kind = Image::TypeKind::Enum;
+    types[0].integer = {8, false};
+    types[0].strict = true;
+    types[0].variants = {{"red", {1, 0}}};
+    types[1].kind = Image::TypeKind::Enum;
+    types[1].integer = {8, false};
+    types[1].variants = {{"on", {1, 0}}};
+    types[2].kind = Image::TypeKind::Int;
+    types[2].integer = {16, true};
+    types[3].kind = Image::TypeKind::Bytes;
+    types[3].max = 4;
+    types[4].kind = Image::TypeKind::Optional;
+    types[4].element = 3;
+    types[5].kind = Image::TypeKind::Optional;
+    types[5].element = 2;
+    types[6].kind = Image::TypeKind::List;
+    types[6].element = 5;
+    types[6].max = 2;
+    types[7].kind = Image::TypeKind::Record;
+    types[7].fields = {{"color", 0}, {"mode", 1}, {"n", 2}, {"data", 4}, {"ns", 6}};
+    return types;
+}
+
+std::string written(const std::vector<Image::Type> &types, const Image::Datum &value) {
+    return SCE::Saved::writeCanonical(Image::canonical(types, 7, value));
+}
+
+Image::Datum read(const std::vector<Image::Type> &types, const std::string &text) {
+    return Image::fromCanonical(types, 7, SCE::Saved::parseJson(text), "Record");
+}
+
+TEST(SuiteImageValueTest, ReadsBackTheFormItWrites) {
+    const std::vector<Image::Type> types = recordTypes();
+    const std::string text = R"({"color":"red","data":"00FF","mode":"3","n":"-2","ns":["1",null]})";
+    EXPECT_EQ(written(types, read(types, text)), text);
+    const std::string omitted = R"({"color":"red","mode":"on","n":"32767","ns":[]})";
+    EXPECT_EQ(written(types, read(types, omitted)), omitted);
+}
+
+TEST(SuiteImageValueTest, RefusesEveryOtherSpelling) {
+    const std::vector<Image::Type> types = recordTypes();
+    for (const char *refused : {
+             R"({"color":"blue","mode":"on","n":"1","ns":[]})",
+             R"({"color":"red","mode":"1","n":"1","ns":[]})",
+             R"({"color":"red","mode":"on","n":"32768","ns":[]})",
+             R"({"color":"red","mode":"on","n":"01","ns":[]})",
+             R"({"color":"red","mode":"on","ns":[]})",
+             R"({"color":"red","mode":"on","n":"1","ns":[],"x":"1"})",
+             R"({"color":"red","mode":"on","n":"1","ns":["1","2","3"]})",
+             R"({"color":"red","mode":"on","n":"1","ns":[],"data":"ff"})",
+         }) {
+        EXPECT_THROW(read(types, refused), SCE::Test::TraceRefusal) << refused;
+    }
 }
 
 }  // namespace
